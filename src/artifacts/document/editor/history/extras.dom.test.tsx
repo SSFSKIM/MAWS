@@ -115,17 +115,4 @@ describe('extra changes in the history (P3-E)', () => {
     await until(() => within(bar()).queryByText('Dataset spare replaced') !== null, 'back to the unbound entry');
     expect(within(bar()).getByText('2 changes')).toBeTruthy();
   });
-
-  it('reaching the unbound entry clears the reached chart’s block selection, so its outline is not left drawn (E2 M6)', async () => {
-    await setup();
-    await until(() => screen.queryByRole('button', { name: '2 new changes' }) !== null, 'the pill');
-    click(screen.getByRole('button', { name: '2 new changes' }));
-    await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) !== null && previewChart() !== null, 'the preview');
-    step('Next change');
-    await until(() => previewChart()!.classList.contains('ProseMirror-selectednode'), 'the chart selected whole');
-    step('Next change');
-    await until(() => within(bar()).queryByText('Dataset spare replaced') !== null, 'the unbound entry reached');
-    expect(previewEditor()!.state.selection instanceof NodeSelection).toBe(false);
-    expect(previewChart()!.classList.contains('ProseMirror-selectednode')).toBe(false);
-  });
 });

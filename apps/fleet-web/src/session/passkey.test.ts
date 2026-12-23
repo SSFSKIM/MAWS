@@ -1,13 +1,11 @@
 // @vitest-environment happy-dom
-// The page's two functions that touch `navigator.credentials` (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-
-// web.md, M3): what each asks the browser for, and what it makes of the answer. The browser's own authenticator is
-// e2e/pairing.spec.ts's; here the browser is a stand-in whose assertion a software authenticator signs, so the
-// certificate `certifyWith` answers is shown to be one the store's own `checkCertified` takes.
+// The passkey a pairing makes (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M3): what `createPasskey`
+// asks the browser for, and what it makes of the answer. The browser is a stand-in here; its own authenticator is
+// e2e/pairing.spec.ts's, and `certifyWith` e2e/sign-in.spec.ts's.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { base64urlDecode, base64urlEncode, certificateDigest, checkCertified, generateSigningKey, type OrgState, type PressCertificate } from 'org-protocol';
-import { SoftwareAuthenticator } from 'org-protocol/test-support';
+import { base64urlEncode } from 'org-protocol';
 import type { Me } from './hub';
-import { certifyWith, createPasskey, PasskeyError } from './passkey';
+import { createPasskey } from './passkey';
 
 const ME: Me = { org: { id: 'org-fleet', name: 'Fleet org', created: '', key_check: null }, member: { id: '0a1b2c3d4e5f60718293a4b5c6d7e8f9', email: 'owner@example.com', role: 'admin', created: '' } };
 
@@ -18,7 +16,7 @@ class StandInCredential {
     readonly response: unknown,
   ) {}
 }
-const credentials = { create: vi.fn(), get: vi.fn() };
+const credentials = { create: vi.fn() };
 const buffer = (bytes: Uint8Array) => bytes.slice().buffer;
 
 beforeEach(() => {
@@ -28,7 +26,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   credentials.create.mockReset();
-  credentials.get.mockReset();
 });
 
 describe('createPasskey', () => {
@@ -56,44 +53,5 @@ describe('createPasskey', () => {
     expect(second.publicKey!.excludeCredentials).toEqual([]);
     // A fresh user handle each time, so a second pairing on one keychain does not replace the first passkey.
     expect(base64urlEncode(new Uint8Array(asked.user.id as Uint8Array))).not.toBe(base64urlEncode(new Uint8Array(second.publicKey!.user.id as Uint8Array)));
-  });
-
-  it('says why none was made: one listed is held already, the prompt dismissed, no public key handed over', async () => {
-    credentials.create.mockRejectedValueOnce(new DOMException('excluded', 'InvalidStateError'));
-    await expect(createPasskey(ME, 'site.test', [])).rejects.toMatchObject({ reason: 'excluded' });
-    credentials.create.mockRejectedValueOnce(new DOMException('no', 'NotAllowedError'));
-    await expect(createPasskey(ME, 'site.test', [])).rejects.toMatchObject({ reason: 'cancelled' });
-    const { id } = await made();
-    credentials.create.mockResolvedValueOnce(new StandInCredential(buffer(id), { getPublicKey: () => null, getPublicKeyAlgorithm: () => -7 }));
-    await expect(createPasskey(ME, 'site.test', [])).rejects.toBeInstanceOf(PasskeyError);
-  });
-});
-
-describe('certifyWith', () => {
-  it('asserts over the certificate’s digest, naming the paired credential or none, and answers a key the store certifies', async () => {
-    const key = await generateSigningKey();
-    const authenticator = new SoftwareAuthenticator(key, base64urlEncode(crypto.getRandomValues(new Uint8Array(16))), 'site.test');
-    const now = Date.now();
-    const certificate: PressCertificate = { v: 1, org: ME.org.id, member: ME.member.id, key: (await generateSigningKey()).pub, from: new Date(now - 60_000).toISOString(), until: new Date(now + 86_400_000).toISOString() };
-    credentials.get.mockImplementation(async (options: CredentialRequestOptions) => {
-      const assertion = await authenticator.assert(new Uint8Array(options.publicKey!.challenge as Uint8Array), 'https://site.test');
-      return new StandInCredential(buffer(base64urlDecode(assertion.credentialId)), {
-        authenticatorData: buffer(base64urlDecode(assertion.authenticatorData)),
-        clientDataJSON: buffer(base64urlDecode(assertion.clientDataJSON)),
-        signature: buffer(base64urlDecode(assertion.signature)),
-      });
-    });
-    const certified = await certifyWith('site.test', authenticator.passkey)(certificate);
-    await certifyWith('site.test', null)(certificate);
-    const [[paired], [bare]] = credentials.get.mock.calls as Array<[CredentialRequestOptions]>;
-    expect([...new Uint8Array(paired.publicKey!.challenge as Uint8Array)]).toEqual([...(await certificateDigest(certificate))]);
-    expect(paired.publicKey).toMatchObject({ rpId: 'site.test', userVerification: 'required' });
-    expect(paired.publicKey!.allowCredentials!.map((c) => base64urlEncode(new Uint8Array(c.id as Uint8Array)))).toEqual([authenticator.credentialId]);
-    expect(bare.publicKey!.allowCredentials).toBeUndefined();
-    const state = {
-      org: ME.org.id,
-      members: [{ id: ME.member.id, email: ME.member.email, role: 'admin', devices: [{ id: 'phone', class: 'web-cards', keyStorage: 'webcrypto', channelPub: key.pub, passkey: authenticator.passkey }] }],
-    } as unknown as OrgState;
-    expect(await checkCertified(certified, { state, sites: ['site.test'], at: new Date(now).toISOString() })).toMatchObject({ ok: true });
   });
 });

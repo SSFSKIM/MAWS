@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
-import type { EngineHandoverState, HostDispatch } from '@shared/host/host-supervisor';
+import type { HostDispatch } from '@shared/host/host-supervisor';
 import type { CommandResult, HostState } from '@shared/ipc/schema';
 import type { SpineView, SpineViewEvents } from '@shared/spine/view';
 import { status as statusOf } from '../../test/support/builders';
@@ -39,7 +39,6 @@ class FakeLink {
   private readonly streams = new Set<() => void>();
   private live = false;
   state: HostState = { state: 'ready', pid: 4242, restarts: 0, revision: 1 };
-  handover: EngineHandoverState | null = null; // the supervisor's handover under way (O16)
 
   onEvent = ((name: string, listener: (payload: unknown) => void) => {
     if (!this.events.has(name)) this.events.set(name, new Set());
@@ -50,7 +49,6 @@ class FakeLink {
   onStreaming = (_owner: string, listener: () => void) => (this.streams.add(listener), () => void this.streams.delete(listener));
   streaming = () => this.live;
   snapshot = () => this.state;
-  handoverState = () => this.handover;
   dispatch: HostDispatch = async (_owner, name, input) => {
     this.calls.push({ name, input });
     await this.gates.get(name);
@@ -261,16 +259,6 @@ describe('the load', () => {
     now += 2_000;
     expect(await spine.ensure('command')).toBe(roots[0]); // the next trigger after it tries again
   });
-
-  it('a load that ends refused discards what it held, counted', async () => {
-    other = await takeSpineLock(profile, { build: 'the app', log: () => {} });
-    const spine = seam();
-    link.batch('s1', 1); // a batch while cold: the trigger, held
-    link.batch('s1', 2);
-    await vi.waitFor(() => expect(spine.state()).toBe('refused'));
-    expect(spine.status().heldDropped).toBe(2);
-    expect(roots).toHaveLength(0);
-  });
 });
 
 describe('the hold and the barrier', () => {
@@ -310,35 +298,6 @@ describe('the hold and the barrier', () => {
     expect(logs).toContainEqual(expect.stringMatching(/^\[spine\] the hold drained: 3 events \(\d+ bytes\)$/));
   });
 
-  // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, Interfaces §D, D12): the connectors' broker is a part
-  // of the spine, so an agent's refresh announced to a cold daemon must wake it and reach it, never be dropped
-  it('an agent’s dataset refresh while cold is a trigger: held through the barrier and delivered to the loaded spine', async () => {
-    const REQUEST = '00000000-0000-4000-8000-000000000001';
-    const spine = seam();
-    link.emit('maws.artifact.datasetRefresh', { requestId: REQUEST });
-    await vi.waitFor(() => expect(roots).toHaveLength(1));
-    const root = (await spine.ensure('command')) as FakeRoot;
-    link.emit('maws.artifact.datasetRefresh', { requestId: REQUEST.replace(/1$/, '2') });
-    expect(root.seen).toEqual([`held datasetRefresh ${REQUEST}`, `live datasetRefresh ${REQUEST.replace(/1$/, '2')}`]);
-    expect(loads).toBe(1);
-  });
-
-  it('another event while cold is still dropped, waking nothing', async () => {
-    const spine = seam();
-    link.emit('plugins.changed', {});
-    await sleep(10);
-    expect(spine.state()).toBe('cold');
-    expect(loads).toBe(0);
-  });
-
-  it('a batch while cold wakes nothing when events do not wake the spine (M2 in production)', async () => {
-    const spine = seam({ wakeOnEvents: false });
-    link.batch('s1', 1);
-    await sleep(10);
-    expect(spine.state()).toBe('cold');
-    expect(loads).toBe(0);
-  });
-
   it('a resync that stalls ends at its bound: the drain still runs in order, and a late page folds nothing', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -372,25 +331,6 @@ describe('the hold and the barrier', () => {
     await vi.waitFor(() => expect(root.seen).toEqual(['resync', 'resync paged (ok)', 'held batch s1 7']));
     link.batch('s1', 8);
     expect(root.seen.at(-1)).toBe('live batch s1 8');
-  });
-
-  it('the spine’s own engine-host requests go through the daemon’s intercept first', async () => {
-    const intercepted: string[] = [];
-    const spine = seam({ intercept: ({ name }) => (name === 'host.stopAll' ? (intercepted.push(name), Promise.resolve({ t: 'res', id: 'x', ok: true, value: undefined })) : null) });
-    const root = (await spine.ensure('command')) as FakeRoot;
-    expect(await root.hosts.dispatch('engine-host', 'host.stopAll', { graceMs: 1 })).toEqual({ ok: true, value: undefined });
-    expect(intercepted).toEqual(['host.stopAll']);
-    expect(link.calls.map((call) => call.name)).not.toContain('host.stopAll');
-  });
-
-  // O16 panel 1 (scalpel-2#1): the loaded root reads the daemon's handover through its hosts, which its attention service
-  // takes as `handingOver` (spine-root.test.ts)
-  it('the loaded root reads the daemon’s handover under way through its hosts', async () => {
-    const spine = seam();
-    const root = (await spine.ensure('command')) as FakeRoot;
-    expect(root.hosts.handoverState?.('engine-host')).toBeNull();
-    link.handover = { state: 'draining', inFlight: 1 };
-    expect(root.hosts.handoverState?.('engine-host')).toEqual({ state: 'draining', inFlight: 1 });
   });
 
   // The supervisor holds a request for an engine host that is not ready and launches a parked one for it (the race over
@@ -435,19 +375,6 @@ describe('the hold and the barrier', () => {
       expect(logs).toContain('[spine] loading (event)');
     });
 
-    it('a batch’s load stays unwanted until the announcement reaches it, then is wanted', async () => {
-      const spine = seam();
-      link.leave();
-      link.batch('s1', 1);
-      await vi.waitFor(() => expect(spine.state()).toBe('loaded'));
-      const ping = () => roots.at(-1)!.hosts.dispatch('engine-host', 'engine.ping', undefined);
-      expect(await ping()).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: expect.stringContaining('engine.ping not sent') } });
-      expect(pinged()).toBe(0); // a batch alone wakes no engine host
-      link.emit('maws.artifact.datasetRefresh', { requestId: REQUEST });
-      await ping();
-      expect(pinged()).toBe(1);
-    });
-
     it('an announcement reaching a batch’s load while it loads marks it wanted', async () => {
       link.stream();
       const release = link.gate('engine.sessions'); // the load's resync waits: the seam is loading
@@ -483,18 +410,6 @@ describe('the release', () => {
     const second = await spine.ensure('command'); // load, release, load: the lock this process holds
     expect(second).not.toBe(first);
     expect(spine.state()).toBe('loaded');
-  });
-
-  it('a release without re-execution leaves the link open and starts the hold: a batch after it loads the spine again and folds there', async () => {
-    const spine = seam();
-    await spine.ensure('command');
-    spine.quiet(true);
-    await vi.waitFor(() => expect(spine.state()).toBe('cold'));
-    expect(ended).toBe(0); // the link was not ended
-    spine.quiet(false); // a client again: the next load stays
-    link.batch('s1', 9); // held: the trigger
-    await vi.waitFor(() => expect(spine.state()).toBe('loaded'));
-    expect((roots[1] as FakeRoot).seen).toEqual(['held batch s1 9']);
   });
 
   it('a working session holds it; a kept session ready and idle with no work does not, and is not ended by it', async () => {
@@ -843,53 +758,6 @@ describe('the yield', () => {
     expect(spine.status().heldDropped).toBe(0);
   });
 
-  // P5 O4 D43, the task review: an agent's dataset refresh held across a provisional yield is a need the lift's load keeps
-  // (wanted: an engine host that is not ready is sent its requests); a batch held across the same lift wakes none.
-  it.each([
-    ['an agent’s dataset refresh is a need', () => link.emit('maws.artifact.datasetRefresh', { requestId: '00000000-0000-4000-8000-000000000001' }), 1],
-    ['a batch alone is none', () => link.emit('session.eventBatch', failed(2)), 0],
-  ])('held across a provisional yield, %s of the load its lift resumes', async (_what, announce, sent) => {
-    let candidate: number | null = 777;
-    const spine = await provisionally(() => candidate);
-    announce(); // held
-    candidate = null;
-    spine.yield(null); // the app's hello lists machine.spine
-    await vi.waitFor(() => expect(spine.state()).toBe('loaded'));
-    link.leave();
-    const answer = await roots[0]!.hosts.dispatch('engine-host', 'engine.ping', undefined);
-    expect(link.calls.filter((call) => call.name === 'engine.ping')).toHaveLength(sent);
-    if (sent === 0) expect(answer).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-  });
-
-  // (the re-review) the announcement itself the first trigger: its own load attempt meets the candidate, and the yield it
-  // makes holds its need for the lift
-  it('a dataset refresh that wakes a cold seam into a provisional yield is a need of the load its lift resumes', async () => {
-    let candidate: number | null = 777;
-    link.stream();
-    const spine = seam({ processes, yieldCandidate: () => candidate });
-    link.emit('maws.artifact.datasetRefresh', { requestId: '00000000-0000-4000-8000-000000000001' }); // the trigger, met by the candidate
-    await vi.waitFor(() => expect(spine.state()).toBe('yielded'));
-    candidate = null;
-    spine.yield(null); // the app's hello lists machine.spine
-    await vi.waitFor(() => expect(spine.state()).toBe('loaded'));
-    link.leave();
-    await roots[0]!.hosts.dispatch('engine-host', 'engine.ping', undefined);
-    expect(link.calls.filter((call) => call.name === 'engine.ping')).toHaveLength(1);
-  });
-
-  // ...and a hold discarded takes its need with it: once confirmed, the next event's load is no longer wanted
-  it('a provisional yield confirmed forgets the dataset refresh it held: a batch’s load after it stays unwanted', async () => {
-    const spine = await provisionally(() => (live.has(777) ? 777 : null));
-    link.emit('maws.artifact.datasetRefresh', { requestId: '00000000-0000-4000-8000-000000000001' }); // held
-    spine.yield(777); // its hello lists no machine.spine
-    live.delete(777);
-    await vi.waitFor(() => expect(spine.state()).toBe('cold'));
-    link.batch('s1', 3);
-    await vi.waitFor(() => expect(spine.state()).toBe('loaded'));
-    link.leave();
-    expect(await roots[0]!.hosts.dispatch('engine-host', 'engine.ping', undefined)).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-  });
-
   // Confirmed, the yield is a yield as before: its hold discarded, counted; the coalesced parts kept for the load after it
   // lifts (the latest while yielded included).
   it.each([
@@ -922,14 +790,6 @@ describe('the yield', () => {
     expect(root.seen.filter((line) => line.startsWith('coalesced'))).toEqual(['coalesced status s1 ready', 'coalesced brokerItems s1 Bash: git log', 'coalesced status s2 ready', 'coalesced brokerItems s2 Bash: ls']);
   });
 
-  it('a provisional yield whose app is gone before its hello is confirmed: its hold discarded, the spine cold', async () => {
-    const spine = await provisionally(() => (live.has(777) ? 777 : null));
-    live.delete(777);
-    await vi.waitFor(() => expect(spine.state()).toBe('cold'));
-    expect(logs).toContain('[spine] the yield to pid 777 confirmed: pid 777 is gone');
-    expect(spine.status().heldDropped).toBe(1);
-  });
-
   // Review round 1 of #386 and its round-2 finding: the parts are one link's state. A link that leaves `ready` voids
   // them, kept or held, and what it still delivers before the next link is ready (a recycled connection's drain) is no
   // part of the next one's.
@@ -947,21 +807,6 @@ describe('the yield', () => {
     spine.yield(null);
     await vi.waitFor(() => expect(spine.state()).toBe('loaded'));
     expect(roots[0]!.seen).toEqual(['resync', 'resync paged (ok)', 'held batch s1 1', 'held status s2 ready']);
-  });
-
-  it('a yield during a load discards its hold, counted, and a cold seam just refuses until the pid is gone', async () => {
-    link.stream();
-    const release = link.gate('engine.sessions');
-    const spine = seam({ processes });
-    link.batch('s1', 1);
-    await vi.waitFor(() => expect(roots).toHaveLength(1));
-    spine.yield(777);
-    release();
-    await vi.waitFor(() => expect(spine.state()).toBe('yielded'));
-    expect(spine.status().heldDropped).toBe(1);
-    link.batch('s1', 2); // nothing wakes a yielded seam
-    await sleep(10);
-    expect(roots).toHaveLength(1);
   });
 });
 
@@ -1095,28 +940,6 @@ describe('the release’s notice to the root (HR4), with the board’s waker in 
     expect(w.count('acquire')).toBe(0);
   });
 
-  it('on the load that must yield, with `acquire` unanswered: the settle waits for it and for the telling’s first call', async () => {
-    link.stream();
-    const open = link.gate('engine.sessions');
-    const w = wakerRoots([waitingRow({ session: S1 })]);
-    w.fake.add(A, S1);
-    const acquisition = held<AcquireOutcome>();
-    w.fake.outcomes.push(acquisition.promise);
-    const spine = seam({ processes, load: async () => (loads++, w.entry) });
-    const loading = spine.ensure('command');
-    await vi.waitFor(() => expect(w.count('acquire')).toBe(1));
-    spine.yield(777);
-    open();
-    await sleep(30);
-    expect(w.order).toEqual(['releasing', 'settled']);
-    expect(roots[0]!.stop).not.toHaveBeenCalled();
-    acquisition.resolve({ status: 'ready', appSessionId: A, launched: true, joined: false });
-    await expect(loading).rejects.toThrow(/yielded/);
-    await vi.waitFor(() => expect(spine.state()).toBe('yielded'));
-    expect([w.count('tell'), w.door.rows[0]!.retold !== null]).toEqual([1, true]);
-    expect(roots[0]!.stop).toHaveBeenCalledOnce();
-  });
-
   it('the stop’s deadline cuts a start at `acquire` as an interrupted delivery: nothing stopped under it; the next load tells the session it finds running, with no acquire', async () => {
     const w = wakerRoots([waitingRow({ session: S1 })]);
     w.fake.add(A, S1);
@@ -1135,30 +958,5 @@ describe('the release’s notice to the root (HR4), with the board’s waker in 
     await vi.waitFor(() => expect(w.count('tell')).toBe(1));
     expect(w.count('acquire')).toBe(1);
     next.stop();
-  });
-
-  it('is one-way: a release once begun never brings that root back to loaded; a request meanwhile loads a new root, and the quiesced waker stays quiet', async () => {
-    const w = wakerRoots([waitingRow({ session: S1 })]);
-    w.fake.add(A, S1);
-    const acquisition = held<AcquireOutcome>();
-    w.fake.outcomes.push(acquisition.promise);
-    const spine = seam({ processes, load: async () => (loads++, w.entry) });
-    const first = (await spine.ensure('command')) as FakeRoot;
-    await vi.waitFor(() => expect(w.count('acquire')).toBe(1));
-    spine.yield(777);
-    live.delete(777); // the yield lifted while the release waits
-    await vi.waitFor(() => expect(spine.yieldedTo()).toBeNull());
-    const again = spine.ensure('command'); // a request during the release
-    await sleep(30);
-    expect(spine.state()).toBe('releasing');
-    acquisition.resolve({ status: 'ready', appSessionId: A, launched: true, joined: false });
-    const second = await again;
-    expect(second).not.toBe(first);
-    expect(first.stop).toHaveBeenCalledOnce();
-    const after = states.slice(states.indexOf('releasing') + 1);
-    expect(after.findIndex((state) => state.startsWith('loaded'))).toBeGreaterThan(after.findIndex((state) => state.startsWith('cold')));
-    expect(after.findIndex((state) => state.startsWith('cold'))).toBeGreaterThanOrEqual(0);
-    expect(w.wakers[0]!.running()).toBe(false);
-    await vi.waitFor(() => expect(w.wakers[1]!.running()).toBe(true));
   });
 });

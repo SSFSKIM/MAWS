@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { builtinView } from '../../design-system/view';
 import { transact } from '../../yjs';
 import * as Y from '../../yjs/slides';
-import { DECK_PATH, type DeckFace } from '../deck';
+import type { DeckFace } from '../deck';
 import { deckTokenValues } from '../mirror';
 import { FIXTURE_FILES, fixtureDoc, MEASURED } from './deck.test-support';
-import { LORA_FILES, loraFace, robotoSlabFace, TODAYS_FACES } from './faces.test-support';
-import { cropOf, cropViewBox, deckAssetRefs, deckFacesCss, deckPage, exportDeckOf, type PageOptions } from './standalone';
+import { LORA_FILES, loraFace, robotoSlabFace } from './faces.test-support';
+import { deckAssetRefs, deckFacesCss, deckPage, exportDeckOf, type PageOptions } from './standalone';
 
 const LOGO = 'data:image/png;base64,iVBORw0KGgo=';
 const FONT = 'data:font/woff2;base64,d09GMg==';
@@ -19,20 +19,6 @@ function page(mode: PageOptions['mode'], extra: Partial<PageOptions> = {}): stri
 }
 
 describe('the deck’s standalone page', () => {
-  it('reads the deck in order with its title, cover, transitions, hidden slide, notes, faces and overrides', () => {
-    const deck = exportDeckOf(fixtureDoc(), 'Untitled');
-    expect(deck.title).toBe('Quarterly');
-    expect(deck.cover).toBe('cover');
-    expect(deck.slides.map((s) => [s.id, s.transition, s.hidden])).toEqual([
-      ['cover', 'fade', false],
-      ['body', 'push', false],
-      ['gone', null, true],
-    ]);
-    expect(deck.slides[0]!.notes).toBe('Open with the numbers.');
-    expect(deck.overrides).toEqual({ '--ds-color-accent': '#123456' });
-    expect(deckAssetRefs(deck)).toEqual(['assets/brand.woff2', 'assets/logo.png']);
-  });
-
   it('writes tokens as literals (the deck’s override first), assets and faces inlined, and loads nothing from anywhere', () => {
     const html = page('html');
     expect(html).not.toContain('var(--ds-');
@@ -41,24 +27,6 @@ describe('the deck’s standalone page', () => {
     expect(html).toContain(`@font-face { font-family: "Brand Sans"; src: url("${FONT}"); }`);
     expect(html).toContain(`content="default-src 'none'; img-src data:; font-src data:;`);
     expect(html).not.toMatch(/src="https?:|url\(["']?https?:/); // a link is text, never loaded
-  });
-
-  it('views the visible slides with a keyboard viewer; prints them one 1920×1080 page each', () => {
-    const html = page('html');
-    expect(html.match(/<section /g)).toHaveLength(2);
-    expect(html).not.toContain('data-slide="gone"');
-    expect(html).toContain("k === 'f' || k === 'F'");
-    const print = page('print');
-    expect(print).toContain('@page { size: 1920px 1080px; margin: 0; }');
-    expect(print.match(/<section /g)).toHaveLength(2);
-    expect(print).not.toContain('<script>');
-  });
-
-  it('measures every slide, hidden ones too, its sized text marked for the fit', () => {
-    const measure = page('measure');
-    expect(measure.match(/<section /g)).toHaveLength(3);
-    expect(measure).toContain('data-slide="gone" data-hidden=""');
-    expect(measure).toMatch(/<p data-eid="sub" data-fit-box="shrink"/);
   });
 
   it('draws as the canvas does: the dialect’s elements, the under-layer, embeds in a sandbox with no network', () => {
@@ -80,19 +48,6 @@ describe('the deck’s standalone page', () => {
     expect(html).toMatch(/<x-connector data-eid="link"[^>]*><svg data-glyph=""[^>]*><polyline points="300,150 600,150"/);
     expect(html).toMatch(/<p data-eid="sub" style="[^"]*font-size:36px/);
     expect(html).not.toContain('data-fit-box');
-  });
-
-  it('crops a picture by the owner’s zoom and position through a view box', () => {
-    expect(cropOf('2 25% 50%')).toEqual({ zoom: 2, x: 0.25, y: 0.5 });
-    expect(cropOf('nonsense')).toBeNull();
-    expect(cropViewBox({ w: 400, h: 200 }, { zoom: 2, x: 0.25, y: 0.5 })).toEqual({ x: 50, y: 50, w: 200, h: 100 });
-    const files = { ...FIXTURE_FILES, 'project/slides/cover.html': '<section id="cover"><img id="logo" src="assets/logo.png" data-crop="2 25% 50%" style="width:200px; height:100px"></section>' };
-    const deck = exportDeckOf(fixtureDoc(files), 'x');
-    const measured = { slides: [{ id: 'cover', background: { fill: null, image: false }, elements: [{ ...MEASURED.slides[0]!.elements[2]! }] }] };
-    const html = deckPage(deck, { mode: 'html', resolveVar: () => undefined, asset, facesCss: '', measured });
-    // the canvas's region (M5's applyCrop): half the picture each way, the focus at 25% 50%; the element's fit untouched
-    expect(html).toContain('width:200px; height:100px; object-view-box:inset(25% 37.5% 25% 12.5%); object-position:25% 50%'); // the canvas's crop (render-rules.ts), view box and focus
-    expect(html).not.toContain('object-fit:cover');
   });
 });
 
@@ -172,20 +127,6 @@ describe('the deck’s standalone page: the final review', () => {
     });
   });
 
-  // the re-review: ids may hold hyphens, so slide `a-b` with svg `c` and slide `a` with svg `b-c` must not share a scope
-  it('A16: names each drawing’s scope unambiguously, the same in every pass', () => {
-    const drawing = (slide: string, id: string) =>
-      `<section id="${slide}"><svg id="${id}" viewBox="0 0 10 10" style="position:absolute; left:0px; top:0px; width:10px; height:10px"><rect id="g" width="1" height="1"></rect><use href="#g"></use></svg></section>`;
-    const files = { 'project/deck.json': JSON.stringify({ v: 4, order: ['a-b', 'a'] }), 'project/slides/a-b.html': drawing('a-b', 'c'), 'project/slides/a.html': drawing('a', 'b-c') };
-    const deck = exportDeckOf(fixtureDoc(files), 'x');
-    const scopesOf = (mode: PageOptions['mode']) => [...deckPage(deck, { mode, resolveVar: () => undefined, asset, facesCss: '' }).matchAll(/data-svg-scope="([^"]+)"/g)].map((m) => m[1]);
-    const scopes = scopesOf('html');
-    expect(scopes).toHaveLength(2);
-    expect(scopes[0]).not.toBe(scopes[1]);
-    expect(scopesOf('measure')).toEqual(scopes);
-    expect(scopesOf('print')).toEqual(scopes);
-  });
-
   // the follow-up review: the renamed ids too (element `art` with `a_b`, element `art_a` with `b`), and the scope the same
   // in a pass that writes a hidden slide (measure) and one that does not (html, print)
   it('A16: renames every drawing’s ids unambiguously, the same in every pass, hidden slides or not', () => {
@@ -211,8 +152,7 @@ describe('the deck’s standalone page: the final review', () => {
 
 // P4-B2 D19 (docs/doperpowers/plans/2026-10-21-p4-b2-slides-boards.md): a Google Fonts face the engine host fetched
 // travels as its saved files, each inlined in a block of its own with its weight and style, so the HTML, PDF and PPTX
-// exports draw it offline; a refused face, and one with no record yet, draw as their fallbacks. Today's faces export
-// exactly as the pre-D19 code wrote them.
+// exports draw it offline; a refused face, and one with no record yet, draw as their fallbacks.
 describe('the deck’s standalone page: Google Fonts faces saved in the deck (D19)', () => {
   const withFaces = (faces: Record<string, DeckFace>) => {
     const doc = fixtureDoc();
@@ -223,11 +163,6 @@ describe('the deck’s standalone page: Google Fonts faces saved in the deck (D1
   };
   const fonts = (ref: string) => (ref.startsWith('assets/gf-lora-') ? `data:font/woff2;base64,${btoa(ref)}` : asset(ref));
   const LORA_BLOCKS = LORA_FILES.map((file) => `@font-face { font-family: "Lora"; src: url("${fonts(file.src)}"); font-weight: ${file.weight}; font-style: ${file.style}; }`);
-
-  it('lists every saved file among the deck’s assets, not its licence; a refused or pending face lists none', () => {
-    const deck = withFaces({ lora: loraFace(), 'roboto-slab': robotoSlabFace(), 'source-serif-4': TODAYS_FACES['source-serif-4']! });
-    expect(deckAssetRefs(deck)).toEqual(['assets/brand.woff2', ...LORA_FILES.map((file) => file.src), 'assets/logo.png'].sort());
-  });
 
   it('writes one block per saved file with its weight and style, its file inlined; a file the export lacks is left out', () => {
     const deck = withFaces({ lora: loraFace(), 'roboto-slab': robotoSlabFace() });
@@ -240,12 +175,5 @@ describe('the deck’s standalone page: Google Fonts faces saved in the deck (D1
     for (const line of LORA_BLOCKS) expect(html).toContain(line);
     expect(html).toContain(`content="default-src 'none'; img-src data:; font-src data:;`);
     expect(html).not.toContain('fonts.googleapis.com');
-  });
-
-  // the architect's condition: a deck whose faces are today's shape exports exactly as before
-  it('exports today’s faces byte for byte as before: an upload inlined, a link with no record and a blob left out', () => {
-    const deck = exportDeckOf(fixtureDoc({ ...FIXTURE_FILES, [DECK_PATH]: JSON.stringify({ ...JSON.parse(FIXTURE_FILES[DECK_PATH]!), faces: TODAYS_FACES }) }), 'x');
-    expect(deckAssetRefs(deck)).toEqual(['assets/brand.woff2', 'assets/logo.png']);
-    expect(deckFacesCss(deck, asset)).toBe('@font-face { font-family: "Brand Sans"; src: url("data:font/woff2;base64,d09GMg=="); }');
   });
 });

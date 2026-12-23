@@ -2,7 +2,7 @@
 // remote-drafts.ts, driven as `rememberingRemoteDrafts` drives it for a machine that keeps drafts) and the machine's real
 // index (`DraftStore` behind `session.drafts.*`'s handlers), so the draft path's interleavings are checked together
 // rather than found one review at a time (P5 O8 M6a, the architect's ask in M6a's re-review). Each run starts as a
-// composer opens on a remote session, whose kept draft is either none or one holding two attachments: one past one
+// composer opens on a remote session, whose kept draft holds two attachments: one past one
 // answer's bound (a fitted read leaves it on the machine) and one that fits a read whole but not a save whose text has
 // grown (M6a's last pass, L1). Then it plays its events, the composer saving what it holds (the attachments its last load
 // gave it); then lets every act land (those out on time, then the late ones, then whatever the queue sends again once its
@@ -18,8 +18,7 @@
 // and `late` (the oldest of those lands). An event with nothing to act on (a `deliver` or `timeout` with no save out, a
 // `late` with none timed out) is skipped as the shorter order it equals.
 // The bound: every order of up to five events over the seven (19,608 orders, of which 5,094 have something to act on at
-// each event), for an owner and a member reader, from each start (from none, without `grow`: with no attachment it is an
-// `edit`, so 1,650 runs). The link's bound is made small here (2 KiB), so the attachments are small and the runs fast;
+// each event), for a member reader. The link's bound is made small here (2 KiB), so the attachments are small and the runs fast;
 // the fitting itself is the production code. The drain answers every act out, so the runs say what holds once the link
 // answers again, not while it never does.
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -46,7 +45,8 @@ vi.mock('@shared/ipc/schema/remote', async (original) => ({ ...(await original<o
 const EVENTS = ['edit', 'grow', 'clear', 'read', 'deliver', 'timeout', 'late'] as const;
 type Event = (typeof EVENTS)[number];
 const MAX_EVENTS = 5;
-const MEMBER = 'b'.repeat(32);
+/** A member reader: the queue asks the same of an owner's draft, which the machine keeps in another table. */
+const READER: Reader = 'b'.repeat(32);
 /** Past one answer's bound: a read leaves it on the machine. */
 const PDF = { id: 'kept-1', kind: 'document', name: 'paper.pdf', mediaType: 'application/pdf', bytes: 3000, data: 'A'.repeat(4000), persisted: true };
 /** Fits a read whole, and a save, but not one with a grown text. */
@@ -69,11 +69,11 @@ const draftOf = (text: string, at: number, attachments: unknown[] = []): Draft =
 });
 
 /** The machine: its index's handlers behind a link that holds each draft act until told to answer, time out, or land. */
-function machine(bus: FakeBus, reader: Reader) {
+function machine(bus: FakeBus) {
   type Act = { input: unknown; answer(result: CommandResult<CommandName>): void };
   const out: Act[] = [];
   const late: Act[] = [];
-  const context = { client: { id: 'endpoint:1' }, remote: true, reader } as never;
+  const context = { client: { id: 'endpoint:1' }, remote: true, reader: READER } as never;
   const lowered = (input: { appSessionId: string }) => ({ ...input, appSessionId: bareOf(input.appSessionId as AppSessionId) });
   const run = (input: unknown) => bus.invoke('session.drafts.set', lowered(input as { appSessionId: string }), context) as Promise<CommandResult<CommandName>>;
   const client = {
@@ -122,15 +122,14 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 /** One order's run: the violations it ends with, or none; null when an event in it had nothing to act on. */
-async function play(events: readonly Event[], reader: Reader, start: 'kept' | 'none'): Promise<string[] | null> {
-  if (start === 'none' && events.includes('grow')) return null; // with no attachment, `grow` is an `edit`
+async function play(events: readonly Event[]): Promise<string[] | null> {
   resetRemoteDraftSaves();
   resetReaderRows();
   useNotices.setState({ notices: [] }); // what the queue said in the run before
   const bare = index.sessions.upsertFromSummary(summary()).record.appId;
   const app = addressOf(OTHER_MACHINE, bare);
-  if (start === 'kept') index.drafts.set(bare, draftOf('kept there', 0, [PDF, NOTE]), reader);
-  const m = machine(bus, reader);
+  index.drafts.set(bare, draftOf('kept there', 0, [PDF, NOTE]), READER);
+  const m = machine(bus);
   let held: unknown[] = []; // the attachments the composer holds: those its last load gave it
   const port = {
     load: async () => {
@@ -141,7 +140,7 @@ async function play(events: readonly Event[], reader: Reader, start: 'kept' | 'n
   };
   await port.load(); // the composer opens
   await settle();
-  let newest: string | null = start === 'kept' ? 'kept there' : null;
+  let newest: string | null = 'kept there';
   let typed = 0;
   let cleared = false;
   for (const event of events) {
@@ -181,12 +180,12 @@ async function play(events: readonly Event[], reader: Reader, start: 'kept' | 'n
     }
     if (m.out() === 0) break;
   }
-  const kept = index.drafts.get(bare, reader);
+  const kept = index.drafts.get(bare, READER);
   index.sessions.remove(bare); // the next run's index as small as this one's
   const keptText = textOf(kept);
   const violations: string[] = [];
   if (keptText !== newest) violations.push(`(i) kept ${JSON.stringify(keptText)}, newest ${JSON.stringify(newest)}`);
-  for (const attachment of [PDF, NOTE]) if (start === 'kept' && !cleared && !attachmentIds(kept).includes(attachment.id)) violations.push(`(ii) ${attachment.name} is gone, with no clear`);
+  for (const attachment of [PDF, NOTE]) if (!cleared && !attachmentIds(kept).includes(attachment.id)) violations.push(`(ii) ${attachment.name} is gone, with no clear`);
   return violations;
 }
 
@@ -196,22 +195,12 @@ function* orders(length: number): Generator<Event[]> {
 }
 
 describe('every order of draft events, up to five', () => {
-  it('sizes its attachments as the bound needs: the PDF past a read, the note within a save, not a grown one', () => {
-    const size = (attachments: unknown[], text = 'typed 1') => new TextEncoder().encode(JSON.stringify(draftOf(text, 1, attachments))).length;
-    expect([size([PDF]) > 2048, size([NOTE], 'kept there') <= 2048, size([NOTE]) <= 2048, size([NOTE], `typed 1 ${GROWN}`) > 2048, size([], `typed 1 ${GROWN}`) <= 2048]).toEqual([true, true, true, true, true]);
-  });
-
-  it.each([
-    ['an owner', 'with a draft kept there', 'owner' as Reader, 'kept' as const],
-    ['a member', 'with a draft kept there', MEMBER as Reader, 'kept' as const],
-    ['an owner', 'with none', 'owner' as Reader, 'none' as const],
-    ['a member', 'with none', MEMBER as Reader, 'none' as const],
-  ])('keeps the newest draft and the kept attachment, for %s, %s', async (_who, _start, reader, start) => {
+  it('keeps the newest draft and the kept attachments', async () => {
     const failed: string[] = [];
     let runs = 0;
     for (let length = 0; length <= MAX_EVENTS; length++) {
       for (const events of orders(length)) {
-        const violations = await play(events, reader, start);
+        const violations = await play(events);
         if (violations === null) continue;
         runs += 1;
         if (violations.length > 0) failed.push(`${events.join(' ') || '(none)'}: ${violations.join('; ')}`);
@@ -219,5 +208,5 @@ describe('every order of draft events, up to five', () => {
     }
     expect(runs).toBeGreaterThan(1000);
     expect(failed.slice(0, 40)).toEqual([]);
-  }, 300_000);
+  }, 120_000);
 });

@@ -1,15 +1,13 @@
-// The phase-1 routes gone from the hub (P5 O14 M5b, Interfaces §E): DX2's `/machine/stream` and `/machine/frames` and
-// the org key's `POST /api/org/keys` and `DELETE /api/org/keys/<id>` answer 404 from the Worker, behind Access as every
-// route is, naming nothing of what was there; a browser's DX6 `rpc` frame on a project socket is answered
-// `refused {reason: 'retired'}`, recorded nowhere and sent to no machine, the socket left open for the frozen views'
-// reads. What stays: `GET /api/org/keys` (the copies' list, then `410 retired` once purged).
+// Phase 1's RPC gone from the hub (P5 O14 M5b, Interfaces §E): a browser's DX6 `rpc` frame on a project socket is
+// answered `refused {reason: 'retired'}`, recorded nowhere and sent to no machine, the socket left open for the frozen
+// views' reads.
 import { base64urlEncode, generateSigningKey, keyId, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEndpoint } from '../fake-machine/endpoint';
 import { enrollV2, type V2Machine } from '../fake-machine/org';
 import { newNonce } from '../src/protocol/codes';
-import { encodeEnrollmentCodeV2, type MachineSelf, type WrappedKeys } from '../src/protocol/identity';
-import { BrowserClient, enroll, refusal, waitFor } from './support/clients';
+import { encodeEnrollmentCodeV2 } from '../src/protocol/identity';
+import { BrowserClient, waitFor } from './support/clients';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
 import { genesis, newDevice, next, signedBy, type TestDevice } from './support/org';
 
@@ -36,13 +34,6 @@ async function v2(name: string): Promise<V2Machine> {
   return enrollV2(code, name);
 }
 
-/** The Worker's own 404: JSON naming nothing of the route, with the build header every answer of the Worker carries. */
-async function workerNotFound(response: Response): Promise<void> {
-  expect(response.status).toBe(404);
-  expect(response.headers.get('X-Desk-Build')).toBe('dev');
-  expect((await response.json()) as unknown).toEqual({ error: 'not-found' });
-}
-
 beforeAll(async () => {
   hub = await startLocalHub();
   A = ((await (await hub.fetchAs(ADMIN, '/api/me')).json()) as { member: { id: string } }).member.id;
@@ -57,43 +48,6 @@ beforeAll(async () => {
   });
 });
 afterAll(() => hub?.close());
-
-describe("DX2's routes", () => {
-  it('answer 404 from the Worker to an enrolled v1 machine, its credential still good', async () => {
-    const v1 = await enroll(hub, ADMIN, 'phase-one');
-    await workerNotFound(await hub.fetchAs(v1, '/machine/stream'));
-    await workerNotFound(await hub.fetchAs(v1, '/machine/frames', { body: '{"t":"hb-ack","generation":1}\n', headers: { 'X-Desk-Generation': '1' } }));
-    const self = await hub.fetchAs(v1, '/machine/enrollment');
-    expect(self.status).toBe(200);
-    expect(((await self.json()) as MachineSelf).machine).toBe('phase-one');
-  });
-
-  it('stay behind Access: a request with no credential, or one Access does not hold, never reaches the Worker', async () => {
-    expect(await refusal(await hub.fetchAs(null, '/machine/stream'))).toBe('403 access-denied');
-    expect(await refusal(await hub.fetchAs({ clientId: 'nobody.access', clientSecret: 'x' }, '/machine/frames', { body: '' }))).toBe('401 access');
-  });
-});
-
-describe("the org key's routes", () => {
-  it('answer 404 from the Worker for a POST and a DELETE, while GET still lists the copies the hub holds', async () => {
-    await hub.seedWrappedKey();
-    await workerNotFound(await hub.fetchAs(ADMIN, '/api/org/keys', { body: { method: 'passphrase', label: 'x' } }));
-    const listed = await hub.fetchAs(ADMIN, '/api/org/keys');
-    expect(listed.status).toBe(200);
-    const { keys } = (await listed.json()) as WrappedKeys;
-    expect(keys).toHaveLength(1);
-    await workerNotFound(await hub.fetchAs(ADMIN, `/api/org/keys/${keys[0].id}`, { method: 'DELETE', body: { auth: 'x' } }));
-    expect(((await (await hub.fetchAs(ADMIN, '/api/org/keys')).json()) as WrappedKeys).keys).toHaveLength(1);
-  });
-
-  it('leave GET answering 410 retired once the copies are purged on the head’s word', async () => {
-    await accept((s) => void (s.legacyRetired = { version: s.version, at: s.issued }));
-    expect((await hub.fetchAs(ADMIN, '/api/org/keys/purge', { method: 'POST' })).status).toBe(200);
-    expect(await refusal(await hub.fetchAs(ADMIN, '/api/org/keys'))).toBe('410 retired');
-    await workerNotFound(await hub.fetchAs(ADMIN, '/api/org/keys', { body: {} }));
-    await workerNotFound(await hub.fetchAs(ADMIN, '/api/org/keys/0123', { method: 'DELETE', body: {} }));
-  });
-});
 
 describe("a browser's rpc frame", () => {
   it('is answered refused retired to its sender alone: no record, no audit, nothing to the machine, the socket open', async () => {

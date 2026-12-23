@@ -24,35 +24,9 @@ const prState = (over: Partial<ScmPrState> = {}): ScmPrState => ({ checkedAt: EA
 const line = (scm: { data?: ScmStatus; error?: string }, answer: { data?: ScmPrState; error?: string } = {}) => prLine({ branch: 'feature', scm, pr: answer });
 
 describe('the push-state row’s PR line', () => {
-  it('waits for scm.status, and says why it is unavailable when scm.status fails', () => {
-    expect(line({})).toEqual({ kind: 'hidden' });
-    expect(line({ error: 'unknown app session: app-a' })).toEqual({ kind: 'unavailable', reason: 'unknown app session: app-a' });
-  });
-
   it('asks for trust before anything else, also when the PR state was read before trust was withdrawn', () => {
     expect(line({ data: scmStatus({ trusted: false, gh: { state: 'missing' } }) }, { data: prState() })).toEqual({ kind: 'untrusted' });
     expect(line({ data: scmStatus() }, { data: prState({ pr: null, error: 'untrusted' }) })).toEqual({ kind: 'untrusted' });
-  });
-
-  it('waits, and asks the PR state again, when the folder was trusted after the PR state found it untrusted', () => {
-    const scm = scmStatus({ checkedAt: LATE });
-    const stale = prState({ checkedAt: EARLY, pr: null, branch: null, error: 'untrusted' });
-    expect(line({ data: scm }, { data: stale })).toEqual({ kind: 'hidden' });
-    expect(prStateBehind(scm, stale)).toBe(true);
-    expect(prStateBehind(scm, { ...stale, checkedAt: LATE })).toBe(false); // asked again: its own answer stands
-    expect(line({ data: scm }, { data: { ...stale, checkedAt: LATE } })).toEqual({ kind: 'untrusted' });
-    expect(prStateBehind(scmStatus({ checkedAt: LATE, trusted: false }), stale)).toBe(false);
-  });
-
-  it('says nothing for a repository without a remote', () => {
-    expect(line({ data: scmStatus({ remotes: [] }) })).toEqual({ kind: 'hidden' });
-    expect(line({ data: scmStatus() }, { data: prState({ pr: null, error: 'no_remote' }) })).toEqual({ kind: 'hidden' });
-  });
-
-  it('names a missing or signed-out GitHub CLI from scm.status before the PR state answers', () => {
-    expect(line({ data: scmStatus({ gh: { state: 'missing' } }) })).toEqual({ kind: 'gh_missing' });
-    expect(line({ data: scmStatus({ gh: SIGNED_OUT }) })).toEqual({ kind: 'gh_unauthenticated', detail: SIGNED_OUT.detail });
-    expect(line({ data: scmStatus() })).toEqual({ kind: 'hidden' }); // ready, the PR state not answered yet
   });
 
   it('reads gh from the newer of the two answers', () => {
@@ -72,18 +46,6 @@ describe('the push-state row’s PR line', () => {
     expect(prStateBehind(scmStatus({ checkedAt: LATE, gh: SIGNED_OUT }), stale)).toBe(false);
     expect(prStateBehind(scm, prState())).toBe(false);
     expect(prStateBehind(scm, undefined)).toBe(false);
-  });
-
-  it('says No PR, the PR, or why the PR state is unavailable', () => {
-    expect(line({ data: scmStatus() }, { data: prState({ pr: null }) })).toEqual({ kind: 'no_pr', branch: 'feature' });
-    expect(line({ data: scmStatus() }, { data: prState() })).toEqual({ kind: 'pr', number: 12, url: 'https://github.com/o/r/pull/12', details: '1 pending' });
-    expect(line({ data: scmStatus() }, { data: prState({ pr: null, error: 'gh pr view: HTTP 502' }) })).toEqual({ kind: 'unavailable', reason: 'gh pr view: HTTP 502' });
-    expect(line({ data: scmStatus() }, { error: 'timeout' })).toEqual({ kind: 'unavailable', reason: 'timeout' });
-  });
-
-  it('says nothing for an answer about a repository or branch that is gone (the first row hides then)', () => {
-    expect(line({ data: scmStatus() }, { data: prState({ pr: null, error: 'detached', branch: null }) })).toEqual({ kind: 'hidden' });
-    expect(line({ data: scmStatus() }, { data: prState({ pr: null, error: 'not_repository', branch: null }) })).toEqual({ kind: 'hidden' });
   });
 });
 

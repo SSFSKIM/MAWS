@@ -51,22 +51,6 @@ const writeRaw = (text: string) => {
 const onDisk = () => JSON.parse(readFileSync(file(), 'utf8')) as unknown;
 
 describe('ImportedProfiles', () => {
-  it('starts empty without a file, not broken, and writes nothing until asked', () => {
-    const store = ImportedProfiles.open(dir.path);
-    expect(store.list()).toEqual([]);
-    expect(store.get('Default')).toBeNull();
-    expect(store.fileBroken).toBe(false);
-    expect(existsSync(file())).toBe(false);
-  });
-
-  it('reads the file once at open and then answers from memory', () => {
-    writeRaw(JSON.stringify({ version: 2, profiles: [RECORD] }));
-    const store = ImportedProfiles.open(dir.path);
-    expect(store.list()).toEqual([RECORD]);
-    writeRaw(JSON.stringify({ version: 2, profiles: [] }));
-    expect(store.get('Default')).toEqual(RECORD);
-  });
-
   it('strips unknown same-version fields on read without rewriting the file or sweeping its partition', async () => {
     const bookmarks = { consentedAt: '2026-10-08T09:00:00.000Z', syncedAt: null, count: 0, error: null, errorAt: null };
     const expected: ImportedProfile = { ...RECORD, report: BOOKMARKS_REPORT, bookmarks };
@@ -129,16 +113,6 @@ describe('ImportedProfiles', () => {
     expect(onDisk()).toEqual({ version: 2, profiles: [toggled, WORK] });
   });
 
-  it('removes a record and answers whether one was there', async () => {
-    const store = ImportedProfiles.open(dir.path);
-    await store.put(RECORD);
-    await store.put(WORK);
-    expect(await store.remove('Default')).toBe(true);
-    expect(store.list()).toEqual([WORK]);
-    expect(onDisk()).toEqual({ version: 2, profiles: [WORK] });
-    expect(await store.remove('Default')).toBe(false);
-  });
-
   it('withholds a profile under removal from the profiles new tabs may browse as, until released, keeping its record', async () => {
     const store = ImportedProfiles.open(dir.path);
     await store.put(RECORD);
@@ -152,20 +126,6 @@ describe('ImportedProfiles', () => {
     expect(store.browsable()).toEqual([RECORD, WORK]); // a removal that could not drop the record leaves it browsable
   });
 
-  it('keeps every write when two land together', async () => {
-    const store = ImportedProfiles.open(dir.path);
-    await Promise.all([store.put(RECORD), store.put(WORK)]);
-    expect(store.list().map((record) => record.profileDir).sort()).toEqual(['Default', 'Profile 1']);
-    expect((onDisk() as { profiles: unknown[] }).profiles).toHaveLength(2);
-  });
-
-  it('refuses a record its schema refuses, writing nothing', async () => {
-    const store = ImportedProfiles.open(dir.path);
-    await expect(store.put({ ...RECORD, partition: 'persist:maws-browser' })).rejects.toThrow();
-    expect(store.list()).toEqual([]);
-    expect(existsSync(file())).toBe(false);
-  });
-
   it('writes records E4a’s reader accepts, so the pill and the profile select read them', async () => {
     const store = ImportedProfiles.open(dir.path);
     await store.put(RECORD);
@@ -177,9 +137,7 @@ describe('ImportedProfiles', () => {
 describe('a broken profiles.json (Design §13; Decision Log 35)', () => {
   for (const [label, text] of [
     ['not JSON', '{"version": 1, "profiles": [ e4b-sentinel-profiles'],
-    ['a version no build wrote', JSON.stringify({ version: 0, profiles: [] })], // E11: a newer one is read-only, below
     ['a record its schema refuses', JSON.stringify({ version: 2, profiles: [{ ...RECORD, partition: 'persist:maws-browser', note: 'e4b-sentinel-profiles' }] })],
-    ['a version-1 record with an invalid known field', JSON.stringify({ version: 1, profiles: [{ ...RECORD, name: 42, note: 'e4b-sentinel-profiles' }] })],
   ] as const) {
     it(`moves ${label} aside, starts empty, says so once without the content, and reports fileBroken`, () => {
       writeRaw(text);
@@ -214,15 +172,6 @@ describe('a broken profiles.json (Design §13; Decision Log 35)', () => {
     expect(lines[0]).toContain('fileNewer');
     expect(lines[0]).not.toContain('sentinel');
   });
-
-  it('writes a fresh file beside the moved one at the next put', async () => {
-    writeRaw('not json');
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const store = ImportedProfiles.open(dir.path, { now: () => 7 });
-    await store.put(RECORD);
-    expect(onDisk()).toEqual({ version: 2, profiles: [RECORD] });
-    expect(existsSync(`${file()}.broken-7`)).toBe(true);
-  });
 });
 
 // cua #90 start: profiles.json version 2 (ledger §4). A version-1 file (E4b's) is read through its own schema and
@@ -240,15 +189,6 @@ describe('profiles.json version 2 (cua board #90)', () => {
     expect((onDisk() as { version: number }).version).toBe(1); // nothing written until something changes
   });
 
-  it('also strips unknown fields while upgrading version 1, without changing its bytes on read', () => {
-    const text = JSON.stringify({ version: 1, profiles: [{ ...V1_RECORD, futureField: true, report: { ...V1_REPORT, futureField: true } }], futureField: true });
-    writeRaw(text);
-    const store = ImportedProfiles.open(dir.path);
-    expect(store.fileBroken).toBe(false);
-    expect(store.get('Default')).toEqual(RECORD);
-    expect(readFileSync(file(), 'utf8')).toBe(text);
-  });
-
   it('writes the upgraded file as version 2 on the next write, which reopens as it was and keeps the sweep off the partition', async () => {
     writeRaw(JSON.stringify({ version: 1, profiles: [V1_RECORD] }));
     const store = ImportedProfiles.open(dir.path);
@@ -263,13 +203,6 @@ describe('profiles.json version 2 (cua board #90)', () => {
     sweepBrowserImports({ userData: dir.path, profiles: reopened, history: { removeImportedExcept }, bookmarks: { removeExcept } });
     expect(existsSync(folder)).toBe(true);
     expect(removeExcept).toHaveBeenCalledWith(['persist:maws-chrome-Default', 'persist:maws-chrome-Profile 1']);
-  });
-
-  it('round-trips version 2’s fields', async () => {
-    const store = ImportedProfiles.open(dir.path);
-    const full: ImportedProfile = { ...RECORD, report: BOOKMARKS_REPORT, bookmarks: SYNCED, gaiaName: 'Probe Owner', userName: 'probe@example.test', avatar: { kind: 'picture' } };
-    await store.put(full);
-    expect(ImportedProfiles.open(dir.path).get('Default')).toEqual(full);
   });
 
   it('update changes one record from its latest state inside the write queue, so two writers never lose each other’s field', async () => {

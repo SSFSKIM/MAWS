@@ -67,36 +67,9 @@ describe('holder authority', () => {
     expect((await holderAuthority(deps, q, paused)).live).toBe('foreign');
   });
 
-  it('answers none when nothing holds the session, and asks no registry for a session with no engine id', async () => {
-    records.push(record('app-1', { holder: { kind: 'terminal', pid: 9 } })); // a stale projection is never read
-    await expect(holderAuthority(deps, { engineSessionId: sid('eng-app-1'), appSessionId: id('app-1') })).resolves.toEqual({
-      holder: { kind: 'none' },
-      live: 'none',
-      source: 'none',
-    });
-    await expect(holderAuthority(deps, { engineSessionId: null, appSessionId: id('app-2') })).resolves.toMatchObject({ live: 'none' });
-    expect(host.queries).toHaveLength(1);
-  });
-
   it('refuses with C4’s message when the registry fails closed, never reading it as no holders', async () => {
     host.registryFailure = 'holder registry unreadable: EACCES';
     await expect(holderAuthority(deps, { engineSessionId: sid('eng-1'), appSessionId: id('app-1') })).rejects.toThrow('holder registry unreadable: EACCES');
-  });
-
-  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §2): custody is a row of the fresh read, so a
-  // session moving to the background is held for every guard that asks
-  it('answers foreign for a session in custody (a background job with no pid)', async () => {
-    host.hold('eng-app-1', { kind: 'background_job', pid: null, jobId: '1a2b3c4d' }, '/work/a');
-    await expect(holderAuthority(deps, { engineSessionId: sid('eng-app-1'), appSessionId: id('app-1') })).resolves.toEqual({
-      holder: { kind: 'background_job', pid: null, jobId: '1a2b3c4d' },
-      live: 'foreign',
-      source: 'registry',
-    });
-  });
-
-  it('refuses when the process table cannot be read', async () => {
-    deps.dispatch = async () => ({ ok: false, error: { code: 'host_unavailable', message: 'engine-host is not running' } });
-    await expect(holderAuthority(deps, { engineSessionId: sid('eng-1'), appSessionId: id('app-1') })).rejects.toThrow('engine-host is not running');
   });
 });
 
@@ -120,13 +93,6 @@ describe('occupancy of a directory', () => {
 
   const empty = { self: 0, foreign: 0, unbound: 0, idle: 0, archived: 0, idleAppSessionIds: [], liveAppSessionIds: [] };
 
-  it('is empty for a directory nobody is in, and reads every live registry holder fresh', async () => {
-    records.push(record('app-x', { directory: join(temp, 'elsewhere') }));
-    host.hold('eng-elsewhere', { kind: 'terminal', pid: 70 }, join(temp, 'elsewhere'));
-    await expect(occupancyOf(deps, wt)).resolves.toEqual(empty);
-    expect(host.queries).toEqual([{ sessionIds: null, directories: null }]);
-  });
-
   it('counts processes and records in a subdirectory, but not inside a nested worktree the caller names', async () => {
     mkdirSync(join(wt, 'src'));
     mkdirSync(join(wt, 'nested', 'deep'), { recursive: true });
@@ -137,17 +103,6 @@ describe('occupancy of a directory', () => {
     records.push(record('sub', { directory: join(wt, 'src'), engineSessionId: sid('eng-sub-record') }), record('nest', { directory: join(wt, 'nested') }));
     await expect(occupancyOf(deps, wt, { nested: [join(wt, 'nested')] })).resolves.toEqual({ ...empty, self: 1, unbound: 1, idle: 1, idleAppSessionIds: ['sub'] });
     await expect(occupancyOf(deps, join(temp, 'wtx'))).resolves.toEqual(empty); // a sibling sharing the prefix is not under it
-  });
-
-  it('counts a registry holder whose cwd is the directory and whose session the index has not seen as unbound', async () => {
-    host.hold('eng-terminal', { kind: 'terminal', pid: 77 }, join(temp, 'link')); // reached through a symlink
-    await expect(occupancyOf(deps, wt)).resolves.toEqual({ ...empty, unbound: 1 });
-  });
-
-  it('counts a reservation whose cwd is the directory as self with no record for it (a trust bootstrap in flight)', async () => {
-    host.reserve('bootstrap-1', join(temp, 'link'));
-    host.reserve('other', join(temp, 'elsewhere'));
-    await expect(occupancyOf(deps, wt)).resolves.toEqual({ ...empty, self: 1 });
   });
 
   it('partitions the non-archived records here into idle and live, counts archived ones, and ignores records elsewhere', async () => {

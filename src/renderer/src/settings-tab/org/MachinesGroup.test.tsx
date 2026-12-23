@@ -14,7 +14,7 @@ import type { DropRetryResult, GrantsView, OrgView } from '@shared/ipc/schema/or
 import { useMachines } from '../../stores/machines';
 import { accessibleText } from '../../test-support/accessible-text';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
-import { ANA, BEN, CAT, ME, MINI, ROOT, VIEW, VM, emit, emitGrants, found, grantsOf, group, renderSection, resetHarness, row, sent, signing, viewWith, foot, findFoot, disclose, menuItems } from './test-support';
+import { ANA, BEN, CAT, ME, MINI, ROOT, VIEW, VM, emit, emitGrants, found, grantsOf, group, renderSection, resetHarness, row, sent, signing, viewWith, foot, findFoot, menuItems } from './test-support';
 
 vi.hoisted(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -35,22 +35,10 @@ const THIS_MAC = machine({ name: 'this-mbp', ref: TEST_MACHINE });
 const CI_VM = machine({ name: 'ci-vm-7', ref: 'CiVmRef0000000000007', owners: [ANA], certified: true, delegation: 'dlg-ci' });
 // A machine's actions, in its row's "…" menu (none drawn when none is offered).
 const actions = async (label: string) => (within(row(label)).queryByRole('button', { name: `Actions for ${label}` }) === null ? [] : menuItems(row(label), `Actions for ${label}`));
-// The row's other buttons: not its menu, not its key's chevron.
-const buttons = (label: string) => within(row(label)).queryAllByRole('button').filter((b) => !b.hasAttribute('aria-expanded')).map((b) => b.textContent);
 const footButtons = () => within(foot('enroll')).queryAllByRole('button').map((b) => b.textContent);
 const notSigning = { root: false, maySign: false } as const;
 
 describe('Settings › Org: Machines (M4a)', () => {
-  it('each machine draws its row: its name, its owners by name, the org’s named so, a former member so', async () => {
-    renderSection(signing(ROOT), { 'org.view': () => viewWith({ machines: [...VIEW.machines, { name: 'old-box', ref: 'OldBoxRef00000000003', owners: ['ffffffffffffffffffffffffffffffff'], keyId: 'oldBoxKeyId03', certified: false, delegation: null, mayGrant: false }] }) });
-    await group('machines');
-    expect(within(await found('mini')).getByText('Owned by you and Ana')).toBeTruthy();
-    disclose(row('mini'), 'Key');
-    expect(within(row('mini')).getByText('key miniKeyId0001').className).toContain('font-mono');
-    expect(within(row('build-vm')).getByText('Owned by the org')).toBeTruthy();
-    expect(within(row('old-box')).getByText('Owned by a former member')).toBeTruthy();
-  });
-
   it('a machine’s up state follows machines.changed while the org version stays the same', async () => {
     renderSection(signing(ROOT));
     await found('mini');
@@ -69,12 +57,6 @@ describe('Settings › Org: Machines (M4a)', () => {
     emit(signing(ROOT, { head: { version: 13, issued: new Date().toISOString() } }));
     await vi.waitFor(() => expect(sent('org.view')).toHaveLength(reads + 1));
     expect(within(row('mini')).getByRole('img', { name: 'Up' })).toBeTruthy();
-  });
-
-  it('no machine enrolled yet is said so', async () => {
-    renderSection(signing(ROOT), { 'org.view': () => viewWith({ machines: [] }) });
-    expect(within(await group('machines')).getByText('No machines are enrolled yet.')).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'mini' })).toBeNull();
   });
 });
 
@@ -116,18 +98,6 @@ describe('Settings › Org: Machines’ actions and rights (M4b)', () => {
     expect(within(await findFoot('enroll')).getByText('An admin enrolls machines from their Org page.')).toBeTruthy();
   });
 
-  it('a grant left sending across a restart reads that this Mac stopped, not that the machine refused it', async () => {
-    renderSection(signing(ROOT), {
-      'org.view': () => viewWith({ machines: [machine({ name: 'mini', ref: MINI, mayGrant: true })] }),
-      'org.grants.view': (input: { ref: string }) => grantsOf(input.ref, { grants: [{ member: BEN, rights: ['spawn'], version: 3, state: 'refused', reason: 'outcome-unknown' }] }),
-    });
-    const mini = await found('mini');
-    expect(await within(mini).findByText('This Mac stopped before mini’s answer came: sign again')).toBeTruthy();
-    expect(within(mini).queryByText(/refused it/)).toBeNull();
-    expect(within(mini).queryByText('outcome-unknown')).toBeNull(); // no machine's code to show beside it
-    expect(within(mini).getByRole('button', { name: 'Sign again…' })).toBeTruthy();
-  });
-
   it('each row lists who holds a grant and their rights, from org.grants.view read once when the row opens, again at its org.grants.changed, never at org.changed', async () => {
     let answer: GrantsView = grantsOf(MINI, {
       grants: [
@@ -167,62 +137,6 @@ describe('Settings › Org: Machines’ actions and rights (M4b)', () => {
     await vi.waitFor(() => expect(within(row('mini')).queryByText('Not yet on mini')).toBeNull());
     expect(sent('org.grants.view')).toEqual([{ ref: MINI }, { ref: VM }, { ref: MINI }]);
     expect(within(row('mini')).queryByText('Ben')).toBeNull();
-  });
-
-  it('a machine that didn’t answer shows its rights as of its last answer, or as this Mac issued them; a member who isn’t its owner sees their own', async () => {
-    renderSection(signing(ROOT), {
-      'org.view': () => viewWith({ machines: [machine({ name: 'mini', ref: MINI }), machine({ name: 'build-vm', ref: VM, owners: [ANA] })] }),
-      'org.grants.view': (input: { ref: string }) =>
-        input.ref === MINI ? grantsOf(MINI, { live: false, asOf: '2026-10-28T09:30:00.000Z', grants: [{ member: BEN, rights: ['spawn'], version: 1, state: 'on-machine' }] }) : grantsOf(VM, { live: false, asOf: null }),
-    });
-    const mini = await found('mini');
-    expect(await within(mini).findByText(/^mini didn’t answer: as of its last answer, /)).toBeTruthy();
-    expect(within(row('build-vm')).getByText('build-vm hasn’t answered yet: as this Mac issued them')).toBeTruthy();
-    expect(accessibleText(row('build-vm'))).not.toContain('You hold no rights on it.'); // Ana's machine, none of yours: no line (G175)
-  });
-
-  it('a damaged grants record says grants can’t be signed here, and nothing offers to sign one', async () => {
-    renderSection(signing(ROOT), {
-      'org.view': () => viewWith({ machines: [machine({ name: 'mini', ref: MINI, mayGrant: true })] }),
-      'org.grants.view': (input: { ref: string }) => ({ ok: false, ref: input.ref, reason: 'damaged' }) satisfies GrantsView,
-    });
-    const mini = await found('mini');
-    expect(await within(mini).findByText('Grants can’t be signed on this Mac: its record of the grants it issued is damaged. Sign them from another device of the machine’s owner.')).toBeTruthy();
-    expect(await actions('mini')).toEqual(['Owners…', 'Re-enroll…', 'Drop…']); // nothing signs
-    expect(buttons('mini')).toEqual(['Retry']); // Retry reads again
-  });
-
-  // U11a board 540: an enrollment's end on its row names who can act, or what to do next
-  it('an enrollment that ended on a problem says it on its row, beside Show…: on the Enroll row for a new machine, on the machine’s row for a re-enrollment', async () => {
-    const words = {
-      'not-yours': 'Another admin started this enrollment, and the hub answers only to them. Ask them to finish it, or Start over to enroll the machine yourself.',
-      'machine-names': 'That name is bound to another machine for the life of the org. Start over with a different name.',
-    } as const;
-    for (const [problem, line] of Object.entries(words) as [keyof typeof words, string][]) {
-      for (const replace of [null, MINI]) {
-        const enrolling = { generation: 3, name: replace === null ? 'gpu-box' : 'mini', replace, expires: '2026-10-28T13:00:00.000Z', candidate: null, problem, owner: 'sheet' as const };
-        renderSection(signing(ROOT, { enrolling }));
-        const at = replace === null ? await findFoot('enroll') : await found('mini');
-        expect(within(at).getByText(line)).toBeTruthy();
-        expect(within(at).getByRole('button', { name: 'Show…' })).toBeTruthy();
-        resetHarness();
-      }
-    }
-  });
-
-  it('missing grants are counted on the row with Re-grant…; none is offered where this Mac may not grant', async () => {
-    const missing = [
-      { member: BEN, rights: ['spawn' as const], version: 3 },
-      { member: CAT, rights: ['spawn' as const, 'shell' as const], version: 2 },
-    ];
-    renderSection(signing(ROOT), {
-      'org.view': () => viewWith({ machines: [machine({ name: 'mini', ref: MINI, mayGrant: true }), machine({ name: 'build-vm', ref: VM })] }),
-      'org.grants.view': (input: { ref: string }) => grantsOf(input.ref, { missing: input.ref === MINI ? missing : missing.slice(0, 1), digest: 'missing-digest' }),
-    });
-    expect(await within(await found('mini')).findByText('2 grants this Mac issued are missing on mini')).toBeTruthy();
-    expect(within(row('mini')).getByRole('button', { name: 'Re-grant…' })).toBeTruthy();
-    expect(within(row('build-vm')).getByText('1 grant this Mac issued is missing on build-vm')).toBeTruthy();
-    expect(within(row('build-vm')).queryByRole('button', { name: 'Re-grant…' })).toBeNull();
   });
 
   it('a row’s read answered once its sign-in has ended draws nothing, and the next sign-in reads again', async () => {

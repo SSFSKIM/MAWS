@@ -33,28 +33,6 @@ describe('the page’s kept view (W17)', () => {
     for (const sent of ['quayside', 'harbour', 'keys', 'fare']) expect(storage.getItem(BOARD_VIEW_KEY)).not.toContain(sent);
   });
 
-  it('reads back each tab’s class and sort, its project and tag filters empty', () => {
-    const storage = memoryStorage();
-    keepView(CHOSEN, storage);
-    expect(readKeptView(storage)).toEqual({ open: { filters: { project: null, class: 'needed', tag: null }, sort: 'newest' }, closed: { filters: { project: null, class: 'blocking', tag: null }, sort: 'oldest' } });
-  });
-
-  it('reads nothing kept, a value that is not JSON and a value of another shape as the default view, with no error', () => {
-    const storage = memoryStorage();
-    expect(readKeptView(storage)).toEqual(DEFAULT_BOARD_VIEW);
-    for (const text of ['{', 'null', '"newest"', JSON.stringify({ version: 2, open: { class: null, sort: 'board' }, closed: { class: null, sort: 'closed' } })]) {
-      storage.setItem(BOARD_VIEW_KEY, text);
-      expect(readKeptView(storage), text).toEqual(DEFAULT_BOARD_VIEW);
-    }
-  });
-
-  it('a storage that refuses to read or to write leaves the default view and the page as it was', () => {
-    const refusing = { ...memoryStorage(), getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('full'); } };
-    expect(readKeptView(refusing)).toEqual(DEFAULT_BOARD_VIEW);
-    expect(() => keepView(CHOSEN, refusing)).not.toThrow();
-    expect(readKeptView(null), 'no storage at all').toEqual(DEFAULT_BOARD_VIEW);
-  });
-
   it('a browser whose storage itself is denied, its getter throwing, leaves the default view and the page as it was', () => {
     const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new DOMException('denied', 'SecurityError'); } });

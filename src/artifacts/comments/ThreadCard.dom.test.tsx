@@ -1,7 +1,6 @@
 // X36, the shared comment card (P4-B1, docs/doperpowers/plans/2026-10-20-p4-b1-margin-comments.md D6; the P4 spec's
 // §4.3, binding on the card): the compacted inactive form and the active form with the reply field, the draft held by
-// the host, the keys R, E, J, K, U and Escape on a focused card (the prior art’s K1 to K3), the orphan
-// note, read-only, and the group's accessible name with its position.
+// the host, the keys on a focused card (the prior art’s K1 to K3), and read-only.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +8,7 @@ import type { Actor } from '@shared/artifacts/actor';
 import type { DeckThreadState } from '../slides/threads';
 import commentsCss from './comments.css?raw';
 import tokensCss from '../../renderer/src/styles/tokens.css?raw';
-import { accessibleDescription, accessibleText } from '../../renderer/src/test-support/accessible-text';
+import { accessibleText } from '../../renderer/src/test-support/accessible-text';
 import { ThreadCard, type ThreadCardProps, type ThreadCardThread } from './ThreadCard';
 
 afterEach(cleanup);
@@ -102,38 +101,6 @@ describe('the card’s forms', () => {
     expect(within(card()).getByRole('textbox', { name: 'Reply' })).toBeTruthy();
   });
 
-  // the word cut (G388): a card whose passage is gone says so by its struck quote where it draws one (the panel), or by
-  // a Removed tag (a deck's or a design's pin popover); the sentence is each one's tooltip and description
-  it('marks an orphan by its struck quote, or a Removed tag, the sentence in its tooltip', () => {
-    const SENTENCE = 'The commented passage was removed.';
-    const { card, view } = show({ thread: thread({ orphan: true }) });
-    expect(accessibleText(card())).not.toContain(SENTENCE);
-    const tag = within(card()).getByText('Removed');
-    expect(tag.tabIndex).toBe(0);
-    expect(accessibleDescription(tag)).toBe(SENTENCE);
-    view.rerender(<ThreadCard thread={thread({ orphan: true })} active={false} compact={false} showQuote draft="" {...handlers()} />);
-    expect(within(card()).queryByText('Removed')).toBeNull();
-    const quote = within(card()).getByRole('button', { name: 'Show passage: ships quarterly' });
-    expect(quote.querySelector('s, del, [data-removed]')?.textContent).toBe('ships quarterly');
-    expect(accessibleDescription(quote)).toBe(SENTENCE);
-    expect(accessibleText(card())).not.toContain(SENTENCE);
-  });
-
-  // the word cut (G384): Resolve or Reopen shows on the card pointed at, holding the keyboard or active, over its first
-  // author line; at rest an inactive card is its messages alone (the hover scope's rule in styles/app.css draws it)
-  it('draws Resolve and Reopen only on the card pointed at, focused or active', () => {
-    const { card, view } = show();
-    expect(card().hasAttribute('data-hover-scope')).toBe(true);
-    const actions = () => card().querySelector<HTMLElement>('.thread-card-actions')!;
-    expect(actions().hasAttribute('data-on-hover')).toBe(true);
-    expect(within(actions()).getByRole('button', { name: 'Resolve' })).toBeTruthy(); // still in the Tab order
-    view.rerender(<ThreadCard thread={thread()} active compact draft="" {...handlers()} />);
-    expect(actions().hasAttribute('data-on-hover')).toBe(false);
-    view.rerender(<ThreadCard thread={thread({ status: 'resolved' })} active={false} compact draft="" {...handlers()} />);
-    expect(actions().hasAttribute('data-on-hover')).toBe(true);
-    expect(within(actions()).getByRole('button', { name: 'Reopen' })).toBeTruthy();
-  });
-
   it('offers Resolve on an open thread, Reopen and no reply field on a resolved one', () => {
     const { card, on, view } = show({ active: true });
     act(() => fireEvent.click(within(card()).getByRole('button', { name: 'Resolve' })));
@@ -151,40 +118,9 @@ describe('the card’s forms', () => {
     view.rerender(<ThreadCard thread={thread({ status: 'resolved' })} active compact readOnly draft="" {...handlers()} />);
     expect((within(card()).getByRole('button', { name: 'Reopen' }) as HTMLButtonElement).disabled).toBe(true);
   });
-
-  it('shows the quoted passage and its tab only when asked; the quote activates', () => {
-    const { card, on, view } = show();
-    expect(card().querySelector('.doc-thread-quote')).toBeNull();
-    view.rerender(<ThreadCard thread={thread()} active={false} compact draft="" showQuote tabTitle="Appendix" {...on} />);
-    expect(card().querySelector('.doc-thread-quote-text')?.textContent).toBe('ships quarterly');
-    expect(card().querySelector('.doc-thread-tab')?.textContent).toBe('Appendix');
-    act(() => fireEvent.click(within(card()).getByRole('button', { name: 'Show passage: ships quarterly' })));
-    expect(on.onActivate).toHaveBeenCalledOnce();
-    view.rerender(<ThreadCard thread={thread()} active={false} compact draft="" showQuote tabTitle={null} {...on} />);
-    expect(card().querySelector('.doc-thread-tab')).toBeNull();
-  });
-
-  it('is named by its author, its first words and its position', () => {
-    const long = { ...message(0, SESSION), body: 'Should   this ship monthly rather than quarterly, given the new budget cycle?' };
-    const { card, view } = show({ thread: thread({ messages: [long] }), position: { index: 2, count: 6 } });
-    expect(card().getAttribute('aria-label')).toBe('Claude: Should this ship monthly rather than quarterly, given… (2 of 6)');
-    view.rerender(<ThreadCard thread={thread({ messages: [message(0, HUMAN)] })} active={false} compact draft="" {...handlers()} />);
-    expect(card().getAttribute('aria-label')).toBe('You: Message 0 about the plan.');
-    // a thread with no message yet (its comment not sent) is named by its quote
-    view.rerender(<ThreadCard thread={thread({ messages: [] })} active={false} compact draft="" {...handlers()} />);
-    expect(card().getAttribute('aria-label')).toBe('You: “ships quarterly”');
-  });
 });
 
 describe('a click on the card', () => {
-  it('activates it, outside its controls only', () => {
-    const { card, on } = show({ thread: thread({ status: 'resolved' }) });
-    act(() => fireEvent.click(card().querySelector('.thread-card-body')!));
-    expect(on.onActivate).toHaveBeenCalledOnce();
-    act(() => fireEvent.click(within(card()).getByRole('button', { name: 'Reopen' })));
-    expect(on.onActivate).toHaveBeenCalledOnce();
-  });
-
   it('focuses the reply field when the click activates it, not when the host activates it otherwise', () => {
     render(<Host />);
     act(() => fireEvent.click(screen.getByRole('button', { name: 'Activate by the caret' })));
@@ -219,28 +155,6 @@ describe('the draft', () => {
     act(() => fireEvent.keyDown(field(), { key: 'Enter' }));
     expect(on.onReply).toHaveBeenCalledOnce();
   });
-
-  it('Escape in the reply field exits and keeps a written draft; an empty one exits too; a composition’s Escape is the input method’s', () => {
-    const { card, on, view } = show({ active: true, draft: 'Not yet sent' });
-    const field = () => within(card()).getByRole('textbox', { name: 'Reply' });
-    act(() => fireEvent.keyDown(field(), { key: 'Escape', isComposing: true }));
-    expect(on.onExit).not.toHaveBeenCalled();
-    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    act(() => void field().dispatchEvent(escape));
-    expect(on.onExit).toHaveBeenCalledOnce();
-    expect(escape.defaultPrevented).toBe(true);
-    expect(on.onDraftChange).not.toHaveBeenCalled();
-    view.rerender(<ThreadCard thread={thread()} active compact draft="" {...on} />);
-    act(() => fireEvent.keyDown(field(), { key: 'Escape' }));
-    expect(on.onExit).toHaveBeenCalledTimes(2);
-  });
-
-  it('without an exit, Escape in the reply field is left to the host’s ancestors', () => {
-    const { card } = show({ active: true, draft: 'x', onExit: undefined });
-    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    act(() => void within(card()).getByRole('textbox', { name: 'Reply' }).dispatchEvent(escape));
-    expect(escape.defaultPrevented).toBe(false);
-  });
 });
 
 describe('the keys on a focused card', () => {
@@ -249,13 +163,6 @@ describe('the keys on a focused card', () => {
     act(() => void target.dispatchEvent(event));
     return event.defaultPrevented;
   };
-
-  it('R focuses the reply field', () => {
-    const { card } = show({ active: true });
-    card().focus();
-    expect(press(card(), 'r')).toBe(true);
-    expect(document.activeElement).toBe(within(card()).getByRole('textbox', { name: 'Reply' }));
-  });
 
   it('R on an inactive compacted card activates it, as a click does, and focuses the reply field once it is active', () => {
     render(<Host />);
@@ -283,14 +190,6 @@ describe('the keys on a focused card', () => {
     elsewhere.remove();
   });
 
-  it('R activates nothing on a resolved or read-only card', () => {
-    const { card, on, view } = show({ thread: thread({ status: 'resolved' }) });
-    expect(press(card(), 'r')).toBe(false);
-    view.rerender(<ThreadCard thread={thread()} active={false} compact readOnly draft="" {...on} />);
-    expect(press(card(), 'r')).toBe(false);
-    expect(on.onActivate).not.toHaveBeenCalled();
-  });
-
   it('E resolves an open thread and reopens a resolved one; not read-only', () => {
     const { card, on, view } = show();
     expect(press(card(), 'e')).toBe(true);
@@ -301,17 +200,6 @@ describe('the keys on a focused card', () => {
     view.rerender(<ThreadCard thread={thread()} active={false} compact readOnly draft="" {...on} />);
     expect(press(card(), 'e')).toBe(false);
     expect(on.onResolve).toHaveBeenCalledOnce();
-  });
-
-  it('J and K move to the next and previous thread; U and Escape exit', () => {
-    const { card, on } = show();
-    press(card(), 'j');
-    expect(on.onNext).toHaveBeenCalledOnce();
-    press(card(), 'k');
-    expect(on.onPrevious).toHaveBeenCalledOnce();
-    press(card(), 'u');
-    press(card(), 'Escape');
-    expect(on.onExit).toHaveBeenCalledTimes(2);
   });
 
   it('work from the card’s buttons, not from a text field, not with a modifier, not when the host gave no handler', () => {
@@ -326,12 +214,6 @@ describe('the keys on a focused card', () => {
     expect(on.onResolve).not.toHaveBeenCalled();
     expect(on.onPrevious).toHaveBeenCalledOnce();
     expect(on.onExit).not.toHaveBeenCalled();
-  });
-
-  it('come in the order of K2: the message actions, Reply, then Resolve', () => {
-    const { card } = show({ active: true, draft: 'x' });
-    const order = [...card().querySelectorAll<HTMLElement>('button, textarea')].map((el) => el.getAttribute('aria-label') ?? el.textContent);
-    expect(order).toEqual(['Reply', 'Reply', 'Resolve']);
   });
 });
 

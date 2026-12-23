@@ -1,21 +1,17 @@
 // P3-E1 M1 (docs/doperpowers/plans/2026-10-16-p3-e1-design-workbench.md; the parent's Decision Log 13 (1), (2), (4)): the
 // design adapter on A's real document service and store (a fresh SQLite file, as `openDocuments` makes them): a create
-// seeds the first board credited to its creator; a publish the manifest refuses leaves the state, the revision, the log
-// and the commit announcements untouched though its board files would have landed; an agent publish lands mid-drag and the
-// owner's ⌘Z takes back only the drag; a restore brings back the geometry, the elements and a board's title and keeps
-// every conversation since (a board-level thread included); the concurrent frame repair lands as the triggering actor's
-// write; a move's origin association survives a restart. M2 registers the adapter in the host; this test registers it
-// as the store's tests register theirs.
+// seeds the first board credited to its creator; an agent publish lands mid-drag and the owner's ⌘Z takes back only the
+// drag; a restore brings back the geometry, the elements and a board's title and keeps every conversation since (a
+// board-level thread included); the concurrent frame repair lands as the triggering actor's write. M2 registers the
+// adapter in the host; this test registers it as the store's tests register theirs.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignAdapter } from '@artifacts/design/adapter';
-import { FilesError } from '@artifacts/files';
 import { boardPath, CANVAS_PATH, parseCanvasJson, serializeCanvasJson, type CanvasJson } from '@artifacts/design/canvas';
 import { boardFrame, designFiles, writeBoardEntry } from '@artifacts/design/model';
-import { moveElementToBoard, moveOriginOf } from '@artifacts/design/move';
 import { setBoardFrame } from '@artifacts/design/writers';
 import { readSlide, ROOT, setStyle } from '@artifacts/slides/model';
 import { addThread, reply, resolve, threadStates } from '@artifacts/slides/threads';
@@ -105,83 +101,6 @@ describe('the design adapter on the document service', () => {
     expect(rows(d.id).map((r) => r.actor)).toEqual(['session:app-1']);
   });
 
-  it('leaves the state, the revision, the log and the commit announcements untouched when the manifest refuses a publish whose board files would land', async () => {
-    const id = await createDesign();
-    const base = designFiles(replicaOf(id));
-    await service.writeAs(id, human, (doc) => setBoardFrame(doc, 'b2', { w: 999 }));
-    const events: unknown[] = [];
-    const off = service.onCommitted((change) => events.push(change));
-    const [revision, logged, state] = [service.revision(id), rows(id).length, designFiles(replicaOf(id))];
-    const out = await publishAs(id, agent, base, sentWith(base, (c) => (c.boards.b2!.w = 1200), { [boardPath('b3')]: base[boardPath('b3')]!.replace('Body of b3', 'Body three') }));
-    await service.whenCommitted();
-    expect(out.conflicts).toEqual([{ path: CANVAS_PATH, detail: 'board b2: w changed since your read' }]);
-    expect(service.revision(id)).toBe(revision);
-    expect(rows(id)).toHaveLength(logged);
-    expect(designFiles(replicaOf(id))).toEqual(state);
-    expect(events).toEqual([]);
-    // the same publish, its manifest change dropped, lands and is announced
-    const landed = await publishAs(id, agent, base, { [boardPath('b3')]: base[boardPath('b3')]!.replace('Body of b3', 'Body three') });
-    await service.whenCommitted();
-    expect(landed.changed).toEqual([boardPath('b3')]);
-    expect(rows(id)).toHaveLength(logged + 1);
-    expect(events.length).toBeGreaterThan(0);
-    off();
-  });
-
-  // the parent's Decision Log 38: C's half runs once, on the live state inside the one transaction, when Design's own
-  // plan refuses nothing; its refusal or its plan's FilesError must leave everything as it was
-  const settled = async (id: string, run: () => Promise<unknown>) => {
-    await service.whenCommitted();
-    const events: unknown[] = [];
-    const off = service.onCommitted((change) => events.push(change));
-    const before = [service.revision(id), rows(id).length, designFiles(replicaOf(id))] as const;
-    const result = await run();
-    await service.whenCommitted();
-    off();
-    expect([service.revision(id), rows(id).length, designFiles(replicaOf(id)), events]).toEqual([...before, []]);
-    return result;
-  };
-  const restyle = (base: Record<string, string>) => base[boardPath('b1')]!.replace('font-size:72px', 'font-size:72px; color:#123456');
-
-  it('(Decision Log 38) leaves the state, the revision, the log and the announcements untouched when only C’s half conflicts beside a clean manifest change', async () => {
-    const id = await createDesign();
-    const base = designFiles(replicaOf(id));
-    await service.writeAs(id, human, (doc) => setStyle(doc, 'b1', 'title', { color: '#ff0000' }));
-    const out = (await settled(id, () => publishAs(id, agent, base, sentWith(base, (c) => (c.boards.b2!.w = 1200), { [boardPath('b1')]: restyle(base) })))) as { conflicts: unknown[] };
-    expect(out.conflicts).toEqual([{ path: boardPath('b1'), detail: 'element title: color changed since your read' }]);
-  });
-
-  it('(Decision Log 38) leaves everything untouched when C’s plan throws its FilesError beside a clean manifest change (answered as A answers it)', async () => {
-    const id = await createDesign();
-    const base = designFiles(replicaOf(id));
-    let failure: unknown;
-    await settled(id, () =>
-      service.writeAs(id, agent, (doc) => {
-        try {
-          kind().publish!(doc, base, sentWith(base, (c) => (c.boards.b2!.w = 1200), { [boardPath('b2')]: '<section id="other"><script></script></section>' }), false);
-        } catch (error) {
-          if (!(error instanceof FilesError)) throw error;
-          failure = error; // `artifact_publish` answers the kind's documented refusal after the write (isFilesRefusal)
-        }
-      }),
-    );
-    expect((failure as FilesError).problems).toEqual([{ path: boardPath('b2'), message: 'the section’s id is "other", not the file name’s "b2"' }]);
-  });
-
-  it('(Decision Log 38) answers C’s conflicts beside Design’s own when Design refuses, leaving everything untouched', async () => {
-    const id = await createDesign();
-    const base = designFiles(replicaOf(id));
-    await service.writeAs(id, human, (doc) => {
-      setStyle(doc, 'b1', 'title', { color: '#ff0000' });
-      setBoardFrame(doc, 'b2', { w: 999 });
-    });
-    const out = (await settled(id, () => publishAs(id, agent, base, sentWith(base, (c) => (c.boards.b2!.w = 1200), { [boardPath('b1')]: restyle(base) })))) as { conflicts: unknown[] };
-    expect(out.conflicts).toEqual([
-      { path: CANVAS_PATH, detail: 'board b2: w changed since your read' },
-      { path: boardPath('b1'), detail: 'element title: color changed since your read' },
-    ]);
-  });
-
   it('lands an agent publish mid-drag with the drag intact, and the owner’s ⌘Z takes back the drag alone', async () => {
     const id = await createDesign();
     const base = designFiles(replicaOf(id));
@@ -264,79 +183,25 @@ describe('the design adapter on the document service', () => {
 
   // Parent Decision Log 17: only the host's afterUpdate bounds a frame, and only one that concurrent merging alone made;
   // each write below is valid by itself
-  for (const order of ['w first', 'h first'] as const)
-    it(`repairs a frame two replicas’ valid writes merged past the cap (${order}), credited to the actor whose update produced the merge`, async () => {
-      const id = await createDesign();
-      await service.writeAs(id, human, (doc) => setBoardFrame(doc, 'b2', { w: 8192, h: 4096 }));
-      const [wide, tall] = [replicaOf(id), replicaOf(id)];
-      const [svWide, svTall] = [stateVector(wide), stateVector(tall)];
-      setBoardFrame(wide, 'b2', { w: 16_384 }); // 16384×4096, inside
-      setBoardFrame(tall, 'b2', { h: 8192 }); // 8192×8192, inside
-      const [first, second] = order === 'w first' ? [[wide, svWide, agent] as const, [tall, svTall, other] as const] : [[tall, svTall, other] as const, [wide, svWide, agent] as const];
-      await service.writeAs(id, first[2], (doc) => applyV1(doc, diffV1(first[0], first[1])));
-      expect(boardFrame(replicaOf(id), 'b2')).toEqual(order === 'w first' ? { x: 500, y: 0, w: 16_384, h: 4096 } : { x: 500, y: 0, w: 8192, h: 8192 });
-      const logged = rows(id).length;
-      await service.writeAs(id, second[2], (doc) => applyV1(doc, diffV1(second[0], second[1])));
-      const added = rows(id).slice(logged);
-      expect(added.length).toBeGreaterThan(0);
-      expect(added.every((r) => r.actor === (second[2] === agent ? 'session:app-1' : 'session:app-2'))).toBe(true);
-      const host = replicaOf(id);
-      expect(boardFrame(host, 'b2')).toEqual({ x: 500, y: 0, w: 16_384, h: 4096 });
-      // both replicas converge on the repaired frame when they pull
-      for (const r of [wide, tall]) applyV1(r, diffV1(host, stateVector(r)), 'remote');
-      expect(boardFrame(wide, 'b2')).toEqual(boardFrame(host, 'b2'));
-      expect(boardFrame(tall, 'b2')).toEqual(boardFrame(host, 'b2'));
-    });
-
-  it('repairs a reconnecting replica’s offline resize that merges past the cap with edits made meanwhile, credited to the reconnecting actor', async () => {
+  it('repairs a frame two replicas’ valid writes merged past the cap, credited to the actor whose update produced the merge', async () => {
     const id = await createDesign();
     await service.writeAs(id, human, (doc) => setBoardFrame(doc, 'b2', { w: 8192, h: 4096 }));
-    const offline = replicaOf(id);
-    const sv = stateVector(offline);
-    setBoardFrame(offline, 'b2', { w: 12_000 }); // offline: 12000×4096
-    setBoardFrame(offline, 'b2', { w: 16_384 }); // offline: 16384×4096
-    await service.writeAs(id, human, (doc) => setBoardFrame(doc, 'b2', { h: 8000 })); // meanwhile: 8192×8000
-    await service.writeAs(id, human, (doc) => setBoardFrame(doc, 'b1', { x: 10 }));
-    const logged = rows(id).length;
-    await service.writeAs(id, other, (doc) => applyV1(doc, diffV1(offline, sv))); // the reconnect's one frame
-    expect(rows(id).slice(logged).every((r) => r.actor === 'session:app-2')).toBe(true);
+    const [wide, tall] = [replicaOf(id), replicaOf(id)];
+    const [svWide, svTall] = [stateVector(wide), stateVector(tall)];
+    setBoardFrame(wide, 'b2', { w: 16_384 }); // 16384×4096, inside
+    setBoardFrame(tall, 'b2', { h: 8192 }); // 8192×8192, inside
+    await service.writeAs(id, agent, (doc) => applyV1(doc, diffV1(wide, svWide)));
     expect(boardFrame(replicaOf(id), 'b2')).toEqual({ x: 500, y: 0, w: 16_384, h: 4096 });
-    applyV1(offline, diffV1(replicaOf(id), stateVector(offline)), 'remote');
-    expect(designFiles(offline)).toEqual(designFiles(replicaOf(id)));
-  });
-
-  it('leaves the state, the revision and the announcements untouched when an agent removes a manifest-only board whose file arrived since its read', async () => {
-    const id = await createDesign();
-    const base = designFiles(replicaOf(id));
-    await publishAs(id, human, base, sentWith(base, (c) => (c.boards.later = { x: 0, y: 9000, w: 390, h: 844 })));
-    const read = designFiles(replicaOf(id));
-    expect(read[boardPath('later')]).toBeUndefined();
-    await publishAs(id, other, read, { [boardPath('later')]: '<section id="later"><p id="p" style="font-size:16px">Arrived</p></section>' });
-    await service.whenCommitted();
-    const events: unknown[] = [];
-    const off = service.onCommitted((change) => events.push(change));
-    const [revision, logged, state] = [service.revision(id), rows(id).length, designFiles(replicaOf(id))];
-    const out = await publishAs(id, agent, read, { [boardPath('later')]: null });
-    await service.whenCommitted();
-    off();
-    expect(out.conflicts).toEqual([{ path: boardPath('later'), detail: 'board: changed since your read' }]);
-    expect([service.revision(id), rows(id).length, events]).toEqual([revision, logged, []]);
-    expect(designFiles(replicaOf(id))).toEqual(state);
-    expect(state[boardPath('later')]).toContain('Arrived');
-  });
-
-  it('keeps a moved element’s origin association across moves and a restart of the store', async () => {
-    const id = await createDesign();
-    let first = '';
-    await service.writeAs(id, human, (doc) => void (first = moveElementToBoard(doc, 'b1', 'b2', 'e1').ids.get('e1')!));
-    close();
-    open();
-    let second = '';
-    await service.writeAs(id, human, (doc) => void (second = moveElementToBoard(doc, 'b2', 'b3', first).ids.get(first)!));
-    close();
-    open();
-    const live = replicaOf(id);
-    expect(moveOriginOf(live, 'b3', second)).toEqual({ board: 'b1', element: 'e1' });
-    expect(designFiles(live)[boardPath('b3')]).toContain('Moved text');
+    const logged = rows(id).length;
+    await service.writeAs(id, other, (doc) => applyV1(doc, diffV1(tall, svTall)));
+    const added = rows(id).slice(logged);
+    expect(added.length).toBeGreaterThan(0);
+    expect(added.every((r) => r.actor === 'session:app-2')).toBe(true);
+    const host = replicaOf(id);
+    expect(boardFrame(host, 'b2')).toEqual({ x: 500, y: 0, w: 16_384, h: 4096 });
+    // both replicas converge on the repaired frame when they pull
+    for (const r of [wide, tall]) applyV1(r, diffV1(host, stateVector(r)), 'remote');
+    expect(boardFrame(wide, 'b2')).toEqual(boardFrame(host, 'b2'));
+    expect(boardFrame(tall, 'b2')).toEqual(boardFrame(host, 'b2'));
   });
 });

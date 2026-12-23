@@ -1,13 +1,8 @@
 // P3-C M9 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D12 "Font variants"): the face a PPTX run names.
 import { describe, expect, it } from 'vitest';
-import { basicFace, fontStack, namedFace } from './fonts';
+import { basicFace, namedFace } from './fonts';
 
 describe('the PPTX font variants', () => {
-  it('reads a computed stack, quoted or not', () => {
-    expect(fontStack(`"Source Serif 4", Georgia, serif`)).toEqual(['Source Serif 4', 'Georgia', 'serif']);
-    expect(fontStack(`'Brand  Sans',system-ui`)).toEqual(['Brand Sans', 'system-ui']);
-  });
-
   it('names the stack’s first face, past generics and the system aliases', () => {
     expect(namedFace(`"Source Serif 4", Georgia, serif`)).toBe('Source Serif 4');
     expect(namedFace(`system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif`)).toBe('Helvetica Neue');

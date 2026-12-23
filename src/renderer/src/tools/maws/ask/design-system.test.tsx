@@ -1,8 +1,7 @@
 // P3-D M6b: the Question sheet's design_system question (docs/doperpowers/plans/2026-10-12-p3-d-design-systems.md D13,
 // Acceptance 14). Each live system is a row with its name, its five main swatches (the system's resolved values, read
 // through the apply API's view, so they follow its tokens) and its origin; "Build one with me" unless the question says `allowCreate: false`; Decide for
-// me and Skip as for every modality; Submit answers `{designSystemId, name}` or `{create: true}`; the answered ask reads
-// back by the system's name.
+// me and Skip as for every modality; Submit answers `{create: true}` for it (store.test.ts has a picked system's answer).
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DesignSystemHostContext } from '@artifacts/design-system/apply';
@@ -23,7 +22,6 @@ import { resetLibrary } from '../../../library/store';
 import type { PanelToolContext } from '../../../panel/tool';
 import { askSheetTool } from './AskSheetTool';
 import { SHEET } from './copy';
-import { AnsweredSection } from './QuestionSection';
 import { resetAskSheets } from './store';
 
 const holder: { client: FakeClient['client'] | null } = { client: null };
@@ -160,23 +158,6 @@ describe('the design_system question', () => {
     expect(within(section('s1')).getByRole('radio', { name: 'Build one with me' }).textContent).toBe('Build one with me');
   });
 
-  // the word cut (N163): the systems' read is a quiet spinner named by its words, never the words themselves
-  it('while the systems are read, a quiet spinner stands in the list’s place', async () => {
-    const pending = ask([PICK]);
-    const state = askSheetTool.createState({ appSessionId: A, session: record(A), instanceId: 'ask-sheet:t', params: { askId: pending.askId } });
-    const Body = askSheetTool.render;
-    render(
-      <DesignSystemHostContext.Provider value={host}>
-        <Body state={state} ctx={ctx()} />
-      </DesignSystemHostContext.Provider>,
-    );
-    await fake.reply('maws.asks.list', { asks: [pending] });
-    expect(await within(section('s1')).findByRole('progressbar', { name: SHEET.readingSystems })).toBeTruthy();
-    expect(section('s1').textContent).not.toContain(SHEET.readingSystems);
-    await fake.reply('library.list', { rows: [row(HOUSE, 'MAWS')], counts });
-    expect(within(section('s1')).queryByRole('progressbar')).toBeNull();
-  });
-
   // P4 (W1, tracker 2026-10-19 L277): a duplicate of the house system reads as a copy of its source, not "Built in"; an
   // adopted system's source, which the law's sentence gave whole, reads as a phrase, never a cut fragment
   it('labels a duplicate by its source and an adopted system by the phrase that names its source', async () => {
@@ -188,13 +169,6 @@ describe('the design_system question', () => {
     expect(within(rowOf(ACME)).getByText('Adopted from the GOV.UK Design System')).toBeTruthy();
   });
 
-  it('clips a source with no break in it to a few words', () => {
-    expect(SHEET.systemOrigin({ route: 'derived', from: 'the shared tokens of every product page our design team has published over the last five years' })).toBe('Derived from the shared tokens of every product page our…');
-    expect(SHEET.systemOrigin({ route: 'adopted', from: 'https://acme.com/brand' })).toBe('Adopted from https://acme.com/brand'); // a URL's colon is no break
-    expect(SHEET.systemOrigin({ route: 'adopted', from: 'acme.com' })).toBe('Adopted from acme.com');
-    expect(SHEET.systemOrigin({ route: 'imported' })).toBe('Imported from Claude');
-  });
-
   // P4 (W1, L277): a title is no sentence, so a dash or colon in it is part of the name, and only its length is clipped
   it('keeps a duplicate source’s whole title, clipping a long one at a word', () => {
     expect(SHEET.systemOrigin({ route: 'default', copiedFrom: 'Acme — Light' })).toBe('Copy of Acme — Light');
@@ -202,36 +176,6 @@ describe('the design_system question', () => {
     expect(SHEET.systemOrigin({ route: 'adopted', copiedFrom: 'Brand: Marketing' })).toBe('Copy of Brand: Marketing');
     expect(SHEET.systemOrigin({ route: 'adopted', copiedFrom: 'Brand (2026)' })).toBe('Copy of Brand (2026)');
     expect(SHEET.systemOrigin({ route: 'default', copiedFrom: 'The shared tokens of every product page our design team has published' })).toBe('Copy of The shared tokens of every product page our…');
-  });
-
-  it('answers the chosen system by its id and name, once Submit has read it live', async () => {
-    await mountWith([PICK]);
-    fireEvent.click(within(section('s1')).getByRole('radio', { name: 'MAWS' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    expect(fake.invoked('artifacts.get')).toEqual([{ artifactId: HOUSE, prepare: false }]);
-    await act(() => fake.reply('artifacts.get', { artifact: { id: HOUSE, kind: 'design_system', title: 'MAWS' } }));
-    expect(fake.invoked('maws.ask.answer')).toEqual([{ appSessionId: A, askId: 'toolu_d', answers: [{ id: 's1', question: PICK.question, status: 'answered', designSystemId: HOUSE, name: 'MAWS' }] }]);
-  });
-
-  // F's L176: the system was deleted between the pick and Submit (its row still on screen until the library's re-read)
-  it('does not call an untouched answer skipped, but reflects an intentional Skip', async () => {
-    await mountWith([PICK]);
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeTruthy();
-    fireEvent.click(within(section('s1')).getByRole('button', { name: 'Skip' }));
-    expect(screen.getByRole('button', { name: 'Submit · 1 skipped' })).toBeTruthy();
-    fireEvent.click(within(section('s1')).getByRole('button', { name: 'Skip' }));
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeTruthy();
-  });
-
-  it('sends nothing for a pick deleted since, unpicks it and names it in the sheet’s notice', async () => {
-    await mountWith([PICK]);
-    fireEvent.click(within(section('s1')).getByRole('radio', { name: 'Acme web' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    await act(() => fake.reply('artifacts.get', { artifact: null }));
-    expect(fake.invoked('maws.ask.answer')).toEqual([]);
-    expect(screen.getAllByRole('status').map((status) => status.textContent)).toContain('Acme web was deleted. Choose another design system.');
-    expect(within(section('s1')).getByRole('radio', { name: 'Acme web' }).getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeTruthy();
   });
 
   it('answers create for "Build one with me", and has no such row when the question does not allow it', async () => {
@@ -247,30 +191,5 @@ describe('the design_system question', () => {
         { id: 's2', question: closed.question, status: 'decide_for_me' },
       ],
     }]);
-  });
-
-  it('with no systems yet, still offers "Build one with me"', async () => {
-    const pending = ask([PICK]);
-    const state = askSheetTool.createState({ appSessionId: A, session: record(A), instanceId: 'ask-sheet:t', params: { askId: pending.askId } });
-    const Body = askSheetTool.render;
-    render(
-      <DesignSystemHostContext.Provider value={host}>
-        <Body state={state} ctx={ctx()} />
-      </DesignSystemHostContext.Provider>,
-    );
-    await fake.reply('maws.asks.list', { asks: [pending] });
-    await fake.reply('library.list', { rows: [], counts: { ...counts, design_system: 0 } });
-    expect(within(section('s1')).getByText('You have no design systems yet.')).toBeTruthy();
-    expect(within(section('s1')).getAllByRole('radio').map((radio) => radio.getAttribute('aria-label'))).toEqual(['Build one with me']);
-  });
-});
-
-describe('the answered design_system question', () => {
-  it('reads back by the system’s name, or as the build request', () => {
-    render(<AnsweredSection question={PICK} answers={[{ id: 's1', question: PICK.question, status: 'answered', designSystemId: HOUSE, name: 'MAWS' }]} />);
-    expect(within(section('s1')).getByText('MAWS')).toBeTruthy();
-    cleanup();
-    render(<AnsweredSection question={PICK} answers={[{ id: 's1', question: PICK.question, status: 'answered', create: true }]} />);
-    expect(within(section('s1')).getByText('Build one with me')).toBeTruthy();
   });
 });

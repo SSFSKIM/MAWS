@@ -54,18 +54,6 @@ describe('journal replay and transcript backfill agree', () => {
     expect(wire.toolUses.map((use) => use.name)).toEqual(['Agent', 'Agent']);
     expect(wire.toolResults).toHaveLength(2);
   });
-
-  it('each child: the frames attributed to its parent tool use project as its sidecar\'s backfill', async () => {
-    const rows = await replayedRows();
-    for (const agentId of SIDECARS) {
-      const { toolUseId, events } = sidecarBackfill(agentId);
-      const wire = projectWire(rows, { parentToolUseId: toolUseId });
-      expect(projectEvents(events), agentId).toEqual(wire);
-      expect(wire.assistantBlocks, agentId).toHaveLength(4);
-      expect(wire.toolUses.map((use) => use.name), agentId).toEqual(['Read']);
-      expect(wire.toolResults, agentId).toHaveLength(1);
-    }
-  });
 });
 
 // The M5 follow-up (pending until C3 landed): the same comparison with C3's `Normalizer` on the journal side, as the

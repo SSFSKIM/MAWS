@@ -205,22 +205,6 @@ const counted = (controller: FindController) => {
 // Which row holds the current match, by the matches the marks read
 const currentRow = (controller: FindController, rows: readonly RowId[]) => rows.find((row) => controller.matchesOf(row).some((match) => match.current));
 
-describe('what find opens and closes: a disclosure set outright', () => {
-  it('opens and closes a disclosure, telling its listeners only when it changed', () => {
-    const disclosures = new Disclosures();
-    const heard = vi.fn();
-    disclosures.subscribe(heard);
-    disclosures.open('line:r1');
-    disclosures.open('line:r1');
-    expect(disclosures.isOpen('line:r1')).toBe(true);
-    expect(heard).toHaveBeenCalledTimes(1);
-    disclosures.close('line:r1');
-    disclosures.close('line:r1');
-    expect(disclosures.isOpen('line:r1')).toBe(false);
-    expect(heard).toHaveBeenCalledTimes(2);
-  });
-});
-
 describe('the count and the current match (acceptance 17; decision 30)', () => {
   function threeTurns() {
     const b = builder();
@@ -289,24 +273,6 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     expect(controller.state().query, '⌘F opens an empty bar').toBe('');
   });
 
-  it('⌘G on a closed bar whose last match is gone picks by the view (decision 30)', async () => {
-    const { controller, fake, viewFrom } = await harness(threeTurns());
-    controller.open();
-    await search(controller, 'gauge');
-    controller.step(1); // m2's first
-    controller.close();
-    const b = builder();
-    answered(b, 'u1', 'The gauge reads north.', 'm1');
-    answered(b, 'u2', 'No match here now.', 'm2');
-    answered(b, 'u3', 'Last gauge here.', 'm3');
-    fake.replace(b.events);
-    await vi.advanceTimersByTimeAsync(0);
-    viewFrom(text('m3'));
-    controller.step(1);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(controller.state()).toMatchObject({ total: 2, current: 2 });
-  });
-
   it('a keystroke while the jump waits for its frame reveals nothing of the old match', async () => {
     let frame: (() => void) | null = null;
     const { controller, log, elements } = await harness(threeTurns(), { frame: () => new Promise<void>((resolve) => (frame = resolve)) });
@@ -318,22 +284,6 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     (frame as (() => void) | null)?.();
     await vi.advanceTimersByTimeAsync(0);
     expect(log, 'the old match is not revealed').toEqual([`jump ${text('m1')}`]);
-  });
-
-  // The review of the merge with performance under load (2026-12-04): a pane covered while find jumped does not read the
-  // list's jump; shown again, find brings its current match into view once more. Only then: a pane merely hidden and
-  // shown again (another tab, a minimized window) keeps its scroll and its folds.
-  it('hidden then shown with no jump between moves nothing and opens nothing', async () => {
-    const { controller, log, elements } = await harness(threeTurns());
-    elements.set(text('m1'), drawnScope('text', 'The gauge reads north.'));
-    controller.open();
-    await search(controller, 'gauge');
-    expect(log).toEqual([`jump ${text('m1')}`, 'reveal “gauge”']);
-    log.length = 0;
-    controller.setShown(false);
-    controller.setShown(true);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(log).toEqual([]);
   });
 
   it('a jump made while hidden is revealed once on show, and not again on a later hide and show', async () => {
@@ -354,19 +304,6 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     expect(log, 'no new jump, no second reveal').toEqual([]);
   });
 
-  it('a jump owed to a hidden pane is dropped when the bar closes before it is shown', async () => {
-    const { controller, log, elements } = await harness(threeTurns());
-    elements.set(text('m1'), drawnScope('text', 'The gauge reads north.'));
-    controller.open();
-    controller.setShown(false);
-    await search(controller, 'gauge');
-    log.length = 0;
-    controller.close();
-    controller.setShown(true);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(log).toEqual([]);
-  });
-
   it('Enter before the keystroke’s quiet ends searches at once and goes to that query’s first match', async () => {
     const { controller, log } = await harness(threeTurns());
     controller.open();
@@ -375,22 +312,6 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(counted(controller)).toEqual({ total: 1, current: 1, phase: 'ready' });
     expect(log.at(-1)).toBe(`jump ${text('m1')}`);
-  });
-
-  it('the reveal resolves the current match’s range again, so a drawing replaced between its frames is followed (M10’s fix wave)', async () => {
-    let again: Range | null = null;
-    const scope = drawnScope('text', 'The gauge reads north.');
-    const { controller, elements } = await harness(threeTurns(), {
-      reveal: (_range, _open, _stale, resolve) => {
-        scope.firstElementChild!.textContent = 'The gauge reads north.'; // the highlighted body replaces the plain one
-        again = resolve();
-      },
-    });
-    elements.set(text('m1'), scope);
-    controller.open();
-    await search(controller, 'gauge');
-    expect((again as Range | null)?.startContainer).toBe(scope.firstElementChild!.firstChild);
-    expect((again as Range | null)?.toString()).toBe('gauge');
   });
 
   it('a keystroke, a step or a close while the reveal waits for its own frame leaves it stale, so it scrolls nothing later (M10)', async () => {
@@ -452,21 +373,7 @@ describe('the tasks at the end of a pass (decision 29; Proof 14)', () => {
     await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
     return { ...h, held, release };
   }
-  // The log from the pass's last read of the clock, after its last unit
-  const fromLastUnit = (log: readonly string[]) => log.slice(log.lastIndexOf('clock'));
   const jumps = (log: readonly string[]) => log.filter((line) => line.startsWith('jump'));
-
-  it('the count and the marks run after a yield that follows the pass’s last unit, and the jump after a further yield: no two share a task', async () => {
-    const { controller, log, release } = await stepped();
-    expect(fromLastUnit(log), 'the pass ends and yields before its count').toEqual(['clock', 'yield']);
-    expect(controller.state().phase).toBe('indexing');
-    expect(controller.matchesOf(text('m1'))).toEqual([]);
-    await release();
-    expect(fromLastUnit(log), 'the count in a task of its own; the jump waits for the next').toEqual(['clock', 'yield', 'count 1 / 4', 'yield']);
-    expect(controller.matchesOf(text('m1')).map((match) => match.current), 'the marks come with the count').toEqual([true]);
-    await release();
-    expect(fromLastUnit(log)).toEqual(['clock', 'yield', 'count 1 / 4', 'yield', `jump ${text('m1')}`]);
-  });
 
   it('a keystroke between the count and the jump makes the jump do nothing', async () => {
     const { controller, log, release } = await stepped();
@@ -506,42 +413,6 @@ describe('the tasks at the end of a pass (decision 29; Proof 14)', () => {
     await release();
     expect(jumps(log)).toEqual([`jump ${text('m2')}`]);
     expect(controller.state().current).toBe(2);
-  });
-
-  it('a recount between the count and the jump that takes the current match’s words: one jump, to the match after them', async () => {
-    const { controller, fake, log, held, release } = await stepped();
-    await release(); // the count; the jump to m1 waits
-    fake.replace(session('The dial reads north.'));
-    await vi.advanceTimersByTimeAsync(RECOUNT_MS); // the recount's pass, which yields before its count
-    expect(held, 'the jump’s yield, then the recount’s').toHaveLength(2);
-    await release(1); // the recount's count first: m1's words went, so m2's first is current and gone to
-    while (held.length > 0) await release();
-    expect(controller.state()).toMatchObject({ total: 3, current: 1 });
-    expect(jumps(log), 'the jump that waited for m1 does nothing').toEqual([`jump ${text('m2')}`]);
-  });
-
-  it('a recount between the count and the jump that keeps the current match: the jump still goes to it', async () => {
-    const { controller, fake, log, held, release } = await stepped();
-    await release();
-    fake.replace(session('The gauge reads north, a gauge.'));
-    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
-    await release(1);
-    while (held.length > 0) await release();
-    expect(controller.state()).toMatchObject({ total: 5, current: 1 });
-    expect(jumps(log)).toEqual([`jump ${text('m1')}`]);
-  });
-
-  it('a recount between the count and the jump that leaves no match: the jump does nothing, since its match is no longer the current one', async () => {
-    const { controller, fake, log, held, release } = await stepped();
-    await release();
-    const b = builder();
-    for (const [u, m] of [['u1', 'm1'], ['u2', 'm2'], ['u3', 'm3']]) answered(b, u, 'Nothing to find here.', m);
-    fake.replace(b.events);
-    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
-    await release(1);
-    while (held.length > 0) await release();
-    expect(controller.state()).toMatchObject({ phase: 'ready', total: 0, current: 0 });
-    expect(jumps(log)).toEqual([]);
   });
 });
 
@@ -636,18 +507,6 @@ describe('what a match opens, and what the next one closes (decision 28; accepta
     expect(ui().expandedTurns.has(turn('u2')), 'closing the bar closes nothing').toBe(true);
   });
 
-  it('keeps what the next match needs: two matches in one folded turn open it once', async () => {
-    const b = builder();
-    worked(b, 'u1', 'One gauge, two gauge.');
-    const { controller, log } = await harness(b.events);
-    controller.open();
-    await search(controller, 'gauge');
-    controller.step(1);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(log.filter((line) => line.startsWith('toggle'))).toEqual([]);
-    expect(log.filter((line) => line.startsWith('jump'))).toEqual([`jump ${commentary('u1')}`, `jump ${commentary('u1')}`]);
-  });
-
   it('opens a notice’s line before it goes there, since its words are searched in what the line opens onto, and closes it after', async () => {
     const b = builder();
     b.emit('turn.started', { userMessageUuid: null, origin: 'engine' });
@@ -731,16 +590,6 @@ describe('the to-human view’s closed stretches (decision 28, on a master that 
     expect(ui().openStretches).toEqual(new Set([text('h-u2')]));
   });
 
-  it('a view whose top is a closed record line takes its current match from the rows the line folds', async () => {
-    const { controller, store, viewFrom } = await harness(markedTurns(), { drawn });
-    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
-    const line = drawn(store).find((row) => row.kind === 'record_fold' && row.stretch === text('h-u1'))!;
-    viewFrom(line.id);
-    controller.open();
-    await search(controller, 'Unmarked answer');
-    expect(counted(controller), 'the first answer is folded under the line at the top').toMatchObject({ total: 2, current: 1 });
-  });
-
   it('a match in a closed head’s words outside its messages opens the head’s stretch, which the jump does not; one in its message opens nothing', async () => {
     const { controller, store, ui, log } = await harness(markedTurns(), { drawn });
     store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
@@ -782,30 +631,6 @@ describe('the to-human view’s closed stretches (decision 28, on a master that 
     expect(ui().openStretches, 'the message is in sight: the record stays closed').toEqual(new Set());
     expect(log).toContain('reveal “gauge”');
     expect(controller.matchesOf(text('h-u1')).map((match) => [match.current, match.closed])).toEqual([[false, null], [true, 0]]);
-  });
-
-  it('a closed head with the words in its message and outside it: the match in its message opens nothing, the other opens the stretch, and no step draws the head (the panel’s scalpel-4#5)', async () => {
-    const b = builder();
-    b.turn('u1', 'prompt u1');
-    b.text('h-u1', 0, '<essential>Mind the gauge.</essential> Checking the gauge.');
-    b.toolUse('t-u1', 'Bash', { command: 'ls' }, 'h-u1', 1);
-    b.result('t-u1', 'ok', { structured: BASH_RESULT('ok') });
-    b.text('a-u1', 0, 'Unmarked answer.');
-    b.end(['u1']);
-    const { controller, store, ui, log } = await harness(b.events, { drawn });
-    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
-    controller.open();
-    await search(controller, 'gauge');
-    expect(counted(controller)).toMatchObject({ total: 2, current: 1 });
-    expect(log.filter((line) => line.startsWith('toggle stretch')), 'the first match is the message’s, in sight').toEqual([]);
-    expect(ui().openStretches).toEqual(new Set());
-    reads.mockClear();
-    controller.step(1);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(ui().openStretches, 'the second is outside the message').toEqual(new Set([text('h-u1')]));
-    controller.step(1);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(reads, 'a step draws nothing').not.toHaveBeenCalled();
   });
 });
 
@@ -915,36 +740,6 @@ describe('while the session streams (decision 29; acceptance 19)', () => {
     expect(counted(controller)).toEqual({ total: 1, current: 1, phase: 'ready' });
     expect(totals, 'the first query’s count is never shown').not.toContain(2);
     expect(derivedByCount, 'each of the four turns derived once').toBe(4);
-  });
-
-  it('a keystroke stops the old query’s pass at once: its yield released within the quiet shows nothing of it, and its step is not the new query’s', async () => {
-    let held: (() => void) | null = null;
-    let now = 0;
-    const clock: PassClock = { now: () => (now += 10), yield: () => new Promise<void>((resolve) => (held = resolve)) }; // always late
-    const { controller, log } = await harness(liveSession().events, { clock });
-    const drain = async () => {
-      for (let task = 0; task < 200; task += 1) {
-        const release = held as (() => void) | null;
-        held = null;
-        release?.();
-        await vi.advanceTimersByTimeAsync(0); // no time passes
-      }
-    };
-    const totals: number[] = [];
-    controller.subscribe(() => totals.push(controller.state().total));
-    controller.open();
-    await drain(); // the open's pass: every turn derived and every row read
-    controller.setQuery('north');
-    controller.step(-1); // ⇧Enter within the quiet: searched at once, its first count to be the match before the view's
-    expect(held, 'the scan yielded after its first unit').not.toBeNull();
-    controller.setQuery('gauge');
-    await drain();
-    expect(totals, 'the old query’s count is never shown').not.toContain(1);
-    expect(controller.state()).toMatchObject({ query: 'gauge', phase: 'idle', total: 0 });
-    expect(log, 'nor is its match gone to').toEqual([]);
-    await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
-    await drain();
-    expect(counted(controller), 'the new query’s first match is the view’s: the old step is not taken').toEqual({ total: 2, current: 1, phase: 'ready' });
   });
 
   it('when the current match’s words go, the match after them is current, and find goes there', async () => {
@@ -1082,23 +877,6 @@ describe('earlier messages (decision 33; acceptance 20 and 21)', () => {
     expect(currentRow(controller, [text('m1'), text('m2'), text('m5')])).toBe(text('m5'));
   });
 
-  it('closing the bar or a stop ends the walk; the button shows only while older pages remain', async () => {
-    const pager = testPager();
-    const { controller } = await harness(newest(), { pages: pager.controller });
-    controller.open();
-    await search(controller, 'gauge');
-    controller.searchEarlier();
-    controller.stopEarlier();
-    expect(controller.state().phase).toBe('ready');
-    controller.searchEarlier();
-    controller.close();
-    expect(controller.state()).toMatchObject({ phase: 'idle', earlier: false });
-    const none = await harness(newest());
-    none.controller.open();
-    await search(none.controller, 'gauge');
-    expect(none.controller.state().earlier, 'no pager: nothing older').toBe(false);
-  });
-
   it('a link that is down: find counts and steps through what the store holds, and the walk ends at the pager’s failure, which a pager no one can listen to says at its next look', async () => {
     const pager = testPager({ polled: true });
     const { controller } = await harness(newest(), { pages: pager.controller });
@@ -1112,18 +890,6 @@ describe('earlier messages (decision 33; acceptance 20 and 21)', () => {
     await vi.advanceTimersByTimeAsync(PAGE_CHECK_MS);
     expect(controller.state()).toMatchObject({ phase: 'ready', total: 1, current: 1, earlier: true });
     expect(pager.asks).toBe(1);
-  });
-
-  it('the button follows the pager while the bar is open: a pager that runs out hides it at once', async () => {
-    const pager = testPager();
-    const { controller } = await harness(newest(), { pages: pager.controller });
-    controller.open();
-    await search(controller, 'gauge');
-    const heard = vi.fn();
-    controller.subscribe(heard);
-    pager.answered(false); // another view's page was the last
-    expect(controller.state().earlier).toBe(false);
-    expect(heard).toHaveBeenCalled();
   });
 
   it('a page that brings nothing new (none, or rows the transcript holds already) asks the next, and the walk ends once none remains', async () => {

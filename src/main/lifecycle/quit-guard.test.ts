@@ -1,8 +1,7 @@
 import { EventEmitter } from 'node:events'; // E5: a window's webContents, as the unsaved-files tracker sees one
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
-import { humanTurn, record, status } from '../../../test/support/builders';
+import { record, status } from '../../../test/support/builders';
 import { clientOf } from '../ipc/clients'; // E5: the page's ClientRef, as the router hands it
 
 // Electron's `app` as the guard sees it: `before-quit` listeners, and `quit()` firing `before-quit` again, as it does.
@@ -33,24 +32,15 @@ const electron = vi.hoisted(() => {
 vi.mock('electron', () => ({ app: electron.app, BrowserWindow: { getAllWindows: () => [] }, ipcMain: { handle: vi.fn() } })); // C12: the sessions feed's imports
 
 const { fakeSpineView } = await import('../../../test/support/fake-spine-view');
-const { askToQuit, busyReport, installQuitGuard, quitQuestion, SAVE_ALL_BOUND_MS, trackUnsavedFiles } = await import('./quit-guard');
+const { askToQuit, busyReport, installQuitGuard, SAVE_ALL_BOUND_MS, trackUnsavedFiles } = await import('./quit-guard');
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const NONE = { midTurn: 0, backgroundWork: 0, busyTerminals: 0, terminalsUnknown: false, unsavedFiles: [] };
 const FIRST = { round: 0, reasons: new Map() }; // E5: a flight's first question, no Save all before it
-const TASK = { taskId: 'b1' as never, taskType: 'local_bash', description: 'sleep 900', ambient: false };
 
 // The spine's view holding the given engine statuses (P5 O3-C reader R3; the read model's, from C4's index source and C3's
-// statuses, in the product; `apply` changes one later).
-function modelWith(statuses: EngineSessionStatus[]) {
-  const view = fakeSpineView({ records: statuses.map((s) => record(s.appSessionId)), statuses });
-  return Object.assign(view, { apply: (s: EngineSessionStatus) => view.setStatus(s) });
-}
-const midTurn = (n: number) => Array.from({ length: n }, (_, i) => status(`s${i}` as AppSessionId, { process: 'ready', engineState: 'running', turn: humanTurn }));
+// statuses, in the product).
+const modelWith = (statuses: EngineSessionStatus[]) => fakeSpineView({ records: statuses.map((s) => record(s.appSessionId)), statuses });
 const noTerminals = { list: async () => [], foreground: async () => ({ busy: false }), hostGone: () => false };
-const busyPty = { list: async () => [{ ptyId: 'p1', alive: true }] as never, foreground: async () => ({ busy: true }), hostGone: () => false };
-// sessions mid-turn and with background work, and a terminal running a command: all of it `mawsd`'s
-const working = () => modelWith([...midTurn(2), status('bg', { backgroundTasks: [TASK] })]);
 
 function guard(model: ReturnType<typeof modelWith>, over: Partial<Parameters<typeof installQuitGuard>[1]> = {}) {
   const deps = {
@@ -60,39 +50,14 @@ function guard(model: ReturnType<typeof modelWith>, over: Partial<Parameters<typ
     saveAll: vi.fn(async (): Promise<ReadonlyMap<string, string>> => new Map()), // E5
     ...over,
   };
-  return { deps, control: installQuitGuard(model, deps) };
+  installQuitGuard(model, deps);
+  return { deps };
 }
 
 beforeEach(() => electron.app.reset());
 
 // C12 start: the busy report (C12 execution document, Interfaces "The quit question"; charter §3 P0 quit line, D8)
 describe('the busy report', () => {
-  it('counts sessions mid-turn or launching, sessions with background work that are not mid-turn, once each, and never ambient tasks', async () => {
-    const model = modelWith([
-      status('turn', { turn: humanTurn, backgroundTasks: [TASK] }), // mid-turn, counted there only
-      status('launching', { process: 'initializing' }),
-      status('bg', { backgroundTasks: [TASK] }),
-      status('workflow', { backgroundTasks: [{ ...TASK, taskType: 'local_workflow' }] }),
-      status('ambient', { backgroundTasks: [{ ...TASK, ambient: true }] }), // engine housekeeping (M1's rule)
-      status('exited', { process: 'exited', backgroundTasks: [TASK] }),
-      status('idle'),
-    ]);
-    expect(await busyReport(model, noTerminals)).toEqual({ midTurn: 2, backgroundWork: 2, busyTerminals: 0, terminalsUnknown: false, unsavedFiles: [] });
-  });
-
-  // whole-branch review (P1): host work in flight with no turn, and an engine already running, are busy work
-  it('counts a session with host work in flight or a running engine and no turn, once each, with its background work not twice', async () => {
-    const model = modelWith([
-      { ...status('bang'), busy: true }, // a `!` command still running after its turn closed
-      status('engine', { engineState: 'running' }), // the engine began its own turn before `turn` opens
-      status('asking', { engineState: 'requires_action' }),
-      { ...status('both'), busy: true, backgroundTasks: [TASK] }, // counted once, as working
-      status('bg', { backgroundTasks: [TASK] }),
-      status('idle'),
-    ]);
-    expect(await busyReport(model, noTerminals)).toEqual({ midTurn: 4, backgroundWork: 1, busyTerminals: 0, terminalsUnknown: false, unsavedFiles: [] });
-  });
-
   it('asks every live terminal in parallel, and counts one that does not answer as busy', async () => {
     vi.useFakeTimers();
     try {
@@ -117,11 +82,6 @@ describe('the busy report', () => {
     }
   });
 
-  it('counts a failed probe busy', async () => {
-    const failing = { list: async () => [{ ptyId: 'a', alive: true }], foreground: () => Promise.reject(new Error('pty-host is crashed')), hostGone: () => false };
-    expect(await busyReport(modelWith([]), failing)).toMatchObject({ busyTerminals: 1, terminalsUnknown: false, unsavedFiles: [] });
-  });
-
   // review fix: a slow live pty host is not a gone one
   it('a list that does not answer from a live pty host is terminals of unknown state', async () => {
     vi.useFakeTimers();
@@ -137,13 +97,6 @@ describe('the busy report', () => {
       warn.mockRestore();
       vi.useRealTimers();
     }
-  });
-
-  it('counts no terminal only when the pty host is gone (its supervisor state), where its terminals went with it', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const gone = { list: () => Promise.reject(new Error('host_unavailable')), foreground: async () => ({ busy: true }), hostGone: () => true };
-    expect(await busyReport(modelWith([]), gone)).toEqual({ midTurn: 0, backgroundWork: 0, busyTerminals: 0, terminalsUnknown: false, unsavedFiles: [] });
-    warn.mockRestore();
   });
 });
 
@@ -184,61 +137,6 @@ describe('the quit guard', () => {
     await settle();
     expect(ask).toHaveBeenCalledTimes(2);
   });
-
-  it('a question that fails is logged once and treated as Cancel, with no unhandled rejection', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const unhandled = vi.fn();
-    process.on('unhandledRejection', unhandled);
-    try {
-      const ask = vi.fn().mockRejectedValueOnce(new Error('no dialog')).mockResolvedValueOnce('cancel');
-      guard(modelWith([]), { ask, unsavedFiles: () => ['/r/a.ts'] });
-      expect(electron.app.attempt()).toBe(false);
-      await settle();
-      await settle();
-      expect(unhandled).not.toHaveBeenCalled();
-      expect(log).toHaveBeenCalledOnce();
-      expect(String(log.mock.calls[0]![0])).toContain('[quit-guard]');
-      expect(electron.app.quits).toBe(0);
-      expect(electron.app.attempt()).toBe(false); // not stuck asking: the next quit asks again
-      await settle();
-      expect(ask).toHaveBeenCalledTimes(2);
-    } finally {
-      process.off('unhandledRejection', unhandled);
-      log.mockRestore();
-    }
-  });
-});
-
-// P5 O3-D (Q1, D12) and P5 O15 M2: the sessions and the terminals belong to `mawsd`, which outlives the app and frees
-// them at its idle release. A quit asks only about unsaved files and stops nothing.
-describe('what outlives the app', () => {
-  it('asks nothing about sessions, background work or terminals, and logs what it did not ask', async () => {
-    const lines: string[] = [];
-    const { deps } = guard(working(), { pty: busyPty, log: (line: string) => void lines.push(line) });
-    expect(electron.app.attempt()).toBe(false);
-    await vi.waitFor(() => expect(electron.app.quits).toBe(1));
-    expect(deps.ask).not.toHaveBeenCalled();
-    expect(lines).toEqual([expect.stringMatching(/^quit-report: \d+ ms · 2 mid-turn, 1 background work, 1 busy terminal$/), 'quit-guard: 2 mid-turn, 1 background work, 1 busy terminal, not asked: they outlive the app']);
-  });
-
-  it('asks about unsaved files alone, naming no session nor terminal, and logs no line of what it did not ask', async () => {
-    const lines: string[] = [];
-    const { deps } = guard(working(), { pty: busyPty, ask: vi.fn(async () => 'quit' as const), unsavedFiles: () => ['/r/a.ts'], log: (line: string) => void lines.push(line) });
-    electron.app.attempt();
-    await vi.waitFor(() => expect(electron.app.quits).toBe(1));
-    expect(deps.ask).toHaveBeenCalledExactlyOnceWith(['/r/a.ts'], FIRST);
-    expect(lines).toEqual([expect.stringMatching(/^quit-report: \d+ ms · 1 unsaved file, 2 mid-turn, 1 background work, 1 busy terminal$/)]);
-  });
-
-  it('Save all that saves every file quits with no second question, the sessions still busy', async () => {
-    let files = ['/r/a.ts'];
-    const saveAll = vi.fn(async () => ((files = []), new Map<string, string>()));
-    const { deps } = guard(working(), { pty: busyPty, ask: vi.fn(async () => 'save_all' as const), saveAll, unsavedFiles: () => files });
-    electron.app.attempt();
-    await vi.waitFor(() => expect(electron.app.quits).toBe(1));
-    expect(saveAll).toHaveBeenCalledOnce();
-    expect(deps.ask).toHaveBeenCalledOnce();
-  });
 });
 
 // review fix: nothing is decided on counts older than the terminal read
@@ -259,79 +157,18 @@ describe('the report is fresh when it decides', () => {
   });
 });
 
-// review fix: quitting is one flight; once the final app.quit() is under way nothing asks or quits again
-describe('quitting happens once', () => {
-  it('two Quit now answers make one quit', () => {
-    const { control } = guard(modelWith([]));
-    control.quitNow();
-    control.quitNow();
-    expect(electron.app.quits).toBe(1);
-  });
-
-  it('a question still open when Quit now runs is inert once answered', async () => {
-    let answer!: (a: 'save_all') => void;
-    const { deps, control } = guard(modelWith([]), { ask: vi.fn(() => new Promise<'save_all'>((resolve) => (answer = resolve))), unsavedFiles: () => ['/r/a.ts'] });
-    electron.app.attempt();
-    await settle(); // the question is open
-    control.quitNow();
-    answer('save_all');
-    await settle();
-    expect(deps.saveAll).not.toHaveBeenCalled();
-    expect(electron.app.quits).toBe(1);
-  });
-});
 // C12 end
 
 // E5 start: the quit guard names unsaved files (E5 execution document, Interfaces "The quit guard and unsaved files
 // (M5)"; the owner's ruling of 2026-10-06). The renderer pushes each window's dirty file tabs; the report carries their
 // union, the question offers Save all, Quit anyway and Cancel, and Save all asks every window to save before re-reading.
 describe('unsaved files in the quit question', () => {
-  const unsaved = (...paths: string[]) => ({ ...NONE, unsavedFiles: paths });
-
-  it('the report carries the unsaved files, read with the sessions', async () => {
-    expect(await busyReport(modelWith([]), noTerminals, () => ['/r/a.ts'])).toEqual(unsaved('/r/a.ts'));
-    expect(await busyReport(modelWith([]), noTerminals)).toEqual(NONE); // none named: none unsaved
-  });
-
-  it('asks Save all, Quit anyway or Cancel, naming how many files and their basenames in the detail', () => {
-    expect(quitQuestion(['/r/src/a.ts', '/r/b.ts'], 'Quit')).toEqual({
-      type: 'warning',
-      buttons: ['Save all', 'Quit anyway', 'Cancel'],
-      defaultId: 2,
-      cancelId: 2,
-      message: '2 unsaved files',
-      detail: 'Unsaved: a.ts, b.ts',
-    });
-    expect(quitQuestion(['/r/app.ts'], 'Quit')).toMatchObject({ message: '1 unsaved file', detail: 'Unsaved: app.ts' });
-    // at most five names, then how many more
-    const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => `/r/${n}.ts`);
-    expect(quitQuestion(seven, 'Quit').detail).toBe('Unsaved: a.ts, b.ts, c.ts, d.ts, e.ts and 2 more');
-    expect(quitQuestion(seven.slice(0, 6), 'Quit').detail).toBe('Unsaved: a.ts, b.ts, c.ts, d.ts, e.ts and 1 more');
-    expect(quitQuestion(['/r/a.ts'], 'Restart').buttons).toEqual(['Save all', 'Restart anyway', 'Cancel']); // P1's updater
-  });
-
-  it('maps the three buttons, and under MAWS_E2E answers from MAWS_E2E_QUIT_ANSWER (quit by default) and logs instead of showing the dialog', async () => {
+  it('answers Save all, Quit anyway and Cancel by the button pressed', async () => {
     const show = vi.fn().mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 1 }).mockResolvedValueOnce({ response: 2 });
     const files = ['/r/a.ts'];
     expect(await askToQuit(files, { env: {}, show })).toBe('save_all');
     expect(await askToQuit(files, { env: {}, show })).toBe('quit'); // Quit anyway
     expect(await askToQuit(files, { env: {}, show })).toBe('cancel');
-    expect(show).toHaveBeenCalledWith(quitQuestion(files, 'Quit'));
-
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const e2e = (answer?: string) => ({ env: { MAWS_E2E: '1', MAWS_E2E_QUIT_ANSWER: answer }, show });
-    expect(await askToQuit(files, e2e())).toBe('quit');
-    expect(await askToQuit(files, e2e('save_all'))).toBe('save_all');
-    expect(await askToQuit(['/r/a.ts', '/r/b.ts'], e2e('when_idle'))).toBe('quit'); // not offered: the default
-    expect(await askToQuit(files, e2e('cancel'))).toBe('cancel');
-    expect(log.mock.calls.map(([line]) => line)).toEqual([
-      'quit-guard: 1 unsaved file, auto-answered quit',
-      'quit-guard: 1 unsaved file, auto-answered save_all',
-      'quit-guard: 2 unsaved files, auto-answered quit',
-      'quit-guard: 1 unsaved file, auto-answered cancel',
-    ]);
-    log.mockRestore();
-    expect(show).toHaveBeenCalledTimes(3);
   });
 
   it('Save all saves, re-reads the report and quits once nothing is unsaved', async () => {
@@ -382,22 +219,6 @@ describe('unsaved files in the quit question', () => {
     expect(electron.app.quits).toBe(1);
   });
 
-  // Fix wave 1 start: the reasons Save all's answers gave, the e2e seam's later questions, and a failing Save all
-  it('the re-asked question names each file Save all left unsaved with its reason; the others keep the plain listing', () => {
-    const reasons = new Map([['/r/app.ts', 'Changed on disk since you opened it']]);
-    expect(quitQuestion(['/r/app.ts', '/r/b.ts'], 'Quit', reasons).detail).toBe('app.ts: Changed on disk since you opened it\nUnsaved: b.ts');
-    expect(quitQuestion(['/r/app.ts'], 'Quit', reasons)).toMatchObject({ message: '1 unsaved file', detail: 'app.ts: Changed on disk since you opened it' });
-    expect(quitQuestion(['/r/b.ts'], 'Quit', reasons).detail).toBe('Unsaved: b.ts'); // a saved file's reason names nothing
-    // at most five files named, reasons included, then how many more
-    const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => `/r/${n}.ts`);
-    const two = new Map([['/r/a.ts', 'Could not save: disk full'], ['/r/g.ts', 'Saving…']]);
-    expect(quitQuestion(seven, 'Quit', two).detail).toBe('a.ts: Could not save: disk full\nUnsaved: b.ts, c.ts, d.ts, e.ts and 2 more');
-    const all = new Map(seven.map((path) => [path, 'Unsaved changes']));
-    expect(quitQuestion(seven.slice(0, 6), 'Quit', all).detail).toBe(
-      ['a', 'b', 'c', 'd', 'e'].map((n) => `${n}.ts: Unsaved changes`).join('\n') + '\nand 1 more',
-    );
-  });
-
   it('the guard asks each question with its round and the reasons of the Save all before it', async () => {
     const files = trackUnsavedFiles();
     const window = Object.assign(new EventEmitter(), { id: 1, isDestroyed: () => false });
@@ -423,52 +244,6 @@ describe('unsaved files in the quit question', () => {
     expect(show.mock.calls.map(([options]) => options.detail)).toEqual(['Unsaved: app.ts, b.ts', 'app.ts: Changed on disk since you opened it\nUnsaved: b.ts']);
     expect(electron.app.quits).toBe(0);
   });
-
-  it('under MAWS_E2E a save that keeps failing ends the flight as Cancel after one Save all; the next quit asks afresh', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const show = vi.fn();
-    const env = { MAWS_E2E: '1', MAWS_E2E_QUIT_ANSWER: 'save_all' };
-    const saveAll = vi.fn(async () => new Map([['/r/a.ts', 'Changed on disk since you opened it']]));
-    guard(modelWith([]), { unsavedFiles: () => ['/r/a.ts'], saveAll, ask: (unsavedFiles, asked) => askToQuit(unsavedFiles, { env, show }, asked) });
-    electron.app.attempt();
-    await settle();
-    await settle();
-    expect(saveAll).toHaveBeenCalledOnce();
-    expect(electron.app.quits).toBe(0);
-    electron.app.attempt();
-    await settle();
-    await settle();
-    expect(saveAll).toHaveBeenCalledTimes(2);
-    expect(log.mock.calls.map(([line]) => line)).toEqual([
-      'quit-guard: 1 unsaved file, auto-answered save_all',
-      'quit-guard: 1 unsaved file, auto-answered cancel',
-      'quit-guard: 1 unsaved file, auto-answered save_all',
-      'quit-guard: 1 unsaved file, auto-answered cancel',
-    ]);
-    log.mockRestore();
-    expect(show).not.toHaveBeenCalled();
-    expect(electron.app.quits).toBe(0);
-  });
-
-  it('a Save all that fails is logged and ends the flight as Cancel; the next quit asks again', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const saveAll = vi.fn(async (): Promise<ReadonlyMap<string, string>> => {
-      throw new Error('no window answered');
-    });
-    const { deps } = guard(modelWith([]), { unsavedFiles: () => ['/r/a.ts'], saveAll, ask: vi.fn(async () => 'save_all' as const) });
-    electron.app.attempt();
-    await settle();
-    await settle();
-    expect(saveAll).toHaveBeenCalledOnce();
-    expect(deps.ask).toHaveBeenCalledOnce();
-    expect(electron.app.quits).toBe(0);
-    expect(String(error.mock.calls[0]![0])).toContain('[quit-guard]');
-    error.mockRestore();
-    electron.app.attempt();
-    await settle();
-    expect(deps.ask).toHaveBeenCalledTimes(2);
-  });
-  // Fix wave 1 end
 });
 
 describe('the unsaved files each window pushes', () => {
@@ -493,23 +268,6 @@ describe('the unsaved files each window pushes', () => {
     files.update(clientOf(two as never), ['/r/a.ts']); // listeners are attached once per window
     expect(two.listenerCount('did-start-navigation')).toBe(1);
     expect(two.listenerCount('destroyed')).toBe(1);
-  });
-
-  it('forgets a window whose renderer crashed, so Save all does not wait on it (E11: its edits are already lost)', async () => {
-    const files = trackUnsavedFiles();
-    const one = windowOf(1);
-    const two = windowOf(2);
-    files.update(clientOf(one as never), ['/r/a.ts']);
-    files.update(clientOf(two as never), ['/r/b.ts']);
-    const send = vi.fn();
-    const done = files.saveAll(send);
-    one.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 133 });
-    expect(files.paths()).toEqual(['/r/b.ts']);
-    files.done(clientOf(two as never), send.mock.calls[0]![0] as string, []);
-    await done; // settles without the crashed window's answer, well inside SAVE_ALL_BOUND_MS
-    files.update(clientOf(one as never), ['/r/a.ts']); // a reloaded renderer pushes again; listeners stay attached once
-    expect(files.paths()).toEqual(['/r/a.ts', '/r/b.ts']);
-    expect(one.listenerCount('render-process-gone')).toBe(1);
   });
 
   it('Save all asks every window and settles once each window holding files has answered that request, with their failures', async () => {

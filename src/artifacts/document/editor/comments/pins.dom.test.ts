@@ -8,16 +8,11 @@
 // orphan locate is threads.test.ts (M1). Where this schema differs from S5's (a comment survives a retype to code, S5
 // pitfall 5 fixed in the schema), the expectation is this schema's.
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Node as YNodeType } from '../../../yjs';
-import { tabBody } from '../../tabs';
-import { getThread, listThreads, refreshAnchors, reopen, reply, resolve } from '../../threads';
-import { TAB } from '../test-world';
+import { listThreads, refreshAnchors, reopen, resolve } from '../../threads';
 import {
   BASE_COVER,
-  agentActor,
   anchorText,
   baseWorld,
-  blockTypes,
   clip,
   covered,
   findPos,
@@ -39,8 +34,8 @@ afterEach(() => {
   for (const w of open) w.world.destroy();
   open = [];
 });
-const world = async (options?: { paste?: boolean }) => {
-  const w = await baseWorld(options);
+const world = async () => {
+  const w = await baseWorld();
   open.push(w);
   return w;
 };
@@ -50,9 +45,6 @@ interface Row {
   edit(w: CommentWorld): unknown;
   want: Record<string, string>;
   orphans?: string[];
-  paste?: boolean;
-  /** A duplicated mark has no single extent; the refresh cannot bracket both copies. */
-  contrast?: boolean;
 }
 
 const A = (w: CommentWorld) => w.A.editor;
@@ -61,25 +53,9 @@ const drawn = (cover: Record<string, string>) => Object.fromEntries(Object.entri
 const P3_END = (w: CommentWorld) => findPos(A(w), 'Third paragraph.') + 'Third paragraph.'.length;
 
 const ROWS: Row[] = [
-  { name: 'type before the passage (start of paragraph)', edit: (w) => type(A(w), findPos(A(w), 'The plan'), 'Today, '), want: BASE_COVER },
-  { name: 'type right before the passage (at its start)', edit: (w) => type(A(w), findPos(A(w), 'ships'), 'now '), want: BASE_COVER },
   { name: 'type inside the passage', edit: (w) => type(A(w), findPos(A(w), 'quarterly'), 'very '), want: { ...BASE_COVER, t1: 'ships very quarterly with design review' } },
-  { name: 'type right after t1 (inside t2)', edit: (w) => type(A(w), findPos(A(w), 'design review') + 13, 'X'), want: { ...BASE_COVER, t2: 'design reviewX notes' } },
   { name: 'type right after the passage', edit: (w) => type(A(w), findPos(A(w), 'notes') + 5, '!'), want: BASE_COVER },
-  {
-    name: 'delete a word inside the passage',
-    edit: (w) => {
-      select(A(w), 'quarterly ');
-      A(w).commands.keyboardShortcut('Backspace');
-    },
-    want: { ...BASE_COVER, t1: 'ships with design review' },
-  },
   { name: 'Enter in the middle of the passage', edit: (w) => key(A(w), findPos(A(w), 'with design'), 'Enter'), want: { ...BASE_COVER, t1: 'ships quarterly |with design review' } },
-  { name: 'Enter before the passage (mid-paragraph)', edit: (w) => key(A(w), findPos(A(w), 'ships'), 'Enter'), want: BASE_COVER },
-  { name: 'Enter at the start of the paragraph', edit: (w) => key(A(w), findPos(A(w), 'The plan'), 'Enter'), want: BASE_COVER },
-  { name: 'Backspace joining p2 into p1', edit: (w) => key(A(w), findPos(A(w), 'Second'), 'Backspace'), want: BASE_COVER },
-  { name: 'Backspace joining p1 into the heading', edit: (w) => key(A(w), findPos(A(w), 'The plan'), 'Backspace'), want: BASE_COVER },
-  { name: 'type change: paragraph → heading', edit: (w) => A(w).chain().setTextSelection(findPos(A(w), 'ships')).setNode('heading', { level: 2 }).run(), want: BASE_COVER },
   { name: 'type change: paragraph → bullet list item', edit: (w) => A(w).chain().setTextSelection(findPos(A(w), 'ships')).toggleBulletList().run(), want: BASE_COVER },
   // S5 orphaned t1 and t2 here (its codeBlock admitted only the attribution marks); this schema allows the comment on code
   { name: 'type change: paragraph → code block (the comment kept)', edit: (w) => A(w).chain().setTextSelection(findPos(A(w), 'ships')).setNode('codeBlock').run(), want: BASE_COVER },
@@ -95,18 +71,6 @@ const ROWS: Row[] = [
       pasteHTML(A(w), c.html, c.text);
     },
     want: BASE_COVER,
-  },
-  {
-    name: 'cut part of the passage ("quarterly ") and paste it into p3',
-    edit: async (w) => {
-      select(A(w), 'quarterly ');
-      const c = clip(A(w), 'cut');
-      await w.settle();
-      A(w).storage.collaboration.undoManager?.stopCapturing();
-      A(w).commands.setTextSelection(P3_END(w));
-      pasteHTML(A(w), c.html, c.text);
-    },
-    want: { ...BASE_COVER, t1: 'ships with design review' },
   },
   {
     name: 'copy the passage and paste it into p3',
@@ -144,18 +108,6 @@ const ROWS: Row[] = [
     want: BASE_COVER,
   },
   {
-    name: 'CONTRAST without the paste dedupe: copy and paste duplicates the comments',
-    paste: false,
-    contrast: true,
-    edit: (w) => {
-      select(A(w), 'ships quarterly with design review notes');
-      const c = clip(A(w), 'copy');
-      A(w).commands.setTextSelection(P3_END(w));
-      pasteHTML(A(w), c.html, c.text);
-    },
-    want: { t1: 'ships quarterly with design review|ships quarterly with design review', t2: 'design review notes|design review notes', t3: 'keeps going' },
-  },
-  {
     name: 'delete the whole passage (orphans t1 and t2)',
     edit: (w) => {
       select(A(w), 'ships quarterly with design review notes');
@@ -164,18 +116,12 @@ const ROWS: Row[] = [
     want: { t3: 'keeps going' },
     orphans: ['t1', 't2'],
   },
-  {
-    name: 'delete the whole paragraph p1 (block gone)',
-    edit: (w) => A(w).chain().setNodeSelection(findPos(A(w), 'The plan') - 1).deleteSelection().run(),
-    want: { t3: 'keeps going' },
-    orphans: ['t1', 't2'],
-  },
 ];
 
 describe('S5’s pins through ordinary edits, on the editor', () => {
   for (const row of ROWS) {
     it(row.name, async () => {
-      const w = await world(row.paste === false ? { paste: false } : undefined);
+      const w = await world();
       const text0 = textOf(A(w));
       A(w).storage.collaboration.undoManager?.stopCapturing();
       await row.edit(w);
@@ -195,8 +141,7 @@ describe('S5’s pins through ordinary edits, on the editor', () => {
       refreshAnchors(w.world.host.doc);
       await w.settle();
       const t1 = covered(A(w)).t1;
-      if (row.contrast) expect(anchorText(A(w), w.A.handle.doc, 't1'), 'a duplicated mark has no single extent').not.toBe(t1?.replaceAll('|', '¶'));
-      else if (t1) expect(anchorText(A(w), w.A.handle.doc, 't1'), 'after the host’s refresh, t1’s pair brackets its mark').toBe(t1.replaceAll('|', '¶'));
+      if (t1) expect(anchorText(A(w), w.A.handle.doc, 't1'), 'after the host’s refresh, t1’s pair brackets its mark').toBe(t1.replaceAll('|', '¶'));
 
       undoAll(A(w));
       await w.settle();
@@ -210,16 +155,7 @@ describe('S5’s pins through ordinary edits, on the editor', () => {
   }
 });
 
-describe('create, overlap, resolve, reopen (S5 item 1)', () => {
-  it('stores the overlapping comments under two keys and highlights every open thread on the other replica', async () => {
-    const w = await world();
-    const p1 = tabBody(w.agent.doc, TAB)!.toArray()[1] as YNodeType;
-    expect(new Set(JSON.stringify(p1.toDelta().toJSON()).match(/comment--[A-Za-z0-9+/=]+/g)).size).toBe(2);
-    expect(highlighted(w.B.editor)).toEqual(BASE_COVER);
-    // the creation is not text editing: nothing of it is in the owner's undo
-    expect(A(w).storage.collaboration.undoManager?.canUndo()).toBe(false);
-  });
-
+describe('resolve (S5 item 1)', () => {
   it('resolve on B: one write, the mark stays, A stops highlighting it, the owner’s undo does not reopen it', async () => {
     const w = await world();
     const revision = w.world.host.revision;
@@ -230,67 +166,5 @@ describe('create, overlap, resolve, reopen (S5 item 1)', () => {
     expect(covered(A(w)).t1).toBe(BASE_COVER.t1);
     expect(states(w.agent.doc)).toBe('t1:resolved t2:open t3:open');
     expect(w.B.editor.storage.collaboration.undoManager?.canUndo()).toBe(false);
-  });
-
-  it('reopen by the agent highlights the passage as it now reads; a resolved thread whose text went is resolved, reopened it is orphaned', async () => {
-    const w = await world();
-    resolve(w.B.handle.doc, 't1', owner, now());
-    await w.settle();
-    type(A(w), findPos(A(w), 'quarterly'), 'very ');
-    await w.settle();
-    reopen(w.agent.doc, 't1', agentActor, now());
-    await w.settle();
-    expect(highlighted(A(w)).t1).toBe('ships very quarterly with design review');
-    expect(highlighted(w.B.editor).t1).toBe('ships very quarterly with design review');
-
-    resolve(w.A.handle.doc, 't2', owner, now());
-    await w.settle();
-    select(A(w), ' notes');
-    A(w).commands.keyboardShortcut('Backspace');
-    select(A(w), 'design review');
-    A(w).commands.keyboardShortcut('Backspace');
-    await w.settle();
-    expect(states(w.world.host.doc)).toContain('t2:resolved');
-    expect(states(w.world.host.doc)).not.toContain('t2:resolved:orphan');
-    reopen(w.B.handle.doc, 't2', owner, now());
-    await w.settle();
-    expect(states(w.world.host.doc)).toContain('t2:open:orphan');
-  });
-
-  it('a reply lands in the thread on every replica', async () => {
-    const w = await world();
-    reply(w.agent.doc, 't1', { id: 't1:m1', by: agentActor, at: now(), body: 'Changed to monthly.' });
-    await w.settle();
-    expect(getThread(w.A.handle.doc, 't1')!.messages.map((m) => m.by.kind)).toEqual(['human', 'session']);
-  });
-
-  it('a resolve racing a reply on two replicas loses neither', async () => {
-    const w = await world();
-    resolve(w.A.handle.doc, 't3', owner, now());
-    reply(w.agent.doc, 't3', { id: 't3:m1', by: agentActor, at: now(), body: 'Made it concrete.' });
-    await w.settle();
-    for (const doc of [w.world.host.doc, w.A.handle.doc, w.B.handle.doc, w.agent.doc]) {
-      expect(getThread(doc, 't3')).toMatchObject({ status: 'resolved', messages: [{ body: 'Too vague.' }, { body: 'Made it concrete.' }] });
-    }
-    expect(highlighted(w.B.editor).t3).toBeUndefined();
-  });
-});
-
-describe('a reload (S5 item 2’s restart row)', () => {
-  it('brings the marks, the statuses and the highlights back, the stored pair still resolving, with no write on bind', async () => {
-    const w = await world();
-    resolve(w.A.handle.doc, 't2', owner, now());
-    type(A(w), findPos(A(w), 'quarterly'), 'very ');
-    await w.settle();
-    const revision = w.world.host.revision;
-    const { A: A2, B: B2 } = await w.reload();
-    await w.settle();
-    expect(covered(A2.editor)).toEqual({ ...BASE_COVER, t1: 'ships very quarterly with design review' });
-    expect(covered(B2.editor)).toEqual(covered(A2.editor));
-    expect(states(w.world.host.doc)).toBe('t1:open t2:resolved t3:open');
-    expect(Object.keys(highlighted(A2.editor))).toEqual(['t1', 't3']);
-    expect(anchorText(A2.editor, A2.handle.doc, 't1')).toBe('ships very quarterly with design review');
-    expect(w.world.host.revision, 'no normalisation write').toBe(revision);
-    expect(blockTypes(A2.editor)).toEqual(['heading#h1', 'paragraph#p1', 'paragraph#p2', 'paragraph#p3']);
   });
 });

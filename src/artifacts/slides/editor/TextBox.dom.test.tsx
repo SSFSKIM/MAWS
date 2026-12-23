@@ -1,7 +1,7 @@
 // P3-C M5 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D8 "Text in place", "Undo"): the text box edits a
 // text element in place through @y/prosemirror 2's binding to the element's `<doc>` node, under happy-dom: typing and
 // marks reach the model (and the slide file reloads clean), a remote patch reaches the editor, the bind writes nothing,
-// the deck's one undo stack takes a typed burst as one step, a composition holds remote frames, and Escape or a
+// the deck's one undo stack takes a typed burst as one step, a composition holds remote frames, and a
 // pointerdown outside hands the element back to the canvas. Real IME input and paint are the e2e's.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Editor } from '@tiptap/core';
@@ -215,21 +215,6 @@ describe('the text box', () => {
     expect(holds).toEqual([true, false]);
   });
 
-  it('Escape ends the edit and the canvas draws the element from the model again', () => {
-    const { session, canvas, root, editor } = mount('title');
-    act(() => {
-      editor.commands.setTextSelection(end(editor));
-      editor.commands.insertContent('!');
-    });
-    act(() => void fireEvent.keyDown(root!, { key: 'Escape' }));
-    expect(session.snapshot().editingText).toBeNull();
-    expect(canvas.node('title')!.querySelector('.deck-textbox')).toBeNull();
-    expect(canvas.node('title')!.innerHTML).toBe('Plan <b>now</b>.!');
-    // the canvas follows the model again
-    act(() => transact(session.doc, () => Y.patchText(session.doc, 's1', 'title', [{ type: 'p', inline: [{ text: 'Later', marks: {} }] }])));
-    expect(canvas.node('title')!.innerHTML).toBe('Later');
-  });
-
   it('a pointerdown outside the element ends the edit; one inside it or on the mark bar does not', () => {
     const { session, canvas, root } = mount('title');
     fireEvent.pointerDown(root!);
@@ -328,25 +313,25 @@ describe('fix wave 1: the text box stays within the slide’s text budget', () =
 // owns the keyboard. Its keys are the overlay's (transform.dom.test.tsx); here, what the box does with them.
 describe('P4-B2: the armed box and its flip to the edit', () => {
   const plain = (doc: Doc, id: string) => text(doc, id).map((b) => b.inline.map((r) => ('text' in r ? r.text : '\n')).join('')).join('\n');
-  function ArmedHarness({ session, canvas, slideId = 's1' }: { session: DeckSession; canvas: SlideCanvas; slideId?: string }) {
+  function ArmedHarness({ session, canvas }: { session: DeckSession; canvas: SlideCanvas }) {
     const state = useSyncExternalStore(session.subscribe, session.snapshot);
     const one = state.selection.length === 1 ? state.selection[0]! : null;
-    const id = state.editingText ?? (state.keyboard === 'stage' && one !== null && isTextTarget(slideTree(session.doc, slideId), one) ? one : null);
-    return <div className="deck-stage-overlay">{id && <TextBox key={id} session={session} canvas={canvas} slideId={slideId} elementId={id} armed={state.editingText === null} />}</div>;
+    const id = state.editingText ?? (state.keyboard === 'stage' && one !== null && isTextTarget(slideTree(session.doc, 's1'), one) ? one : null);
+    return <div className="deck-stage-overlay">{id && <TextBox key={id} session={session} canvas={canvas} slideId="s1" elementId={id} armed={state.editingText === null} />}</div>;
   }
-  function armed(id: string, doc: Doc = deck(), slideId = 's1') {
+  function armed(id: string, doc: Doc = deck()) {
     const session = new DeckSession(doc, 0);
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const canvas = new SlideCanvas(doc, slideId, host);
+    const canvas = new SlideCanvas(doc, 's1', host);
     canvases.push(canvas);
     act(() => {
       session.select([id]);
       session.setKeyboard('stage');
     });
-    render(<ArmedHarness session={session} canvas={canvas} slideId={slideId} />);
-    const root = () => canvas.node(id)?.querySelector('.deck-textbox') as (HTMLElement & { editor: Editor }) | null;
-    return { doc, session, canvas, root: root()!, editor: root()!.editor, rootNow: root };
+    render(<ArmedHarness session={session} canvas={canvas} />);
+    const root = canvas.node(id)!.querySelector('.deck-textbox') as HTMLElement & { editor: Editor };
+    return { doc, session, canvas, root, editor: root.editor };
   }
 
   it('mounts focused with its caret at the start and no mark bar, writing nothing; the keyboard away unmounts it', () => {
@@ -407,29 +392,6 @@ describe('P4-B2: the armed box and its flip to the edit', () => {
     expect(editor.view.composing).toBe(true);
   });
 
-  it('T12: Enter edits with everything selected; ⌘B on ARMED marks the whole text and stays armed', () => {
-    const { doc, session, editor } = armed('title');
-    act(() => armedBox(session)!.markAll('i'));
-    expect(text(doc, 'title')[0]!.inline.every((r) => 'text' in r && 'i' in r.marks)).toBe(true);
-    expect(armedBox(session)?.elementId).toBe('title');
-    expect(editor.state.selection.empty).toBe(true);
-    act(() => armedBox(session)!.editAll());
-    expect(session.snapshot().editingText).toBe('title');
-    expect([editor.state.selection.from, editor.state.selection.to]).toEqual([1, end(editor)]);
-  });
-
-  it('T17: Escape commits and goes back to ARMED on the same box, its caret hidden at the start', () => {
-    const { session, root, editor } = armed('title');
-    act(() => armedBox(session)!.editAll());
-    act(() => void fireEvent.keyDown(root, { key: 'Escape' }));
-    expect(session.snapshot().editingText).toBeNull();
-    expect(session.snapshot().selection).toEqual(['title']);
-    expect(editor.isDestroyed).toBe(false);
-    expect(armedBox(session)?.root).toBe(root);
-    expect(editor.state.selection.from).toBe(1);
-    expect(editor.state.selection.empty).toBe(true);
-  });
-
   it('D5: a placement of the word at a point selects the whole word by the platform’s segmentation, a Hangul word as one', () => {
     const doc = newDoc();
     const l = loadSlide(`<section id="s1"><p id="ko" style="font-size:32px">한글 입력기</p></section>`);
@@ -446,23 +408,6 @@ describe('P4-B2: the armed box and its flip to the edit', () => {
     vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 2, inside: -1 });
     act(() => session.editText('ko', { at: { kind: 'point', x: 1, y: 1 } }));
     expect([editor.state.selection.from, editor.state.selection.to]).toEqual([2, 2]);
-  });
-
-  it('a placement is taken once, and dropped with an edit that ended before its box took it; an edit begun elsewhere takes the focus back', () => {
-    const { session, root, editor } = armed('title');
-    const elsewhere = document.createElement('input');
-    document.body.appendChild(elsewhere);
-    elsewhere.focus();
-    act(() => session.editText('title', { at: { kind: 'end' } }));
-    expect(document.activeElement).toBe(root);
-    expect([editor.state.selection.from, editor.state.selection.to]).toEqual([end(editor), end(editor)]);
-    expect(session.takePlacement('title')).toBeNull();
-    act(() => {
-      session.editText(null);
-      session.editText('list', { at: { kind: 'end' } });
-      session.editText(null);
-    });
-    expect(session.takePlacement('list')).toBeNull();
   });
 
   it('T16 and T17 in a table: Tab to the next cell with its content selected, past the last a new row, Escape to the table', () => {

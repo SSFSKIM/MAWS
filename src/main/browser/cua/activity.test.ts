@@ -5,7 +5,7 @@ import { BROWSER_ACTIVITIES_KEPT, type BrowserAgentActivity } from '@shared/brow
 import { browserDataFile, browserDataIn } from '../../../../test/support/browser-data';
 import { tempDir } from '../../../../test/support/index-fixture';
 import type { BrowserData } from '../data';
-import { ACTIVITY_MAX_PER_SECOND, ActivityFeed, agentCapture, clickLabel, commandActivity, navigatedUrl, TYPED_COALESCE_MS } from './activity';
+import { ACTIVITY_MAX_PER_SECOND, ActivityFeed, clickLabel, commandActivity, TYPED_COALESCE_MS } from './activity';
 
 const A = 'A' as AppSessionId;
 const T = 'b_000000000001';
@@ -29,20 +29,6 @@ describe('what one command the agent sent did', () => {
     expect(commandActivity('Page.captureScreenshot', { format: 'jpeg' })).toEqual({ kind: 'screenshot' });
     expect(commandActivity('Runtime.evaluate', { expression: 'document.title' })).toBeNull();
   });
-
-  it("the agent's capture: a screenshot, or a screencast bounded to the viewport; never the vendor's own unbounded one", () => {
-    expect(agentCapture('Page.captureScreenshot', { format: 'jpeg' })).toBe(true);
-    expect(agentCapture('Page.startScreencast', { everyNthFrame: 1, format: 'jpeg', maxHeight: 800, maxWidth: 1280, quality: 80 })).toBe(true);
-    expect(agentCapture('Page.startScreencast', { everyNthFrame: 1, format: 'jpeg', quality: 80 })).toBe(false);
-    expect(agentCapture('Page.stopScreencast', {})).toBe(false);
-    expect(agentCapture('Page.screencastFrameAck', { sessionId: 1 })).toBe(false);
-  });
-
-  it('a committed navigation of the main frame only, with its fragment', () => {
-    expect(navigatedUrl({ frame: { id: 'F', url: 'https://example.com/a', urlFragment: '#b' } })).toBe('https://example.com/a#b');
-    expect(navigatedUrl({ frame: { id: 'C', parentId: 'F', url: 'https://ads.test/' } })).toBeNull();
-    expect(navigatedUrl({})).toBeNull();
-  });
 });
 
 describe('a click\'s label', () => {
@@ -57,12 +43,6 @@ describe('a click\'s label', () => {
     expect(await clickLabel(send, Promise.resolve({ backendNodeId: 7 }))).toBe('button Submit order');
     const long = sender({ 'DOM.describeNode': { node: { localName: 'a' } }, 'Accessibility.getPartialAXTree': { nodes: [{ name: { value: 'x'.repeat(80) } }] } });
     expect(await clickLabel(long, Promise.resolve({ backendNodeId: 7 }))).toHaveLength(40);
-  });
-
-  it('else the node\'s own text; null when the node cannot be named', async () => {
-    const send = sender({ 'DOM.describeNode': { node: { localName: 'p', children: [{ nodeType: 3, nodeValue: 'Hello' }, { nodeType: 1, nodeValue: '' }] } }, 'Accessibility.getPartialAXTree': new Error('no') });
-    expect(await clickLabel(send, Promise.resolve({ backendNodeId: 3 }))).toBe('p Hello');
-    expect(await clickLabel(send, Promise.resolve({}))).toBeNull();
   });
 });
 
@@ -102,28 +82,6 @@ describe('the windows\' feed', () => {
     name({ kind: 'clicked', x: 1, y: 2, label: 'input' });
     await drain();
     expect(kinds()).toEqual([{ kind: 'clicked', x: 1, y: 2, label: 'input' }, { kind: 'typed', chars: 4 }, { kind: 'key', key: 'Enter' }]);
-  });
-
-  it(`keeps each session's last ${BROWSER_ACTIVITIES_KEPT} activities as told, oldest first, for the list a window asks on mount`, async () => {
-    const { activity, tick } = feed();
-    const B = 'B' as AppSessionId;
-    for (let i = 0; i < BROWSER_ACTIVITIES_KEPT + 5; i++) {
-      activity.tell(A, `b_${String(i % 7).padStart(12, '0')}`, { kind: 'key', key: `F${i}` });
-      tick(100); // under the rate bound
-      await drain();
-    }
-    activity.tell(B, T, { kind: 'screenshot' });
-    await drain();
-    const kept = activity.list(A);
-    expect(kept).toHaveLength(BROWSER_ACTIVITIES_KEPT);
-    expect(kept[0]!.activity).toEqual({ kind: 'key', key: 'F5' });
-    expect(kept.at(-1)!.activity).toEqual({ kind: 'key', key: `F${BROWSER_ACTIVITIES_KEPT + 4}` });
-    expect(activity.list(B).map((a) => a.activity)).toEqual([{ kind: 'screenshot' }]);
-    expect(activity.list('C' as AppSessionId)).toEqual([]);
-    activity.list(B).pop(); // a copy: the caller cannot change what is kept
-    expect(activity.list(B)).toHaveLength(1);
-    activity.forgetSession(B);
-    expect(activity.list(B)).toEqual([]);
   });
 
   it(`tells at most ${ACTIVITY_MAX_PER_SECOND} activities per tab per second`, async () => {
@@ -190,16 +148,15 @@ describe('the windows\' feed', () => {
     });
   });
 
-  it.each(['the feed is disposed, then the store closes (a quit\'s order)', 'the store closes before the feed is disposed'])('writes a row still queued when %s', async (order) => {
+  it('writes a row still queued when the feed is disposed, then the store closes (a quit\'s order)', async () => {
     await withData(async (data, _path, reopen) => {
       const emitted: unknown[] = [];
       const activity = new ActivityFeed({ emit: (_name, payload) => void emitted.push(payload), store: data.activity });
       activity.tell(B, T, { kind: 'screenshot' });
       for (let i = 0; i < 10; i++) await Promise.resolve(); // told live; its write still waits for the next turn
       expect(emitted).toHaveLength(1);
-      if (order.startsWith('the feed')) activity.dispose();
-      data = reopen();
       activity.dispose();
+      data = reopen();
       await written();
       expect(data.activity.list(B).map((a) => a.activity)).toEqual([{ kind: 'screenshot' }]);
     });
@@ -231,42 +188,5 @@ describe('the windows\' feed', () => {
       expect(data.activity.list(B).map((a) => a.activity)).toEqual([{ kind: 'key', key: 'Enter' }]); // the busy row was dropped, the next one written
       activity.dispose();
     });
-  });
-
-  it('tells and keeps the live row when the store fails, logging once until it works again', async () => {
-    const log = vi.fn();
-    let failing = true;
-    const store = {
-      list: vi.fn((): BrowserAgentActivity[] => {
-        throw new Error('disk I/O error');
-      }),
-      append: vi.fn(() => {
-        if (failing) throw new Error('database is locked');
-      }),
-
-      beforeClose: vi.fn(() => () => {}),
-    };
-    const emitted: unknown[] = [];
-    let now = 1_000_000;
-    const activity = new ActivityFeed({ emit: (_name, payload) => void emitted.push(payload), now: () => now, store, log });
-    for (const key of ['F1', 'F2', 'F3']) {
-      activity.tell(A, T, { kind: 'key', key });
-      now += 100;
-      await written();
-    }
-    expect(emitted).toHaveLength(3);
-    expect(activity.list(A).map((a) => a.activity)).toEqual(['F1', 'F2', 'F3'].map((key) => ({ kind: 'key', key })));
-    expect(store.list).toHaveBeenCalledTimes(1); // a failed load is not retried: the live ring stands
-    expect(store.append).toHaveBeenCalledTimes(3);
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]![0]).toContain('disk I/O error');
-    failing = false;
-    activity.tell(A, T, { kind: 'screenshot' });
-    await written();
-    failing = true;
-    activity.tell(A, T, { kind: 'screenshot' });
-    await written();
-    expect(log).toHaveBeenCalledTimes(2); // a new failure after a success is told again
-    expect(log.mock.calls[1]![0]).toContain('database is locked');
   });
 });

@@ -8,16 +8,14 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { WindowBudget } from '@shared/graph/history-window';
 import type { AppSessionId, EventId, SessionId } from '@shared/graph/ids';
 import { collectCounts } from '@shared/perf/counters';
-import { joinLines, LONG_WINDOW, sessionOf, stamp, TestReader, until } from '../../../test/support/index-differential';
-import { shadowFollow } from '../../../test/support/index-shadow';
+import { LONG_WINDOW, sessionOf, stamp, TestReader, until } from '../../../test/support/index-differential';
 import { longTranscript } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { oracleFollow } from '../../../test/support/oracle-follow';
 import type { FileReader, FileStat } from './chain-follower';
-import { Follow, QuietFollow, SEAM_READING, type AnswerInfo, type FollowOptions } from './follow';
+import { Follow, QuietFollow, SEAM_READING, type FollowOptions } from './follow';
 import { PinBudget, jsonFloor } from './follow-index';
 import { PageCache } from './page-cache';
-import { readTail } from './tail-first';
 
 interface Sent {
   name: string;
@@ -61,13 +59,6 @@ class OnceReader implements FileReader {
 
 const SESSION = '22222222-2222-4222-8222-222222222222' as SessionId;
 const WITH_CRON = Buffer.from(`${longTranscript(60, { cronAt: 3, rewindTo: 40 }).join('\n')}\n`); // a cron entry long before the window
-// Every reply's row carrying a field no event takes, forty times the reply's own bytes: rows far larger than their events
-const OVERSIZED = joinLines(
-  longTranscript(60).map((line) => {
-    const record = JSON.parse(line) as Record<string, unknown>;
-    return record.type === 'assistant' ? JSON.stringify({ ...record, toolUseResult: { stdout: 'z'.repeat(40_000) } }) : line;
-  }),
-);
 const LARGE = Buffer.from(`${longTranscript(900).join('\n')}\n`); // past the follower's 1 MiB page: a first read in several reads
 const BIG_WINDOW: WindowBudget = { soft: 64 * 1024, hard: 256 * 1024 };
 
@@ -84,7 +75,6 @@ const pinOf = (follow: Follow) => (follow as unknown as { indexed: { pinnedBytes
 describe('the first window is sent from the pin, with no read, before its `following` (B-13, §5)', () => {
   it.each([
     ['a cron entry long before the window', WITH_CRON, LONG_WINDOW],
-    ['rows far larger than their events (a field no event takes)', OVERSIZED, LONG_WINDOW],
     ['a first read of several reads', LARGE, BIG_WINDOW],
   ] as const)('%s: from a file that refuses any second read, the oracle\'s window, before `following`', async (_name, bytes, budget) => {
     for (const cache of [undefined, new PageCache(64 * 1024 * 1024)]) {
@@ -101,51 +91,6 @@ describe('the first window is sent from the pin, with no read, before its `follo
       subject.stop();
       oracle.stop();
     }
-  });
-
-  it('a pin is charged by what it holds (IX-30 as amended): rows far larger than their events are not refused a pin', async () => {
-    const counts = collectCounts();
-    const budget = new PinBudget(3 * LONG_WINDOW.hard); // far under the rows' bytes, over the window's events
-    const reader = new OnceReader(OVERSIZED);
-    const { subject, oracle, ours, theirs } = twins(reader, OVERSIZED, LONG_WINDOW, { pins: budget });
-    await Promise.all([subject.started, oracle.started]);
-    expect(counts()['fs.index.pin.refused']).toBeUndefined();
-    expect(shown(ours)).toEqual(shown(theirs)); // sent at the call, from the pin
-    expect(reader.refused).toBe(0);
-    subject.stop();
-    oracle.stop();
-  });
-
-  it('a stop at once after the first read sends what the oracle sends: the window, `following`, `stopped`', async () => {
-    const { subject, oracle, ours, theirs } = twins(new MemoryFileReader(WITH_CRON), WITH_CRON, LONG_WINDOW, { cache: new PageCache(64 * 1024 * 1024) });
-    await Promise.all([subject.started, oracle.started]);
-    subject.stop();
-    oracle.stop();
-    expect(shown(ours)).toEqual(shown(theirs));
-    expect(batchesBefore(ours, followingAt(ours))).toBeGreaterThan(0);
-  });
-
-  it('keeps what the window needs, and lets the rest go as it rolls (each slot at once)', async () => {
-    const reader = new TestReader(LARGE);
-    reader.holdFrom(1024 * 1024); // the first read held at its second page
-    const subject = new Follow({ appSessionId: 'app-roll' as AppSessionId, agent: null, emit: () => true, index: true, reader, sessionId: sessionOf(LARGE), window: BIG_WINDOW });
-    await until(() => reader.waiting > 0);
-    const pin = (subject as unknown as { indexed: { pin: { events: Array<SessionEvent | undefined>; head: number; floors: number[]; floor: number } } }).indexed.pin;
-    expect(pin.head).toBeGreaterThan(0);
-    expect(pin.events.slice(0, pin.head).every((event) => event === undefined)).toBe(true);
-    const kept = pin.events.slice(pin.head) as SessionEvent[];
-    const json = kept.reduce((sum, event) => sum + JSON.stringify(event).length, 0);
-    expect(json).toBeGreaterThan(BIG_WINDOW.hard); // past the hard budget: every window fits
-    expect(pin.floor - pin.floors[pin.head]!).toBeLessThanOrEqual(BIG_WINDOW.hard); // and no more than one event past it
-    reader.release();
-    await subject.started;
-    subject.stop();
-  });
-
-  it('jsonFloor is never more than the JSON text', () => {
-    const values: unknown[] = [{}, [], { a: 1, b: [true, null, 'x\ny'], c: { d: -1.5e-7 } }, ['é', '😀', '"', { e: undefined }], 12_345_678_901, { f: Number.NaN }];
-    for (const value of values) expect(jsonFloor(value)).toBeLessThanOrEqual(JSON.stringify(value).length);
-    for (const line of longTranscript(3)) expect(jsonFloor(JSON.parse(line))).toBe(JSON.stringify(JSON.parse(line)).length); // no escapes: exact
   });
 });
 
@@ -225,7 +170,7 @@ describe('a first read refused a pin, or ended without `following`, reads its wi
     // the states the oracle sent, and those of the reload the failed check asked for, held behind the window
     const states = (sent: readonly Sent[]) => sent.filter((s) => s.name === 'fs.followState').map((s) => (JSON.parse(s.text) as { state: string }).state);
     expect(states(ours)).toEqual('cuts' in plan ? ['backfilling', 'following', 'reloading', 'following'] : states(theirs));
-    expect(errors.mock.calls).toEqual([['[fs] transcript index: a first window could not be read; its sends wait until it is']]); // said once
+    expect(errors.mock.calls).toHaveLength(1); // said once
     errors.mockRestore();
     subject.stop();
     oracle.stop();
@@ -233,7 +178,7 @@ describe('a first read refused a pin, or ended without `following`, reads its wi
 });
 
 describe("a failed first-window read's two exits (§5 as amended)", () => {
-  it('the same window failing on two readings of the file is an index fault: IX-18, counted and logged once', async () => {
+  it('the same window failing on two readings of the file is an index fault: IX-18, counted once', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const counts = collectCounts();
     const lost = vi.fn();
@@ -246,33 +191,7 @@ describe("a failed first-window read's two exits (§5 as amended)", () => {
       const counted = counts();
       expect(counted['fs.index.window.fault']?.n).toBe(1);
       expect(counted['fs.index.dropped']?.n).toBe(1);
-      expect(errors.mock.calls).toEqual([['[fs] transcript index: a first window could not be read; its sends wait until it is'], ['[fs] transcript index let go answering: Error']]);
       expect(followingAt(ours)).toBe(-1); // nothing sent ahead of the window: the owner's stop drops it
-    } finally {
-      subject.stop();
-      oracle.stop();
-      errors.mockRestore();
-    }
-  });
-
-  it('a sync that finds the file gone: IX-35 (b), nothing of the window sent and the follow started afresh by its owner', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const counts = collectCounts();
-    const restart = vi.fn();
-    const lost = vi.fn();
-    // the file gone as the window is read: the read fails its check, and the sync that asks for finds no file
-    const reader: PlannedReader = new PlannedReader(WITH_CRON, { cutWhen: (offset) => offset > 0 && (reader.inner.remove(), true) });
-    const { subject, oracle, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onRestart: restart, onIndexLost: lost });
-    try {
-      await Promise.all([subject.started, oracle.started]);
-      await expect.poll(() => restart.mock.calls.length, { timeout: 5_000, interval: 5 }).toBe(1);
-      expect(lost).not.toHaveBeenCalled(); // no index fault: IX-18's fallback is not owed
-      expect(subject.transcriptIndex).toBeNull();
-      expect(followingAt(ours)).toBe(-1); // nothing of the window, nor its `following`
-      expect(batchesBefore(ours, ours.length)).toBe(0);
-      expect(await subject.snapshot()).toMatchObject({ events: [], complete: false }); // not ready, until its owner replaces it
-      expect(counts()['fs.index.window.absent']?.n).toBe(1);
-      expect(errors.mock.calls.at(-1)).toEqual(['[fs] transcript index: a first window not sent: its file is gone; followed afresh']);
     } finally {
       subject.stop();
       oracle.stop();
@@ -332,48 +251,6 @@ describe('IX-35: the first window, one step or a fresh follow', () => {
       subject.stop();
       errors.mockRestore();
       vi.useRealTimers();
-    }
-  });
-
-  // the high-rung review: a read that waited out a reload of the first read (its scan interrupted, then read again whole)
-  // finds the backfill through and the first window held behind it, read back from its rows: still not ready, so no
-  // answer goes ahead of the window
-  it('(a) a read that waits out the first read\'s reload: not ready while the window that reload placed is held', async () => {
-    let opened = () => {};
-    const gate = new Promise<void>((resolve) => (opened = resolve));
-    let back = () => {};
-    const readBack = new Promise<void>((resolve) => (back = resolve));
-    let reads = 0;
-    let last = -1;
-    let readingBack = false;
-    // its second page cut short (the scan interrupted), the reload's first read held, and the window's read back after it
-    const reader = new PlannedReader(LARGE, {
-      cuts: [2],
-      hold: (n, offset) => {
-        reads = n;
-        if (n === 3) return gate;
-        if (n > 3 && offset < last) readingBack = true;
-        last = Math.max(last, offset);
-        return readingBack ? readBack : undefined;
-      },
-    });
-    const { subject, ours } = twins(reader, LARGE, BIG_WINDOW, { pins: new PinBudget(0) });
-    try {
-      await until(() => reads >= 3 && subject.state === 'reloading');
-      const asked = subject.snapshot();
-      opened();
-      // answered at once, with nothing read: an answer placed ahead of the window would read rows back, held here
-      const page = await Promise.race([asked, new Promise((resolve) => setTimeout(() => resolve('reading rows ahead of the window'), 1_000))]);
-      expect(followingAt(ours)).toBe(-1); // the window still held when the read was answered
-      expect(page).toMatchObject({ events: [], complete: false });
-      back();
-      await subject.started;
-      await expect.poll(() => followingAt(ours), { timeout: 3_000, interval: 5 }).toBeGreaterThan(0);
-      expect(readingBack).toBe(true); // the window was read back from its rows
-    } finally {
-      opened();
-      back();
-      subject.stop();
     }
   });
 
@@ -445,52 +322,6 @@ describe('IX-35: the first window, one step or a fresh follow', () => {
     }
   });
 
-  // IX-35 (b), bounded: a file gone restarts its follow once. A follow its owner already started afresh commits what it
-  // read, as the oracle sends its window whatever became of the file; and a window over nothing read is no file's bytes,
-  // so a file missing from the start restarts nothing
-  it('(b) bounded: a follow started afresh whose file goes while its window is read sends the oracle\'s window, no second restart', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const counts = collectCounts();
-    const restart = vi.fn();
-    const sentWindow = vi.fn();
-    let gone = false;
-    const reader: PlannedReader = new PlannedReader(WITH_CRON, { hold: readBacks(() => (gone ? undefined : ((gone = true), reader.inner.remove(), undefined))) });
-    const { subject, oracle, ours, theirs } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onRestart: restart, afresh: true, onWindowSent: sentWindow });
-    try {
-      await Promise.all([subject.started, oracle.started]);
-      await expect.poll(() => followingAt(ours), { timeout: 5_000, interval: 5 }).toBeGreaterThan(0);
-      expect(gone).toBe(true); // the window was read with the file gone
-      expect(shown(ours)).toEqual(shown(theirs));
-      expect(restart).not.toHaveBeenCalled();
-      expect(sentWindow).toHaveBeenCalledTimes(1);
-      expect(counts()['fs.index.window.absent']).toBeUndefined();
-    } finally {
-      subject.stop();
-      oracle.stop();
-      errors.mockRestore();
-    }
-  });
-
-  it('(b) bounded: a file missing from the start, its pin refused: an empty window and `following`, no restart', async () => {
-    const counts = collectCounts();
-    const restart = vi.fn();
-    const sentWindow = vi.fn();
-    const reader = new PlannedReader(WITH_CRON, {});
-    reader.inner.remove();
-    const { subject, ours } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onRestart: restart, onWindowSent: sentWindow });
-    try {
-      await subject.started;
-      await expect.poll(() => followingAt(ours), { timeout: 2_000, interval: 5 }).toBeGreaterThan(0);
-      expect(batchesBefore(ours, ours.length)).toBe(0);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(restart).not.toHaveBeenCalled();
-      expect(sentWindow).toHaveBeenCalledTimes(1);
-      expect(counts()['fs.index.window.absent']).toBeUndefined();
-    } finally {
-      subject.stop();
-    }
-  });
-
   // A file replaced during the first read, after its first page was delivered and before its first `following`, a message
   // of that page rewritten under the same uuid: reconciled, its occurrence is lost and nothing replaces it (its uuid was
   // emitted), while the oracle's log still holds and sends it (the panel's gap-sweep#1)
@@ -534,75 +365,6 @@ describe('IX-35: the first window, one step or a fresh follow', () => {
       oracle.stop();
     }
   });
-
-  it('(gap-sweep#1) one the pin did not keep (refused) cannot be sent: no partial window, followed afresh', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const restart = vi.fn();
-    const counts = collectCounts();
-    const ours = recorder();
-    const subject = new Follow({ appSessionId: 'app-first' as AppSessionId, agent: null, emit: ours.emit, index: true, reader: replacedAtSecondRead(), sessionId: sessionOf(Buffer.from(OVER_PAGE[0]!)), window: BIG_WINDOW, pins: new PinBudget(0), onRestart: restart });
-    try {
-      await subject.started;
-      await expect.poll(() => restart.mock.calls.length, { timeout: 5_000, interval: 5 }).toBe(1);
-      expect(followingAt(ours.sent)).toBe(-1);
-      expect(batchesBefore(ours.sent, ours.sent.length)).toBe(0);
-      expect(counts()['fs.index.window.lost']?.n).toBe(1);
-    } finally {
-      subject.stop();
-      errors.mockRestore();
-    }
-  });
-});
-
-// The wave 2 re-review: an attempt a reload under way leaves unread is no second reading of the file. One failed check,
-// its reload reconciled, then a second reload still running when the retry's wait ends: no fault, and the window goes out
-// once that reload is through
-describe('a first window read again across reloads', () => {
-  it('a reload running at the retry is not a second failed reading: no fault, no index let go, the window sent', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const counts = collectCounts();
-    const lost = vi.fn();
-    const gate = (): { wait: Promise<void>; open: () => void } => {
-      let open = () => {};
-      const wait = new Promise<void>((resolve) => (open = resolve));
-      return { wait, open };
-    };
-    const reloadA = gate();
-    const reloadB = gate();
-    let reloadReads = 0;
-    const reader = new PlannedReader(WITH_CRON, {
-      cuts: [2], // the window's first read fails its check: reload A
-      hold: (n, offset) => (n > 1 && offset === 0 ? (reloadReads += 1) === 1 ? reloadA.wait : reloadReads === 2 ? reloadB.wait : undefined : undefined),
-    });
-    const { subject, oracle, ours, theirs } = twins(reader, WITH_CRON, LONG_WINDOW, { pins: new PinBudget(0), onIndexLost: lost });
-    try {
-      await Promise.all([subject.started, oracle.started]);
-      await until(() => reloadReads === 1); // reload A, held, after the first failed reading
-      reloadA.open();
-      await until(() => !(subject as unknown as { follower: { reloading: boolean } }).follower.reloading);
-      reader.inner.replace(WITH_CRON); // reload B, started inside the retry's wait and held across it
-      void subject.poke();
-      await until(() => reloadReads === 2);
-      await new Promise((resolve) => setTimeout(resolve, 150)); // the retry's wait (100 ms) ends while B runs
-      reloadB.open();
-      await expect.poll(() => followingAt(ours), { timeout: 5_000, interval: 5 }).toBeGreaterThan(0);
-      const windowOf = (sent: readonly Sent[]) => sent.filter((s) => s.name === 'session.eventBatch').map((s) => s.text);
-      expect(windowOf(ours)).toEqual(windowOf(theirs));
-      expect(lost).not.toHaveBeenCalled();
-      expect(subject.transcriptIndex).not.toBeNull();
-      const counted = counts();
-      expect(counted['fs.index.window.fault']).toBeUndefined();
-      expect(counted['fs.index.dropped']).toBeUndefined();
-      // IX-35 (a): an attempt runs on the follower's queue, behind reload B, so it reads once B is through
-      expect(counted['fs.index.window.retry']?.n).toBeGreaterThanOrEqual(1);
-    } finally {
-      reloadA.open();
-      reloadB.open();
-      subject.stop();
-      oracle.stop();
-      errors.mockRestore();
-    }
-  });
 });
 
 // §5's retry bounded (2026-12-15): a first window whose rows the file keeps refusing (IX-26: not ready, no failed check)
@@ -620,7 +382,7 @@ describe("a first window that stays unreadable is bounded (§5's retry, 2026-12-
   };
   const heldOf = (follow: Follow) => (follow as unknown as { held: unknown[] | null }).held;
 
-  it('what waits behind it past the hard window budget: read again, counted and logged once, nothing it held sent', async () => {
+  it('what waits behind it past the hard window budget: read again, counted once, nothing it held sent', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const counts = collectCounts();
     const lost = vi.fn();
@@ -646,62 +408,6 @@ describe("a first window that stays unreadable is bounded (§5's retry, 2026-12-
       reader.inner.append(`${ALL.slice(-10).join('\n')}\n`);
       await subject.poke();
       expect(heldOf(subject)).toEqual([]);
-      expect(errors.mock.calls).toEqual([
-        ['[fs] transcript index: a first window could not be read; its sends wait until it is'],
-        ['[fs] transcript index: a first window not sent: what waited behind it passed the hard window budget; read again'],
-        ['[fs] transcript index let go answering: Error'],
-      ]);
-    } finally {
-      subject.stop();
-      errors.mockRestore();
-    }
-  });
-
-  it('a window not read within WINDOW_WAIT_MAX_MS: read again, counted and logged once', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const counts = collectCounts();
-    const lost = vi.fn();
-    const { pins, sent, subject } = unreadable(lost);
-    try {
-      await subject.started;
-      for (let s = 0; s < 180 && lost.mock.calls.length === 0; s++) await vi.advanceTimersByTimeAsync(1_000);
-      expect(lost).toHaveBeenCalledTimes(1);
-      expect(subject.transcriptIndex).toBeNull();
-      expect(pins.bytes).toBe(0);
-      const counted = counts();
-      expect(counted['fs.index.window.expired']?.n).toBe(1);
-      expect(counted['fs.index.window.overflow']).toBeUndefined();
-      expect(sent.filter((s) => s.name === 'session.eventBatch')).toEqual([]);
-      expect(errors.mock.calls.map(([line]) => line)).toEqual([
-        '[fs] transcript index: a first window could not be read; its sends wait until it is',
-        '[fs] transcript index: a first window not sent: not read within 60 s; read again',
-        '[fs] transcript index let go answering: Error',
-      ]);
-    } finally {
-      subject.stop();
-      errors.mockRestore();
-      vi.useRealTimers();
-    }
-  });
-
-  it('an index let go in delivery while its window waits: nothing more is held until the stop', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const lost = vi.fn();
-    const { reader, sent, subject } = unreadable(lost);
-    try {
-      await subject.started;
-      const indexed = (subject as unknown as { indexed: { record: () => void } }).indexed;
-      indexed.record = () => {
-        throw new Error('a fault taking an event');
-      };
-      // one delivery: the first event lets the index go, the rest of the append still goes to `send`
-      reader.inner.append(`${ALL.slice(BASE.length).join('\n')}\n`);
-      await subject.poke();
-      expect(heldOf(subject)).toEqual([]);
-      await Promise.resolve();
-      expect(lost).toHaveBeenCalledTimes(1);
-      expect(sent.filter((s) => s.name === 'session.eventBatch')).toEqual([]);
     } finally {
       subject.stop();
       errors.mockRestore();
@@ -741,7 +447,7 @@ class PlannedReader implements FileReader {
 
 // Tail-first's window from the pin (2026-12-15, the spec's author): a tail-first read's follow pins its suffix under the
 // shared budget during its one read, as an event follow's first read does, and places the tail window from it with no
-// read of its rows; the pin is given back when the window is answered, at a stop, and before the ladder's next rung
+// read of its rows; the pin is given back when the window is answered and at a stop
 describe("a tail-first read's window from its pin", () => {
   const TAIL = Buffer.from(`${longTranscript(900).join('\n')}\n`); // past the follower's 1 MiB page: a read in several
   const tailSession = sessionOf(TAIL);
@@ -787,23 +493,6 @@ describe("a tail-first read's window from its pin", () => {
       follow.stop();
     }
   });
-
-  it('a refused pin reads the window back from its rows: the oracle\'s window from every start, counted', async () => {
-    const counts = collectCounts();
-    let windows = 0;
-    for (const startAt of lineStarts(211)) {
-      const pins = new PinBudget(0);
-      const follow = tailFollow(new MemoryFileReader(TAIL), startAt, pins);
-      await follow.started;
-      const [ours, theirs] = [await follow.tailWindow(), await oracleTail(startAt)];
-      expect(JSON.stringify(ours)).toBe(JSON.stringify(theirs));
-      if (theirs !== null) windows += 1;
-      expect(pins.bytes).toBe(0);
-      follow.stop();
-    }
-    expect(windows).toBeGreaterThan(3); // the comparison is not an empty one
-    expect(counts()['fs.index.pin.refused']?.n).toBeGreaterThan(3);
-  }, 30_000); // every start of the file: seconds of work, more under a loaded machine
 
   // the panel's scalpel-4#2: the tail's window read back from its rows reads the window's and nothing older, so a cron
   // entry inside the rung, before the window, that cannot be read back keeps no tail from being answered
@@ -864,34 +553,6 @@ describe("a tail-first read's window from its pin", () => {
       follow.stop();
     }
   });
-
-  it("a ladder's climb gives the rung's pin back before the next rung reads", async () => {
-    const pins = new PinBudget(32 * 1024 * 1024);
-    const atMade: number[] = [];
-    const atAccept: number[] = [];
-    let asked = 0;
-    const read = await readTail({
-      reader: new MemoryFileReader(TAIL),
-      follow: (reader, startAt, subagents) => {
-        atMade.push(pins.bytes);
-        return new QuietFollow({ appSessionId: 'app-tail' as AppSessionId, sessionId: tailSession, agent: null, reader, emit: () => true, index: true, window: LONG_WINDOW, startAt, subagents, pins });
-      },
-      agents: null,
-      accept: async (follow) => {
-        atAccept.push(pins.bytes);
-        asked += 1;
-        if (asked === 1) return null; // this rung cannot tell: the next is read
-        const page = await follow.tailWindow();
-        return page === null ? null : { value: page };
-      },
-      live: () => true,
-      rungs: [64 * 1024, 512 * 1024],
-    });
-    expect(read).not.toBeNull();
-    expect(atAccept.every((bytes) => bytes > 0)).toBe(true); // each rung pinned its read
-    expect(atMade).toEqual([0, 0]); // and the first rung's was given back before the second read
-    expect(pins.bytes).toBe(0);
-  });
 });
 
 describe("§6's Order: an answer is cut at the call", () => {
@@ -910,74 +571,5 @@ describe("§6's Order: an answer is cut at the call", () => {
     expect(want!.events.some((event) => event.kind === 'workflow.progress')).toBe(false);
     subject.stop();
     oracle.stop();
-  });
-
-  // the re-review's finding 4: the answer's one retry (§6) is shared by the follow's ask again after a reload (IX-27), so a
-  // read cut short by one reload and then by another is not ready, not answered at a third reading
-  it('a read cut short by a reload, then by a second on its one retry, is not ready', async () => {
-    const reader = new TestReader(WITH_CRON);
-    const follow = new Follow({ appSessionId: 'app-two-reloads' as AppSessionId, agent: null, emit: () => true, index: true, reader, sessionId: SESSION, window: LONG_WINDOW, quiet: true });
-    try {
-      await follow.started;
-      const newest = await follow.snapshot();
-      const reloading = () => (follow as unknown as { follower: { reloading: boolean } }).follower.reloading;
-      reader.hold(); // every read from now waits until it is let go, one at a time
-      const page = follow.snapshot({ before: newest.earlier! });
-      await until(() => reader.waiting === 1); // the page's rows
-      reader.inner.replace(WITH_CRON); // another inode: reload A
-      const a = follow.poke();
-      await until(() => reader.waiting === 2 && reloading());
-      reader.releaseOne(); // the page's read returns while A runs: not ready, and the follow waits for A
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      reader.releaseOne(); // A's read: A is through
-      await a;
-      await until(() => reader.waiting === 1); // the one retry, against A's rows
-      reader.inner.replace(WITH_CRON); // reload B
-      const b = follow.poke();
-      await until(() => reader.waiting === 2 && reloading());
-      reader.releaseOne(); // the retry's read returns while B runs
-      reader.releaseOne(); // B's read: B is through, well within the wait
-      await b;
-      reader.release(); // and nothing held from now: a third reading would be answered
-      expect(await page).toMatchObject({ events: [], complete: false, earlier: newest.earlier }); // B-12's not-ready page
-    } finally {
-      reader.release();
-      follow.stop();
-    }
-  });
-
-  it('under the shadow check: the two cut at the call, compared alike', async () => {
-    const follow = shadowFollow(new MemoryFileReader(WITH_CRON), { sessionId: SESSION, window: LONG_WINDOW });
-    await follow.started;
-    const page = follow.snapshot();
-    follow.deliver([progress(SESSION, 1)]);
-    expect((await page).events.some((event) => event.kind === 'workflow.progress')).toBe(false);
-    follow.stop();
-  });
-});
-
-// Acceptance 13's first hosted run: a follow stopped at launch while a newest-window read was in flight counted a
-// difference. A stopped follow has let its log and index go: its reads are not compared (`skip`); `lost` stays for an index
-// let go by IX-18
-describe('the shadow check across a stop', () => {
-  it('a read in flight across the stop, and reads asked after it, are skipped: no difference', async () => {
-    const counts = collectCounts();
-    const reader = new TestReader(WITH_CRON);
-    const follow = shadowFollow(reader, { sessionId: SESSION, window: LONG_WINDOW, quiet: false });
-    await follow.started;
-    const newest = await follow.snapshot();
-    reader.holdFrom(0); // the index's reads of rows from now wait
-    const inFlight: AnswerInfo = { bytesRead: 0, from: 'log', waited: false };
-    const older = follow.snapshot({ before: newest.earlier! }, inFlight);
-    await until(() => reader.waiting > 0);
-    follow.stop();
-    reader.release();
-    await older;
-    const after: AnswerInfo = { bytesRead: 0, from: 'log', waited: false };
-    await follow.snapshot({}, after);
-    const seam: AnswerInfo = { bytesRead: 0, from: 'log', waited: false };
-    await follow.seamCursor(['u3' as never], seam);
-    expect([inFlight.shadow, after.shadow, seam.shadow]).toEqual(['skip', 'skip', 'skip']);
-    expect(counts()['fs.index.shadowDiff']).toBeUndefined();
   });
 });

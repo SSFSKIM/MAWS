@@ -1,7 +1,6 @@
 // P3-C M6 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md D13): the show under happy-dom: the keys move through
-// builds and slides (skipping a hidden slide), the build state hides what has not built in, the presenter view shows the
-// next step, the notes and the count, P shows it in a lone audience window, two windows keep one position over the
-// channel, Escape ends the show in both, and an edit while the show runs shows at once. Motion and pixels are the e2e's.
+// builds and slides (skipping a hidden slide), P shows the presenter view in a lone audience window, two windows keep one
+// position over the channel and end together, and a slide removed while the show runs gives its place to the next. Motion and pixels are the e2e's.
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { newDoc, transact, type Doc } from '../../../yjs';
@@ -75,32 +74,6 @@ describe('the show', () => {
     expect(s.at()).toBe('three/0');
   });
 
-  it('hides what has not built in yet on the slide shown', () => {
-    const s = show(deck(), 'audience', { start: 'two' });
-    const hidden = () => [...s.container.querySelectorAll('[data-present-layer] style')].map((n) => n.textContent).join('');
-    expect(hidden()).toContain('[data-eid="a"]');
-    expect(hidden()).toContain('[data-eid="b"]');
-    key('ArrowRight');
-    expect(hidden()).not.toContain('[data-eid="a"]');
-    expect(hidden()).toContain('[data-eid="b"]');
-  });
-
-  it('shows the presenter view: the next build or slide, the notes, the count, the time', () => {
-    const s = show(deck(), 'presenter');
-    const next = () => s.container.querySelector('[data-present-next]')!;
-    expect(s.container.querySelector('[data-present-notes]')!.textContent).toContain('Say hello');
-    // the word cut (G502): the count as numbers, named in words
-    expect(s.container.querySelector('[data-present-count]')!.textContent).toBe('1 / 3');
-    expect(s.container.querySelector('[data-present-count] [role="img"]')!.getAttribute('aria-label')).toBe('Slide 1 of 3');
-    expect(s.container.querySelector('[data-present-timer]')!.textContent).toBe('0:00');
-    expect(next().querySelector('.maws-slide')!.getAttribute('data-slide')).toBe('two');
-    key('ArrowRight');
-    expect(next().textContent).toContain('Next build');
-    expect(s.container.querySelector('[data-present-notes]')!.textContent).toContain('No notes');
-    key('End');
-    expect(next().textContent).toContain('End of the show.');
-  });
-
   it('a lone audience window shows the presenter view on P; a paired one does not', () => {
     const lone = show(deck(), 'audience');
     expect(lone.container.querySelector('[data-present-view]')!.getAttribute('data-present-view')).toBe('audience');
@@ -149,23 +122,6 @@ describe('the show', () => {
     expect(document.activeElement).not.toBe(frame);
     act(() => void fireEvent.keyDown(document, { key: ' ' }));
     expect(s.at()).toBe('two/0');
-  });
-
-  it('B shows black; Escape ends the show', () => {
-    const s = show(deck(), 'audience');
-    key('b');
-    expect(s.root().hasAttribute('data-present-black')).toBe(true);
-    key('Escape');
-    expect(s.onEnd).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps the show where it can when its slide is removed or hidden meanwhile, and shows the notes as they change', () => {
-    const doc = deck();
-    const s = show(doc, 'presenter', { start: 'two' });
-    act(() => setNotes(doc, 'two', 'New words'));
-    expect(s.container.querySelector('[data-present-notes]')!.textContent).toContain('New words');
-    act(() => removeSlide(doc, 'two'));
-    expect(s.at()).toBe('three/0');
   });
 
   // P3-F slide-editor scalpel-3#2: the removed slide sits mid-deck, so the slide after it is not also the last

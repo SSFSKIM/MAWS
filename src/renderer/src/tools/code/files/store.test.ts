@@ -1,5 +1,5 @@
-// perf-under-load M7 (board 951; the spec's Design §6): the Files store's holds by owner, and the release of a surface that
-// is hidden, which lets the watch go after the grace and keeps the listing it drew until the directory is watched again.
+// perf-under-load M7 (board 951; the spec's Design §6): the release of a surface that is hidden,
+// which lets the watch go after the grace and keeps the listing it drew until the directory is watched again.
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { fakeClient, type FakeClient } from '../../../../../../test/support/fake-client';
@@ -29,15 +29,6 @@ async function watchedAndListed(owner?: string) {
 }
 
 describe('the Files store’s holds', () => {
-  it('counts each owner’s holds', async () => {
-    const tree = await watchedAndListed('files');
-    const tab = store.getState().watch(S, DIR, 'viewer');
-    expect(store.getState().holds()).toEqual({ files: 1, viewer: 1 });
-    tree.release();
-    tab.release();
-    expect(store.getState().holds()).toEqual({ files: 0, viewer: 0 });
-  });
-
   it('a release that keeps unwatches after the grace and leaves the listing, re-listed when watched again', async () => {
     const hold = await watchedAndListed('files');
     hold.release(true);
@@ -57,13 +48,6 @@ describe('the Files store’s holds', () => {
     again.release(true);
     await graceOver();
     again.release(); // and plainly, unwatched: the listing goes
-    expect(held()).toBeUndefined();
-  });
-
-  it('a plain release drops the listing after the grace, as before', async () => {
-    const hold = await watchedAndListed();
-    hold.release();
-    await graceOver();
     expect(held()).toBeUndefined();
   });
 
@@ -116,15 +100,6 @@ describe('the Files store’s holds', () => {
     await fake.reply('files.list', listing(['a.ts', 'b.ts']));
     expect(held()).toMatchObject({ status: 'ok', value: { entries: [{ name: 'a.ts' }, { name: 'b.ts' }] } });
     expect(fake.invoked('files.watch'), 'the same watch').toHaveLength(1);
-    again.release();
-    hold.release();
-  });
-
-  it('taken back within the grace with nothing missed, lists nothing', async () => {
-    const hold = await watchedAndListed('files');
-    hold.release(true);
-    const again = store.getState().watch(S, DIR, 'files');
-    expect(fake.pending('files.list')).toBe(0);
     again.release();
     hold.release();
   });

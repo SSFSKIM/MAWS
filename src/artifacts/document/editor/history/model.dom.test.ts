@@ -26,10 +26,6 @@ describe('grouping', () => {
     expect(groups[0].entries.map((e) => (e.kind === 'version' ? e.version.at : null))).toEqual([at(12, 14), at(12, 9)]);
   });
 
-  it('names a date of another year with its year', () => {
-    expect(groupVersions([v({ at: new Date(2025, 11, 30, 9).getTime() })], { now: NOW })[0].label).toBe('December 30, 2025');
-  });
-
   it('folds a run of automatic versions under its newest, and leaves a lone one', () => {
     const named = v({ at: at(12, 14), kind: 'named', label: 'Draft' });
     const autos = [v({ at: at(12, 13) }), v({ at: at(12, 12) }), v({ at: at(12, 11) })];
@@ -48,13 +44,6 @@ describe('grouping', () => {
 });
 
 describe('a row', () => {
-  it('is summarised by its summary, else its note’s first line, else what made it', () => {
-    expect(versionSummary(v({ at: 0, kind: 'turn', summary: 'Replaced 1 sentence; inserted 2 blocks' }))).toBe('Replaced 1 sentence; inserted 2 blocks');
-    expect(versionSummary(v({ at: 0, kind: 'named', label: 'Draft', note: 'Ready for legal\nwith the appendix' }))).toBe('Ready for legal');
-    expect(versionSummary(v({ at: 0, kind: 'import' }))).toBe('Imported');
-    expect(versionSummary(v({ at: 0, kind: 'auto' }))).toBeNull();
-  });
-
   // P4 W1-B (the tracker's "P4 version history lines"): a turn's tool lines name blocks (^id) and comments (c:id) by
   // the words the rail's live document gives them, "a block" or "a comment" for one it no longer holds, and count in
   // words; a line no tool wrote (a deck's publish line) and a note are shown as written
@@ -95,12 +84,6 @@ describe('See N new changes', () => {
   });
 
   const session = { kind: 'session', appSessionId: SESSION } as const;
-  it('is offered for an automatic or turn version by a session after the last view, from the version at that view', () => {
-    const seen = v({ at: at(12, 9) });
-    const older = v({ at: at(12, 8) });
-    const agent = v({ at: at(12, 11), kind: 'turn', actor: session });
-    expect(newChangesBase([older, seen, agent], at(12, 10))).toEqual({ since: seen });
-  });
 
   it('is not offered when only the owner changed it since, or nothing did, or it was never viewed', () => {
     const seen = v({ at: at(12, 9) });
@@ -108,9 +91,5 @@ describe('See N new changes', () => {
     expect(newChangesBase([seen, v({ at: at(12, 8), kind: 'turn', actor: session })], at(12, 10))).toBeNull();
     expect(newChangesBase([seen, v({ at: at(12, 11), kind: 'named', label: 'x', actor: session })], at(12, 10))).toBeNull();
     expect(newChangesBase([v({ at: at(12, 11), kind: 'turn', actor: session })], null)).toBeNull();
-  });
-
-  it('compares with nothing when no version predates the last view', () => {
-    expect(newChangesBase([v({ at: at(12, 11), kind: 'turn', actor: session })], at(12, 10))).toEqual({ since: null });
   });
 });

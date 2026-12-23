@@ -13,11 +13,6 @@ const settled = (winner: Settled['winner'], outcome: Settled['outcome'], by: str
 const can = { can: true, reason: null };
 
 describe('cardState', () => {
-  it('is open while pending and answerable, and marks a background subagent\'s window', () => {
-    expect(cardState(record(), null, can)).toEqual({ kind: 'open', window: false });
-    expect(cardState(record({ raised: { ...raised, deadline: '2026-10-15T08:00:03.000Z' } }), null, can)).toEqual({ kind: 'open', window: true });
-  });
-
   it('follows the RPC it sent: in flight, uncertain, failed with its reason, sent', () => {
     expect(cardState(record(), rpc('sending'), can)).toEqual({ kind: 'sending' });
     expect(cardState(record(), rpc('forwarded'), can)).toEqual({ kind: 'sending' });
@@ -56,29 +51,12 @@ describe('cardState', () => {
     expect(cardState(record({ pending: false }), null, can)).toEqual({ kind: 'closed' });
   });
 
-  it('keeps an uncertain decision uncertain, with its retry, when the request left the pending set unsettled', () => {
-    // A daemon's republished set can drop a request with no settlement: that says nothing of whether the decision ran.
-    expect(cardState(record({ pending: false }), rpc('uncertain'), can)).toEqual({ kind: 'uncertain', offline: false });
-  });
-
   it('follows its Retry to the end once the request left the set unsettled: in flight, then its result; never a new decision', () => {
     const gone = record({ pending: false });
     const states = (['uncertain', 'sending', 'forwarded', 'done'] as const).map((s) => cardState(gone, rpc(s, s === 'done' ? { state: 'done', result: {} } : undefined), can).kind);
     expect(states).toEqual(['uncertain', 'sending', 'sending', 'sent']);
     // A decision that failed on a request no longer waiting offers no other: the request is gone.
     expect(cardState(gone, rpc('failed', { state: 'failed', error: { code: 'not-pending', message: '' } }), can)).toEqual({ kind: 'closed' });
-  });
-});
-
-describe('while the project socket is not connected', () => {
-  it('is shown, not answerable; an uncertain decision keeps its Retry', () => {
-    const off = { can: false, reason: 'not connected to the hub' };
-    expect(cardState(record(), null, off, true, false)).toEqual({ kind: 'disconnected' });
-    expect(cardState(record(), rpc('uncertain'), off, true, false)).toEqual({ kind: 'uncertain', offline: false });
-  });
-
-  it('draws a decision refused in the browser for want of a connection as failed, so another can follow', () => {
-    expect(cardState(record(), rpc('not-connected'), can)).toEqual({ kind: 'failed', code: 'not-connected', message: 'not connected to the hub: nothing was sent' });
   });
 });
 

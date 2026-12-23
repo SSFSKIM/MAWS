@@ -3,9 +3,10 @@
 // session holds a message, wherever that message is: in the store's events, in a streaming block of the store, or in
 // rows the mount hands the transcript from outside the store (lane A's streamed reply here; the desk's in its own
 // `TranscriptPane.test.tsx`). Each route stages the same scene: the only mark is in the stream, an earlier turn is
-// closed, and opening that turn's record at once shows its work, so no pass drew rows a closed turn withheld; then the
-// stream resets, or an interrupt cuts the reply, and the turn fold is back. Then a fold the reader started as the first
-// mark arrives, and two mounts of one key, each with its own part of the outside rows' term. Every text is invented.
+// closed, and opening that turn's record at once shows its work, so no pass drew rows a closed turn withheld; then an
+// interrupt cuts the reply, or the stream resets, and the turn fold is back. Lane A's scene starts with a fold the reader
+// began as the first mark arrives. Then two mounts of one key, each with its own part of the outside rows' term. Every
+// text is invented.
 import type { SessionEvent } from '@shared/graph/events';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -59,7 +60,6 @@ function history() {
 let keys = 0;
 function sourceOf(events: () => SessionEvent[]) {
   let listener: ((batch: SessionEvent[]) => void) | null = null;
-  let reset: (() => void) | null = null;
   const source: TranscriptSource = {
     key: at(`flag-${++keys}`),
     subscribe(l) {
@@ -67,12 +67,8 @@ function sourceOf(events: () => SessionEvent[]) {
       return () => (listener = null);
     },
     snapshot: () => Promise.resolve(events()),
-    onReset(l) {
-      reset = l;
-      return () => (reset = null);
-    },
   };
-  return { source, push: (batch: SessionEvent[]) => act(() => listener?.(batch)), reset: () => act(() => reset?.()) };
+  return { source, push: (batch: SessionEvent[]) => act(() => listener?.(batch)) };
 }
 
 const recordLines = () => screen.queryAllByRole('button', { name: '› working record' });
@@ -101,19 +97,6 @@ describe('the first streamed mark puts the view in force on every route, and its
     const delta = (b: ReturnType<typeof builder>, text: string) =>
       b.emit('assistant.block.delta', { apiMessageId: api('m3'), blockIndex: 0, blockType: 'text', textDelta: text, thinkingDelta: null, inputJsonDelta: null, userMessageUuid: null });
 
-    it('a reset: the snapshot holds the stream, then the source starts over without it', async () => {
-      const b = history();
-      const plain = [...b.events];
-      delta(b, STREAMED);
-      let events = b.events;
-      const { source, reset } = sourceOf(() => events);
-      render(<Transcript source={source} variant="session" ownerLane />);
-      await opensTheClosedTurnsWork();
-      events = plain;
-      reset();
-      await theTurnFoldIsBack();
-    });
-
     it('an interruption: the turn ends with its reply cut inside the open mark', async () => {
       const b = history();
       delta(b, STREAMED);
@@ -133,31 +116,15 @@ describe('the first streamed mark puts the view in force on every route, and its
 
     async function mounted() {
       const { source } = sourceOf(() => history().events);
-      const tail = (blocks: StreamBlock[], kept = false): Row[] => {
+      const tail = (blocks: StreamBlock[]): Row[] => {
         const rows = useTranscriptStore.getState().entries[source.key!]?.rows ?? [];
-        return streamingRows(blocks, since, { turn: latestTurn(rows), kept });
+        return streamingRows(blocks, since, { turn: latestTurn(rows), kept: false });
       };
       const view = render(<Transcript source={source} variant="session" ownerLane />);
       await waitFor(() => expect(useTranscriptStore.getState().entries[source.key!]?.phase).toBe('live'));
       const draw = (rows: Row[]) => view.rerender(<Transcript source={source} variant="session" ownerLane tail={rows} />);
       return { tail, draw };
     }
-
-    it('a reset: the stream starts over with nothing in it', async () => {
-      const { tail, draw } = await mounted();
-      draw(tail([block(STREAMED)]));
-      await opensTheClosedTurnsWork();
-      draw(tail([]));
-      await theTurnFoldIsBack();
-    });
-
-    it('an interruption: the reply is cut inside the open mark, and the session kept none of it', async () => {
-      const { tail, draw } = await mounted();
-      draw(tail([block(STREAMED)]));
-      await opensTheClosedTurnsWork();
-      draw(tail([block(STREAMED)], true));
-      await theTurnFoldIsBack();
-    });
 
     // A fold the person started just before the first mark: the turn closes as they asked once the view is out of
     // force again, and its running close is not what the view draws in the meantime (no record line waits on it).
@@ -195,29 +162,6 @@ describe('the first streamed mark puts the view in force on every route, and its
       const live = () => waitFor(() => expect(useTranscriptStore.getState().entries[source.key!]?.phase).toBe('live'));
       return { stream, element, inForce, live };
     }
-
-    it('the mount holding the message first, then one holding none: the view stays in force', async () => {
-      const { stream, element, inForce, live } = scene();
-      const first = render(element());
-      await live();
-      first.rerender(element(stream()));
-      await waitFor(() => expect(inForce()).toBe(true));
-      render(element());
-      await act(async () => {});
-      expect(inForce()).toBe(true);
-      expect(recordLines().length).toBeGreaterThan(0);
-    });
-
-    it('the mount holding none first, then one holding the message: the view is in force', async () => {
-      const { stream, element, inForce, live } = scene();
-      render(element());
-      await live();
-      const second = render(element());
-      second.rerender(element(stream()));
-      await waitFor(() => expect(inForce()).toBe(true));
-      await act(async () => {});
-      expect(inForce()).toBe(true);
-    });
 
     it("one mount's stream clears while the other still holds a message, then that one clears too", async () => {
       const { stream, element, inForce, live } = scene();

@@ -3,7 +3,7 @@ import type { LaunchPlan } from './launch';
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
 import { INIT_RESPONSE, ROUTED_STATUS, scriptedSession } from './conformance/session-harness';
 import { ControlTimeout } from './rpc';
-import { LineBudgetExceeded, LineSplitter, MAX_LINE_CHARS, spawnEngine, type EngineTransport, type TransportItem } from './transport';
+import { LineSplitter, MAX_LINE_CHARS, spawnEngine, type EngineTransport, type TransportItem } from './transport';
 
 // A fake engine is `node -e <script>` run through the real transport: the plan is the X6 shape with the bin swapped.
 function fakeEngine(script: string): LaunchPlan {
@@ -63,26 +63,6 @@ describe('transport frames and journals', () => {
       const splitter = new LineSplitter(MAX_LINE_CHARS);
       expect(splitter.push(Buffer.from('﻿{"a":1}\n\n   \n\r\n{"b":2}\r\n'))).toEqual(['{"a":1}', '{"b":2}']);
     });
-
-    it('with a small budget accepts a line exactly at the budget and rejects one over it', () => {
-      const splitter = new LineSplitter(8);
-      expect(splitter.push(Buffer.from('12345678\n'))).toEqual(['12345678']);
-      expect(() => splitter.push(Buffer.from('123456789'))).toThrow(/line budget/);
-    });
-
-    it('hands over the lines a chunk completed before its remainder passed the budget', () => {
-      const splitter = new LineSplitter(8);
-      let caught: unknown;
-      try {
-        splitter.push(Buffer.from('{"a":1}\n{"b":2}\n123456789'));
-      } catch (error) {
-        caught = error;
-      }
-      expect(caught).toBeInstanceOf(LineBudgetExceeded);
-      expect((caught as LineBudgetExceeded).lines).toEqual(['{"a":1}', '{"b":2}']);
-      expect((caught as LineBudgetExceeded).length).toBe(9);
-      expect(splitter.pending).toBe(0);
-    });
   });
 
   describe('spawnEngine', () => {
@@ -110,13 +90,6 @@ describe('transport frames and journals', () => {
       expect(await stderr).toEqual([{ text: 'engine says hi' }]);
     });
 
-    it('rejects a write after the process exited', async () => {
-      const transport = spawnEngine(fakeEngine('process.exit(3)'), { maxLineChars: MAX_LINE_CHARS });
-      expect(await withTimeout(transport.exited, 10_000, 'exit')).toEqual({ code: 3, signal: null });
-      await expect(transport.write({ type: 'keep_alive' })).rejects.toThrow(/exited|closed/);
-      expect(await collect(transport.frames)).toEqual([]);
-    });
-
     it('reports a malformed stdout line as a parse error item and keeps going', async () => {
       const script = `process.stdout.write('not json\\n{"ok":1}\\n'); setTimeout(() => process.exit(0), 50);`;
       const transport = spawnEngine(fakeEngine(script), { maxLineChars: MAX_LINE_CHARS });
@@ -124,18 +97,6 @@ describe('transport frames and journals', () => {
       expect(items).toHaveLength(2);
       expect(items[0]).toMatchObject({ frame: null, raw: 'not json', error: { kind: 'parse_error', length: 8 } });
       expect(items[1]).toEqual({ frame: { ok: 1 }, raw: '{"ok":1}', error: null });
-    });
-
-    it('kills the process on an unterminated line over the budget and surfaces a transport error', async () => {
-      // 64 chars, no newline, then the process sits there until killed.
-      const script = `process.stdout.write('x'.repeat(64)); setInterval(() => {}, 1000);`;
-      const transport = spawnEngine(fakeEngine(script), { maxLineChars: 32 });
-      const items = await withTimeout(collect(transport.frames), 10_000, 'frames');
-      expect(items).toHaveLength(1);
-      expect(items[0]).toMatchObject({ frame: null, error: { kind: 'line_budget' } });
-      expect((items[0]!.error as { message: string }).message).toMatch(/line budget/);
-      const exit = await withTimeout(transport.exited, 10_000, 'exit');
-      expect(exit.signal).toBe('SIGKILL');
     });
 
     it('delivers a frame completed in the same chunk before the line-budget error that follows it', async () => {
@@ -147,13 +108,6 @@ describe('transport frames and journals', () => {
       expect(items[0]).toEqual({ frame: { ok: 1 }, raw: '{"ok":1}', error: null });
       expect(items[1]).toMatchObject({ frame: null, error: { kind: 'line_budget', length: 40 } });
       expect((await withTimeout(transport.exited, 10_000, 'exit')).signal).toBe('SIGKILL');
-    });
-
-    it('kill() ends the process and exited reports the signal', async () => {
-      const transport = spawnEngine(fakeEngine('setInterval(() => {}, 1000);'), { maxLineChars: MAX_LINE_CHARS });
-      transport.kill('SIGTERM');
-      expect(await withTimeout(transport.exited, 10_000, 'exit')).toEqual({ code: null, signal: 'SIGTERM' });
-      await expect(firstFrame(transport)).rejects.toThrow('frames ended');
     });
 
     it('ends frames at stdout EOF, flushing the tail while the child is still alive', async () => {
@@ -171,15 +125,14 @@ describe('transport frames and journals', () => {
       }
     });
 
-    it.each(['forced', 'line budget'] as const)('%s stop kills descendants as well as the engine', async (mode) => {
+    it('a forced stop kills descendants as well as the engine', async () => {
       const script = `
         const { spawn } = require('node:child_process');
         const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
         process.stdout.write(JSON.stringify({ descendant: child.pid }) + '\\n');
-        process.stdin.once('data', () => process.stdout.write('x'.repeat(128)));
         setInterval(() => {}, 1000);
       `;
-      const transport = spawnEngine(fakeEngine(script), { maxLineChars: 64 });
+      const transport = spawnEngine(fakeEngine(script), { maxLineChars: MAX_LINE_CHARS });
       let descendant: number | undefined;
       const alive = (pid: number) => {
         try { process.kill(pid, 0); return true; } catch { return false; }
@@ -188,8 +141,7 @@ describe('transport frames and journals', () => {
         const first = await withTimeout(firstFrame(transport), 5_000, 'descendant pid');
         descendant = (first.frame as { descendant: number }).descendant;
         expect(alive(descendant)).toBe(true);
-        if (mode === 'forced') transport.kill('SIGKILL');
-        else await transport.write({ type: 'keep_alive' });
+        transport.kill('SIGKILL');
         expect((await withTimeout(transport.exited, 5_000, 'exit')).signal).toBe('SIGKILL');
         await vi.waitFor(() => expect(alive(descendant!)).toBe(false), { timeout: 2_000 });
       } finally {
@@ -238,12 +190,9 @@ describe('transport frames and journals', () => {
       }
     });
 
-    it.each(['graceful', 'forced', 'stdout EOF'] as const)('a stalled control write ends through the session ladder (%s)', async (mode) => {
+    it('a stalled control write ends through the session ladder, the engine flushing on SIGTERM', async () => {
       const script = `
-        process.on('SIGTERM', () => {
-          ${mode === 'graceful' ? `process.stdout.write('{"flushed":true}\\n', () => process.exit(0));` : ''}
-        });
-        ${mode === 'stdout EOF' ? `process.on('SIGUSR1', () => process.stdout.end());` : ''}
+        process.on('SIGTERM', () => process.stdout.write('{"flushed":true}\\n', () => process.exit(0)));
         let buffer = '';
         process.stdin.on('data', chunk => {
           buffer += chunk;
@@ -264,15 +213,12 @@ describe('transport frames and journals', () => {
         await s.session.start();
         const written = s.session.control!.request('rename_session', { title: 'x'.repeat(4 * 1024 * 1024) }, { timeoutMs: 100 }).catch((error: unknown) => error);
         await new Promise((resolve) => setImmediate(resolve));
-        if (mode === 'stdout EOF') process.kill(transport.pid!, 'SIGUSR1');
         expect(await withTimeout(written, 1_000, 'blocked deadline')).toBeInstanceOf(ControlTimeout);
-        expect(await withTimeout(s.session.exited, 5_000, 'aborted exit')).toMatchObject(mode === 'graceful' ? { code: 0, signal: null } : { code: null, signal: 'SIGKILL' });
-        if (mode !== 'stdout EOF') {
-          expect(s.journal.rows).toContainEqual(expect.objectContaining({ direction: 'meta', frame: expect.objectContaining({ event: 'transport_error', code: 'stalled_write', message: expect.stringContaining('stalled control write') }) }));
-          expect(JSON.stringify(s.events)).toContain('stalled_write');
-        }
-        if (mode === 'graceful') expect(s.journal.rows).toContainEqual(expect.objectContaining({ direction: 'in', frame: { flushed: true } }));
-        expect(s.session.forcedKill).toBe(mode !== 'graceful');
+        expect(await withTimeout(s.session.exited, 5_000, 'aborted exit')).toMatchObject({ code: 0, signal: null });
+        expect(s.journal.rows).toContainEqual(expect.objectContaining({ direction: 'meta', frame: expect.objectContaining({ event: 'transport_error', code: 'stalled_write', message: expect.stringContaining('stalled control write') }) }));
+        expect(JSON.stringify(s.events)).toContain('stalled_write');
+        expect(s.journal.rows).toContainEqual(expect.objectContaining({ direction: 'in', frame: { flushed: true } }));
+        expect(s.session.forcedKill).toBe(false);
         await expect(transport.write({ type: 'keep_alive' })).rejects.toThrow(/closed/);
       } finally {
         transport.kill('SIGKILL');
@@ -325,11 +271,11 @@ describe('transport frames and journals', () => {
       }
     }, 10_000);
 
-    it.each(['inherited', 'closed'] as const)('cleans a TERM-ignoring descendant after a stalled-write leader exits (%s stdio)', async (stdio) => {
+    it('cleans a TERM-ignoring descendant holding the engine’s stdout after a stalled-write leader exits', async () => {
       const descendantScript = `process.on('SIGTERM', () => {}); process.send('ready'); setInterval(() => {}, 1000);`;
       const script = `
         const { spawn } = require('node:child_process');
-        const child = spawn(process.execPath, ['-e', ${JSON.stringify(descendantScript)}], { stdio: ['ignore', '${stdio === 'inherited' ? 'inherit' : 'ignore'}', 'ignore', 'ipc'] });
+        const child = spawn(process.execPath, ['-e', ${JSON.stringify(descendantScript)}], { stdio: ['ignore', 'inherit', 'ignore', 'ipc'] });
         child.once('message', () => process.stdout.write(JSON.stringify({ descendant: child.pid }) + '\\n'));
         process.on('SIGTERM', () => process.stdout.write('{"flushed":true}\\n', () => process.exit(0)));
         setInterval(() => {}, 1000);

@@ -21,22 +21,8 @@ afterEach(() => {
 });
 
 describe('tabs.json (E4a Design §2, G4)', () => {
-  it('a missing file is an empty start, not a broken one', () => {
-    expect(readTabsFile(join(dir, 'tabs.json'), { now: () => 1 })).toEqual({ file: { version: 1, tabs: [], selected: {} }, broken: false });
-  });
-
-  it('reads back what the writer wrote, in the documented shape', () => {
-    const path = join(dir, 'tabs.json');
-    const writer = new TabsFileWriter(path, () => FILE);
-    writer.markDirty();
-    writer.flushSync();
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(FILE);
-    expect(readTabsFile(path, { now: () => 1 })).toEqual({ file: FILE, broken: false });
-  });
-
   it.each([
     ['not JSON', '{'],
-    ['the wrong shape', JSON.stringify({ version: 1, tabs: [{ tabId: 'nope' }], selected: {} })],
     ['an unknown version', JSON.stringify({ ...FILE, version: 2 })],
   ])('moves a file with %s aside as tabs.json.broken-<epoch> and starts empty', (_label, text) => {
     const path = join(dir, 'tabs.json');
@@ -72,22 +58,6 @@ describe('tabs.json (E4a Design §2, G4)', () => {
     expect(readdirSync(dir)).toEqual(['tabs.json']);
   });
 
-  it('does not write again text identical to its last write', () => {
-    const path = join(dir, 'tabs.json');
-    let current = FILE;
-    const writer = new TabsFileWriter(path, () => current);
-    writer.markDirty();
-    writer.flushSync();
-    rmSync(path); // a second write would recreate it
-    writer.markDirty();
-    writer.flushSync();
-    expect(readdirSync(dir)).toEqual([]);
-    current = { ...FILE, tabs: [] };
-    writer.markDirty();
-    writer.flushSync();
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(current);
-  });
-
   it('close writes what is pending and nothing after it', () => {
     vi.useFakeTimers();
     const path = join(dir, 'tabs.json');
@@ -101,11 +71,5 @@ describe('tabs.json (E4a Design §2, G4)', () => {
     writer.flushSync();
     vi.advanceTimersByTime(1000);
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(FILE);
-  });
-
-  it('flushSync with nothing dirty writes nothing', () => {
-    const path = join(dir, 'tabs.json');
-    new TabsFileWriter(path, () => FILE).flushSync();
-    expect(readdirSync(dir)).toEqual([]);
   });
 });

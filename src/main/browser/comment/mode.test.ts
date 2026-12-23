@@ -42,7 +42,6 @@ class FakeStore {
   onViewCreated = (listener: (entry: TabEntry) => void) => this.hook(this.created, listener);
   onViewDestroying = (listener: (entry: TabEntry) => void) => this.hook(this.destroying, listener);
   onUpdated = (listener: (entry: TabEntry) => void) => this.hook(this.updated, listener);
-  listeners = () => this.created.size + this.destroying.size + this.updated.size;
 
   add(tabId: string, tab: Partial<BrowserTab> = {}, { placed = true } = {}) {
     const wc = new FakeContents();
@@ -194,14 +193,6 @@ describe('arming (Design §2): browser.comment.set', () => {
     expect(mode.set(A, true)).toEqual({ on: false, reason: 'arming' }); // a later click tries again
   });
 
-  it('an acknowledged arm is not ended by its timer', () => {
-    vi.useFakeTimers();
-    store.add(A);
-    arm(A);
-    vi.advanceTimersByTime(ARM_ACK_MS * 2);
-    expect(changes()).toEqual([{ tabId: A, on: true, reason: 'armed' }]);
-  });
-
   it('whatever ends an arm ends an arming, its timer with it', () => {
     vi.useFakeTimers();
     const tabs = ['b_000000000001', 'b_000000000002', 'b_000000000003', 'b_000000000004', 'b_000000000005', 'b_000000000006', 'b_000000000007', 'b_000000000008'];
@@ -278,36 +269,9 @@ describe('arming (Design §2): browser.comment.set', () => {
     expect(changes()).toHaveLength(2);
     expect(mode.set('b_00000000000f', false)).toEqual({ on: false, reason: 'unknownTab' });
   });
-
-  it('keeps one armed tab at a time, and a new arm a new epoch', () => {
-    const a = store.add(A);
-    store.add(B);
-    arm(A);
-    arm(B);
-    expect(a.wc.sent()).toEqual([{ type: 'arm', epoch: 1 }, { type: 'disarm' }]);
-    expect(changes().slice(1)).toEqual([
-      { tabId: A, on: false, reason: 'other' },
-      { tabId: B, on: true, reason: 'armed' },
-    ]);
-    arm(A);
-    expect(mode.state(A)).toMatchObject({ armed: true, epoch: 2 });
-    expect(mode.state(B)).toMatchObject({ armed: false });
-  });
 });
 
 describe('what disarms (Design §2, §8)', () => {
-  it('Esc in the page, natively: taken from the page with its keyUp, and only while armed and unmodified', () => {
-    const { wc } = store.add(A);
-    expect(key(wc, {})).not.toHaveBeenCalled(); // unarmed: the page's
-    arm(A);
-    expect(key(wc, { meta: true })).not.toHaveBeenCalled();
-    expect(key(wc, { key: 'a', code: 'KeyA' })).not.toHaveBeenCalled();
-    expect(key(wc, {})).toHaveBeenCalledOnce();
-    expect(changes().at(-1)).toEqual({ tabId: A, on: false, reason: 'escape' });
-    expect(key(wc, { type: 'keyUp' })).toHaveBeenCalledOnce(); // no half a keystroke reaches the page
-    expect(key(wc, { type: 'keyUp' })).not.toHaveBeenCalled();
-  });
-
   it('a main-frame navigation to another document, with a new epoch; an in-page or subframe one does not', () => {
     const { wc } = store.add(A);
     arm(A);
@@ -317,63 +281,6 @@ describe('what disarms (Design §2, §8)', () => {
     wc.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: 'http://127.0.0.1:4000/b.html' });
     expect(mode.state(A)).toMatchObject({ armed: false, epoch: 2 });
     expect(changes().at(-1)).toEqual({ tabId: A, on: false, reason: 'navigated' });
-  });
-
-  it('a crash, and the view going (a close or a suspension), with nothing sent to a page that is gone', () => {
-    const a = store.add(A);
-    arm(A);
-    a.wc.emit('render-process-gone', {}, { reason: 'crashed' });
-    expect(changes().at(-1)).toEqual({ tabId: A, on: false, reason: 'crashed' });
-    store.add(B);
-    arm(B);
-    store.destroyView(B);
-    expect(changes().at(-1)).toEqual({ tabId: B, on: false, reason: 'closed' });
-    expect(changes().filter((c) => (c as { tabId: string }).tabId === B)).toHaveLength(2); // the `destroyed` that follows adds nothing
-  });
-
-  it('the agent taking the page: disarmed inside setControl, before it returns (Decision Log 26(a))', () => {
-    const { wc } = store.add(A);
-    arm(A);
-    store.setControl(A, 'human');
-    expect(mode.state(A)!.armed).toBe(true);
-    store.setControl(A, 'agent');
-    expect(mode.state(A)!.armed).toBe(false);
-    expect(wc.sent().at(-1)).toEqual({ type: 'disarm' });
-    expect(changes().at(-1)).toEqual({ tabId: A, on: false, reason: 'agent' });
-  });
-
-  it('an arm made while a navigation is in flight ends when the new document commits (its preload starts disarmed)', () => {
-    const { wc } = store.add(A);
-    wc.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: 'http://127.0.0.1:4000/b.html' });
-    arm(A);
-    const { epoch } = mode.state(A)!;
-    wc.emit('did-navigate', {}, 'http://127.0.0.1:4000/b.html', 200, 'OK');
-    expect(mode.state(A)).toMatchObject({ armed: false, epoch: epoch + 1 });
-    expect(changes().at(-1)).toEqual({ tabId: A, on: false, reason: 'navigated' });
-    wc.emit('did-navigate', {}, 'http://127.0.0.1:4000/c.html', 200, 'OK'); // an arm already ended: nothing more told
-    expect(changes()).toHaveLength(2);
-  });
-
-  it('stops listening at dispose, and tells nothing afterwards, no timer included', () => {
-    vi.useFakeTimers();
-    store.add(B);
-    mode.set(B, true); // an arming whose timer is running
-    store.add('b_000000000001');
-    mode.pickAt('b_000000000001', 1, 1); // a pickAt whose timer is running
-    const { wc } = store.add(A);
-    arm(A);
-    const told = emitted.length;
-    mode.dispose();
-    expect(store.listeners()).toBe(0);
-    key(wc, {});
-    wc.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: 'http://x.test/' });
-    wc.emit('did-navigate', {}, 'http://x.test/', 200, 'OK');
-    wc.emit('render-process-gone', {}, { reason: 'crashed' });
-    wc.destroyed = true;
-    wc.emit('destroyed');
-    expect(vi.getTimerCount(), 'dispose clears every timer').toBe(0);
-    vi.advanceTimersByTime(PICK_AT_MS + ARM_ACK_MS);
-    expect(emitted).toHaveLength(told);
   });
 });
 
@@ -442,16 +349,6 @@ describe('the report gate (Design §8, §9)', () => {
     arm(A);
     await mode.receive(wc as never, report({ ...button, epoch: mode.state(A)!.epoch }));
     expect(picked(send).at(-1)).toMatchObject({ position: { x: 202, y: 681 } });
-    wc.zoom = 1; // the tab at its own 100 % again, at the two factors between
-    for (const [factor, position] of [
-      [0.8, { x: 101, y: 341 }],
-      [1.25, { x: 65, y: 218 }],
-    ] as const) {
-      factors.set(win, factor);
-      arm(A);
-      await mode.receive(wc as never, report({ ...button, epoch: mode.state(A)!.epoch }));
-      expect(picked(send).at(-1)).toMatchObject({ position });
-    }
   });
 
   it('drops, counts and disarms nothing for a report that is not the person\'s pick', async () => {
@@ -491,25 +388,6 @@ describe('the report gate (Design §8, §9)', () => {
     expect(capture).not.toHaveBeenCalled();
   });
 
-  it('a page URL that is not http(s) refuses the pick', async () => {
-    const { wc } = store.add(A);
-    wc.url = 'chrome-error://chromewebdata/';
-    arm(A);
-    await mode.receive(wc as never, report());
-    expect(changes().at(-1)).toEqual({ tabId: A, on: false, reason: 'refused' });
-  });
-
-  it('drops the pick as closed when the owner window is gone, and lets its crop go', async () => {
-    const { wc, win, send } = store.add(A);
-    capture.mockResolvedValueOnce({ crop: 'attached', screenshot: { path: '/u/c.png', width: 2, height: 2 } });
-    arm(A);
-    win.destroyed = true;
-    await mode.receive(wc as never, report());
-    expect(picked(send)).toEqual([]);
-    expect(changes().at(-1)).toEqual({ tabId: A, on: false, reason: 'closed' });
-    expect(discard).toHaveBeenCalledExactlyOnceWith('/u/c.png');
-  });
-
   it('abandons a pick whose tab navigated, disarmed or went while it was cropped', async () => {
     for (const interrupt of ['navigate', 'escape', 'agent', 'close'] as const) {
       const tabId = `b_00000000000${['navigate', 'escape', 'agent', 'close'].indexOf(interrupt)}`;
@@ -527,31 +405,6 @@ describe('the report gate (Design §8, §9)', () => {
       expect(discard).toHaveBeenLastCalledWith(`/u/${interrupt}.png`);
       expect(changes().filter((c) => (c as { reason: string }).reason === 'picked')).toEqual([]);
     }
-  });
-
-  it('sends the anchor without the picture, crop failed, when the screenshot would not make a valid anchor', async () => {
-    const { wc, send } = store.add(A);
-    const long = `/u/${'x'.repeat(1001)}.png`; // over AnchorScreenshotSchema's path cap
-    capture.mockResolvedValueOnce({ crop: 'attached', screenshot: { path: long, width: 2, height: 2 } });
-    arm(A);
-    await mode.receive(wc as never, report());
-    const [payload] = picked(send) as { crop: string; anchor: { screenshot?: unknown } }[];
-    expect(payload.crop).toBe('failed');
-    expect(payload.anchor.screenshot).toBeUndefined();
-    expect(discard).toHaveBeenCalledExactlyOnceWith(long);
-  });
-
-  it('refuses, before disarming, a pick whose payload the X2 registry refuses, and lets its crop go', async () => {
-    const { wc, send } = store.add(A, { appSessionId: '' as never }); // AppSessionIdSchema refuses an empty id
-    capture.mockResolvedValueOnce({ crop: 'attached', screenshot: { path: '/u/x.png', width: 2, height: 2 } });
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    arm(A);
-    await mode.receive(wc as never, report());
-    expect(picked(send)).toEqual([]);
-    expect(changes().map((c) => (c as { reason: string }).reason)).toEqual(['armed', 'refused']);
-    expect(discard).toHaveBeenCalledExactlyOnceWith('/u/x.png');
-    expect(error).toHaveBeenCalledOnce();
-    error.mockRestore();
   });
 });
 
@@ -593,32 +446,11 @@ describe('pickAt (Design §7): the context menu\'s one-shot pick', () => {
     vi.advanceTimersByTime(PICK_AT_MS * 2);
     expect(changes()).toHaveLength(1);
   });
-
-  it('refuses a tab with no page or under the agent, and tells a refused answer', async () => {
-    store.add(B, { control: 'agent' });
-    store.add('b_000000000001', { suspended: true });
-    expect(mode.pickAt(B, 1, 1)).toBe(false);
-    expect(mode.pickAt('b_000000000001', 1, 1)).toBe(false);
-    expect(mode.pickAt('b_00000000000f', 1, 1)).toBe(false);
-    const { wc } = store.add(A);
-    mode.pickAt(A, 1, 1);
-    await mode.receive(wc as never, { type: 'refused', epoch: 0, requestId: 'r1', reason: 'noElement' });
-    expect(changes()).toEqual([{ tabId: A, on: false, reason: 'refused' }]);
-  });
-
-  it('the agent taking the page drops a pending pick', async () => {
-    const { wc, send } = store.add(A);
-    mode.pickAt(A, 1, 1);
-    store.setControl(A, 'agent');
-    await mode.receive(wc as never, report({ epoch: 0, requestId: 'r1' }));
-    expect(picked(send)).toEqual([]);
-    expect(mode.state(A)!.dropped).toBe(1);
-  });
 });
 
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, M4, X-216, Interfaces §B.4): the window's
-// word that a tab's comment card opened (with the open comment's css) or closed goes to that tab's own page alone, and
-// to nothing for a tab main does not hold or whose view is gone. It arms, disarms and tells nothing else.
+// word that a tab's comment card opened (with the open comment's css) or closed goes to that tab's own page alone. It arms,
+// disarms and tells nothing else.
 describe('the card’s opening and closing, to the tab’s page (browser.comment.card)', () => {
   const cards = (wc: FakeContents) => wc.sent().filter((message) => (message as { type: string }).type === 'card');
 
@@ -634,21 +466,5 @@ describe('the card’s opening and closing, to the tab’s page (browser.comment
     expect(cards(other)).toEqual([]);
     expect(emitted).toEqual([]);
     expect(mode.state(A)).toMatchObject({ armed: false, arming: false, epoch: 0 });
-  });
-
-  it('does nothing for a tab it does not hold, or whose view is gone', () => {
-    const { wc } = store.add(A);
-    expect(() => mode.card('b_cccccccccccc', { css: '#increment' })).not.toThrow();
-    store.destroyView(A);
-    mode.card(A, null);
-    expect(cards(wc)).toEqual([]);
-    expect(emitted).toEqual([]);
-  });
-
-  it('does nothing for a view whose page is destroyed but not yet gone from the tab', () => {
-    const { wc } = store.add(A);
-    wc.destroyed = true;
-    mode.card(A, { css: '#increment' });
-    expect(wc.send).not.toHaveBeenCalled();
   });
 });

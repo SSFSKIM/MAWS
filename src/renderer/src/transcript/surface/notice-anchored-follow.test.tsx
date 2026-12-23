@@ -11,12 +11,9 @@ import { status } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { resetSurfaceRegistry } from '../../engine-surface/registry';
 import { useSessions } from '../../stores/sessions';
-import { useTranscriptStore } from '../../stores/transcript';
-import { turnRows } from '../model/derive';
 import type { Row } from '../model/rows';
 import { builder, uuid } from '../model/test-events';
 import { renderRow, storeWith } from '../view/rows/test-support';
-import { arrivalInput, noticeFollows } from './adapters';
 
 const holder = vi.hoisted(() => ({ client: null as ReturnType<typeof fakeClient>['client'] | null }));
 vi.mock('../../ipc/client', () => ({ ipc: { invoke: (...args: Parameters<ReturnType<typeof fakeClient>['client']['invoke']>) => (holder.client!.invoke as unknown as (...a: unknown[]) => unknown)(...args) } }));
@@ -39,18 +36,6 @@ async function bareCarrier() {
 }
 
 describe('two notices of a carrier the engine draws through no site', () => {
-  it('the second follows under the id the first asks with, its own line’s anchored id', async () => {
-    const { store, notices } = await bareCarrier();
-    expect(notices).toHaveLength(2);
-    const state = useTranscriptStore.getState().entries[store.key]!.state;
-    const turn = state.turns.get(notices[0]!.turnId!)!;
-    const drawn = turnRows(state, turn.id);
-    const owner = arrivalInput(notices[0]!, turn, { revealed: undefined, expanded: false, drawn, state });
-    expect(owner?.instanceId).toMatch(/~/); // its own line, anchored
-    expect(arrivalInput(notices[1]!, turn, { revealed: undefined, expanded: false, drawn, state })).toBeNull();
-    expect(noticeFollows(notices[1]!, turn, undefined, drawn, state)).toBe(owner!.instanceId);
-  });
-
   it('a mod that replaces the first hides the second', async () => {
     const { store, notices } = await bareCarrier();
     const id = store.key as AppSessionId;

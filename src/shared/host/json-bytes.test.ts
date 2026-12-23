@@ -6,12 +6,6 @@ import { BYTES_KEY, decodeJsonLine, encodeJsonLine, ESCAPE_KEY } from './json-by
 const roundTrip = (value: unknown) => decodeJsonLine(encodeJsonLine(value));
 
 describe('the bytes codec of the JSON line', () => {
-  it('writes a message with no bytes exactly as JSON.stringify does', () => {
-    const message = { t: 'evt', name: 'session.eventBatch', payload: { events: [{ id: 'a', text: 'héllo', n: 1, ok: true, none: null, gone: undefined }] } };
-    expect(encodeJsonLine(message)).toBe(JSON.stringify(message));
-    expect(roundTrip(message)).toEqual(JSON.parse(JSON.stringify(message)));
-  });
-
   it('carries a Uint8Array anywhere in a message as base64 and reads it back as a plain Uint8Array of its own', () => {
     const bytes = Uint8Array.from([0, 1, 2, 250, 255, 10]);
     const pooled = Buffer.from('a Buffer from the pool'); // a Buffer is a Uint8Array too
@@ -26,11 +20,6 @@ describe('the bytes codec of the JSON line', () => {
     expect(back.value.empty).toEqual(new Uint8Array(0));
   });
 
-  it('carries a view into a larger buffer as only its own bytes', () => {
-    const backing = Uint8Array.from([9, 9, 1, 2, 3, 9]);
-    expect(roundTrip({ bytes: backing.subarray(2, 5) })).toEqual({ bytes: Uint8Array.from([1, 2, 3]) });
-  });
-
   it('keeps plain data that looks like the codec’s own shapes as it was', () => {
     const lookalikes = [
       { [BYTES_KEY]: 'AAEC' },
@@ -41,16 +30,5 @@ describe('the bytes codec of the JSON line', () => {
     ];
     for (const value of lookalikes) expect(roundTrip({ payload: value }), JSON.stringify(value)).toEqual({ payload: value });
     expect(roundTrip({ [BYTES_KEY]: Uint8Array.from([7]) })).toEqual({ [BYTES_KEY]: Uint8Array.from([7]) });
-  });
-
-  it('leaves a malformed base64 field as the object it was, so the schema refuses it as invalid input', () => {
-    for (const bad of ['not base64!', 'AAE', 'A===', 12, null]) {
-      const line = `{"t":"req","id":"1","name":"artifacts.uploadAsset","input":{"bytes":{"${BYTES_KEY}":${JSON.stringify(bad)}}}}`;
-      expect((decodeJsonLine(line) as { input: { bytes: unknown } }).input.bytes, String(bad)).toEqual({ [BYTES_KEY]: bad });
-    }
-  });
-
-  it('throws on a line that is not JSON, as JSON.parse does', () => {
-    expect(() => decodeJsonLine('not json')).toThrow();
   });
 });

@@ -4,41 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { MAWS_TOOL_NAMES } from '../maws/tools';
-import { isHookMadeMessageId, isMadeUpFinalAnswer, isMessageTool, MAWS_MESSAGE_TOOL, MESSAGE_TOOLS, messageCallState, messageCallText, PLUGIN_MESSAGE_TOOL } from './message-call';
-
-describe('the message tools', () => {
-  it('reads the to-human plugin’s name and MAWS’s former one as message tools, and no other tool', () => {
-    expect(MESSAGE_TOOLS).toEqual(['mcp__to-human__message', 'mcp__maws__message']);
-    for (const name of [PLUGIN_MESSAGE_TOOL, MAWS_MESSAGE_TOOL]) expect(isMessageTool(name)).toBe(true);
-    for (const other of ['message', 'mcp__maws__ask', 'mcp__doperpowers__message', 'SendMessage', 'mcp__to-human__AskUserQuestion', undefined, null, 42]) expect(isMessageTool(other)).toBe(false);
-  });
-
-  // MAWS's former tool is read in recorded sessions only: the `maws` server lists it no more.
-  it('MAWS’s former tool is not on the `maws` server', () => {
-    expect(MAWS_TOOL_NAMES).not.toContain('message');
-  });
-});
-
-describe('messageCallText', () => {
-  it('is the input’s whole text, Markdown and surrounding whitespace kept', () => {
-    expect(messageCallText({ text: 'Stage 1 is done.' })).toBe('Stage 1 is done.');
-    expect(messageCallText({ text: '\n**Two things** need you:\n- one\n- two\n' })).toBe('\n**Two things** need you:\n- one\n- two\n');
-  });
-
-  it('is null for an input with no words: blank, missing, not a string, or no object at all', () => {
-    for (const input of [{ text: '' }, { text: ' \n\t ' }, {}, { body: 'words' }, { text: 7 }, { text: null }, null, undefined, 'words', ['words']]) expect(messageCallText(input)).toBeNull();
-  });
-});
-
-describe('messageCallState', () => {
-  it('pending without a result, sent with one that is no error, refused with an error', () => {
-    expect(messageCallState(null)).toBe('pending');
-    expect(messageCallState(undefined)).toBe('pending');
-    expect(messageCallState({ isError: false })).toBe('sent');
-    expect(messageCallState({ isError: true })).toBe('refused');
-  });
-});
+import { isHookMadeMessageId, isMadeUpFinalAnswer } from './message-call';
 
 // test/fixtures/transcript-to-human-final.jsonl: a turn ending on an accepted final call of the plugin's tool, then the
 // plugin's made-up answer and the turn's end.

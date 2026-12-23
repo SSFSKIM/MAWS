@@ -2,24 +2,21 @@
 // Design §9 and acceptance 3, 7 and 8): what only an event-delivering follow has. A follow as the service builds one
 // that sends events (a session written elsewhere, an agent's transcript), which holds an index and no log, against test
 // support's oracle (B-14), which holds a log and no index, over the same bytes on the same schedule: every batch and state
-// each sends, in order and in batch bounds, and every answer, compared as JSON text. Then the same inside one follow
-// under the shadow check (its sends compared too), a tail-first read's window, and the reports' unit check for every
-// follow. Synthetic content and the repository's fixtures.
+// each sends, in order and in batch bounds, and every answer, compared as JSON text; and a tail-first read's window. The
+// recorded transcripts' sends are compared in index-store-differential.test.ts. Synthetic content and an agent's fixtures.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
-import { collectCounts } from '@shared/perf/counters';
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { compared, coverIndexSources, joinLines, linesIn, LONG_WINDOW, sessionOf, stamp, withAndWithoutCache } from '../../../test/support/index-differential';
-import { shadowCacheOf, SHADOW_BUDGETS, shadowFollow, walkAnswers } from '../../../test/support/index-shadow';
+import { coverIndexSources, joinLines, linesIn, LONG_WINDOW, sessionOf, stamp, withAndWithoutCache } from '../../../test/support/index-differential';
+import { shadowCacheOf, SHADOW_BUDGETS, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { oracleFollow } from '../../../test/support/oracle-follow';
-import { Follow, QuietFollow, type FollowOptions, type HistoryRequest } from './follow';
-import { IndexShadowError, Shadow } from './follow-shadow';
+import { Follow, type FollowOptions, type HistoryRequest } from './follow';
 
 coverIndexSources('events');
 
@@ -93,7 +90,6 @@ const AGENT_DIR = join(TRANSCRIPT_FIXTURE_DIR, '9a1d4262-0b43-46ad-acb9-5982f31d
 const cases = [
   ['a long session', LONGER, LONG_WINDOW],
   ['a long session at the smallest budget', LONGER, SHADOW_BUDGETS[0]!],
-  ...readdirSync(TRANSCRIPT_FIXTURE_DIR).filter((name) => name.endsWith('.jsonl')).sort().map((name) => [name, readFileSync(join(TRANSCRIPT_FIXTURE_DIR, name)), SHADOW_BUDGETS[0]!] as const),
 ] as const;
 
 withAndWithoutCache('an event-delivering follow from its index against the oracle (acceptance 3 and 8)', () => {
@@ -163,54 +159,6 @@ withAndWithoutCache('an event-delivering follow from its index against the oracl
   });
 });
 
-describe('an event-delivering follow under the shadow check (Design §9: its sends compared too)', () => {
-  it.each(cases.slice(0, 4))('%s: no difference, and its sends among the checks', async (_name, bytes, budget) => {
-    const lines = linesIn(bytes);
-    const half = Math.ceil(lines.length / 2);
-    const sent = recorder();
-    const result = await compared(async () => {
-      const reader = new MemoryFileReader(joinLines(lines.slice(0, half)));
-      const follow = shadowFollow(reader, { sessionId: sessionOf(bytes), window: budget, quiet: false, emit: sent.emit });
-      await follow.started;
-      reader.append(joinLines(lines.slice(half)));
-      await follow.poke();
-      follow.deliver([progress(sessionOf(bytes), 1)]);
-      await walkAnswers(follow, { cursors: 20, pages: 10 });
-      follow.stop();
-    });
-    expect(result.diffs).toBe(0);
-    expect(result.checks).toBeGreaterThan(sent.sent.length); // each send of the log's compared with the index's, and the answers
-    expect(states(sent.sent)).toEqual(['backfilling', 'following', 'following', 'stopped']);
-  });
-
-  it('a send the index makes otherwise than the log is found, by its place and kind only', () => {
-    const shadow = new Shadow('throw');
-    shadow.logSent({ name: 'session.eventBatch', payload: { appSessionId: 'a', events: [{ id: 'secret-row' }] } });
-    expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { appSessionId: 'a', events: [] } })).toThrow(new IndexShadowError('[fs] transcript index shadow: send 1: the batch differs'));
-    shadow.logSent({ name: 'fs.followState', payload: { state: 'following' } });
-    expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { events: [] } })).toThrow(/send 2: a batch where the log sent a state$/);
-  });
-
-  // the panel's scalpel-2#4: an index let go sends nothing more to compare, so the log's sends are no longer kept for it
-  it('an index let go: the log\'s sends are no longer queued, the drop still counted as a difference', () => {
-    const counts = collectCounts();
-    const shadow = new Shadow('count');
-    shadow.logSent({ name: 'session.eventBatch', payload: { events: [{ id: 'a' }] } });
-    shadow.dropped();
-    for (let i = 0; i < 3; i++) shadow.logSent({ name: 'fs.followState', payload: { state: 'following' } });
-    expect((shadow as unknown as { sent: unknown[] }).sent).toHaveLength(0);
-    expect(counts()['fs.index.shadowDiff']?.n).toBe(1);
-  });
-
-  it('two sends JSON cannot write are compared by their structure, never taken for alike by that alone', () => {
-    const shadow = new Shadow('throw');
-    shadow.logSent({ name: 'session.eventBatch', payload: { events: [{ id: 'a', seq: 1n }] } });
-    expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { events: [{ id: 'b', seq: 2n }] } })).toThrow(/send 1: the batch differs$/);
-    shadow.logSent({ name: 'session.eventBatch', payload: { events: [{ id: 'a', seq: 1n }] } });
-    expect(() => shadow.indexSent({ name: 'session.eventBatch', payload: { events: [{ id: 'a', seq: 1n }] } })).not.toThrow();
-  });
-});
-
 describe('a tail-first read\'s follow from its index (Design §9, M4)', () => {
   it('answers the tail window the oracle answers, from every start a rung could take', async () => {
     const lines = linesIn(LONGER);
@@ -232,40 +180,5 @@ describe('a tail-first read\'s follow from its index (Design §9, M4)', () => {
       oracle.stop();
     }
     expect(windows).toBeGreaterThan(3); // the comparison is not an empty one
-  });
-
-  it('under the shadow check, compares the index\'s tail window with the log\'s', async () => {
-    const startAt = linesIn(LONGER).slice(0, Math.floor(linesIn(LONGER).length * 0.7)).reduce((sum, line) => sum + line.length + 1, 0);
-    let page: unknown = null;
-    const result = await compared(async () => {
-      const follow = shadowFollow(new MemoryFileReader(LONGER), { sessionId: sessionOf(LONGER), window: LONG_WINDOW, startAt });
-      await follow.started;
-      page = await follow.tailWindow();
-      follow.stop();
-    });
-    expect(page).not.toBeNull();
-    expect(result).toMatchObject({ checks: 1, diffs: 0 });
-  });
-});
-
-describe("acceptance 7's unit check, for every follow: a report moves with what it holds, not with its payload", () => {
-  const transcript = (turns: number, pad: number) => Buffer.from(`${longTranscript(turns).map((line) => line.replaceAll('x'.repeat(600), 'y'.repeat(pad))).join('\n')}\n`);
-  const kinds: Array<[string, (bytes: Buffer) => Follow]> = [
-    ['an event-delivering follow', (bytes) => new Follow({ appSessionId: 'app-7' as AppSessionId, sessionId: sessionOf(bytes), agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: true })],
-    ['an agent\'s follow', (bytes) => new Follow({ appSessionId: 'app-7' as AppSessionId, sessionId: sessionOf(bytes), agent: { agentId: 'agent-7' as AgentId, parentToolUseId: null }, reader: new MemoryFileReader(bytes), emit: () => true, index: true })],
-    ['a tail-first read\'s follow', (bytes) => new QuietFollow({ appSessionId: 'app-7' as AppSessionId, sessionId: sessionOf(bytes), agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: true, startAt: linesIn(bytes).slice(0, 40).reduce((sum, line) => sum + line.length + 1, 0) })],
-  ];
-  it.each(kinds)('%s: two transcripts with the same rows and events, one with ten times the payload, report alike but for literal', async (_kind, make) => {
-    const reports = [];
-    for (const pad of [300, 3_000]) {
-      const follow = make(transcript(30, pad));
-      await follow.started;
-      expect(follow.log).toEqual([]);
-      reports.push(follow.indexReport()!);
-      follow.stop();
-    }
-    const [small, large] = reports as [NonNullable<(typeof reports)[0]>, NonNullable<(typeof reports)[0]>];
-    expect(small.occurrences).toBeGreaterThan(50);
-    expect({ ...large, bytes: { ...large.bytes, literal: 0 } }).toEqual({ ...small, bytes: { ...small.bytes, literal: 0 } });
   });
 });

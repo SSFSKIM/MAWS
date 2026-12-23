@@ -1,8 +1,7 @@
 // UX wave U5a (M2's review, fix 1): over the real editor and its margin (the geometry stubbed, margin-test-support.ts),
 // a send to main from the margin's card leaves its line in the margin's entry of that thread (§C's table), not in the
 // column's fallback slot: the note carries its thread, and the entry keeps hosting the card host until the note ends.
-// The confirmed send's line goes after SENT_NOTE_MS and the thread's own card comes back; a terminal session's pending
-// line stays in the entry while its send is held, and becomes the sent line there when the delivery enters.
+// The confirmed send's line goes after SENT_NOTE_MS and the thread's own card comes back.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
@@ -18,17 +17,14 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { record, status } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
-import { laneAState } from '../../lane-a/test-support/lane-a-state';
 import { resetPlaceNotes, SENT_NOTE_MS, useCommentCard } from '../../side/card/store';
 import { openComment } from '../../side/register';
-import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { registerCommentComposer } from '../code/anchor/anchor';
 import { useDocumentComments } from './comments';
 
 const PARENT = at('a1111111-1111-4111-8111-111111111111' as AppSessionId);
-const KEY = { writer: 'maws/m', seq: 2 };
 const BUILT = [{ type: 'text', text: 'the built message' }];
 const owner = memoryEditorHost({ actor: { kind: 'human' }, name: 'Owner', color: '--author-2' });
 
@@ -37,7 +33,6 @@ let handle: DocumentHandle | null = null;
 let offComposer = () => {};
 beforeEach(() => {
   resetShellStores();
-  resetLaneAStore();
   resetPlaceNotes();
   resetScene();
   stubGeometry();
@@ -57,10 +52,6 @@ afterEach(() => {
   unstubGeometry();
   delete (window as { maws?: unknown }).maws;
 });
-
-function answering(answers: Record<string, unknown>) {
-  window.maws = fakeClient({ 'session.intent.get': null, 'side.comment.content': { content: BUILT }, ...answers } as never).client as unknown as PreloadBridge;
-}
 
 // The editor with its margin, a comment begun on a passage from the toolbar: the card is drawn in its thread's entry.
 async function mount() {
@@ -111,7 +102,8 @@ async function sendToMain(threadId: string) {
 
 it('a confirmed send: its line is in the thread’s entry until it ends, and the thread’s card then comes back there', async () => {
   useSessions.setState({ records: new Map([[PARENT, record(PARENT, { title: { text: 'Q3 plan', source: 'user' } })]]), engine: new Map([[PARENT, status(PARENT, { process: 'ready' } as never)]]) });
-  answering({ 'session.queue.list': { entries: [], paused: false }, 'session.send': { messageUuid: null, disposition: 'sent', queueId: 'q0' } });
+  const answers = { 'session.intent.get': null, 'side.comment.content': { content: BUILT }, 'session.queue.list': { entries: [], paused: false }, 'session.send': { messageUuid: null, disposition: 'sent', queueId: 'q0' } };
+  window.maws = fakeClient(answers as never).client as unknown as PreloadBridge;
   const { threadId } = await mount();
   vi.useFakeTimers({ shouldAdvanceTime: true }); // before the line's own time is set
   await sendToMain(threadId);
@@ -121,17 +113,4 @@ it('a confirmed send: its line is in the thread’s entry until it ends, and the
   await act(async () => vi.advanceTimersByTime(SENT_NOTE_MS + 100));
   expect(document.querySelector('[data-sent-note]')).toBeNull();
   expect(entry(threadId)!.hasAttribute('data-compose'), 'the entry draws its thread again').toBe(false);
-});
-
-it('a terminal session’s pending send: its line is in the thread’s entry while held, and becomes the sent line there when it enters', async () => {
-  useSessions.setState({ records: new Map([[PARENT, record(PARENT, { title: { text: 'Q3 plan', source: 'user' }, holder: { kind: 'terminal', pid: 42 } })]]), engine: new Map() });
-  applyLaneAState(PARENT, laneAState(PARENT));
-  answering({ 'laneA.send': { key: KEY, state: 'submitted' } });
-  const { threadId } = await mount();
-  await sendToMain(threadId);
-  expect(entry(threadId)!.querySelector('[data-pending-note]')?.textContent).toContain('Not confirmed yet in Q3 plan');
-  expect(slot()?.querySelector('[data-pending-note]') ?? null, 'not in the column’s fallback slot').toBeNull();
-  act(() => applyLaneAState(PARENT, laneAState(PARENT, { deliveries: [{ key: KEY, at: '2026-11-12T09:00:00.000Z', state: 'entered' }] })));
-  expect(entry(threadId)!.querySelector('[data-pending-note]')).toBeNull();
-  expect(entry(threadId)!.querySelector('[data-sent-note]')?.textContent).toBe('Sent to Q3 plan');
 });

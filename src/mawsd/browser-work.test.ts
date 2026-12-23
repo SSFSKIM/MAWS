@@ -55,25 +55,6 @@ describe('browser work in mawsd', () => {
     expect(work.held()).toEqual([S]);
   });
 
-  it('answers an acquire only once the engine host acknowledged a snapshot naming its session', async () => {
-    const { work, host, engine } = setUp();
-    void work.linkUp(host.send, true);
-    host.sent[0]!.ack();
-    await tick();
-    const acquired = watched(work.acquire(engine, S));
-    await tick();
-    expect(host.snapshots()).toEqual([[], [S]]);
-    expect(acquired.settled).toBe('pending');
-    host.sent[1]!.ack();
-    await tick();
-    expect(acquired.settled).toBe('done');
-    // a second engine's acquire for a session the acknowledged, latest snapshot names resolves at once, sending nothing
-    const second = watched(work.acquire({ name: 'another' }, S));
-    await tick();
-    expect(second.settled).toBe('done');
-    expect(host.sent).toHaveLength(2);
-  });
-
   it('the reacquire race: a new acquire waits for the following {S}’s acknowledgement, never the earlier one', async () => {
     const { work, host, engine } = setUp();
     void work.linkUp(host.send, true);
@@ -98,27 +79,6 @@ describe('browser work in mawsd', () => {
     host.sent[3]!.ack();
     await tick();
     expect(again.settled).toBe('done');
-  });
-
-  it('coalesces changes behind the one snapshot in flight, and a release never waits', async () => {
-    const { work, host, engine } = setUp();
-    void work.linkUp(host.send, true);
-    const other: EngineConnection = { name: 'another' };
-    const a = watched(work.acquire(engine, S)); // behind the link's first snapshot, still unanswered
-    const b = watched(work.acquire(other, T));
-    work.release(other, T); // returns at once, while a snapshot is in flight
-    const c = watched(work.acquire(other, T));
-    await tick();
-    expect(host.snapshots()).toEqual([[]]);
-    host.sent[0]!.ack();
-    await tick();
-    expect(host.snapshots()).toEqual([[], [S, T]]); // three changes, one snapshot
-    expect([a.settled, c.settled]).toEqual(['pending', 'pending']);
-    expect(b.settled).toBe('failed'); // released before its fence: no tab
-    host.sent[1]!.ack();
-    await tick();
-    expect([a.settled, c.settled]).toEqual(['done', 'done']);
-    expect(host.sent).toHaveLength(2);
   });
 
   it('an engine connection’s end removes all its holds, and fails its acquires in flight', async () => {

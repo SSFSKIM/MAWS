@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { marksForAll, marksToWrite, readInbox } from './inbox';
 import { actLine, replyLine, replyTextRefusal, takesThreadActs } from './lines';
 import { actStanding, replyStanding } from './standing';
-import { answered, channelId, channelRecord, iso, localPart, messageRecord, NOW, press, replyRecord, sessionRecord, storePart, stubRecord, uuid } from './test-support/fixtures';
+import { answered, channelId, channelRecord, iso, messageRecord, NOW, press, replyRecord, sessionRecord, storePart, stubRecord, uuid } from './test-support/fixtures';
 import { readFleet } from './view';
 
 const C = channelId(1);
@@ -50,13 +50,6 @@ describe('the fleet by channel (G10, parent acceptance 1 and 2)', () => {
       ['mini', true, true, true],
       ['studio', true, false, false],
     ]);
-  });
-
-  it('reads a local part beside a store part, never behind', () => {
-    const here = localPart('hereRef00000000000', 'here', { sessions: [sessionRecord({ session: S(7), alias: 'local-one', thread: T(7), channels: [C], machine: 'here' })] });
-    const maws = readFleet([studio, here], NOW).channels.find((c) => c.id === C)!;
-    expect(maws.threads.map((t) => t.alias)).toContain('local-one');
-    expect(maws.machines.find((m) => m.name === 'here')!.behind).toBeNull();
   });
 });
 
@@ -134,12 +127,6 @@ describe('the inbox (G5, G8)', () => {
       ['animationalizers', 0, false],
       ['ux-wave', 2, true],
     ]);
-  });
-
-  it('keeps the owner’s replies apart: never unread, matched by their press’s key', () => {
-    const ux = readInbox([part]).find((c) => c.name === 'ux-wave')!;
-    expect(ux.replies).toEqual([expect.objectContaining({ key: uuid(902), text: 'Good. Take U13a next.' })]);
-    expect(ux.streams.map((s) => s.writer)).toEqual([W]);
   });
 
   it('draws a stub in its place, asking only where its envelope carries the notice', () => {

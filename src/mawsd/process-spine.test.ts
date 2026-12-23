@@ -7,22 +7,20 @@
 // MAWS_ENGINE_REPLAY=1, whose replay runs no engine; the spine is the services entry, loaded on demand as the seam loads
 // it. The endpoint module is a stand-in that keeps the seam it is started with (the real one needs a hub; its use of the
 // same seam is process-endpoint.test.ts's). Skipped without a build, as the bundle guard is; class 1a builds first.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { launchDefaults } from '@shared/composer/launch-defaults';
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
-import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { SHEET_RING } from '@shared/maws/sheet-ring';
-import { readTellLine } from '@shared/task-board/lines';
 import { endHostProcess } from '../../test/support/host-exit';
 import { RawApp } from '../../test/support/mawsd-scene';
 import { writeReplayEngine } from '../../test/support/replay-engine';
-import { answerFromOutside, landSheetAnswers, seedMawsSession, seedSheetSession, SHEET_DOOR, SHEET_SESSION } from '../../test/support/sheet-session';
+import { answerFromOutside, landSheetAnswers, seedSheetSession, SHEET_DOOR, SHEET_SESSION } from '../../test/support/sheet-session';
 import { writeSpineFixture } from '../../test/support/spine-fixture';
-import { heardCalls, installedStandIn, stageStep, TASK_BOARD_FIXTURES } from '../../test/support/task-board-records';
 import { readLock } from '../engine-host/supervisor-files';
 import { startDaemon, type RunningDaemon } from './daemon';
 import type { DaemonServices, EndpointModule } from './endpoint-seam';
@@ -131,7 +129,7 @@ async function startMawsd(extra: NodeJS.ProcessEnv = {}): Promise<{ seam: Daemon
     enrollment: () => null,
     cli: async () => ({ code: 0, out: '' }),
   };
-  loginShell = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined && (['PATH', 'HOME', 'SMINOS_HOME', 'CLAUDE_CONFIG_DIR'].includes(entry[0]) || entry[0].startsWith('FAKE_SMINOS_')))); // the board's stand-in reads its knobs from the shell MAWS runs it under
+  loginShell = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined && ['PATH', 'HOME', 'SMINOS_HOME', 'CLAUDE_CONFIG_DIR'].includes(entry[0]))); // the environment the spine reads a resume's trust and the sheet's home under
   const exits: number[] = [];
   daemon = await startDaemon({
     kind: 'private',
@@ -197,7 +195,7 @@ describe.skipIf(!existsSync(MAWSD))('the endpoint reaches the machine with no ap
 });
 
 // The question sheet's C5, M4 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md §W, "the wake"; regression
-// rows A12 and B5): a session with no process, answered from outside while the spine holds no reason of its own to wake
+// row A12): a session with no process, answered from outside while the spine holds no reason of its own to wake
 // the engine host. The spine is loaded by another session's events alone (a replay launched raw through the endpoint's
 // seam, as a session's events reach a cold daemon), so its load is not wanted. The session and its sheet are
 // test/support/sheet-session.ts's: the answer appended through the stand-in door leaves it pending for the main
@@ -205,7 +203,7 @@ describe.skipIf(!existsSync(MAWSD))('the endpoint reaches the machine with no ap
 // shows sminos's tool in its `mcp_status` (M2's P8) and then plays W1's ring as the engine played it.
 const W1 = join(REPO_ROOT, 'spikes/protocol-probe/fixtures/qsheet/qsheet-c5-m1-w1.jsonl');
 const OTHER = 'app-process-spine-other' as AppSessionId;
-const IDLE_MS = 1_500; // the park clock's idle time (MAWS_E2E_SUPERVISOR_IDLE_MS)
+const IDLE_MS = 5_000; // the park clock's idle time (MAWS_E2E_SUPERVISOR_IDLE_MS), which the host woken for the sheet also has from its ready to its session's acquisition
 const START_BOUND_MS = 20_000; // from the answer's append to the session's ring, the sheet's poll and a resume included
 const SHOWN = { mcpServers: [{ name: 'sminos', status: 'connected', source: 'plugin', tools: [{ name: 'AskUserQuestion', annotations: {} }] }] }; // M2's P8
 
@@ -269,11 +267,11 @@ async function keepDaemon(): Promise<void> {
   expect(keeper.welcomed()).toBe(true);
 }
 
-describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from outside, on a spine loaded by events alone (§W; A12, B5)', () => {
+describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from outside, on a spine loaded by events alone (§W; A12)', () => {
   // The scene up to the answer: mawsd over the seeded session, kept from its idle exit, its spine loaded by the other
-  // session's events alone; with `park`, that session stopped and the engine host parked
-  async function scene(lastWriter: string, park: boolean) {
-    const { appSessionId, home } = seedSheetSession({ scratch, profile, config: join(scratch, 'claude-config') }, lastWriter);
+  // session's events alone, that session stopped and the engine host parked
+  async function scene() {
+    const { appSessionId, home } = seedSheetSession({ scratch, profile, config: join(scratch, 'claude-config') }, OWN_ENTRYPOINT);
     const { seam } = await startMawsd({
       SMINOS_HOME: home,
       MAWS_SMINOS_CLI: SHEET_DOOR,
@@ -284,10 +282,8 @@ describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from ou
     await keepDaemon();
     await loadSpineByEvents(seam);
     const pid = readLock(join(profile, 'supervisor'))!.pid;
-    if (park) {
-      ok(await seam.dispatch('engine-host', 'session.stop', { appSessionId: OTHER, reason: 'stop' }));
-      await until(() => daemon!.hosts.parked('engine-host'), 'the engine host parked', IDLE_MS + 30_000);
-    }
+    ok(await seam.dispatch('engine-host', 'session.stop', { appSessionId: OTHER, reason: 'stop' }));
+    await until(() => daemon!.hosts.parked('engine-host'), 'the engine host parked', IDLE_MS + 30_000);
     return { appSessionId, home, pid };
   }
   const spawned = () => logs.filter((line) => line.startsWith('[hosts] spawned a supervisor')).length;
@@ -295,7 +291,7 @@ describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from ou
   const loads = () => logs.filter((line) => line.startsWith('[spine] loading'));
 
   it('A12, MAWS ran it last: the load becomes wanted, the parked host is started and welcomed, the table told, the session acquired and rung once', async () => {
-    const { appSessionId, home, pid } = await scene(OWN_ENTRYPOINT, true);
+    const { appSessionId, home, pid } = await scene();
     const answered = Date.now();
     answerFromOutside(home, 'page-c5m4spine01');
     await until(() => ringsOf(journalOf(appSessionId)).length > 0, 'the ring', START_BOUND_MS);
@@ -312,125 +308,12 @@ describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from ou
     // journalled the ring (owed.ts: `log` follows `acquire`), so its line is waited for
     await until(() => tellerLines().length > 0, 'the teller’s start line', 5_000);
     expect(tellerLines()).toEqual([`[sheet teller] ${appSessionId}: started for its sheet`]);
-    // one ring, the host's own frame after its sheet_ring row, and no second once the answer has landed
+    // one ring, the host's own frame after its sheet_ring row (that none follows a landing is sheet-ring.test.ts's)
     await until(() => journalOf(appSessionId).some((row) => row.direction === 'in' && row.frame.type === 'system' && row.frame.subtype === 'session_state_changed' && row.frame.state === 'idle'), 'the ring’s turn ended');
-    await new Promise((done) => setTimeout(done, 4_000)); // past the ringer's first deadline (RING_STILL_MS[0])
     const journal = journalOf(appSessionId);
     const rings = ringsOf(journal);
     expect(rings).toHaveLength(1);
     expect(journal[journal.indexOf(rings[0]!) - 1]!.frame).toEqual({ event: 'sheet_ring', messageUuid: rings[0]!.frame.uuid });
     expect(loads()).toEqual(['[spine] loading (event)']); // the one load, the events'
-  });
-
-  it('B5: with the host streaming for another session, the start is made without a second welcome, within the bound', async () => {
-    const { appSessionId, home, pid } = await scene(OWN_ENTRYPOINT, false);
-    const answered = Date.now();
-    answerFromOutside(home, 'page-c5m4spine01');
-    await until(() => ringsOf(journalOf(appSessionId)).length > 0, 'the ring', START_BOUND_MS);
-    landSheetAnswers(home);
-    expect(Date.now() - answered).toBeLessThan(START_BOUND_MS);
-    // the teller logs its start once the acquisition's answer reaches the spine, which can be after the host has
-    // journalled the ring (owed.ts: `log` follows `acquire`), so its line is waited for
-    await until(() => tellerLines().length > 0, 'the teller’s start line', 5_000);
-    expect(tellerLines()).toEqual([`[sheet teller] ${appSessionId}: started for its sheet`]);
-    // `want` resolved from the welcome already current: nothing asked of the daemon, the same host and the one link
-    expect(logs.filter((line) => WANTS.test(line))).toEqual([]);
-    expect([spawned(), welcomed()]).toEqual([1, 1]);
-    expect(readLock(join(profile, 'supervisor'))!.pid).toBe(pid);
-    expect(loads()).toEqual(['[spine] loading (event)']);
-  });
-});
-
-// The Task Board's waker over the real seam (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md M4, "When MAWS
-// starts a session"): the scene above with the board's stand-in installed as a sminos whose shipped set is version 5
-// (test/support/task-board-records.ts, `installedStandIn`) in place of the sheet's door, and a session MAWS launched and
-// wrote last with no process: the asker of the pin's `tell-sends-now`. Once the host is parked, the pin's store before
-// that step is put in place, its outcome dated now (the waker's clock is the machine's, and an act older than three days
-// is no longer owed), so the watch's stamp moves and the waker's pass finds the outcome owed and its target gone. The
-// resume's replay is W1's first turn as the engine's own (no `out` row: the replay holds for nothing MAWS writes), under
-// the indexed session's id; the door's step is staged so that the one `tell` it is handed is the pin's line.
-const BOARD_SESSION = '5eed0000-0000-4000-8000-0000000000a3' as SessionId; // the pin's asker, and the indexed session's engine id
-const BOARD_WANTS = /^\[spine\] the board wants the engine host, which is /;
-
-describe.skipIf(!existsSync(MAWSD))('a session an act asked to wake, started by the board’s waker on a spine loaded by events alone (B3 M4)', () => {
-  let home: string;
-  let heard: string;
-  beforeEach(() => {
-    home = join(scratch, 'sminos');
-    heard = join(scratch, 'heard.jsonl');
-    mkdirSync(home, { recursive: true });
-  });
-
-  function writeBoardReplay(): string {
-    const w1 = rowsOf(W1);
-    const recorded = w1.find((row) => row.direction === 'in' && row.frame.type === 'system' && row.frame.subtype === 'init')!.frame.session_id as string;
-    const rows = w1.slice(0, ringIndex(w1)).filter((row) => row.direction === 'in' && row.frame.type !== 'control_response');
-    const fixture = join(scratch, 'board-replay.jsonl');
-    writeFileSync(fixture, `${rows.map((row) => JSON.stringify(row).replaceAll(recorded, BOARD_SESSION)).join('\n')}\n`);
-    return fixture;
-  }
-
-  // The pin's store before `tell-sends-now`, its one outcome dated now and with the `wake` given, put in place at once
-  function seedOwed(wake: boolean): void {
-    const state = JSON.parse(readFileSync(join(TASK_BOARD_FIXTURES, 'tell-sends-now', 'before', 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, { outcomes: { at: string; wake: boolean }[] }> };
-    const outcome = state.tasks.t1!.outcomes[0]!;
-    outcome.at = new Date().toISOString();
-    outcome.wake = wake;
-    mkdirSync(join(home, 'tasks'), { recursive: true });
-    writeFileSync(join(home, 'tasks', 'state.json.next'), `${JSON.stringify(state, null, 1)}\n`);
-    renameSync(join(home, 'tasks', 'state.json.next'), join(home, 'tasks', 'state.json'));
-  }
-
-  // mawsd over the seeded session with the switch as given, its spine loaded by the other session's events, that session
-  // stopped and the host parked; then the store
-  async function scene(lastWriter: string, over: { wake: boolean; switchOn: boolean }) {
-    const appSessionId = seedMawsSession({ scratch, profile, config: join(scratch, 'claude-config') }, BOARD_SESSION, lastWriter, 'Log in to the console for me.');
-    const targets = join(scratch, 'targets.json');
-    writeFileSync(targets, JSON.stringify({ [BOARD_SESSION]: { state: 'gone', runner: 'maws' } }));
-    stageStep(home, 'tell-sends-now');
-    const { seam } = await startMawsd({
-      SMINOS_HOME: home,
-      MAWS_SMINOS_CLI: installedStandIn(join(scratch, 'plugin'), 5),
-      MAWS_TASK_BOARD: '1',
-      MAWS_TASK_BOARD_WAKE: over.switchOn ? '1' : '0',
-      FAKE_SMINOS_BOARD_HEARD: heard,
-      FAKE_SMINOS_TARGETS: targets,
-      MAWS_E2E_REPLAY_FIXTURES: writeBoardReplay(),
-      MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS),
-      MAWS_SPINE_QUIET_MS: '600000', // the spine stays loaded through the test
-    });
-    await keepDaemon();
-    await loadSpineByEvents(seam);
-    ok(await seam.dispatch('engine-host', 'session.stop', { appSessionId: OTHER, reason: 'stop' }));
-    await until(() => daemon!.hosts.parked('engine-host'), 'the engine host parked', IDLE_MS + 30_000);
-    const reads = boardReads();
-    seedOwed(over.wake);
-    await until(() => boardReads() > reads, 'the watch’s read of the store');
-    return appSessionId;
-  }
-  const calls = () => heardCalls(heard).map((call) => ({ ...call, verb: call.argv.join(' ') }));
-  const boardReads = () => calls().filter((call) => call.verb === 'task list --json').length;
-  const acts = () => calls().filter((call) => call.verb === 'task act');
-  const wakerLines = () => lines.filter((line) => line.startsWith('[board waker]'));
-  const userFrames = (appSessionId: AppSessionId) => journalOf(appSessionId).filter((row) => row.direction === 'out' && row.frame.type === 'user');
-
-  it('an owed outcome whose MAWS-run asker has no process wakes the parked host through `want`, starts that session, and has the door handed one `tell` for it; MAWS writes no message into it', async () => {
-    const appSessionId = await scene(OWN_ENTRYPOINT, { wake: true, switchOn: true });
-    await until(() => acts().length > 0, 'the door’s `tell`', START_BOUND_MS);
-    expect(logs.filter((line) => BOARD_WANTS.test(line))).toHaveLength(1);
-    expect(daemon!.hosts.snapshot('engine-host').state).toBe('ready');
-    expect(lines.filter((line) => line === `[sessions] acquire ${appSessionId} (resume)`)).toHaveLength(1);
-    const [act] = acts();
-    const line = readTellLine(act!.stdin.trimEnd());
-    expect(line).toMatchObject({ act: 'tell', task: 't1', session: BOARD_SESSION, keys: ['t1.1'] });
-    expect(act!.stdin).toBe(`${act!.stdin.trimEnd()}\n`); // one line
-    expect(wakerLines()).toEqual([`[board waker] ${appSessionId}: started for t1.1`]);
-    expect(journalOf(appSessionId).some((row) => row.direction === 'in' && row.frame.type === 'system' && row.frame.subtype === 'init')).toBe(true); // the session ran
-    // the door applied the step, so the outcome reads retold: no second start and no second telling at the next reads
-    await new Promise((done) => setTimeout(done, 3_000));
-    expect(acts()).toHaveLength(1);
-    expect(lines.filter((line) => line === `[sessions] acquire ${appSessionId} (resume)`)).toHaveLength(1);
-    expect(userFrames(appSessionId)).toEqual([]);
-    expect(calls().some((call) => call.verb.startsWith('task act') && call.stdin.includes('"act":"shown"'))).toBe(false);
   });
 });

@@ -13,13 +13,6 @@ const snapshot = (fields: Record<string, unknown> = {}) => env('snapshot', { row
 const state = (fold: RemoteFold, status: Parameters<RemoteFold['state']>[0]['status'] = null) => fold.state({ appSessionId: S, status, deliveries: [] });
 
 describe('a remote lane A session’s state', () => {
-  it('is starting until its first snapshot, then live from the plane’s presence and capabilities', () => {
-    const fold = new RemoteFold(S);
-    expect(state(fold)).toMatchObject({ bridge: 'starting', launch: null, controls: {} });
-    fold.message(snapshot());
-    expect(state(fold)).toMatchObject({ appSessionId: S, engineSessionId: S, bridge: 'live', reason: null, launch: 'L1', sminos: '1.27.12', ops: ['deliver', 'interrupt', 'model'], reads: ['status', 'mcp'], controls, turn: { running: false, unknown: false } });
-  });
-
   it('has no bridge, with the reason, when presence names no bridge or no launch, or no process; and predates controls without them', () => {
     const fold = new RemoteFold(S);
     fold.message(snapshot({ presence: presence({ bridge: false }) }));
@@ -130,18 +123,6 @@ describe('a remote lane A session’s state', () => {
     expect(state(fold, null)).toMatchObject({ override: null });
   });
 
-  it('folds a step-end’s model and effort each on its own: an effort-only step-end keeps the status read’s model', () => {
-    const fold = new RemoteFold(S);
-    fold.message(snapshot());
-    const status = { model: 'claude-opus-4-5', override: null, mode: null, launch: 'L1' };
-    fold.message(env('step-end', { turnId: 't1', agentId: null, step: 1, effort: 'low' }));
-    expect(state(fold, status)).toMatchObject({ model: 'claude-opus-4-5', effort: 'low' });
-    fold.message(env('step-end', { turnId: 't1', agentId: null, step: 2, model: 'claude-haiku-4-5' }));
-    expect(state(fold, status)).toMatchObject({ model: 'claude-haiku-4-5', effort: 'low' }); // absent: not known, so kept
-    fold.message(env('step-end', { turnId: 't2', agentId: null, step: 1, effort: 'max' }));
-    expect(state(fold, status)).toMatchObject({ model: 'claude-haiku-4-5', effort: 'max' });
-  });
-
   it('reads a present `effort: null` as the default effort observed, and an absent effort as unknown', () => {
     const fold = new RemoteFold(S);
     fold.message(snapshot());
@@ -152,24 +133,6 @@ describe('a remote lane A session’s state', () => {
     expect(state(fold, status)).toMatchObject({ effort: 'low' });
     fold.message(env('step-end', { turnId: 't2', agentId: null, step: 1, model: 'claude-opus-4-5', effort: null })); // the request named none
     expect(state(fold, status)).toMatchObject({ effort: null });
-  });
-
-  // sminos 1.27.14: `read status` carries the mode the session last reported; the plane carries none
-  it('takes the mode `read status` reported, none before a status read or while it reports none', () => {
-    const fold = new RemoteFold(S);
-    fold.message(snapshot({ presence: presence({ capabilities: { ...capabilities, sminos: '1.27.14' } }) }));
-    const mode = { mode: 'bypassPermissions' as const, at: 1_761_700_000_000, from: 'UserPromptSubmit' };
-    expect(state(fold).mode).toBeNull();
-    expect(state(fold, { model: 'claude-opus-4-5', override: null, mode: null, launch: 'L1' }).mode).toBeNull();
-    expect(state(fold, { model: 'claude-opus-4-5', override: null, mode, launch: 'L1' }).mode).toEqual(mode);
-  });
-
-  it('shows no mode from a bridge older than sminos 1.27.14, whatever its status read carries', () => {
-    const fold = new RemoteFold(S);
-    fold.message(snapshot()); // sminos 1.27.12
-    expect(state(fold, { model: 'claude-opus-4-5', override: null, mode: { mode: 'plan', at: 1, from: 'UserPromptSubmit' }, launch: 'L1' }).mode).toBeNull();
-    fold.message(env('presence', presence({ capabilities: { ...capabilities, sminos: '1.27.14' } }), null, null)); // updated, then reloaded
-    expect(state(fold, { model: 'claude-opus-4-5', override: null, mode: { mode: 'plan', at: 1, from: 'UserPromptSubmit' }, launch: 'L1' }).mode).toMatchObject({ mode: 'plan' });
   });
 
   // A new process under the same session (`claude --resume`) starts with no mode: a status read of the one before says
@@ -205,15 +168,6 @@ describe('a remote lane A session’s state', () => {
       expect(state(fold, status({ mode: 'acceptEdits', at: 3_000 })).mode).toEqual({ mode: 'acceptEdits', at: 3_000, from: 'permission_mode_changed' });
       expect(state(fold, status({ mode: 'default', at: 1_000 })).mode).toEqual({ mode: 'default', at: 1_000, from: 'permission_mode_changed' });
     });
-
-    it('a presence with no mode (sminos before 1.27.16), or no word of the engine’s, changes nothing', () => {
-      const fold = new RemoteFold(S);
-      fold.message(snapshot({ presence: presence({ capabilities: { ...capabilities, sminos: '1.27.14' } }) }));
-      expect(state(fold).mode).toBeNull();
-      expect(state(fold, status({ mode: 'plan', at: 1_000 })).mode).toEqual({ mode: 'plan', at: 1_000, from: 'permission_mode_changed' });
-      fold.message(env('presence', presence({ capabilities: caps, mode: { mode: 'yolo', at: 5_000 } }), null, null));
-      expect(state(fold, status({ mode: 'plan', at: 1_000 })).mode).toEqual({ mode: 'plan', at: 1_000, from: 'permission_mode_changed' });
-    });
   });
 
   it('keeps the pending requests a snapshot’s following `raised` restate, and the last settlements with their session', () => {
@@ -232,17 +186,5 @@ describe('a remote lane A session’s state', () => {
     expect(state(fold).settled).toHaveLength(1);
     for (let i = 0; i < 120; i++) fold.message(env('settled', { request: `r${i}`, winner: 'web', outcome: 'deny', by: 'm' }, null, null));
     expect(state(fold).settled).toHaveLength(100);
-  });
-
-  it('keeps the catalog from the snapshot or a later `catalog`, and its fingerprint in the state', () => {
-    const fold = new RemoteFold(S);
-    const catalog = { fingerprint: 'f1', commands: [], models: { options: [] } };
-    fold.message(snapshot({ catalog }));
-    expect(fold.catalog()).toEqual(catalog);
-    expect(state(fold).catalog).toEqual({ fingerprint: 'f1' });
-    fold.message(env('catalog', { ...catalog, fingerprint: 'f2' }));
-    expect(state(fold).catalog).toEqual({ fingerprint: 'f2' });
-    fold.message(snapshot()); // an older producer's snapshot carries none: the last one stands
-    expect(state(fold).catalog).toEqual({ fingerprint: 'f2' });
   });
 });

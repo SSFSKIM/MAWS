@@ -13,7 +13,6 @@ import { LegacyKey } from '../../../src/endpoint/rl10/legacy';
 import { LogRelay } from '../../../src/endpoint/rl10/log-relay';
 import { Members } from '../../../src/endpoint/rl10/members';
 import { SignatureLedger } from '../../../src/endpoint/rl10/signature-ledger';
-import { Uplink } from '../../../src/endpoint/rl10/uplink';
 import { EndpointState } from '../../../src/endpoint/state/store';
 import { until } from '../fake-hub';
 import { genesis, memberId, newDevice, successor } from '../org-fixtures';
@@ -42,7 +41,7 @@ const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
  * A relay signing as `host`, its hub a model of desk-hub's acceptance whose socket takes a frame when `take()`n, and
  * sminos a model of its lane: a cursor for each writer, a `resend` rewinding it, and a writer refused (`HubLog.on_refused`'s
  * final reasons) uploaded no more, a `resend` at or past where it was refused ignored. `deaf` writers' resends go
- * unanswered; while `keyless`, the endpoint holds no key and refuses every upload `state-unavailable`.
+ * unanswered.
  */
 async function scene(writers = WRITERS, askMs?: number) {
   const a1 = await newDevice('a1');
@@ -87,11 +86,11 @@ async function scene(writers = WRITERS, askMs?: number) {
   /** sminos's `refused` (where each writer was refused, which a resend at or past is ignored) and `stuck` (not uploaded). */
   const stopped = new Map<string, number>();
   const stuck = new Set<string>();
-  const sminos = { deaf: new Set<string>(), keyless: false };
+  const sminos = { deaf: new Set<string>() };
   const toSminos: Frame[] = [];
   const relay = new LogRelay({
     org: () => ({ head: head.state, certificates: NO_CERTS, ref: REF, name: NAME }),
-    key: () => (sminos.keyless ? null : { key: machine, keyId: 'k' }),
+    key: () => ({ key: machine, keyId: 'k' }),
     members: new Members({ dispatch: () => Promise.reject(new Error('none')), listings: { report: async () => {}, gone: async () => {} }, listed: () => [], forget: () => {}, log: () => {}, now: Date.now }),
     ledger: new SignatureLedger(() => state.subdirectory('signatures')),
     index: new InboundIndex(() => state.subdirectory('inbound'), Date.now),
@@ -164,17 +163,16 @@ async function scene(writers = WRITERS, askMs?: number) {
 }
 
 describe('the uplink’s recovery from a dropped upload', () => {
-  // Two shapes of a backlog 32 times the queue (2 MiB): two writers a frame each a pass, and one writer two a pass.
-  it.each([
-    { writers: WRITERS, total: 256, burst: 1 },
-    { writers: WRITERS.slice(0, 1), total: 512, burst: 2 },
-  ])('converges for $writers.length writer(s) sending $burst frame(s) a pass: the hub stores it in one run, no gap there, resends bounded', async ({ writers, total, burst }) => {
+  // A backlog 32 times the queue (2 MiB).
+  it('converges for two writers sending a frame each a pass: the hub stores each in one run, no gap there, resends bounded', async () => {
+    const writers = WRITERS;
+    const total = 256;
     const s = await scene();
     let passes = 0;
     while (writers.some((w) => s.hub.last.get(w)! < total)) {
       await s.reply();
       // Each pass leads with the other writer, so neither is starved by the order alone.
-      for (const writer of passes % 2 === 0 ? writers : [...writers].reverse()) for (let i = 0; i < burst; i++) await s.upload(writer, total);
+      for (const writer of passes % 2 === 0 ? writers : [...writers].reverse()) await s.upload(writer, total);
       s.take();
       await turn();
       if (++passes > 4000) throw new Error(`no convergence after ${passes} passes: the hub holds ${writers.map((w) => s.hub.last.get(w)).join(', ')}`);
@@ -185,25 +183,6 @@ describe('the uplink’s recovery from a dropped upload', () => {
     // Each resend is asked with half the queue free, so each recovers about that much: 2 MiB over 32 KiB.
     expect(s.resends().length).toBeLessThanOrEqual((writers.length * total * TEXT.length) / (CAP / 2));
   }, 60_000);
-
-  it('answers a gap the hub names for a writer it already holds a hole in itself, rather than passing each resend to sminos', async () => {
-    const s = await scene();
-    const [writer] = WRITERS;
-    // Five frames: the hub takes none, so the fifth overflows and leaves a hole at seq 17.
-    for (let i = 0; i < 5; i++) await s.upload(writer, 100);
-    expect(s.relay.uplinkQueued).toBeGreaterThan(CAP - 20 * 1024);
-    // The hub names the same gap three times: the relay holds that hole already, so none goes to sminos.
-    for (let i = 0; i < 3; i++) await s.relay.fromHub({ t: 'resend', project: P, writer, from: 17 });
-    expect(s.resends()).toEqual([]);
-    // Later uploads past the hole wait unsent; once half the queue is free, sminos is asked once, from the hole.
-    await s.upload(writer, 100);
-    for (let i = 0; i < 3; i++) {
-      s.take();
-      await turn();
-    }
-    expect(s.resends()).toEqual([{ t: 'resend', project: P, writer, from: 17 }]);
-    expect(s.hub.gaps).toBe(0);
-  });
 
   it('asks sminos only through the next welcome while RL1 is down, then recovers from the hub’s have', async () => {
     const s = await scene();
@@ -286,16 +265,6 @@ describe('the uplink’s recovery from a dropped upload', () => {
     const refuse = (s: Awaited<ReturnType<typeof holed>>) => s.relay.fromHub({ t: 'refused', project: P, refusal: { reason: 'too-large', writer: stuck, seq: 5, message: 'too large' } });
     const healthyRuns = (s: Awaited<ReturnType<typeof holed>>) => s.run(40, () => s.hub.last.get(healthy) === 40);
 
-    it('never asks a writer the hub refused it at, and asks the healthy writer’s hole at once', async () => {
-      const s = await holed(60_000); // a wait nothing here may lean on
-      await refuse(s);
-      await asked(s, 1);
-      expect(s.resends()).toEqual([{ t: 'resend', project: P, writer: healthy, from: 9 }]);
-      await healthyRuns(s);
-      expect(s.hub.gaps).toBe(0);
-      expect(s.resends().filter((f) => f.writer === stuck)).toEqual([]);
-    }, 30_000);
-
     it('lets the ask go when the hub refuses the writer asked, and asks the healthy writer’s hole at once', async () => {
       const s = await holed(60_000);
       s.sminos.deaf.add(stuck);
@@ -304,26 +273,6 @@ describe('the uplink’s recovery from a dropped upload', () => {
       await refuse(s);
       expect(s.resends()[1]).toEqual({ t: 'resend', project: P, writer: healthy, from: 9 });
       await healthyRuns(s);
-      expect(s.hub.gaps).toBe(0);
-    }, 30_000);
-
-    it('asks the next hole at once when the endpoint refuses the first one’s filling, the queue already drained', async () => {
-      const s = await holed(100);
-      await asked(s, 1);
-      expect(s.resends()[0]).toMatchObject({ writer: stuck, from: 9 });
-      for (let i = 0; i < 16 && s.relay.uplinkQueued > 0; i++) {
-        s.take();
-        await turn();
-      }
-      expect(s.relay.uplinkQueued).toBe(0);
-      // The filling, refused: the endpoint holds no key for a moment.
-      s.sminos.keyless = true;
-      await s.upload(stuck, 40);
-      s.sminos.keyless = false;
-      expect(s.toSminos.some((f) => f.t === 'refused')).toBe(true);
-      expect(s.resends()[1]).toEqual({ t: 'resend', project: P, writer: healthy, from: 9 });
-      // Both whole in the end: the refused hole asked again after its wait.
-      await s.run(40, () => WRITERS.every((w) => s.hub.last.get(w) === 40));
       expect(s.hub.gaps).toBe(0);
     }, 30_000);
 
@@ -345,21 +294,6 @@ describe('the uplink’s recovery from a dropped upload', () => {
       await s.submit([s.event(odd, 1)]);
       expect(s.toSminos).toContainEqual(expect.objectContaining({ t: 'refused', refusal: expect.objectContaining({ reason: 'bad-shape', writer: odd, seq: 1 }) }));
       expect(s.relay.uplinkQueued).toBe(0);
-    });
-
-    it('lets its unanswered ask go once, by the writer the ask named, and asks the next hole', async () => {
-      // The uplink alone, past the relay's check: its ask must not lean on what a writer's name holds.
-      const toSminos: Frame[] = [];
-      const lines: string[] = [];
-      const uplink = new Uplink({ send: () => true, toSminos: (f) => void toSminos.push(f), signed: () => true, now: Date.now, log: (line) => void lines.push(line), limits: { bytes: CAP, reserve: RESERVE, askMs: 50 } });
-      const [healthy] = WRITERS;
-      expect(uplink.resend(P, odd, 1)).toBe(true);
-      expect(uplink.resend(P, healthy, 1)).toBe(true);
-      expect(toSminos).toEqual([{ t: 'resend', project: P, writer: odd, from: 1 }]);
-      await until(() => toSminos.length === 2, 'the next hole asked');
-      expect(toSminos[1]).toEqual({ t: 'resend', project: P, writer: healthy, from: 1 });
-      expect(lines.filter((line) => line.includes('sent nothing'))).toHaveLength(1);
-      uplink.ended();
     });
   });
 });

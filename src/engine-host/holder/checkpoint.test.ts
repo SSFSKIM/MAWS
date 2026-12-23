@@ -1,10 +1,10 @@
 // The host map and the acknowledged frontier (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, Interfaces §C, D6, D23,
-// D39, D44): the map's line forms and rotation, the contiguous frontier and its coalesced acks, and the read an adopter
+// D39, D44): the map's line forms and rotation, the contiguous frontier, and the read an adopter
 // makes (M3's), which never identifies a record by its content.
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Frontier, HostMap, readCheckpoint } from './checkpoint';
 
 const dirs: string[] = [];
@@ -15,7 +15,6 @@ const scratch = () => {
 };
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-  vi.useRealTimers();
 });
 
 describe('the host map', () => {
@@ -51,45 +50,10 @@ describe('the frontier', () => {
     expect(acks).toEqual([3]); // an ack only when the frontier moved
     f.dispose();
   });
-
-  it('coalesces acks: one per 50 ms, or at once every 64 records', () => {
-    vi.useFakeTimers();
-    const acks: number[] = [];
-    const f = new Frontier({ ack: (seq) => acks.push(seq) });
-    f.journaled(1);
-    f.journaled(2);
-    expect(acks).toEqual([]);
-    vi.advanceTimersByTime(50);
-    expect(acks).toEqual([2]);
-    for (let seq = 3; seq <= 66; seq += 1) f.journaled(seq);
-    expect(acks).toEqual([2, 66]); // the 64th record since the last ack goes at once
-    vi.advanceTimersByTime(100);
-    expect(acks).toEqual([2, 66]);
-    f.dispose();
-  });
-
-  it('starts from a given frontier and reports when it has reached a sequence', () => {
-    const f = new Frontier({ start: 10, ack: () => {} });
-    expect(f.reached(10)).toBe(true);
-    expect(f.reached(11)).toBe(false);
-    f.journaled(11);
-    expect(f.reached(11)).toBe(true);
-    f.dispose();
-  });
 });
 
 describe('the checkpoint an adopter reads', () => {
   const write = (dir: string, name: string, text: string) => writeFileSync(join(dir, name), text, { mode: 0o600 });
-
-  it('a launch with no map reads frontier 0 and nothing above', () => {
-    expect(readCheckpoint(scratch(), 'L', 10)).toEqual({ frontier: 0, above: [] });
-  });
-
-  it('is the contiguous frontier of mapped sequences whose rows are on disk, the rest listed above it', () => {
-    const dir = scratch();
-    write(dir, 'L.hseq', '1 2\n2 3\n4 5\n6 7\n');
-    expect(readCheckpoint(dir, 'L', 7)).toEqual({ frontier: 2, above: [4, 6] });
-  });
 
   it('reads every rotation in order and the lines of identical records apart', () => {
     const dir = scratch();

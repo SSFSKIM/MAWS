@@ -1,18 +1,18 @@
 // The history rail in DocumentEditor (M5 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D10; §4.7 of the
-// parent; happy-dom over the in-memory host and history, real ports): the list by day with runs folded, author chips
-// in --author-N and Named only; Save version; the preview read-only in the authors' colours with "N changes" ↑ ↓ and
-// Show changes, moved and retyped blocks labelled, the version's pinned tokens; Restore leaving history with undo cleared
-// and the banner; Make a copy; Compare by shift-click; the "See N new changes" pill; Show editors on a selection.
+// parent; happy-dom over the in-memory host and history, real ports): the preview read-only in the authors' colours with
+// "N changes" ↑ ↓ and Show changes, moved and retyped blocks labelled, the system each version pinned; the keyboard after
+// a restore and the name form; Make a copy; naming a version; Compare by shift-click; the "See N new changes" pill; Show
+// editors on a selection. The list, Save version and Restore are model.dom.test.ts's and e2e/document.spec.ts's.
 import type { Editor } from '@tiptap/core';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { StrictMode, type ComponentProps, type ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentProps, ReactNode } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { actorDisplay, type Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { applyEdit } from '../../patch-writer';
 import { schemaFor } from '../../schema';
-import { addTab, createDocument, deleteTab, renameTab, tabBody } from '../../tabs';
+import { addTab, createDocument, renameTab, tabBody } from '../../tabs';
 import { isBindingTransaction, newDoc, stateV2 } from '../../../yjs';
 import { ynodeToPmnode } from '../../../yjs/prosemirror';
 import { DesignSystemHostContext, DesignSystemScope } from '../../../design-system/apply';
@@ -31,7 +31,6 @@ const SESSION = '00000000-0000-4000-8000-0000000000a1' as AppSessionId;
 const AGENT: Actor = { kind: 'session', appSessionId: SESSION };
 const HUMAN: Actor = { kind: 'human' };
 const TAB = 't1';
-const DAY = 24 * 60 * 60 * 1000;
 
 let host: MemoryDocumentHost | null = null;
 let history: MemoryHistory | null = null;
@@ -121,62 +120,6 @@ const liveText = (editor: Editor) => editor.state.doc.textContent;
 // M9 (the controller's fix wave, step 2): a version is shown in an editor of its own, beside the live one.
 const previewEditor = (): Editor | null => (document.querySelector('.ProseMirror[data-editor="preview"]') as unknown as { editor?: Editor } | null)?.editor ?? null;
 
-describe('the list', () => {
-  it('groups by day, folds runs of automatic versions, colours author chips by --author-N and filters Named only', async () => {
-    const now = new Date(2026, 9, 15, 12).getTime(); // local noon, so a minute ago is today in every zone (the rail reads `at` too)
-    const at = { value: now - 3 * DAY };
-    await setup(
-      async ({ history: h, agentWrites }) => {
-        h.version('auto', HUMAN);
-        at.value = now - DAY;
-        await agentWrites(agentAppends(' One.'));
-        h.version('turn', AGENT, { label: 'Appended one sentence' });
-        at.value = now - 60_000;
-        h.version('auto', HUMAN);
-        h.version('auto', HUMAN);
-        h.version('auto', HUMAN);
-        h.version('named', HUMAN, { label: 'Draft to legal', note: 'Ready for review' });
-      },
-      { now: () => at.value },
-    );
-    at.value = now;
-    await openHistory();
-    const groups = within(rail()).getAllByRole('region').map((section) => section.getAttribute('aria-label'));
-    expect(groups.slice(0, 2)).toEqual(['Today', 'Yesterday']);
-    expect(groups).toHaveLength(3);
-
-    // the three automatic versions in a row fold under the newest
-    const fold = within(rail()).getByRole('button', { name: '2 more versions' });
-    expect(fold.getAttribute('aria-expanded')).toBe('false');
-    const today = within(rail()).getByRole('region', { name: 'Today' });
-    expect(within(today).getAllByRole('button', { name: /^Version / })).toHaveLength(2); // the named one and the run's newest
-    click(fold);
-    expect(within(today).getAllByRole('button', { name: /^Version / })).toHaveLength(4);
-
-    // the agent's chip in its colour, named by its session's title
-    const turn = row('.*Appended one sentence');
-    const chip = turn.querySelector<HTMLElement>('[data-author="Fix the build"]')!;
-    expect(chip.style.background).toBe(`var(${actorDisplay(AGENT, 'Fix the build').color})`);
-    expect(within(turn).getByText('Appended one sentence')).toBeTruthy();
-
-    act(() => void fireEvent.click(within(rail()).getByRole('checkbox', { name: 'Named only' })));
-    expect(within(rail()).getAllByRole('button', { name: /^Version / }).map((b) => b.getAttribute('aria-label'))).toEqual([expect.stringMatching(/^Version Draft to legal/)]);
-  });
-
-  it('saves a version with its name and note', async () => {
-    const { history: h } = await setup();
-    await openHistory();
-    click(within(rail()).getByRole('button', { name: 'Save version' }));
-    act(() => void fireEvent.change(within(rail()).getByRole('textbox', { name: 'Version name' }), { target: { value: 'Draft to legal' } }));
-    act(() => void fireEvent.change(within(rail()).getByRole('textbox', { name: 'What changed' }), { target: { value: 'Tightened the second paragraph' } }));
-    click(within(rail()).getByRole('button', { name: 'Save' }));
-    await until(() => within(rail()).queryByRole('button', { name: /^Version Draft to legal/ }) !== null, 'the saved version listed');
-    const saved = (await h.versions()).find((v) => v.kind === 'named');
-    expect(saved).toMatchObject({ label: 'Draft to legal', note: 'Tightened the second paragraph', actor: HUMAN });
-    expect(within(row('Draft to legal')).getByText('Tightened the second paragraph')).toBeTruthy();
-  });
-});
-
 describe('the preview', () => {
   // M9 (the scale gate: the preview's enter and leave re-rendered the live tab through `@y/prosemirror`'s binding, 1.2 s
   // and 0.9 s at 200 pages): the version is drawn in an editor of its own, read-only, while the live editor stays bound,
@@ -261,26 +204,6 @@ describe('the preview', () => {
     expect(editor().can().undo()).toBe(false); // nothing of the preview is undoable
   });
 
-  it('keeps the preview read-only through a StrictMode remount while a version shows', async () => {
-    const { editor, history: h } = await setup(
-      async ({ history: hist, agentWrites }) => {
-        hist.version('named', HUMAN, { label: 'Before' });
-        await agentWrites(agentAppends(' Later.'));
-      },
-      {},
-      (node) => <StrictMode>{node}</StrictMode>,
-    );
-    await openHistory();
-    click(row('Before'));
-    await previewing();
-    await new Promise((resolve) => setTimeout(resolve, 20)); // past the remount's deferred setOptions
-    expect(previewEditor()!.isEditable).toBe(false); // M9: the version is the preview editor’s, not the live one’s
-    expect(previewEditor()!.view.dom.getAttribute('contenteditable')).toBe('false');
-    click(within(bar()).getByRole('button', { name: 'Back to document' }));
-    await until(() => editor().isEditable && editor().view.dom.getAttribute('contenteditable') === 'true', 'the live, editable document');
-    expect((await h.versions()).filter((v) => v.kind === 'auto')).toHaveLength(1); // one view-time version for the mount, StrictMode or not
-  });
-
   it('labels the blocks a move or a retype re-inserted', async () => {
     await setup(async ({ host: h, history: hist, agentWrites }) => {
       hist.version('named', HUMAN, { label: 'Before' });
@@ -327,28 +250,6 @@ describe('the preview', () => {
     await previewing();
     await until(() => labels().length > 0, 'the label');
     expect(labels()).toEqual([['Moved', 'The first paragraph.']]);
-  });
-
-  it('draws a version with the design-system tokens it pinned', async () => {
-    const system = '00000000-0000-4000-8000-0000000000d5';
-    await setup(
-      async ({ history: h, agentWrites }) => {
-        h.version('named', HUMAN, { label: 'Old look', designSystemRef: { id: system, versionSeq: 1 } });
-        await agentWrites(agentAppends(' More.'));
-        h.version('named', HUMAN, { label: 'New look', designSystemRef: { id: system, versionSeq: 2 } });
-      },
-      { designTokens: { [`${system}@1`]: { '--ds-color-text': 'rgb(1, 2, 3)' }, [`${system}@2`]: { '--ds-color-text': 'rgb(4, 5, 6)' } } },
-    );
-    const page = () => document.querySelector<HTMLElement>('.ds-doc')!;
-    expect(page().style.getPropertyValue('--ds-color-text')).toBe('');
-    await openHistory();
-    click(row('Old look'));
-    await previewing();
-    await until(() => page().style.getPropertyValue('--ds-color-text') === 'rgb(1, 2, 3)', 'the old tokens');
-    click(row('New look'));
-    await until(() => page().style.getPropertyValue('--ds-color-text') === 'rgb(4, 5, 6)', 'the new tokens');
-    click(within(bar()).getByRole('button', { name: 'Back to document' }));
-    await until(() => page().style.getPropertyValue('--ds-color-text') === '', 'the live tokens');
   });
 
   // F's S-RESTYLE: the page's scope draws a version in the system it pinned (the floor for one written with none), with
@@ -442,92 +343,9 @@ describe('the preview', () => {
     expect(page().hasAttribute('data-preview')).toBe(true);
     expect(page().getAttribute('style') ?? '').toBe('');
   });
-
-  it('compares two versions picked by shift-click', async () => {
-    await setup(async ({ history: h, agentWrites }) => {
-      await agentWrites(agentAppends(' Before the first.'));
-      h.version('named', HUMAN, { label: 'First' });
-      await agentWrites(agentAppends(' Between them.'));
-      h.version('named', HUMAN, { label: 'Second' });
-      await agentWrites(agentAppends(' After the second.'));
-      h.version('named', HUMAN, { label: 'Third' });
-    });
-    await openHistory();
-    click(row('First'));
-    await previewing();
-    click(row('Third'), { shiftKey: true });
-    await until(() => within(bar()).queryByText('First → Third') !== null, 'the comparison');
-    const inserted = () => [...document.querySelectorAll('.ProseMirror y-ins')].map((el) => el.textContent).join('');
-    await until(() => inserted() === ' Between them. After the second.', 'the compared inserts');
-    expect(row('First').getAttribute('aria-pressed')).toBe('true');
-    expect(row('Third').getAttribute('aria-pressed')).toBe('true');
-    expect(within(bar()).queryByRole('button', { name: 'Restore this version' })).toBeNull();
-  });
 });
 
 describe('the owner’s actions', () => {
-  it('restores a version: history left, undo cleared, the banner shown', async () => {
-    const { editor, host: h } = await setup(async ({ history: hist }) => {
-      hist.version('named', HUMAN, { label: 'Clean draft' });
-    });
-    act(() => void editor().chain().insertContentAt(endOf(editor(), 'p3'), ' Typed by the owner.').run());
-    await until(() => ynodeToPmnode(tabBody(h.doc, TAB)!, schemaFor()).textContent.includes('Typed by the owner.'), 'the typing at the host');
-    expect(editor().can().undo()).toBe(true);
-
-    await openHistory();
-    click(row('Clean draft'));
-    await previewing();
-    click(within(bar()).getByRole('button', { name: 'Restore this version' }));
-    click(screen.getByRole('button', { name: 'Restore' }));
-    await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) === null && editor().isEditable, 'history left');
-    await until(() => !liveText(editor()).includes('Typed by the owner.'), 'the restored text');
-    await until(() => !editor().can().undo(), 'undo cleared');
-    const banner = await until(() => screen.queryByRole('status', { name: 'Restored' }) !== null, 'the banner').then(() => screen.getByRole('status', { name: 'Restored' }));
-    expect(banner.textContent).toContain('Restored from Clean draft');
-  });
-
-  // The pair review's fix wave (the e2e:document case at document-editor.spec.ts:554, G379): a menu item chosen gives the
-  // keyboard back to the "…", whose tooltip then shows while it holds focus; the bar's buttons keep the focus where it
-  // is (they guard the editor's selection), so that tooltip stayed open over the confirm opened next. The confirm is an
-  // alertdialog and takes the keyboard (its Cancel, as the transcript's restore dialog does), which closes the tooltip,
-  // and its Restore takes a click; Cancel gives the keyboard back to Restore this version. Name this version, chosen in
-  // the menu, puts the keyboard in its field.
-  it('opens Restore’s confirm with the keyboard in it after a menu action, the “…” tooltip closed, and restores on its click', async () => {
-    const { history: h } = await setup(async ({ history: hist, agentWrites }) => {
-      hist.version('named', HUMAN, { label: 'Clean draft' });
-      await agentWrites(agentAppends(' Later.'));
-      hist.version('named', HUMAN, { label: 'Later one' });
-    });
-    await openHistory();
-    click(row('Clean draft'));
-    await previewing();
-    await versionAction('Make a copy');
-    await until(() => h.copies.length === 1, 'the copy');
-    const restore = within(bar()).getByRole('button', { name: 'Restore this version' });
-    await userEvent.click(restore);
-    const confirm = screen.getByRole('alertdialog', { name: 'Restore this version?' });
-    expect(document.activeElement).toBe(within(confirm).getByRole('button', { name: 'Cancel' }));
-    await until(() => screen.queryByRole('tooltip') === null, 'no tooltip left over the confirm');
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(document.activeElement).toBe(restore);
-    await userEvent.click(restore);
-    await userEvent.click(within(screen.getByRole('alertdialog', { name: 'Restore this version?' })).getByRole('button', { name: 'Restore' }));
-    await until(() => screen.queryByRole('status', { name: 'Restored' }) !== null, 'the restore');
-    expect(screen.getByRole('status', { name: 'Restored' }).textContent).toContain('Restored from Clean draft');
-  });
-
-  it('puts the keyboard in the version’s name field when Name this version is chosen from the menu', async () => {
-    await setup(async ({ history: hist }) => {
-      hist.version('auto', HUMAN);
-    });
-    await openHistory();
-    click(within(rail()).getAllByRole('button', { name: /^Version / })[0]);
-    await previewing();
-    await versionAction('Name this version');
-    await until(() => document.activeElement === screen.queryByRole('textbox', { name: 'Version name' }), 'the field focused');
-  });
-
   // The medium review: the name form closing (Cancel, or a save) takes away the field that held the keyboard; the
   // keyboard goes back to the version's actions, where the form was opened from.
   it('gives the keyboard back to the version’s actions when the name form closes', async () => {
@@ -575,30 +393,6 @@ describe('the owner’s actions', () => {
     await until(() => editor().view.dom.contains(document.activeElement), 'the keyboard in the document');
   });
 
-  // The second medium review: a restore that lands after the person moved the keyboard elsewhere leaves it there.
-  it('leaves the keyboard where the person moved it while the restore ran', async () => {
-    const { history: h } = await setup(async ({ history: hist }) => {
-      hist.version('named', HUMAN, { label: 'Clean draft' });
-    });
-    await openHistory();
-    click(row('Clean draft'));
-    await previewing();
-    const working = h.restore.bind(h);
-    let land = () => {};
-    h.restore = (...args: Parameters<typeof working>) => new Promise((resolve) => { land = () => resolve(working(...args)); });
-    await userEvent.click(within(bar()).getByRole('button', { name: 'Restore this version' }));
-    await userEvent.click(within(screen.getByRole('alertdialog', { name: 'Restore this version?' })).getByRole('button', { name: 'Restore' }));
-    const elsewhere = document.body.appendChild(document.createElement('button'));
-    elsewhere.textContent = 'Elsewhere';
-    elsewhere.focus();
-    land();
-    await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) === null, 'history left');
-    // the document takes the keyboard on the frame after a restore lands; wait past it
-    await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 20)));
-    expect(document.activeElement).toBe(elsewhere);
-    elsewhere.remove();
-  });
-
   it('makes a copy of the selected version', async () => {
     const { history: h } = await setup(async ({ history: hist, agentWrites }) => {
       hist.version('named', HUMAN, { label: 'Keep this' });
@@ -637,18 +431,6 @@ describe('the owner’s actions', () => {
     expect((await h.versions()).find((v) => v.id === auto.id)).toMatchObject({ kind: 'auto', label: 'Before legal' });
   });
 
-  it('offers no naming without the api’s nameVersion', async () => {
-    await setup(async ({ history: hist }) => {
-      hist.version('auto', HUMAN);
-      (hist as { nameVersion?: unknown }).nameVersion = undefined;
-    });
-    await openHistory();
-    click(within(rail()).getAllByRole('button', { name: /^Version / })[0]);
-    await previewing();
-    await userEvent.click(within(bar()).getByRole('button', { name: 'Actions for this version' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Make a copy']);
-  });
-
   it('offers See N new changes after an agent changed the document since the last view, and opens that comparison', async () => {
     const t = { value: Date.now() - 60 * 60_000 };
     const { history: h } = await setup(
@@ -673,16 +455,6 @@ describe('the owner’s actions', () => {
     expect(screen.queryByRole('button', { name: /new changes/ })).toBeNull();
   });
 
-  it('does not offer the pill when only the owner changed the document since', async () => {
-    await setup(async ({ host: h, history: hist }) => {
-      await hist.markViewed();
-      h.write((doc) => (tabBody(doc, TAB)!.get(0) as { insert(i: number, s: string): void }).insert(0, 'Mine. '));
-      hist.version('auto', HUMAN);
-    });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByRole('button', { name: /new change/ })).toBeNull();
-  });
-
   it('shows who edited a selection, and when', async () => {
     const { editor } = await setup(async ({ agentWrites }) => {
       await agentWrites(agentAppends(' The agent adds this.'));
@@ -701,112 +473,6 @@ describe('the owner’s actions', () => {
     expect(rows.some((text) => text?.startsWith('You'))).toBe(true);
     expect(rows.some((text) => text?.startsWith('Fix the build'))).toBe(true);
     for (const text of rows) expect(text).toMatch(/\d{1,2}:\d{2}\s?[AP]M/);
-  });
-
-  // The history-anchors review (scalpel-4#3): two sessions with no title are both "Claude", and edits in one minute read
-  // the same time; each session is its own row all the same.
-  it('lists two untitled sessions that edited in the same minute as a row each', async () => {
-    const other: Actor = { kind: 'session', appSessionId: '00000000-0000-4000-8000-0000000000a2' as AppSessionId };
-    const at = Date.UTC(2026, 9, 18, 9, 41);
-    const { editor } = await setup(
-      async ({ host: h, agentWrites }) => {
-        await agentWrites(agentAppends(' One.'));
-        h.write((doc) => (tabBody(doc, TAB)!.get(1) as { insert(i: number, s: string): void }).insert(0, 'Two. '), other);
-      },
-      { sessionTitles: {}, now: () => at },
-    );
-    const errors = vi.spyOn(console, 'error');
-    try {
-      act(() => void editor().commands.setTextSelection({ from: 1, to: endOf(editor(), 'p2') }));
-      act(() => void fireEvent.contextMenu(editor().view.dom));
-      click(screen.getByRole('menuitem', { name: 'Show editors' }));
-      await until(() => screen.queryByRole('dialog', { name: 'Editors' })?.querySelectorAll('li').length === 3, 'the editors');
-      const rows = [...screen.getByRole('dialog', { name: 'Editors' }).querySelectorAll('li')].map((li) => li.textContent);
-      expect(rows.filter((text) => text?.startsWith('Claude · ')), 'one row per session').toHaveLength(2);
-      expect(new Set(rows).size, 'the two read alike').toBe(2);
-      expect(errors.mock.calls.filter((call) => /same key/.test(String(call[0]))), 'no two rows share a key').toEqual([]);
-    } finally {
-      errors.mockRestore();
-    }
-  });
-
-  // The history-anchors review (scalpel-5#2): the control clicked takes the keyboard and then goes (the menu's item as
-  // the list replaces it, × as the list closes), so closing gives it back to the page; an Escape a comment card already
-  // took is the card's, and the list stays.
-  it('gives the keyboard back to the page when the editors list closes by Escape or ×, and leaves an Escape a card took', async () => {
-    const { editor } = await setup(async ({ agentWrites }) => {
-      await agentWrites(agentAppends(' The agent adds this.'));
-    });
-    const page = editor().view.dom;
-    const dialog = () => screen.queryByRole('dialog', { name: 'Editors' });
-    const showEditors = async () => {
-      act(() => void editor().commands.setTextSelection({ from: 1, to: endOf(editor(), 'p2') }));
-      act(() => page.focus());
-      expect(document.activeElement, 'the page holds the keyboard').toBe(page);
-      act(() => void fireEvent.contextMenu(page));
-      const item = screen.getByRole('menuitem', { name: 'Show editors' });
-      act(() => item.focus()); // a click focuses what it lands on
-      click(item);
-      await until(() => (dialog()?.querySelectorAll('li').length ?? 0) > 0, 'the editors');
-    };
-    await showEditors();
-    const card = document.body.appendChild(document.createElement('div'));
-    card.addEventListener('keydown', (event) => event.preventDefault()); // a card's Escape, its own
-    act(() => void fireEvent.keyDown(card, { key: 'Escape' }));
-    card.remove();
-    expect(dialog(), 'an Escape a card took leaves the list').not.toBeNull();
-    act(() => void fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' }));
-    expect(dialog()).toBeNull();
-    expect(document.activeElement, 'Escape: the page has the keyboard again').toBe(page);
-    await showEditors();
-    const close = screen.getByRole('button', { name: 'Close editors' });
-    act(() => close.focus());
-    click(close);
-    expect(dialog()).toBeNull();
-    expect(document.activeElement, '×: the page has the keyboard again').toBe(page);
-  });
-});
-
-// M5's fix wave 1: what the review found missing, through the rail.
-describe('a deleted tab and a failed count', () => {
-  it('lists a tab the agent deleted in the preview’s tabs, and shows its text as deleted', async () => {
-    await setup(async ({ host: h, history: hist }) => {
-      h.write((doc) => addTab(doc, { title: 'Appendix', id: 'tab2', body: schemaFor().nodeFromJSON({ type: 'doc', content: [{ type: 'paragraph', attrs: { id: 'x1' }, content: [{ type: 'text', text: 'Raw numbers live here.' }] }] }) }));
-      hist.version('named', HUMAN, { label: 'Two tabs' });
-      h.write((doc) => deleteTab(doc, 'tab2'), AGENT);
-      hist.version('turn', AGENT, { label: 'Deleted the appendix' });
-    });
-    await openHistory();
-    click(row('.*Deleted the appendix'));
-    await previewing();
-    const tabs = within(bar()).getByRole('combobox', { name: 'Tab' });
-    expect([...tabs.querySelectorAll('option')].map((option) => option.textContent)).toEqual(['Main', 'Appendix (deleted)']);
-    act(() => void fireEvent.change(tabs, { target: { value: 'tab2' } }));
-    await until(() => document.querySelector('.ProseMirror y-del')?.textContent === 'Raw numbers live here.', 'the deleted tab’s text, struck');
-    expect(within(bar()).queryByText('This tab was deleted.'), 'the word cut (G377): the tab’s label says it').toBeNull();
-    expect(document.querySelector<HTMLElement>('.ProseMirror .doc-change-del')?.style.getPropertyValue('--doc-author')).toBe(`var(${actorDisplay(AGENT).color})`);
-  });
-
-  it('offers the new changes uncounted when counting fails, and counts again when asked', async () => {
-    const t = { value: Date.now() - 60 * 60_000 };
-    let failing = 1;
-    await setup(
-      async ({ history: hist, agentWrites }) => {
-        hist.version('auto', HUMAN);
-        await hist.markViewed();
-        t.value += 10 * 60_000;
-        await agentWrites(agentAppends(' The agent was here.'));
-        hist.version('turn', AGENT, { label: 'One addition' });
-        const versionState = hist.versionState.bind(hist);
-        hist.versionState = (id) => (failing-- > 0 ? Promise.reject(new Error('the host is unavailable')) : versionState(id));
-      },
-      { now: () => t.value },
-    );
-    await until(() => screen.queryByRole('button', { name: 'Count the new changes again' }) !== null, 'the retry');
-    expect(screen.getByRole('button', { name: 'New changes' })).toBeTruthy();
-    click(screen.getByRole('button', { name: 'Count the new changes again' }));
-    await until(() => screen.queryByRole('button', { name: '1 new change' }) !== null, 'the counted pill');
-    expect(screen.queryByRole('button', { name: 'Count the new changes again' })).toBeNull();
   });
 });
 
@@ -855,59 +521,11 @@ describe('the bar’s count', () => {
   });
 });
 
-
 // M8 (X32): the header above the editor opens and closes its rails, and asks for Save version, from outside the body, so
 // the shell holds the rail; the editor follows it and leaves history when the history rail goes.
 describe('a rail the caller holds', () => {
-  it('opens the history rail and its Save version form on request, and leaves history when the caller closes it', async () => {
-    const { history: h, editor } = await setup(async ({ history: hist }) => {
-      hist.version('named', HUMAN, { label: 'Clean draft' });
-    });
-    cleanup();
-    const handle = openMemoryHandle(host!, { log: () => {}, actor: HUMAN });
-    handles.push(handle);
-    await whenSynced(handle);
-    const changes: Array<string | null> = [];
-    const shown: boolean[] = [];
-    const mount = (rail: 'history' | 'comments' | null, saveVersionRequest?: number) => (
-      <DocumentEditor
-        artifactId="doc1"
-        handle={handle}
-        host={memoryEditorHost({ actor: HUMAN, name: 'Owner', color: '--author-2' })}
-        history={h}
-        rail={rail}
-        onRailChange={(next) => changes.push(next)}
-        saveVersionRequest={saveVersionRequest}
-        onPreviewChange={(on) => shown.push(on)}
-      />
-    );
-    const { rerender } = render(mount(null, 3));
-    await until(() => screen.queryByRole('toolbar', { name: 'Formatting' }) !== null, 'the editor');
-    expect(screen.queryByRole('complementary', { name: 'Version history' })).toBeNull(); // a request seen at mount is not new
-
-    rerender(mount('history', 3));
-    await until(() => within(rail()).queryAllByRole('button', { name: /^Version / }).length > 0, 'the version list');
-    expect(screen.queryByRole('textbox', { name: 'Version name' })).toBeNull();
-    rerender(mount('history', 4));
-    expect(screen.getByRole('textbox', { name: 'Version name' })).toBeTruthy();
-
-    click(row('Clean draft'));
-    await previewing();
-    expect(shown.at(-1)).toBe(true); // the header says read-only while a version shows
-    rerender(mount(null, 4));
-    await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) === null, 'history left');
-    expect(shown.at(-1)).toBe(false);
-    expect(screen.queryByRole('complementary', { name: 'Version history' })).toBeNull();
-
-    // the editor's own toggles ask the caller
-    click(within(toolbar()).getByRole('button', { name: 'Version history' }));
-    expect(changes.at(-1)).toBe('history');
-    expect(screen.queryByRole('complementary', { name: 'Version history' })).toBeNull(); // until the caller says so
-    void editor;
-  });
-
   // P3-F (8.2, F7): what the editor shows goes with the preview's report, so the header's Export exports it (the deck's
-  // rule, L233): the version previewed, two compared, then the live document again.
+  // rule, L233): the version previewed, two compared by shift-click, then the live document again.
   it('tells the caller which version a preview shows, that two are compared, and the live document once history is left', async () => {
     let first = 0;
     const { history: h } = await setup(async ({ history: hist, agentWrites }) => {
@@ -933,26 +551,9 @@ describe('a rail the caller holds', () => {
     click(row('Third'), { shiftKey: true });
     await until(() => within(bar()).queryByText('First → Third') !== null, 'the comparison');
     expect(told.at(-1)).toEqual([true, 'compare']);
+    await until(() => [...document.querySelectorAll('.ProseMirror y-ins')].map((el) => el.textContent).join('') === ' After the first.', 'the compared inserts');
     rerender(mount(null));
     await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) === null, 'history left');
     expect(told.at(-1)).toEqual([false, null]);
-  });
-
-  it('asks for Save version from a closed rail: the rail opens on the form', async () => {
-    const { history: h } = await setup();
-    cleanup();
-    const handle = openMemoryHandle(host!, { log: () => {}, actor: HUMAN });
-    handles.push(handle);
-    await whenSynced(handle);
-    const changes: Array<string | null> = [];
-    const mount = (rail: 'history' | 'comments' | null, saveVersionRequest: number) => (
-      <DocumentEditor artifactId="doc1" handle={handle} host={memoryEditorHost({ actor: HUMAN, name: 'Owner', color: '--author-2' })} history={h} rail={rail} onRailChange={(next) => changes.push(next)} saveVersionRequest={saveVersionRequest} />
-    );
-    const { rerender } = render(mount(null, 0));
-    await until(() => screen.queryByRole('toolbar', { name: 'Formatting' }) !== null, 'the editor');
-    rerender(mount(null, 1));
-    expect(changes).toEqual(['history']);
-    rerender(mount('history', 1));
-    await until(() => screen.queryByRole('textbox', { name: 'Version name' }) !== null, 'the Save version form');
   });
 });

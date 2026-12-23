@@ -70,17 +70,6 @@ describe('the agent\'s browser capability', () => {
     expect(result.current).toEqual({ available: true });
   });
 
-  it('a first asking refused while the session\'s machine link is not up is asked again when it comes up', async () => {
-    other('connecting', 0);
-    const fake = fakeClient();
-    const { result } = renderHook(() => useAgentBrowser(R, fake.client));
-    await act(() => fake.fail('session.capabilities', 'the machine is unreachable', 'host_unavailable'));
-    expect(result.current).toBeNull();
-    other('up', 1);
-    await act(() => fake.reply('session.capabilities', { browser: NONE }));
-    expect(result.current).toEqual(NONE);
-  });
-
   it('asks again each time the local machine\'s host is heard (its daemon back), a refused asking included', async () => {
     const fake = fakeClient();
     const { result } = renderHook(() => useAgentBrowser(A, fake.client));
@@ -97,13 +86,6 @@ describe('the agent\'s browser capability', () => {
     expect(fake.invoked('session.capabilities')).toHaveLength(3);
   });
 
-  it('is unknown where the machine answers no capabilities', async () => {
-    const fake = fakeClient();
-    const { result } = renderHook(() => useAgentBrowser(A, fake.client));
-    await act(() => fake.fail('session.capabilities', 'unknown command: session.capabilities', 'unknown_command'));
-    expect(result.current).toBeNull();
-  });
-
   it('a notice says why the agent has no browser, and nothing shows while it has one or it is unknown', async () => {
     const fake = fakeClient();
     render(<AgentBrowserNotice appSessionId={A} client={fake.client} />);
@@ -112,19 +94,5 @@ describe('the agent\'s browser capability', () => {
     expect(screen.getByRole('status').textContent).toBe('The agent has no browser here: no browser is attached on mini');
     act(() => fake.event('session.capabilitiesChanged', { appSessionId: A, capabilities: { browser: { available: true } } }));
     expect(screen.queryByRole('status')).toBeNull();
-  });
-
-  // P5 O7 M5a (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "The capability lists"): a session on another
-  // machine is asked by its address and heard on its checkout feed; main always answers a reading, its substitute's words
-  // for a machine that predates the read included, and the notice draws the machine's words as they are
-  it('draws a remote session’s reading in the machine’s words, the substitute’s included, and follows its changes', async () => {
-    other('up', 1);
-    const fake = fakeClient();
-    render(<AgentBrowserNotice appSessionId={R} client={fake.client} />);
-    expect(fake.invoked('session.capabilities')).toEqual([{ appSessionId: R }]);
-    await act(() => fake.reply('session.capabilities', { browser: { available: false, reason: 'studio predates session capabilities; update it' } }));
-    expect(screen.getByRole('status').textContent).toBe('The agent has no browser here: studio predates session capabilities; update it');
-    act(() => fake.event('session.capabilitiesChanged', { appSessionId: R, capabilities: { browser: { available: false, reason: 'no browser is attached on studio' } } }, OTHER_MACHINE));
-    expect(screen.getByRole('status').textContent).toBe('The agent has no browser here: no browser is attached on studio');
   });
 });

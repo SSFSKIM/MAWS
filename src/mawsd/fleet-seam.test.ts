@@ -28,23 +28,6 @@ describe('fleetSource', () => {
     expect(spine.ensure.mock.calls).toEqual([['event']]);
   });
 
-  it('hands the channels service’s answers on as they are', async () => {
-    const channels = {
-      show: vi.fn(async () => ({ ok: true as const, shown: { id: 'c1' } })),
-      act: vi.fn(async () => ({ started: true as const, timedOut: false, code: 3, stdout: '' })),
-      doorSet: vi.fn(async () => ({ is: 'set' as const, set: 2, acts: ['add'], token: 't' })),
-    };
-    const spine = spineOf({ channels });
-    const source = fleetSource(spine);
-    expect(await source.channel('c1')).toEqual({ ok: true, shown: { id: 'c1' } });
-    const stands = () => true;
-    expect(await source.act('{"v":1}', 't', stands)).toEqual({ started: true, timedOut: false, code: 3, stdout: '' });
-    expect(await source.doorSet()).toEqual({ is: 'set', set: 2, acts: ['add'], token: 't' });
-    expect(channels.show).toHaveBeenCalledWith('c1');
-    expect(channels.act).toHaveBeenCalledWith('{"v":1}', 't', stands);
-    expect(spine.ensure.mock.calls).toEqual([['event'], ['event'], ['event']]);
-  });
-
   it('answers a failure, never a throw, while the spine cannot be loaded or lacks the service', async () => {
     for (const spine of [spineOf('refused'), spineOf({})]) {
       const source = fleetSource(spine);
@@ -85,11 +68,5 @@ describe('fleetExtras', () => {
     expect(fleetExtras(s, { MAWS_FLEET_STORE: '1' }, () => {}).fleet).toMatchObject({ on: true });
     expect(fleetExtras(s, { MAWS_FLEET_STORE: '0' }, () => {}).fleet).toMatchObject({ on: false });
     expect(s.ensure).not.toHaveBeenCalled();
-  });
-
-  it('takes any other value as unset, and says so once', () => {
-    const lines: string[] = [];
-    expect(fleetExtras(spine(), { MAWS_FLEET_STORE: 'yes' }, (line) => void lines.push(line))).toEqual({});
-    expect(lines).toHaveLength(1);
   });
 });

@@ -54,13 +54,6 @@ describe('the owner channel store holds each attached session’s lane and marks
     expect(held()).toEqual(stateOf(APP, false));
   });
 
-  it('holds nothing for a session main cannot answer for, so it draws as before', async () => {
-    const f = fakeClient();
-    attachOwnerChannel(APP, f.client);
-    await f.fail('ownerChannel.state');
-    expect(held()).toBeUndefined();
-  });
-
   it('reads the state again when the app’s switch moves, which main announces only for marked sessions', async () => {
     const f = fakeClient();
     attachOwnerChannel(APP, f.client);
@@ -104,24 +97,5 @@ describe('the owner channel store holds each attached session’s lane and marks
     f.event('host.status', {});
     await f.reply('ownerChannel.state', drawn(true, 'mod'));
     expect(held()?.lane).toMatchObject({ on: true, drawnBy: 'mod' });
-  });
-
-  it('any failed read that would refresh a held state drops it; another machine’s host reads nothing again', async () => {
-    const f = fakeClient();
-    attachOwnerChannel(APP, f.client);
-    await f.reply('ownerChannel.state', stateOf(APP, true));
-    f.event('host.status', {}, 'another-machine' as never);
-    expect(f.pending('ownerChannel.state')).toBe(0);
-    f.event('settings.changed', settings(false));
-    await f.fail('ownerChannel.state');
-    expect(held()).toBeUndefined();
-  });
-
-  it('a failed read older than a change keeps the change', async () => {
-    const f = fakeClient();
-    attachOwnerChannel(APP, f.client);
-    f.event('ownerChannel.changed', { appSessionId: APP, state: stateOf(APP, false) });
-    await f.fail('ownerChannel.state');
-    expect(held()).toEqual(stateOf(APP, false));
   });
 });

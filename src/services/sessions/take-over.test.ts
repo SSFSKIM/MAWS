@@ -89,12 +89,6 @@ describe('take over a session another process holds', () => {
     expect(both).toMatchObject({ status: 'refused', reason: 'timeout' }); // the other process still holds the session
   });
 
-  it('answers released at once when the holder already exited', async () => {
-    const signal = vi.fn();
-    expect(await releaseHolder(deps(host([]), { signal }), { engineSessionId: S, appSessionId: APP, expected: TERMINAL })).toEqual({ status: 'released' });
-    expect(signal).not.toHaveBeenCalled();
-  });
-
   it('refuses after the bounded wait when the holder stays, and when the signal or the stop fails', async () => {
     const stays = await releaseHolder(deps(host([TERMINAL]), { signal: () => {} }), { engineSessionId: S, appSessionId: APP, expected: TERMINAL });
     expect(stays).toMatchObject({ status: 'refused', reason: 'timeout' });

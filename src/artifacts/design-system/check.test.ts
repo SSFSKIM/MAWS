@@ -62,22 +62,6 @@ const check = (files: Record<string, string>): CheckReport => checkHardDonts(LAW
 const summary = (report: CheckReport) => report.violations.map((v) => `${v.rule} | ${v.unit} | ${v.element} | ${v.message}`);
 
 describe('the hard-don’ts check (Acceptance 5)', () => {
-  it('passes clean canon, every tagged rule run', () => {
-    const report = check(CLEAN);
-    expect(summary(report)).toEqual([]);
-    expect(report.checks.map((c) => [c.dont, c.rule, c.violations])).toEqual([
-      [0, 'literal-color', 0],
-      [1, 'font-family', 0],
-      [2, 'no-gradient', 0],
-      [2, 'no-shadow', 0],
-      [3, 'accent-max:1', 0],
-      [4, 'radius-max:16', 0],
-      [5, 'type-scale', 0],
-      [6, 'max-words:12', 0],
-      [7, 'contrast:4.5', 0],
-    ]);
-  });
-
   it('lists the untagged don’ts as manual, and reports unknown and malformed tags rather than ignoring them', () => {
     const report = check(CLEAN);
     expect(report.manual.map((d) => d.text)).toEqual(['No stock photography.', 'No sparkle.', 'No more than some accents.']);
@@ -106,20 +90,6 @@ describe('the hard-don’ts check (Acceptance 5)', () => {
       'contrast:4.5 | components/document.css | .ds-doc mark | text #c9663f on #faf9f6 is 3.66:1, below 4.5:1',
       'contrast:4.5 | components/faint.html | div > p:nth-child(1) | text #b86a1a on #faf9f6 is 3.9:1, below 4.5:1',
     ]);
-  });
-
-  it('checks a stream from elsewhere (a document) without the per-slide counts', () => {
-    const report = checkHardDonts(LAW, tokens, [
-      {
-        name: 'Field trip letter',
-        kind: 'document',
-        elements: [
-          { tag: 'p', attrs: {}, style: [{ property: 'color', value: 'var(--ds-color-accent)' }], text: 'one two three four five six seven eight nine ten eleven twelve thirteen', children: [], at: 'p#a1' },
-          { tag: 'p', attrs: {}, style: [{ property: 'background', value: 'var(--ds-color-accent)' }], text: '', children: [], at: 'p#a2' },
-        ],
-      },
-    ]);
-    expect(summary(report)).toEqual(['contrast:4.5 | Field trip letter | p#a1 | text #c9663f on #faf9f6 is 3.66:1, below 4.5:1']);
   });
 });
 

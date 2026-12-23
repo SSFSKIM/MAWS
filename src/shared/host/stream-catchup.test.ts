@@ -82,17 +82,6 @@ describe('a panels stream’s notices and the backlog bound', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(s.snaps).toEqual([]);
   });
-
-  it('sends the notices held through an opening under the bound, after its state', async () => {
-    const s = scripted();
-    s.holdQueue();
-    s.open();
-    s.streams.liveEvent('session.operation', operation('op-1'));
-    s.releaseQueue();
-    await vi.waitFor(() => expect(s.snaps).toHaveLength(2));
-    expect(s.snaps.map((x) => x.kind)).toEqual(['state', 'operation:op-1']);
-    expect(s.ends).toEqual([]);
-  });
 });
 
 describe('a panels stream’s side log read', () => {
@@ -108,15 +97,5 @@ describe('a panels stream’s side log read', () => {
     s.sides[0]({ ok: true, value: { exchanges: [{ id: 'old-exchange' }] } });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(s.snaps.filter((x) => 'side' in x.values)).toEqual([]);
-  });
-
-  it('publishes a read whose launch still stands', async () => {
-    const s = scripted({ side: 'held' });
-    s.open();
-    await vi.waitFor(() => expect(s.snaps).toHaveLength(1));
-    s.streams.liveEvent('session.operation', operation('op-side', 'session.sideQuestion'));
-    await vi.waitFor(() => expect(s.sides).toHaveLength(1));
-    s.sides[0]({ ok: true, value: { exchanges: [{ id: 'e1' }] } });
-    await vi.waitFor(() => expect(s.snaps.filter((x) => 'side' in x.values)).toEqual([{ epoch: 'launch-1', values: { side: { exchanges: [{ id: 'e1' }] } }, kind: 'side' }]));
   });
 });

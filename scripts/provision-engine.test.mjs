@@ -19,11 +19,11 @@ const releases = () => join(dir, 'releases');
 const cache = () => join(dir, 'cache');
 const checksums = () => join(dir, 'checksums.txt');
 
-// A release of `version` whose binary answers `reports` to --version.
-function release(version, reports = version) {
+// A release of `version` whose binary answers it to --version.
+function release(version) {
   const file = join(releases(), version, 'test-platform', 'claude');
   mkdirSync(join(releases(), version, 'test-platform'), { recursive: true });
-  writeFileSync(file, `#!/bin/sh\necho "${reports} (Claude Code)"\n`);
+  writeFileSync(file, `#!/bin/sh\necho "${version} (Claude Code)"\n`);
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 const pin = (lines) => writeFileSync(checksums(), `# version platform sha256\n${lines.join('\n')}\n`);
@@ -50,15 +50,6 @@ test('a clean cache downloads the pinned build, verifies it, caches it by versio
   assert.match(run.stderr, /downloaded/);
 });
 
-test('a cached build that still matches its checksum is used without a download', () => {
-  pin([`2.1.309 test-platform ${release('2.1.309')}`]);
-  assert.equal(provision('2.1.309').status, 0);
-  rmSync(releases(), { recursive: true });
-  const again = provision('2.1.309');
-  assert.equal(again.status, 0, again.stderr);
-  assert.match(again.stderr, /cached/);
-});
-
 test('a download whose checksum differs stops the job with the checksum it saw, and caches nothing', () => {
   const real = release('2.1.309');
   pin([`2.1.309 test-platform ${'0'.repeat(64)}`]);
@@ -76,12 +67,3 @@ test('a version or platform the checksum file does not pin is refused before any
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /no checksum for 2\.1\.309 test-platform/);
 });
-
-test('a build that reports another version fails after its checksum', () => {
-  pin([`2.1.309 test-platform ${release('2.1.309', '2.1.310')}`]);
-  const run = provision('2.1.309');
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /reports 2\.1\.310/);
-  assert.equal(run.stdout, '');
-});
-

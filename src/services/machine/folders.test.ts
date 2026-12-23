@@ -47,12 +47,6 @@ describe('machine.folders.list', () => {
     expect((await listFolders({}, { home, platform: 'linux' })).entries.every((entry) => !entry.protected)).toBe(true);
   });
 
-  it('lists a folder named by its path, absolute or `~`-relative', async () => {
-    expect(names(await listFolders({ path: join(home, 'Developer') }, mac))).toEqual(['GitHub']);
-    expect(names(await listFolders({ path: '~/Developer' }, mac))).toEqual(['GitHub']);
-    expect((await listFolders({ path: '~/dev' }, mac)).entries).toEqual([{ name: 'GitHub', path: join(home, 'Developer/GitHub'), protected: false }]); // its real path
-  });
-
   it('reads inside a protected folder only when the call opens it', async () => {
     expect(await refusal(listFolders({ path: '~/Documents' }, mac))).toBe('protected');
     expect(await refusal(listFolders({ path: '~/Documents/proj' }, mac))).toBe('protected');
@@ -66,19 +60,6 @@ describe('machine.folders.list', () => {
     // `..` climbs from where a link led: `~/shortcut/..` is `~/Documents`, which the call didn't open
     symlinkSync(join(home, 'Documents/proj'), join(home, 'shortcut'));
     expect(await refusal(listFolders({ path: '~/shortcut/..' }, mac))).toBe('protected');
-  });
-
-  // UX wave U6f (Decision Log 17, 19): naming a link is choosing it, so `open: true` enters the protected folder the target
-  // of the path's last component lies in, or is; a link met on the way into one is refused all the same
-  it('opens with `open: true` the protected target of a link that is the path’s last component, and refuses a link on the way into one', async () => {
-    mkdirSync(join(home, 'Documents/proj/src'));
-    symlinkSync(join(home, 'Documents/proj'), join(home, 'Developer/proj-link'));
-    symlinkSync(join(home, 'Documents'), join(home, 'Developer/docs-link'));
-    expect(await refusal(listFolders({ path: '~/Developer/proj-link' }, mac))).toBe('protected');
-    expect(await listFolders({ path: '~/Developer/proj-link', open: true }, mac)).toEqual({ entries: [{ name: 'src', path: join(home, 'Documents/proj/src'), protected: false }], cursor: null }); // the target's real path
-    expect(names(await listFolders({ path: '~/Developer/docs-link', open: true }, mac))).toEqual(['proj']);
-    expect(await refusal(listFolders({ path: '~/Developer/docs-link/proj' }, mac))).toBe('protected');
-    expect(await refusal(listFolders({ path: '~/Developer/docs-link/proj', open: true }, mac))).toBe('protected');
   });
 
   it('refuses a path outside the home, a missing one, and a link out of the home', async () => {

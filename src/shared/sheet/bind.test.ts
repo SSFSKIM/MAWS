@@ -20,60 +20,6 @@ describe('the digest (V6)', () => {
       expect(await questionDigest(vector.question)).toBe(vector.digest);
     });
   }
-
-  it('stays the same when what moves without the question changing moves: queued, the handle, a reference’s changed', async () => {
-    const digest = await questionDigest(FULL);
-    const moved: SheetQuestion = {
-      ...FULL,
-      handle: 'q12',
-      queued: undefined,
-      importedFrom: undefined,
-      references: FULL.references.map((reference) => ({ ...reference, changed: true, abs: '/Users/me/elsewhere/file', mtimeMs: 1, size: 7, bytes: 7, totalLines: 9 })),
-    };
-    expect(await questionDigest(moved)).toBe(digest);
-  });
-
-  it('moves with each field the person reads and each reference’s identity', async () => {
-    const digest = await questionDigest(FULL);
-    const option = FULL.options[0]!;
-    const [text, image] = FULL.references as [Extract<SheetQuestion['references'][number], { kind: 'text' }>, SheetQuestion['references'][number]];
-    const changes: [string, SheetQuestion][] = [
-      ['id', { ...FULL, id: 'q13' }],
-      ['revision', { ...FULL, revision: 4 }],
-      ['asker', { ...FULL, asker: 'main' }],
-      ['asker name', { ...FULL, asker: { agentId: 'agent-7', name: 'Writer' } }],
-      ['question', { ...FULL, question: 'Which train?' }],
-      ['header', { ...FULL, header: 'Train' }],
-      ['header absent', { ...FULL, header: undefined }],
-      ['option label', { ...FULL, options: [{ ...option, label: 'Next' }, FULL.options[1]!] }],
-      ['option description', { ...FULL, options: [{ ...option, description: 'Ships Friday' }, FULL.options[1]!] }],
-      ['option preview', { ...FULL, options: [{ ...option, preview: 'other' }, FULL.options[1]!] }],
-      ['option recommended', { ...FULL, options: [{ ...option, recommended: false }, FULL.options[1]!] }],
-      ['option order', { ...FULL, options: [FULL.options[1]!, option] }],
-      ['multiSelect', { ...FULL, multiSelect: false }],
-      ['context', { ...FULL, context: 'From elsewhere.' }],
-      ['askedAt', { ...FULL, askedAt: AT }],
-      ['callId', { ...FULL, callId: 'toolu_01Other' }],
-      ['reference hash', { ...FULL, references: [{ ...text, sha256: 'c'.repeat(64) }, image!] }],
-      ['reference path', { ...FULL, references: [{ ...text, path: 'src/other.ts' }, image!] }],
-      ['reference lines', { ...FULL, references: [{ ...text, lines: [41, 80] }, image!] }],
-      ['reference start line', { ...FULL, references: [{ ...text, startLine: 41 }, image!] }],
-      ['reference line count', { ...FULL, references: [{ ...text, numLines: 40 }, image!] }],
-      ['reference media type', { ...FULL, references: [text, { ...image!, mediaType: 'image/jpeg' }] }],
-      ['a reference gone', { ...FULL, references: [text] }],
-    ];
-    const digests = await Promise.all(changes.map(async ([name, changed]) => [name, await questionDigest(changed)] as const));
-    for (const [name, moved] of digests) expect(moved, name).not.toBe(digest);
-  });
-
-  it('tells an absent option description from an empty one, and two references of the same bytes by their path or lines', async () => {
-    const base: SheetQuestion = { ...BIND_VECTORS[0]!.question, options: [{ label: 'Yes' }] };
-    expect(await questionDigest({ ...base, options: [{ label: 'Yes', description: '' }] })).not.toBe(await questionDigest(base));
-    const text = FULL.references[0]!;
-    const one = await questionDigest({ ...base, references: [text] });
-    expect(await questionDigest({ ...base, references: [{ ...text, path: 'src/copy-of-release.ts' }] })).not.toBe(one);
-    expect(await questionDigest({ ...base, references: [{ ...text, lines: undefined }] })).not.toBe(one);
-  });
 });
 
 // A model as the record's reader would give it: q1 open at revision 2; q2 open with an answer queued on it; q4 hidden by

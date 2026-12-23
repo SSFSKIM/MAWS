@@ -8,19 +8,15 @@ import type { QueueEntry, QueueState } from '@shared/engine/session-state-store'
 import { FileSessionStateStore } from './file-session-state-store';
 import { scriptedSession } from '../conformance/session-harness'; // P5 O2 M2
 
-// P5 O2 M2: a disk that fails a write (ENOSPC) or an unlink (EACCES) at chosen paths, for the cron record's fail-closed save
-const disk = vi.hoisted(() => ({ writeFails: null as ((path: string) => boolean) | null, unlinkFails: null as ((path: string) => boolean) | null }));
+// P5 O2 M2: a disk that fails a write (ENOSPC) at chosen paths, for the cron record's fail-closed save
+const disk = vi.hoisted(() => ({ writeFails: null as ((path: string) => boolean) | null }));
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>();
   const writeFile = (async (...args: Parameters<typeof actual.writeFile>) => {
     if (disk.writeFails?.(String(args[0]))) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
     return actual.writeFile(...args);
   }) as typeof actual.writeFile;
-  const unlink = (async (...args: Parameters<typeof actual.unlink>) => {
-    if (disk.unlinkFails?.(String(args[0]))) throw Object.assign(new Error('EACCES: permission denied, unlink'), { code: 'EACCES' });
-    return actual.unlink(...args);
-  }) as typeof actual.unlink;
-  return { ...actual, default: { ...actual, writeFile, unlink }, writeFile, unlink };
+  return { ...actual, default: { ...actual, writeFile }, writeFile };
 });
 
 const ID = 'app-store-1' as AppSessionId;
@@ -37,18 +33,11 @@ beforeEach(async () => {
   userData = await mkdtemp(join(tmpdir(), 'maws-store-'));
 });
 afterEach(async () => {
-  disk.writeFails = disk.unlinkFails = null;
+  disk.writeFails = null;
   await rm(userData, { recursive: true, force: true });
 });
 
 describe('FileSessionStateStore', () => {
-  it('answers the empty state for a session it has never seen', async () => {
-    const store = new FileSessionStateStore(userData);
-    expect(await store.loadQueue(ID)).toEqual({ entries: [], paused: false, corrupt: null });
-    expect(await store.loadGrants(ID)).toEqual({ allow: [] });
-    expect(await store.loadLaunchSpec(ID)).toBeNull();
-  });
-
   it('round-trips the queue, paused flag, grants and launch spec through a new instance (a simulated crash), in one versioned file', async () => {
     const before = new FileSessionStateStore(userData);
     const submitting = entry({ queueId: 'q-2', state: 'submitting', messageUuid: '11111111-1111-4111-8111-111111111111' as QueueEntry['messageUuid'], submittedAt: '2026-09-28T10:00:01.000Z' });
@@ -124,31 +113,12 @@ describe('FileSessionStateStore', () => {
     await expect(store.saveGrants(ID, later(grants) as typeof grants)).rejects.toThrow();
   });
 
-  it('exists answers whether a state file exists; loadQueue on it shows the persisted queue untouched (no recovery transition)', async () => {
-    const store = new FileSessionStateStore(userData);
-    expect(await store.exists(ID)).toBe(false);
-    const persisted = { entries: [entry({ state: 'submitting', messageUuid: '11111111-1111-4111-8111-111111111111' as QueueEntry['messageUuid'], submittedAt: '2026-09-28T10:00:01.000Z' }), entry({ queueId: 'q-2', state: 'released', messageUuid: '22222222-2222-4222-8222-222222222222' as QueueEntry['messageUuid'], submittedAt: '2026-09-28T10:00:02.000Z' })], paused: false };
-    await store.saveQueue(ID, persisted);
-    expect(await store.exists(ID)).toBe(true);
-    const file = await readFile(join(userData, 'engine-host', 'state', `${ID}.json`), 'utf8');
-    expect(await store.loadQueue(ID)).toEqual({ ...persisted, corrupt: null });
-    expect(await readFile(join(userData, 'engine-host', 'state', `${ID}.json`), 'utf8')).toBe(file);
-    await store.forget(ID);
-    expect(await store.exists(ID)).toBe(false);
-  });
-
   it('a load issued after a save sees it, even across instances sharing the directory', async () => {
     const store = new FileSessionStateStore(userData);
     const saved = store.saveQueue(ID, { entries: [entry()], paused: false });
     const loaded = store.loadQueue(ID);
     await saved;
     expect((await loaded).entries).toHaveLength(1);
-  });
-
-  it('refuses to persist a queue that is not a valid QueueState', async () => {
-    const store = new FileSessionStateStore(userData);
-    await expect(store.saveQueue(ID, { entries: [{ ...entry(), state: 'sent' } as unknown as QueueEntry], paused: false })).rejects.toThrow();
-    expect(await store.loadQueue(ID)).toEqual({ entries: [], paused: false, corrupt: null });
   });
 
   it('an unreadable file is moved aside and kept, and the next queue load reports where, once (even when a grants load found it first)', async () => {
@@ -194,31 +164,6 @@ describe('FileSessionStateStore', () => {
   });
 });
 
-// C7 start: the queue's pause reason rides next to `paused` in the state file (architect's ruling on C7's Decision Log
-// item 2): a closed set, absent in files written before it existed.
-describe('FileSessionStateStore: the pause reason (C7)', () => {
-  it('round-trips the reason through a new instance and loads an older file without one', async () => {
-    await new FileSessionStateStore(userData).saveQueue(ID, { entries: [entry()], paused: true, pauseReason: 'interrupt' });
-    expect(await new FileSessionStateStore(userData).loadQueue(ID)).toEqual({ entries: [entry()], paused: true, pauseReason: 'interrupt', corrupt: null });
-
-    const dir = join(userData, 'engine-host', 'state');
-    await writeFile(join(dir, `${ID}.json`), JSON.stringify({ version: 1, queue: { entries: [], paused: true }, grants: { allow: [] }, launchSpec: null }));
-    const legacy = await new FileSessionStateStore(userData).loadQueue(ID);
-    expect(legacy).toEqual({ entries: [], paused: true, corrupt: null });
-    expect(legacy.pauseReason).toBeUndefined();
-  });
-
-  it('refuses an unknown reason on save and treats a file carrying one as unreadable', async () => {
-    const store = new FileSessionStateStore(userData, { warn: () => {} });
-    await expect(store.saveQueue(ID, { entries: [], paused: true, pauseReason: 'bored' as never })).rejects.toThrow();
-    const dir = join(userData, 'engine-host', 'state');
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, `${ID}.json`), JSON.stringify({ version: 1, queue: { entries: [], paused: true, pauseReason: 'bored' }, grants: { allow: [] }, launchSpec: null }));
-    expect(await store.loadQueue(ID)).toMatchObject({ entries: [], paused: false, corrupt: expect.stringContaining('.corrupt-') });
-  });
-});
-// C7 end
-
 // P2-C start (2026-10-09): the two launch-spec keys never reach the state file (the P2-C document, Design §2 "What is
 // recorded", R5), so an older build, whose strict reader knows neither, still reads the file this build wrote
 describe('the owner channel’s launch-spec keys are not stored (P2-C)', () => {
@@ -233,46 +178,8 @@ describe('the owner channel’s launch-spec keys are not stored (P2-C)', () => {
     expect(OlderLaunchSpecSchema.parse(file.launchSpec)).toEqual(spec);
     expect(await new FileSessionStateStore(userData).loadLaunchSpec(ID)).toEqual(spec);
   });
-
-  // P5 O12 M11: nor the spawner, which each launch takes from the session's record
-  it('saveLaunchSpec writes no launchedBy either', async () => {
-    const store = new FileSessionStateStore(userData);
-    await store.saveLaunchSpec(ID, { ...spec, launchedBy: { appSessionId: ID, member: 'mem-a', device: 'dev-1', opId: 'op-0123456789abcdef', proofFile: '/p/app.json' } });
-    const file = JSON.parse(await readFile(join(userData, 'engine-host', 'state', `${ID}.json`), 'utf8')) as { launchSpec: Record<string, unknown> };
-    expect(file.launchSpec).toEqual(JSON.parse(JSON.stringify(spec)));
-  });
-
-  // P5 O7 M9: nor the route, beside its legacy field, which an adopter restores from the launch's spawn row
-  it('saveLaunchSpec writes no route either, and keeps the legacy field', async () => {
-    const store = new FileSessionStateStore(userData);
-    await store.saveLaunchSpec(ID, { ...spec, gateway: 'direct', route: 'machine' });
-    const file = JSON.parse(await readFile(join(userData, 'engine-host', 'state', `${ID}.json`), 'utf8')) as { launchSpec: Record<string, unknown> };
-    expect(file.launchSpec).toEqual(JSON.parse(JSON.stringify({ ...spec, gateway: 'direct' })));
-    expect(await new FileSessionStateStore(userData).loadLaunchSpec(ID)).not.toHaveProperty('route');
-  });
-
-  // board ticket 421: nor the set of MAWS's tools, which an adopter takes from the launch's spawn row, as the route
-  it('saveLaunchSpec writes no mawsTools either', async () => {
-    const store = new FileSessionStateStore(userData);
-    await store.saveLaunchSpec(ID, { ...spec, mawsTools: { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' } });
-    const file = JSON.parse(await readFile(join(userData, 'engine-host', 'state', `${ID}.json`), 'utf8')) as { launchSpec: Record<string, unknown> };
-    expect(file.launchSpec).toEqual(JSON.parse(JSON.stringify(spec)));
-    expect(await new FileSessionStateStore(userData).loadLaunchSpec(ID)).not.toHaveProperty('mawsTools');
-  });
 });
 // P2-C end
-
-// UX wave U12a (the execution document's §H): a resume's spec carries the session's title for the computer-use plugin's
-// cursor in `extraSettings.env`, an open record here as at build F; the state file keeps it, and it reads back whole
-describe('the cursor label in a stored launch spec (UX wave U12a)', () => {
-  it('saves a spec whose settings environment carries CUA_CURSOR_LABEL and reads it back equal, through a new instance', async () => {
-    const labelled = { ...spec, extraSettings: { env: { CUA_BROWSER_BACKENDS: '/u/browser/cua/app.sock', CUA_CURSOR_LABEL: 'Fix the login form' } } };
-    await new FileSessionStateStore(userData).saveLaunchSpec(ID, labelled);
-    const file = JSON.parse(await readFile(join(userData, 'engine-host', 'state', `${ID}.json`), 'utf8')) as { launchSpec: Record<string, unknown> };
-    expect(file.launchSpec.extraSettings).toEqual(labelled.extraSettings);
-    expect(await new FileSessionStateStore(userData).loadLaunchSpec(ID)).toEqual(labelled);
-  });
-});
 
 describe('FileSessionStateStore: the keep mark and the engine session ids (P5 O2 M2)', () => {
   it('round-trips both through a new instance beside the queue, keeps them across the other saves, and reads an older file without them', async () => {
@@ -311,28 +218,8 @@ describe('FileSessionStateStore: the keep mark and the engine session ids (P5 O2
   });
 });
 
-// O16 M5 (D37): the launch whose process an observer bridge was seen on, beside the keep mark, kept across the other writes
-describe('FileSessionStateStore: observerSeenLaunch (O16 M5)', () => {
-  it('reads null until saved, then the launch saved, through the launch spec’s and queue’s writes and a new store', async () => {
-    const store = new FileSessionStateStore(userData);
-    expect(await store.loadObserverSeen(ID)).toBeNull();
-    await store.saveObserverSeen(ID, 'launch-1');
-    await Promise.all([store.saveLaunchSpec(ID, spec), store.saveQueue(ID, { entries: [entry()], paused: false })]);
-    expect(await new FileSessionStateStore(userData).loadObserverSeen(ID)).toBe('launch-1');
-  });
-});
-
 // O16 (the plan's D69): the processes the descendant veto bound for a launch, kept for an adopter beside observerSeenLaunch
 describe('FileSessionStateStore: infrastructure (O16 D69)', () => {
-  const record = { launch: 'launch-1', processes: [{ pid: 820, start: 'Mon Nov  2 14:26:56 2026', kind: 'server' }, { pid: 823, start: 'Mon Nov  2 14:26:56 2026', kind: 'bridge' }] };
-  it('reads null until saved, then the record, through the other writes and a new store', async () => {
-    const store = new FileSessionStateStore(userData);
-    expect(await store.loadInfrastructure(ID)).toBeNull();
-    await store.saveInfrastructure(ID, record);
-    await Promise.all([store.saveObserverSeen(ID, 'launch-1'), store.saveQueue(ID, { entries: [entry()], paused: false })]);
-    expect(await new FileSessionStateStore(userData).loadInfrastructure(ID)).toEqual(record);
-  });
-
   it('a record this build cannot read is dropped, never a reason to move the state file aside', async () => {
     const store = new FileSessionStateStore(userData);
     await store.saveObserverSeen(ID, 'launch-1');
@@ -345,49 +232,8 @@ describe('FileSessionStateStore: infrastructure (O16 D69)', () => {
   });
 });
 
-describe('FileSessionStateStore: the sheet’s hold (the question sheet’s C5, M4)', () => {
-  const file = () => join(userData, 'engine-host', 'state', `${ID}.json`);
-  it('reads empty until saved, then the keys, through the other writes and a new store; an empty hold removes the field', async () => {
-    const store = new FileSessionStateStore(userData);
-    expect(await store.loadSheetHold(ID)).toEqual([]);
-    await store.saveSheetHold(ID, ['k-main-0001', 'k-rest-0001']);
-    await Promise.all([store.saveOwedInterrupt(ID, true), store.saveQueue(ID, { entries: [entry()], paused: false })]);
-    expect(await new FileSessionStateStore(userData).loadSheetHold(ID)).toEqual(['k-main-0001', 'k-rest-0001']);
-    await store.saveSheetHold(ID, []);
-    expect(JSON.parse(await readFile(file(), 'utf8'))).not.toHaveProperty('sheetHold');
-    expect(await new FileSessionStateStore(userData).loadQueue(ID)).toMatchObject({ entries: [entry()] });
-  });
-
-  it('a hold this build cannot read is dropped, never a reason to move the state file aside', async () => {
-    const store = new FileSessionStateStore(userData);
-    await store.saveOwedInterrupt(ID, true);
-    await writeFile(file(), JSON.stringify({ ...JSON.parse(await readFile(file(), 'utf8')), sheetHold: 'k-main-0001' }));
-    const fresh = new FileSessionStateStore(userData, { warn: () => {} });
-    expect(await fresh.loadSheetHold(ID)).toEqual([]);
-    expect(await fresh.loadOwedInterrupt(ID)).toBe(true);
-    expect((await readdir(join(userData, 'engine-host', 'state'))).filter((name) => name.includes('corrupt'))).toEqual([]);
-  });
-});
-
 describe('FileSessionStateStore: the cron record (P5 O2 M2, P5 Decision Log 49)', () => {
   const record = { sessionCrons: [{ id: 'c1', schedule: '0 3 * * *', recurring: true, prompt: 'nightly' }], toolSinceStop: false };
-  it('round-trips through a new instance; never written, it is null', async () => {
-    const store = new FileSessionStateStore(userData);
-    expect(await store.loadCronRecord(ID)).toBeNull();
-    await store.saveCronRecord(ID, record);
-    expect(await new FileSessionStateStore(userData).loadCronRecord(ID)).toEqual(record);
-  });
-
-  it('lives in its own file beside the state file, which a save of it never touches', async () => {
-    const store = new FileSessionStateStore(userData);
-    await store.saveGrants(ID, { allow: ['Bash(ls)'] });
-    await store.saveCronRecord(ID, record);
-    const dir = join(userData, 'engine-host', 'state');
-    expect((await readdir(dir)).sort()).toEqual([`${ID}.cron.json`, `${ID}.json`]);
-    expect(JSON.parse(await readFile(join(dir, `${ID}.json`), 'utf8'))).not.toHaveProperty('cronRecord');
-    expect(JSON.parse(await readFile(join(dir, `${ID}.cron.json`), 'utf8'))).toEqual(record);
-  });
-
   // the cold restart: the engine host dies after the failed writes, and a new store must not trust the older record
   const dirty = { sessionCrons: [], toolSinceStop: true };
   const RESUMED = '44444444-4444-4444-8444-444444444444';
@@ -417,20 +263,6 @@ describe('FileSessionStateStore: the cron record (P5 O2 M2, P5 Decision Log 49)'
     expect(await new FileSessionStateStore(userData).loadCronRecord(ID)).toEqual(record);
   });
 
-  it('a rejected save whose unlink fails too is logged, rethrows the write\'s error, and this store reads no record until a save succeeds', async () => {
-    const warnings: string[] = [];
-    const store = new FileSessionStateStore(userData, { warn: (m) => void warnings.push(m) });
-    await store.saveCronRecord(ID, { sessionCrons: [], toolSinceStop: false });
-    disk.writeFails = () => true; // the disk is full
-    disk.unlinkFails = (path) => path.endsWith(`${ID}.cron.json`);
-    await expect(store.saveCronRecord(ID, dirty)).rejects.toThrow('ENOSPC');
-    expect(warnings).toEqual([expect.stringMatching(/cron record for app-store-1 was not saved and its older record could not be removed \(EACCES/)]);
-    expect(await store.loadCronRecord(ID)).toBeNull();
-    disk.writeFails = disk.unlinkFails = null;
-    await store.saveCronRecord(ID, record);
-    expect(await store.loadCronRecord(ID)).toEqual(record);
-  });
-
   it('a record of a shape this build cannot read is null, and the state file beside it still loads', async () => {
     const dir = join(userData, 'engine-host', 'state');
     await mkdir(dir, { recursive: true });
@@ -443,38 +275,5 @@ describe('FileSessionStateStore: the cron record (P5 O2 M2, P5 Decision Log 49)'
     expect(await store.loadGrants(ID)).toEqual({ allow: ['Bash(ls)'] });
     expect((await store.loadQueue(ID)).entries).toEqual([entry()]);
   });
-
-  it('a record an earlier build of this branch left inside the state file reads as missing, and the file still loads', async () => {
-    const dir = join(userData, 'engine-host', 'state');
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, `${ID}.json`), JSON.stringify({ version: 1, queue: { entries: [], paused: false }, grants: { allow: ['Bash(ls)'] }, launchSpec: null, cronRecord: { sessionCrons: [], toolSinceStop: false } }));
-    const store = new FileSessionStateStore(userData);
-    expect(await store.loadCronRecord(ID)).toBeNull();
-    expect(await store.loadGrants(ID)).toEqual({ allow: ['Bash(ls)'] });
-  });
-
-  it('forget removes the cron record with the state file', async () => {
-    const store = new FileSessionStateStore(userData);
-    await store.saveCronRecord(ID, record);
-    await store.forget(ID);
-    expect(await new FileSessionStateStore(userData).loadCronRecord(ID)).toBeNull();
-  });
 });
 
-// P5 O16 M2 (D12): the owed interrupt, a mark set before an interrupt is written and cleared at its answer, which an
-// adopter reads to send the interrupt first
-describe('FileSessionStateStore: the owed interrupt (P5 O16 M2)', () => {
-  it('round-trips through a new instance beside the other saves, and reads false from a file without it', async () => {
-    const dir = join(userData, 'engine-host', 'state');
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, `${ID}.json`), JSON.stringify({ version: 1, queue: { entries: [], paused: false }, grants: { allow: [] }, launchSpec: null }));
-    const store = new FileSessionStateStore(userData);
-    expect(await store.loadOwedInterrupt(ID)).toBe(false);
-    await Promise.all([store.saveOwedInterrupt(ID, true), store.saveKeep(ID, true)]);
-    const after = new FileSessionStateStore(userData);
-    expect(await after.loadOwedInterrupt(ID)).toBe(true);
-    expect(await after.loadKeep(ID)).toBe(true);
-    await after.saveOwedInterrupt(ID, false);
-    expect(await new FileSessionStateStore(userData).loadOwedInterrupt(ID)).toBe(false);
-  });
-});

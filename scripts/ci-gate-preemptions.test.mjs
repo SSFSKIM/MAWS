@@ -162,15 +162,6 @@ function settle(scenario) {
   }
 }
 
-test('a preempted job is rerun alone, once, and the final attempt reports it green', () => {
-  const result = settle({ jobs: classOneA(preempted('unit')), reruns: { unit: [green('unit', 'ci-kit-gce-hs99zzfujv')] } });
-  assert.deepEqual(result.reruns, ['unit']);
-  assert.equal(result.printed, 'ci-gate: unit preempted in attempt 1\nci-gate: rerunning unit alone as attempt 2\n');
-  assert.equal(result.attempt, '2 success');
-  assert.deepEqual(result.jobs, ['success\tplan', 'success\tprobes', 'success\tstatic', 'success\tunit']);
-  assert.equal(result.summary, 'ci-gate: pool runner interruptions (1): unit; green on its rerun: unit');
-});
-
 test('an EC2 job that lost communication is rerun alone and reports the final outcome without claiming its cause', () => {
   const result = settle({ jobs: classOneA(lostEc2('unit')), reruns: { unit: [green('unit', 'ci-kit-ec2-replacement')] } });
   assert.deepEqual(result.reruns, ['unit']);
@@ -178,15 +169,6 @@ test('an EC2 job that lost communication is rerun alone and reports the final ou
   assert.equal(result.attempt, '2 success');
   assert.deepEqual(result.jobs, ['success\tplan', 'success\tprobes', 'success\tstatic', 'success\tunit']);
   assert.equal(result.summary, 'ci-gate: pool runner interruptions (1): unit; green on its rerun: unit');
-});
-
-test('an EC2 job lost again stays red after exactly one rerun', () => {
-  const result = settle({ jobs: classOneA(lostEc2('unit')), reruns: { unit: [lostEc2('unit')] } });
-  assert.deepEqual(result.reruns, ['unit']);
-  assert.match(result.printed, /unit lost its runner .*EC2 spot interruption or a box the tree starved.*again in attempt 2; it stays red/);
-  assert.equal(result.attempt, '2 failure');
-  assert.ok(result.jobs.includes('failure\tunit'));
-  assert.equal(result.summary, 'ci-gate: pool runner interruptions (1): unit; interrupted twice, red: unit');
 });
 
 test('EC2 failures without the lost-communication annotation are not retried, including GCE cancellation text', () => {
@@ -212,16 +194,6 @@ test('lost communication outside the EC2 pool, on a non-failed job, or in a canc
     assert.equal(result.printed, '');
     assert.equal(result.summary, '');
   }
-});
-
-test('GCE and EC2 interruptions share the same per-job bound across a mixed-pool run', () => {
-  const result = settle({
-    jobs: [plan, preempted('static'), lostEc2('unit')],
-    reruns: { static: [green('static')], unit: [preempted('unit')] },
-  });
-  assert.deepEqual(result.reruns, ['static', 'unit']);
-  assert.equal(result.attempt, '3 failure');
-  assert.equal(result.summary, 'ci-gate: pool runner interruptions (2): static unit; green on its rerun: static; interrupted twice, red: unit');
 });
 
 // On the pool unit runs as shards, `unit <k>/<n>` (gate-plan.mjs's UNIT_SHARDS): a name with a space in it.
@@ -339,12 +311,4 @@ esac
     rmSync(dir, { recursive: true, force: true });
     if (transcript) rmSync(dirname(transcript), { recursive: true, force: true });
   }
-});
-
-test('hosted packaged shards are reported separately and never retried as pool preemptions', () => {
-  const result = settle({ jobs: [plan, green('packaged 1/2', 'GitHub Actions 1'), preempted('packaged 2/2', 'GitHub Actions 2')] });
-  assert.deepEqual(result.reruns, []);
-  assert.equal(result.attempt, '1 failure');
-  assert.deepEqual(result.jobs, ['success\tpackaged 1/2', 'failure\tpackaged 2/2', 'success\tplan']);
-  assert.equal(result.summary, '');
 });

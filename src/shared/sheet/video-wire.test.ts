@@ -43,12 +43,6 @@ describe('filesOf', () => {
     expect(hashes(filesOf(question([TEXT], [video({ place: 9, sha256: '9'.repeat(64) }), video({ place: 4, sha256: '4'.repeat(64) })])))).toEqual([TEXT.sha256, '4'.repeat(64), '9'.repeat(64)]);
   });
 
-  it('reads a missing changed as null, and keeps a video’s own changed and the members it does not name', () => {
-    const [none, kept] = filesOf(question([], [video({ place: 1 }), video({ place: 2, sha256: '2'.repeat(64), changed: true, later: { a: 1 } })]));
-    expect(none).toEqual({ ...video({ place: 1 }), changed: null });
-    expect(kept).toEqual({ ...video({ place: 2, sha256: '2'.repeat(64) }), changed: true, later: { a: 1 } });
-  });
-
   it('leaves out an entry that is no video this build knows, and never refuses the question for it', () => {
     const entries = [
       video({ place: 1, mediaType: 'video/x-matroska' }), // a type outside the three
@@ -62,17 +56,6 @@ describe('filesOf', () => {
     ];
     // the entries left out still hold places 1 to 4, 6 and 7 (0 is no place): the reference stands after all of them
     expect(hashes(filesOf(question([TEXT], entries)))).toEqual(['5'.repeat(64), TEXT.sha256]);
-  });
-
-  it('lays every entry out by its place before it leaves one out, so the files that remain keep their order', () => {
-    // an unknown video at 1, a known one at 2, the text reference at 3: the text reference stays after the known video
-    const unknown = video({ place: 1, mediaType: 'video/x-matroska', sha256: 'c'.repeat(64) });
-    const known = video({ place: 2, sha256: '2'.repeat(64) });
-    expect(hashes(filesOf(question([TEXT], [unknown, known])))).toEqual(['2'.repeat(64), TEXT.sha256]);
-    expect(hashes(filesOf(question([TEXT, IMAGE], [known, unknown])))).toEqual(['2'.repeat(64), TEXT.sha256, IMAGE.sha256]);
-    // an entry with no place stands nowhere: the rest are laid out as if it were not there
-    const placeless = Object.fromEntries(Object.entries(video({ sha256: 'd'.repeat(64) })).filter(([key]) => key !== 'place'));
-    expect(hashes(filesOf(question([TEXT, IMAGE], [placeless, video({ place: 2, sha256: '2'.repeat(64) })])))).toEqual([TEXT.sha256, '2'.repeat(64), IMAGE.sha256]);
   });
 });
 

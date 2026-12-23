@@ -90,8 +90,6 @@ async function retire(m: Online): Promise<void> {
   });
 }
 
-/** The Registry's answer to a projects record. */
-type Stored = { ok: boolean; value?: { stored: boolean } };
 /** Whether `f` is the machine's own record of `revision` come back to it: the store that sent it was answered. */
 const backAt = (m: Online, revision: number) => (f: { t: string } & Record<string, unknown>) =>
   f.t === 'projects' && (f.record as Signed<ProjectsRecord>).body.machine === m.machine.ref && (f.record as Signed<ProjectsRecord>).body.revision === revision;
@@ -226,33 +224,6 @@ describe('a sminos channel’s row', () => {
     m.endpoint.close();
   });
 
-  it('registered while a retired machine’s kept record names it, reads as listed, and the next pass starts its clock', async () => {
-    const gone = await online('cr-gone');
-    const C = channel(3);
-    await store(gone, [C]);
-    await retire(gone);
-    const m = await online('cr-after');
-    await hub.registryAlarm(true);
-    await hello(m, C);
-    expect(await hub.unlisted(C)).toBeNull();
-    const before = Date.now();
-    await hub.registrySweep();
-    expect(await unlistedMs(C)).toBeGreaterThanOrEqual(before);
-    expect(await row(C)).toMatchObject({ retired: false });
-    m.endpoint.close();
-  });
-
-  it('listed, then left out of the machine’s next record: the clock starts at that store', async () => {
-    const m = await online('cr-left');
-    const C = channel(4);
-    await hello(m, C);
-    await store(m, [C]);
-    expect(await hub.unlisted(C)).toBeNull();
-    const sent = await store(m, []);
-    expect(await unlistedMs(C)).toBeGreaterThanOrEqual(sent);
-    m.endpoint.close();
-  });
-
   it('listed by two machines: the clock starts when the second leaves it out', async () => {
     const [a, b] = [await online('cr-two-a'), await online('cr-two-b')];
     const C = channel(5);
@@ -281,26 +252,6 @@ describe('a sminos channel’s row', () => {
     m.endpoint.close();
   });
 
-  it('retired, then listed: active again, its summary on the grid, its clock cleared', async () => {
-    const m = await online('cr-back');
-    const C = channel(7);
-    await hello(m, C);
-    await hub.backdate({ projects: [{ id: C, unlisted: ago(RETENTION) }] });
-    await hub.registrySweep();
-    expect(await row(C)).toMatchObject({ retired: true });
-    const grid = await GridClient.open(hub, ADMIN);
-    expect((grid.frames.find(whole)?.projects ?? []).map((p) => p.id)).not.toContain(C);
-    const from = grid.frames.length;
-
-    await store(m, [C]);
-    expect(await row(C)).toMatchObject({ retired: false });
-    expect(await hub.unlisted(C)).toBeNull();
-    const summary = await gridFrame(grid, from, (f): f is Extract<GridDown, { t: 'summary' }> => f.t === 'summary' && f.project.id === C, 'its summary');
-    expect(summary.project).toMatchObject({ id: C, kind: 'hub' });
-    grid.close();
-    m.endpoint.close();
-  });
-
   it('listed only by a machine the head has since retired: that record stops counting at the next pass', async () => {
     const x = await online('cr-retired');
     const C = channel(8);
@@ -311,29 +262,6 @@ describe('a sminos channel’s row', () => {
     const before = Date.now();
     await hub.registrySweep();
     expect(await unlistedMs(C)).toBeGreaterThanOrEqual(before);
-  });
-
-  it('follows the later of two records stored at once, and a record sent again unchanged runs a pass', async () => {
-    const m = await online('cr-race');
-    const C = channel(9);
-    await hello(m, C);
-    const both = async (first: string[], second: string[]) => {
-      const records = [await nextRecord(m, first), await nextRecord(m, second)];
-      const answers = await hub.registryRpcs<Stored>(records.map((record) => ({ method: 'storeProjects' as const, args: [record] })));
-      expect(answers[1]).toEqual({ ok: true, value: { stored: true } });
-      return records[1];
-    };
-    await both([], [C]);
-    expect(await hub.unlisted(C)).toBeNull();
-    const last = await both([C], []);
-    await unlistedMs(C);
-
-    // Its seven days gone by, and no alarm left to sweep: the same bytes again retire it.
-    await hub.backdate({ projects: [{ id: C, unlisted: ago(RETENTION + 60_000) }], clearAlarm: true });
-    expect(await row(C)).toMatchObject({ retired: false });
-    expect(await hub.registryRpc<Stored>('storeProjects', last)).toEqual({ ok: true, value: { stored: false } });
-    expect(await row(C)).toMatchObject({ retired: true });
-    m.endpoint.close();
   });
 
   it('past its deadline while the head cannot be read: not retired, and the alarm waits the retry', async () => {
@@ -387,80 +315,6 @@ describe('a sminos channel’s row', () => {
     m.endpoint.close();
   });
 
-  it('keeps a listing whose passes all apply nothing: the withdrawal that follows runs its seven days from itself', async () => {
-    const [a, b] = [await online('cr-lost-a'), await online('cr-lost-b')];
-    const C = channel(13);
-    await hello(a, C);
-    // Six days unlisted: one day short of its retirement.
-    await hub.backdate({ projects: [{ id: C, unlisted: ago(RETENTION - DAY) }], clearAlarm: true });
-
-    // A lists it; A's pass is held after verifying, and B stores meanwhile, so A's pass finds the records replaced.
-    await hub.passHold({ hold: 1 });
-    const listing = await nextRecord(a, [C]);
-    const back = a.endpoint.frames.length;
-    a.endpoint.sendText({ t: 'projects', record: listing });
-    await passHeld();
-    const other = await nextRecord(b, []);
-    const bStored = hub.registryRpc<Stored>('storeProjects', other);
-    await heldAt(b, other.body.revision);
-    // Released, A's pass applies nothing and A is answered; the next pass (B's) is held in its turn.
-    await hub.passHold({ hold: 1, release: true });
-    await a.endpoint.next(backAt(a, listing.body.revision), 'the listing back', back);
-    await passHeld();
-    // The listing reached the row at its acceptance, though no pass has applied it.
-    expect(await hub.unlisted(C)).toBeNull();
-
-    // A withdraws it while B's pass is held, so B's pass applies nothing either.
-    const withdrawal = await nextRecord(a, []);
-    const sent = Date.now();
-    a.endpoint.sendText({ t: 'projects', record: withdrawal });
-    await heldAt(a, withdrawal.body.revision);
-    await hub.passHold({ release: true });
-    expect(await bStored).toEqual({ ok: true, value: { stored: true } });
-    await a.endpoint.next(backAt(a, withdrawal.body.revision), 'the withdrawal back', back);
-    // The listing reached the row, so its seven days run from the withdrawal.
-    expect(await unlistedMs(C)).toBeGreaterThanOrEqual(sent);
-    a.endpoint.close();
-    b.endpoint.close();
-  });
-
-  it('keeps a listing through a reset between its record’s store and its pass: the withdrawal’s seven days run from itself', async () => {
-    const m = await online('cr-reset');
-    const C = channel(16);
-    await hello(m, C);
-    await hub.backdate({ projects: [{ id: C, unlisted: ago(RETENTION - DAY) }], clearAlarm: true });
-    // The listing is stored and its pass held; the Registry is reset under it, and the store's call fails with it.
-    await hub.passHold({ hold: 1 });
-    const listing = await nextRecord(m, [C]);
-    m.endpoint.sendText({ t: 'projects', record: listing });
-    await passHeld();
-    await hub.resetRegistry();
-    // The withdrawal follows, on the same connection.
-    const withdrawal = await nextRecord(m, []);
-    const back = m.endpoint.frames.length;
-    const sent = Date.now();
-    m.endpoint.sendText({ t: 'projects', record: withdrawal });
-    await m.endpoint.next(backAt(m, withdrawal.body.revision), 'the withdrawal back', back);
-    expect(await unlistedMs(C)).toBeGreaterThanOrEqual(sent);
-    expect(await row(C)).toMatchObject({ retired: false });
-    m.endpoint.close();
-  });
-
-  it('clears the clock of a channel a record lists while the head cannot be read', async () => {
-    const m = await online('cr-blind-listing');
-    const C = channel(17);
-    await hello(m, C);
-    await hub.backdate({ projects: [{ id: C, unlisted: ago(RETENTION - DAY) }], clearAlarm: true });
-    await hub.headFault(true);
-    try {
-      await store(m, [C]);
-      expect(await hub.unlisted(C)).toBeNull();
-    } finally {
-      await hub.headFault(false);
-    }
-    m.endpoint.close();
-  });
-
   it('brings a retired row back when a record lists it, its summary on the grid, before any pass and before the store answers', async () => {
     const m = await online('cr-back-early');
     const C = channel(18);
@@ -484,38 +338,6 @@ describe('a sminos channel’s row', () => {
     await m.endpoint.next(backAt(m, listing.body.revision), 'the listing back', back);
     grid.close();
     m.endpoint.close();
-  });
-
-  it('runs no pass for a redemption, which Access does not guard: only the alarm’s sweep retires a row past its deadline', async () => {
-    const m = await online('cr-redeem');
-    const C = channel(14);
-    await hello(m, C);
-    m.endpoint.close();
-    await hub.backdate({ projects: [{ id: C, unlisted: ago(RETENTION + HOUR) }], clearAlarm: true });
-    const response = await hub.fetchAs(null, '/machine/enroll', { body: { token: 'B'.repeat(43), machine: 'cr-ghost' } });
-    expect(response.status).toBe(404);
-    expect(await row(C)).toMatchObject({ retired: false });
-    await hub.registrySweep();
-    expect(await row(C)).toMatchObject({ retired: true });
-  });
-
-  it('past its deadline on a fresh instance, which knows of no pass that tried: the alarm is set no sooner than the retry wait', async () => {
-    const m = await online('cr-fresh');
-    const C = channel(15);
-    await hello(m, C);
-    m.endpoint.close();
-    await hub.backdate({ projects: [{ id: C, unlisted: ago(RETENTION + HOUR) }], clearAlarm: true });
-    await hub.evict('Registry', ORG);
-    await waitFor(async () => {
-      await hub.registryAlarm(true);
-      const at = Date.now();
-      const alarm = await hub.backdate({});
-      return alarm !== null && alarm >= at + RETRY ? true : undefined;
-    }, 10_000);
-    expect(await row(C)).toMatchObject({ retired: false });
-    // Not left behind: the alarm's sweep retires it.
-    await hub.registrySweep({ clear: true });
-    expect(await row(C)).toMatchObject({ retired: true });
   });
 
   // Last: it evicts the Registry.

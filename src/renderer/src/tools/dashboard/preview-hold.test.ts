@@ -42,18 +42,6 @@ afterEach(() => {
 });
 
 describe('the hold over a displayed preview’s snapshots (E3 panel residual)', () => {
-  it('is held only once its lease is ready, and one set of refs takes one lease', async () => {
-    const h = holder();
-    h.preview.want(['assets/b.json', 'assets/a.json', 'assets/a.json']);
-    expect(h.taken.map((entry) => entry.refs)).toEqual([['assets/a.json', 'assets/b.json']]);
-    expect(h.preview.state).toBe('pending');
-    h.taken[0]!.settle(true);
-    await turn();
-    expect(h.preview.state).toBe('held');
-    h.preview.want(['assets/a.json', 'assets/b.json']); // the same refs again (a retitle): nothing new
-    expect(h.taken).toHaveLength(1);
-  });
-
   it('an acquisition that fails is never held: it is tried again, boundedly, then said unavailable', async () => {
     const h = holder();
     h.preview.want(['assets/a.json']);

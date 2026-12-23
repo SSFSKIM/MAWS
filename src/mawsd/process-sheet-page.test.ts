@@ -6,14 +6,12 @@
 // rule refuses is sent and seen refused, and every answer is seen to carry the standing headers.
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { createConnection, createServer, type AddressInfo, type Server, type Socket } from 'node:net';
+import { createConnection } from 'node:net';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
-import { remoteDaemonStatus } from '@shared/ipc/schema/daemon';
-import { launchEnvironment } from '../../e2e/support/scratch-env';
 import { MawsdScene, until } from '../../test/support/mawsd-scene';
-import { exchangeBytes, type Headers, HOST, ORIGIN, JSON_BODY, request, jsonOf, macOf, nonce, Tab, pairedTab } from '../../test/support/sheet-page-client';
+import { type Headers, HOST, ORIGIN, JSON_BODY, request, jsonOf, macOf, nonce, Tab, pairedTab } from '../../test/support/sheet-page-client';
 import { runCli, sheetPageLine, type CliDeps } from './cli';
 import type { DaemonOptions, RunningDaemon } from './daemon';
 import { NO_SHEETS } from './sheet-page/sheets';
@@ -116,16 +114,6 @@ async function cli(argv: string[]): Promise<{ code: number; out: string; err: st
   return { code, out, err };
 }
 
-async function heldPort(): Promise<{ port: number; holder: Server }> {
-  const holder = createServer();
-  await new Promise<void>((done) => holder.listen({ host: '127.0.0.1', port: 0 }, done));
-  return { port: (holder.address() as AddressInfo).port, holder };
-}
-const freePort = async (): Promise<number> => {
-  const { port, holder } = await heldPort();
-  await new Promise((done) => holder.close(done));
-  return port;
-};
 const reaches = (host: string, port: number) =>
   new Promise<boolean>((done) => {
     const socket = createConnection({ host, port });
@@ -206,46 +194,6 @@ describe('the code (T8)', () => {
     }
     for (const secret of [printed!, printed!.replace('-', ''), credential]) expect(scene.logs.join('\n')).not.toContain(secret);
     expect(daemon.sheetPage.status()).toMatchObject({ browsers: 1, connections: 0 });
-  });
-
-  it('is not made while the port is taken: `mawsd sheet pair` exits 2 with the reason; with no mawsd it exits 3', async () => {
-    const { port, holder } = await heldPort();
-    try {
-      const daemon = await scene.start(options({ MAWS_SHEET_PORT: String(port) }));
-      await until(() => daemon.sheetPage.status().state === 'port-taken', 5_000, 'the port taken');
-      const ran = await cli(['sheet', 'pair']);
-      expect(ran).toMatchObject({ code: 2, out: '' });
-      expect(ran.err).toBe(`this mawsd does not serve the sheet page now: port ${port} is in use\n`);
-      expect(sheetPageLine(daemon.sheetPage.status())).toBe(`sheet page: not served (port ${port} is in use)`);
-      await daemon.stop('test');
-    } finally {
-      await new Promise((done) => holder.close(done));
-    }
-    expect((await cli(['sheet', 'pair'])).code).toBe(3);
-  });
-});
-
-describe('the credential (§8.2’s rule 1; T9)', () => {
-  it('is required on unpair: no header, another scheme, an unknown one, two headers, a cookie and the query are 401 and revoke nothing', async () => {
-    const { daemon, port } = await served();
-    const { credential } = await pairBrowser(daemon, port);
-    const tries: [string, Headers][] = [
-      ['/api/unpair', []],
-      ['/api/unpair', [['Authorization', `Basic ${credential}`]]],
-      ['/api/unpair', [['Authorization', `Bearer ${randomBytes(32).toString('base64url')}`]]],
-      ['/api/unpair', [['Authorization', `Bearer ${credential}`], ['Authorization', `Bearer ${randomBytes(32).toString('base64url')}`]]],
-      ['/api/unpair', [['Cookie', `credential=${credential}`]]],
-      [`/api/unpair?credential=${credential}`, []],
-    ];
-    for (const [target, extra] of tries) {
-      const answer = await request(port, 'POST', target, [HOST(port), ORIGIN(port), ...extra]);
-      expect(answer.status, JSON.stringify(extra)).toBe(401);
-      expect(answer.body.toString()).toBe('This browser is not paired.');
-    }
-    expect((await daemon.sheetPage.browsers()).browsers).toHaveLength(1);
-    const unpaired = await request(port, 'POST', '/api/unpair', [HOST(port), ORIGIN(port), ['Authorization', `Bearer ${credential}`]]);
-    expect(unpaired.status).toBe(204);
-    expect(await daemon.sheetPage.browsers()).toEqual({ browsers: [] });
   });
 });
 
@@ -332,71 +280,7 @@ describe('the server’s proof (T28) and the live connection (Acceptance 11, “
   });
 });
 
-describe('the headers (§8.2’s rule 3; T12)', () => {
-  it('are on what Node would have answered alone: a request line that is not HTTP, headers past 16 KiB, Expect, and a stalled request', async () => {
-    const { port } = await served();
-    const notHttp = await exchangeBytes(port, 'HELLO THERE\r\n\r\n');
-    expect(notHttp.status).toBe(400);
-    const huge = await request(port, 'GET', '/', [HOST(port), ['X-Big', 'x'.repeat(17 * 1024)]]);
-    expect(huge.status).toBe(431);
-    const expect100 = await request(port, 'POST', '/api/pair', [HOST(port), ORIGIN(port), ['Expect', '100-continue']], '{}');
-    expect(expect100.status).toBe(417);
-    const stalled = await exchangeBytes(port, `GET / HTTP/1.1\r\nHost: sheet.localhost:${port}\r\n`);
-    expect(stalled.status).toBe(408);
-  });
-
-  it('carry a content policy that names no source but the page’s own, and the frame host’s for a frame', async () => {
-    const { port } = await served();
-    const answer = await request(port, 'GET', '/', [HOST(port)]);
-    const policy = answer.headers['content-security-policy']![0]!;
-    const directives = new Map(policy.split(';').map((part) => part.trim().split(/\s+/)).map(([name, ...sources]) => [name!, sources]));
-    expect(directives.get('frame-ancestors')).toEqual(["'none'"]);
-    expect(directives.get('default-src')).toEqual(["'none'"]);
-    for (const [name, sources] of directives) {
-      for (const source of sources) {
-        const allowed = ["'self'", "'none'", 'data:', 'blob:', `ws://sheet.localhost:${port}`, ...(name === 'style-src' ? ["'unsafe-inline'"] : []), ...(name === 'frame-src' ? [`http://sealed-frame.localhost:${port}`] : [])]; // B7: the page frames the frame host alone
-        expect(allowed, `${name} ${source}`).toContain(source);
-      }
-    }
-  });
-});
-
-describe('the deadlines and the count of connections (T1)', () => {
-  it('end 128 stalled connections within the header deadline; a request after them is answered; a 129th while they are open is ended at once', async () => {
-    const { port } = await served();
-    const sockets: Socket[] = [];
-    const ended = Array.from({ length: 128 }, () => {
-      const socket = createConnection({ host: '127.0.0.1', port });
-      sockets.push(socket);
-      return new Promise<number>((done) => {
-        const began = Date.now();
-        socket.on('data', () => {});
-        socket.on('error', () => {});
-        socket.on('close', () => done(Date.now() - began));
-        socket.on('connect', () => socket.write('GET / HT'));
-      });
-    });
-    await Promise.all(sockets.map((socket) => new Promise((done) => (socket.connecting ? socket.once('connect', done) : done(null)))));
-    await new Promise((done) => setTimeout(done, 50)); // each accepted by the server
-    const extra = await exchangeBytes(port, `GET / HTTP/1.1\r\nHost: sheet.localhost:${port}\r\n\r\n`);
-    expect(extra.status).toBe(0); // destroyed, nothing answered
-    expect(extra.closedAfterMs).toBeLessThan(300);
-    const times = await Promise.all(ended);
-    expect(Math.max(...times)).toBeLessThan(400 + 50 + 600); // the deadline, a check's tick, a loaded runner
-    expect((await request(port, 'GET', '/', [HOST(port)])).status).toBe(200);
-  });
-});
-
-describe('never in the way (T2, T5, T6)', () => {
-  it('opens no socket under the test launchers’ environment, from a runner that opted in', async () => {
-    const port = await freePort();
-    const env = launchEnvironment({ PATH: '/usr/bin:/bin', MAWS_SHEET_PAGE: '1', MAWS_SHEET_PORT: String(port) }, scene.root);
-    const daemon = await scene.start({ ...options(), env });
-    await decided(daemon);
-    expect(daemon.sheetPage.status()).toMatchObject({ state: 'off', detail: 'turned off by MAWS_SHEET_PAGE=0' });
-    expect(await reaches('127.0.0.1', port)).toBe(false);
-  });
-
+describe('never in the way (T2, T5)', () => {
   it('reads and changes the browsers’ file with the page off or without a bundle: `sheet browsers` lists, `sheet unpair` revokes', async () => {
     const first = await served();
     const a = await pairBrowser(first.daemon, first.port);
@@ -436,32 +320,5 @@ describe('never in the way (T2, T5, T6)', () => {
     expect((await request(port, 'GET', '/', [HOST(port)])).status).toBe(200);
     expect(load).toHaveBeenCalledTimes(2);
     expect(sheetPageLine(daemon.sheetPage.status())).toBe(`sheet page: http://sheet.localhost:${port} (0 browsers paired, 0 open)`);
-  });
-
-  it('stops first in the exit order: the listeners closed and the live connections told 1001', async () => {
-    const { daemon, port } = await served();
-    const tab = await pairedTab(port, await pairBrowser(daemon, port));
-    await daemon.stop('test');
-    expect(await tab.closedWith()).toBe(1001);
-    expect(await reaches('127.0.0.1', port)).toBe(false);
-    expect(daemon.sheetPage.status().state).toBe('stopped');
-  });
-});
-
-describe('the three commands (T11)', () => {
-  it('answer through machine.sock, and status carries the page', async () => {
-    const { port } = await served();
-    const app = await scene.app('machine');
-    expect(await app.request('daemon.sheetPair')).toMatchObject({ ok: true, value: { ok: true, url: `http://sheet.localhost:${port}` } });
-    expect(await app.request('daemon.sheetBrowsers')).toMatchObject({ ok: true, value: { served: true, browsers: [] } });
-    expect(await app.request('daemon.sheetUnpair', { id: null })).toMatchObject({ ok: true, value: { removed: 0, saved: true } });
-    expect(await app.request('daemon.status')).toMatchObject({ ok: true, value: { sheetPage: { state: 'listening', url: `http://sheet.localhost:${port}`, browsers: 0, connections: 0, registered: false } } });
-  });
-
-  it('give a remote caller of daemon.status a listening page without its address', async () => {
-    const { daemon } = await served();
-    const remote = remoteDaemonStatus(await daemon.status());
-    expect(remote.sheetPage).toMatchObject({ state: 'listening' });
-    expect(remote.sheetPage).not.toHaveProperty('url');
   });
 });

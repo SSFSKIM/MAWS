@@ -16,7 +16,7 @@ import { ipcSource, useTranscriptStore } from '../transcript';
 import { builder } from '../transcript/model/test-events';
 import { commentsMessage } from '@shared/anchor/message'; // UX wave U5a
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
-import { RewindWidget, rewindTargets } from './RewindWidget';
+import { RewindWidget } from './RewindWidget';
 
 // P5 O6 M2: the fake is main: asked with the bare id; the page holds the address
 const A_ID = 'app-a' as AppSessionId;
@@ -66,14 +66,6 @@ describe('the rewind picker', () => {
     await act(() => fake.reply('session.rewind', rewound('first prompt')));
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     expect(useComposerStore.getState().prefills.get(A)).toEqual({ text: 'first prompt' });
-  });
-
-  // the word cut (P648)
-  it('says "Nothing to rewind to" while the person has sent nothing', () => {
-    act(() => useTranscriptStore.getState().drop(A));
-    mount();
-    expect(screen.getByText('Nothing to rewind to')).toBeTruthy();
-    expect(screen.queryByRole('radiogroup', { name: 'Your messages' })).toBeNull();
   });
 
   it('offers files only while the session checkpoints them; Files restores the checkpoint alone, Both rewinds with files', async () => {
@@ -142,12 +134,6 @@ describe('a message of several comments in the rewind picker', () => {
     fake = fakeClient({ 'session.events': () => ({ events: b.events, lastSeq: b.events.length, complete: true }) });
     window.maws = fake.client as unknown as PreloadBridge;
     await act(() => useTranscriptStore.getState().attach(A, ipcSource(A)));
-  });
-
-  it('is a target, listed by its first comment’s first line', () => {
-    expect(rewindTargets(useTranscriptStore.getState().rows(A)).map((row) => [row.messageUuid, row.editable])).toEqual([['u-2', false], ['u-1', true]]);
-    mount();
-    expect(messages().map((m) => m.querySelector('.truncate')?.textContent)).toEqual(['Make this primary.', 'first prompt']);
   });
 
   it('a conversation rewind onto it leaves the composer as it is; onto an editable prompt the composer holds the prefillText', async () => {

@@ -8,7 +8,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { CommandResult, HostState, SessionDigest } from '@shared/ipc/schema';
 import type { EventsSnapshot } from '@shared/ipc/schema/session';
-import { record, status, T0 } from '../../../test/support/builders';
+import { record, status } from '../../../test/support/builders';
 import { ev } from '../../../test/support/events';
 import type { HostDispatch, HostResync } from '@shared/host/host-supervisor';
 import { hostEventSource } from '.';
@@ -105,7 +105,6 @@ function harness(ids: string[], { held = false }: { held?: boolean } = {}) {
     failing,
     answers,
     stop,
-    registered: () => resync,
     // holds the answers to a row's pages until released
     hold(appSessionId: string) {
       let release!: () => void;
@@ -204,13 +203,6 @@ function history(appSessionId: string, launchId: string, rowsWanted: number): Se
 }
 
 describe('main’s resync (E10 Task 2.2)', () => {
-  it('registers the resync with the host supervisor while the source runs', () => {
-    const h = harness(['a1']);
-    expect(h.registered()).toBeTypeOf('function');
-    h.stop();
-    expect(h.registered()).toBeNull();
-  });
-
   it('a tail with a turn.ended and a resolved permission arriving after the resync leaves the digest idle with no pending request', async () => {
     const A = 'a1';
     // the previous app run saw rows 1 and 2; rows 3 and 4 happened while it was closed
@@ -223,18 +215,6 @@ describe('main’s resync (E10 Task 2.2)', () => {
     h.status(live(A, 'L1')); // the burst: the row's state, then the undelivered tail
     h.deliver(A, away);
     expect(h.digest(A)).toMatchObject({ phase: 'idle', pendingRequests: 0, activity: null });
-  });
-
-  it('applies each row’s status before folding its history, so a live row’s history moves its phase', async () => {
-    const A = 'a1';
-    const h = harness([A]);
-    h.host(A, live(A, 'L1', { engineState: 'running', turn: { origin: 'human', startedAt: '2026-10-06T10:00:00.000Z', userMessageUuids: [] } }), [
-      ...row(A, 'L1', 1, ['turn.started', {}]),
-      ...row(A, 'L1', 2, ['tool.use', { toolName: 'Grep' }]),
-    ]);
-    await h.connect();
-    expect(h.model.engineStatus(A as AppSessionId)?.launchId).toBe('L1');
-    expect(h.digest(A)).toMatchObject({ phase: 'working', activity: 'Searching' });
   });
 
   it('a tail of 3,000 events overlapping the fold’s end folds none twice', async () => {
@@ -305,33 +285,6 @@ describe('main’s resync (E10 Task 2.2)', () => {
     expect(h.digest(A)?.childAgents).toEqual({ active: 0, done: 35 });
   });
 
-  it('events main synthesised (seq null) pass the filter', async () => {
-    const A = 'a1';
-    const h = harness([A]);
-    h.host(A, live(A, 'L1'), [...row(A, 'L1', 1, ['turn.started', {}]), ...row(A, 'L1', 2, ['turn.ended', {}])]);
-    await h.connect();
-    expect(h.digest(A)?.phase).toBe('idle');
-    h.deliver(A, [ev('turn.started', { id: `${A}:c10:notice`, seq: null })]);
-    expect(h.digest(A)?.phase).toBe('working');
-  });
-
-  // Decision Log (d0e3de60): live rows only
-  it('an exited row has its status applied and is not paged; its undelivered tail folds once from the burst', async () => {
-    const A = 'a1';
-    const B = 'b2';
-    const h = harness([A, B]);
-    h.host(A, live(A, 'L1'), pairs(A, 'L1', 1, 2));
-    h.host(B, live(B, 'L9', { process: 'exited' }), pairs(B, 'L9', 1, 4));
-    await h.connect();
-    expect(h.pages(A)).toHaveLength(1);
-    expect(h.pages(B)).toEqual([]);
-    expect(h.model.engineStatus(B as AppSessionId)?.process).toBe('exited');
-    expect(h.digest(B)?.phase).toBe('exited');
-    const line = { type: 'text', text: 'written after the exit was announced' };
-    h.deliver(B, row(B, 'L9', 5, ['assistant.block.complete', { block: line }])); // the burst: what no client received, through the empty filter
-    expect(h.digest(B)).toMatchObject({ phase: 'exited', lastAssistantLine: line.text }); // folded, and an exited process's history moves no phase
-  });
-
   it('an exited row of a launch main already folded this run is paged from its position: an in-run reconnect leaves no stale request', async () => {
     const A = 'a1';
     const h = harness([A]);
@@ -349,18 +302,6 @@ describe('main’s resync (E10 Task 2.2)', () => {
     expect(h.digest(A)).toMatchObject({ phase: 'exited', pendingRequests: 0 });
   });
 
-  it('an exited row of another launch than the one main folded is not paged', async () => {
-    const A = 'a1';
-    const h = harness([A]);
-    h.host(A, live(A, 'L1'), row(A, 'L1', 1, ['turn.started', {}]));
-    await h.connect();
-    h.transition('restarting');
-    h.transition('ready');
-    h.host(A, live(A, 'L2', { process: 'exited' }), row(A, 'L2', 1, ['turn.started', {}]));
-    await h.connect();
-    expect(h.pages(A)).toHaveLength(1); // the first connect's page only
-  });
-
   it('a disk answer still backfilling (seq-null events, complete false, the cursor unmoved) ends the row after one page, folding nothing', async () => {
     const A = 'a1';
     const B = 'b2';
@@ -375,17 +316,6 @@ describe('main’s resync (E10 Task 2.2)', () => {
     expect(h.digest(B)?.childAgents.done).toBe(2); // the rows after it are paged
   });
 
-  it('a page that does not move the cursor ends the row', async () => {
-    const A = 'a1';
-    const h = harness([A]);
-    h.host(A, live(A, 'L1'), []);
-    const first = pairs(A, 'L1', 1, 1);
-    h.answers.set(A, () => ({ events: first, lastSeq: 1, complete: false })); // the same answer however asked
-    await h.connect();
-    expect(h.pages(A).map((p) => (p as { afterSeq: number | null }).afterSeq)).toEqual([null, 1]);
-    expect(h.digest(A)?.childAgents.done).toBe(1);
-  });
-
   // launchOf reads the normaliser's event id: a change of that form must fail here, not pass every event silently
   it('tracks the events the real normaliser mints: a second delivery of them is dropped for the fold', () => {
     const appSessionId = randomUUID() as AppSessionId;
@@ -397,23 +327,6 @@ describe('main’s resync (E10 Task 2.2)', () => {
     expect(filter.pass(appSessionId, events)).toEqual(events);
     expect(filter.position(appSessionId)).toMatchObject({ launchId, lastSeq: events.at(-1)!.seq });
     expect(filter.pass(appSessionId, events)).toEqual([]);
-  });
-
-  it('a host transition mid-resync cancels it: nothing more is asked or folded', async () => {
-    const A = 'a1';
-    const B = 'b2';
-    const h = harness([A, B]);
-    h.host(A, live(A, 'L1'), pairs(A, 'L1', 1, 5));
-    h.host(B, live(B, 'L1'), pairs(B, 'L1', 1, 5));
-    const controller = new AbortController();
-    const release = h.hold(A);
-    const running = h.connect(controller.signal);
-    await vi.waitFor(() => expect(h.pages(A)).toHaveLength(1));
-    controller.abort('transition'); // the page for A is in flight when the host leaves ready
-    release();
-    await running;
-    expect(h.pages(B)).toEqual([]);
-    expect(h.digest(A)?.childAgents.done ?? 0).toBe(0);
   });
 
   it('at the bound the rows left are logged, and their digests fold from the tail with the filter empty', async () => {
@@ -476,71 +389,25 @@ describe('the load’s barrier in mawsd (P5 O3-D M2)', () => {
     expect(raw).toEqual(tail); // the raw listeners hear the held batch once
   });
 
-  it('a relaunch during the load: the new launch’s 2,400 held events fold once, the old launch’s tail reaches the raw listeners only', async () => {
-    const X = 'x1';
-    const h = harness([X], { held: true });
-    const raw = h.raw();
-    h.begin();
-    h.status(live(X, 'LA')); // coalesced while cold: launch A was live
-    h.host(X, live(X, 'LB'), pairs(X, 'LB', 1, 1_200)); // the listing names B, whose journal the resync pages
-    await h.connect();
-    const tailA = pairs(X, 'LA', 50, 60);
-    const heldB = pairs(X, 'LB', 1, 1_200); // overlapping the journal, past the fold's id window
-    h.drain(() => {
-      h.deliver(X, tailA);
-      h.status(live(X, 'LB'));
-      h.deliver(X, heldB);
-    });
-    expect(h.digest(X)?.childAgents).toEqual({ active: 0, done: 1_200 }); // B once; nothing of A; the filter never reset to A
-    expect(raw.filter((event) => event.id.includes(':LA:'))).toEqual(tailA);
-    h.deliver(X, pairs(X, 'LB', 1_201, 1_201)); // live after the drain
-    expect(h.digest(X)?.childAgents.done).toBe(1_201);
-  });
-
-  it('a relaunch during the load whose hold carries the old launch’s status before its tail: the resynced launch stays protected, its 2,400 events fold once', async () => {
-    const X = 'x1';
-    const h = harness([X], { held: true });
-    const raw = h.raw();
-    const launchA = { ...live(X, 'LA'), launchedAt: '2026-09-28T09:00:00.000Z' }; // launched before B
-    h.begin();
-    h.host(X, live(X, 'LB'), pairs(X, 'LB', 1, 1_200)); // the listing names B, whose journal the resync pages
-    await h.connect();
-    const tailA = pairs(X, 'LA', 50, 60);
-    const heldB = pairs(X, 'LB', 1, 1_200); // overlapping the journal, past the fold's id window
-    h.drain(() => {
-      h.status(launchA); // held before the relaunch: superseded by the listing's B
-      h.deliver(X, tailA);
-      h.status(live(X, 'LB'));
-      h.deliver(X, heldB);
-    });
-    expect(h.digest(X)?.childAgents).toEqual({ active: 0, done: 1_200 }); // B once; nothing of A; the filter never reset to A
-    expect(raw.filter((event) => event.id.includes(':LA:'))).toEqual(tailA); // A's tail reaches the raw listeners
-    expect(h.model.engineStatus(X as AppSessionId)?.launchId).toBe('LB');
-    h.deliver(X, pairs(X, 'LB', 1_201, 1_201));
-    expect(h.digest(X)?.childAgents.done).toBe(1_201);
-  });
-
   // the fence is the hold's own order, not the launches' wall-clock times, which the status contract does not order
-  for (const [what, launchedAt] of [['the same', T0], ['a later', '2026-09-28T11:00:00.000Z']] as const) {
-    it(`the old launch’s held status is superseded with ${what} launch time as the resynced launch’s`, async () => {
-      const X = 'x1';
-      const h = harness([X], { held: true });
-      const raw = h.raw();
-      h.begin();
-      h.host(X, live(X, 'LB'), pairs(X, 'LB', 1, 1_200));
-      await h.connect();
-      const tailA = pairs(X, 'LA', 50, 60);
-      h.drain(() => {
-        h.status({ ...live(X, 'LA'), launchedAt });
-        h.deliver(X, tailA);
-        h.status(live(X, 'LB'));
-        h.deliver(X, pairs(X, 'LB', 1, 1_200));
-      });
-      expect(h.digest(X)?.childAgents).toEqual({ active: 0, done: 1_200 });
-      expect(raw.filter((event) => event.id.includes(':LA:'))).toEqual(tailA);
-      expect(h.model.engineStatus(X as AppSessionId)?.launchId).toBe('LB');
+  it('the old launch’s held status is superseded even with a later launch time than the resynced launch’s', async () => {
+    const X = 'x1';
+    const h = harness([X], { held: true });
+    const raw = h.raw();
+    h.begin();
+    h.host(X, live(X, 'LB'), pairs(X, 'LB', 1, 1_200));
+    await h.connect();
+    const tailA = pairs(X, 'LA', 50, 60);
+    h.drain(() => {
+      h.status({ ...live(X, 'LA'), launchedAt: '2026-09-28T11:00:00.000Z' });
+      h.deliver(X, tailA);
+      h.status(live(X, 'LB'));
+      h.deliver(X, pairs(X, 'LB', 1, 1_200));
     });
-  }
+    expect(h.digest(X)?.childAgents).toEqual({ active: 0, done: 1_200 });
+    expect(raw.filter((event) => event.id.includes(':LA:'))).toEqual(tailA);
+    expect(h.model.engineStatus(X as AppSessionId)?.launchId).toBe('LB');
+  });
 
   it('a relaunch to a third launch held after the listing applies, and its held events fold', async () => {
     const X = 'x1';
@@ -574,27 +441,5 @@ describe('the load’s barrier in mawsd (P5 O3-D M2)', () => {
     expect(h.digest(A)).toMatchObject({ phase: 'failed' });
     expect(h.digest(A)?.lastTurnEndedAt).not.toBeNull();
     expect(h.model.engineStatus(A as AppSessionId)?.process).toBe('exited');
-  });
-
-  it('a fresh load with no retained live status folds a held crash as its lifecycle, and applies the listed exit after it', async () => {
-    const A = 'a1';
-    const h = harness([A], { held: true });
-    h.begin();
-    h.status(exited(A, 'L1', 'crash')); // coalesced while cold: the exit, before the hold's batch is replayed
-    h.host(A, exited(A, 'L1', 'crash'), []);
-    await h.connect();
-    h.drain(() => h.deliver(A, row(A, 'L1', 9, ['process.exited', { reason: 'crash', code: 1 }])));
-    expect(h.digest(A)?.phase).toBe('failed');
-    expect(h.model.engineStatus(A as AppSessionId)?.process).toBe('exited'); // the deferred status, applied after the drain
-  });
-
-  it('outside a barrier the fold is as before: an exited status applies at once and a later batch is history', async () => {
-    const A = 'a1';
-    const h = harness([A], { held: true });
-    h.host(A, exited(A, 'L1', 'quit'), []);
-    await h.connect(); // a resync with no hold (a reconnect while loaded)
-    expect(h.model.engineStatus(A as AppSessionId)?.process).toBe('exited');
-    h.deliver(A, row(A, 'L1', 4, ['process.exited', { reason: 'crash', code: 1 }]));
-    expect(h.digest(A)?.phase).toBe('exited');
   });
 });

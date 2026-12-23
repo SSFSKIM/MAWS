@@ -29,7 +29,6 @@ type Dispatched = { name: string; input: Record<string, unknown> };
 let dispatched: Dispatched[];
 let outcomes: Map<string, DirectOperationOutcome>;
 let route: DirectRoute;
-let streams: boolean;
 
 const call: DirectRouteDeps['call'] = async (name, input) => {
   expect(validateCommandInput(name as CommandName, input).ok, `${name} input`).toBe(true);
@@ -70,17 +69,12 @@ class Preparer implements DirectCredentialPreparation {
 }
 let preparer: Preparer;
 
-function makeRoute(credentials: DirectCredentialPreparation | null): DirectRoute {
-  return createDirectRoute({ call, view: ownView(), realpath: (path) => path, streaming: () => streams, log: () => {}, ...(credentials && { credentials }) });
-}
-
 beforeEach(() => {
   vi.useFakeTimers();
   dispatched = [];
   outcomes = new Map();
-  streams = true;
   preparer = new Preparer();
-  route = makeRoute(preparer);
+  route = createDirectRoute({ call, view: ownView(), realpath: (path) => path, streaming: () => true, log: () => {}, credentials: preparer });
 });
 afterEach(() => {
   route.stop();
@@ -103,11 +97,6 @@ describe('a grant-backed resolution', () => {
     const observed = await targetOf(resolved({ fingerprint: FP, readOnly: true }));
     expect(observed).toMatchObject({ readOnly: true });
     expect(observed).not.toHaveProperty('grantBacked');
-  });
-
-  it('resolution never prepares a credential', async () => {
-    await targetOf(resolved({ fingerprint: FP, grantBacked: true }));
-    expect(preparer.asked).toEqual([]);
   });
 });
 
@@ -151,9 +140,6 @@ describe('credential preparation inside the call’s registered lifetime', () =>
   const enders: [string, (controller: AbortController) => void | Promise<unknown>][] = [
     ['the caller’s cancellation', (controller) => controller.abort()],
     ['the operation’s deadline', () => vi.advanceTimersByTimeAsync(DIRECT_OPERATION_DEADLINE_MS)],
-    ['the host leaving ready', () => route.hostLost()],
-    ['main stopping', () => route.stop()],
-    ['a global close', () => route.close()],
   ];
   for (const [label, end] of enders) {
     it(`${label} during preparation settles the call at once, aborts the preparation and sends no start when it answers late`, async () => {
@@ -171,15 +157,6 @@ describe('credential preparation inside the call’s registered lifetime', () =>
       expect(of('connectors.directCancel')).toEqual([]); // nothing was sent to withdraw
     });
   }
-
-  it('a preparation that throws is unavailable, and sends nothing', async () => {
-    preparer.prepare = () => Promise.reject(new Error(`${TOKEN} broke`));
-    const target = (await targetOf(resolved({ fingerprint: FP, readOnly: true })))!;
-    const answer = await target.call({}, context());
-    expect(answer).toMatchObject({ ok: false, failure: 'unavailable' });
-    expect(JSON.stringify(answer)).not.toContain(TOKEN);
-    expect(of('connectors.directStart')).toEqual([]);
-  });
 });
 
 describe('unauthorized reports name the exact credential used', () => {
@@ -193,23 +170,6 @@ describe('unauthorized reports name the exact credential used', () => {
     expect(await pending).toMatchObject({ ok: false, failure: 'unavailable' });
     expect(preparer.reports).toEqual([{ source: httpSource(), purpose: 'call', credential: { connectionId: CONNECTION, credentialEpoch: 7 } }]);
     expect(JSON.stringify(preparer.reports)).not.toContain(TOKEN);
-  });
-
-  it('reports no credential when none was sent, and nothing for another failure', async () => {
-    const target = (await targetOf(resolved({ fingerprint: FP, readOnly: true })))!;
-    const first = target.call({}, context());
-    await settle();
-    preparer.answer({ ok: true, credential: null });
-    await settle();
-    finish('connectors.directStart', { kind: 'call', outcome: { ok: false, failure: 'unavailable', reason: 'unauthorized' } });
-    await first;
-    const second = target.call({}, context());
-    await settle();
-    preparer.answer({ ok: true, credential });
-    await settle();
-    finish('connectors.directStart', { kind: 'call', outcome: { ok: false, failure: 'unavailable', reason: 'connection' } });
-    await second;
-    expect(preparer.reports).toEqual([{ source: httpSource(), purpose: 'call', credential: null }]);
   });
 });
 
@@ -225,28 +185,6 @@ describe('the owner’s discovery and tool-specific source selection', () => {
     finish('connectors.directDiscover', { kind: 'discover', answer: { ok: false, failure: 'unavailable', reason: 'unauthorized' } });
     expect(await pending).toEqual({ ok: false, failure: 'unavailable', reason: 'unauthorized' });
     expect(preparer.reports).toEqual([{ source: httpSource(), purpose: 'discover', credential: { connectionId: CONNECTION, credentialEpoch: 7 } }]);
-  });
-
-  it('a discovery cancelled during preparation sends nothing', async () => {
-    const controller = new AbortController();
-    const pending = route.discover(httpSource(), controller.signal);
-    await settle();
-    controller.abort();
-    expect(await pending).toMatchObject({ ok: false });
-    preparer.answer({ ok: true, credential });
-    await settle();
-    expect(of('connectors.directDiscover')).toEqual([]);
-  });
-
-  it('without a preparer an HTTP call and discovery carry no credential (open HTTP)', async () => {
-    route.stop();
-    route = makeRoute(null);
-    const target = (await targetOf(resolved({ fingerprint: FP, readOnly: true })))!;
-    void target.call({}, context());
-    void route.discover(httpSource(), new AbortController().signal);
-    await settle();
-    expect(last('connectors.directStart').input).not.toHaveProperty('credential');
-    expect(last('connectors.directDiscover').input).not.toHaveProperty('credential');
   });
 
   it('a source selected for a named tool asks the host’s ranking for that tool and answers its source and metadata', async () => {

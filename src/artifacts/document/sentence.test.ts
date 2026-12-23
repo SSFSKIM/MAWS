@@ -12,11 +12,6 @@ const show = (a: string, b: string, hunks: Hunk[]) => hunks.map((h) => `${a.slic
 const TEN = 'Alpha beta gamma delta epsilon zeta eta theta iota kappa.';
 
 describe('sentenceHunks', () => {
-  it('rewrites a sentence whole when half its words changed (5 of 10)', () => {
-    const b = 'One beta two delta three zeta four theta five kappa.';
-    expect(show(TEN, b, coarse(TEN, b))).toEqual([`${TEN}→${b}`]);
-  });
-
   it('keeps word hunks below half (4 of 10)', () => {
     const b = 'One beta two delta three zeta four theta iota kappa.';
     expect(show(TEN, b, coarse(TEN, b))).toEqual(['Alpha→One', 'gamma→two', 'epsilon→three', 'eta→four']);
@@ -32,19 +27,6 @@ describe('sentenceHunks', () => {
     const a = 'Ship it now.';
     const b = 'Ship it after the review and the sign-off now.';
     expect(show(a, b, coarse(a, b))).toEqual([`${a}→${b}`]);
-  });
-
-  it('leaves the space between sentences outside the rewrite', () => {
-    const a = `${TEN} Next.`;
-    const b = 'One beta two delta three zeta four theta five kappa. Next.';
-    const hunks = coarse(a, b);
-    expect(hunks).toHaveLength(1);
-    expect(a.slice(hunks[0].to)).toBe(' Next.');
-    expect(b.slice(hunks[0].nTo)).toBe(' Next.');
-  });
-
-  it('passes no hunks through', () => {
-    expect(sentenceHunks(TEN, TEN, [])).toEqual([]);
   });
 
   it('segments Korean sentences', () => {

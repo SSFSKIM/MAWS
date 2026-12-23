@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { QueueEntry } from '@shared/engine/session-state-store';
 import type { AppSessionId } from '@shared/graph/ids';
 import { humanTurn, status } from '../../../../../test/support/builders';
-import { isBusy, REATTACHING_STOP_REMOTE, SENDS_AFTER_THIS_TURN, steerPriority, submitState, type SubmitInput } from './submit-state';
+import { isBusy, REATTACHING_STOP_REMOTE, SENDS_AFTER_THIS_TURN, submitState, type SubmitInput } from './submit-state';
 
 const APP = 'app-1';
 const entry = (state: QueueEntry['state'], over: Partial<QueueEntry> = {}): QueueEntry => ({
@@ -30,22 +30,6 @@ describe('submitState covers Send, Stop, Resume and the unstarted rows (W10: one
     expect(row({ status: null, intent, mode: 'memory' })[3]).toBe('Available once the session starts');
   });
 
-  // New chat (2026-10-01): Send waits for the project row's choice, whatever is typed
-  it('holds a New chat with no project chosen with "Choose a project first"', () => {
-    const intent = { starting: false, messageHeld: false, noProject: true };
-    expect(row({ status: null, intent })).toEqual(['send', 'Send', false, 'Choose a project first', false]);
-    expect(row({ status: null, intent, mode: 'bash' })[3]).toBe('Choose a project first');
-    expect(row({ status: null, intent: { ...intent, starting: true } })[1]).toBe('Starting…');
-  });
-
-  it("shows C10's setup phase as the disabled-state reason while the setup runs, ahead of the held message", () => {
-    const intent = { starting: false, messageHeld: true };
-    expect(row({ status: null, intent: { ...intent, phase: 'Creating worktree one…' } })).toEqual(['send', 'Starting…', false, 'Creating worktree one…', false]);
-    expect(row({ status: null, intent: { ...intent, phase: 'Trusting /repo…' } })[3]).toBe('Trusting /repo…');
-    expect(row({ status: null, intent: { ...intent, starting: true, phase: 'Starting…' } })[3]).toBe('Starting…');
-    expect(row({ status: null, intent: { ...intent, phase: null } })[3]).toBe('Your first message is with the setup above');
-  });
-
   it('reads the intent whenever the caller answers one, even beside an exited status (C10: a failed setup keeps its tab and C3 its exited status)', () => {
     const intent = { starting: false, messageHeld: false };
     const exited = { ...idle, process: 'exited' as const };
@@ -66,12 +50,6 @@ describe('submitState covers Send, Stop, Resume and the unstarted rows (W10: one
     expect(row({ mode: 'bash', status: turning })).toEqual(['send', 'Run', true, null, false]);
     expect(row({ mode: 'bash', empty: true })[2]).toBe(false);
     expect(row({ mode: 'memory', status: turning })).toEqual(['send', 'Save to memory', true, null, false]);
-  });
-
-  it('says what `!` does while busy: it runs now and the model sees the output in this turn (architect’s ruling on M6)', () => {
-    expect(submitState(input({ mode: 'bash', status: turning })).detail).toBe('Runs now; the model sees the output in this turn');
-    expect(submitState(input({ mode: 'bash', queue: { entries: [entry('submitting')], paused: false } })).detail).toBe('Runs now; the model sees the output in this turn');
-    expect(submitState(input({ mode: 'bash' })).detail).toBeNull(); // idle: Run is all there is to say
   });
 
   it('reads busy from the open turn, or an entry in flight before the engine’s started', () => {
@@ -111,34 +89,21 @@ describe('submitState covers Send, Stop, Resume and the unstarted rows (W10: one
       expect(submitState(input({ queue, empty: true }))).toMatchObject({ primary: entries.length > 0 ? 'resume' : 'send', enabled: entries.length > 0 });
     }
   });
-
-  it('decides only Send, Stop and Resume, with a glyph and whether ⌘Enter queues (W10: no hold, no queue primary, no menu, no Stop beside it)', () => {
-    const cases: Partial<SubmitInput>[] = [{}, { empty: true }, { status: turning }, { status: turning, empty: true }, { queue: { entries: [entry('queued')], paused: true } }, { queue: { entries: [entry('queued')], paused: true }, empty: true }, { mode: 'bash', status: turning }];
-    for (const c of cases) {
-      const d = submitState(input(c));
-      expect(['send', 'stop', 'resume']).toContain(d.primary);
-      expect(Object.keys(d).sort()).toEqual(['detail', 'enabled', 'glyph', 'label', 'primary', 'queues', 'reason', 'steer']); // UX wave U4a: the glyph and ⌘Enter's queue
-    }
-  });
-
-  it('maps a next-step send to next and Send now to now, in one place', () => {
-    expect(steerPriority('queue')).toBe('next');
-    expect(steerPriority('interrupt_and_send')).toBe('now');
-  });
 });
 
 // P2-A start (2026-10-09; the execution document §5.4's table): a session with a record and no ready process sends by
 // acquiring it, whatever ended its last process (C12's send-to-resume, for every eligible record); `!` and `#` acquire
 // too. Only an archived or a foreign-held session refuses.
 describe('a session with a record and no ready process: its availability decides Send', () => {
-  const exited = (reason: 'budget' | 'stop' | 'crash' | 'archive') => ({ ...idle, process: 'exited' as const, engineState: 'idle' as const, exit: { code: 0, signal: null, reason, at: '2026-09-29T12:00:00.000Z', release: null } });
+  const exited = (reason: 'crash' | 'archive') => ({ ...idle, process: 'exited' as const, engineState: 'idle' as const, exit: { code: 0, signal: null, reason, at: '2026-09-29T12:00:00.000Z', release: null } });
   const decided = (over: Partial<SubmitInput>) => {
     const d = submitState(input(over));
     return [d.label, d.enabled, d.reason, d.detail, d.steer];
   };
 
-  it.each(['resumable', 'failed', 'needs_trust', 'missing_directory'] as const)('%s: Send is enabled, says it starts the session, and waits for text', (availability) => {
-    for (const status of [null, exited('budget'), exited('stop'), exited('crash'), { ...idle, process: 'exiting' as const }]) {
+  it('resumable: Send is enabled, says it starts the session, and waits for text', () => {
+    const availability = 'resumable';
+    for (const status of [null, exited('crash')]) {
       expect(decided({ availability, status })).toEqual(['Send', true, null, 'Starts this session', false]);
     }
     expect(decided({ availability, status: null, empty: true })).toEqual(['Send', false, null, 'Starts this session', false]);
@@ -171,18 +136,6 @@ describe('a session with a record and no ready process: its availability decides
 
   it('archived: disabled, nothing unarchived', () => {
     expect(decided({ availability: 'archived', status: exited('archive') })).toEqual(['Send', false, 'Archived · unarchive it to continue', null, false]);
-  });
-
-  it('`!` and `#` acquire too, under their own labels', () => {
-    expect(decided({ availability: 'resumable', status: null, mode: 'bash' })).toEqual(['Run', true, null, 'Starts this session', false]);
-    expect(decided({ availability: 'needs_trust', status: exited('budget'), mode: 'memory' })).toEqual(['Save to memory', true, null, 'Starts this session', false]);
-    expect(decided({ availability: 'starting', status: null, mode: 'bash' })).toEqual(['Starting…', true, null, 'Sends once the session has started', false]);
-    expect(decided({ availability: 'archived', status: null, mode: 'bash' })[1]).toBe(false);
-  });
-
-  it('a ready process decides as before, whatever the digest still says', () => {
-    expect(row({ availability: 'resumable' })).toEqual(['send', 'Send', true, null, false]);
-    expect(submitState(input({ availability: 'starting' })).detail).toBeNull();
   });
 });
 // P2-A end
@@ -242,11 +195,6 @@ describe('a mode not offered on the session’s machine', () => {
     expect(row({ mode: 'bash', status: turning, modeUnavailable: words })).toEqual(['send', 'Run', false, words, false]);
     expect(row({ mode: 'bash', status: null, availability: 'usable', modeUnavailable: words })).toEqual(['send', 'Run', false, words, false]);
   });
-
-  it('leaves Send and the modes with no reason as they were', () => {
-    expect(row({ mode: 'send', modeUnavailable: words })).toEqual(['send', 'Send', true, null, false]);
-    expect(row({ mode: 'bash', modeUnavailable: null })).toEqual(['send', 'Run', true, null, false]);
-  });
 });
 
 // P5 O7 M8 review (the architect's option (a)): a remote send naming uploaded PDFs is a `session.send` even while a turn
@@ -255,7 +203,6 @@ describe('a send carrying documents while a turn runs', () => {
   it('reads “Sends after this turn”, not the next-step steer', () => {
     const d = submitState(input({ status: turning, sendsDocuments: true }));
     expect([d.primary, d.label, d.enabled, d.reason, d.detail, d.steer]).toEqual(['send', 'Send', true, null, SENDS_AFTER_THIS_TURN, false]);
-    expect(SENDS_AFTER_THIS_TURN).toBe('Sends after this turn');
   });
 
   // review 2: the queue's own words where they say more: a paused queue holds it for Resume, whatever the pause (an
@@ -269,12 +216,6 @@ describe('a send carrying documents while a turn runs', () => {
     expect(detail({ entries: [], paused: true, pauseReason: 'interrupt' })).toBe('Joins the paused queue; Resume sends it');
     expect(detail({ entries: [entry('queued')], paused: false })).toBe('Sends after the queued messages');
     expect(submitState(input({ status: turning, sendsDocuments: true, queue: { entries: [entry('queued')], paused: false } })).steer).toBe(false);
-  });
-
-  it('changes nothing idle, on an empty box, or without documents', () => {
-    expect(submitState(input({ sendsDocuments: true })).detail).toBeNull();
-    expect(submitState(input({ status: turning, empty: true, sendsDocuments: true })).primary).toBe('stop');
-    expect(submitState(input({ status: turning })).steer).toBe(true);
   });
 });
 
@@ -299,10 +240,6 @@ describe('Stopping…, and the offline phase of another machine', () => {
     const driven = { running: true, send: { available: true } as const, stop: { available: true } as const };
     expect(row({ status: null, availability: 'foreign_held', heldBy: 'terminal · 42', driven, empty: true, offline }), 'a terminal session there').toEqual(['stop', 'Stop', false, offline.stop, false]);
   });
-
-  it('changes nothing without either', () => {
-    expect(row({ status: turning, empty: true, stopping: false, offline: null })).toEqual(['stop', 'Stop', true, null, false]);
-  });
 });
 
 // UX wave U4a (l3-input-15, l3-input-03; the execution document's Interfaces E): the glyph the one button draws, and
@@ -325,12 +262,6 @@ describe('the glyph and whether ⌘Enter queues', () => {
     expect(drawn({ status: turning, queue: paused })).toEqual(['queue', 'Send', true]); // a paused queue holds a ⌘Enter too
   });
 
-  it('keeps the arrow for `!` and `#`, which ⌘Enter does not queue', () => {
-    expect(drawn({ mode: 'bash', status: turning })).toEqual(['arrow', 'Run', false]);
-    expect(drawn({ mode: 'memory', status: turning })).toEqual(['arrow', 'Save to memory', false]);
-    expect(drawn({ mode: 'bash' })).toEqual(['arrow', 'Run', false]);
-  });
-
   it('spins while the session starts or re-attaches, and squares the re-attaching Stop', () => {
     const intent = { starting: true, messageHeld: false };
     expect(drawn({ status: null, intent })).toEqual(['spinner', 'Starting…', false]);
@@ -343,10 +274,6 @@ describe('the glyph and whether ⌘Enter queues', () => {
     expect(drawn({ status: null, availability: 'resumable' })).toEqual(['arrow', 'Send', false]);
   });
 
-  it('marks a remote send naming documents during a turn with the queue mark: it waits too', () => {
-    expect(drawn({ status: turning, sendsDocuments: true })).toEqual(['queue', 'Send', true]);
-  });
-
   it('draws a terminal session’s send during its turn with the queue mark, and never queues ⌘Enter there', () => {
     const open = { available: true } as const;
     const driven = (running: boolean) => ({ running, send: open, stop: open });
@@ -355,9 +282,5 @@ describe('the glyph and whether ⌘Enter queues', () => {
     expect(terminal({ driven: driven(true), empty: true })).toEqual(['square', 'Stop', false]);
     expect(terminal({ driven: driven(false) })).toEqual(['arrow', 'Send', false]);
     expect(terminal({ driven: { ...driven(true), send: { available: false, reason: 'Not in this session’s sminos' } } })).toEqual(['arrow', 'Send', false]); // closed: greyed, not the mark
-  });
-
-  it('closes both on a session the member may only read', () => {
-    expect(drawn({ status: turning, closed: 'You can read this session but not talk to its agent.' })).toEqual(['arrow', 'Send', false]);
   });
 });

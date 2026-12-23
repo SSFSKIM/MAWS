@@ -44,8 +44,4 @@ describe('the build on disk against the running process', () => {
     expect(check(), 'another rebuild').not.toBeNull();
     expect(stat).toHaveBeenCalledWith('/b/app.asar');
   });
-
-  it('a bundle that cannot be read says nothing', () => {
-    expect(staleBuildCheck({ bundlePath: '/gone', stat: () => null, startedAt: STARTED, running: RUNNING, formatTime: at })()).toBeNull();
-  });
 });

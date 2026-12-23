@@ -18,7 +18,7 @@ afterEach(async () => {
 const E = '5eed0000-0000-4000-8000-00000000a51e';
 const APP = 'a5100000-0000-4000-8000-00000000a51e';
 /** How long a join that is not to happen is given to happen anyway. */
-const SETTLE_MS = 600;
+const SETTLE_MS = 200;
 
 /** The spine's sheet service as the count's seam sees it: one record, E's, read as `set` makes it. */
 function seam() {

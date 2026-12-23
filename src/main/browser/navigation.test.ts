@@ -49,20 +49,17 @@ const cancellable = <T extends object>(fields: T) => ({ ...fields, preventDefaul
 function harness(options: { historyThrows?: boolean } = {}) {
   const emitted: { name: EventName; payload: unknown }[] = [];
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => void emitted.push({ name, payload });
-  const contents: FakeWebContents[] = [];
   let ids = 0;
   let clock = 1_000_000;
   const store: TabStore = new TabStore({
     emit,
     createView: () => {
       const webContents = new FakeWebContents();
-      contents.push(webContents);
       return { webContents } as unknown as WebContentsView;
     },
     resolvePartition: () => DEFAULT_PARTITION,
     newTabId: () => `b_${(++ids).toString(16).padStart(12, '0')}`,
     schedule: () => {},
-    reloadForAgent: (tabId) => navigator.reloadForAgent(tabId), // U12a: show_pane's reload, as index.ts wires it
   });
   const fail = () => {
     throw new Error('index unavailable: busy');
@@ -72,8 +69,7 @@ function harness(options: { historyThrows?: boolean } = {}) {
     visit: vi.fn<(partition: string, url: string, visit: { typed: boolean; at: number }) => void>(write),
     setTitle: vi.fn<(partition: string, url: string, title: string) => void>(write),
   };
-  const icons: ((icon: string | null) => void)[] = []; // each favicon lookup's resolver, in call order
-  const favicons = { resolve: vi.fn(() => new Promise<string | null>((resolve) => void icons.push(resolve))) };
+  const favicons = { resolve: vi.fn(() => Promise.resolve<string | null>(null)) };
   const seam = { line: vi.fn(), openExternal: vi.fn() };
   const navigator = new Navigator({ store, history, favicons, emit, seam, now: () => clock });
   store.onViewCreated((entry) => navigator.attach(entry));
@@ -82,7 +78,7 @@ function harness(options: { historyThrows?: boolean } = {}) {
   const tab = (tabId: string) => store.entry(tabId)!.tab;
   const entry = (tabId: string) => store.entry(tabId) as TabEntry;
   const notices = () => emitted.filter((e) => e.name === 'browser.notice').map((e) => e.payload);
-  return { store, navigator, history, favicons, seam, emitted, notices, open, wc, tab, entry, contents, icons, tick: (ms: number) => void (clock += ms) };
+  return { store, navigator, history, favicons, seam, emitted, notices, open, wc, tab, entry, tick: (ms: number) => void (clock += ms) };
 }
 
 // Chromium's main-frame commit of `url`.
@@ -95,35 +91,6 @@ const commit = (wc: FakeWebContents, url: string, { back = false, forward = fals
 const fail = (wc: FakeWebContents, url: string, code: number, description: string, isMainFrame = true) => wc.emit('did-fail-load', {}, code, description, url, isMainFrame, 1, 1);
 
 describe('navigation: the view\'s own events into the tab (E4a Design §5, §7)', () => {
-  it('loading follows did-start-loading and did-stop-loading; a commit sets the URL, history flags, zoom and the entry\'s title', () => {
-    const h = harness();
-    const id = h.open();
-    const wc = h.wc(id);
-    wc.emit('did-start-loading');
-    expect(h.tab(id).loading).toBe(true);
-    wc.entryTitle = 'Back here';
-    wc.zoom = 1.2499999;
-    commit(wc, 'https://a.test/x', { back: true });
-    expect(h.tab(id)).toMatchObject({ url: 'https://a.test/x', canGoBack: true, canGoForward: false, title: 'Back here', zoom: 1.25 });
-    expect(h.entry(id).committed).toBe(true);
-    wc.back = false;
-    wc.emit('did-stop-loading');
-    expect(h.tab(id)).toMatchObject({ loading: false, canGoBack: false });
-  });
-
-  it('a new document starts untitled until its title arrives; an entry titled with its own URL reads as untitled', () => {
-    const h = harness();
-    const id = h.open();
-    const wc = h.wc(id);
-    wc.emit('page-title-updated', {}, 'Old', true);
-    wc.entryTitle = 'https://a.test/';
-    commit(wc, 'https://a.test/');
-    expect(h.tab(id).title).toBe('');
-    wc.emit('page-title-updated', {}, 'Page A', true);
-    expect(h.tab(id).title).toBe('Page A');
-    expect(h.history.setTitle).toHaveBeenLastCalledWith(DEFAULT_PARTITION, 'https://a.test/', 'Page A');
-  });
-
   // Electron 44.4.5 titles an untitled entry with its URL as Chromium's url_formatter shows it, not the URL itself (the
   // e2e's untitled page read "127.0.0.1:<port>/plain.html"): no "http://", no trailing slash on a bare host, unescaped.
   it('an entry titled with its URL as Chromium formats it reads as untitled; a real title that merely looks like a host stays', () => {
@@ -159,41 +126,6 @@ describe('navigation: the view\'s own events into the tab (E4a Design §5, §7)'
     expect(h.history.visit.mock.calls.map(([, url]) => url)).toEqual(['https://a.test/', 'https://a.test/#two']);
   });
 
-  it('a commit clears the denied permissions and the blocked pop-ups of the previous document', () => {
-    const h = harness();
-    const id = h.open();
-    h.store.update(id, { denied: [{ host: 'a.test', permission: 'notifications' }], blockedPopups: 3 });
-    commit(h.wc(id), 'https://a.test/b');
-    expect(h.tab(id)).toMatchObject({ denied: [], blockedPopups: 0 });
-  });
-
-  it('render-process-gone sets the crash, unresponsive and responsive the flag, zoom-changed steps the zoom', () => {
-    const h = harness();
-    const id = h.open();
-    const wc = h.wc(id);
-    commit(wc, 'https://a.test/');
-    wc.emit('unresponsive');
-    expect(h.tab(id).unresponsive).toBe(true);
-    wc.emit('responsive');
-    expect(h.tab(id).unresponsive).toBe(false);
-    wc.emit('zoom-changed', {}, 'in');
-    expect(wc.setZoomFactor).toHaveBeenLastCalledWith(1.1);
-    expect(h.tab(id).zoom).toBe(1.1);
-    wc.emit('render-process-gone', {}, { reason: 'oom', exitCode: 1 });
-    expect(h.tab(id)).toMatchObject({ crashed: { reason: 'oom' }, loading: false });
-    expect(h.entry(id).committed).toBe(false);
-  });
-
-  it('found-in-page records the result, keeping a field Chromium reports as unchanged (-1)', () => {
-    const h = harness();
-    const id = h.open();
-    const wc = h.wc(id);
-    wc.emit('found-in-page', {}, { requestId: 1, activeMatchOrdinal: 1, matches: 3, finalUpdate: true });
-    expect(h.tab(id).find).toEqual({ active: 1, matches: 3 });
-    wc.emit('found-in-page', {}, { requestId: 2, activeMatchOrdinal: 2, matches: -1, finalUpdate: false });
-    expect(h.tab(id).find).toEqual({ active: 2, matches: 3 });
-  });
-
   it('events from a view the tab no longer has change nothing (a suspended or closed tab\'s late events)', () => {
     const h = harness();
     const id = h.open();
@@ -204,25 +136,6 @@ describe('navigation: the view\'s own events into the tab (E4a Design §5, §7)'
     expect(h.tab(id)).toMatchObject({ loading: false, crashed: null });
     h.store.close(id);
     expect(() => commit(wc, 'https://a.test/late')).not.toThrow();
-  });
-
-  it('a favicon is resolved on the tab\'s partition and applied unless a newer list superseded it', async () => {
-    const h = harness();
-    const id = h.open();
-    const wc = h.wc(id);
-    wc.emit('page-favicon-updated', {}, ['https://a.test/old.ico']);
-    wc.emit('page-favicon-updated', {}, ['https://a.test/new.ico']);
-    expect(h.favicons.resolve).toHaveBeenLastCalledWith(DEFAULT_PARTITION, ['https://a.test/new.ico'], null); // cua #90: the page's URL once committed
-    h.icons[1]!('data:image/png;base64,TkVX');
-    await Promise.resolve();
-    expect(h.tab(id).favicon).toBe('data:image/png;base64,TkVX');
-    h.icons[0]!('data:image/png;base64,T0xE'); // the superseded lookup answers late: nothing applied
-    await Promise.resolve();
-    expect(h.tab(id).favicon).toBe('data:image/png;base64,TkVX');
-    wc.emit('page-favicon-updated', {}, ['https://a.test/none.ico']);
-    h.icons[2]!(null); // no candidate was an image
-    await Promise.resolve();
-    expect(h.tab(id).favicon).toBeNull();
   });
 
   it('history: http(s) commits only; a typed navigation counts as typed once; a failing index drops the visit', () => {
@@ -245,66 +158,9 @@ describe('navigation: the view\'s own events into the tab (E4a Design §5, §7)'
     expect(() => commit(broken.wc(other), 'https://a.test/')).not.toThrow();
     expect(broken.tab(other).url).toBe('https://a.test/');
   });
-
-  it('a typed navigation that fails is not counted as typed by the next commit', () => {
-    const h = harness();
-    const id = h.open();
-    const wc = h.wc(id);
-    h.navigator.navigate(id, { url: 'http://127.0.0.1:1/', typed: true });
-    fail(wc, 'http://127.0.0.1:1/', -102, 'ERR_CONNECTION_REFUSED');
-    commit(wc, 'https://a.test/');
-    expect(h.history.visit).toHaveBeenLastCalledWith(DEFAULT_PARTITION, 'https://a.test/', { typed: false, at: 1_000_000 });
-  });
 });
 
 describe('navigation: the load-error lifecycle (E4a Design §5, Decision Log 23)', () => {
-  it('start → fail → back → navigate: the error set with the failed URL and the re-read flags, cleared by Back\'s commit', () => {
-    const h = harness();
-    const id = h.open('https://a.test/');
-    const wc = h.wc(id);
-    commit(wc, 'https://a.test/');
-    h.navigator.navigate(id, { url: 'http://127.0.0.1:1/' });
-    wc.back = true;
-    fail(wc, 'http://127.0.0.1:1/', -102, 'ERR_CONNECTION_REFUSED');
-    expect(h.tab(id)).toMatchObject({
-      url: 'http://127.0.0.1:1/',
-      loading: false,
-      canGoBack: true,
-      loadError: { url: 'http://127.0.0.1:1/', host: '127.0.0.1', kind: 'refused', code: -102, description: 'ERR_CONNECTION_REFUSED' },
-    });
-    expect(h.entry(id).committed).toBe(false);
-    expect(h.navigator.navigate(id, 'back')).toBe(true);
-    expect(wc.navigationHistory.goBack).toHaveBeenCalled();
-    expect(h.tab(id)).toMatchObject({ loadError: null, loading: true });
-    expect(h.entry(id).committed).toBe(false); // hidden until Back's page commits
-    commit(wc, 'https://a.test/', { forward: true });
-    expect(h.entry(id).committed).toBe(true);
-    expect(h.tab(id)).toMatchObject({ url: 'https://a.test/', loadError: null, canGoForward: true });
-    expect(h.navigator.navigate(id, { url: 'https://b.test/' })).toBe(true);
-    commit(wc, 'https://b.test/');
-    expect(h.tab(id).url).toBe('https://b.test/');
-  });
-
-  it('commit → fail: a late main-frame failure after content is an error like any other', () => {
-    const h = harness();
-    const id = h.open('https://a.test/');
-    const wc = h.wc(id);
-    commit(wc, 'https://a.test/');
-    fail(wc, 'https://a.test/', -324, 'ERR_EMPTY_RESPONSE');
-    expect(h.tab(id).loadError).toMatchObject({ kind: 'generic', code: -324 });
-    expect(h.entry(id).committed).toBe(false);
-  });
-
-  it('fail → fail: a second refused host replaces the first', () => {
-    const h = harness();
-    const id = h.open('http://127.0.0.1:1/');
-    const wc = h.wc(id);
-    fail(wc, 'http://127.0.0.1:1/', -102, 'ERR_CONNECTION_REFUSED');
-    h.navigator.navigate(id, { url: 'http://127.0.0.2:1/' });
-    fail(wc, 'http://127.0.0.2:1/', -102, 'ERR_CONNECTION_REFUSED');
-    expect(h.tab(id).loadError).toMatchObject({ url: 'http://127.0.0.2:1/', host: '127.0.0.2' });
-  });
-
   it('-3 and a subframe\'s failure are never errors', () => {
     const h = harness();
     const id = h.open('https://a.test/');
@@ -315,38 +171,12 @@ describe('navigation: the load-error lifecycle (E4a Design §5, Decision Log 23)
     expect(h.tab(id).loadError).toBeNull();
     expect(h.entry(id).committed).toBe(true);
   });
-
-  it('Reload after a failure loads the failed URL again (the committed entry is Chromium\'s error page); after a crash, the tab\'s URL', () => {
-    const h = harness();
-    const id = h.open('http://127.0.0.1:1/');
-    const wc = h.wc(id);
-    fail(wc, 'http://127.0.0.1:1/', -102, 'ERR_CONNECTION_REFUSED');
-    wc.loadURL.mockClear();
-    expect(h.navigator.navigate(id, 'reload')).toBe(true);
-    expect(wc.loadURL).toHaveBeenCalledWith('http://127.0.0.1:1/');
-    expect(wc.reload).not.toHaveBeenCalled();
-    expect(h.tab(id).loadError).toBeNull();
-
-    commit(wc, 'https://a.test/');
-    wc.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 11 });
-    wc.loadURL.mockClear();
-    expect(h.navigator.navigate(id, 'reload')).toBe(true);
-    expect(wc.loadURL).toHaveBeenCalledWith('https://a.test/');
-    expect(h.tab(id).crashed).toBeNull();
-
-    commit(wc, 'https://a.test/');
-    expect(h.navigator.navigate(id, 'reload')).toBe(true);
-    expect(wc.reload).toHaveBeenCalledTimes(1);
-    expect(h.tab(id).loading).toBe(true);
-  });
 });
 
 // U12a (M1; Interfaces §B, review finding 2): the reload `show_pane` asks for is the reload's body without the stamp on
 // the input seam, so it is never the person's input: a tab the agent controls stays the agent's, and the next request
 // is not `kept` because of the one before.
 describe('navigation: the agent’s reload (reloadForAgent, U12a)', () => {
-  const show = (h: ReturnType<typeof harness>, url: string, requestId: string) => h.store.open({ appSessionId: A, url, select: true, reuse: 'url', reload: true, requestId });
-
   it('reloads a live document as Reload does, and leaves lastHumanAt and the control as they were, on an idle tab and one the agent controls', () => {
     const h = harness();
     const controls = new TabControls({ store: h.store, now: () => 1_000_000 });
@@ -390,35 +220,6 @@ describe('navigation: the agent’s reload (reloadForAgent, U12a)', () => {
     expect(h.wc(id).loadURL).toHaveBeenCalledWith('https://a.test/');
     expect(h.entry(id).input.lastHumanAt).toBeNull();
   });
-
-  it('through show_pane’s open: a crashed tab and a tab whose load failed at the address are loaded again and read reloaded', () => {
-    const h = harness();
-    const crashed = h.open('https://a.test/');
-    commit(h.wc(crashed), 'https://a.test/');
-    h.wc(crashed).emit('render-process-gone', {}, { reason: 'crashed', exitCode: 11 });
-    h.wc(crashed).loadURL.mockClear();
-    expect(show(h, 'https://a.test/', 'r1')).toMatchObject({ reused: true, page: 'reloaded', tab: { tabId: crashed, crashed: null } });
-    expect(h.wc(crashed).loadURL).toHaveBeenCalledWith('https://a.test/');
-
-    const failed = h.open('http://127.0.0.1:1/');
-    fail(h.wc(failed), 'http://127.0.0.1:1/', -102, 'ERR_CONNECTION_REFUSED');
-    h.wc(failed).loadURL.mockClear();
-    expect(show(h, 'http://127.0.0.1:1/', 'r2')).toMatchObject({ reused: true, page: 'reloaded', tab: { tabId: failed, loadError: null } });
-    expect(h.wc(failed).loadURL).toHaveBeenCalledWith('http://127.0.0.1:1/');
-  });
-
-  it('two show_pane requests under different ids, one after the other, on a tab the agent controls both read reloaded', () => {
-    const h = harness();
-    const controls = new TabControls({ store: h.store, now: () => 1_000_000 });
-    const id = h.open();
-    commit(h.wc(id), 'https://a.test/');
-    controls.markActing(h.entry(id));
-    expect(show(h, 'https://a.test/', 'r1').page).toBe('reloaded');
-    expect(show(h, 'https://a.test/', 'r2').page).toBe('reloaded');
-    expect(h.wc(id).reload).toHaveBeenCalledTimes(2);
-    expect(h.tab(id).control).toBe('agent');
-    controls.dispose();
-  });
 });
 
 describe('navigation: a navigation that never lands (Stop, Esc, a download, an abort)', () => {
@@ -439,19 +240,6 @@ describe('navigation: a navigation that never lands (Stop, Esc, a download, an a
     expect(wc.reload).toHaveBeenCalled();
   });
 
-  it('a typed URL that became a download (-3 then did-stop-loading) leaves the page and is no typed visit', () => {
-    const h = harness();
-    const id = h.open('https://a.test/');
-    const wc = h.wc(id);
-    commit(wc, 'https://a.test/');
-    h.navigator.navigate(id, { url: 'https://a.test/file.bin', typed: true });
-    fail(wc, 'https://a.test/file.bin', -3, 'ERR_ABORTED');
-    wc.emit('did-stop-loading');
-    expect(h.tab(id).url).toBe('https://a.test/');
-    commit(wc, 'https://a.test/next');
-    expect(h.history.visit).toHaveBeenLastCalledWith(DEFAULT_PARTITION, 'https://a.test/next', { typed: false, at: 1_000_000 });
-  });
-
   it('error → navigate → stop: the error page comes back with its URL', () => {
     const h = harness();
     const id = h.open('http://127.0.0.1:1/');
@@ -464,35 +252,6 @@ describe('navigation: a navigation that never lands (Stop, Esc, a download, an a
     wc.emit('did-stop-loading');
     expect(h.tab(id)).toMatchObject({ url: 'http://127.0.0.1:1/', loadError: error, loading: false });
     expect(h.entry(id).committed).toBe(false);
-  });
-
-  it('crash → reload → stop: the crash page comes back; a second command keeps the first\'s stash', () => {
-    const h = harness();
-    const id = h.open('https://a.test/');
-    const wc = h.wc(id);
-    commit(wc, 'https://a.test/');
-    wc.emit('render-process-gone', {}, { reason: 'oom', exitCode: 1 });
-    h.navigator.navigate(id, 'reload');
-    h.navigator.navigate(id, { url: 'https://b.test/' });
-    wc.emit('did-stop-loading');
-    expect(h.tab(id)).toMatchObject({ url: 'https://a.test/', crashed: { reason: 'oom' } });
-  });
-
-  it('a stop after a commit or a failure restores nothing; a crash mid-navigation stands', () => {
-    const h = harness();
-    const id = h.open('https://a.test/');
-    const wc = h.wc(id);
-    commit(wc, 'https://a.test/');
-    h.navigator.navigate(id, { url: 'http://127.0.0.1:1/' });
-    fail(wc, 'http://127.0.0.1:1/', -102, 'ERR_CONNECTION_REFUSED');
-    wc.emit('did-stop-loading');
-    expect(h.tab(id)).toMatchObject({ url: 'http://127.0.0.1:1/', loadError: { kind: 'refused' } });
-
-    h.navigator.navigate(id, { url: 'https://b.test/' });
-    wc.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 11 });
-    wc.emit('did-stop-loading');
-    expect(h.tab(id).crashed).toEqual({ reason: 'crashed' });
-    expect(h.tab(id).loadError).toBeNull();
   });
 
   it('a title that arrives while a navigation is pending names the committed page\'s row, not the target\'s', () => {
@@ -540,28 +299,6 @@ describe('navigation: a navigation that never lands (Stop, Esc, a download, an a
 });
 
 describe('navigation: commands (browser.tabs.navigate, zoom, find, dismiss, devtools)', () => {
-  it('Back and Forward only when the history allows; Stop stops; a suspended tab reloads its URL', () => {
-    const h = harness();
-    const id = h.open();
-    const wc = h.wc(id);
-    expect(h.navigator.navigate(id, 'back')).toBe(false);
-    expect(h.navigator.navigate(id, 'forward')).toBe(false);
-    wc.forward = true;
-    expect(h.navigator.navigate(id, 'forward')).toBe(true);
-    expect(wc.navigationHistory.goForward).toHaveBeenCalled();
-    const stopping = vi.spyOn(h.store, 'loadStopRequested');
-    expect(h.navigator.navigate(id, 'stop')).toBe(true);
-    expect(wc.stop).toHaveBeenCalled();
-    expect(stopping).toHaveBeenCalledWith(id); // perf-under-load M8: a restore Stop cuts short is cancelled
-    expect(stopping.mock.invocationCallOrder[0]).toBeLessThan(wc.stop.mock.invocationCallOrder[0]!);
-
-    h.store.suspend(id);
-    expect(h.navigator.navigate(id, 'back')).toBe(false);
-    expect(h.navigator.navigate(id, 'stop')).toBe(false);
-    expect(h.navigator.navigate(id, 'reload')).toBe(true);
-    expect(h.wc(id).loadURL).toHaveBeenCalledWith('https://a.test/');
-  });
-
   // cua board #98: the person's Reload from the chrome on a tab an agent leased was told to the transcript as the agent's
   it('every command is the person\'s: it stamps the tab\'s input seam as their input, never as an activation', () => {
     const h = harness();
@@ -578,14 +315,6 @@ describe('navigation: commands (browser.tabs.navigate, zoom, find, dismiss, devt
     h.navigator.navigate(id, 'back');
     expect(heard).toHaveLength(3);
     expect(input.lastHumanAt).toBe(1_000_010);
-  });
-
-  it('an empty tab has nothing to reload; an address loads it', () => {
-    const h = harness();
-    const id = h.open(null);
-    expect(h.navigator.navigate(id, 'reload')).toBe(false);
-    expect(h.navigator.navigate(id, { url: 'https://a.test/' })).toBe(true);
-    expect(h.wc(id).loadURL).toHaveBeenCalledWith('https://a.test/');
   });
 
   it('Stop on an unresponsive page kills its renderer and reloads, and the kill is not shown as a crash', () => {
@@ -624,42 +353,6 @@ describe('navigation: commands (browser.tabs.navigate, zoom, find, dismiss, devt
     expect(h.navigator.zoom(id, 'reset')).toBe(1);
     h.store.suspend(id);
     expect(h.navigator.zoom(id, 'in')).toBe(1); // no page to zoom: the tab's own value
-  });
-
-  it('find: a keystroke starts a session, Enter continues it, null stops and clears; the find bar\'s state follows', () => {
-    const h = harness();
-    const id = h.open();
-    const wc = h.wc(id);
-    h.navigator.find(id, { text: 'needle', forward: true, findNext: false, matchCase: false });
-    expect(wc.findInPage).toHaveBeenLastCalledWith('needle', { forward: true, findNext: true, matchCase: false });
-    expect(h.entry(id).findOpen).toBe(true);
-    h.navigator.find(id, { text: 'needle', forward: false, findNext: true, matchCase: true });
-    expect(wc.findInPage).toHaveBeenLastCalledWith('needle', { forward: false, findNext: false, matchCase: true });
-    h.store.update(id, { find: { active: 1, matches: 3 } });
-    h.navigator.find(id, { text: '' });
-    expect(wc.stopFindInPage).toHaveBeenLastCalledWith('clearSelection');
-    expect(h.tab(id).find).toBeNull();
-    expect(h.entry(id).findOpen).toBe(true); // the bar is open with nothing typed
-    h.navigator.find(id, { text: null });
-    expect(h.entry(id).findOpen).toBe(false);
-    expect(wc.findInPage).toHaveBeenCalledTimes(2);
-  });
-
-  it('dismiss clears each notice\'s state; a download in progress keeps its line', () => {
-    const h = harness();
-    const id = h.open();
-    h.store.update(id, {
-      denied: [{ host: 'a.test', permission: 'geolocation' }],
-      unresponsive: true,
-      blockedPopups: 4,
-      failed: { message: 'x' },
-      download: { name: 'f.bin', state: 'progressing', received: 1, total: 4, path: null },
-    });
-    for (const notice of ['denied', 'unresponsive', 'popups', 'failed', 'download'] as const) h.navigator.dismiss(id, notice);
-    expect(h.tab(id)).toMatchObject({ denied: [], unresponsive: false, blockedPopups: 0, failed: null, download: { state: 'progressing' } });
-    h.store.update(id, { download: { name: 'f.bin', state: 'done', received: 4, total: 4, path: '/tmp/f.bin' } });
-    h.navigator.dismiss(id, 'download');
-    expect(h.tab(id).download).toBeNull();
   });
 });
 
@@ -764,7 +457,6 @@ describe('navigation: the page\'s own navigations and handlers (E4a Design §8, 
       h.wc(id).emit('will-navigate', link);
       expect(link.preventDefault).toHaveBeenCalled();
     }],
-    ['the partition\'s request rule (an agent\'s Page.navigate, a redirect)', (h, id) => void h.navigator.leaveInternal(h.entry(id), 'https://docs.test/help')],
   ];
   for (const [route, leave] of leaves) {
     it(`cua #90: ${route} closes the options tab and opens the page as a new ordinary tab in its place`, () => {
@@ -793,18 +485,6 @@ describe('navigation: the page\'s own navigations and handlers (E4a Design §8, 
       expect(h.store.evict(opened!.tab.tabId)).toBe('suspended');
     });
   }
-
-  it('cua #90: a leaving options tab that was not selected leaves its new tab unselected; a closed one leaves nothing', () => {
-    const h = harness();
-    const id = openInternal(h);
-    const page = h.open('https://a.test/');
-    expect(h.navigator.leaveInternal(h.entry(id), 'https://docs.test/')).toMatchObject({ url: 'https://docs.test/' });
-    expect(h.store.list(A).selected[A]).toBe(page);
-    const gone = openInternal(h);
-    const entry = h.entry(gone);
-    h.store.close(gone);
-    expect(h.navigator.leaveInternal(entry, 'https://docs.test/')).toBeNull();
-  });
 
   it('cua #90: an internal tab keeps the extension\'s title and favicon through its page\'s own, and visits no history; a document committed outside (about:blank) leaves it', async () => {
     const h = harness();

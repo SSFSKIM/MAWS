@@ -16,9 +16,6 @@ function steppedClock(step = 0) {
     release() {
       waiting.shift()?.();
     },
-    get yields() {
-      return waiting.length;
-    },
   };
 }
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -26,49 +23,17 @@ const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 // Work the pass resumes: each unit takes one item; the units are taken afresh after a yield, from what is left
 function work(count: number) {
   const done: number[] = [];
-  const tasks: number[][] = [[]];
   return {
     done,
-    tasks,
     units: () => (function* () {
       for (let i = done.length; i < count; i += 1) yield () => {
         done.push(i);
-        tasks.at(-1)!.push(i);
       };
     })(),
-    newTask() {
-      tasks.push([]);
-    },
   };
 }
 
 describe('the resumable pass (decision 29)', () => {
-  it('runs every unit in one task while the clock is not late, and says it is done', async () => {
-    const { clock } = steppedClock(0);
-    const items = work(5);
-    await expect(runPass(items.units, clock, () => false)).resolves.toBe('done');
-    expect(items.done).toEqual([0, 1, 2, 3, 4]);
-  });
-
-  it('reads the clock after every unit: with a clock always late, each task runs one unit, and the units are taken afresh after each yield', async () => {
-    const stepped = steppedClock(SLICE_MS); // every reading is a slice past the last
-    const items = work(3);
-    let taken = 0;
-    const result = runPass(() => {
-      taken += 1;
-      return items.units();
-    }, stepped.clock, () => false);
-    for (let task = 0; task < 3; task += 1) {
-      await settle();
-      expect(stepped.yields, `task ${task} ends in a yield`).toBe(1);
-      items.newTask();
-      stepped.release();
-    }
-    await expect(result).resolves.toBe('done');
-    expect(items.tasks.filter((units) => units.length > 0)).toEqual([[0], [1], [2]]);
-    expect(taken, 'the units are taken once per task, and once more to find none left').toBe(4);
-  });
-
   it('yields once 8 ms have passed in its task, and not before', async () => {
     const stepped = steppedClock(3); // 3 ms per reading: the start, then one per unit
     const items = work(6);

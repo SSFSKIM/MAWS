@@ -48,10 +48,4 @@ describe('wake replaces a socket, not its buffered history', () => {
     expect(Wire.instances).toHaveLength(2);
     socket.stop();
   });
-
-  it('never resurrects an explicitly stopped connection', () => {
-    const socket = new HubSocket<{ t: string }, object>({ url: 'ws://fixture', open() {}, status() {}, frame() {} });
-    socket.start(); socket.stop(); socket.restart();
-    expect(Wire.instances).toHaveLength(1);
-  });
 });

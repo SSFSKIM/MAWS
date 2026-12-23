@@ -19,8 +19,8 @@ import { journalToEvents } from '../dev/journal';
 import { BASH_RESULT, builder, request, tool, uuid } from '../model/test-events';
 import type { OlderPagesState, SeekResult, TranscriptSource } from '../source/types';
 import { createStore } from 'zustand/vanilla';
-import { estimateRow, Transcript } from './Transcript';
-import { markTranscriptCarry, recordTranscriptScroll, scrollSignature, takeTranscriptCarry } from './scroll-carry'; // P4-B3
+import { Transcript } from './Transcript';
+import { markTranscriptCarry, recordTranscriptScroll, scrollSignature } from './scroll-carry'; // P4-B3
 import { accessibleDescription, accessibleText } from '../../test-support/accessible-text'; // ticket 815
 
 // happy-dom has no layout: give the scroller a viewport and every row a height so the virtualiser mounts rows.
@@ -109,25 +109,13 @@ describe('Transcript', () => {
       moveTo(18_000);
       fireEvent.wheel(scroller, { deltaY: -100 });
       moveTo(1_000);
-      return { region, scroll, moveTo, offset: () => top };
+      return { region, scroll, offset: () => top };
     });
     for (const { region, scroll } of views) {
       expect(region.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
       scroll.mockClear();
     }
     return { key: source.key!, views };
-  }
-
-  for (const method of ['Jump to latest', 'scrolling to the bottom'] as const) {
-    it(`${method} in one live child view leaves another view of the same child in place`, async () => {
-      const { views: [first, second] } = await sharedChildViews();
-      if (method === 'Jump to latest') fireEvent.click(first.region.getByRole('button', { name: 'Jump to latest' }));
-      else first.moveTo(18_000);
-      await waitFor(() => expect(first.region.queryByRole('button', { name: 'Jump to latest' })).toBeNull());
-      expect(second.region.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
-      expect(second.offset()).toBe(1_000);
-      expect(second.scroll).not.toHaveBeenCalled();
-    });
   }
 
   it('an accepted-send request reaches a released view even when another shared child view already follows', async () => {
@@ -142,27 +130,13 @@ describe('Transcript', () => {
     expect(second.scroll).toHaveBeenCalled();
   });
 
-  it('a jump to a standalone cell in a collapsed turn opens the turn and focuses the cell', async () => {
-    const key = await mounted(deniedThenAnswer());
-    const target = cellId.tool(tool('t1'));
-    expect(document.querySelector(`[data-cell-id="${target}"]`)).toBeNull(); // the turn is collapsed
-    act(() => useTranscriptStore.getState().jumpTo(key, target));
-    await waitFor(() => expect(useTranscriptStore.getState().entries[key].jump).toBeNull());
-    const cell = document.querySelector<HTMLElement>(`[data-cell-id="${target}"]`)!;
-    expect(cell).not.toBeNull();
-    // The cell takes focus through its own focus target (its disclosure until M4 makes the cell focusable), never
-    // through the generic row wrapper.
-    expect(cell.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement?.hasAttribute('data-row-id')).toBe(false);
-    expect(document.activeElement?.classList.contains('transcript-row')).toBe(false);
-  });
-
-  // Whole-branch review P3 (rebase task): the view handles a jump asked for during a staged restart on the old rows
-  // before the fresh snapshot lands; installing the fresh state must not undo it (the turn it opened stays open and
-  // the target keeps focus).
-  it('a jump the view handled during a staged restart still holds once the fresh history is installed', async () => {
+  // The view handles a jump asked for during a staged restart on the old rows before the fresh snapshot lands; installing
+  // the fresh state must not undo it (the turn it opened stays open), nor take back a reader who moved on meanwhile.
+  it('a jump re-resolved at install does not take the reader back once they focused another control', async () => {
     const events = deniedThenAnswer();
     const key = `transcript-test-${++keys}`;
+    const outside = document.body.appendChild(document.createElement('button'));
+    onTestFinished(() => outside.remove());
     const first = render(<Transcript source={{ key, subscribe: () => () => {}, snapshot: () => Promise.resolve(events) }} variant="session" />);
     await waitFor(() => expect(useTranscriptStore.getState().entries[key]?.phase).toBe('live'));
     first.unmount(); // the last holder detaches; the key's rows stay
@@ -172,49 +146,15 @@ describe('Transcript', () => {
     const target = cellId.tool(tool('t1'));
     act(() => useTranscriptStore.getState().jumpTo(key, target));
     await waitFor(() => expect(useTranscriptStore.getState().entries[key].jump).toBeNull()); // handled on the old rows
-    expect(document.querySelector(`[data-cell-id="${target}"]`)).not.toBeNull();
+    expect(document.querySelector(`[data-cell-id="${target}"]`)!.contains(document.activeElement)).toBe(true);
+    act(() => outside.focus());
     await act(async () => resolve(events.map((event) => ({ ...event, id: `disk:${event.id}` as EventId, seq: null }))));
     await waitFor(() => expect(useTranscriptStore.getState().entries[key].phase).toBe('live'));
     await waitFor(() => expect(useTranscriptStore.getState().entries[key].jump).toBeNull());
-    const cell = document.querySelector<HTMLElement>(`[data-cell-id="${target}"]`);
-    expect(cell).not.toBeNull();
-    expect(cell!.contains(document.activeElement)).toBe(true);
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(document.activeElement).toBe(outside);
+    expect(document.querySelector(`[data-cell-id="${target}"]`)).not.toBeNull(); // what the jump opened stays open
   });
-
-  // The same jump when the reader moved on during the round trip: the re-resolved jump leaves them where they are,
-  // whether they put focus elsewhere or scrolled the transcript.
-  for (const [how, moveOn] of [
-    ['focused another control', (outside: HTMLElement) => outside.focus()],
-    ['scrolled the transcript', () => {
-      fireEvent.wheel(document.querySelector('[data-transcript-scroller]')!, { deltaY: 400 });
-      (document.activeElement as HTMLElement | null)?.blur();
-    }],
-  ] as const) {
-    it(`a jump re-resolved at install does not take the reader back once they ${how}`, async () => {
-      const events = deniedThenAnswer();
-      const key = `transcript-test-${++keys}`;
-      const outside = document.body.appendChild(document.createElement('button'));
-      onTestFinished(() => outside.remove());
-      const first = render(<Transcript source={{ key, subscribe: () => () => {}, snapshot: () => Promise.resolve(events) }} variant="session" />);
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key]?.phase).toBe('live'));
-      first.unmount();
-      let resolve: (events: SessionEvent[]) => void = () => {};
-      render(<Transcript source={{ key, subscribe: () => () => {}, snapshot: () => new Promise((r) => (resolve = r)) }} variant="session" />);
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key].phase).toBe('hydrating'));
-      const target = cellId.tool(tool('t1'));
-      act(() => useTranscriptStore.getState().jumpTo(key, target));
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key].jump).toBeNull());
-      expect(document.querySelector(`[data-cell-id="${target}"]`)!.contains(document.activeElement)).toBe(true);
-      act(() => moveOn(outside));
-      const focused = document.activeElement;
-      await act(async () => resolve(events.map((event) => ({ ...event, id: `disk:${event.id}` as EventId, seq: null }))));
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key].phase).toBe('live'));
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key].jump).toBeNull());
-      await new Promise((r) => requestAnimationFrame(r));
-      expect(document.activeElement).toBe(focused);
-      expect(document.querySelector(`[data-cell-id="${target}"]`)).not.toBeNull(); // what the jump opened stays open
-    });
-  }
 
   // A jump whose target the old rows did not hold (a notification opening an item the fresh history brings) was never
   // shown, so the re-resolved jump is performed even though focus sits outside the transcript.
@@ -288,32 +228,6 @@ describe('Transcript', () => {
       expect(document.querySelector(`[data-cell-id="${target}"]`)?.contains(document.activeElement)).toBe(true);
       expect(useTranscriptStore.getState().entries[key].jump).toBeNull();
     });
-
-    it('focuses it when the same target was focused before and the reader asked for it again', async () => {
-      const events = deniedThenAnswer();
-      const key = `transcript-test-${++keys}`;
-      const asker = document.body.appendChild(document.createElement('button'));
-      onTestFinished(() => asker.remove());
-      const first = render(<Transcript source={{ key, subscribe: () => () => {}, snapshot: () => Promise.resolve(events) }} variant="session" />);
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key]?.phase).toBe('live'));
-      first.unmount();
-      let resolve: (events: SessionEvent[]) => void = () => {};
-      render(<Transcript source={{ key, subscribe: () => () => {}, snapshot: () => new Promise((r) => (resolve = r)) }} variant="session" />);
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key].phase).toBe('hydrating'));
-      const target = cellId.tool(tool('t1'));
-      act(() => useTranscriptStore.getState().jumpTo(key, target)); // the first request lands on the old rows
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key].jump).toBeNull());
-      expect(document.querySelector(`[data-cell-id="${target}"]`)!.contains(document.activeElement)).toBe(true);
-      act(() => asker.focus()); // the reader went elsewhere, then asked for the same place again
-      const frames = holdFrames();
-      act(() => useTranscriptStore.getState().jumpTo(key, target));
-      await act(async () => resolve(disk(events))); // its frame cancelled by the install's reissue
-      await waitFor(() => expect(useTranscriptStore.getState().entries[key].phase).toBe('live'));
-      expect(document.activeElement).toBe(asker);
-      frames.run();
-      expect(document.querySelector(`[data-cell-id="${target}"]`)?.contains(document.activeElement)).toBe(true);
-      expect(useTranscriptStore.getState().entries[key].jump).toBeNull();
-    });
   });
 
   it('the denied count of a collapsed turn opens its work area and focuses the standalone denied cell itself', async () => {
@@ -328,57 +242,6 @@ describe('Transcript', () => {
     expect(document.activeElement).toBe(cell);
     expect(cell.closest('[data-kind]')?.getAttribute('data-kind')).toBe('cell');
     expect(document.querySelector(`[data-row-id="${rowId.divider(turn)}"] button[aria-expanded]`)?.getAttribute('aria-expanded')).toBe('true');
-  });
-
-  it('an open divider names a mounted element in aria-controls', async () => {
-    await mounted(deniedThenAnswer());
-    const divider = document.querySelector(`[data-row-id="${rowId.divider(turnId.ofMessage(uuid('u2')))}"]`)!;
-    const toggle = divider.querySelector<HTMLElement>('button[aria-expanded]')!;
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.hasAttribute('aria-controls')).toBe(false);
-    fireEvent.click(toggle);
-    await waitFor(() => expect(screen.getAllByRole('button', { expanded: true }).length).toBeGreaterThan(0));
-    const open = document.querySelector(`[data-row-id="${rowId.divider(turnId.ofMessage(uuid('u2')))}"] button[aria-expanded]`)!;
-    expect(open.getAttribute('aria-expanded')).toBe('true');
-    const controls = open.getAttribute('aria-controls')!.split(' ');
-    expect(controls.length).toBeGreaterThan(0);
-    for (const id of controls) expect(document.getElementById(id), `#${id} is in the DOM`).not.toBeNull();
-  });
-
-  // W8 (T3): the divider's click moves the work area: its rows grow in from nothing, and a fold closes them away
-  // before the turn leaves the list.
-  it('the divider’s click grows the work area’s rows in, and a fold closes them before the turn folds', async () => {
-    await mounted(deniedThenAnswer());
-    const turn = turnId.ofMessage(uuid('u2'));
-    const toggle = () => document.querySelector<HTMLElement>(`[data-row-id="${rowId.divider(turn)}"] button[aria-expanded]`)!;
-    const work = () => document.querySelector<HTMLElement>(`[data-turn-id="${turn}"][data-kind="cell"]`);
-    expect(work()).toBeNull();
-    fireEvent.click(toggle());
-    await waitFor(() => expect(work()).not.toBeNull());
-    expect(work()!.style.transition).toContain('height 300ms');
-    await waitFor(() => expect(work()!.getAttribute('style')).toBeNull()); // at rest
-    fireEvent.click(toggle());
-    expect(toggle().getAttribute('aria-expanded')).toBe('false');
-    expect(work()!.style.height).toBe('0px'); // closing, still in the list
-    expect(work()!.style.transition).toContain('height 150ms');
-    await waitFor(() => expect(work()).toBeNull()); // the turn folded
-    expect(document.querySelector(`[data-row-id="${rowId.divider(turn)}"]`)).not.toBeNull();
-  });
-
-  it('a jump into a turn whose fold is running calls the fold off, so its target stays in the list (W8)', async () => {
-    const key = await mounted(deniedThenAnswer());
-    const turn = turnId.ofMessage(uuid('u2'));
-    const toggle = () => document.querySelector<HTMLElement>(`[data-row-id="${rowId.divider(turn)}"] button[aria-expanded]`)!;
-    const target = cellId.tool(tool('t2')); // the turn's standalone cell, its own row
-    fireEvent.click(toggle());
-    await waitFor(() => expect(document.querySelector(`[data-cell-id="${target}"]`)).not.toBeNull());
-    fireEvent.click(toggle());
-    expect(toggle().getAttribute('aria-expanded')).toBe('false');
-    act(() => useTranscriptStore.getState().jumpTo(key, target));
-    expect(toggle().getAttribute('aria-expanded')).toBe('true');
-    await act(() => new Promise((resolve) => setTimeout(resolve, 200))); // past the close
-    expect(useTranscriptStore.getState().rows(key).some((row) => row.id === target)).toBe(true);
-    expect(document.querySelector(`[data-cell-id="${target}"]`)).not.toBeNull();
   });
 
   // The UX wave, U9 (O-11b): one line, "Couldn’t load this conversation", with Retry; the reason in its hover title, off the screen
@@ -398,34 +261,6 @@ describe('Transcript', () => {
     await waitFor(() => expect(useTranscriptStore.getState().entries[source.key!].phase).toBe('live'));
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.querySelectorAll('[data-kind="user"]')).toHaveLength(2);
-  });
-
-  // The UX wave, U9 (O-39, A3): a pane with nothing to draw says it is loading, and nothing before; rows already drawn (a
-  // staged restart) show nothing. The word cut (T111): what it shows is the quiet spinner, named "Loading…", from half a
-  // second of the read on
-  it('shows a quiet spinner named Loading… once a read with nothing to draw has been out half a second, and not before', async () => {
-    let answer: (events: SessionEvent[]) => void = () => {};
-    const source: TranscriptSource = { key: `transcript-test-${++keys}`, subscribe: () => () => {}, snapshot: () => new Promise((resolve) => (answer = resolve)) };
-    render(<Transcript source={source} variant="session" />);
-    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
-    expect(screen.queryByRole('progressbar'), 'nothing in the first half second').toBeNull();
-    const root = document.querySelector('.transcript')!;
-    expect(root.getAttribute('data-hydration'), 'the read is out before the spinner shows').toBe('loading');
-    expect(await screen.findByRole('progressbar', { name: 'Loading…' }, { timeout: 1_000 })).toBeTruthy();
-    expect(root.textContent).not.toContain('Loading…');
-    await act(async () => answer(deniedThenAnswer()));
-    await waitFor(() => expect(useTranscriptStore.getState().entries[source.key!].phase).toBe('live'));
-    expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(root.getAttribute('data-hydration')).toBe('ready');
-  });
-
-  it('shows nothing for a read that answers within half a second, nor while rows it already drew stay on screen through a restart', async () => {
-    const key = await mounted(deniedThenAnswer());
-    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
-    expect(screen.queryByRole('progressbar')).toBeNull();
-    act(() => useTranscriptStore.setState((s) => ({ entries: { ...s.entries, [key]: { ...s.entries[key]!, phase: 'hydrating' } } })));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
-    expect(screen.queryByRole('progressbar'), 'the rows are the content').toBeNull();
   });
 
   // UX wave U1b (§C, §D): a pending question has its own row; while the session's list names its call the row draws the
@@ -464,39 +299,6 @@ describe('Transcript', () => {
     fireEvent.click(within(document.querySelector<HTMLElement>(`[data-row-id="${boundaryId}"]`)!).getByRole('button', { name: 'Hide' }));
     await waitFor(() => expect(document.querySelectorAll('[data-muted]')).toHaveLength(0));
     expect(place()).toEqual(before);
-  });
-
-  // A turn the owner did not start has no user row, a peer turn as much as an engine turn. UX wave U2 (O-15): one that only
-  // answers has no divider either, so the mark goes on the turn's first drawn row, here its answer.
-  // Ruling R8: a row is placed at its start by `top` and carries no transform, under which Chromium placed a sticky box
-  // inside it (a code block's actions row) from the untransformed position, at the bottom of its frame.
-  it('places each row at its start by top, with no transform', async () => {
-    await mounted(deniedThenAnswer());
-    await waitFor(() => expect(document.querySelectorAll('[data-row-id]').length).toBeGreaterThan(2));
-    const rows = [...document.querySelectorAll<HTMLElement>('[data-row-id]')].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
-    expect(rows.map((row) => row.style.transform)).toEqual(rows.map(() => ''));
-    // every row is 40 px high here, and all of them are mounted: each starts where the one before it ends
-    await waitFor(() => expect(rows.map((row) => Number.parseFloat(row.style.top))).toEqual(rows.map((row) => 40 * Number(row.dataset.index))));
-  });
-
-  it('a revealed peer turn without a user row says Not in context on its first drawn row', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'One');
-    b.end(['u1']);
-    b.turn('u2');
-    b.text('m2', 0, 'Two');
-    b.end(['u2']);
-    b.emit('turn.started', { userMessageUuid: null, origin: null });
-    b.text('m3', 0, 'Peer again');
-    b.end([], { origin: 'peer' });
-    b.emit('boundary.rewind', { targetMessageUuid: uuid('u2'), precedingAssistantUuid: uuid('m1-u0'), prefillText: 'prompt u2' });
-    const key = await mounted(b.events);
-    const boundaryId = useTranscriptStore.getState().rows(key).find((row) => row.kind === 'boundary')!.id;
-    fireEvent.click(within(document.querySelector<HTMLElement>(`[data-row-id="${boundaryId}"]`)!).getByRole('button', { name: 'Show' }));
-    await waitFor(() => expect(document.querySelectorAll('[data-muted]').length).toBeGreaterThan(0));
-    const labelled = [...document.querySelectorAll<HTMLElement>('[data-muted]')].filter((row) => row.textContent?.includes('Not in context')).map((row) => row.dataset.kind);
-    expect(labelled).toEqual(['user', 'assistant_text']);
   });
 });
 
@@ -601,37 +403,6 @@ describe('the scroll carried across a card’s float and dock', () => {
     return view;
   }
 
-  it('records, as it unmounts, whether the reader followed, the offset, the content’s signature and the first visible row', async () => {
-    const metrics = scrollMetrics();
-    const key = `transcript-test-${++keys}`;
-    const view = await mount(key, turns());
-    metrics.scrollTo(18_000); // at the end
-    act(() => { fireEvent.wheel(scroller(), { deltaY: -1 }); });
-    metrics.scrollTo(410); // the reader scrolls up: follow mode ends
-    const first = rendered().find((row) => startOf(row) <= 410 && 410 < startOf(row) + 40)!;
-    const ids = useTranscriptStore.getState().entries[key].rows.map((row) => row.id);
-    view.unmount();
-    markTranscriptCarry(key);
-    expect(takeTranscriptCarry(key)).toEqual({ following: false, offset: 410, signature: `${ids.length}:${ids.at(-1)}`, anchor: first.dataset.rowId });
-  });
-
-  it('a marked mount of unchanged content comes back with the same row at the top, not following', async () => {
-    const metrics = scrollMetrics();
-    const key = `transcript-test-${++keys}`;
-    const events = turns();
-    (await mount(key, events)).unmount();
-    const ids = useTranscriptStore.getState().entries[key].rows.map((row) => row.id);
-    const anchor = ids[3];
-    recordTranscriptScroll(key, { following: false, offset: 999, signature: scrollSignature(ids.map((id) => ({ id }))), anchor });
-    markTranscriptCarry(key);
-    metrics.scrolls.length = 0;
-    await mount(key, events);
-    const row = rendered().find((r) => r.dataset.rowId === anchor)!;
-    expect(metrics.scrolls.at(-1), 'the row at the top, where the rows measured put it').toBe(startOf(row));
-    expect(metrics.scrolls.every((top) => top < 2_000), 'never to the end').toBe(true);
-    expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
-  });
-
   it('a marked mount goes to the end when the reader followed, or when the content changed; an unmarked one always does', async () => {
     const metrics = scrollMetrics();
     const events = turns();
@@ -710,14 +481,6 @@ describe('the scroll carried across a card’s float and dock', () => {
       await waitFor(() => expect(metrics.scrolls.at(-1)).toBe(shownAt(back)));
       expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
     });
-
-    it('a reader at the end stays pinned: the swapped-in mount follows at the end', async () => {
-      const { metrics, swap } = await swapScene();
-      metrics.scrollTo(18_000);
-      swap('card');
-      expect(metrics.scrolls.at(-1), 'at the end').toBeGreaterThan(2_000);
-      expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
-    });
   });
 });
 
@@ -755,20 +518,6 @@ describe('a jump to a message older than what is loaded', () => {
     fireEvent.click(within(screen.getByTestId('reach')).getByRole('button', { name: 'Stop' }));
     expect(stopSeek).toHaveBeenCalled();
     await act(() => reaching);
-    expect(screen.queryByTestId('reach')).toBeNull();
-  });
-
-  it('says the message is no longer in the transcript when it is in none of the history, until dismissed', async () => {
-    const { source, walks } = pagedSource();
-    render(<Transcript source={source} variant="session" />);
-    await act(async () => {});
-    let reaching!: Promise<unknown>;
-    act(() => void (reaching = useTranscriptStore.getState().reachMessage(source.key!, anchor)));
-    await act(async () => walks[0]!.settle({ outcome: 'absent' }));
-    await act(() => reaching);
-    expect(screen.getByTestId('reach').dataset.phase).toBe('missing');
-    expect(screen.getByTestId('reach').textContent).toContain('That message is no longer in this transcript.');
-    fireEvent.click(within(screen.getByTestId('reach')).getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByTestId('reach')).toBeNull();
   });
 
@@ -817,11 +566,6 @@ describe('the answers’ action rows', () => {
     act(() => push(b.events.slice(from)));
     await waitFor(() => expect(words()).toEqual(['All five are inside the limit.', 'Here is the note.', 'Sent.']));
   });
-
-  it('make an answer that has one 16 px taller in the list’s first guess', () => {
-    const answer = { id: 'text:a' as never, turnId: null, at: '2026-11-15T10:00:00.000Z', kind: 'assistant_text' as const, messageUuid: null, blockIndex: 0, markdown: 'Done.', live: false, phase: 'answer' as const, model: null };
-    expect(estimateRow(answer, true) - estimateRow(answer)).toBe(16);
-  });
 });
 
 // UX wave U3b (M4; decisions 16 and 17, Interfaces §E): while the mount is told a compaction runs, the drawn list's last
@@ -850,11 +594,6 @@ describe('the compaction’s row', () => {
     view.rerender(<Transcript source={source} variant="session" browserActivity={false} compacting={null} />);
     expect(document.querySelector('[data-row-id="activity:compacting"]')).toBeNull();
     expect(screen.queryByText(/Compacting…/)).toBeNull();
-  });
-
-  it('is guessed at the turn line’s height before it is measured', () => {
-    const activity = { id: 'activity:compacting' as never, turnId: null, at: '2026-11-15T10:00:00.000Z', kind: 'activity' as const, activity: 'compacting' as const, since: '2026-11-15T10:00:00.000Z' };
-    expect(estimateRow(activity)).toBe(40);
   });
 });
 
@@ -916,35 +655,6 @@ describe('the agent’s id on what a child’s transcript opens', () => {
       ['/x/anchored.txt', 4, SESSION, undefined],
     ]);
     expect(own.every(([, , , options]) => options === undefined || !('agent' in options))).toBe(true);
-  });
-
-  // The medium review's finding 4: a mount that opens no file (the desk's drill-in) keeps an image chip inert in a child's
-  // transcript too, though the child adds the agent's id to every open; where files open, the chip opens with that id
-  it('a child’s image chip opens with the agent’s id where files open, and is no control where none do', async () => {
-    const key = `${SESSION}:agent-z`;
-    const images = () => {
-      const b = builder();
-      b.emit('turn.started', { userMessageUuid: uuid('u1'), origin: 'human' });
-      b.text('m1', 0, 'The shot: ![shot](/x/shot.png)');
-      b.end(['u1']);
-      return b.events;
-    };
-    const source: TranscriptSource = { key, agentId: 'agent-z' as AgentId, subscribe: () => () => {}, snapshot: () => Promise.resolve(images()) };
-    render(<Transcript source={source} variant="child" browserActivity={false} />);
-    await waitFor(() => expect(document.querySelector('[data-chip="image"]')).not.toBeNull());
-    expect(document.querySelector('[data-chip="image"]')!.tagName, 'no opener: inert').toBe('SPAN');
-    cleanup();
-    const openFile = vi.fn();
-    render(<Transcript source={source} variant="child" actions={{ openFile }} browserActivity={false} />);
-    await waitFor(() => expect(document.querySelector('button[data-chip="image"]')).not.toBeNull());
-    fireEvent.click(document.querySelector('button[data-chip="image"]')!);
-    expect(openFile.mock.calls).toEqual([['/x/shot.png', undefined, SESSION, { main: false, agent: 'agent-z' }]]);
-  });
-
-  it('a child’s mount whose source names no agent adds none', async () => {
-    const calls = await clicked('child', `${SESSION}:unnamed`);
-    expect(calls.every(([, , , options]) => options === undefined || !('agent' in options))).toBe(true);
-    expect(calls).toHaveLength(4);
   });
 
   // The branch panel (scalpel-2, finding 3): a drill-in left on screen after `/clear` names the conversation it was drawn

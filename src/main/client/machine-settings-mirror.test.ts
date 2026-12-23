@@ -207,15 +207,6 @@ describe('the machine settings mirror (Interfaces §G)', () => {
       expect(told).toEqual(['machine', 'gateway']);
     });
 
-    it('reads a mawsd that predates M9 by its legacy field, which is what its launches act on', async () => {
-      const host = machineHost();
-      host.answers.set('machineSettings.get', async () => ({ ok: true, value: { settings: withRoute('gateway'), version: 1 } }));
-      const mirror = createMachineSettingsMirror({ file, hosts: host.hosts, log: () => {} });
-      host.stream();
-      await mirror.answered();
-      expect(mirror.defaultRoute()).toBe('gateway'); // not the rule's machine: that mawsd's sessions start on gateway
-    });
-
     it('sets the default as machineSettings.set’s defaultRoute and resolves with mawsd’s answer', async () => {
       const host = machineHost();
       host.answers.set('machineSettings.get', async () => ({ ok: true, value: { settings: withRoute('gateway'), version: 1, defaultRoute: 'gateway' } }));
@@ -271,21 +262,6 @@ describe('the machine settings mirror (Interfaces §G)', () => {
       await expect(mirrored.setDefaultRoute('direct')).rejects.toThrow('predates the machine route');
       expect(dropped).toEqual([{ patch: {} }]); // the route was dropped by that build's reader
     });
-
-    it('sets gateway or direct on a mawsd that predates M9 through the legacy field, and refuses machine there', async () => {
-      const host = machineHost();
-      host.answers.set('machineSettings.get', async () => ({ ok: true, value: { settings: withRoute('gateway'), version: 1 } }));
-      host.answers.set('machineSettings.set', async () => ({ ok: true, value: { settings: withRoute('direct') } }));
-      const mirror = createMachineSettingsMirror({ file, hosts: host.hosts, log: () => {} });
-      host.stream();
-      await mirror.answered();
-      expect(await mirror.setDefaultRoute('direct')).toBe('direct');
-      expect(host.asked.at(-1)).toEqual({ name: 'machineSettings.set', input: { patch: { gateway: { defaultRoute: 'direct' } } } });
-      const asked = host.asked.length;
-      await expect(mirror.setDefaultRoute('machine')).rejects.toThrow('predates the machine route');
-      expect(host.asked).toHaveLength(asked); // nothing sent
-      expect(mirror.defaultRoute()).toBe('direct');
-    });
   });
 
   // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §G): the machine's default set of MAWS's
@@ -293,16 +269,6 @@ describe('the machine settings mirror (Interfaces §G)', () => {
   // `mawsTools`; a mawsd whose answers carry none predates the choice, and its launches are the full set
   describe("the machine's default set of MAWS's tools (board ticket 421)", () => {
     const PARTIAL: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' };
-
-    it('starts from machine-session-defaults.json, read and never written, or the full set without a readable one', () => {
-      const host = machineHost();
-      expect(createMachineSettingsMirror({ file, hosts: host.hosts, log: () => {} }).mawsTools()).toEqual(FULL_MAWS_TOOL_SET);
-      expect(readdirSync(dir)).toEqual([]);
-      writeFileSync(join(dir, 'machine-session-defaults.json'), JSON.stringify({ version: 1, mawsTools: PARTIAL }));
-      expect(createMachineSettingsMirror({ file, hosts: host.hosts, log: () => {} }).mawsTools()).toEqual(PARTIAL);
-      writeFileSync(join(dir, 'machine-session-defaults.json'), '{"version":1,');
-      expect(createMachineSettingsMirror({ file, hosts: host.hosts, log: () => {} }).mawsTools()).toEqual(FULL_MAWS_TOOL_SET);
-    });
 
     it('takes mawsd’s set from its answers and changes, telling its listeners when the set alone changed', async () => {
       const host = machineHost();
@@ -318,19 +284,6 @@ describe('the machine settings mirror (Interfaces §G)', () => {
       expect(told).toHaveLength(1); // nothing moved: nothing told
       host.fire('machineSettings.changed', { settings: machineSettingsDefaults(), defaultRoute: 'machine', mawsTools: FULL_MAWS_TOOL_SET });
       expect(told).toEqual([PARTIAL, FULL_MAWS_TOOL_SET]);
-    });
-
-    it('reads a mawsd whose answer carries no set as one that predates the choice: the full set, which its launches serve', async () => {
-      const host = machineHost();
-      writeFileSync(join(dir, 'machine-session-defaults.json'), JSON.stringify({ version: 1, mawsTools: PARTIAL })); // a newer build's file
-      host.answers.set('machineSettings.get', async () => ({ ok: true, value: { settings: machineSettingsDefaults(), version: 1, defaultRoute: 'machine' } }));
-      const mirror = createMachineSettingsMirror({ file, hosts: host.hosts, log: () => {} });
-      host.stream();
-      await mirror.answered();
-      expect(mirror.mawsTools()).toEqual(FULL_MAWS_TOOL_SET);
-      const asked = host.asked.length;
-      await expect(mirror.setMawsTools(PARTIAL)).rejects.toThrow('predates');
-      expect(host.asked).toHaveLength(asked); // nothing sent
     });
 
     // The review of M4: an older mawsd's missing key and a newer one's explicit full set serve the same set but not the

@@ -9,16 +9,13 @@
 // any op's text); the provisional text at the target block, growing as the input arrives, before the call runs; the
 // real text replacing it with no sample in which the block shows neither and none in which it shows both (rule 2: the
 // withdrawal and the write's application in one step); a refused batch (the owner changed the target block after the
-// agent's read, so the batch is stale) withdrawn without trace, the blocks and the version list unchanged (rule 3); the
-// composition case (rule 2 under the hold): a batch committed while the owner composes Korean in another block keeps
-// its layer until the composition ends and releases the hold, then swaps without a gap, the owner's text exact; and
-// rule 4: a layer aimed at the block the owner is composing in stays out of that block until the composition ends.
+// agent's read, so the batch is stale) withdrawn without trace, the blocks and the version list unchanged (rule 3). The
+// layer under a composition (rule 2 under the hold, rule 4) is src/artifacts/document/editor/provisional.dom.test.tsx's.
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pieces, recordDrawing, swapOffenders } from './support/document-provisional';
-import { blocksIn, imeStep, PerfSeam, type ReadResult } from './support/document-scale';
-import { keystrokes } from './support/hangul';
+import { PerfSeam, type ReadResult } from './support/document-scale';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { sidebarRow } from './support/sidebar';
 
@@ -94,10 +91,10 @@ const idOf = (read: ReadResult, words: string): string => {
 };
 
 // The agent's read, as a session's `artifact_read` makes it, and the ids of the blocks the specs name.
-async function agentRead(seam: PerfSeam, id: string): Promise<{ revision: number; kickoff: string; budget: string; risks: string }> {
+async function agentRead(seam: PerfSeam, id: string): Promise<{ revision: number; budget: string; risks: string }> {
   const read = await seam.call<ReadResult>(AGENT, 'artifact_read', { artifact: id });
   expect(read.isError, read.text).toBe(false);
-  return { revision: read.result!.revision, kickoff: idOf(read.result!, 'kickoff'), budget: idOf(read.result!, 'budget review'), risks: idOf(read.result!, 'Risks are listed') };
+  return { revision: read.result!.revision, budget: idOf(read.result!, 'budget review'), risks: idOf(read.result!, 'Risks are listed') };
 }
 
 test('the agent’s edit is seen as it is written: presence from the first delta, the provisional text at the target, the swap without a gap, a refused batch withdrawn without trace', async () => {
@@ -175,148 +172,5 @@ test('the agent’s edit is seen as it is written: presence from the first delta
   const versionsAfter = (await ok<{ versions: unknown[] }>(page, 'artifacts.versions', { artifactId: id })).versions.length;
   expect(versionsAfter, 'the history is untouched').toBe(versionsBefore);
   await expect(editor.locator(`[data-agent-editing="${AGENT_NAME}"]`)).toHaveCount(0, { timeout: 20_000 });
-  expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
-});
-
-test('a batch committed while the owner composes Korean elsewhere keeps its layer until the hold releases the write, then swaps without a gap; the composition is untouched', async () => {
-  test.setTimeout(120_000);
-  const { page, seam } = await start();
-  const { id, editor } = await openDocument(page, 'Provisional composition');
-  const { revision, kickoff, budget } = await agentRead(seam, id);
-  const seen = await recordDrawing(page, EDITOR(id));
-
-  // the owner's caret at the end of the first paragraph; a syllable composed and left open (no commit), which holds the
-  // replica's remote frames (the composition hold, X24) for up to its 5 s cap
-  await editor.locator(`[data-id="${kickoff}"]`).click();
-  await page.keyboard.press('End');
-  await expect(editor).toBeFocused();
-  const cdp: CDPSession = await page.context().newCDPSession(page);
-  const steps = keystrokes('한');
-  const toolUseId = 'toolu_provisional_held';
-  try {
-    for (const step of steps.filter((s) => s.kind !== 'commit')) await imeStep(cdp, step, steps);
-    const composingAt = Date.now();
-    const args = { artifact: id, baseRevision: revision, ops: [{ op: 'replace_text', block: budget, old: 'on Friday', new: NEW }] };
-    await seam.stream(AGENT, toolUseId, 'artifact_edit', pieces(JSON.stringify(args), 10), 15);
-    const answer = await seam.call<{ revision: number }>(AGENT, 'artifact_edit', { ...args, toolUseId });
-    expect(answer.isError, answer.text).toBe(false);
-    expect(Date.now() - composingAt, 'the batch landed inside the hold’s cap').toBeLessThan(4_500);
-    // the write is held with the composition: the layer stays, the block still reads the old words
-    await page.waitForTimeout(300);
-    const held = (await seen()).at(-1)!;
-    expect(held.provisional.some((p) => p.id === toolUseId && p.text === NEW), `the layer stays while the owner composes: ${JSON.stringify(held)}`).toBe(true);
-    expect(held.blocks[budget]).toBe('The budget review is on Friday.');
-    expect(held.blocks[kickoff]).toBe('The kickoff is on Monday.한');
-    // the composition ends: the hold releases the write, which lands with the layer's withdrawal in one step
-    await cdp.send('Input.insertText', { text: '한' });
-  } finally {
-    await cdp.detach();
-  }
-  await expect(editor.locator(`[data-id="${budget}"]`)).toHaveText(`The budget review is ${NEW}.`, { timeout: 10_000 });
-  await expect(editor.locator('[data-provisional]')).toHaveCount(0);
-  await expect(editor.locator(`[data-id="${kickoff}"]`)).toHaveText('The kickoff is on Monday.한');
-  const { gaps, doubles } = swapOffenders(await seen(), toolUseId, 'replace_text', budget, NEW);
-  expect(gaps, 'no gap across the hold’s release').toEqual([]);
-  expect(doubles, 'no double across the hold’s release').toEqual([]);
-  expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
-});
-
-test('a layer aimed at the block the owner is composing in stays out of that block until the composition ends (rule 4), and the composed syllable is intact', async () => {
-  test.setTimeout(120_000);
-  const { page, seam } = await start();
-  const { id, editor } = await openDocument(page, 'Provisional same block');
-  const { revision, budget } = await agentRead(seam, id);
-  const seen = await recordDrawing(page, EDITOR(id));
-
-  await editor.locator(`[data-id="${budget}"]`).click();
-  await page.keyboard.press('End');
-  await expect(editor).toBeFocused();
-  const cdp: CDPSession = await page.context().newCDPSession(page);
-  const steps = keystrokes('한');
-  const toolUseId = 'toolu_provisional_same';
-  try {
-    for (const step of steps.filter((s) => s.kind !== 'commit')) await imeStep(cdp, step, steps);
-    const args = { artifact: id, baseRevision: revision, ops: [{ op: 'replace_text', block: budget, old: 'on Friday', new: NEW }] };
-    await seam.stream(AGENT, toolUseId, 'artifact_edit', pieces(JSON.stringify(args), 10), 15);
-    await page.waitForTimeout(300);
-    const composing = await seen();
-    expect(composing.some((s) => s.outlines.includes(AGENT_NAME)), 'presence is drawn on the composing block').toBe(true);
-    expect(composing.every((s) => !s.provisional.some((p) => p.id === toolUseId && p.inBlock === budget)), `nothing of the layer inside the composing block: ${JSON.stringify(composing.filter((s) => s.provisional.length > 0).slice(-2))}`).toBe(true);
-    await cdp.send('Input.insertText', { text: '한' });
-  } finally {
-    await cdp.detach();
-  }
-  // the composition over: the layer appears inside the block (after the quote it replaces), the owner's syllable intact
-  // at the block's end (the recorder reads the block's own words apart from the layer's widget)
-  await expect(editor.locator(`[data-id="${budget}"] [data-provisional="${toolUseId}"]`)).toHaveText(NEW, { timeout: 10_000 });
-  await expect.poll(async () => (await seen()).at(-1)?.blocks[budget]).toBe('The budget review is on Friday.한');
-  const answer = await seam.call<{ revision: number }>(AGENT, 'artifact_edit', { artifact: id, baseRevision: revision, ops: [{ op: 'replace_text', block: budget, old: 'on Friday', new: NEW }], toolUseId });
-  expect(answer.isError, answer.text).toBe(false);
-  await expect(editor.locator(`[data-id="${budget}"]`)).toHaveText(`The budget review is ${NEW}.한`, { timeout: 10_000 });
-  await expect(editor.locator('[data-provisional]')).toHaveCount(0);
-  expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
-});
-
-// U10a (docs/doperpowers/plans/2026-11-12-ux-wave-U10a-unmade-writes.md, decision 15; decision 8 on a real input method):
-// the editor's trailing paragraph waits out a composition. In a document the agent has just left ending with a table, a
-// syllable composed in a paragraph writes no paragraph under the table while it is open or when it ends; the owner's next
-// plain keystroke writes exactly one.
-
-const lastType = async (editor: Locator) => (await blocksIn(editor)).at(-1)?.type;
-const revisionOf = async (page: Page, artifactId: string): Promise<number> => (await ok<{ artifact: { revision: number } }>(page, 'artifacts.get', { artifactId })).artifact.revision;
-
-test('a syllable composed in an agent’s document that ends with a table writes no paragraph under it, while open or at its end; the owner’s next plain keystroke writes exactly one', async () => {
-  test.setTimeout(120_000);
-  const { page, seam } = await start();
-  const { id, editor } = await openDocument(page, 'Provisional table last');
-  const { revision, kickoff, risks } = await agentRead(seam, id);
-  const inserted = await seam.call<{ revision: number }>(AGENT, 'artifact_edit', { artifact: id, baseRevision: revision, ops: [{ op: 'insert', after: risks, markdown: '| Risk | Owner |\n| --- | --- |\n| Vendor delay | Dana |' }] });
-  expect(inserted.isError, inserted.text).toBe(false);
-  await expect.poll(() => lastType(editor), { timeout: 10_000, message: 'the agent’s table is the last block' }).toBe('table');
-  await expect(editor.locator(`[data-agent-editing="${AGENT_NAME}"]`)).toHaveCount(0, { timeout: 20_000 });
-  expect(await revisionOf(page, id), 'the agent’s write alone').toBe(inserted.result!.revision);
-
-  await editor.locator(`[data-id="${kickoff}"]`).click();
-  await page.keyboard.press('End');
-  await expect(editor).toBeFocused();
-  const cdp: CDPSession = await page.context().newCDPSession(page);
-  const steps = keystrokes('한');
-  let composing = -1; // the revision once the open composition's input is durable
-  try {
-    for (const step of steps.filter((s) => s.kind !== 'commit')) await imeStep(cdp, step, steps);
-    await expect(editor.locator(`[data-id="${kickoff}"]`)).toHaveText('The kickoff is on Monday.한');
-    await test.step('while the composition is open there is no paragraph under the table', async () => {
-      for (const until = Date.now() + 1_000; Date.now() < until; ) {
-        expect(await lastType(editor)).toBe('table');
-        await page.waitForTimeout(100);
-      }
-    });
-    // the composed input so far is at the host: what the composition's end writes, if anything, is after this revision
-    await durable(editor);
-    composing = await revisionOf(page, id);
-    await cdp.send('Input.insertText', { text: '한' }); // the composition ends
-  } finally {
-    await cdp.detach();
-  }
-  await test.step('when it ends the syllable is intact and nothing is written: still no paragraph, in the editor and at the host', async () => {
-    await expect(editor.locator(`[data-id="${kickoff}"]`)).toHaveText('The kickoff is on Monday.한');
-    await durable(editor);
-    for (const until = Date.now() + 1_500; Date.now() < until; ) {
-      expect(await revisionOf(page, id), 'nothing written at the composition’s end').toBe(composing);
-      expect(await lastType(editor)).toBe('table');
-      await page.waitForTimeout(250);
-    }
-    const read = await seam.call<ReadResult>(AGENT, 'artifact_read', { artifact: id });
-    expect(read.isError, read.text).toBe(false);
-    expect(read.result!.markdown.trimEnd(), 'the host’s copy ends with the table').toMatch(/\n\^[0-9a-z]+$/); // a table's marker stands on a line of its own
-  });
-  await test.step('the owner’s next plain keystroke brings exactly one paragraph under the table, in the same write', async () => {
-    await page.keyboard.type('.');
-    // the table, then one empty paragraph and nothing after it
-    await expect.poll(async () => (await blocksIn(editor)).slice(-2).map((block) => `${block.type}:${block.text}`), { timeout: 10_000 }).toEqual(['table:RiskOwnerVendor delayDana', 'paragraph:']);
-    await durable(editor);
-    await expect(editor.locator(`[data-id="${kickoff}"]`)).toHaveText('The kickoff is on Monday.한.');
-    expect(await revisionOf(page, id), 'the keystroke and its paragraph are one revision').toBe(composing + 1);
-  });
   expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
 });

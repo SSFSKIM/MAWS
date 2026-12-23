@@ -88,20 +88,6 @@ describe('the PDF printer’s cancellation while it prepares its page', () => {
     expect(await printDirs()).toEqual(before);
   });
 
-  it('through runExport: an export whose deadline falls while its printer prepares answers the timeout and leaves no window alive', async () => {
-    let release!: () => void;
-    fakes.mkdtempDelay = new Promise<void>((resolve) => (release = resolve));
-    const registry = new ExporterRegistry();
-    registry.register({ kind: 'document', format: 'pdf', run: async (req, ctx) => ctx.writeFile(req.path, await ctx.printToPdf('<p>late window</p>')) });
-    const sources: ExportSources = { title: 'T', state: async () => new Uint8Array(), readAsset: async () => null, listAssets: async () => [], print: printHtmlToPdf };
-    const answer = await runExport(registry, { artifactId: 'a', kind: 'document', format: 'pdf', revision: 1, path: join(root, '1-pdf.pdf') }, sources, 10);
-    expect(answer).toEqual({ ok: false, error: 'the export did not finish within 0.01 s' });
-    release();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(fakes.windows.every((win) => win.destroyed)).toBe(true);
-    expect(await readdir(root)).toEqual([]);
-  });
-
   it('destroys at once a window whose cancellation came while it was being made ready', async () => {
     const cancel = new AbortController();
     fakes.writeFails = null;

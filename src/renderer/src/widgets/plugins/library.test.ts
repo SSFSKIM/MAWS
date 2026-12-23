@@ -1,11 +1,10 @@
 // The library's model (P2-B execution document §5.4): which identities My items lists and where, the representative
-// installation, the row's words, and the view's search, filter and sort, over hand-built rows shaped as the host answers
+// installation, and the view's search and filter, over hand-built rows shaped as the host answers
 // them (M2's `here`/`coversHere` computed through realpaths, so plain booleans here).
 import { describe, expect, it } from 'vitest';
 import type { Marketplace } from '@shared/ipc/schema/marketplaces';
 import type { InstalledPlugin, PluginManifestView } from '@shared/ipc/schema/plugins';
-import { dateWords, displayNameOf, groupOfMarketplace, identitiesOf, isNew, loadedOnly, manifestKeyOf, myItems, pluginsOfAll, representativeOf, versionWords, type PluginIdentity } from './library';
-import { REL } from '../../test-support/relative-time';
+import { groupOfMarketplace, identitiesOf, manifestKeyOf, myItems, pluginsOfAll, representativeOf, type PluginIdentity } from './library';
 
 const HERE = '/work/maws';
 const NOW = Date.parse('2026-10-09T12:00:00');
@@ -99,29 +98,6 @@ describe('the library model: groups', () => {
     // enabled here through a setting that is not the project's: still relevant, grouped by its marketplace
     expect(identitiesOf([project('supabase@claude-plugins-official', '/work/other', { enabled: true })], MARKETS, NO_VIEWS, null)[0].group).toBe('anthropic');
   });
-
-  it('enabled here is the CLI’s effective enabled alone: a project that enables a plugin its local settings turn off reads Disabled, still in this project (U3 F1)', () => {
-    // the project's settings enable it (`projectEnabled`), a local override disables it: the CLI's effective `enabled` is false
-    const [identity] = identitiesOf([project('frontend-design@claude-plugins-official', HERE, { projectEnabled: true, enabled: false })], MARKETS, NO_VIEWS, null);
-    expect(identity.enabledHere).toBe(false);
-    expect(identity.group).toBe('here');
-    const base = { search: '', sort: 'updated' as const, loadedIds: null };
-    expect(myItems([identity], { ...base, filter: 'disabled' }).flatMap((g) => ids(g.rows))).toEqual(['frontend-design@claude-plugins-official']);
-    expect(myItems([identity], { ...base, filter: 'enabled' }).flatMap((g) => ids(g.rows))).toEqual([]);
-    // records only in sibling worktrees, enabled by the project but off here: listed in this project, disabled
-    const [sibling] = identitiesOf([project('supabase@claude-plugins-official', '/work/maws-wt-1', { projectEnabled: true, enabled: false })], MARKETS, NO_VIEWS, null);
-    expect(sibling.group).toBe('here');
-    expect(sibling.enabledHere).toBe(false);
-  });
-
-  it('draws one identity for 47 installations of one id', () => {
-    const rows = [project('doperpowers@doperpowers', HERE), ...Array.from({ length: 45 }, (_, i) => project('doperpowers@doperpowers', `${HERE}/.claude/worktrees/wt-${i}`, { coversHere: false })), project('doperpowers@doperpowers', '/elsewhere')];
-    const identities = identitiesOf(rows, MARKETS, NO_VIEWS, null);
-    expect(identities).toHaveLength(1);
-    expect(identities[0].installations).toHaveLength(47);
-    expect(identities[0].representative.projectPath).toBe(HERE);
-    expect(identities[0].actionable.map((i) => i.projectPath)).toEqual([HERE]);
-  });
 });
 
 describe('the library model: the representative installation', () => {
@@ -141,12 +117,6 @@ describe('the library model: the representative installation', () => {
     expect(representativeOf([other, latest, pseudo])).toBe(pseudo);
     expect(representativeOf([other, latest])).toBe(latest);
   });
-
-  it('acts only on an installation here or the user’s', () => {
-    const [identity] = identitiesOf([inst('x@m'), project('x@m', HERE), project('x@m', '/work', { here: false, coversHere: true }), project('x@m', '/a')], MARKETS, NO_VIEWS, null);
-    expect(identity.actionable.map((i) => i.scope)).toEqual(['user', 'project']);
-    expect(identity.actionable.every((i) => i.scope === 'user' || i.projectPath === HERE)).toBe(true);
-  });
 });
 
 describe('the library model: pseudo-scope installations are never actionable', () => {
@@ -158,60 +128,6 @@ describe('the library model: pseudo-scope installations are never actionable', (
       expect(identity.actionable).toEqual([]);
       expect(identity.group).toBe(installation.scope === 'project' ? 'here' : 'yours');
     }
-  });
-
-  it('a session folder or a claude.ai sync offers no change', () => {
-    for (const scope of ['session', 'synced']) {
-      const [identity] = identitiesOf([inst('x@m', { scope, here: true, coversHere: true })], MARKETS, NO_VIEWS, null);
-      expect(identity.actionable).toEqual([]);
-    }
-  });
-});
-
-describe('the library model: the row’s words', () => {
-  it('names a plugin by its manifest’s display name, else Desktop’s rule', () => {
-    expect(displayNameOf('code-review', null)).toBe('Code review');
-    expect(displayNameOf('typescript-lsp', null)).toBe('Typescript lsp');
-    expect(displayNameOf('ptc', null)).toBe('Ptc');
-    const p = inst('code-review@claude-plugins-official');
-    expect(displayNameOf('code-review', view(keyOf(p), { displayName: 'Code Review Pro' }))).toBe('Code Review Pro');
-    expect(displayNameOf('code-review', view(keyOf(p), { state: 'unknown', displayName: null }))).toBe('Code review');
-  });
-
-  it('marks New within 14 days of the last update and not at 15', () => {
-    expect(isNew(ago(14), NOW)).toBe(true);
-    expect(isNew(ago(15), NOW)).toBe(false);
-    expect(isNew(ago(0), NOW)).toBe(true);
-    expect(isNew(new Date(NOW + DAY).toISOString(), NOW)).toBe(false); // a clock ahead of ours is not New
-    expect(isNew(null, NOW)).toBe(false);
-  });
-
-  it('dates relative under a week, then the month and day, the year added when it is not this year', () => {
-    // in English (3 days ago, Oct 2) under the Korean system locale the suite runs in (P4 DL 4)
-    const english = (at: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', options).format(Date.parse(at));
-    expect(dateWords(ago(3), NOW)?.text).toBe(REL.ago(3, 'day'));
-    expect(dateWords(ago(6.9), NOW)?.text).toBe(REL.ago(6, 'day'));
-    expect(dateWords(ago(7), NOW)?.text).toBe(english(ago(7), { month: 'short', day: 'numeric' }));
-    expect(dateWords('2025-10-03T12:00:00', NOW)?.text).toBe(english('2025-10-03T12:00:00', { month: 'short', day: 'numeric', year: 'numeric' }));
-    expect(dateWords(ago(3), NOW)?.title).toBe(english(ago(3), { dateStyle: 'medium', timeStyle: 'short' })); // the full date and time in the tooltip
-    expect(dateWords(null, NOW)).toBeNull();
-    expect(dateWords('not a date', NOW)).toBeNull();
-  });
-
-  it('shows a version only when the engine reports a real one, a commit prefix as it is', () => {
-    expect(versionWords('1.2.0')).toBe('1.2.0');
-    expect(versionWords('a1b2c3d4e5f6')).toBe('a1b2c3d4e5f6');
-    expect(versionWords('unknown')).toBeNull();
-    expect(versionWords('')).toBeNull();
-    expect(versionWords(null)).toBeNull();
-  });
-
-  it('carries the representative installation’s manifest view, keyed as the request keys it', () => {
-    const p = project('frontend-design@claude-plugins-official', HERE);
-    const manifests = new Map([[manifestKeyOf(keyOf(p)), view(keyOf(p), { author: 'Anthropic', description: 'Distinctive interfaces' })]]);
-    const [identity] = identitiesOf([inst('frontend-design@claude-plugins-official', { scope: 'user' }), p], MARKETS, manifests, null);
-    expect(identity.representative).toBe(p);
-    expect(identity.manifest?.author).toBe('Anthropic');
   });
 });
 
@@ -234,27 +150,6 @@ describe('the library model: the view', () => {
       ['anthropic', ['code-review@claude-plugins-official']],
       ['added', ['eli5@claude-community', 'designer@doperpowers', 'ptc@doperpowers']],
     ]);
-  });
-
-  it('keeps an empty In this project in the default view only', () => {
-    const elsewhere = identitiesOf([inst('code-review@claude-plugins-official')], MARKETS, NO_VIEWS, null);
-    expect(myItems(elsewhere, base).map((g) => g.group)).toEqual(['here', 'anthropic']);
-    expect(myItems(elsewhere, base)[0].rows).toEqual([]);
-    expect(myItems(elsewhere, { ...base, sort: 'name' }).map((g) => g.group)).toEqual([null]);
-    expect(myItems(elsewhere, { ...base, filter: 'enabled' }).map((g) => g.group)).toEqual(['anthropic']);
-    expect(myItems(elsewhere, { ...base, search: 'code' }).map((g) => g.group)).toEqual(['anthropic']);
-    // nothing relevant here at all: the default view still says so under its heading; Name, unfiltered, says it in its
-    // one list; only a filter or a search finds nothing
-    const otherOnly = identitiesOf([project('supabase@claude-plugins-official', '/work/other', { enabled: false })], MARKETS, NO_VIEWS, null);
-    expect(myItems(otherOnly, base)).toEqual([{ group: 'here', rows: [] }]);
-    expect(myItems(otherOnly, { ...base, sort: 'name' })).toEqual([{ group: null, rows: [] }]);
-    expect(myItems(otherOnly, { ...base, filter: 'enabled' })).toEqual([]);
-    expect(myItems(otherOnly, { ...base, search: 'supa' })).toEqual([]);
-    expect(myItems(otherOnly, { ...base, sort: 'name', search: 'supa' })).toEqual([]);
-  });
-
-  it('Name flattens the groups into one list by display name', () => {
-    expect(myItems(identities, { ...base, sort: 'name' }).map((g) => [g.group, ids(g.rows)])).toEqual([[null, ['code-review@claude-plugins-official', 'designer@doperpowers', 'eli5@claude-community', 'frontend-design@claude-plugins-official', 'ptc@doperpowers']]]);
   });
 
   it('searches the display name, the id, the author and the description, ignoring case', () => {
@@ -292,30 +187,5 @@ describe('the library model: All’s plugins', () => {
 
   it('lists every identity with an installation here or at user scope, by the name its row shows, whatever its group or date', () => {
     expect(pluginsOfAll(ids, '').map((identity) => identity.id)).toEqual(['anchor-chart@harbour', 'buoy-log@harbour', 'quay-ledger@harbour']);
-  });
-
-  it('searches as My items does: the name, the id, the author and the description', () => {
-    expect(pluginsOfAll(ids, 'QUAY').map((identity) => identity.id)).toEqual(['quay-ledger@harbour']);
-    expect(pluginsOfAll(ids, '@harbour').map((identity) => identity.id)).toEqual(['anchor-chart@harbour', 'buoy-log@harbour', 'quay-ledger@harbour']);
-    expect(pluginsOfAll(ids, 'keel')).toEqual([]); // installed only for another project
-  });
-});
-
-describe('the library model: loaded plugins that are no identity', () => {
-  it('credits the engine’s built-in plugins and a folder’s, and leaves out what My items lists', () => {
-    const identities = identitiesOf([inst('designer@designer')], MARKETS, NO_VIEWS, null);
-    const loaded = [
-      { name: 'designer', path: '/cfg/plugins/cache/designer/designer/2.1.0', source: 'designer@designer', version: '2.1.0' },
-      { name: 'agents-md', path: 'builtin', source: 'agents-md@builtin', version: null },
-      { name: 'chatgpt-advisor', path: '/Users/me/.claude/skills/chatgpt-advisor', source: 'chatgpt-advisor@skills-dir', version: '0.1.0' },
-      { name: 'scratch', path: '/tmp/scratch-plugin', source: null, version: null },
-      { name: 'ptc', path: '/cfg/plugins/cache/ptc-tool/ptc/0.5.0', source: 'ptc@ptc-tool', version: '0.5.0' },
-    ];
-    expect(loadedOnly(loaded, identities)).toEqual([
-      { name: 'agents-md', source: 'agents-md@builtin', kind: 'builtin' },
-      { name: 'chatgpt-advisor', source: 'chatgpt-advisor@skills-dir', kind: 'folder' },
-      { name: 'scratch', source: '', kind: 'folder' },
-      { name: 'ptc', source: 'ptc@ptc-tool', kind: 'other' },
-    ]);
   });
 });

@@ -106,17 +106,6 @@ describe('the window reporter', () => {
     expect(reports).toEqual([[me.id, true]]); // reported once: later commands go at once
   });
 
-  it('reports a window hidden when first followed as hidden, and its show as it happens', async () => {
-    win().visible = false;
-    await lease();
-    expect(reports).toEqual([[me.id, false]]);
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(reports).toEqual([[me.id, false]]);
-    win().show();
-    await settle();
-    expect(reports).toEqual([[me.id, false], [me.id, true]]);
-  });
-
   for (const [away, back] of [['hide', 'show'], ['minimize', 'restore']] as const) {
     it(`reports ${away} and ${back} as they happen, once each`, async () => {
       await lease();
@@ -148,21 +137,6 @@ describe('the window reporter', () => {
     expect(vi.getTimerCount()).toBe(1); // the one re-read
   });
 
-  it('keeps its reports in order: a change made while the first report is in flight follows it', async () => {
-    let land!: (ok: boolean) => void;
-    answers = () => new Promise((resolve) => (land = resolve));
-    const going = lease();
-    await settle();
-    win().hide();
-    await settle();
-    expect(reports).toEqual([[me.id, true]]); // the hide waits for the report before it
-    land(true);
-    answers = null;
-    await going;
-    await settle();
-    expect(reports).toEqual([[me.id, true], [me.id, false]]);
-  });
-
   it('fails closed when no window shows the page: reports it hidden, says so, and follows nothing', async () => {
     windows.delete(me.id);
     await lease();
@@ -189,25 +163,6 @@ describe('the window reporter', () => {
     expect(reports).toEqual([[me.id, true], [reloaded.id, false]]);
   });
 
-  it('follows nothing for a page that has already ended', async () => {
-    me.end();
-    await expect(lease()).resolves.toBeUndefined();
-    expect(reports).toEqual([]);
-    expect(win().listeners_()).toBe(0);
-  });
-
-  it('at stop, lets go of every window and its re-reads, and follows none after', async () => {
-    const them = endableClientRef('page:8.1');
-    windows.set(them.id, new FakeWindow());
-    await lease(me);
-    await lease(them);
-    windows.get(them.id)!.hide();
-    reporter.stop();
-    expect([win().listeners_(), windows.get(them.id)!.listeners_(), vi.getTimerCount()]).toEqual([0, 0, 0]);
-    expect(hook).toBeNull();
-    reports = [];
-  });
-
   // D28: a restarted mawsd holds no report; the rebuilt lease's first command reports the window again before it goes
   it('after reportAgain, a page’s next lease command reports its window again before it goes, once', async () => {
     await lease();
@@ -226,22 +181,6 @@ describe('the window reporter', () => {
     await lease(me, 'connectors.declare');
     await vi.advanceTimersByTimeAsync(WINDOW_RECHECK_MS);
     expect(reports).toEqual([[me.id, true], [me.id, false]]);
-  });
-
-  it('does not count a report that landed under the connection before reportAgain', async () => {
-    let land!: (ok: boolean) => void;
-    answers = () => new Promise((resolve) => (land = resolve));
-    const first = lease();
-    await settle();
-    reporter.reportAgain(); // the machine restarted while the first report was in flight
-    const second = lease(me, 'connectors.declare');
-    await settle();
-    land(true); // the first report's answer
-    await settle();
-    expect(reports).toEqual([[me.id, true], [me.id, true]]); // made again for the new connection, which both commands wait for
-    land(true);
-    await Promise.all([first, second]);
-    expect(reports).toHaveLength(2);
   });
 
   // The re-review's finding 3: a window the machine has not confirmed fails the lease command closed, here

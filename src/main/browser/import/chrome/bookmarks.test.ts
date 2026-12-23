@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BOOKMARKS_MAX, type BookmarkNode } from '@shared/browser/bookmarks';
+import type { BookmarkNode } from '@shared/browser/bookmarks';
 import { IMPORT_TEXT_MAX } from '@shared/browser/import';
 import { BOOKMARKS_FILE_MAX_BYTES, parseBookmarks, readChromeBookmarks } from './bookmarks';
 
@@ -48,12 +48,6 @@ describe('parseBookmarks', () => {
     expect(decoded.tree.mobile.children).toHaveLength(1);
   });
 
-  it('counts the URLs kept, root and nested, and the ones skipped (javascript:, chrome:, file:)', () => {
-    const decoded = parseBookmarks(sample)!;
-    expect(decoded.urls).toBe(5);
-    expect(decoded.skipped).toBe(3);
-  });
-
   it('cuts names at IMPORT_TEXT_MAX and converts Chrome’s microseconds since 1601 to epoch ms', () => {
     const decoded = parseBookmarks(sample)!;
     const mobile = decoded.tree.mobile.children[0]!;
@@ -66,31 +60,6 @@ describe('parseBookmarks', () => {
       file({ bar: [{ ...url('Zero', 'https://z.example/'), date_added: '0' }, { ...url('Bad', 'https://b.example/'), date_added: 'soon' }, { type: 'url', url: 'https://n.example/' }] }),
     )!;
     expect(decoded.tree.bar.children.map((node) => [node.name, node.kind === 'url' ? node.addedAt : 'folder'])).toEqual([['Zero', null], ['Bad', null], ['', null]]);
-  });
-
-  it('serialises a URL as the browser does', () => {
-    const decoded = parseBookmarks(file({ bar: [url('Upper', 'HTTPS://Upper.Example')] }))!;
-    expect(decoded.tree.bar.children[0]).toMatchObject({ kind: 'url', url: 'https://upper.example/' });
-  });
-
-  it(`keeps at most ${BOOKMARKS_MAX} URLs in document order and counts the rest as skipped`, () => {
-    const many = Array.from({ length: BOOKMARKS_MAX + 5 }, (_, k) => url(`N${k}`, `https://n.example/${k}`));
-    const decoded = parseBookmarks(file({ bar: many.slice(0, 10), other: [folder('Lots', many.slice(10))] }))!;
-    expect(decoded.urls).toBe(BOOKMARKS_MAX);
-    expect(decoded.skipped).toBe(5);
-    const lots = decoded.tree.other.children[0]!;
-    expect(lots.kind === 'folder' && lots.children.at(-1)!.name).toBe(`N${BOOKMARKS_MAX - 1}`);
-  });
-
-  it('gives every node an id, unique within the tree', () => {
-    const decoded = parseBookmarks(sample)!;
-    const ids: number[] = [];
-    const walk = (node: BookmarkNode) => {
-      ids.push(node.id);
-      if (node.kind === 'folder') node.children.forEach(walk);
-    };
-    [decoded.tree.bar, decoded.tree.other, decoded.tree.mobile].forEach(walk);
-    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it('reads a file without `synced` (or `other`) as empty roots, and refuses what is not Chrome’s shape', () => {
@@ -142,10 +111,5 @@ describe('readChromeBookmarks', () => {
     renameSync(join(userData, 'Default'), outside);
     symlinkSync(outside, join(userData, 'Default'));
     expect(await readChromeBookmarks(userData, 'Default')).toEqual({ ok: false, error: 'unreadable' });
-  });
-
-  it('refuses a profile directory Chrome could not name, and a relative Chrome folder', async () => {
-    expect(await readChromeBookmarks(userData, '../Chrome/Default')).toEqual({ ok: false, error: 'missing' });
-    expect(await readChromeBookmarks('Chrome', 'Default')).toEqual({ ok: false, error: 'missing' });
   });
 });

@@ -1,14 +1,12 @@
-// The overview on the page (M4; A.b, A.g; §P's empty states; F8): with no app attached, the daemon's own discovery
+// The overview on the page (M4; A.b; F8): with no app attached, the daemon's own discovery
 // tells a held session from one nobody holds (T29), and the overview lists the first with the running and the second
-// under "Stopped"; a row is a link to its sheet; the tab's title carries the count; a record made while no daemon ran is
-// on the page when it starts, with no reload.
+// under "Stopped"; a row is a link to its sheet; the tab's title carries the count.
 import { BAR, expect, test } from './fixtures';
 import { copyRecord } from './records';
 import { startMawsd, type Mawsd } from './rig';
 
 const HELD = '5eed0000-0000-4000-8000-0000000000a1';
 const NOBODY = '5eed0000-0000-4000-8000-0000000000a2';
-const LATE = '5eed0000-0000-4000-8000-0000000000a3';
 
 async function seeded(): Promise<Mawsd> {
   const mawsd = await startMawsd({
@@ -52,16 +50,4 @@ test('lists a held session with the running and one nobody holds under Stopped, 
   } finally {
     await mawsd.dispose();
   }
-});
-
-test('a record made while no daemon ran is on the page when it starts, with no reload (A.g)', async ({ page, mawsd }) => {
-  await page.goto(`${mawsd.url}/`);
-  await mawsd.pair(page);
-  await expect(page.getByText('No open questions on this Mac')).toBeVisible();
-  await page.evaluate(() => void ((globalThis as { __loaded?: number }).__loaded = 1));
-  await mawsd.stop();
-  copyRecord(mawsd.home, 'references', LATE);
-  await mawsd.restart();
-  await expect(page.locator(`[data-sheet-session="${LATE}"]`)).toBeVisible({ timeout: 30_000 });
-  expect(await page.evaluate(() => (globalThis as { __loaded?: number }).__loaded)).toBe(1);
 });

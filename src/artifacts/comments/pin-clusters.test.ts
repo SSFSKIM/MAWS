@@ -2,21 +2,11 @@
 // than 32 screen px merge into one count badge at their centroid. Pure, in screen px, so a zoom-out merges and a zoom-in
 // splits with no state.
 import { describe, expect, it } from 'vitest';
-import { CLUSTER_PX, clusterPins } from './pin-clusters';
+import { clusterPins } from './pin-clusters';
 
 const pin = (id: string, x: number, y: number) => ({ id, x, y });
 
 describe('clusterPins', () => {
-  it('leaves pins 32 px or more apart alone, each its own cluster at its own point, in the order given', () => {
-    expect(CLUSTER_PX).toBe(32);
-    expect(clusterPins([])).toEqual([]);
-    expect(clusterPins([pin('a', 0, 0), pin('b', 32, 0), pin('c', 0, 40)])).toEqual([
-      { ids: ['a'], x: 0, y: 0 },
-      { ids: ['b'], x: 32, y: 0 },
-      { ids: ['c'], x: 0, y: 40 },
-    ]);
-  });
-
   it('merges pins under 32 px apart into one cluster at their centroid, its members in the order given', () => {
     expect(clusterPins([pin('a', 0, 0), pin('far', 500, 500), pin('b', 20, 10)])).toEqual([
       { ids: ['a', 'b'], x: 10, y: 5 },

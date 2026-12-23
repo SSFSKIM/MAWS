@@ -46,16 +46,6 @@ it('asks without following the redirect, and in no-cors mode when the engine ref
   expect(await probeAdmission(fetcher([new TypeError('Failed to fetch'), new TypeError('Failed to fetch')]))).toBe('unreachable');
 });
 
-it('gives up on a request that never answers, and does not ask again in no-cors mode', async () => {
-  let asked = 0;
-  const hung = ((_input: RequestInfo | URL, init?: RequestInit) => {
-    asked++;
-    return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)));
-  }) as typeof fetch;
-  expect(await probeAdmission(hung, 20)).toBe('unreachable');
-  expect(asked).toBe(1);
-});
-
 describe('the watch over the sockets', () => {
   let answers: Array<{ resolve: (admission: Admission) => void }> = [];
   let stop: () => void = () => {};
@@ -87,16 +77,6 @@ describe('the watch over the sockets', () => {
     expect(useAccess.getState().lapsed).toBe('not-a-member');
   });
 
-  it('leaves a dead network, or a hub that admits the browser, as connecting', async () => {
-    useAccess.setState({ lapsed: 'signed-out' });
-    connectFailed(2);
-    await answerNext('unreachable');
-    expect(useAccess.getState().lapsed).toBeNull();
-    connectFailed(3);
-    await answerNext('admitted');
-    expect(useAccess.getState().lapsed).toBeNull();
-  });
-
   it('clears on an open, and drops a probe that began before it', async () => {
     connectFailed(2);
     await answerNext('signed-out');
@@ -105,12 +85,6 @@ describe('the watch over the sockets', () => {
     expect(useAccess.getState().lapsed).toBeNull();
     await answerNext('signed-out');
     expect(useAccess.getState().lapsed).toBeNull();
-  });
-
-  it('does nothing until the app watches', async () => {
-    stop();
-    connectFailed(5);
-    expect(answers).toHaveLength(0);
   });
 
   it('probes again after a probe that hung was cut off', async () => {

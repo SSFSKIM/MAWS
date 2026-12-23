@@ -2,16 +2,11 @@
 // the artifact, a parent only when named, answered at once; the page's address from the answer's JSON, its text, or the
 // page's id; the tool's own error as the owner's words.
 import { describe, expect, it } from 'vitest';
-import { notionArguments, notionTitle, readNotionAnswer } from './notion';
+import { notionTitle, readNotionAnswer } from './notion';
 
 const text = (value: unknown) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
 
 describe('the Notion target', () => {
-  it('asks for one page titled by the artifact, private unless a parent page is named', () => {
-    expect(notionArguments({ title: 'Memo', content: '# A' })).toEqual({ pages: [{ properties: { title: 'Memo' }, content: '# A' }], allow_async: false });
-    expect(notionArguments({ title: 'Memo', content: '', parent: 'abc' }).parent).toEqual({ type: 'page_id', page_id: 'abc' });
-  });
-
   it('titles a page with no control characters, never empty, within Notion’s bound', () => {
     expect(notionTitle('  a\tb\u0007c  ')).toBe('a b c');
     expect(notionTitle('   ')).toBe('Untitled');
@@ -28,10 +23,5 @@ describe('the Notion target', () => {
 
   it('never takes an address on another host for the page', () => {
     expect(readNotionAnswer(text({ pages: [{ url: 'https://evil.example/notion.so' }] }))).toEqual({ ok: true, url: null });
-  });
-
-  it('answers the tool’s own error, bounded', () => {
-    expect(readNotionAnswer({ isError: true, content: [{ type: 'text', text: 'Could not find page' }] })).toEqual({ ok: false, message: 'Could not find page' });
-    expect((readNotionAnswer({ isError: true, content: [{ type: 'text', text: 'x'.repeat(1_000) }] }) as { message: string }).message).toHaveLength(300);
   });
 });

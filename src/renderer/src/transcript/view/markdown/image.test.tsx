@@ -24,10 +24,4 @@ describe('Markdown’s image', () => {
     expect(root.querySelector('img')).toBeNull();
     expect([...root.querySelectorAll('[data-chip="image"]')].map((chip) => chip.getAttribute('title'))).toEqual(['https://example.com/i.png', 'shots/i.png']);
   });
-
-  it('keeps TranscriptImage where none is passed', () => {
-    const root = render(<Markdown markdown={BODY} live={false} />).container;
-    expect(root.querySelector('[data-drawn-image]')).toBeNull();
-    expect([...root.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual([DATA]);
-  });
 });

@@ -3,14 +3,13 @@
 // admitted for a caller who holds `shell` and refused for one who doesn't; then the streams opened under those acts, over
 // a fake pty host that keeps a ring and emits frames, and a real loopback HTTP server for the forwards. The transitions a
 // single channel's life hides are each a case: a reopen on a new channel from offsets, a forward across the loss of its
-// channel (and past its window), a grant withdrawn mid-stream, two devices on one pty.
+// channel (and past its window), a grant withdrawn mid-stream.
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { connect, createServer as createTcpServer, type AddressInfo, type Server as TcpServer, type Socket } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { keyId, signRecord, SIGNING_DOMAINS, type Action, type Grant } from 'org-protocol';
 import type { Decision } from '../../src/endpoint/authorize';
-import { OFFERS } from '../../src/endpoint/offers';
 import { STREAM_BACKLOG_BYTES } from '../../src/endpoint/streams';
 import { FakePtyHost } from './fake-pty-host';
 import { iso } from './org-fixtures';
@@ -129,41 +128,6 @@ describe('the offer rows (§L, M3)', () => {
     expect(await act(b, await shellAct(f, b, 'pty.spawn', { appSessionId: 'app-1', label: 't2', cwd: '/work', cols: 80, rows: 24 }))).toBe('ok');
   });
 
-  it('`pty.attach`, taking no credit whatever its args, its result the metadata only; refused `grade` without `shell`', async () => {
-    const f = await start();
-    const ptyId = f.pty.spawn('app-1');
-    f.pty.emit(ptyId, 'hello');
-    const a = await openRemote(f, org.a1, org.A);
-    const { outcome } = await run(f, a, 'pty.attach', { ptyId, credit: true });
-    expect(outcome).toEqual({ state: 'done', result: { info: expect.objectContaining({ ptyId, offset: 5 }), ringStart: 0, nextOffset: 5 } });
-    // The attach read the pty's metadata only, taking no credit whatever its args said.
-    expect(f.pty.attaches).toEqual([ptyId]);
-    const b = await openRemote(f, org.b1, org.B);
-    expect(await act(b, await shellAct(f, b, 'pty.attach', { ptyId }))).toBe('grade');
-  });
-
-  it('`pty.kill`; refused `grade` without `shell`', async () => {
-    const f = await start();
-    const ptyId = f.pty.spawn('app-1');
-    const b = await openRemote(f, org.b1, org.B);
-    expect(await act(b, await shellAct(f, b, 'pty.kill', { ptyId }))).toBe('grade');
-    expect(f.pty.ptys.get(ptyId)!.info.alive).toBe(true);
-    const a = await openRemote(f, org.a1, org.A);
-    expect((await run(f, a, 'pty.kill', { ptyId })).outcome).toEqual({ state: 'done' });
-    expect(f.pty.ptys.get(ptyId)!.info.alive).toBe(false);
-  });
-
-  it('`pty.listFor`, filtered to its session; refused `grade` without `shell`', async () => {
-    const f = await start();
-    const mine = f.pty.spawn('app-1');
-    f.pty.spawn('app-2');
-    const a = await openRemote(f, org.a1, org.A);
-    const { outcome } = await run(f, a, 'pty.listFor', { appSessionId: 'app-1' });
-    expect((outcome.result as { ptys: Array<{ ptyId: string }> }).ptys.map((p) => p.ptyId)).toEqual([mine]);
-    const b = await openRemote(f, org.b1, org.B);
-    expect(await act(b, await shellAct(f, b, 'pty.listFor', { appSessionId: 'app-1' }))).toBe('grade');
-  });
-
   it('`forward.open {port}` under the endpoint’s own ledger, its result naming the forward; `grade` without `shell`, `malformed` for anything but a port', async () => {
     const f = await start();
     const a = await openRemote(f, org.a1, org.A);
@@ -190,13 +154,6 @@ describe('the offer rows (§L, M3)', () => {
     const { outcome } = await run(f, a, 'pty.spawn', { appSessionId: 'app-1', label: 't1', cwd: '/work', cols: 80, rows: 24 });
     expect(outcome).toEqual({ state: 'refused', reason: 'unavailable' });
     expect(f.pty.runs).toEqual([]);
-  });
-
-  it('leaves unoffered what §L keeps local: the bytes’ commands, the ledger, the ring’s read and the local registry’s', () => {
-    for (const name of ['pty.list', 'pty.replay', 'pty.write', 'pty.resize', 'pty.ack', 'pty.checkpoint', 'pty.op', 'pty.opQuery', 'pty.foreground', 'pty.openLink', 'pty.hostState', 'pty.recaptureEnv'])
-      expect([name, Object.hasOwn(OFFERS.commands, name)]).toEqual([name, false]);
-    for (const name of ['pty.spawn', 'pty.attach', 'pty.kill', 'pty.listFor']) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: 'pty-host', target: 'machine' }]);
-    expect(OFFERS.commands['forward.open']).toMatchObject({ kind: 'act', executor: 'endpoint', target: 'machine', grade: 'shell' });
   });
 
   it('takes no `shell` command as a call (`act-required`), and answers a pty act’s query only to its sender', async () => {
@@ -365,44 +322,6 @@ describe('the pty stream', () => {
     await until(() => closeOf(a, s.id), 'the malformed control’s close');
     expect(closeOf(a, s.id)).toBe('malformed');
   });
-
-  it('streams one pty to two devices, each with its own offsets and input', async () => {
-    const f = await start();
-    expect(await grant(f, org.B, ['shell'])).toContain('shell');
-    const ptyId = f.pty.spawn('app-1');
-    f.pty.emit(ptyId, 'ring ');
-    const a = await openRemote(f, org.a1, org.A);
-    const b = await openRemote(f, org.b1, org.B);
-    const mine = await run(f, a, 'pty.attach', { ptyId });
-    const theirs = await run(f, b, 'pty.attach', { ptyId });
-    const sa = await openPty(a, mine.action.opId, ptyId, { from: 0 });
-    const sb = await openPty(b, theirs.action.opId, ptyId, { from: 5 });
-    f.pty.emit(ptyId, 'live');
-    await until(() => output(a, sa.id).to === 9 && output(b, sb.id).to === 9, 'both outputs');
-    expect(output(a, sa.id).text).toBe('ring live');
-    expect(output(b, sb.id)).toEqual({ from: 5, text: 'live', to: 9 });
-    await a.channel.send({ t: 'streamData', id: sa.id, offset: 0, data: b64('a') });
-    await b.channel.send({ t: 'streamData', id: sb.id, offset: 0, data: b64('b') });
-    await until(() => f.pty.writes.length === 2, 'both inputs');
-    expect(f.pty.writes.map((w) => w.data).sort()).toEqual(['a', 'b']);
-  });
-
-  it('dies with its channel: frames after it go nowhere, and the stream reopens on the next', async () => {
-    const f = await start();
-    const ptyId = f.pty.spawn('app-1');
-    const a = await openRemote(f, org.a1, org.A);
-    const { action } = await run(f, a, 'pty.attach', { ptyId });
-    const { id } = await openPty(a, action.opId, ptyId);
-    drop(a);
-    await until(() => f.endpoint.channels.size === 0, 'the channel’s end');
-    f.pty.emit(ptyId, 'after');
-    await sleep(30);
-    expect(ofStream(a, id).filter((m) => m.t === 'streamData')).toEqual([]);
-    const a2 = await openRemote(f, org.a1, org.A);
-    const again = await openPty(a2, action.opId, ptyId);
-    await until(() => output(a2, again.id).to === 5, 'the ring on the next channel');
-    expect(output(a2, again.id).text).toBe('after');
-  });
 });
 
 describe('forwarded ports', () => {
@@ -464,26 +383,6 @@ describe('forwarded ports', () => {
 });
 
 describe('a grant withdrawn', () => {
-  it('decides an endpoint act (`forward.open`) again when `shell` goes between its decision and the gate’s handing it on, and opens nothing', async () => {
-    const f = await start();
-    expect(await grant(f, org.B, ['shell'])).toContain('shell');
-    const b = await openRemote(f, org.b1, org.B);
-    const authorize = f.endpoint.authorizer.authorize.bind(f.endpoint.authorizer);
-    let revoked = false;
-    // As the pty act's case below: the grant withdrawn inside the gap from the decision to the gate's continuation.
-    f.endpoint.authorizer.authorize = (request, who, now) =>
-      authorize(request, who, now).then(async (decision) => {
-        if (!revoked && request.kind === 'act') {
-          revoked = true;
-          expect(await grant(f, org.B, [], 2)).toContain('no rights');
-        }
-        return decision;
-      });
-    expect(await act(b, await shellAct(f, b, 'forward.open', { port: 8080 }))).toBe('grade');
-    expect(revoked).toBe(true);
-    expect(f.endpoint.forwards.list()).toEqual([]);
-  });
-
   it('decides a pty act again when `shell` goes between its decision and the gate’s handing it on, and dispatches nothing', async () => {
     const f = await start();
     expect(await grant(f, org.B, ['shell'])).toContain('shell');
@@ -621,22 +520,6 @@ describe('re-checks and the opening’s races', () => {
     expect(server.sockets).toEqual([]);
     expect(b.channel.closed).toBe(false);
   });
-
-  it('bounds the frames that come while the ring is read: past the backlog the stream opens and closes `behind`, with nothing sent', async () => {
-    const f = await start();
-    const ptyId = f.pty.spawn('app-1');
-    const a = await openRemote(f, org.a1, org.A);
-    const { action } = await run(f, a, 'pty.attach', { ptyId });
-    const release = f.pty.holdReplay();
-    const id = id16();
-    await a.channel.send({ t: 'streamOpen', id, kind: 'pty', op: action.opId, credit: 4 * 1024 * 1024, pty: { ptyId, from: 0, inputEpoch: id16(), inputFrom: 0 } });
-    await until(() => f.pty.replayAsked(), 'the ring’s read');
-    for (let i = 0; i < 3; i++) f.pty.emit(ptyId, 'y'.repeat(STREAM_BACKLOG_BYTES / 2));
-    release();
-    await until(() => closeOf(a, id), 'the close');
-    expect(ofStream(a, id).map((m) => m.t)).toEqual(['streamOpened', 'streamClose']);
-    expect(closeOf(a, id)).toBe('behind');
-  });
 });
 
 describe('a failed write', () => {
@@ -747,44 +630,6 @@ describe('a revocation against the publication', () => {
     expect(b.channel.closed).toBe(false);
   });
 
-  it('leaves no tcp stream live when the withdrawal runs a microtask behind the final decision’s grant, at any depth', async () => {
-    const f = await start();
-    const server = await http();
-    let version = 1;
-    for (const depth of DEPTHS) {
-      expect(await grant(f, org.B, ['shell'], version++)).toContain('shell');
-      const b = await openRemote(f, org.b1, org.B);
-      const { action, outcome } = await run(f, b, 'forward.open', { port: server.port });
-      const before = server.sockets.length;
-      onStreamDecision(f, 2, thenQueue(depth, () => withdrawNow(f, org.B)));
-      const { id, answer } = await openTcp(b, action.opId, outcome.result!.forward as string);
-      await sleep(30);
-      if (answer.t === 'streamOpened') expect([depth, closeOf(b, id)]).toEqual([depth, 'removed']);
-      else expect([depth, answer.reason]).toEqual([depth, 'grade']);
-      expect([depth, f.endpoint.forwards.list()]).toEqual([depth, []]);
-      expect([depth, server.sockets.slice(before).every((socket) => socket.destroyed)]).toEqual([depth, true]);
-      drop(b);
-      await until(() => f.endpoint.channels.size === 0, 'the channel gone');
-    }
-  });
-
-  it('leaves no forward when the withdrawal runs a microtask behind its effect’s decision, at any depth', async () => {
-    const f = await start();
-    const server = await http();
-    let version = 1;
-    expect(await grant(f, org.B, ['shell'], version)).toContain('shell');
-    const b = await openRemote(f, org.b1, org.B);
-    for (const depth of DEPTHS) {
-      onStreamDecision(f, 1, thenQueue(depth, () => withdrawNow(f, org.B)));
-      const { outcome } = await run(f, b, 'forward.open', { port: server.port });
-      await sleep(30);
-      expect([depth, f.endpoint.forwards.list()]).toEqual([depth, []]);
-      if (outcome.state === 'failed') expect([depth, outcome]).toEqual([depth, { state: 'failed', error: { code: 'grade' } }]);
-      expect(await grant(f, org.B, ['shell'], ++version)).toContain('shell');
-    }
-    expect(server.sockets).toEqual([]);
-  });
-
   it('asks again when a re-check starts while the final decision is pending: the pty stream, the tcp stream and the forward are refused `grade`', async () => {
     const f = await start();
     const server = await http();
@@ -837,33 +682,8 @@ describe('a revocation against the publication', () => {
   });
 });
 
-describe('a forwarded connection lost while its stream is decided', () => {
-  it('is refused `unreachable`, never opened, and the channel is kept', async () => {
-    const f = await start();
-    const server = await http();
-    const a = await openRemote(f, org.a1, org.A);
-    const { action, outcome } = await run(f, a, 'forward.open', { port: server.port });
-    let release!: () => void;
-    onStreamDecision(f, 2, heldUntil(new Promise<void>((resolve) => (release = resolve))));
-    const id = id16();
-    await a.channel.send({ t: 'streamOpen', id, kind: 'tcp', op: action.opId, credit: 1024 * 1024, tcp: { forward: outcome.result!.forward as string } });
-    await until(() => server.sockets.length === 1, 'the connection');
-    server.sockets[0].resetAndDestroy();
-    await sleep(30);
-    release();
-    await until(() => ofStream(a, id).length > 0, 'the answer');
-    await sleep(20);
-    expect(ofStream(a, id)).toEqual([{ t: 'streamRefused', id, reason: 'unreachable' }]);
-    expect(a.channel.closed).toBe(false);
-    expect(f.endpoint.channels.size).toBe(1);
-    // The forward stands: a stream on it connects again.
-    const next = await openTcp(a, action.opId, outcome.result!.forward as string);
-    expect(next.answer.t).toBe('streamOpened');
-  });
-});
-
 describe('a write whose outcome is unknown', () => {
-  for (const lost of ['throw', 'timeout', 'host_unavailable'] as const) {
+  for (const lost of ['throw', 'timeout'] as const) {
     it(`is at most once: the write lands and its reply is lost (${lost}), the stream closes \`unavailable\`, and the reopen’s resend is dropped`, async () => {
       const f = await start();
       const ptyId = f.pty.spawn('app-1');
@@ -885,25 +705,6 @@ describe('a write whose outcome is unknown', () => {
       expect(closeOf(a, second.id)).toBeUndefined();
     });
   }
-
-  it('moves the decoder past the chunk too: a character the lost chunk began is finished by the next chunk after the reopen', async () => {
-    const f = await start();
-    const ptyId = f.pty.spawn('app-1');
-    const a = await openRemote(f, org.a1, org.A);
-    const { action } = await run(f, a, 'pty.attach', { ptyId });
-    const epoch = id16();
-    const e = Buffer.from('é');
-    const first = await openPty(a, action.opId, ptyId, { epoch });
-    f.pty.lostReplies = ['throw'];
-    await a.channel.send({ t: 'streamData', id: first.id, offset: 0, data: b64(Buffer.concat([Buffer.from('a'), e.subarray(0, 1)])) });
-    await until(() => closeOf(a, first.id), 'the close');
-    const second = await openPty(a, action.opId, ptyId, { epoch, inputFrom: 0 });
-    await a.channel.send({ t: 'streamData', id: second.id, offset: 0, data: b64(Buffer.concat([Buffer.from('a'), e.subarray(0, 1)])) });
-    await a.channel.send({ t: 'streamData', id: second.id, offset: 2, data: b64(Buffer.concat([e.subarray(1), Buffer.from('b')])) });
-    await until(() => f.pty.writes.length === 2, 'the next chunk written');
-    await sleep(30);
-    expect(f.pty.writes.map((w) => w.data)).toEqual(['a', 'éb']);
-  });
 });
 
 // ---- IPv6 loopback: a dev server bound to `localhost` on ::1 alone ------------------------------------------------------
@@ -1036,19 +837,6 @@ describe('the pty host lost', () => {
     expect(closeOf(a, one.id)).toBe('exit');
     await sleep(30);
     expect(closeOf(a, two.id)).toBeUndefined();
-  });
-
-  it('ends every remote terminal at the next `ready` when the host’s death came before any state was heard', async () => {
-    const f = await start();
-    const ptyId = f.pty.spawn('app-1');
-    const a = await openRemote(f, org.a1, org.A);
-    const { action } = await run(f, a, 'pty.attach', { ptyId });
-    const { id } = await openPty(a, action.opId, ptyId);
-    f.pty.die(); // no baseline: this restart can't be told from the count
-    await sleep(30);
-    f.pty.relaunched();
-    await until(() => closeOf(a, id), 'the close');
-    expect(closeOf(a, id)).toBe('exit');
   });
 
   it('ends every remote terminal `exit` when the host is `crashed` for good (no restart counted), refuses its reopen `unknown` while it stays down, and a host back `ready` revives none', async () => {

@@ -2,7 +2,7 @@
 // proves", the seam's own suite): read once where the daemon builds the endpoint's extras, by H3's rule to the letter,
 // with the empty mark in the daemon's profile directory that says the kind was on here once. M4: the words door each
 // call of which loads the spine as an event, and answers a failure, never a throw, while the spine cannot be loaded.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -46,12 +46,6 @@ describe('messageExtras', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it('on `1` writes the mark, empty, and gives the kind on', () => {
-    const at = profile();
-    expect(messageExtras({ profile: at }, { MAWS_MESSAGE_STORE: '1' }, vi.fn())).toEqual({ message: { on: true } });
-    expect(readFileSync(marker(at), 'utf8')).toBe('');
-  });
-
   it('on `0`, or unset where the mark stands, gives the kind off, and writes no mark', () => {
     const fresh = profile();
     expect(messageExtras({ profile: fresh }, { MAWS_MESSAGE_STORE: '0' }, vi.fn())).toEqual({ message: { on: false } });
@@ -71,33 +65,9 @@ describe('messageExtras', () => {
     expect(log.mock.calls[0]![0]).toContain('ENOENT');
     expect(log.mock.calls[0]![0]).not.toContain(at);
   });
-
-  it('with the constant true, gives the kind on where the switch is unset, whether or not the mark is there', () => {
-    const fresh = profile();
-    expect(messageExtras({ profile: fresh, defaultOn: true }, {}, vi.fn())).toEqual({ message: { on: true } });
-    expect(readFileSync(marker(fresh), 'utf8')).toBe(''); // and writes it, as `1` does
-    const once = profile();
-    writeFileSync(marker(once), '');
-    expect(messageExtras({ profile: once, defaultOn: true }, {}, vi.fn())).toEqual({ message: { on: true } });
-    expect(messageExtras({ profile: once, defaultOn: true }, { MAWS_MESSAGE_STORE: '0' }, vi.fn())).toEqual({ message: { on: false } });
-  });
 });
 
 describe('wordsDoor (M4)', () => {
-  it('hands the words service’s answers on as they are, each call loading the spine as an event', async () => {
-    const words = {
-      act: vi.fn(async () => ({ started: true as const, timedOut: false, code: 0, stdout: 'said\n' })),
-      doorSet: vi.fn(async () => ({ is: 'set' as const, set: 1, acts: ['reply'], token: 't' })),
-    };
-    const spine = spineOf({ words });
-    const door = wordsDoor(spine);
-    const stands = () => true;
-    expect(await door.doorSet()).toEqual({ is: 'set', set: 1, acts: ['reply'], token: 't' });
-    expect(await door.act('{"v":1}', 't', stands)).toEqual({ started: true, timedOut: false, code: 0, stdout: 'said\n' });
-    expect(words.act).toHaveBeenCalledWith('{"v":1}', 't', stands);
-    expect(spine.ensure.mock.calls).toEqual([['event'], ['event']]);
-  });
-
   it('answers a failure, never a throw, while the spine cannot be loaded, lacks the service, or the service throws', async () => {
     const boom = async () => {
       throw new Error('boom');

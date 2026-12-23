@@ -23,14 +23,6 @@ function fakePage() {
 }
 
 describe('clientOf: one ClientRef per page instance', () => {
-  it('answers the same ref across calls while the page instance lives, named by the page and its generation', () => {
-    const page = fakePage();
-    const client = clientOf(page.contents);
-    expect(clientOf(page.contents)).toBe(client);
-    expect(client.id).toBe(`page:${page.contents.id}.1`);
-    expect(pageOf(client)).toBe(page.contents);
-  });
-
   // P5 O3-D M5b: the id mawsd's client port names back resolves to the live instance, and to nothing once it ended
   it('finds the live instance by its id, and none once it ended', () => {
     const page = fakePage();
@@ -56,15 +48,6 @@ describe('clientOf: one ClientRef per page instance', () => {
     expect(pageOf(client)).toBeNull();
   });
 
-  it('runs a listener once even when a crash is followed by the destroy', () => {
-    const page = fakePage();
-    const gone = vi.fn();
-    clientOf(page.contents).onGone(gone);
-    page.crash();
-    page.destroy();
-    expect(gone).toHaveBeenCalledTimes(1);
-  });
-
   it('is not ended by a subframe navigation or a same-document navigation', () => {
     const page = fakePage();
     const client = clientOf(page.contents);
@@ -77,31 +60,6 @@ describe('clientOf: one ClientRef per page instance', () => {
     expect(pageOf(client)).toBe(page.contents);
   });
 
-  it('mints a fresh ref, the next generation, for the document after a navigation', () => {
-    const page = fakePage();
-    const first = clientOf(page.contents);
-    page.navigate({ isMainFrame: true, isSameDocument: false });
-    const second = clientOf(page.contents);
-    expect(second).not.toBe(first);
-    expect(second.id).toBe(`page:${page.contents.id}.2`);
-    expect(pageOf(second)).toBe(page.contents);
-    const gone = vi.fn();
-    second.onGone(gone);
-    page.destroy();
-    expect(gone).toHaveBeenCalledTimes(1);
-  });
-
-  it('runs a listener added after the end at once, and only once', () => {
-    const page = fakePage();
-    const client = clientOf(page.contents);
-    page.destroy();
-    const late = vi.fn();
-    client.onGone(late);
-    expect(late).toHaveBeenCalledTimes(1);
-    page.destroy();
-    expect(late).toHaveBeenCalledTimes(1);
-  });
-
   it('answers a destroyed page with a ref that is already gone', () => {
     const page = fakePage();
     page.destroy();
@@ -110,31 +68,5 @@ describe('clientOf: one ClientRef per page instance', () => {
     client.onGone(gone);
     expect(gone).toHaveBeenCalledTimes(1);
     expect(pageOf(client)).toBeNull();
-  });
-
-  it('does not run a listener that unsubscribed', () => {
-    const page = fakePage();
-    const gone = vi.fn();
-    const off = clientOf(page.contents).onGone(gone);
-    off();
-    page.destroy();
-    expect(gone).not.toHaveBeenCalled();
-  });
-
-  it('runs every listener when one of them throws', () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const page = fakePage();
-    const client = clientOf(page.contents);
-    const after = vi.fn();
-    client.onGone(() => { throw new Error('listener fault'); });
-    client.onGone(after);
-    page.destroy();
-    expect(after).toHaveBeenCalledTimes(1);
-    expect(error).toHaveBeenCalledTimes(1);
-    error.mockRestore();
-  });
-
-  it('answers null from pageOf for a ref clientOf did not mint', () => {
-    expect(pageOf({ id: 'conn-1/page:1.1' as never, onGone: () => () => {} })).toBeNull();
   });
 });

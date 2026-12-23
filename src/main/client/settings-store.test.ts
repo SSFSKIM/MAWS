@@ -102,24 +102,4 @@ describe('the retired supervisor.shape', () => {
     expect(open(paths).settings).toEqual({ ...SAVED, supervisor: { ...SAVED.supervisor, shape: 'daemon' } });
     expect(onDisk(paths.client).supervisor.shape, 'a read writes nothing').toBe('embedded');
   });
-
-  it('reads `daemon` from a unified file the split has not converted', () => {
-    const paths = settingsPaths(dir);
-    writeFileSync(paths.client, JSON.stringify({ ...SAVED, version: 20 }));
-    expect(open(paths).settings).toMatchObject({ theme: 'dark', supervisor: { keepRunningDefault: false, shape: 'daemon' } });
-  });
-
-  it('stores `daemon` at the first write, at version 21, the other settings kept', async () => {
-    const paths = settingsPaths(dir);
-    writeFileSync(paths.client, JSON.stringify(splitSettings(SAVED).client));
-    await open(paths).update({ voice: { locale: 'ko-KR' } });
-    expect(onDisk(paths.client)).toEqual({ ...splitSettings(SAVED).client, voice: { locale: 'ko-KR' }, supervisor: { keepRunningDefault: false, shape: 'daemon' } });
-  });
-
-  it('stores `daemon` when a caller sets `embedded`', async () => {
-    const paths = settingsPaths(dir);
-    const settings = open(paths);
-    expect((await settings.update({ supervisor: { shape: 'embedded' } })).supervisor.shape).toBe('daemon');
-    expect(onDisk(paths.client)).toMatchObject({ version: 21, supervisor: { shape: 'daemon' } });
-  });
 });

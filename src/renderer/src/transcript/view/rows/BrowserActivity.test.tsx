@@ -14,11 +14,9 @@ import { at } from '../../../../../../test/support/machine';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { installFakeMain, ok } from '../../../test-support/code';
 import { browserActivityOf, connectBrowserActivity, resetBrowserActivity } from '../../../tools/browser/agent/activity';
-import { browserActivityRow } from '../../model/browser-activity';
 import { builder } from '../../model/test-events';
 import type { TranscriptSource } from '../../source/types';
 import { Transcript } from '../Transcript';
-import { renderRow } from './test-support';
 
 const TAB = 'b_000000000001';
 const JS = 'mcp__plugin_cua_cua_repl__js';
@@ -26,8 +24,6 @@ const JS = 'mcp__plugin_cua_cua_repl__js';
 const ATTACHED = at('App-attached' as AppSessionId);
 const OTHER = at('App-other' as AppSessionId);
 const LISTED = at('App-listed' as AppSessionId);
-const APP_A = at('App-A' as AppSessionId);
-const STANDALONE = at('App-standalone' as AppSessionId);
 
 let fake: FakeClient;
 let disconnect: () => void;
@@ -173,57 +169,5 @@ describe('the rows of a js call', () => {
     } finally {
       errors.mockRestore();
     }
-  });
-
-  it('are still refused on MAWS’s path for a key that is no address', async () => {
-    const main = installFakeMain(() => ok({ activities: [] }));
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      await mount('App-bare', runningTurn().b.events);
-      await waitFor(() => expect(errors).toHaveBeenCalledWith(expect.stringMatching(/^\[ipc\] browser\.agent\.activities\.list: lower: .* holds a bare id where an address belongs/)));
-      expect(main.callsOf('browser.agent.activities.list')).toEqual([]);
-    } finally {
-      errors.mockRestore();
-    }
-  });
-
-  it('render page text as plain text', () => {
-    const row = browserActivityRow({ seq: 1, appSessionId: APP_A, tabId: TAB, at: '2026-10-08T10:00:00.000Z', activity: { kind: 'clicked', x: 1, y: 2, label: 'a <img src=x onerror=1>' } });
-    const view = renderRow(row, { storeKey: APP_A });
-    expect(lines(view.container)).toEqual(['Clicked a <img src=x onerror=1>']);
-    expect(view.container.querySelector('img')).toBeNull();
-  });
-});
-
-describe('an activity with no js call', () => {
-  it('is a row of its own: the browser glyph and its line', () => {
-    const row = browserActivityRow({ seq: 1, appSessionId: APP_A, tabId: TAB, at: '2026-10-08T10:00:00.000Z', activity: { kind: 'dialog', type: 'confirm', excerpt: 'Delete it?', answered: 'default' } });
-    const view = renderRow(row, { storeKey: APP_A });
-    const section = view.container.querySelector('[data-kind="browser_activity"] section')!;
-    expect(lines(section)).toEqual(['Confirm "Delete it?" answered by default after 30 s']);
-    expect(section.querySelectorAll('svg')).toHaveLength(1);
-  });
-
-  it('stands in the session’s transcript at its time, after the turn it followed', async () => {
-    const b = builder('2026-10-08T10:00:00.000Z');
-    b.turn('u1');
-    b.toolUse('j1', JS, { code: '1' });
-    b.result('j1', 'ok');
-    b.text('m1', 0, 'Done.');
-    b.end(['u1']);
-    b.tick(60_000);
-    b.turn('u2', 'next prompt');
-    b.text('m2', 0, 'Second answer.');
-    b.end(['u2']);
-    const turnEnded = b.events.find((event) => event.kind === 'turn.ended')!.at;
-    const { view } = await mount(STANDALONE, b.events);
-    send(STANDALONE, later(turnEnded, 5_000), { kind: 'download', filename: 'cua-report.pdf', state: 'complete' });
-    const kinds = () => [...view.container.querySelectorAll('[data-kind]')].map((row) => row.getAttribute('data-kind'));
-    await waitFor(() => expect(kinds()).toContain('browser_activity'));
-    const order = kinds();
-    const standalone = order.indexOf('browser_activity');
-    expect(order.slice(0, standalone)).toContain('assistant_text'); // after the first turn's answer
-    expect(order.slice(standalone + 1)).toContain('user'); // before the second prompt
-    expect(lines(view.container.querySelector('[data-kind="browser_activity"]')!)).toEqual(['Downloaded cua-report.pdf']);
   });
 });

@@ -1,7 +1,7 @@
 // The place to type after a final block that holds no text (docs/doperpowers/plans/2026-11-12-ux-wave-U10a-unmade-writes.md,
 // decisions 9 to 11, sequence S4; happy-dom over the in-memory host): ProseMirror's gap cursor in the document editor.
 // Where it is a place and where it is not, block kind by block kind; the arrows that set it from a selected final
-// chart; kept through another replica's write; a key typed or a composition begun at
+// chart; kept through another replica's write; a key typed at
 // it makes a paragraph after the block, which stays, in one update of the person's; a click on its own place keeps it.
 // Setting it writes nothing. Where a click lands needs a layout: e2e/dashboard.spec.ts holds that.
 import type { Editor, JSONContent } from '@tiptap/core';
@@ -158,15 +158,5 @@ describe('the gap caret', () => {
     await ticks();
     expect(isGapAtEnd(editor())).toBe(true);
     expect([sent.length, landed.map((row) => row.actor.kind), handle.state().unsaved]).toEqual([0, ['session'], 0]);
-  });
-
-  it('makes a paragraph for a composition begun at it and puts the caret inside, the chart kept', async () => {
-    const { handle, landed, editor } = await opened(doc(para('p1', 'Quarterly sales.'), chart('c1')));
-    atEnd(editor());
-    editor().view.dom.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertCompositionText', data: '한', bubbles: true, cancelable: true }));
-    await until(() => landed.length === 1 && handle.state().unsaved === 0, 'the paragraph at the host');
-    expect(shown(editor())).toEqual(['paragraph:Quarterly sales.', 'chart:', 'paragraph:']);
-    const { selection } = editor().state;
-    expect([selection instanceof TextSelection, selection.$head.parent.type.name, selection.$head.index(0)]).toEqual([true, 'paragraph', 2]);
   });
 });

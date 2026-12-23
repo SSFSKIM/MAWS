@@ -3,8 +3,8 @@
 // socket layer (test/support/mawsd-scene.ts), with every line cap on the way lowered together. One oversized answer used
 // to close mawsd's shared link to the engine host and the app's connection with it, failing every request in flight
 // and losing events for every session. Here: a long transcript's windowed answer crosses both hops under the cap with
-// neither connection closing and a request for another session answered beside it; and an answer forced over the cap
-// comes back as its request's error, both connections up and the next request answered. Facts, not timings.
+// neither connection closing and a request for another session answered beside it (socket-port.test.ts holds an answer
+// over the cap to its request's error). Facts, not timings.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import { eventBytes } from '@shared/graph/history-window';
@@ -83,18 +83,5 @@ describe('a long transcript opened on the daemon shape', () => {
     expect(torn()).toEqual([]);
     expect(scene.lastEngine().supervisor.logs.filter((line) => /EPIPE|closed the connection/.test(line))).toEqual([]);
     expect((await app.request('engine.ping')).t).toBe('res'); // the link still answers
-  });
-
-  it('answers a request whose answer would pass the cap with its error, and the next request as usual', async () => {
-    scene.engineSpawn = { answers: { 'probe.newer': () => ({ blob: 'x'.repeat(CAP + 1024) }) } };
-    await scene.start();
-    const app = await scene.app();
-    const refused = await app.request('probe.newer', {}, 10_000);
-    expect(refused).toMatchObject({ ok: false, error: { code: 'internal', issues: { tooLarge: { cap: CAP } } } });
-    expect((refused.error as { issues: { tooLarge: { bytes: number } } }).issues.tooLarge.bytes).toBeGreaterThan(CAP);
-    expect(scene.lastEngine().supervisor.logs.some((line) => line.startsWith('refused to write the answer to request'))).toBe(true);
-    expect(await app.request('engine.ping')).toMatchObject({ ok: true });
-    expect(app.closed).toBe(false);
-    expect(torn()).toEqual([]);
   });
 });

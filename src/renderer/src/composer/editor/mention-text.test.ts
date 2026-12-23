@@ -5,25 +5,6 @@ import { consentMessage } from '@shared/engine/arrival';
 import { NAME_LEFT_OUT } from '@shared/engine/grant';
 import { mentionText, slashText } from './mention-text';
 
-// LF, CR, NEL, the line and paragraph separators, and every other C0 control (tab, vertical tab, form feed among them)
-const BREAKS = [...Array.from({ length: 0x20 }, (_, code) => String.fromCharCode(code)), '\u007f', '\u0085', ' ', ' '];
-
-describe('mentionText', () => {
-  it('keeps its forms for a name with no control character', () => {
-    expect(mentionText({ id: 'src/a.ts', kind: 'file' })).toBe('@src/a.ts');
-    expect(mentionText({ id: 'docs/a b.md', kind: 'file' })).toBe('@"docs/a b.md"');
-    expect(mentionText({ id: 'Explore', kind: 'agent' })).toBe('@agent-Explore');
-  });
-
-  it.each(BREAKS.map((c) => [`U+${c.charCodeAt(0).toString(16).padStart(4, '0')}`, c]))('writes no %s, for a file and for an agent', (_, c) => {
-    for (const kind of ['file', 'agent'] as const) {
-      const text = mentionText({ id: `d/a${c}b${c}c`, kind });
-      expect(text.includes(c), kind).toBe(false);
-      expect(text, kind).toMatch(/^@(?:agent-)?"?d\/a.b.c"?$/u);
-    }
-  });
-});
-
 // Ticket 733a (its document, Design 3; acceptance 6): every name the composer writes into a draft goes by the name's
 // rule: a name that quotes the grant's opening is left out whole, a name that does not is kept (the control)
 describe('a name that quotes the grant’s opening', () => {

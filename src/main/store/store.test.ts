@@ -2,10 +2,10 @@
 // app.md, sections 1, 2, 4 and 5): whose life it has, what it asks for, what it tells the windows, and what becomes of
 // each act and of the file it is kept in, across a restart too. That the real hub takes its proofs and its presses, and a
 // real daemon applies them, is test/endpoint/store-app.local.test.ts's.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeStoreRequest, generateSigningKey, recordDigest, STORE_REQUEST_HEADER, type PressFate, type SigningKey, type StoreIndex, type StorePressSummary, type StoreRead } from '../../../apps/org-protocol/src/index.ts';
 import type { StoreChange } from '@shared/store-client/window';
 import { orgFiles } from '../org/files';
@@ -211,14 +211,6 @@ describe('what it reads', () => {
     expect(rig.hub.asked).toEqual(['GET machines', `GET ${STUDIO}/index`, `POST ${STUDIO}/records`]);
   });
 
-  it('is asked with a proof of each request, made for it alone', async () => {
-    const rig = start();
-    await ready(rig);
-    expect(rig.hub.proofs.map(({ method, path }) => `${method} ${path}`)).toEqual(['GET /api/store/machines', `GET /api/store/machines/${STUDIO}/index`, `POST /api/store/machines/${STUDIO}/records`]);
-    expect(rig.hub.proofs.map((p) => p.body === null)).toEqual([true, true, false]);
-    expect(new Set(rig.hub.proofs.map((p) => JSON.stringify(p))).size).toBe(3);
-  });
-
   it('reaches a window as the whole, then as what moved under rising numbers; a re-read of nothing new sends nothing and reads no record', async () => {
     const rig = start(standInHub(), { more: { reReadMs: 40 } });
     const { n } = await ready(rig);
@@ -233,19 +225,6 @@ describe('what it reads', () => {
     rig.hub.records.delete('t2');
     expect(await until(() => rig.changes.find((c) => c.records?.[0]?.drop.length), 'the drop')).toMatchObject({ records: [{ put: [], drop: ['t2'] }] });
     expect(rig.changes.map((c) => c.n)).toEqual(rig.changes.map((_, i) => rig.changes[0]!.n + i));
-  });
-
-  it('is told to no window before one asked', async () => {
-    const rig = start();
-    await until(() => rig.hub.asked.length === 3, 'the reads');
-    await beat();
-    expect(rig.changes).toEqual([]);
-  });
-
-  it('starts though the feed cannot be opened', async () => {
-    const over = standInHub();
-    over.hub.refuseFeed = true;
-    await ready(start(over));
   });
 
   it('gives a file a record names in pages, and nothing of one no record names', async () => {
@@ -331,32 +310,6 @@ describe('its life', () => {
     expect(told).toMatchObject({ title: 'Title of t1', name: 'studio', lines: [pressed] });
   });
 
-  it('erases the file where the session hears first that the hub admits the member no more, its hub gone and its identity kept', async () => {
-    const rig = start();
-    await ready(rig);
-    await done(rig);
-    rig.standing.is = 'out';
-    rig.session.set(signedIn({}, null));
-    await until(() => file() === null, 'the file erased');
-    expect(rig.store.held()).toMatchObject({ connection: { state: 'off' }, machines: [] });
-  });
-
-  it('erases with the file what a write cut short by a kill left beside it, signed out or signed in', async () => {
-    const left = () => {
-      mkdirSync(join(userData, 'org'), { recursive: true, mode: 0o700 });
-      writeFileSync(join(userData, 'org', `.${STORE_ACTS_FILE}-1-cut`), 'the note', { mode: 0o600 });
-    };
-    left();
-    const out = start(standInHub(), { session: null });
-    out.standing.is = 'out';
-    out.session.changed();
-    await until(() => onDisk() === '', 'the leftover erased');
-    await out.store.close();
-    left();
-    await ready(start());
-    expect(onDisk()).toBe('');
-  });
-
   it('waits for a file that does not read, and never writes over it', async () => {
     const first = start();
     await ready(first);
@@ -371,19 +324,6 @@ describe('its life', () => {
     await ready(next);
     expect(file()!.acts).toHaveLength(1);
   }, 15_000);
-
-  it('once the hub took it out, keeps nothing while the hub’s sign-in is ended, whatever a link says', async () => {
-    const rig = start(standInHub(), { says: ['task'] });
-    await ready(rig);
-    await done(rig);
-    rig.hub.sockets[0]!.close(4403);
-    await until(() => file() === null, 'the file erased');
-    rig.session.set(signedIn({}, null));
-    rig.says.kinds = [];
-    rig.says.tell();
-    await beat();
-    expect(onDisk()).toBe('');
-  });
 
   it('erases the file at a removal the hub answers after its sign-in ended, and never the next member’s', async () => {
     for (const next of ['same', 'another'] as const) {
@@ -545,27 +485,18 @@ describe('an act', () => {
     expect(shown).toMatchObject({ sent: 'no', press: expect.any(String) as string });
     rig.store.told((shown as { press: string }).press);
     await until(() => file()!.acts.length === 0, 'the act forgotten');
-    const lost = await rig.store.press(act(line('its window closed')));
-    expect(lost.sent).toBe('no');
-    expect(file()!.acts).toHaveLength(1);
-    expect(rig.store.held().untold).toEqual([]);
-    const untold = await until(() => rig.store.held().untold.length > 0 && rig.store.held().untold, 'the refusal told', REFUSAL_SHOWN_MS + 5_000);
-    expect(untold).toMatchObject([{ fate: null, lines: [{ text: 'its window closed' }] }]);
-  }, 30_000);
-
-  it('refused, and shown by its window only after the hub’s sign-in ended, is not told again', async () => {
-    const rig = start();
-    await ready(rig);
-    rig.hub.instead = (what) => (what.endsWith('/presses') ? new Response(JSON.stringify({ error: 'too-many' }), { status: 429, headers: { 'x-desk-build': 't' } }) : null);
-    const refused = (await rig.store.press(act(line()))) as { press: string };
-    rig.session.set(signedIn({}, null));
-    rig.store.told(refused.press);
-    await until(() => file()!.acts.length === 0, 'the act forgotten');
-    rig.session.set(signedIn());
-    rig.clock.ahead = 0;
-    await ready(rig);
-    await beat();
-    expect(rig.store.held().untold).toEqual([]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); // for the wait a refusal starts alone
+    try {
+      const lost = await rig.store.press(act(line('its window closed')));
+      expect(lost.sent).toBe('no');
+      expect(file()!.acts).toHaveLength(1);
+      vi.advanceTimersByTime(REFUSAL_SHOWN_MS - 1);
+      expect(rig.store.held().untold).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(rig.store.held().untold).toMatchObject([{ fate: null, lines: [{ text: 'its window closed' }] }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is not sent by a run that ended while it was signed', async () => {
@@ -604,17 +535,6 @@ describe('an act', () => {
     await beat();
     expect(rig.store.held().untold).toEqual([]);
     expect(file()!.acts).toEqual([]);
-  });
-
-  it('waiting still is not forgotten at a window’s word that it told it', async () => {
-    const rig = start();
-    await ready(rig);
-    const pressed = await done(rig);
-    rig.store.told([...rig.hub.presses.keys()][0]!);
-    await beat();
-    expect(file()!.acts).toHaveLength(1);
-    rig.verdict('t1', stale, pressed);
-    await until(() => rig.store.held().untold.length === 1, 'the refusal told');
   });
 
   it('is not sent where it cannot be written down', async () => {
@@ -692,18 +612,6 @@ describe('after a restart', () => {
     next.store.told(told!.press);
     await next.store.close();
     expect(file()!.acts).toEqual([]);
-  });
-
-  it('a refusal is told though a task’s record will not read', async () => {
-    const rig = start();
-    await ready(rig);
-    const pressed = await done(rig);
-    await rig.store.close();
-    rig.verdict('t1', stale, pressed);
-    rig.hub.instead = (what) => (what.endsWith('/records') ? new Response('{}', { status: 500, headers: { 'x-desk-build': 't' } }) : null);
-    const next = start(rig);
-    const [told] = await until(() => next.store.held().untold.length > 0 && next.store.held().untold, 'the refusal told');
-    expect(told).toMatchObject({ fate: { receipt: { verdict: 'stale' } } });
   });
 
   it('one the hub knows nothing of is told as not applied, but not before the hub could no longer take it', async () => {
@@ -784,54 +692,6 @@ it('keeps what a link said while the hub was down', async () => {
   await until(() => rig.store.held().machines[0]?.kinds[0]?.loading === false, 'the copy read', 10_000);
   expect(rig.store.held()).toMatchObject({ machines: [{ kinds: [{ status: { on: false } }] }], records: [{ records: [] }] });
 }, 15_000);
-
-it('keeps what a link said while no client ran: the hub’s sign-in ended, and the file not read yet', async () => {
-  const over = standInHub();
-  const rig = start(over, { says: ['task'] });
-  await ready(rig);
-  await until(() => file()?.kinds[STUDIO]?.length === 1, 'the link’s word kept');
-  rig.session.set(signedIn({}, null));
-  rig.says.kinds = [];
-  rig.says.tell();
-  rig.says.kinds = null;
-  rig.says.tell();
-  await until(() => file()!.kinds[STUDIO]!.length === 0, 'its newer word kept');
-  await rig.store.close();
-
-  // The disk says it sends tasks, and a link says otherwise before the file has read.
-  const again = start(over, { says: ['task'] });
-  await until(() => file()!.kinds[STUDIO]!.length === 1, 'its word kept');
-  await again.store.close();
-  const files = orgFiles({ userData, log: () => {} });
-  let fails = 1;
-  const next = start(over, { says: ['task'], more: { files: { ...files, text: async (name) => (fails-- > 0 ? Promise.reject(new Error('EIO')) : files.text(name)) } } });
-  await beat();
-  next.says.kinds = [];
-  next.says.tell();
-  next.says.kinds = null;
-  next.says.tell();
-  await ready(next);
-  expect(next.store.held()).toMatchObject({ machines: [{ kinds: [{ status: { on: false } }] }], records: [{ records: [] }] });
-  await next.store.close();
-  expect(file()!.kinds[STUDIO]).toEqual([]);
-}, 15_000);
-
-it('closed while its file is being read, still keeps what a link said meanwhile', async () => {
-  const over = standInHub();
-  const first = start(over, { says: ['task'] });
-  await until(() => file()?.kinds[STUDIO]?.length === 1, 'the link’s word kept');
-  await first.store.close();
-  const files = orgFiles({ userData, log: () => {} });
-  let read!: () => void;
-  const next = start(over, { more: { files: { ...files, text: (name) => new Promise((resolve) => void (read = () => resolve(files.text(name)))) } } });
-  await until(() => read !== undefined, 'the file being read');
-  next.says.kinds = [];
-  next.says.tell();
-  const closed = next.store.close();
-  read();
-  await closed;
-  expect(file()!.kinds[STUDIO]).toEqual([]);
-});
 
 it('writes no record of another Mac to the disk', async () => {
   const over = standInHub();

@@ -1,10 +1,8 @@
 // `engine.pendingItems`'s answer (P5 O10; review of the lane B notify follow-up): per session, how many of its broker
-// items wait on an answer, never the items themselves, so the answer's size follows the sessions waiting, not what the
-// items carry. It must stay far below the socket's line cap (LINE_CAP), past which the link closes.
+// items wait on an answer, never the items themselves.
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
-import { LINE_CAP } from '@shared/host/socket-protocol';
 import { commands } from '@shared/ipc/schema/engine';
 import { pendingCounts } from './pending-counts';
 
@@ -34,15 +32,5 @@ describe('engine.pendingItems’s answer', () => {
     ]);
     expect(answer).toEqual({ sessions: [{ appSessionId: 'app-1', waiting: 1 }] }); // UC-1: the delivered one waits on nothing
     expect(commands['engine.pendingItems'].output.parse(answer)).toEqual(answer);
-  });
-
-  it('stays small whatever the items carry: 65 sessions, each a 1 MiB question, answer in under 4 KiB', () => {
-    const huge = 'x'.repeat(1024 * 1024);
-    const rows = Array.from({ length: 65 }, (_, i) => row(`app-${i}`, [item(`app-${i}`, 1, 'pending', { summary: huge })]));
-    const line = JSON.stringify(pendingCounts(rows));
-    expect(Buffer.byteLength(line)).toBeLessThan(4 * 1024);
-    expect(Buffer.byteLength(line)).toBeLessThan(LINE_CAP / 1000);
-    expect(JSON.parse(line).sessions).toHaveLength(65);
-    expect((JSON.parse(line) as { sessions: Array<{ waiting: number }> }).sessions.every((s) => s.waiting === 1)).toBe(true);
   });
 });

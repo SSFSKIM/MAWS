@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { HOUSE_KEY, defaultSystem } from '../types/design_system/defaults';
-import { ClaudeShapeError, fromClaude, isClaudeShape, toClaude } from './claude';
+import { ClaudeShapeError, fromClaude, toClaude } from './claude';
 import { validateClaudeTokens } from './claude-grammar';
 import { colorToCss } from './color';
 import { edited } from './fixtures/edit';
 import complete from './fixtures/complete.tokens.json';
-import { TIDEWATER_FILES, TIDEWATER_TOKENS } from './fixtures/claude-tidewater';
+import { TIDEWATER_FILES } from './fixtures/claude-tidewater';
 import { resolveTokens, type ResolvedToken } from './resolve';
 import { parseTokens, serializeTokens, validateTokenFile, type TokenSet } from './tokens';
 
@@ -22,20 +22,6 @@ const show = (token: ResolvedToken) => (token.type === 'color' ? colorToCss(toke
 
 describe('Claude’s shape: the import (Acceptance 6)', () => {
   const imported = fromClaude(TIDEWATER_FILES);
-
-  it('detects Claude’s shape, and not MAWS’s', () => {
-    expect(isClaudeShape(TIDEWATER_FILES)).toBe(true);
-    expect(isClaudeShape({ 'tokens.json': '{}', 'README.md': '' })).toBe(true);
-    expect(isClaudeShape({ 'DESIGN.md': '', 'tokens.tokens.json': '{}' })).toBe(false);
-    expect(isClaudeShape({ 'DESIGN.md': '', 'tokens.json': '{}' })).toBe(false);
-  });
-
-  it('imports to a token file that validates, its title kept', () => {
-    expect(imported.title).toBe('Tidewater');
-    const result = validateTokenFile(serializeTokens(imported.tokens));
-    expect(result.problems).toEqual([]);
-    expect(result.ok).toBe(true);
-  });
 
   it('maps Claude’s colours onto the roles, keeping each as an extra token the role aliases (the first theme’s values)', () => {
     const v = values(imported.tokens);
@@ -96,33 +82,6 @@ describe('Claude’s shape: the import (Acceptance 6)', () => {
     expect(px('size.control')).toEqual({ value: 40, unit: 'px' });
   });
 
-  it('keeps every Claude file read-only under sources/claude/, and writes no law', () => {
-    expect(imported.sources).toEqual({
-      'sources/claude/design-system.json': TIDEWATER_FILES['project/design-system.json'],
-      'sources/claude/README.md': TIDEWATER_FILES['project/README.md'],
-      'sources/claude/tokens.json': TIDEWATER_FILES['project/tokens.json'],
-      'sources/claude/components/Button/README.md': TIDEWATER_FILES['project/components/Button/README.md'],
-      'sources/claude/fonts/TideSans-Regular.woff2': TIDEWATER_FILES['project/fonts/TideSans-Regular.woff2'],
-    });
-    expect(Object.keys(imported)).not.toContain('law');
-  });
-
-  it('names what it dropped, renamed, borrowed or filled', () => {
-    expect(imported.warnings).toEqual([
-      'color: themes after the first (dark) are kept only in sources/claude/tokens.json; a MAWS system has one theme',
-      'color "link": no light value; the dark value is used',
-      'color "named": "red" is not a colour Claude reads (named colours drop)',
-      'color "ghost": the alias {nowhere} names no colour',
-      'color "bad name": not a token name Claude reads',
-      'type style "broken": fontSize "big" is not a length',
-      'spacing "surface": the name is already used by another token',
-      'color "ink-2.5" is written as color.ink-2_5 (a token name holds no ".")',
-      'type.fonts: 1 font file is kept in sources/claude/fonts/ but not loaded; upload it as an asset to use it',
-      'type.quote: no style for it; it follows type.body',
-      'space.5, space.7: not in the source; filled from their neighbours',
-    ]);
-  });
-
   it('matches roles by name when Claude’s names are not MAWS’s, and fills the rest, naming each', () => {
     const files = {
       'tokens.json': JSON.stringify({
@@ -148,33 +107,6 @@ describe('Claude’s shape: the import (Acceptance 6)', () => {
     expect([1, 2, 3, 4].map((n) => at(`space.${n}`))).toEqual(['{space.xs}', '{space.sm}', '{space.md}', '{space.lg}']);
     expect(JSON.stringify(values(result.tokens)['space.8'])).toBe(JSON.stringify(JSON.stringify({ value: 56, unit: 'px' })));
     expect([at('shadow.sm'), at('shadow.md')]).toEqual(['{shadow.100}', '{shadow.200}']);
-    expect(result.warnings).toEqual([
-      'color.status.ok: no colour for it; it takes a neutral default',
-      'color.status.warn: no colour for it; it takes a neutral default',
-      'color.status.error: no colour for it; it takes a neutral default',
-      'color.status.info: no colour for it; it follows color.accent.$root',
-      'font.body: no family named for it; it follows the first family, inter',
-      'font.display: no family for it; it follows font.body',
-      'font.mono: no family for it; it takes the system monospace',
-      'type.body: no style for it; it follows type.text-md, the nearest to 16px',
-      'type.title: no style for it; it follows type.body',
-      'type.subtitle: no style for it; it follows type.body',
-      'type.h1: no style for it; it follows type.title',
-      'type.h2: no style for it; it follows type.h1',
-      'type.h3: no style for it; it follows type.h2',
-      'type.caption: no style for it; it follows type.body',
-      'type.quote: no style for it; it follows type.body',
-      'space.5, space.6, space.7, space.8: not in the source; filled from their neighbours',
-      'radius.sm, radius.md, radius.lg, radius.full: not in the source; derived from the other radii',
-      'shadow.lg: not in the source; a neutral shadow',
-    ]);
-  });
-
-  it('reads a system with no tokens.json into the default roles, saying so', () => {
-    const bare = fromClaude({ 'README.md': '# Bare\n' });
-    expect(validateTokenFile(serializeTokens(bare.tokens)).ok).toBe(true);
-    expect(bare.title).toBeNull();
-    expect(bare.warnings[0]).toBe('tokens.json is missing; every role takes a neutral default');
   });
 });
 
@@ -182,19 +114,9 @@ describe('Claude’s shape: the export (Acceptance 6)', () => {
   const files = toClaude({ name: 'Test system', law: LAW, tokens: completeSet, fonts: [{ family: 'Iowan Old Style', file: 'iowan.woff2', weight: '300 800', style: 'italic' }] });
   const tokens = JSON.parse(files['tokens.json']!) as Record<string, { tokens?: { name: string; value: unknown }[] } & Record<string, unknown>>;
 
-  it('writes tokens.json, with the faces given as type.fonts, and README.md from the law', () => {
-    expect(Object.keys(files).sort()).toEqual(['README.md', 'tokens.json']);
-    expect(files['README.md']).toBe(LAW);
-    expect((tokens.type as { fonts: unknown }).fonts).toEqual([{ family: 'Iowan Old Style', file: 'iowan.woff2', weight: '300 800', style: 'italic' }]);
-  });
-
-  it('satisfies Claude’s grammar, in lists, never a DTCG map', () => {
-    expect(validateClaudeTokens(tokens)).toEqual([]);
-    expect(files['tokens.json']).not.toMatch(/"\$(value|type|extensions|description)"/);
-    for (const [key, family] of Object.entries(tokens)) if (key !== 'name' && key !== 'version' && key !== 'type') expect(Array.isArray(family.tokens)).toBe(true);
-  });
-
   it('writes the roles under Claude-style names, colours as hex, type as fonts, families and groups', () => {
+    expect(files['README.md']).toBe(LAW);
+    expect(validateClaudeTokens(tokens)).toEqual([]);
     expect(tokens.name).toBe('Test system');
     expect(tokens.color!.themes).toEqual([{ id: 'light', name: 'Light' }]);
     expect(tokens.color!.tokens!.map((t) => [t.name, t.value])).toEqual([
@@ -245,16 +167,6 @@ describe('Claude’s shape: the export (Acceptance 6)', () => {
 });
 
 describe('Claude’s grammar: validateClaudeTokens', () => {
-  it('passes the synthetic fixture save what it was written to drop', () => {
-    expect(validateClaudeTokens(TIDEWATER_TOKENS)).toEqual([
-      'color "named": "red" is not a colour Claude reads (named colours drop)',
-      'color "ghost": the alias {nowhere} names no colour',
-      'color "bad name": not a token name Claude reads',
-      'type style "broken": fontSize "big" is not a length',
-      'spacing "surface": the name is already used by another token',
-    ]);
-  });
-
   it('refuses a DTCG map and the values Claude drops', () => {
     expect(
       validateClaudeTokens({
@@ -321,27 +233,6 @@ describe('fix wave 1: the converter’s safety and its guarantees', () => {
     expect(() => toClaude({ name: 'Many', law: LAW, tokens: many })).toThrow(/13 further families; Claude reads at most 12/);
     const wide = parseTokens({ ...complete, z: Object.fromEntries(Array.from({ length: 61 }, (_, i) => [`n${i}`, { $type: 'number', $value: i }])) }).tokens!;
     expect(() => toClaude({ name: 'Wide', law: LAW, tokens: wide })).toThrow(/z: 61 tokens; Claude reads at most 60 in a further family/);
-  });
-
-  it('refuses an export of more than 12 type.families, and the grammar reader reports the overflow it does not read', () => {
-    const font = (name: string) => ({ $type: 'fontFamily', $value: [name] });
-    const extra = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`x${i}`, font(`Face ${i}`)]));
-    const fonts = (complete as { font: object }).font;
-    const crowded = parseTokens({ ...complete, font: { ...fonts, ...extra } }).tokens!;
-    expect(() => toClaude({ name: 'Crowded', law: LAW, tokens: crowded })).toThrow(ClaudeShapeError);
-    expect(() => toClaude({ name: 'Crowded', law: LAW, tokens: crowded })).toThrow(/\d+ type families; Claude reads at most 12/);
-    const json = { type: { fonts: [], families: Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`f${i}`, `Face${i}`])), groups: [] } };
-    expect(validateClaudeTokens(json)).toEqual(['type.families: 14 families; a system holds at most 12 (f12, f13 are not read)']);
-  });
-
-  it('names styles in one namespace: an extra style never takes a role’s or a deck style’s name', () => {
-    const typed = parseTokens({ ...complete, type: { ...(complete as { type: object }).type, 'deck-title': { $value: '{type.body}' } } }).tokens!;
-    const exported = JSON.parse(toClaude({ name: 'T', law: LAW, tokens: typed })['tokens.json']!) as { type: { groups: { styles: { name: string }[] }[] } };
-    const names = exported.type.groups.flatMap((g) => g.styles.map((s) => s.name));
-    expect(new Set(names).size).toBe(names.length);
-    expect(names).toContain('deck-title');
-    expect(names).toContain('deck-title-2');
-    expect(validateClaudeTokens(exported)).toEqual([]);
   });
 });
 

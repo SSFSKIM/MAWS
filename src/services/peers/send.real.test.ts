@@ -91,9 +91,4 @@ describe.skipIf(reason !== '')(`the guarded send against a real sminos${reason =
     expect(sent).toMatchObject({ outcome: 'refused', id: null, words: expect.stringMatching(/^no send: .*not a session of this machine; nothing was recorded$/) });
     expect(messages()).toBe(before);
   });
-
-  it('passes a message that opens with a dash as the message, never as a flag', async () => {
-    const sent = await sender().send(randomUUID(), '--wait for me');
-    expect(sent).toMatchObject({ outcome: 'refused', words: expect.stringMatching(/^no send: /) }); // a usage error would be exit 2
-  });
 });

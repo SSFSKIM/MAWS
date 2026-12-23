@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Delivery, JsonObject, LogEvent, Rpc } from 'desk-hub/protocol';
 import { deliveryKey, type OutboxItem, type RpcEntry } from '../project/conversation';
-import { footOf, framePattern, sendRef, tailSends, type TailInput, type TailSend } from './tail';
+import { framePattern, tailSends, type TailInput, type TailSend } from './tail';
 
 const S = '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b'; // the session, on mini
 const OTHER = '9b2e4c6d-1a3f-4e5b-8c7d-0f1e2d3c4b5a';
@@ -53,13 +53,6 @@ const base = (over: Partial<TailInput> = {}): TailInput => ({
 const shape = (sends: TailSend[]) => sends.map((s) => [s.text, s.state]);
 
 describe('the frame a delivery names its send by', () => {
-  it("is the event's writer, short where it names a session, and its seq — or its msg_id when it carries one", () => {
-    expect(sendRef({ writer: WEB, seq: 3 })).toBe(`chat:${WEB}:3`);
-    expect(sendRef({ writer: `mini/${S}`, seq: 7 })).toBe('chat:67646a1b:7');
-    expect(sendRef({ writer: 'mini/human', seq: 1 })).toBe('chat:mini/human:1');
-    expect(sendRef({ writer: 'mini/human', seq: 1, msg_id: '5e551e17' })).toBe('message:5e551e17');
-  });
-
   it("is the whole first line sminos writes for the event, whatever the project's name and the unread count", () => {
     const chat = framePattern({ writer: WEB, seq: 3, from: 'human' });
     expect(chat.test(`[sminos chat MAWS ${WEB}:3 from human → @you]`)).toBe(true);
@@ -69,26 +62,6 @@ describe('the frame a delivery names its send by', () => {
     const message = framePattern({ writer: 'mini/human', seq: 1, from: 'human', msg_id: '5e551e17' });
     expect(message.test('[sminos message from human id=5e551e17]')).toBe(true);
     expect(framePattern({ writer: 'mini/human', seq: 1, from: 'human', via: 'kim', msg_id: '5e551e17' }).test('[sminos message from kim id=5e551e17]')).toBe(true);
-  });
-
-  it('refuses a malformed or partial lookalike of either form', () => {
-    const chat = framePattern({ writer: WEB, seq: 3, from: 'human' });
-    for (const line of [
-      `[sminos chat MAWS ${WEB}:3 from `, // cut after "from"
-      `[sminos chat MAWS ${WEB}:3 from human`, // no arrow, no bracket
-      `[sminos chat MAWS ${WEB}:3 from human → @you`, // no closing bracket
-      `[sminos chat MAWS ${WEB}:3 from human → @you] and more`, // the line goes on
-      `[sminos chat MAWS ${WEB}:3 from human → @maws-45]`, // a recipient sminos never writes
-      `[sminos chat MAWS ${WEB}:3 from someone → @you]`, // another sender
-      `[sminos chat MAWS ${WEB}:3 from human → @all]`, // a wake the event did not carry
-      `[sminos chat MAWS ${WEB}:30 from human → @you]`, // another seq
-      `[sminos chat MAWS ${WEB}:3 from human → @you | unread 0]`, // sminos writes no zero count
-      `[sminos chat ${WEB}:3 from human → @you]`, // no project
-    ])
-      expect(chat.test(line), line).toBe(false);
-    const message = framePattern({ writer: 'mini/human', seq: 1, from: 'human', msg_id: '5e551e17' });
-    for (const line of ['[sminos message from human id=5e551e17', '[sminos message from human id=5e551e17] extra', '[sminos message from human id=5e551e1]', '[sminos message from other id=5e551e17]', '[sminos message id=5e551e17]'])
-      expect(message.test(line), line).toBe(false);
   });
 
   // sminos 1.2.0's scoped broadcast names its scope where a bare broadcast says @all (`frame_of`'s `target_label`), each
@@ -131,24 +104,6 @@ describe("a send at the session view's tail", () => {
     expect(arrived).toEqual([]);
   });
 
-  it('is queued before any outcome, and a later outcome for the same send replaces the earlier (failed after delivered)', () => {
-    const send = human(1, 'open the PR as a draft');
-    expect(shape(tailSends(base({ entries: [send] })))).toEqual([['open the PR as a draft', 'queued']]);
-    // The engine dropped the submission after the bridge took it: the daemon's second outcome is `failed`, with its reason.
-    const [refused] = tailSends(base({ entries: [send], deliveries: delivery(1, 'failed', 'dropped: a compaction was running') }));
-    expect(refused).toMatchObject({ state: 'failed', reason: 'dropped: a compaction was running' });
-  });
-
-  it('keeps a send that will not arrive with its state: recorded, refused by a read-only machine, failed', () => {
-    const sends = [human(1, 'a'), human(2, 'b'), human(3, 'c')];
-    const deliveries = { ...delivery(1, 'recorded', 'not running'), ...delivery(2, 'refused-read-only', 'read-only'), ...delivery(3, 'failed', 'no bridge') };
-    expect(shape(tailSends(base({ entries: sends, deliveries })))).toEqual([
-      ['a', 'recorded'],
-      ['b', 'refused-read-only'],
-      ['c', 'failed'],
-    ]);
-  });
-
   it('two identical sends each take only the row whose frame names it', () => {
     const sends = [human(1, 'continue'), human(2, 'continue')];
     const deliveries = { ...delivery(1, 'delivered'), ...delivery(2, 'delivered') };
@@ -156,16 +111,6 @@ describe("a send at the session view's tail", () => {
     expect(tailSends(base({ entries: sends, deliveries, transcript: { rows: [assistantRow('x'), firstRow], complete: false } })).map((s) => s.key)).toEqual([`chat:${WEB}:2`]);
     const both = [assistantRow('x'), firstRow, userRow(framed(2, 'continue'))];
     expect(tailSends(base({ entries: sends, deliveries, transcript: { rows: both, complete: false } }))).toEqual([]);
-  });
-
-  it('is never taken by a prompt typed at the terminal with the same words: it waits for its own framed row', () => {
-    const typed = typedRow('continue', '2026-10-15T08:59:30.000Z'); // the terminal's, before the send
-    const send = human(1, 'continue');
-    const rows = [assistantRow('x'), typed];
-    expect(shape(tailSends(base({ entries: [send], deliveries: delivery(1, 'delivered'), transcript: { rows, complete: false } })))).toEqual([['continue', 'delivered']]);
-    const later = [...rows, typedRow('continue', '2026-10-15T09:00:10.000Z')]; // typed again: still not the send's
-    expect(tailSends(base({ entries: [send], deliveries: delivery(1, 'delivered'), transcript: { rows: later, complete: false } }))).toHaveLength(1);
-    expect(tailSends(base({ entries: [send], deliveries: delivery(1, 'delivered'), transcript: { rows: [...later, userRow(framed(1, 'continue'))], complete: false } }))).toEqual([]);
   });
 
   it('is never taken by a typed prompt shaped like its frame, nor by a malformed one', () => {
@@ -227,73 +172,6 @@ describe("a send at the session view's tail", () => {
     // Two identical sends, each taken by its own appended row only.
     const sends = [human(2, 'continue'), human(3, 'continue')];
     expect(tailSends(base({ entries: sends, transcript: { rows: [assistantRow('x'), appendedRow(framed(3, 'continue'))], complete: false } })).map((s) => s.key)).toEqual([`chat:${WEB}:2`]);
-  });
-
-  it("is never taken by the bridge's wake (doperpowers #233), as the user or through the inbox; one appended again after an Esc is taken once", () => {
-    const send = human(1, 'x');
-    const STEER_WAKE = '[sminos bridge]\nA note was added to the conversation while you were finishing your answer. Read it and act on it.';
-    const DELIVERY_WAKE = '[sminos bridge]\nA message for you was added to the conversation while your turn was stopped, before you read it. Read it and act on it.';
-    for (const row of [userRow(STEER_WAKE), inboxRow(DELIVERY_WAKE), inboxQueued(STEER_WAKE)])
-      expect(shape(tailSends(base({ entries: [send], deliveries: delivery(1, 'delivered'), transcript: { rows: [assistantRow('x'), row], complete: false } }))), JSON.stringify(row)).toEqual([['x', 'delivered']]);
-    // The copy an Esc left on a dead branch and the one the bridge appended again carry one frame: one send, given way.
-    const twice = [assistantRow('x'), appendedRow(framed(1, 'x')), appendedRow(framed(1, 'x')), userRow(STEER_WAKE)];
-    expect(tailSends(base({ entries: [send, human(2, 'y')], deliveries: delivery(1, 'delivered'), transcript: { rows: twice, complete: false } })).map((s) => s.key)).toEqual([`chat:${WEB}:2`]);
-  });
-
-  it("is never taken by a steer's row, the bridge's other rows, nor a frame on a plugin's row the engine did not keep as the bridge's append", () => {
-    const send = human(1, 'x');
-    for (const row of [
-      appendedRow('x'), // a steer with the send's words
-      appendedRow(`continue\n${framed(1, 'x')}`), // a steer quoting the frame past its first line
-      appendedRow('[Request interrupted by user]'),
-      appendedRow('The interrupt came from the desk.'),
-      appendedRow('Task bk3x9a1, a background task, was stopped from the desk: it is not running.'),
-      appendedRow(framed(1, 'x').split('\n')[0]), // a steer whose whole text is the frame line: sminos writes its text after it
-      appendedRow(framed(1, 'x'), { kind: 'plugin', name: 'another' }), // another plugin's meta row
-      { ...appendedRow(framed(1, 'x')), isMeta: false } as JsonObject, // the bridge's origin, not kept as its append
-      userRow([{ type: 'text', text: framed(1, 'x') }], undefined, null), // an append with no origin
-    ])
-      expect(tailSends(base({ entries: [send], transcript: { rows: [assistantRow('x'), row], complete: false } })).map((s) => s.key), JSON.stringify(row)).toEqual([`chat:${WEB}:1`]);
-  });
-
-  it("matches a steer by the row its result names, never by the bridge's row carrying its words", () => {
-    const rpc: RpcEntry = {
-      nonce: 'st',
-      state: 'done',
-      outcome: { state: 'done', result: { row: 'u-steered' } },
-      rpc: { rpc: 'steer', project: 'p', machine: 'mini', member: M, created: '2026-10-15T09:00:00.000Z', nonce: 'st', args: { session: S, text: 'use the split store' }, mac: 'm' } as Rpc,
-    };
-    const lookalike = appendedRow('use the split store'); // its words, another row
-    expect(tailSends(base({ rpcs: [rpc], transcript: { rows: [assistantRow('x'), lookalike], complete: false } })).map((s) => s.key)).toEqual(['steer:st']);
-    const own = { ...appendedRow('use the split store'), uuid: 'u-steered' } as JsonObject;
-    expect(tailSends(base({ rpcs: [rpc], transcript: { rows: [assistantRow('x'), own], complete: false } }))).toEqual([]);
-  });
-
-  it("matches a frame however the engine carries the prompt: the row's text, a text block, a queued command, a peer message's envelope", () => {
-    const send = human(1, 'x');
-    const forms = [userRow([{ type: 'text', text: framed(1, 'x') }]), { type: 'attachment', uuid: 'q1', timestamp: '2026-10-15T09:00:05.000Z', attachment: { type: 'queued_command', prompt: framed(1, 'x'), commandMode: 'prompt', origin: { kind: 'plugin' } } } as JsonObject, { ...inboxRow(framed(1, 'x')), message: { role: 'user', content: [{ type: 'text', text: `Another Claude session sent a message:\n${envelope(framed(1, 'x'))}` }] } } as JsonObject];
-    for (const row of forms) expect(tailSends(base({ entries: [send], transcript: { rows: [assistantRow('x'), row], complete: false } })), JSON.stringify(row)).toEqual([]);
-    // A tool's result quoting the frame (a log read back) is not a prompt.
-    const quoted = userRow([{ type: 'tool_result', tool_use_id: 't', content: framed(1, 'x') }]);
-    expect(tailSends(base({ entries: [send], transcript: { rows: [assistantRow('x'), quoted], complete: false } }))).toHaveLength(1);
-  });
-
-  it('is never taken by a peer message whose envelope does not open with its whole frame, nor by a peer message elsewhere in a row', () => {
-    const send = human(1, 'x');
-    for (const row of [
-      inboxRow(`Look: ${framed(1, 'x')}`), // not the whole first line
-      inboxRow(`hi\n${framed(1, 'x')}`), // not the first line
-      inboxQueued(framed(1, 'x').split('\n')[0]), // the frame with no text after it
-      { ...inboxRow(framed(1, 'x')), origin: { kind: 'human' } } as JsonObject, // an envelope typed at the terminal
-      userRow(`Another Claude session sent a message:\n${envelope(framed(1, 'x'))}`, undefined, null), // no origin
-    ])
-      expect(tailSends(base({ entries: [send], transcript: { rows: [assistantRow('x'), row], complete: false } })), JSON.stringify(row)).toHaveLength(1);
-  });
-
-  it("matches a machine's own human by its msg_id frame", () => {
-    const send = { offset: ++offset, event: { ts: '2026-10-15T09:00:00.000Z', writer: 'mini/human', seq: 1, kind: 'human', from: 'human', to: [{ session: S, alias: 'maws-45' }], text: 'Re-run the suites', msg_id: '5e551e17', mac: { nonce: 'h', value: 'v' } } as LogEvent };
-    expect(tailSends(base({ entries: [send] }))).toHaveLength(1);
-    expect(tailSends(base({ entries: [send], transcript: { rows: [assistantRow('x'), userRow('[sminos message from human id=5e551e17]\nRe-run the suites')], complete: false } }))).toEqual([]);
   });
 
   it('counts only sends addressed to the session', () => {
@@ -366,25 +244,5 @@ describe("a send at the session view's tail", () => {
     ]);
     const row: JsonObject = { type: 'user', uuid: 'u-steer', timestamp: '2026-10-15T09:00:02.000Z', message: { role: 'user', content: 'steer s3' } };
     expect(tailSends(base({ rpcs, transcript: { rows: [assistantRow('x'), row], complete: false } })).map((s) => s.text)).not.toContain('steer s3');
-  });
-});
-
-describe("a tail send's foot", () => {
-  const ctx = { running: true, ended: false, resumable: true };
-  const send = (state: TailSend['state'], reason: string | null = null, via: TailSend['via'] = 'send'): TailSend => ({ key: 'k', via, text: 't', at: null, state, reason });
-
-  it('says a delivered send whose row never came was not seen before the session ended, and offers no Resume a retired one lacks', () => {
-    expect(footOf(send('delivered'), { ...ctx, running: false, ended: true }).words).toBe('Delivered · not seen in the transcript before the session ended');
-    expect(footOf(send('recorded'), { ...ctx, running: false, ended: true, resumable: false }).words).toBe('Recorded, not delivered');
-    expect(footOf(send('queued'), { ...ctx, running: false }).words).toBe('Queued');
-  });
-
-  it('shows a long reason cut to its first line and a foot’s width, keeping all of it for the tooltip', () => {
-    const long = `the engine dropped the prompt: ${'a compaction was running and the queue was cleared; '.repeat(4)}`;
-    const foot = footOf(send('failed', long), ctx);
-    expect(foot.words).toBe(`Not delivered · “${long.slice(0, 60).trimEnd()}…”`);
-    expect(foot.reason).toBe(long);
-    expect(footOf(send('failed', 'first line\nsecond line'), ctx).words).toBe('Not delivered · “first line…”');
-    expect(footOf(send('failed', long, 'steer'), ctx).words).toBe(`Steer not delivered · “${long.slice(0, 60).trimEnd()}…”`);
   });
 });

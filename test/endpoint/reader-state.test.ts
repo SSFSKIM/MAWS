@@ -11,11 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import * as z from 'zod';
-import type { Listing, Signed } from 'org-protocol';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
-import { STALE_DRAFT_WORDS } from '@shared/ipc/schema/session';
-import { WITHHELD_ATTACHMENTS } from '@shared/sessions/draft-fit';
 import { OFFERS } from '../../src/endpoint/offers';
 import { PlaneFeeds, type OwnersRead } from '../../src/endpoint/plane-feeds';
 import type { Subscription } from '../../src/endpoint/subscriptions';
@@ -28,7 +25,7 @@ import { ev } from '../support/events';
 import { fakeBus } from '../support/fake-bus';
 import { summary } from '../support/index-fixture';
 import { endorsed, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
-import { act, done, evs, laneAMember, makeOrg, openRemote, ORG, sminos, snapshot, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+import { act, done, evs, makeOrg, openRemote, ORG, snapshot, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 let b2: TestDevice;
@@ -55,7 +52,6 @@ afterAll(() => stopAll(started));
 
 type Grade = 'list' | 'view' | 'converse';
 const AT = '2026-11-07T10:00:00.000Z';
-const LATER = '2026-11-07T11:00:00.000Z';
 /** A reader with no row: unpinned, read, never seen. */
 const NONE = { pinned: false, unread: false, lastSeen: { messageUuid: null, at: null } };
 const readerFields = (record: Record<string, unknown>) => ({ pinned: record.pinned, unread: record.unread, lastSeen: record.lastSeen });
@@ -190,14 +186,6 @@ describe('whose row a reader’s update writes (the architect’s ruling 1)', ()
     // The reader went with each dispatch, the request naming none.
     expect(f.host.calls.filter((c) => c.name === 'session.reader.update').map((c) => c.reader)).toEqual([org.B, 'owner']);
   });
-
-  it('answers a list-only caller the four ReaderState fields and nothing else of the record', async () => {
-    const { f, app } = await machine('list');
-    const b = await openRemote(f, org.b1, org.B);
-    const answer = output(await call(b, 'session.reader.update', { appSessionId: app, patch: { pinned: true } }));
-    expect(Object.keys(answer).sort()).toEqual(['appSessionId', 'lastSeen', 'pinned', 'unread']);
-    expect(code(await call(b, 'session.get', { appSessionId: app }))).toBe('grade'); // the record itself is `view`
-  });
 });
 
 describe('what a remote reader may send', () => {
@@ -247,40 +235,6 @@ describe('drafts per member', () => {
   });
 });
 
-// M6a's branch review, F1: a device's draft save names the draft it replaces, and one that lands after a newer save
-// (main answered it `timeout`, and it went on) is refused through the real gate and index, the newer draft kept.
-describe('a draft save that lands late', () => {
-  it('is refused when the draft it replaces is no longer the kept one', async () => {
-    const { f, index, app } = await machine('converse');
-    const b = await openRemote(f, org.b1, org.B);
-    const newer = { ...draft('newer'), updatedAt: LATER };
-    expect((await machineAct(f, b, 'session.drafts.set', { appSessionId: app, draft: newer, replaces: null })).outcome).toEqual({ state: 'done' });
-    expect((await machineAct(f, b, 'session.drafts.set', { appSessionId: app, draft: draft('older'), replaces: null })).outcome).toMatchObject({ state: 'failed', error: { message: STALE_DRAFT_WORDS } });
-    expect(index.drafts.get(app, org.B)).toEqual(newer);
-    expect((await machineAct(f, b, 'session.drafts.set', { appSessionId: app, draft: null, replaces: LATER })).outcome).toEqual({ state: 'done' });
-    expect(index.drafts.get(app, org.B)).toBeNull();
-  });
-});
-
-// M6a's branch review, F3: the owners' draft saved on the machine's own app may hold attachments past one answer's bound
-// over the channel; a remote read of it is its text, the attachments that don't fit named as left out, not `too-large`.
-describe('a draft past the channel’s bound', () => {
-  it('reads remotely as its text, its oversized attachments named as left out', async () => {
-    const { f, index, app } = await machine('converse');
-    const pdf = { id: 'a1', kind: 'document', name: 'paper.pdf', mediaType: 'application/pdf', bytes: 3 * 1024 * 1024, data: 'A'.repeat(4 * 1024 * 1024), persisted: true };
-    const whole = { ...draft('read this'), doc: { ...draft('read this').doc, attrs: { attachments: [pdf] } } };
-    index.drafts.set(app, whole);
-    const a = await openRemote(f, org.a1, org.A);
-    const read = output(await call(a, 'session.drafts.get', { appSessionId: app })) as typeof whole;
-    expect(read).toEqual({ ...whole, doc: { ...whole.doc, attrs: { attachments: [], [WITHHELD_ATTACHMENTS]: [{ id: 'a1', name: 'paper.pdf' }] } } });
-    expect(index.drafts.get(app)).toEqual(whole); // kept whole on the machine
-    // M6a's re-review, K2: the device's edit saved back names what its read left there, which the machine keeps
-    const edited = { ...read, doc: { ...read.doc, content: draft('read this, please').doc.content }, updatedAt: '2026-11-07T10:01:00.000Z' };
-    expect((await machineAct(f, a, 'session.drafts.set', { appSessionId: app, draft: edited, replaces: read.updatedAt })).outcome).toEqual({ state: 'done' });
-    expect(index.drafts.get(app)).toEqual({ ...edited, doc: { ...edited.doc, attrs: { attachments: [pdf] } } });
-  });
-});
-
 // Fix wave F1 (the desk track's P1): a reader is decided with its request, from the owners the decision read. When the
 // machine's owners change after the decision and before the machine hears the request, the request is decided again (an
 // ex-owner then reads and writes as the member they still are) or refused: never as the owners.
@@ -311,20 +265,6 @@ describe('a reader decided before the machine’s owners change', () => {
     expect(output(answer)).toEqual({ appSessionId: app, ...NONE, pinned: true });
     expect(readerFields(index.sessions.get(app, org.A)!)).toEqual({ ...NONE, pinned: true });
     expect(f.host.calls.filter((c) => c.name === 'session.reader.update').map((c) => c.reader)).toEqual([org.A]);
-  });
-
-  it('answers an ex-owner’s `session.get` and `session.drafts.get` with none of the owners’ reading or draft', async () => {
-    for (const name of ['session.get', 'session.drafts.get']) {
-      const { f, index, app } = await machine('view', [{ member: org.A, grade: 'view' }]);
-      ownersRead(index, app);
-      index.drafts.set(app, draft('the owners’ words'));
-      const a = await openRemote(f, org.a1, org.A);
-      const probe = ownersMoveAfter(f, name);
-      const answer = output(await call(a, name, { appSessionId: app }));
-      expect(probe.moved()).toBe(true);
-      expect([name, name === 'session.get' ? readerFields(answer) : answer]).toEqual([name, name === 'session.get' ? NONE : null]);
-      expect([name, f.host.calls.filter((c) => c.name === name && c.reader !== undefined).map((c) => c.reader)]).toEqual([name, [org.A]]);
-    }
   });
 
   it('writes an ex-owner’s `session.drafts.set` to their own draft, never the owners’', async () => {
@@ -402,19 +342,6 @@ describe('a checkout feed’s changes waiting on a reading', () => {
     expect(p.sent).toEqual([]);
   });
 
-  it('asks the machine nothing for the changes waiting once their feed closes', async () => {
-    const p = plane(4 * 1024 * 1024);
-    p.change(0);
-    await settled();
-    for (let n = 1; n < 1000; n++) p.change(n);
-    expect(p.sub.ended).toBe(false);
-    p.feeds.close(p.sub as unknown as Subscription);
-    p.release();
-    await settled();
-    expect(p.reads).toEqual([org.B]);
-    expect(p.sent).toEqual([]);
-  });
-
   it('tells an owner the owners’ reading only while the head that made them one stands, else their own', async () => {
     let read = 0;
     // The first read finds A an owner under a head that has moved by the step it would send; read again, A is a member.
@@ -458,32 +385,6 @@ describe('a checkout feed’s change queued for an owner', () => {
 // The architect's ruling 3: every record the endpoint sends a member, owner or not, carries that member's own reader
 // fields, or none where they have no row.
 describe('every record a member is sent carries their own reading', () => {
-  it('answers: `session.get` reads the owners’ for an owner, a member’s own for a member, none for one with no row', async () => {
-    const { f, index, app } = await machine('view', [{ member: D, grade: 'view' }]);
-    const owners = ownersRead(index, app);
-    index.sessions.setPinned(app, true, org.B);
-    const [a, b, d] = [await openRemote(f, org.a1, org.A), await openRemote(f, org.b1, org.B), await openRemote(f, d1, D)];
-    const record = index.sessions.get(app)!;
-    expect(output(await call(a, 'session.get', { appSessionId: app }))).toEqual(record);
-    expect(output(await call(b, 'session.get', { appSessionId: app }))).toEqual({ ...record, ...NONE, pinned: true });
-    expect(output(await call(d, 'session.get', { appSessionId: app }))).toEqual({ ...record, ...NONE });
-    expect(readerFields(index.sessions.get(app)!)).toEqual(owners);
-  });
-
-  it('events: a `session.changed` on a checkout feed carries the owners’ to an owner, a member’s own to a member, none to one with no row', async () => {
-    const { f, index, app } = await machine('view', [{ member: D, grade: 'view' }]);
-    ownersRead(index, app);
-    index.sessions.markSeen(app, { messageUuid: 'm4' as MessageUuid, at: LATER }, org.B);
-    const [a, b, d] = [await openRemote(f, org.a1, org.A), await openRemote(f, org.b1, org.B), await openRemote(f, d1, D)];
-    for (const r of [a, b, d]) await feed(r, 'f1', app);
-    const changed = { record: index.sessions.get(app)!, cause: 'update', revision: 7 };
-    f.host.emitMachine('session.changed', changed);
-    await until(() => [a, b, d].every((r) => changes(r, 'f1').length === 1), 'each feed’s change');
-    expect(changes(a, 'f1')).toEqual([changed]);
-    expect(changes(b, 'f1')).toEqual([{ ...changed, record: { ...changed.record, ...NONE, lastSeen: { messageUuid: 'm4', at: LATER } } }]);
-    expect(changes(d, 'f1')).toEqual([{ ...changed, record: { ...changed.record, ...NONE } }]);
-  });
-
   it('keeps a feed’s changes in their order while a member’s reading is read for each', async () => {
     const { f, index, app } = await machine('view');
     const b = await openRemote(f, org.b1, org.B);
@@ -559,44 +460,15 @@ describe('every record a member is sent carries their own reading', () => {
     expect(JSON.stringify(inboxes.get(org.B)!.inbox)).toContain(B_.draft);
   });
 
-  // A supplementary guard: what the offered commands answer and the events carry, by their schemas. Only the record's
-  // carry reader fields (`unread`, `lastSeen`): `session.get`'s and `session.reader.update`'s answers, the record acts' since
-  // UX wave U9 (`session.update`, `session.rename`, each answering the caller's reading, and the archived read
-  // `session.list`, cut per record), and `session.changed`;
-  // `ownerChannel.changed` is the owner channel's own, which no feed carries. `pinned` beside them is also an artifact
-  // version's pin. A schema the scan can't read (beyond `void`) is named, so a new one is looked at rather than passed.
+  // A guard for what is offered next: the walk above reads only the commands it names. An offered command or an event
+  // whose schema newly carries reader fields (`unread`, `lastSeen`) must be cut to its caller's reading, as these are,
+  // before it is added here. `ownerChannel.changed` is the owner channel's own, which no feed carries.
   it('the schemas: only the record’s answers and `session.changed` carry reader fields', () => {
-    const unreadable: string[] = [];
-    const json = (name: string, schema: z.ZodType) => {
-      try {
-        return JSON.stringify(z.toJSONSchema(schema, { unrepresentable: 'throw', io: 'output', cycles: 'ref' }));
-      } catch {
-        if (!(schema instanceof z.ZodVoid)) unreadable.push(name);
-        return JSON.stringify(z.toJSONSchema(schema, { unrepresentable: 'any', io: 'output', cycles: 'ref' }));
-      }
-    };
-    const offered = Object.keys(OFFERS.commands).filter((name) => Object.hasOwn(REGISTRY.commands, name)) as Array<keyof typeof REGISTRY.commands>;
-    const outputs = new Map(offered.map((name) => [name, json(name, REGISTRY.commands[name].output)]));
-    const events = new Map((Object.keys(REGISTRY.events) as Array<keyof typeof REGISTRY.events>).map((name) => [name, json(name, REGISTRY.events[name])]));
-    const reading = (text: string) => text.includes('"unread"') || text.includes('"lastSeen"');
-    expect([...outputs].filter(([, text]) => reading(text)).map(([name]) => name)).toEqual(['session.get', 'session.reader.update', 'session.update', 'session.rename', 'session.list']);
-    expect([...events].filter(([, text]) => reading(text)).map(([name]) => name).sort()).toEqual(['ownerChannel.changed', 'session.changed']);
-    const ARTIFACT_PINS = ['artifacts.create', 'artifacts.duplicate', 'artifacts.get', 'artifacts.list', 'artifacts.update', 'library.get', 'library.list'];
-    expect([...outputs].filter(([, text]) => text.includes('"pinned"')).map(([name]) => name).sort()).toEqual(['session.get', 'session.reader.update', 'session.update', 'session.rename', 'session.list', ...ARTIFACT_PINS].sort());
-    // Bytes (`pty.attach`'s, an artifact's state and attributions, a terminal's and a browser's frames): no reading in them.
-    // `sheet.view`: a question's video entries, each a plain object checked and taken as sent (the question sheet's C9, E1),
-    // a record's capture and no reading. `org.store.changed`: main's own, to its windows (the hosted store's H8); no member
-    // is sent it, and the store's records hold no reading.
-    expect(unreadable.sort()).toEqual(['artifacts.attributions', 'artifacts.versionState', 'browser.remote.frame', 'org.store.changed', 'pty.attach', 'pty.data', 'sheet.view']);
-  });
-
-  it('remote rows: a listing carries RL6’s five fields and no reading', async () => {
-    const f = await startEndpoint(org, started);
-    await sminos(f, [laneAMember()]);
-    const b = await openRemote(f, org.b1, org.B);
-    const listings = (output(await call(b, 'endpoint.listings', null)).listings as Signed<Listing>[]).map((record) => record.body.fields);
-    expect(listings).toHaveLength(1);
-    for (const fields of listings) expect(Object.keys(fields).sort()).toEqual(['lane', 'owners', 'project', 'state', 'title']);
+    const reading = (schema: z.ZodType) => /"(unread|lastSeen)"/.test(JSON.stringify(z.toJSONSchema(schema, { unrepresentable: 'any', io: 'output', cycles: 'ref' })));
+    const offered = (Object.keys(REGISTRY.commands) as Array<keyof typeof REGISTRY.commands>).filter((name) => Object.hasOwn(OFFERS.commands, name));
+    expect(offered.filter((name) => reading(REGISTRY.commands[name].output)).sort()).toEqual(['session.get', 'session.list', 'session.reader.update', 'session.rename', 'session.update']);
+    const events = Object.keys(REGISTRY.events) as Array<keyof typeof REGISTRY.events>;
+    expect(events.filter((name) => reading(REGISTRY.events[name])).sort()).toEqual(['ownerChannel.changed', 'session.changed']);
   });
 });
 

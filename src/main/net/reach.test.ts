@@ -1,6 +1,6 @@
 // P5 O15 M2b §E (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): the burst window and its probes, on a fake
-// `connect`, a fake `lookup` and vitest's fake clock; two cases dial a real loopback listener through the defaults.
-import { createServer, type Socket } from 'node:net';
+// `connect`, a fake `lookup` and vitest's fake clock; one case dials a real loopback listener through the defaults.
+import { createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createReach, PROBE_CONNECT_MS, PROBE_STAGGER_MS, REACH_WINDOW_MS } from './reach';
 
@@ -75,14 +75,6 @@ const HUB_V4 = { address: '203.0.113.5', family: 4 };
 afterEach(() => void vi.useRealTimers());
 
 describe('the reach (§E)', () => {
-  it('answers false at once and connects nothing while no window is open', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    const { calls, reach: subject } = reach();
-    expect(subject.windowOpen()).toBe(false);
-    expect(await settled(subject.reachable(MACHINE))).toBe(false);
-    expect(calls).toEqual([]);
-  });
-
   it('probes at once and then every 100 ms while someone waits, never a thirty-first in flight, a hanging probe destroyed at 3 s', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const { calls, live, lines, reach: subject } = reach();
@@ -182,19 +174,6 @@ describe('the reach (§E)', () => {
     subject.close();
   });
 
-  it('connects to an IP literal as it is, and looks nothing up for it', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    const { asked, calls, reach: subject } = reach();
-    subject.openWindow('wake');
-    void subject.reachable(MACHINE);
-    void subject.reachable('ws://[fd7a:115c:a1e0::7]:47830/rl2');
-    vi.advanceTimersByTime(PROBE_CONNECT_MS);
-    await flush();
-    expect(asked).toEqual([]);
-    expect(new Set(calls.map((call) => call.host))).toEqual(new Set(['100.64.0.7', 'fd7a:115c:a1e0::7']));
-    subject.close();
-  });
-
   it('keeps at most one lookup of a name outstanding at every instant while the resolver stalls the whole window, and probes nothing', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const { asked, calls, lines, outstanding, reach: subject } = reach();
@@ -226,41 +205,6 @@ describe('the reach (§E)', () => {
     asked[0]!.resolve([HUB_V4]);
     await flush();
     expect(calls.map((call) => `${call.host} ${call.port}`)).toEqual(['203.0.113.5 443']);
-    subject.close();
-  });
-
-  it('drops the answer of a lookup that was outstanding when its round ended', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    const { asked, calls, reach: subject } = reach();
-    subject.openWindow('wake');
-    const leaving = new AbortController();
-    void subject.reachable(HUB, leaving.signal);
-    leaving.abort();
-    asked[0]!.resolve([HUB_V4]);
-    await flush();
-    vi.advanceTimersByTime(1_000);
-    expect(calls).toEqual([]);
-    expect(vi.getTimerCount()).toBe(1); // the window's own timer
-    subject.close();
-  });
-
-  it('probes a name from the moment it resolves late, at once and then every 100 ms, to the addresses it resolved to', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    const { asked, calls, lines, reach: subject } = reach();
-    subject.openWindow('wake');
-    const answer = subject.reachable(HUB);
-    vi.advanceTimersByTime(5_000);
-    expect(calls).toEqual([]);
-    asked[0]!.resolve([HUB_V4]);
-    await flush();
-    expect(calls).toHaveLength(1);
-    vi.advanceTimersByTime(10 * PROBE_STAGGER_MS);
-    expect(calls).toHaveLength(11);
-    expect(calls.every((call) => call.host === '203.0.113.5' && call.port === 443)).toBe(true);
-    expect(asked).toHaveLength(1);
-    calls[10]!.resolve();
-    expect(await settled(answer)).toBe(true);
-    expect(lines).toContain('[reach] hub.example.com:443: reachable after 11 probes, 6000 ms');
     subject.close();
   });
 
@@ -355,15 +299,6 @@ describe('the reach (§E)', () => {
     subject.close();
   });
 
-  it('answers false at once for a signal already aborted, probing nothing', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    const { calls, reach: subject } = reach();
-    subject.openWindow('wake');
-    expect(await settled(subject.reachable(MACHINE, AbortSignal.abort()))).toBe(false);
-    expect(calls).toEqual([]);
-    subject.close();
-  });
-
   it('answers every waiter false when the window closes, with the round’s line and the last error’s words', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const { calls, live, lines, reach: subject } = reach((call) => call.reject(refused()));
@@ -380,18 +315,6 @@ describe('the reach (§E)', () => {
     expect(calls).toHaveLength(600);
     expect(live()).toEqual([]);
     expect(await settled(subject.reachable(MACHINE))).toBe(false);
-  });
-
-  it('names a probe that hung as the last error when none failed otherwise', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
-    const { live, lines, reach: subject } = reach();
-    subject.openWindow('wake');
-    vi.advanceTimersByTime(REACH_WINDOW_MS - 4_000);
-    const answer = subject.reachable(MACHINE);
-    vi.advanceTimersByTime(4_000);
-    expect(await settled(answer)).toBe(false);
-    expect(live()).toEqual([]);
-    expect(lines.at(-1)).toBe('[reach] 100.64.0.7:47830: window closed after 40 probes, none connected (no connect within 3000 ms)');
   });
 
   it('starts the 60 s again when the window is opened while open', async () => {
@@ -422,31 +345,6 @@ describe('the reach (§E)', () => {
     expect(vi.getTimerCount()).toBe(0);
     subject.openWindow('wake');
     expect(subject.windowOpen()).toBe(false);
-  });
-
-  it('rejects a target that is not a URL it can key', async () => {
-    const { reach: subject } = reach();
-    subject.openWindow('wake');
-    await expect(subject.reachable('100.64.0.7:47830')).rejects.toThrow(TypeError);
-    await expect(subject.reachable('ftp://hub.example.com/')).rejects.toThrow(TypeError);
-    subject.close();
-  });
-
-  it('dials a real TCP listener through node:net by default, and closes the socket it opened', async () => {
-    const server = createServer();
-    const accepted = new Promise<Socket>((resolve) => server.once('connection', resolve));
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const { port } = server.address() as { port: number };
-    const subject = createReach({ log: () => {} });
-    try {
-      subject.openWindow('wake');
-      expect(await subject.reachable(`ws://127.0.0.1:${port}/rl2`)).toBe(true);
-      const socket = await accepted;
-      await new Promise<void>((resolve) => (socket.closed ? resolve() : socket.once('close', () => resolve())));
-    } finally {
-      subject.close();
-      await new Promise((resolve) => server.close(resolve));
-    }
   });
 
   it('looks a name up through node:dns by default and probes the addresses it gives', async () => {

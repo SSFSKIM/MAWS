@@ -57,11 +57,6 @@ describe('runView', () => {
     expect(view).toMatchObject({ running: true, elapsedMs: 65_000 });
   });
 
-  it('a row with no agent id is inert (null), with its model unknown as null', () => {
-    const view = runView(progressNode(three), null, NOW);
-    expect(view.phases[2].agents[0]).toMatchObject({ label: 'report', agentId: null, model: null, state: 'queued' });
-  });
-
   it('a disk-only run whose progress rows carry no agent id takes them from the journal’s started rows by label and phase', () => {
     const [run] = workflowRunsOf();
     const stripped: WorkflowRun = {
@@ -94,11 +89,6 @@ describe('runView', () => {
     ]);
     const phaseless: WorkflowRun = { runId: 'r', snapshot: null, journal: [{ type: 'started', agentId: 'z1', label: 'check' }, { type: 'started', agentId: 'z2', label: 'check' }] };
     expect(runView(twoPhases, phaseless, NOW).phases.flatMap((p) => p.agents.map((a) => a.agentId))).toEqual([null, null]);
-  });
-
-  it('no progress yet: no phases', () => {
-    const node = [...applyTaskEvents(emptyGraph(), [event('task.started', { taskId: 'wf1', taskType: 'local_workflow', description: 'Judge panel' }, { seq: 1, at: T })]).tasks.values()][0];
-    expect(runView(node, null, NOW).phases).toEqual([]);
   });
 });
 

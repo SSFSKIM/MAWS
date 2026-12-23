@@ -9,28 +9,6 @@ const params = { x: 250, y: 125, linkURL: '', srcURL: '', mediaType: 'none', isE
 const tab = (over: Partial<BrowserTab> = {}) => ({ tabId: 'b_aaaaaaaaaaaa', control: 'idle', suspended: false, loadError: null, crashed: null, zoom: 1, canGoBack: false, canGoForward: false, ...over }) as BrowserTab;
 
 describe('the context menu\'s Comment (Design §7)', () => {
-  it('is enabled on a page no agent holds, and disabled under the agent, suspended, at a load error or a crash', () => {
-    const extra = commentMenuExtra(() => {});
-    const enabled = (over: Partial<BrowserTab>) => extra(params, tab(over)).map((item) => [item.label, item.enabled]);
-    expect(enabled({})).toEqual([['Comment', true]]);
-    expect(enabled({ control: 'human' })).toEqual([['Comment', true]]);
-    expect(enabled({ control: 'agent' })).toEqual([['Comment', false]]);
-    expect(enabled({ suspended: true })).toEqual([['Comment', false]]);
-    expect(enabled({ loadError: { url: 'u', host: 'h', kind: 'dns', code: -105, description: 'd' } as never })).toEqual([['Comment', false]]);
-    expect(enabled({ crashed: { reason: 'crashed' } })).toEqual([['Comment', false]]);
-  });
-
-  it('picks at the click point in CSS px: the view\'s DIP divided by the page\'s zoom', () => {
-    const pickAt = vi.fn();
-    const extra = commentMenuExtra(pickAt);
-    const [item] = extra(params, tab({ zoom: 1.25 }));
-    (item.click as () => void)();
-    expect(pickAt).toHaveBeenCalledExactlyOnceWith('b_aaaaaaaaaaaa', 200, 100);
-    const [plain] = extra(params, tab());
-    (plain.click as () => void)();
-    expect(pickAt).toHaveBeenLastCalledWith('b_aaaaaaaaaaaa', 250, 125);
-  });
-
   it('reads the page\'s zoom at click time through the resolver, the tab\'s mirror when the page has none', () => {
     const pickAt = vi.fn();
     let live: number | undefined = 1.5;

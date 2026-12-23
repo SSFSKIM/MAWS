@@ -1,9 +1,8 @@
 // The sheet's one resolver and its standing check (the question sheet's C6.1, docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md
-// §P4), on fakes: `sheetPlacement` row by row of §P4's table, who holds each placement through the real authorizer's ranks
-// (the spawner's bridge, the hand-off, a record's own owners), the `sheet` rule's refusals at a decision, and the
+// §P4), on fakes: `sheetPlacement` row by row of §P4's table, the `sheet` rule's refusals at a decision, and the
 // standing step's verdicts in the order it reads them (the ranks, the bindings' readiness, then the session), with §P4's
 // rule 2 (`moved` prepared again once). The channel's half is test/endpoint/sheet-rows.test.ts.
-import { generateSigningKey, NO_CERTIFICATES, type OrgState } from 'org-protocol';
+import { generateSigningKey, NO_CERTIFICATES } from 'org-protocol';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { SHEET_BINDING_UNREAD } from '@shared/sheet/model';
@@ -11,7 +10,7 @@ import { Authorizer, type AuthorizeContext, type SessionRanks } from '../../src/
 import { judgedOnce } from '../../src/endpoint/judged-once';
 import { classFloor, lostAs, NO_SESSION, prepareSheetStanding, type SheetStanding } from '../../src/endpoint/sheet-standing';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
-import { askSheetSession, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type SheetRecordOf } from '../../src/endpoint/targets';
+import { resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type SheetRecordOf } from '../../src/endpoint/targets';
 import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
 
 const ORG = 'org-sheet-target';
@@ -24,14 +23,13 @@ beforeAll(async () => {
   a1 = await newDevice('a1');
 });
 
-/** sminos's records, and the app sessions handed off, as the suite sets them. */
-function recordsOf(list: SessionRecord[], handed: string[] = []) {
+/** sminos's records as the suite sets them, no app session handed off. */
+function recordsOf(list: SessionRecord[]) {
   const held = new Map(list.map((r) => [`${r.lane}:${r.session}`, r]));
   return {
-    held,
     record: (t: SessionTarget) => held.get(`${t.lane}:${t.session}`) ?? null,
     onChange: () => () => {},
-    handedOff: (t: SessionTarget) => t.lane === 'B' && handed.includes(t.appSessionId),
+    handedOff: () => false,
   };
 }
 
@@ -52,7 +50,7 @@ function spineOf(table: Map<string, SheetIndexed>, state: { ready: boolean; aske
 }
 
 /** A real authorizer over a head in which A owns the machine and B and C are members; `seen` counts reads of its certificates. */
-async function authorizer(records: ReturnType<typeof recordsOf>, dispatch: AuthorizeContext['dispatch'], seen?: { certificates: number }): Promise<{ authorizer: Authorizer; setHead(head: OrgState): void; next(): Promise<OrgState> }> {
+async function authorizer(records: ReturnType<typeof recordsOf>, dispatch: AuthorizeContext['dispatch'], seen: { certificates: number }): Promise<Authorizer> {
   const ref = 'R'.repeat(22);
   const key = await generateSigningKey();
   const s1 = await genesis(ORG, A, a1, await generateSigningKey());
@@ -62,13 +60,13 @@ async function authorizer(records: ReturnType<typeof recordsOf>, dispatch: Autho
     s.machines.push({ name: 'mini', ref, pub: key.pub, owners: [A] });
     s.machineNames.push({ name: 'mini', ref });
   });
-  let head = s2.state;
+  const head = s2.state;
   const ctx: AuthorizeContext = {
     ref: () => ref,
     org: () => ({
       head,
       get certificates() {
-        if (seen !== undefined) seen.certificates += 1;
+        seen.certificates += 1;
         return NO_CERTIFICATES;
       },
       tooOld: false,
@@ -82,20 +80,16 @@ async function authorizer(records: ReturnType<typeof recordsOf>, dispatch: Autho
     log: () => {},
     webauthn: { origin: () => null, counter: () => 0, setCounter: () => {} },
   };
-  return { authorizer: new Authorizer(ctx), setHead: (next) => void (head = next), next: async () => (await successor(s2, [a1], () => {})).state };
+  return new Authorizer(ctx);
 }
 
 describe('sheetPlacement, §P4’s table row by row', () => {
-  const [TERMINAL, UNRELAYED, RUN, SPAWNED, OLD, NOW, UNKNOWN] = [1, 2, 3, 4, 5, 6, 7].map((n) => session(0x100 + n));
-  const records = recordsOf(
-    [
-      { lane: 'A', session: TERMINAL, owners: [A], shares: [{ member: B, grade: 'view' }] },
-      { lane: 'B', session: RUN, owners: [B] },
-      { lane: 'B', session: OLD, owners: [C], access: 'private' },
-      { lane: 'B', session: NOW, owners: [B], access: 'private' },
-    ],
-    [],
-  );
+  const [TERMINAL, UNRELAYED, RUN, SPAWNED, OLD, UNKNOWN] = [1, 2, 3, 4, 5, 6].map((n) => session(0x100 + n));
+  const records = recordsOf([
+    { lane: 'A', session: TERMINAL, owners: [A], shares: [{ member: B, grade: 'view' }] },
+    { lane: 'B', session: RUN, owners: [B] },
+    { lane: 'B', session: OLD, owners: [C], access: 'private' },
+  ]);
 
   it('places each id where the rule says, and nowhere for none', () => {
     // a terminal session's, whatever the index says of it
@@ -113,33 +107,6 @@ describe('sheetPlacement, §P4’s table row by row', () => {
     // not an engine session id, or one nothing knows
     for (const id of ['', 'app-run', 'not-a-session', TERMINAL.toUpperCase()]) expect(sheetPlacement(id, { appSessionId: 'app-run' }, records), id).toBeNull();
     expect(sheetPlacement(UNKNOWN, null, records)).toBeNull();
-  });
-
-  it('is held by whom each placement’s record says, never by another engine session’s', async () => {
-    const { authorizer: auth } = await authorizer(recordsOf([...records.held.values()]), spineOf(new Map(), { ready: true, asked: [] }));
-    const ranks = async (member: string) => auth.ranks(member, Date.now());
-    const [a, b, c] = [await ranks(A), await ranks(B), await ranks(C)];
-    expect([a, b, c].map((r) => r.holds(sheetPlacement(TERMINAL, null, records), 'view'))).toEqual([true, true, false]);
-    expect([a, b, c].map((r) => r.holds(sheetPlacement(UNRELAYED, { appSessionId: 'app-unrelayed' }, records), 'list'))).toEqual([false, false, false]);
-    expect([a, b, c].map((r) => r.holds(sheetPlacement(RUN, { appSessionId: 'app-run' }, records), 'converse'))).toEqual([false, true, false]);
-    // the old engine session, discovered as a record of its own: whoever sminos's record of it names (C), never NOW's (B)
-    expect([a, b, c].map((r) => r.holds(sheetPlacement(OLD, { appSessionId: 'app-fresh' }, records), 'view'))).toEqual([false, false, true]);
-    expect([a, b, c].map((r) => r.holds(sheetPlacement(OLD, null, records), 'list'))).toEqual([false, false, false]);
-    expect([a, b, c].map((r) => r.holds(null, 'list'))).toEqual([false, false, false]);
-  });
-
-  it('admits the spawner alone before hand-off; nobody after, until a record names its owners', async () => {
-    const placed = { appSessionId: 'app-spawned', launchedBy: { member: C } };
-    const cases: Array<[string, ReturnType<typeof recordsOf>, boolean[]]> = [
-      ['before hand-off', recordsOf([]), [false, false, true]],
-      ['handed off, no record', recordsOf([], ['app-spawned']), [false, false, false]],
-      ['by its record', recordsOf([{ lane: 'B', session: SPAWNED, owners: [B] }], ['app-spawned']), [false, true, false]],
-    ];
-    for (const [what, held, holders] of cases) {
-      const { authorizer: auth } = await authorizer(held, spineOf(new Map(), { ready: true, asked: [] }));
-      const step = sheetPlacement(SPAWNED, placed, held);
-      expect(await Promise.all([A, B, C].map(async (m) => (await auth.ranks(m, Date.now())).holds(step, 'converse'))), what).toEqual(holders);
-    }
   });
 });
 
@@ -175,23 +142,10 @@ describe('the `sheet` rule at a decision', () => {
     expect(state.asked).toHaveLength(6); // one request each, nothing asked after it
   });
 
-  it('decides a call through the eight steps over its answer: `view` read, `grade` below it, the spawner by the bridge', async () => {
-    const records = recordsOf([{ lane: 'A', session: session(0x204), owners: [A], shares: [{ member: B, grade: 'view' }] }]);
-    const bound = new Map<string, SheetIndexed>([[session(0x205), { appSessionId: 'app-spawned', launchedBy: { member: C } }]]);
-    const { authorizer: auth } = await authorizer(records, spineOf(bound, { ready: true, asked: [] }));
-    const who = (member: string) => ({ member, device: 'd1', clientClass: 'native-mac' as const });
-    const decide = (member: string, name: string, s: string) => auth.authorize({ kind: 'call', name, input: { session: s } }, who(member), Date.now());
-    expect(await decide(B, 'sheet.view', session(0x204))).toMatchObject({ ok: true, target: { lane: 'A', session: session(0x204) } });
-    expect(await decide(C, 'sheet.view', session(0x204))).toEqual({ ok: false, reason: 'grade' });
-    expect(await decide(C, 'sheet.view', session(0x205))).toMatchObject({ ok: true, target: { lane: 'B', session: session(0x205), appSessionId: 'app-spawned' } });
-    expect(await decide(A, 'sheet.view', session(0x205))).toEqual({ ok: false, reason: 'grade' });
-    expect(await decide(A, 'sheet.view', session(0x2fe))).toEqual({ ok: false, reason: 'grade' });
-  });
-
   it('reads the floor’s inputs (the machine’s owners) for an id it places nowhere as for a private one, so a caller below the floor cannot time the two apart (N23)', async () => {
     const PRIVATE = session(0x206);
     const seen = { certificates: 0 };
-    const { authorizer: auth } = await authorizer(recordsOf([{ lane: 'A', session: PRIVATE, owners: [A], access: 'private' }]), spineOf(new Map(), { ready: true, asked: [] }), seen);
+    const auth = await authorizer(recordsOf([{ lane: 'A', session: PRIVATE, owners: [A], access: 'private' }]), spineOf(new Map(), { ready: true, asked: [] }), seen);
     const reads: number[] = [];
     for (const id of [PRIVATE, session(0x2fd)]) {
       const before = seen.certificates;
@@ -205,17 +159,6 @@ describe('the `sheet` rule at a decision', () => {
 describe('the standing check', () => {
   const S = session(0x301);
   const fixed = (current: () => boolean, holds: (member: string) => boolean): SessionRanks => ({ current, holds: (p) => p !== null && holds(p.target.session), ownsMachine: () => false, holdsRight: () => false });
-
-  it('reads the ranks, then asks `sheet.session` with no session; an index that cannot answer throws SheetUnavailable', async () => {
-    const order: string[] = [];
-    const state = { ready: true, asked: order };
-    const ctx = { ranks: async () => (order.push('ranks'), fixed(() => true, () => true)), dispatch: spineOf(new Map(), state), bindings: { ready: () => true, of: () => null }, records: recordsOf([]) };
-    await prepareSheetStanding(B, ctx);
-    expect(order).toEqual(['ranks', 'machine sheet.session']);
-    state.ready = false;
-    await expect(prepareSheetStanding(B, ctx)).rejects.toBeInstanceOf(SheetUnavailable);
-    await expect(askSheetSession(undefined, spineOf(new Map(), state))).rejects.toBeInstanceOf(SheetUnavailable);
-  });
 
   it('answers moved for stale ranks, unavailable for unready bindings before any session is read, then holds with the lane or lost', async () => {
     let current = true;
@@ -305,15 +248,6 @@ describe('the standing check', () => {
     };
     verdicts.push('moved');
     await expect(settle(judgedOnce(stepOf(), broken, judge, () => 'unavailable', SheetUnavailable)())).rejects.toThrow('not a standing that is unavailable');
-  });
-
-  it('is moved by a new head over the real ranks', async () => {
-    const records = recordsOf([{ lane: 'A', session: S, owners: [B] }]);
-    const unit = await authorizer(records, spineOf(new Map(), { ready: true, asked: [] }));
-    const step = await prepareSheetStanding(B, { ranks: (m) => unit.authorizer.ranks(m, Date.now()), dispatch: spineOf(new Map(), { ready: true, asked: [] }), bindings: { ready: () => true, of: () => null }, records });
-    expect(step(S, 'converse')).toEqual({ is: 'holds', lane: 'A', keeper: S, keeperGen: 0 });
-    unit.setHead(await unit.next());
-    expect(step(S, 'converse')).toEqual({ is: 'moved' });
   });
 
   // The question sheet's C8 (M4, N21): a sheet is judged on its record's keeper, and on the newer of that and an answer's

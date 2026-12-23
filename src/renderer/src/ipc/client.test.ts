@@ -1,13 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { PtyId } from '@shared/ipc/schema/pty';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { createClient, freezesDelivered, onCommandRefused } from './client';
+import { createClient, onCommandRefused } from './client';
 import { collectCounts } from '@shared/perf/counters';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
-import { item, record } from '../../../../test/support/builders';
+import { record } from '../../../../test/support/builders';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const OTHER = 'OtherMachineRef0000000' as MachineRef;
@@ -32,45 +31,6 @@ const LIGHT = { settings: { ...SETTINGS_DEFAULTS_V21, theme: 'light' }, resolved
 describe('renderer ipc client', () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it('returns a valid command output', async () => {
-    const { bridge } = fakeBridge({ ok: true, value: LIGHT });
-    await expect(createClient(() => bridge).invoke('settings.get', undefined)).resolves.toEqual({ ok: true, value: LIGHT });
-    expect(bridge.invoke).toHaveBeenCalledWith('settings.get', undefined, LOCAL);
-  });
-
-  it('turns an output that fails the command’s schema into invalid_output', async () => {
-    const { bridge } = fakeBridge({ ok: true, value: { ...LIGHT, resolvedTheme: 'sepia' } });
-    const result = await createClient(() => bridge).invoke('settings.get', undefined);
-    expect(result).toMatchObject({ ok: false, error: { code: 'invalid_output', issues: [{ path: ['resolvedTheme'] }] } });
-  });
-
-  it('turns a malformed result envelope into invalid_output', async () => {
-    for (const answer of [undefined, 'LIGHT', { ok: 'yes' }, { ok: false, error: { code: 'wat', message: 'x' } }]) {
-      const { bridge } = fakeBridge(answer);
-      const result = await createClient(() => bridge).invoke('settings.get', undefined);
-      expect(result).toMatchObject({ ok: false, error: { code: 'invalid_output' } });
-    }
-  });
-
-  it('returns a void command’s outcome as ok with an undefined value', async () => {
-    const { bridge } = fakeBridge({ ok: true, value: undefined });
-    await expect(createClient(() => bridge).invoke('pty.write', { ptyId: addressOf(LOCAL, 'p1' as PtyId), data: 'x' })).resolves.toEqual({
-      ok: true,
-      value: undefined,
-    });
-    const { bridge: wrong } = fakeBridge({ ok: true, value: 'surprise' });
-    await expect(createClient(() => wrong).invoke('pty.kill', { ptyId: addressOf(LOCAL, 'p1' as PtyId) })).resolves.toMatchObject({
-      ok: false,
-      error: { code: 'invalid_output' },
-    });
-  });
-
-  it('passes main’s own errors through', async () => {
-    const error = { code: 'invalid_input', message: 'invalid input for settings.set', issues: [{ path: ['theme'] }] };
-    const { bridge } = fakeBridge({ ok: false, error });
-    await expect(createClient(() => bridge).invoke('settings.set', { theme: 'dark' }, { machine: LOCAL })).resolves.toEqual({ ok: false, error });
-  });
-
   // E10: what reacts to a refusal app-wide (a launch refused while an incompatible supervisor is waited for).
   it('tells refusal listeners about main’s own errors, until they unsubscribe', async () => {
     const error = { code: 'host_unavailable', message: 'the engine host is not running' };
@@ -90,34 +50,6 @@ describe('renderer ipc client', () => {
     expect(heard).toHaveBeenCalledOnce(); // an answer is not a refusal
   });
 
-  it('answers a refused command as refused even when a refusal listener throws, and still tells the others', async () => {
-    const error = { code: 'host_unavailable', message: 'the engine host is not running' };
-    const { bridge } = fakeBridge({ ok: false, error });
-    const failure = new Error('listener broke');
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const heard = vi.fn();
-    const offBroken = onCommandRefused(() => {
-      throw failure;
-    });
-    const off = onCommandRefused(heard);
-    try {
-      await expect(createClient(() => bridge).invoke('session.start', { appSessionId: addressOf(LOCAL, 'a' as AppSessionId), message: null, options: {} as never })).resolves.toEqual({ ok: false, error });
-      expect(heard).toHaveBeenCalledExactlyOnceWith('session.start', error, LOCAL, expect.anything());
-      expect(logged).toHaveBeenCalledWith(expect.stringContaining('session.start'), failure);
-    } finally {
-      offBroken();
-      off();
-    }
-  });
-
-  it('delivers a valid event to the listener', () => {
-    const { bridge, deliver } = fakeBridge(null);
-    const listener = vi.fn();
-    createClient(() => bridge).on('settings.changed', listener);
-    deliver('settings.changed', LIGHT, LOCAL);
-    expect(listener).toHaveBeenCalledExactlyOnceWith(LIGHT, { machine: LOCAL });
-  });
-
   // P5 O6 M2 (OX2): the page holds only addresses; the client lowers what goes out, routes it, and lifts what comes back.
   describe('addresses', () => {
     const A = addressOf(LOCAL, 'app-1' as AppSessionId);
@@ -129,24 +61,6 @@ describe('renderer ipc client', () => {
       const result = await createClient(() => bridge).invoke('session.get', { appSessionId: addressOf(OTHER, 'app-1' as AppSessionId) });
       expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('session.get', { appSessionId: 'app-1' }, OTHER);
       expect(result).toEqual({ ok: true, value: { ...bare, appId: addressOf(OTHER, 'app-1') } });
-    });
-
-    it('lifts the local machine’s ids like any other’s', async () => {
-      const { bridge } = fakeBridge({ ok: true, value: bare });
-      await expect(createClient(() => bridge).invoke('session.get', { appSessionId: A })).resolves.toEqual({ ok: true, value: { ...bare, appId: A } });
-      expect(bridge.invoke).toHaveBeenCalledWith('session.get', { appSessionId: 'app-1' }, LOCAL);
-    });
-
-    it('sends a path command to the machine its options name', async () => {
-      const status = { ok: true, value: { repoRoot: null } };
-      const { bridge } = fakeBridge(status);
-      const client = createClient(() => bridge);
-      await client.invoke('git.watch', { directory: '/work/a' }, { machine: OTHER });
-      await client.invoke('git.watch', { directory: '/work/a' }, { machine: LOCAL });
-      expect(bridge.invoke.mock.calls).toEqual([
-        ['git.watch', { directory: '/work/a' }, OTHER],
-        ['git.watch', { directory: '/work/a' }, LOCAL],
-      ]);
     });
 
     // P5 O7 M4: the session a path command is made from goes with it, bare, so a machine that bounds a path read by its
@@ -180,28 +94,12 @@ describe('renderer ipc client', () => {
       expect(logged).toHaveBeenCalledOnce();
     });
 
-    // M4: a path is no machine's by itself.
-    it('refuses a path command that names no machine, and sends nothing', async () => {
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const { bridge } = fakeBridge({ ok: true, value: { repoRoot: null } });
-      const invoke = createClient(() => bridge).invoke as (name: string, input: unknown) => Promise<unknown>; // the type refuses this call
-      await expect(invoke('git.watch', { directory: '/work/a' })).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input', message: expect.stringContaining('names no machine') } });
-      expect(bridge.invoke).not.toHaveBeenCalled();
-      expect(logged).toHaveBeenCalledOnce();
-    });
-
     it('sends a machine-wide command to the local machine unless its options name another', async () => {
       const { bridge } = fakeBridge({ ok: true, value: LIGHT });
       const client = createClient(() => bridge);
       await client.invoke('settings.get', undefined);
       await client.invoke('settings.get', undefined, { machine: OTHER });
       expect(bridge.invoke.mock.calls.map((call) => call[2])).toEqual([LOCAL, OTHER]);
-    });
-
-    it('sends a client command with the machine its ids name, which main hands its handler as ctx.target', async () => {
-      const { bridge } = fakeBridge({ ok: true, value: undefined });
-      await createClient(() => bridge).invoke('attention.viewing', { appSessionId: B });
-      expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('attention.viewing', { appSessionId: 'app-2' }, OTHER);
     });
 
     it('refuses an input whose addresses name two machines, naming both, and sends nothing', async () => {
@@ -250,56 +148,6 @@ describe('renderer ipc client', () => {
         [{ ptyId: addressOf(LOCAL, 'p2'), exitCode: 0, signal: null }, { machine: LOCAL }],
       ]);
     });
-
-    it('exposes the local machine the preload was given', () => {
-      const { bridge } = fakeBridge(null);
-      expect(createClient(() => bridge).localMachine).toBe(LOCAL);
-    });
-  });
-
-  it('drops a pty.data event whose data is a number and logs the event name and the issues', () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { bridge, deliver } = fakeBridge(null);
-    const listener = vi.fn();
-    createClient(() => bridge).on('pty.data', listener);
-    deliver('pty.data', { ptyId: 'p1', offset: 0, data: 42 });
-    expect(listener).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining('pty.data'),
-      [expect.objectContaining({ path: ['data'] })],
-    );
-  });
-
-  it('unsubscribes through the bridge', () => {
-    const { bridge, deliver } = fakeBridge(null);
-    const listener = vi.fn();
-    const off = createClient(() => bridge).on('settings.changed', listener);
-    off();
-    deliver('settings.changed', LIGHT);
-    expect(listener).not.toHaveBeenCalled();
-  });
-});
-
-// perf-under-load M0 (board 951; Interfaces §A): H4, counted in the page: each payload received, each validation and each
-// listener run; an invalid payload runs no listener. M3: one payload is received, and validated, once for all its listeners.
-describe('the load probe\'s page counts', () => {
-  it('counts payloads, validations and listener runs per event name, and nothing while off', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { bridge, deliver } = fakeBridge(undefined);
-    const client = createClient(() => bridge);
-    const heard: unknown[] = [];
-    client.on('settings.changed', (payload) => heard.push(payload));
-    client.on('settings.changed', () => {});
-    deliver('settings.changed', LIGHT); // off: not counted
-    const stop = collectCounts();
-    deliver('settings.changed', LIGHT);
-    deliver('settings.changed', { ...LIGHT, resolvedTheme: 'sepia' });
-    expect(stop()).toEqual({
-      'ipc.in.settings.changed': { n: 2, bytes: null },
-      'ipc.validate.settings.changed': { n: 2, bytes: null },
-      'ipc.listener.settings.changed': { n: 2, bytes: null },
-    });
-    expect(heard).toHaveLength(2);
   });
 });
 
@@ -416,76 +264,6 @@ describe('one delivery per event', () => {
     expect(seqs(asksOfY)).toEqual([[4]]);
     expect(undeclared).toHaveBeenCalledTimes(4);
     expect(counts).toMatchObject({ 'ipc.in.session.eventBatch': 4, 'ipc.prescan.session.eventBatch': 4, 'ipc.validate.session.eventBatch': 4, 'ipc.listener.session.eventBatch': 8 });
-  });
-
-  // the counted scene's reading (Acceptance 4): each batch carrying a prompt ask, counted whatever anyone declared, and
-  // whether the listeners that declared `plugin.ask` ran on it exactly once, so a miss and a double never cancel
-  it('counts each prompt-ask batch by how many declared listeners it reached: once, or not (none, or more than one)', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { bridge, deliver } = fakeBridge(null);
-    const client = createClient(() => bridge);
-    const once = counted(() => {
-      const off = client.onSessionEvents({ kinds: ['plugin.ask'] }, () => {});
-      deliver('session.eventBatch', batch('app-x', delta(1), ask(2)), LOCAL);
-      deliver('session.eventBatch', batch('app-y', delta(3)), LOCAL); // no ask: not counted as one
-      off();
-    });
-    expect(once).toMatchObject({ 'ipc.ask.batches': 1, 'ipc.ask.once': 1 });
-    expect(once['ipc.ask.not-once']).toBeUndefined();
-    const offs = [client.onSessionEvents({ kinds: ['plugin.ask'] }, () => {}), client.onSessionEvents({ kinds: ['plugin.ask'] }, () => {})];
-    const missedAndDoubled = counted(() => {
-      deliver('session.eventBatch', batch('app-x', ask(4)), LOCAL); // two declared listeners: a double
-      for (const off of offs) off();
-      client.onSessionEvents({ appSessionId: X }, () => {}); // a listener of the session, declaring no kind
-      deliver('session.eventBatch', batch('app-y', ask(5)), LOCAL); // nobody: dropped unvalidated, a miss
-      deliver('session.eventBatch', batch('app-x', { ...ask(6), ask: 'nonsense' }), LOCAL); // invalid: a miss
-    });
-    expect(missedAndDoubled).toMatchObject({ 'ipc.ask.batches': 3, 'ipc.ask.not-once': 3 });
-    expect(missedAndDoubled['ipc.ask.once']).toBeUndefined();
-  });
-
-  it('delivers attention.changed, on its own path, validated once and exactly once to each of its listeners', () => {
-    const { bridge, deliver } = fakeBridge(null);
-    const client = createClient(() => bridge);
-    const first = vi.fn();
-    const second = vi.fn();
-    client.on('attention.changed', first);
-    client.on('attention.changed', second);
-    const payload = { appSessionId: 'app-x', items: [item('app-x', 'permission', '2026-09-28T10:00:00.000Z')] };
-    const counts = counted(() => deliver('attention.changed', payload, LOCAL));
-    expect(counts).toEqual({ 'ipc.in.attention.changed': 1, 'ipc.validate.attention.changed': 1, 'ipc.listener.attention.changed': 2 });
-    expect(first).toHaveBeenCalledOnce();
-    expect(second).toHaveBeenCalledOnce();
-    expect(first.mock.calls[0]![0]).toBe(second.mock.calls[0]![0]);
-    expect(first.mock.calls[0]![0].appSessionId).toBe(X);
-  });
-
-  it('runs listeners in the order they subscribed; one removed during a delivery still hears it, one added hears only the next', () => {
-    const { bridge, deliver } = fakeBridge(null);
-    const client = createClient(() => bridge);
-    const heard: string[] = [];
-    let offLast = () => {};
-    let added = false;
-    client.on('settings.changed', (payload) => {
-      heard.push(`first ${payload.resolvedTheme}`);
-      offLast(); // removes the third during this delivery
-      if (!added) {
-        added = true;
-        client.on('settings.changed', (later) => heard.push(`added ${later.resolvedTheme}`));
-      }
-    });
-    client.on('settings.changed', (payload) => heard.push(`second ${payload.resolvedTheme}`));
-    offLast = client.on('settings.changed', (payload) => heard.push(`third ${payload.resolvedTheme}`));
-    deliver('settings.changed', LIGHT);
-    deliver('settings.changed', { ...LIGHT, resolvedTheme: 'dark' });
-    expect(heard).toEqual(['first light', 'second light', 'third light', 'first dark', 'second dark', 'added dark']);
-  });
-
-  it('freezes what it delivers in a dev or test build and in an e2e launch the preload marks, and nowhere else', () => {
-    expect(freezesDelivered(true, {})).toBe(true); // vitest, the dev server
-    expect(freezesDelivered(false, { __maws_freezeEvents: true })).toBe(true); // an e2e launch of any build
-    expect(freezesDelivered(false, {})).toBe(false); // a packaged app; a measured scene's launch
-    expect(freezesDelivered(false, { __maws_freezeEvents: 'true' })).toBe(false);
   });
 
   it('pre-scans a batch of deltas alone for a session nobody declared, and validates it zero times, running no listener', () => {

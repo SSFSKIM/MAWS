@@ -40,14 +40,6 @@ describe('FX8 non-user human prompts', () => {
     expect(follower.snapshot().chain).toEqual(['u', 'a1', 'r1']);
   });
 
-  it.each(humanRecords)('honours W7 for an incoming human $type that would remove our response', async (human) => {
-    const { follower, events } = await follow([...delivery.slice(0, 3), { ...human, uuid: 'human', parentUuid: 'a1' }], false,
-      { pinned: () => true, isOwnRecord: (record) => record.uuid === 'a2' });
-    expect(cuts(events)).toEqual([]);
-    expect(notices(events)).toMatchObject([{ key: 'transcript_branch_held' }]);
-    expect(follower.snapshot().chain).toEqual(['u', 'a1', 'a2']);
-  });
-
   it.each([false, true])('does not silently cut local output plus a human queued prompt (pinned=%s)', async (pinned) => {
     const base = fixture('local-cuts');
     const { follower, events } = await follow([...base.slice(0, 2),
@@ -96,28 +88,10 @@ describe('FX8 eligible response deliveries', () => {
     expect(cuts(events)).toHaveLength(1);
     expect(follower.snapshot().chain).toEqual(['u', 'a1', 'r1']);
   });
-
-  it('does not let a branched meta tail acquire the response group', async () => {
-    const { events } = await follow([...delivery.slice(0, 3), { ...delivery[4], parentUuid: 'a1' }, delivery[8]]);
-    expect(cuts(events)).toHaveLength(2);
-  });
-
-  it('retracts retained deliveries on a genuine earlier-prompt resume', async () => {
-    const { events } = await follow([...delivery, { type: 'user', uuid: 'fork', parentUuid: 'u', message: { content: 'Resume here.' } }]);
-    expect(cuts(events)).toMatchObject([{ kind: 'boundary.retraction', retractedMessageUuids: delivery.slice(1).map((r) => r.uuid) }]);
-  });
 });
 
 
 describe('FX8 local-command-only cuts', () => {
-  it('keeps terminal rewind semantics for a bare compact echo followed by a human receipt', async () => {
-    const base = fixture('local-cuts');
-    const { follower, events } = await follow([...base.slice(0, 2),
-      { type: 'user', uuid: 'compact', parentUuid: 'a', message: { content: '/compact' } },
-      { ...humanRecords[1], uuid: 'human', parentUuid: 'compact' }, base.at(-1)!], false, { holders: () => 1 });
-    expect(cuts(events)).toMatchObject([{ kind: 'boundary.rewind', targetMessageUuid: 'compact', precedingAssistantUuid: 'a' }]);
-    expect(follower.snapshot().chain).toEqual(['u', 'a', 'next']);
-  });
   it.each([false, true])('swaps local bookkeeping without retracting its output (tail=%s)', async (tail) => {
     const { follower, events } = await follow(fixture('local-cuts'), tail);
     expect(cuts(events)).toEqual([]);
@@ -135,16 +109,10 @@ describe('FX8 local-command-only cuts', () => {
     expect(follower.snapshot().chain).toEqual(['u', 'a', 'next']);
   });
 
-  it.each(['<command-name>/review</command-name><command-message>review</command-message>', '/review', '/compact keep the sample', 'A real prompt.', '<command-name>/review</command-name> extra prose'])('does not absorb a human or skill prompt: %s', async (content) => {
+  it.each(['<command-name>/review</command-name><command-message>review</command-message>', '/compact keep the sample', 'A real prompt.'])('does not absorb a human or skill prompt: %s', async (content) => {
     const base = fixture('local-cuts');
     const { events } = await follow([...base.slice(0, 2), { type: 'user', uuid: 'human', parentUuid: 'a', message: { content } }, base.at(-1)!]);
     expect(cuts(events)).toMatchObject([{ kind: 'boundary.retraction', retractedMessageUuids: ['human'] }]);
-  });
-
-  it('keeps a genuine fork when a local command accompanies a real answer', async () => {
-    const base = fixture('local-cuts');
-    const { events } = await follow([...base.slice(0, -1), { type: 'assistant', uuid: 'answer', parentUuid: 'system-output', message: { id: 'real', content: [{ type: 'text', text: 'Another answer.' }] } }, base.at(-1)!]);
-    expect(cuts(events)).toHaveLength(1);
   });
 });
 

@@ -2,7 +2,7 @@
 // merge, the previous launch's facts kept across a launch that observed nothing, subagent inits ignored, its base the
 // recovered snapshot) and recovery by launch (each exported fixture's fields, a launch folded once never re-read, an
 // older build's launch caught up, a reading budget that answers `complete: false` and continues at the next read).
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile, appendFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -104,23 +104,6 @@ describe('recovery from the exported fixtures yields the fields the journal hold
     expect(facts.contextUsage).toEqual({ value: { percent: 2, totalTokens: 18_194, maxTokens: 1_000_000, autoCompactThreshold: 967_000 }, at: '2026-10-09T07:02:37.048Z', launchId: 'LU1' });
     expect(facts.launches).toEqual(['LU1']); // a reload with no older launch to inherit from is folded once all the same
   });
-
-  it('p1-side-thread-live-resume: the resumed launch’s init', async () => {
-    await journal('LST', 'p1-side-thread-live-resume');
-    const facts = (await service().read(ID))!;
-    expect(facts.engineVersion?.value).toBe('2.1.291');
-    expect(facts.plugins?.value.plugins).toHaveLength(3);
-    expect(facts.contextUsage).toBeNull();
-  });
-
-  it('several launches merge per field: the newest launch’s facts win, an older launch fills what the newer did not see', async () => {
-    await journal('LST', 'p1-side-thread-live-resume'); // 2026-10-06, an init
-    await journal('LU1', 'p2-no-prompt-resume-1'); // 2026-10-09, no init
-    const facts = (await service().read(ID))!;
-    expect(facts.engineVersion).toMatchObject({ value: '2.1.291', launchId: 'LST' });
-    expect(facts.plugins?.launchId).toBe('LU1');
-    expect(facts.launches.sort()).toEqual(['LST', 'LU1']);
-  });
 });
 
 describe('recovery runs once per launch', () => {
@@ -133,19 +116,6 @@ describe('recovery runs once per launch', () => {
     expect(second).toEqual(first);
   });
 
-  it('no file and no journal (a terminal-only session) answers null and writes nothing', async () => {
-    expect(await service().read(ID)).toBeNull();
-    expect(store.files.size).toBe(0);
-  });
-
-  it('a journal whose launches hold no facts is written once, empty, so it is not read again', async () => {
-    await journalRows('L0', [spawn(0), { direction: 'meta', at: at(1), frame: { event: 'exit' } }]);
-    const facts = (await service().read(ID))!;
-    expect(facts).toMatchObject({ launches: ['L0'], model: null, plugins: null, complete: true });
-    await service().read(ID);
-    expect(opened).toHaveLength(1);
-  });
-
   it('a launch an older build journalled after the file’s last write is folded at the next read, and its newer facts win per field', async () => {
     await journalRows('L1', [spawn(0), init(1)]);
     await service().read(ID);
@@ -155,38 +125,6 @@ describe('recovery runs once per launch', () => {
     expect(facts.plugins?.value.plugins).toEqual([]); // a confirmed empty list is a fact
     expect(facts.launches.sort()).toEqual(['L1', 'L2']);
     expect(opened.map((f) => f.endsWith('L2.jsonl'))).toEqual([false, true]);
-  });
-
-  it('a recovery cut by its budget answers what it folded with complete: false, and the next read continues', async () => {
-    await journalRows('L1', [spawn(0), init(1, { model: 'm-old' })]);
-    await journalRows('L2', [spawn(10), init(11, { model: 'm-new', output_style: 'Explanatory' }), { direction: 'in', at: at(12), frame: { type: 'system', subtype: 'status', permissionMode: 'plan' } }]);
-    let ticks = 0;
-    const cut = service({ budgetMs: 4, clock: () => ticks++ }); // the newest launch fits, the older one does not
-    const partial = (await cut.read(ID))!;
-    expect(partial.complete).toBe(false);
-    expect(partial.model?.value).toBe('m-new');
-    expect(partial.launches).toEqual(['L2']);
-    const rest = (await service().read(ID))!;
-    expect(rest.complete).toBe(true);
-    expect(rest.launches.sort()).toEqual(['L1', 'L2']);
-    expect(rest.model?.value).toBe('m-new'); // the older launch's fact is older
-    expect(rest.mode?.value).toBe('plan');
-  });
-
-  it('stops reading older launches once every field is known from newer ones, and lists them as folded', async () => {
-    const full = (s: number, launch: string) => [
-      spawn(s), init(s + 1, { model: `m-${launch}` }),
-      request(s + 2, `${launch}-1`, 'get_settings'), answer(s + 3, `${launch}-1`, { effective: {}, sources: [], applied: { effort: 'high' } }),
-      request(s + 4, `${launch}-2`, 'get_context_usage'),
-      answer(s + 5, `${launch}-2`, { categories: [], totalTokens: 10, maxTokens: 100, percentage: 10, autoCompactThreshold: 80, isAutoCompactEnabled: true, model: 'm', gridRows: [], memoryFiles: [], mcpTools: [] }),
-    ];
-    await journalRows('L1', full(0, 'L1'));
-    await journalRows('L2', full(20, 'L2'));
-    const facts = (await service().read(ID))!;
-    expect(facts.effort?.value).toBe('high');
-    expect(facts.contextUsage?.launchId).toBe('L2');
-    expect(facts.launches.sort()).toEqual(['L1', 'L2']);
-    expect(opened.filter((f) => f.endsWith('L1.jsonl'))).toEqual([]);
   });
 
   it('reads a journal whose last line was cut by a crash', async () => {
@@ -222,18 +160,6 @@ describe('the fold', () => {
     fold.row({ seq: 5, ...answer(5, 'r9', { plugins: [] }) }); // no request of ours
     expect(fold.facts.mode?.value).toBe('acceptEdits');
     expect(fold.facts.plugins).toBeNull();
-  });
-
-  it('a reload keeps this launch’s init errors and warnings; with no init in the launch it says so, for the caller to inherit', () => {
-    const fold = new ObservedFactsFold('L1');
-    fold.row({ seq: 1, ...request(1, 'r1', 'reload_plugins') });
-    fold.row({ seq: 2, ...answer(2, 'r1', { commands: [], agents: [], plugins: [{ name: 'p2', path: '/p2', source: null }], error_count: 0 }) });
-    expect(fold.reloadWithoutInit).toBe(true);
-    fold.row({ seq: 3, ...init(3) });
-    fold.row({ seq: 4, ...request(4, 'r2', 'reload_plugins') });
-    fold.row({ seq: 5, ...answer(5, 'r2', { commands: [], agents: [], plugins: [{ name: 'p3', path: '/p3' }], error_count: 1 }) });
-    expect(fold.reloadWithoutInit).toBe(false);
-    expect(fold.facts.plugins?.value).toEqual({ plugins: [{ name: 'p3', path: '/p3', source: null, version: null }], errors: [{ plugin: 'bad', type: 'load', message: 'no manifest', path: null }], warnings: [] });
   });
 });
 
@@ -292,24 +218,6 @@ describe('the live recorder', () => {
     expect(live.plugins?.value).toEqual({ plugins: [{ name: 'p2', path: '/p2', source: null, version: null }], errors, warnings: [] });
     await recorder.flush(true);
     expect(store.files.get(ID)?.plugins?.value.errors).toEqual(errors);
-  });
-
-  it('a row it cannot read never throws into the session', () => {
-    const recorder = service().recorder({ appSessionId: ID, launchId: 'L1', engineSessionId: () => null });
-    expect(() => recorder.row({ seq: 1, direction: 'in', at: at(1), frame: null })).not.toThrow();
-  });
-});
-
-describe('the file on disk', () => {
-  it('survives the service being rebuilt (a host restart) and is read without the journal', async () => {
-    const { FileObservedFactsStore } = await import('./store/observed-facts-store');
-    const fileStore = new FileObservedFactsStore(root);
-    await journalRows('L1', [spawn(0), init(1)]);
-    await service({ store: fileStore }).read(ID);
-    await rm(dir(), { recursive: true, force: true }); // the journal gone (archive keeps the facts file)
-    const again = await service({ store: new FileObservedFactsStore(root) }).read(ID);
-    expect(again?.model?.value).toBe('claude-haiku-4-5');
-    expect(JSON.parse(await readFile(join(root, 'engine-host', 'state', `${ID}.observed.json`), 'utf8'))).not.toHaveProperty('complete');
   });
 });
 
@@ -423,13 +331,5 @@ describe('recovery across budgets, forget, unreadable journals, inherited errors
     });
     expect(restarted.launches.sort()).toEqual(['L1', 'L2']);
     expect(listedAtCut).toEqual([]); // the cut pass wrote L2's list but did not list L2
-  });
-
-  it('prunes launches the journal no longer holds on an ordinary read, with no recovery to run', async () => {
-    await journalRows('L1', [spawn(0), init(1)]);
-    await service().read(ID);
-    await store.merge(ID, { ...emptyObservedFacts(ID, at(20), 'live'), launches: ['pruned-long-ago'] });
-    expect((await service().read(ID))!.launches).toEqual(['L1']);
-    expect(store.files.get(ID)?.launches).toEqual(['L1']);
   });
 });

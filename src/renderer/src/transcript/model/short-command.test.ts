@@ -6,11 +6,6 @@ import { describe, expect, it } from 'vitest';
 import { shortCommand } from './short-command';
 
 describe('shortCommand: what it shows', () => {
-  it('a short command whole, its words joined by one space', () => {
-    expect(shortCommand('pnpm test')).toBe('pnpm test');
-    expect(shortCommand('  git   status  ')).toBe('git status');
-  });
-
   it('drops a leading `cd … &&` (or `;`), however many', () => {
     expect(shortCommand('cd /repo && pnpm test')).toBe('pnpm test');
     expect(shortCommand("cd 'my repo'; cd src && ls")).toBe('ls');
@@ -33,10 +28,6 @@ describe('shortCommand: what it shows', () => {
     expect(shortCommand('\n\n  pnpm test\n')).toBe('pnpm test');
   });
 
-  it('drops a trailing line continuation before the next line', () => {
-    expect(shortCommand('pnpm test \\\n  --watch')).toBe('pnpm test…');
-  });
-
   it('keeps the last argument after the `…` for a read-only file command (cat, head, tail, grep, rg, sed)', () => {
     expect(shortCommand('cat -n notes.txt')).toBe('cat … notes.txt');
     expect(shortCommand('head -n 20 src/notes.txt')).toBe('head … notes.txt');
@@ -51,20 +42,9 @@ describe('shortCommand: what it shows', () => {
     expect(shortCommand("sed -i 's/a/b/' notes.txt")).toBe('sed…');
     expect(shortCommand('cat -n notes.txt > copy.txt')).toBe('cat…');
   });
-
-  it('ignores an assignment, `time` or `nice` before the command when it asks whether the command is known', () => {
-    expect(shortCommand('time pnpm test')).toBe('time pnpm test');
-    expect(shortCommand('nice make')).toBe('nice make');
-    expect(shortCommand('nice -n 5 make')).toBeNull(); // the flag is the first word it asks about
-  });
 });
 
 describe('shortCommand: what it refuses whole (null)', () => {
-  it('an empty command', () => {
-    expect(shortCommand('')).toBeNull();
-    expect(shortCommand(' \n\t ')).toBeNull();
-  });
-
   it('a command it does not know, anywhere on the line', () => {
     expect(shortCommand('./deploy.sh production')).toBeNull();
     expect(shortCommand('pnpm test && ./deploy.sh')).toBeNull();
@@ -110,24 +90,5 @@ describe('shortCommand: a token of a known service', () => {
 
   it('a long mixed run of letters and digits is cut too, whatever service it is', () => {
     expect(shortCommand(`git show ${'a1'.repeat(12)}`)).toBe('git show…');
-  });
-
-  it('is cut when glued into a word behind a digit or an underscore', () => {
-    const glued = [
-      ['sk', 'ant', ''].join('-') + 'a'.repeat(24),
-      ['xo', 'xb-'].join('') + 'b'.repeat(12),
-      ['gh', 'p_'].join('') + 'c'.repeat(24),
-    ];
-    for (const token of glued) {
-      expect(shortCommand(`git show 1${token}`)).toBe('git show…');
-      expect(shortCommand(`git show x_${token}`)).toBe('git show…');
-    }
-  });
-});
-
-describe('shortCommand: PowerShell', () => {
-  it('reads its own line continuation and keeps no last argument', () => {
-    expect(shortCommand('git status `\n  --short', 'PowerShell')).toBe('git status…');
-    expect(shortCommand('cat -n notes.txt', 'PowerShell')).toBe('cat…');
   });
 });

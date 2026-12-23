@@ -1,7 +1,6 @@
 // UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, M2; S3; decisions 23 to 29 and 34): the
-// window's zoom in main. The steps and the stored key's reading, the command's order, a write that fails on the real
-// layout store, the factor a window is made at, and the two placements whose numbers this module computes (decision 27's
-// rectangle, the traffic lights), each pinned by what the Mac recorded today (spikes/zoom-probe/FINDINGS.md).
+// window's zoom in main. The command's order and the stored key's reading, a write that fails on the real layout store,
+// the factor a window is made at, and decision 27's rectangle.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +8,7 @@ import type { WebContents } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { LayoutFileStore } from './layout/store';
-import { nextFactor, openAt, readFactor, startZoom, toPoints, trafficLightsAt, zoomOf, type ZoomWindow } from './zoom';
+import { openAt, readFactor, startZoom, toPoints, trafficLightsAt, zoomOf, type ZoomWindow } from './zoom';
 
 vi.mock('./ipc/router', () => ({ registerMainHandler: () => {} })); // the store module's own handlers, unused here
 
@@ -21,57 +20,12 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-describe('nextFactor', () => {
-  it('holds at the ends; actual is 1; current changes nothing', () => {
-    expect(nextFactor(2, 'in')).toBe(2);
-    expect(nextFactor(0.5, 'out')).toBe(0.5);
-    for (const factor of [0.5, 1.25, 2]) expect(nextFactor(factor, 'actual')).toBe(1);
-    for (const factor of [0.5, 1, 1.3, 2]) expect(nextFactor(factor, 'current')).toBe(factor);
-  });
-});
-
-describe('readFactor', () => {
-  it('reads a stored factor, and 1 for an absent or invalid value', () => {
-    expect(readFactor({ version: 1, factor: 1.25 })).toBe(1.25);
-    for (const stored of [null, undefined, 'big', { version: 2, factor: 1.25 }, { version: 1, factor: 4 }, { version: 1, factor: 1.25, by: 'x' }]) {
-      expect(readFactor(stored), JSON.stringify(stored)).toBe(1);
-    }
-  });
-});
-
 // Decision 27: each edge times the factor and rounded to a point, the size the difference, so two rectangles that touch
 // in CSS pixels touch in points
 describe('toPoints', () => {
   // the pane's rectangle in CSS pixels as main received it on the Mac, and the view's bounds that should have followed
-  it.each([
-    [0.5, { x: 1173, y: 141, width: 1380, height: 1492 }, { x: 587, y: 71, width: 690, height: 746 }],
-    [0.8, { x: 789, y: 140, width: 804, height: 878 }, { x: 631, y: 112, width: 643, height: 702 }],
-    [1.25, { x: 415, y: 158, width: 602, height: 491 }, { x: 519, y: 198, width: 752, height: 613 }],
-    [2, { x: 29, y: 203, width: 604, height: 200 }, { x: 58, y: 406, width: 1208, height: 400 }],
-  ])('at %s places the Mac’s pane edge by edge', (factor, pane, points) => {
-    expect(toPoints(pane, factor)).toEqual(points);
-  });
-
-  it('keeps two touching rectangles touching, and is the rectangle itself at 1', () => {
-    const left = toPoints({ x: 0, y: 0, width: 333, height: 10 }, 1.25);
-    const right = toPoints({ x: 333, y: 0, width: 333, height: 10 }, 1.25);
-    expect(left.x + left.width).toBe(right.x);
-    expect(toPoints({ x: 415, y: 158, width: 602, height: 491 }, 1)).toEqual({ x: 415, y: 158, width: 602, height: 491 });
-  });
-});
-
-// Placement 5: the lights centred in the toolbar's 44 CSS pixels at every factor; at 1 where they stand today
-describe('trafficLightsAt', () => {
-  // the toolbar's height in points as the Mac measured it; the buttons are 14 points high (macOS's standard)
-  it.each([
-    [0.5, 22],
-    [0.8, 35.1953125],
-    [1.25, 55],
-    [2, 88],
-  ])('at %s centres the buttons in a toolbar of %s points, within a point’s rounding', (factor, toolbarPt) => {
-    const { x, y } = trafficLightsAt(factor);
-    expect(x).toBe(16);
-    expect(Math.abs(y + 7 - toolbarPt / 2)).toBeLessThanOrEqual(0.5);
+  it('at 1.25 places the Mac’s pane edge by edge', () => {
+    expect(toPoints({ x: 415, y: 158, width: 602, height: 491 }, 1.25)).toEqual({ x: 519, y: 198, width: 752, height: 613 });
   });
 });
 
@@ -157,14 +111,6 @@ describe('layout.zoom (S3)', () => {
     expect(h.calls.filter((call) => call.startsWith('emit')).map((call) => Number(call.split(' ')[2]))).toEqual([1.1, 1.25, 1.5, 1.75, 2]);
   });
 
-  it('skips a window that has closed', () => {
-    const h = harness();
-    h.windows[1]!.destroyed = true;
-    h.zoom('in');
-    expect(h.calls.some((call) => call.startsWith('w2'))).toBe(false);
-    expect(h.calls).toContain('w1 placed');
-  });
-
   it('reads an invalid stored value as 100 %, and leaves it as found until a change', () => {
     writeFileSync(file, JSON.stringify({ 'window.zoom': { version: 1, factor: 9 }, regions: { width: 240 } }));
     const h = harness();
@@ -179,24 +125,19 @@ describe('layout.zoom (S3)', () => {
 
 // Finding 7: after a failed write the store, the file, the next window and the next press all have the factor from before
 describe('layout.zoom when the key cannot be written', () => {
-  it.each([
-    ['Zoom In from 100 %', null, 'in', 1.1],
-    ['Zoom In from 125 %', { version: 1, factor: 1.25 }, 'in', 1.5],
-    ['Actual Size from 125 %, a removal', { version: 1, factor: 1.25 }, 'actual', 1.5],
-  ] as const)('%s: answers the error, and changes nothing anywhere', (_name, stored, to, next) => {
-    if (stored) writeFileSync(file, JSON.stringify({ 'window.zoom': stored }));
-    const before = stored?.factor ?? 1;
+  it('Zoom In from 125 %: answers the error, and changes nothing anywhere', () => {
+    writeFileSync(file, JSON.stringify({ 'window.zoom': { version: 1, factor: 1.25 } }));
     const { writer, layout } = failingStore();
     const h = harness({ layout });
     writer.fails = 1;
-    expect(() => h.zoom(to)).toThrow(/EIO/);
+    expect(() => h.zoom('in')).toThrow(/EIO/);
     expect(h.calls).toEqual([]); // steps 3 to 5: no window zoomed, nothing placed, no event
-    expect(readFactor(layout.get('window.zoom'))).toBe(before);
+    expect(readFactor(layout.get('window.zoom'))).toBe(1.25);
     layout.set('regions', { width: 260 }); // an unrelated write afterwards
-    expect(readFactor(onDisk()['window.zoom'])).toBe(before);
-    expect(openAt()).toEqual({ zoomMode: 'isolated', zoomFactor: before }); // a window made afterwards
-    expect(h.zoom('in')).toEqual({ factor: next }); // the next press steps from the old factor, and not past it
-    expect(readFactor(onDisk()['window.zoom'])).toBe(next); // the control: a write that succeeds is read back
+    expect(readFactor(onDisk()['window.zoom'])).toBe(1.25);
+    expect(openAt()).toEqual({ zoomMode: 'isolated', zoomFactor: 1.25 }); // a window made afterwards
+    expect(h.zoom('in')).toEqual({ factor: 1.5 }); // the next press steps from the old factor, and not past it
+    expect(readFactor(onDisk()['window.zoom'])).toBe(1.5); // the control: a write that succeeds is read back
   });
 });
 

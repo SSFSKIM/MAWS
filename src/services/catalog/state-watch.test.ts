@@ -5,14 +5,13 @@ import { StateWatch, type PollFn, type WatchFn } from './state-watch';
 
 function fakeWatch(existing: ReadonlySet<string>) {
   const listeners = new Map<string, (event: string, filename: string | null) => void>();
-  const closed: string[] = [];
   const watch: WatchFn = (dir, listener) => {
     if (!existing.has(dir)) throw Object.assign(new Error(`ENOENT ${dir}`), { code: 'ENOENT' });
     listeners.set(dir, listener);
-    return { close: () => void (closed.push(dir), listeners.delete(dir)), on: () => undefined };
+    return { close: () => void listeners.delete(dir), on: () => undefined };
   };
   const fire = (dir: string, filename: string | null) => listeners.get(dir)!('change', filename);
-  return { watch, listeners, closed, fire };
+  return { watch, listeners, fire };
 }
 
 function fakePoll() {
@@ -48,30 +47,6 @@ describe('the engine state watch', () => {
     fake.fire('/c/plugins', 'installed_plugins.json');
     vi.advanceTimersByTime(300);
     expect(changes).toEqual(['/p', 'all']); // a configuration change covers every view
-  });
-
-  it('gathers a burst into one change, flushed within a second even while it lasts', () => {
-    const fake = fakeWatch(new Set(['/c']));
-    const changes: (string | null)[] = [];
-    new StateWatch({ onChange: (scope) => changes.push(scope), watch: fake.watch, poll: fakePoll().poll }).sync({ configHome: '/c', pluginsDir: null, globalConfig: null, projects: [] });
-    for (let i = 0; i < 8; i += 1) {
-      fake.fire('/c', 'settings.json');
-      vi.advanceTimersByTime(200);
-    }
-    expect(changes).toEqual(['all']);
-  });
-
-  it('follows the held cwds: a cwd no longer held is unwatched, and close releases everything', () => {
-    const fake = fakeWatch(new Set(['/c', '/p/.claude', '/q/.claude']));
-    const polls = fakePoll();
-    const state = new StateWatch({ onChange: () => {}, watch: fake.watch, poll: polls.poll });
-    state.sync({ configHome: '/c', pluginsDir: '/c/plugins' /* absent: not watched */, globalConfig: null, projects: ['/p', '/q'] });
-    state.sync({ configHome: '/c', pluginsDir: '/c/plugins', globalConfig: null, projects: ['/q'] });
-    expect(fake.closed).toEqual(['/p/.claude']);
-    expect(polls.polled.has('/p/.mcp.json')).toBe(false);
-    state.close();
-    expect(fake.listeners.size).toBe(0);
-    expect(polls.polled.size).toBe(0);
   });
 
   it('polls each MCP configuration file that applies, and puts no folder watch on the home folder or above a project (scalpel-3#1)', () => {

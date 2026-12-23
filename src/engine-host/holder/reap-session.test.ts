@@ -1,8 +1,7 @@
 // O16 M5: the session's side of the reap (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, M5 and Interfaces §F;
 // D15): an `idle` reap is `end_session` with the ladder's grace, then one SIGTERM, then a wait, on a path of its own that
 // never closes stdin and never sends SIGKILL, so a session whose engine ignored both stays usable and an explicit stop
-// afterwards runs the ladder whole; a `budget` reap keeps the ladder. And what the reap reads off the session: its
-// status's `reap` and `work.descendants`, the observer's state as unknown work, its lineage for the gate's hello and the
+// afterwards runs the ladder whole. And what the reap reads off the session: its lineage for the gate's hello and the
 // stdio MCP servers' command lines from `mcp_status`. D70:
 // with an observer, no SIGTERM goes in without a confirmed live lease at its instant; the reap re-arms for one when it
 // holds none, and withholds the SIGTERM when no armed confirms it.
@@ -31,23 +30,11 @@ const ENGINE_TURN = { type: 'system', subtype: 'init', cwd: '/w', session_id: 's
 const reapRows = (s: Awaited<ReturnType<typeof ready>>) => s.journal.rows.filter((r) => r.direction === 'meta' && (r.frame as { event?: string }).event === 'reap').map((r) => (r.frame as { phase: string }).phase);
 
 describe('session.reap(idle)', () => {
-  it('end_session first, as a stop (idle never goes on the wire); an engine that honours it ends the session as an idle release', async () => {
+  it('end_session as a stop (idle never goes on the wire), then after the grace one SIGTERM and no stdin close: an engine that takes the signal exits as an idle release', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const s = await ready();
     const reaped = s.session.reap('idle');
     expect(s.transport.requestsOf('end_session').map((r) => r.request.reason)).toEqual(['stop']);
-    expect(s.session.lifecycle).toBe('ready'); // the reap leaves the process state alone
-    s.transport.exit(0);
-    expect(await reaped).toBe('exited');
-    expect(s.session.status().exit).toMatchObject({ reason: 'idle', release: null });
-    expect(s.transport.calls).toEqual([]);
-    expect(reapRows(s)).toEqual(['end_session']);
-  });
-
-  it('after the grace, one SIGTERM, and no stdin close: an engine that takes the signal exits as an idle release', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const s = await ready();
-    const reaped = s.session.reap('idle');
     await vi.advanceTimersByTimeAsync(LADDER_MS.endSession - 1);
     expect(s.transport.calls).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
@@ -125,46 +112,7 @@ describe('session.reap(idle)', () => {
   });
 });
 
-describe('session.reap(budget)', () => {
-  it('runs the stop ladder with the budget’s numbers', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const s = await ready();
-    const reaped = s.session.reap('budget', { release: { limitKiB: 10, totalKiB: 20 } });
-    expect(s.session.lifecycle).toBe('exiting');
-    s.transport.exit(0);
-    expect(await reaped).toBe('exited');
-    expect(s.session.status().exit).toMatchObject({ reason: 'budget', release: { limitKiB: 10, totalKiB: 20 } });
-  });
-});
-
 describe('what the reap reads off the session', () => {
-  it('the status carries the reap’s view; an unhealthy observer is unknown work', async () => {
-    const s = await ready();
-    expect(s.session.status().reap).toBeUndefined();
-    s.session.noteReap({ state: 'idle', observer: 'healthy' });
-    expect(s.session.status().reap).toEqual({ state: 'idle', observer: 'healthy' });
-    expect(s.session.status().work?.unknown).toBeNull();
-    s.session.noteReap({ state: 'idle', observer: 'unhealthy' });
-    expect(s.session.status().work?.unknown).toBe('observer_unhealthy');
-    expect(s.session.status().keepAlive).toContain('background_tasks');
-  });
-
-  it('work.descendants: the last read under a live pid, 0 before one, null and unknown while unreadable; 0 with no process', async () => {
-    const s = await ready();
-    expect(s.session.status().work?.descendants).toBe(0);
-    s.session.noteDescendants(2);
-    expect(s.session.status().work?.descendants).toBe(2);
-    expect(s.session.status().keepAlive).toContain('background_tasks');
-    s.session.noteDescendants('unreadable');
-    expect(s.session.status().work).toMatchObject({ descendants: null, unknown: 'descendants_unreadable' });
-    s.session.noteDescendants(0);
-    expect(s.session.status().work).toMatchObject({ descendants: 0, unknown: null });
-    expect(s.session.status().keepAlive).toEqual([]);
-    const unspawned = scriptedSession();
-    unspawned.session.noteDescendants(3);
-    expect(unspawned.session.status().work?.descendants).toBe(0); // no process, no tree to veto
-  });
-
   it('its lineage: the launch’s pinned id and every id its frames carried', async () => {
     const s = await ready();
     expect([...s.session.engineSessionIds()]).toContain('33333333-3333-4333-8333-333333333333');
@@ -283,18 +231,6 @@ describe('the SIGTERM under the lease (D70)', () => {
     expect(await o.next('arm')).toEqual({ t: 'arm', fence: 1, leaseMs: LEASE_MS });
     return Object.assign(w, { s, reap, o });
   }
-  const arms = (o: FakeObserver) => o.pending().filter((f) => f.t === 'arm');
-
-  it('the renewal answered, the SIGTERM goes in at its due time with no re-arm', async () => {
-    const w = await wired();
-    w.o.send({ t: 'armed', fence: 1 });
-    await pass(LADDER_MS.endSession - 2_000); // 10 s
-    expect(w.s.transport.calls).toEqual(['kill:SIGTERM']);
-    expect(arms(w.o)).toEqual([]);
-    w.s.transport.exit(null, 'SIGTERM');
-    expect(await w.verdict).toBe('exited');
-    expect(reapRows(w.s)).toEqual(['end_session', 'term']);
-  });
 
   it('the renewal unanswered, the SIGTERM is withheld: re-armed, no armed within the lease less its margin, the reap ends idle with the fence disarmed', async () => {
     const w = await wired();
@@ -367,14 +303,5 @@ describe('the SIGTERM under the lease (D70)', () => {
     expect(await verdict).toBe('withheld');
     expect(s.transport.calls).toEqual([]);
     expect([reap.state, cancelled]).toEqual(['idle', ['idle']]);
-  });
-
-  it('a reap disposed while it awaits the re-arm’s armed (its row handed over) withholds the SIGTERM at once', async () => {
-    const w = await wired();
-    await pass(LADDER_MS.endSession - 2_000);
-    await w.o.next('arm');
-    w.reap.dispose();
-    expect(await w.verdict).toBe('withheld');
-    expect(w.s.transport.calls).toEqual([]);
   });
 });

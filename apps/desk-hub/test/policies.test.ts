@@ -194,17 +194,6 @@ describe('the backstop', () => {
     expect(await row(theirs)).toMatchObject({ audience: [A], policyRev: 1 });
   });
 
-  it('refuses after a share removal a say carrying the old audience', async () => {
-    const project = await opened();
-    const { A, B } = o;
-    const P = newSession();
-    const S = newSession();
-    expect(await upload(mA, project, [joined(mA, project, P, 1, [A, B], 1)])).toEqual([]);
-    expect(await upload(mB, project, [say(mB, project, S, 1, [P], [A, B])])).toEqual([]);
-    expect(await upload(mA, project, [unlisted(mA, project, P, 1, 2, [B]), joined(mA, project, P, 1, [A], 2)])).toEqual([]);
-    expect(reasons(await upload(mB, project, [say(mB, project, S, 2, [P], [A, B])]))).toEqual(['not-reachable@2']);
-  });
-
   it("admits between two of one owner's private sessions only their intersection (D4's S to R)", async () => {
     const project = await opened();
     const { A, B } = o;

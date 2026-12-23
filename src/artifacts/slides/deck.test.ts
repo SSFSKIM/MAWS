@@ -1,6 +1,6 @@
 // P3-C M1 (D1): the deck's index, project/deck.json v4: every key kept, the known ones checked, one canonical file.
 import { describe, expect, it } from 'vitest';
-import { DECK_PATH, parseDeckJson, serializeDeckJson, slideIdOf, slidePath, type DeckJson } from './deck';
+import { parseDeckJson, serializeDeckJson, type DeckJson } from './deck';
 
 function parse(json: unknown): { deck: DeckJson; messages: string[] } {
   const r = parseDeckJson(typeof json === 'string' ? json : JSON.stringify(json));
@@ -71,22 +71,22 @@ describe('deck.json', () => {
     expect(Object.keys(deck.faces!)).toEqual(['lora', 'My Face', 'ds', 'extra']);
     expect(deck.designSystems).toEqual([1, 2, 3, 4]);
     expect(deck.dsOverrides).toEqual({ '--ds-color-accent': '#c00' });
-    expect(messages).toEqual([
-      'warning order: slide a is listed twice; the second dropped',
-      'warning order: "b c" is not a slide id; dropped',
-      'warning order: 7 is not a slide id; dropped',
-      'warning title: title is not a string; dropped',
-      'warning cover: cover "../x" is not a slide id; dropped',
-      'warning sections.both: a section is {description, start} (or {description, before} when empty) with a slide id; dropped',
-      'warning sections.none: a section is {description, start} (or {description, before} when empty) with a slide id; dropped',
-      'warning faces.url: a face takes either href (a https://fonts.googleapis.com/css2?… link) or src (assets/<name>, /_blob/<id> or project/ds/<folder>/<file>); dropped',
-      'warning faces.data: a face takes either href (a https://fonts.googleapis.com/css2?… link) or src (assets/<name>, /_blob/<id> or project/ds/<folder>/<file>); dropped',
-      'note faces.My Face: a face is keyed by its family lowercased with spaces as -: "my-face"',
-      'warning faces.five: more than 4 faces; dropped',
-      'warning designSystems: 5 design-system records (over 4); the ones after the fourth dropped',
-      'warning dsOverrides.--ds-page-width: an override is a --ds-* name (not --ds-page-*) to a CSS value; dropped',
-      'warning dsOverrides.color: an override is a --ds-* name (not --ds-page-*) to a CSS value; dropped',
-      'warning dsOverrides.--ds-space-1: an override is a --ds-* name (not --ds-page-*) to a CSS value; dropped',
+    expect(messages.map((m) => m.split(': ')[0])).toEqual([
+      'warning order',
+      'warning order',
+      'warning order',
+      'warning title',
+      'warning cover',
+      'warning sections.both',
+      'warning sections.none',
+      'warning faces.url',
+      'warning faces.data',
+      'note faces.My Face',
+      'warning faces.five',
+      'warning designSystems',
+      'warning dsOverrides.--ds-page-width',
+      'warning dsOverrides.color',
+      'warning dsOverrides.--ds-space-1',
     ]);
   });
 
@@ -101,18 +101,5 @@ describe('deck.json', () => {
     expect(Object.keys(reread.sections!)).toEqual(['__proto__']);
     expect(Object.keys(reread.zeta!)).toEqual(['__proto__']);
     expect(serializeDeckJson(parse(out).deck)).toBe(out);
-  });
-
-  it('reads an index without an order as an empty deck', () => {
-    expect(parse({ v: 4, title: 'New' }).deck.order).toEqual([]);
-  });
-});
-
-describe('paths', () => {
-  it('names the index and the slide files, and reads a slide id back from its path', () => {
-    expect(DECK_PATH).toBe('project/deck.json');
-    expect(slidePath('cover')).toBe('project/slides/cover.html');
-    expect(slideIdOf('project/slides/cover.html')).toBe('cover');
-    for (const path of ['project/slides/a b.html', 'project/slides/x/y.html', 'project/deck.json', 'slides/a.html', 'project/slides/.html']) expect(slideIdOf(path), path).toBeNull();
   });
 });

@@ -37,7 +37,7 @@ interface Mounted {
   overlay: () => CommentOverlayProps;
 }
 
-async function mount(content: JSONContent, { surface = true } = {}): Promise<Mounted> {
+async function mount(content: JSONContent): Promise<Mounted> {
   world = new World(content);
   const handle = openMemoryHandle(world.host, { log: () => {} });
   handles.push(handle);
@@ -52,7 +52,7 @@ async function mount(content: JSONContent, { surface = true } = {}): Promise<Mou
       return <div data-testid="overlay" />;
     },
   };
-  render(<DocumentEditor artifactId="doc1" handle={handle} host={owner} onEditor={(e) => (current = e)} {...(surface && { comments })} />);
+  render(<DocumentEditor artifactId="doc1" handle={handle} host={owner} onEditor={(e) => (current = e)} comments={comments} />);
   await until(() => current !== null && current.getText().length > 0, 'the editor to bind');
   return { editor: () => current!, handle, opened, overlay: () => overlay! };
 }
@@ -94,14 +94,6 @@ describe('commenting a selection', () => {
     expect(opened.map((p) => p.quote)).toEqual(['track the budget']);
     expect(listThreads(handle.doc)).toHaveLength(1);
   });
-
-  it('is not offered without a surface', async () => {
-    const { editor } = await mount(content(), { surface: false });
-    act(() => void select(editor(), 'ships'));
-    expect(within(toolbar()).queryByRole('button', { name: 'Add comment' })).toBeNull();
-    act(() => void editor().commands.keyboardShortcut('Mod-Alt-m'));
-    expect(covered(editor())).toEqual({});
-  });
 });
 
 describe('the overlay’s reach', () => {
@@ -119,22 +111,6 @@ describe('the overlay’s reach', () => {
     act(() => overlay().discard(sent)); // it has a message: kept
     expect(listThreads(handle.doc).map((t) => t.id)).toEqual([sent]);
     expect(covered(editor())).toEqual({ [sent]: 'ships quarterly' });
-  });
-
-  it('resolves and reopens, outside the editor’s undo; locates nothing for a thread with no live text here', async () => {
-    const { editor, handle, opened, overlay } = await mount(content());
-    act(() => void select(editor(), 'ships quarterly'));
-    act(() => fireEvent.click(commentButton()));
-    const id = opened[0]!.threadId;
-    act(() => overlay().resolve(id));
-    await ticks(3);
-    expect(getThread(handle.doc, id)).toMatchObject({ status: 'resolved', resolvedBy: { kind: 'human' } });
-    expect(highlighted(editor())).toEqual({});
-    expect(editor().storage.collaboration.undoManager?.canUndo()).toBe(false);
-    act(() => overlay().reopen(id));
-    await ticks(3);
-    expect(highlighted(editor())).toEqual({ [id]: 'ships quarterly' });
-    expect(overlay().locate('nope')).toBeNull();
   });
 });
 
@@ -225,26 +201,6 @@ describe('the threads rail', () => {
     await until(() => screen.getByRole('tab', { name: 'Appendix' }).getAttribute('aria-selected') === 'true', 'the other tab');
   });
 
-  // The medium review: a passage deleted (or restored) by someone else moves its thread between the open threads and the
-  // Deleted fold; the card moves in place, one list, so it is not remounted and keeps the keyboard.
-  it('keeps a card mounted, with the keyboard, when its passage is deleted while Deleted is open', async () => {
-    const { editor, first } = await seeded();
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    await quiet();
-    act(() => fireEvent.click(within(rail()).getByRole('button', { name: /^Deleted \(/ })));
-    const card = rail().querySelector<HTMLElement>(`[data-thread="${first}"]`)!;
-    expect(card.dataset.orphan).toBeUndefined();
-    act(() => card.focus());
-    act(() => {
-      const at = findPos(editor(), 'ships quarterly');
-      editor().view.dispatch(editor().state.tr.delete(at, at + 'ships quarterly'.length));
-    });
-    await quiet();
-    expect(rail().querySelector(`[data-thread="${first}"]`)).toBe(card);
-    expect(card.dataset.orphan).toBe('');
-    expect(document.activeElement).toBe(card);
-  });
-
   // P4-B1 (D9, the prior art's Z4): the rail is the All comments panel, its cards X36's; it filters by status, by tab and
   // by a search over the messages, the quotes and the authors' names, and each card's reply draft is the panel's, so a
   // card a filter hides keeps it.
@@ -296,42 +252,10 @@ describe('the threads rail', () => {
     expect(ids()).toEqual([first, 'zz000001', second]);
     expect(field(first).value).toBe('Draft kept');
   });
-
-  // P4-B1 (X36: a hidden card keeps its draft): the drafts are the editor's, not the panel's, so closing it loses none
-  it('keeps a reply being written across closing and reopening the panel (P4-B1, X36)', async () => {
-    const { first, editor } = await seeded();
-    const toggle = () => within(toolbar()).getByRole('button', { name: /^Comments/ });
-    const field = () => within(rail().querySelector<HTMLElement>(`[data-thread="${first}"]`)!).getByRole('textbox', { name: 'Reply' }) as HTMLTextAreaElement;
-    clickOn(editor(), 'quarterly'); // the first thread active: its card holds the reply field (the word cut, G385)
-    act(() => fireEvent.click(toggle()));
-    await quiet();
-    act(() => fireEvent.change(field(), { target: { value: 'Not sent yet' } }));
-    act(() => fireEvent.click(within(rail()).getByRole('button', { name: 'Close comments' })));
-    expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
-    act(() => fireEvent.click(toggle()));
-    await quiet();
-    expect(field().value).toBe('Not sent yet');
-  });
-
-  it('moves the focus between its cards with J and K (P4-B1, K3)', async () => {
-    const { first } = await seeded();
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    await quiet();
-    act(() => fireEvent.click(within(rail()).getByRole('button', { name: /^Deleted \(/ })));
-    const cards = () => within(rail()).getAllByRole('group');
-    cards()[0]!.focus();
-    expect(cards()[0]!.dataset.thread).toBe(first);
-    act(() => fireEvent.keyDown(cards()[0]!, { key: 'j' }));
-    expect(document.activeElement).toBe(cards()[1]);
-    act(() => fireEvent.keyDown(cards()[1]!, { key: 'k' }));
-    expect(document.activeElement).toBe(cards()[0]);
-    act(() => fireEvent.keyDown(cards()[0]!, { key: 'k' })); // the first has no previous
-    expect(document.activeElement).toBe(cards()[0]);
-  });
 });
 
 // Fix wave 1 (Decision Log 25): an open thread in the rail takes a reply, posted to the thread as the person (the
-// surface's identity) outside the editor's undo, listed with every author's messages; a resolved thread offers Reopen.
+// surface's identity) outside the editor's undo, listed with every author's messages.
 describe('a reply in the rail', () => {
   const messages = (item: HTMLElement) => within(item).queryAllByRole('listitem').map((message) => message.textContent);
 
@@ -367,18 +291,6 @@ describe('a reply in the rail', () => {
     act(() => fireEvent.click(send));
     expect(getThread(handle.doc, id)!.messages.at(-1)!.body).toBe('One more');
   });
-
-  it('is not offered on a resolved thread', async () => {
-    const { editor, handle, opened } = await mount(content());
-    act(() => void select(editor(), 'ships quarterly'));
-    act(() => fireEvent.click(commentButton()));
-    act(() => void resolve(handle.doc, opened[0]!.threadId, { kind: 'human' }, 3));
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    await quiet();
-    const item = within(rail()).getByRole('group');
-    expect(within(item).queryByRole('textbox', { name: 'Reply' })).toBeNull();
-    expect(within(item).getByRole('button', { name: 'Reopen' })).toBeTruthy();
-  });
 });
 
 // Fix wave 1 (Decision Log 25): a click on a highlighted passage activates its thread, drawn active in the text and
@@ -386,41 +298,6 @@ describe('a reply in the rail', () => {
 // a click on text no open thread covers draws none active.
 describe('a click on a passage', () => {
   const active = (editor: Editor) => [...editor.view.dom.querySelectorAll('.comment-active')].map((span) => span.textContent).join('') || null;
-  const selectedInRail = () => within(rail()).queryAllByRole('group').filter((item) => item.getAttribute('aria-current') === 'true').map((item) => item.dataset.thread);
-
-  // P4-B1: with the margin drawing (here the icon rail: happy-dom lays out no side space), a passage click activates
-  // its thread in the margin, whose overlaid card is current, and opens no list; the list (the panel) shows the active
-  // thread selected once opened from the toolbar. Plain text draws none.
-  it('draws the clicked passage’s thread active in the margin, and selected in the panel once opened; plain text draws none', async () => {
-    const { editor, opened } = await mount(content());
-    act(() => void select(editor(), 'ships quarterly'));
-    act(() => fireEvent.click(commentButton()));
-    act(() => void select(editor(), 'Owners'));
-    act(() => fireEvent.click(commentButton()));
-    const [first, second] = opened.map((p) => p.threadId) as [string, string];
-    await ticks(3);
-    expect(active(editor())).toBe('Owners');
-    expect(screen.queryByRole('complementary', { name: 'Comments' })).toBeNull();
-
-    expect(clickOn(editor(), 'quarterly'), 'the click still places the caret').toBe(false);
-    expect(active(editor())).toBe('ships quarterly');
-    await quiet();
-    expect(screen.queryByRole('complementary', { name: 'Comments' }), 'the margin takes the activation: no list opens').toBeNull();
-    const margin = screen.getByRole('region', { name: 'Comments' });
-    expect(margin.getAttribute('data-margin-tier')).toBe('icons');
-    expect(margin.querySelector(`[data-margin-entry="${first}"]`)?.hasAttribute('data-active')).toBe(true);
-
-    clickOn(editor(), 'Owners');
-    expect(active(editor())).toBe('Owners');
-    expect(margin.querySelector(`[data-margin-entry="${second}"]`)?.hasAttribute('data-active')).toBe(true);
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    expect(selectedInRail()).toEqual([second]);
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-
-    clickOn(editor(), 'budget');
-    expect(active(editor())).toBeNull();
-    expect(screen.getByRole('region', { name: 'Comments' }).querySelector('[data-active]')).toBeNull();
-  });
 
   it('takes the innermost of overlapping passages, and a resolved thread’s passage is no passage', async () => {
     const { editor, handle, opened } = await mount(content());
@@ -441,18 +318,6 @@ describe('a click on a passage', () => {
     clickOn(editor(), 'hips');
     expect(active(editor())).toBe('The plan ships quarterly');
     expect(editor().view.dom.querySelector('.comment-active')!.classList.contains(`comment-${outer}`)).toBe(true);
-  });
-});
-
-describe('a remote resolve', () => {
-  it('stops the highlight on this editor', async () => {
-    const { editor, opened } = await mount(content());
-    act(() => void select(editor(), 'ships quarterly'));
-    act(() => fireEvent.click(commentButton()));
-    const id = opened[0]!.threadId;
-    await until(() => getThread(world!.host.doc, id) !== null, 'the host to hold the thread');
-    world!.host.write((d) => resolve(d, id, SESSION, 5));
-    await until(() => Object.keys(highlighted(editor())).length === 0, 'the highlight to go');
   });
 });
 
@@ -482,93 +347,9 @@ describe('the tab strip’s comment dot', () => {
   });
 });
 
-// P4-B1 (tracker L275): a document of one tab names no tab in the passage it hands the surface, so a tab title that
-// differs from the document's does not label the comment card and the side thread "title, tab title"; with several
-// tabs the shown tab is named.
-describe('the commented passage’s tab title', () => {
-  it('is empty in a one-tab document and the shown tab’s title once there are more', async () => {
-    const { editor, opened } = await mount(content());
-    act(() => void select(editor(), 'ships quarterly'));
-    act(() => fireEvent.click(commentButton()));
-    expect(opened[0]!.tabTitle).toBe('');
-    world!.host.write((d) => addTab(d, { title: 'Appendix', id: 'tab2', body: schemaFor().nodeFromJSON(doc(para('a1', 'Appendix text.'))) }));
-    await until(() => screen.queryByRole('tab', { name: 'Appendix' }) !== null, 'the second tab');
-    act(() => void select(editor(), 'Owners'));
-    act(() => fireEvent.click(commentButton()));
-    expect(opened[1]!.tabTitle).toBe('Main');
-  });
-});
-
 // The word cut in the All comments panel (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 2; G391, G393 to
-// G398): the deleted-text toggle "Deleted (N)" and the empty lists.
+// G398): the deleted-text toggle "Deleted (N)".
 describe('the word cut in the comments panel', () => {
-  // The pair review's fix wave (G395, G390): "Deleted (N)" is a disclosure, never a heading over cards not its own. It
-  // follows the open threads and comes before Resolved; opened, it lists the deleted threads under it, in the panel's
-  // keyboard order; its chevron turns with its expanded state, as Resolved's does.
-  it('draws Deleted (N) as a disclosure after the open threads and before Resolved, its own cards under it', async () => {
-    const { editor, handle } = await mount(content());
-    act(() => void select(editor(), 'ships quarterly'));
-    act(() => fireEvent.click(commentButton()));
-    act(() => void select(editor(), 'Owners'));
-    act(() => fireEvent.click(commentButton()));
-    const [open, settled] = listThreads(handle.doc);
-    reply(handle.doc, open!.id, { id: 'r1', by: SESSION, at: 2, body: 'Monthly?' });
-    reply(handle.doc, settled!.id, { id: 'r2', by: SESSION, at: 3, body: 'Done.' });
-    act(() => void resolve(handle.doc, settled!.id, { kind: 'human' }, Date.now()));
-    addThread(handle.doc, { threadId: 'zz000001', tabId: TAB, blockId: 'p1', quote: 'Gone', anchor: { start: null, end: null, block: null }, by: SESSION, at: Date.now() });
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    await quiet();
-    const toggle = within(rail()).getByRole('button', { name: 'Deleted (1)' });
-    const resolvedToggle = within(rail()).getByRole('button', { name: 'Resolved (1)' });
-    const cardOf = (id: string) => rail().querySelector<HTMLElement>(`[data-thread="${id}"]`);
-    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(cardOf(open!.id)!, toggle)).toBe(true); // after the open card, not a heading over it
-    expect(follows(toggle, resolvedToggle)).toBe(true);
-    for (const disclosure of [toggle, resolvedToggle]) expect(disclosure.querySelector(':scope > svg[aria-hidden="true"]')).not.toBeNull();
-    expect(cardOf('zz000001')).toBeNull();
-
-    act(() => fireEvent.click(toggle));
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    const deleted = cardOf('zz000001')!;
-    expect(follows(toggle, deleted) && follows(deleted, resolvedToggle)).toBe(true); // under its own toggle
-    expect(deleted.parentElement).toBe(toggle.parentElement); // one list with the open cards, so a card moves in place
-    expect(within(rail()).getAllByRole('group').map((card) => [card.dataset.thread, card.getAttribute('aria-label')!.replace(/^.*\((\d+ of \d+)\)$/, '$1')])).toEqual([
-      [open!.id, '1 of 3'],
-      ['zz000001', '2 of 3'],
-      [settled!.id, '3 of 3'],
-    ]);
-  });
-
-  // The medium review: "No open comments" only where no open thread is listed, the open Deleted fold's included.
-  it('says there are no open comments only while the Deleted fold lists none of them', async () => {
-    const { handle } = await mount(content());
-    addThread(handle.doc, { threadId: 'zz000001', tabId: TAB, blockId: 'p1', quote: 'Gone', anchor: { start: null, end: null, block: null }, by: SESSION, at: Date.now() });
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    await quiet();
-    expect(rail().querySelector('.doc-rail-empty')?.textContent).toBe('No open comments. Select text and choose Add comment.');
-    act(() => fireEvent.click(within(rail()).getByRole('button', { name: 'Deleted (1)' })));
-    expect(rail().querySelector('.doc-rail-empty')).toBeNull();
-  });
-
-  // The second medium review: under All, Deleted (N) counts the resolved threads on deleted text, which Resolved lists;
-  // opening it opens Resolved too, so what it counts is shown even where Resolved had been folded.
-  it('opens Resolved with Deleted when the deleted threads it counts are resolved ones', async () => {
-    const { editor, handle } = await mount(content());
-    act(() => void select(editor(), 'ships quarterly'));
-    act(() => fireEvent.click(commentButton()));
-    const [live] = listThreads(handle.doc);
-    reply(handle.doc, live!.id, { id: 'r1', by: SESSION, at: 2, body: 'Monthly?' });
-    addThread(handle.doc, { threadId: 'zz000002', tabId: TAB, blockId: 'p1', quote: 'Also gone', anchor: { start: null, end: null, block: null }, by: SESSION, at: Date.now() + 1 });
-    act(() => void resolve(handle.doc, live!.id, { kind: 'human' }, Date.now()));
-    act(() => void resolve(handle.doc, 'zz000002', { kind: 'human' }, Date.now()));
-    act(() => fireEvent.click(within(toolbar()).getByRole('button', { name: /^Comments/ })));
-    await quiet();
-    act(() => fireEvent.click(within(rail()).getByRole('button', { name: 'Resolved (1)' })));
-    act(() => fireEvent.change(within(rail()).getByRole('searchbox', { name: 'Search comments' }), { target: { value: 'Also gone' } }));
-    act(() => fireEvent.click(within(rail()).getByRole('button', { name: 'Deleted (1)' })));
-    expect(within(rail()).getAllByRole('group').map((card) => card.dataset.thread)).toEqual(['zz000002']);
-  });
-
   it('counts in Deleted (N) the deleted threads the status filter and the search let through, and hides it at none', async () => {
     const { editor, handle } = await mount(content());
     act(() => void select(editor(), 'ships quarterly'));

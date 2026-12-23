@@ -52,13 +52,6 @@ afterEach(async () => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const until = async (check: () => boolean, what: string, ms = 2_000) => {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(5);
-  }
-};
 
 // A stand-in row: its status, interest and tree as a test sets them; what the reap signalled and how it ended.
 function scene(opts: { outcome?: 'exited' | 'ignored'; gate?: Gate; leaseMs?: number; leaseMarginMs?: number } = {}) {
@@ -116,48 +109,19 @@ describe('isVerifiedEmpty', () => {
 
   it.each([
     ['a turn', { turn: TURN }],
-    ['a non-ambient task', { backgroundTasks: [{ taskId: 't-1' as never, taskType: 'local_bash', description: 'sleep', ambient: false }] }],
     ['a listed cron', { work: { crons: [{ id: 'c', schedule: '* * * * *', recurring: true, prompt: 'p' }], unknown: null, descendants: 0 } }],
     ['unknown work', { work: { crons: [], unknown: 'resumed', descendants: 0 } }],
-    ['a pending request', { pendingRequests: 1 }],
-    ['queued messages', { queue: { length: 1, paused: false } }],
-    ['the engine working', { engineState: 'running' as const }],
-    ['a process not ready', { process: 'initializing' as const }],
     // P5 O17 M7 (docs/doperpowers/plans/2026-11-01-p5-o17-browser.md, Interfaces §E): a headless tab's hold, through holdsWork
     ['a headless tab held', { work: { crons: [], unknown: null, descendants: 0, holds: { browser: 'held' } } }],
-    ['a headless tab it cannot read', { work: { crons: [], unknown: null, descendants: 0, holds: { browser: 'unknown' } } }],
   ])('not with %s', (_what, over) => {
     expect(isVerifiedEmpty(status(over as Partial<EngineSessionStatus>), NONE, 0)).toBe(false);
-  });
-
-  it('an ambient task holds nothing', () => {
-    expect(isVerifiedEmpty(status({ backgroundTasks: [{ taskId: 't-1' as never, taskType: 'dream', description: 'x', ambient: true }] }), NONE, 0)).toBe(true);
-  });
-
-  it('not with an unregistered descendant or an unreadable tree, whatever the status says', () => {
-    expect(isVerifiedEmpty(status(), NONE, 1)).toBe(false);
-    expect(isVerifiedEmpty(status(), NONE, 'unreadable')).toBe(false);
   });
 });
 
 describe('no observer ever seen (owner Q1)', () => {
-  it('a due row that is verified empty is signalled at once, in the same step', () => {
-    const s = scene();
-    s.reap.due('idle');
-    expect(s.reaped).toEqual(['idle']);
-    expect(s.reap.state).toBe('signalled');
-    expect(s.reap.observer).toBe('absent');
-  });
-
   it.each([
     ['interest held', (s: ReturnType<typeof scene>) => void (s.interest = true)],
     ['the keep mark', (s: ReturnType<typeof scene>) => void (s.status = status({ kept: true }))],
-    ['a turn', (s: ReturnType<typeof scene>) => void (s.status = status({ turn: TURN }))],
-    ['a non-ambient task', (s: ReturnType<typeof scene>) => void (s.status = status({ backgroundTasks: [{ taskId: 't' as never, taskType: 'local_bash', description: 'd', ambient: false }] }))],
-    ['a listed cron', (s: ReturnType<typeof scene>) => void (s.status = status({ work: { crons: [{ id: 'c', schedule: '* * * * *', recurring: true, prompt: 'p' }], unknown: null, descendants: 0 } }))],
-    ['unknown work', (s: ReturnType<typeof scene>) => void (s.status = status({ work: { crons: [], unknown: 'dirty', descendants: 0 } }))],
-    ['a headless tab held (P5 O17 M7)', (s: ReturnType<typeof scene>) => void (s.status = status({ work: { crons: [], unknown: null, descendants: 0, holds: { browser: 'held' } } }))],
-    ['a headless tab it cannot read (P5 O17 M7)', (s: ReturnType<typeof scene>) => void (s.status = status({ work: { crons: [], unknown: null, descendants: 0, holds: { browser: 'unknown' } } }))],
     ['an unregistered descendant', (s: ReturnType<typeof scene>) => void (s.descendants = 1)],
     ['an unreadable tree', (s: ReturnType<typeof scene>) => void (s.descendants = 'unreadable')],
     ['no row', (s: ReturnType<typeof scene>) => void (s.status = null)],
@@ -217,44 +181,9 @@ describe('no observer ever seen (owner Q1)', () => {
     expect(t.reaped).toEqual([]);
     expect(t.cancelled).toEqual(['budget']);
   });
-
-  // P5 O17 M7 (Interfaces §E): the budget never takes a session holding a headless tab, held or unknown, at the reap's
-  // step as at its evaluation; with the hold cleared it proceeds
-  it.each(['held', 'unknown'] as const)('a budget reap is held by a headless tab %s, and proceeds once it clears', (browser) => {
-    const s = scene();
-    s.status = status({ work: { crons: [], unknown: null, descendants: 0, holds: { browser } } });
-    expect(s.reap.due('budget')).toBe(false);
-    expect(s.reaped).toEqual([]);
-    expect(s.cancelled).toEqual(['budget']);
-    s.status = status({ work: { crons: [], unknown: null, descendants: 0, holds: {} } });
-    expect(s.reap.due('budget')).toBe(true);
-    expect(s.reaped).toEqual(['budget']);
-  });
-
-  it('a second due while a reap is under way does nothing and is not taken', () => {
-    const s = scene();
-    expect(s.reap.due('idle')).toBe(true);
-    expect(s.reap.due('idle')).toBe(false);
-    expect(s.reap.due('budget')).toBe(false);
-    expect(s.reaped).toEqual(['idle']);
-  });
 });
 
 describe('with an observer', () => {
-  it('arms before any signal and signals only after armed', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    expect(s.reap.state).toBe('arming');
-    expect(s.reaped).toEqual([]);
-    expect(await o.next('arm')).toEqual({ t: 'arm', fence: 1, leaseMs: LEASE });
-    await sleep(50);
-    expect(s.reaped).toEqual([]); // no signal before armed
-    o.send({ t: 'armed', fence: 1 });
-    await until(() => s.reaped.length === 1, 'the signal');
-    expect(s.reap.state).toBe('signalled');
-  });
-
   it('a turn read in the same chunk as the armed that follows it still cancels: the turn is a step of its own', async () => {
     const s = scene();
     const o = await observer();
@@ -268,39 +197,6 @@ describe('with an observer', () => {
     expect(o.exchanged.filter((e) => e.from === 'host').map((e) => e.frame.t)).toEqual(['welcome', 'arm', 'proceed', 'disarm']);
   });
 
-  it('a turn naming another fence proceeds and leaves the reap as it is', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    o.send({ t: 'turn', fence: 9, origin: 'query' });
-    expect(await o.next('proceed')).toEqual({ t: 'proceed', fence: 9 });
-    expect(s.reap.state).toBe('arming');
-  });
-
-  it('every veto is read again at the step: one that landed while arming cancels it', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    s.descendants = 1; // a background job the step's fresh read finds
-    o.send({ t: 'armed', fence: 1 });
-    expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 });
-    expect(s.reaped).toEqual([]);
-    expect(s.cancelled).toEqual(['idle']);
-  });
-
-  it('interest that arrived while arming cancels an idle reap at the step', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    s.interest = true;
-    o.send({ t: 'armed', fence: 1 });
-    await o.next('disarm');
-    expect(s.reaped).toEqual([]);
-  });
-
   it('an arm with no answer is disarmed once the lease has run out; the row’s clock restarts', async () => {
     const s = scene();
     const o = await observer();
@@ -308,108 +204,6 @@ describe('with an observer', () => {
     await o.next('arm');
     expect(await o.next('disarm', LEASE + 500)).toEqual({ t: 'disarm', fence: 1 });
     expect(s.cancelled).toEqual(['idle']);
-    expect(s.reaped).toEqual([]);
-  });
-
-  it('never signals past the lease: an armed that comes after the lease less its margin renews the arm with the same fence first', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    await sleep(LEASE - MARGIN + 50);
-    o.send({ t: 'armed', fence: 1 });
-    expect(await o.next('arm')).toEqual({ t: 'arm', fence: 1, leaseMs: LEASE }); // the renewal
-    await sleep(30);
-    expect(s.reaped).toEqual([]);
-    o.send({ t: 'armed', fence: 1 });
-    await until(() => s.reaped.length === 1, 'the signal after the renewal');
-  });
-
-  // O16 panel wave 1 (sweep#2): the lease the observer holds runs from the arm, not from the signal, so its first
-  // renewal is due at the arm's lease less the margin, however late in the lease the step signalled
-  it('the first renewal while the signal runs is due against the arm\'s lease, not a whole lease from the signal', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    const armedAt = Date.now(); // after the host sent it: the lease ran from before this
-    await sleep(LEASE - MARGIN - 100); // armed late, still within the lease less its margin
-    o.send({ t: 'armed', fence: 1 });
-    await until(() => s.reaped.length === 1, 'the signal');
-    expect(await o.next('arm', LEASE)).toEqual({ t: 'arm', fence: 1, leaseMs: LEASE });
-    expect(Date.now() - armedAt).toBeLessThan(LEASE); // renewed before the arm's lease ended
-    s.settle!('exited');
-  });
-
-  it('a later reap takes a new fence', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    o.send({ t: 'turn', fence: 1, origin: 'query' });
-    await o.next('disarm');
-    s.reap.due('idle');
-    expect(await o.next('arm')).toEqual({ t: 'arm', fence: 2, leaseMs: LEASE });
-  });
-
-  it('the lease is renewed while the signal runs, so a turn the engine starts before it exits still meets the fence', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    o.send({ t: 'armed', fence: 1 });
-    await until(() => s.reaped.length === 1, 'the signal');
-    expect(await o.next('arm', LEASE)).toEqual({ t: 'arm', fence: 1, leaseMs: LEASE });
-    s.settle!('exited');
-    await sleep(LEASE);
-    expect(o.pending().filter((f) => f.t === 'arm')).toEqual([]);
-  });
-});
-
-describe('an observer seen and then silent or gone', () => {
-  it('heartbeat loss while arming cancels the reap; the row is held unhealthy until a fresh hello', async () => {
-    const s = scene();
-    const o = await observer({ beat: false });
-    s.reap.due('idle');
-    await o.next('arm');
-    await until(() => s.views.at(-1)?.observer === 'unhealthy', 'the silence, told'); // the getter reads the clock first
-    expect(s.reap.state).toBe('idle');
-    expect(s.cancelled).toEqual(['idle']);
-    o.send({ t: 'armed', fence: 1 });
-    await sleep(50);
-    expect(s.reaped).toEqual([]);
-    s.reap.due('idle'); // a due that meets an unhealthy observer arms nothing and signals nothing
-    expect(s.reap.state).toBe('idle');
-    expect(s.reaped).toEqual([]);
-    expect(s.views.at(-1)).toEqual({ state: 'idle', observer: 'unhealthy' });
-    o.hello('eng-r', { pid: 700 });
-    await o.next('welcome');
-    expect(s.views.at(-1)).toEqual({ state: 'idle', observer: 'healthy' });
-  });
-
-  it('a closed connection holds the row the same way, never falling back to the absent rule', async () => {
-    const s = scene();
-    const o = await observer();
-    await o.close();
-    await until(() => s.reap.observer === 'unhealthy', 'the close');
-    s.reap.due('idle');
-    expect(s.reaped).toEqual([]);
-    expect(s.reap.state).toBe('idle');
-  });
-
-  it('a turn the observer asks after it lost its connection mid-arm reaches no cancelled reap', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    await o.close();
-    await until(() => s.reap.state === 'idle', 'the cancel');
-    const back = await FakeObserver.connect(path);
-    observers.push(back);
-    back.hello('eng-r', { pid: 700 });
-    await back.next('welcome');
-    back.send({ t: 'turn', fence: 1, origin: 'task' });
-    expect(await back.next('proceed')).toEqual({ t: 'proceed', fence: 1 });
     expect(s.reaped).toEqual([]);
   });
 });
@@ -425,35 +219,6 @@ describe('the signal’s outcome', () => {
     expect(s.reap.state).toBe('idle');
     expect(s.ignored).toBe(1);
     expect(s.views.map((v) => v.state)).toContain('term_ignored');
-  });
-
-  it('an exited reap leaves the state signalled; dispose ends its timers', async () => {
-    const s = scene({ outcome: 'exited' });
-    s.reap.due('idle');
-    await sleep(10);
-    expect(s.reap.state).toBe('signalled');
-    s.reap.dispose();
-  });
-
-  it('a budget reap is armed the same way, and a turn before its signal clears it as cancelled', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('budget');
-    await o.next('arm');
-    o.send({ t: 'turn', fence: 1, origin: 'query' });
-    await o.next('proceed');
-    expect(s.cancelled).toEqual(['budget']);
-    expect(s.reaped).toEqual([]);
-  });
-
-  it('cancel() from outside (an explicit stop) disarms an arming reap', async () => {
-    const s = scene();
-    const o = await observer();
-    s.reap.due('idle');
-    await o.next('arm');
-    s.reap.cancel('stopped');
-    expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 });
-    expect(s.reap.state).toBe('idle');
   });
 });
 

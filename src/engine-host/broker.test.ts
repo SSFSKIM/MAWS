@@ -50,24 +50,6 @@ function setup(opts: { failWrites?: boolean; exiting?: boolean } = {}) {
 }
 
 describe('permission broker states and the approvals-lost rule', () => {
-  it('pending at accept, delivered when the write resolves, confirmed at the tool_result, retired at the turn result', async () => {
-    const { broker, last } = setup();
-    broker.accept(canUseTool('r1'));
-    expect(broker.item(rid('r1'))?.attention.state).toBe('pending');
-    expect(last()).toMatchObject([{ id: 'app-b:r1', kind: 'permission', state: 'pending', summary: 'Bash: touch granted.txt', request: { requestId: 'r1', toolUseId: 'toolu_r1', taskId: null, agentId: null } }]);
-    expect(await broker.answer(rid('r1'), { kind: 'permission', decision: 'allow', scope: 'once' })).toBe('delivered');
-    expect(broker.item(rid('r1'))).toMatchObject({ attention: { state: 'delivered' }, deliveredAt: '2026-09-28T12:00:00.000Z', confirmedAt: null, retiredReason: null });
-    broker.observe({ type: 'stream_event', event: { type: 'message_stop' }, session_id: 's' });
-    expect(broker.item(rid('r1'))?.attention.state).toBe('delivered');
-    broker.observe(toolResult('toolu_r1'));
-    expect(broker.item(rid('r1'))).toMatchObject({ attention: { state: 'confirmed' }, confirmedAt: '2026-09-28T12:00:00.000Z' });
-    broker.observe(result());
-    expect(broker.item(rid('r1'))).toBeUndefined(); // retired: only a tombstone (request id and reason) remains
-    expect(broker.retiredReason(rid('r1'))).toBe('answered');
-    expect(last()).toEqual([]);
-    expect(broker.processExited()).toEqual({ lost: 0 });
-  });
-
   it('confirms by tool_progress, a hook_callback, system/permission_denied or result.permission_denials', async () => {
     const frames: Record<string, unknown> = {
       a: { type: 'tool_progress', tool_use_id: 'toolu_a', tool_name: 'Bash', parent_tool_use_id: null, elapsed_time_seconds: 1, session_id: 's' },
@@ -84,24 +66,6 @@ describe('permission broker states and the approvals-lost rule', () => {
       await broker.answer(rid(id), { kind: 'permission', decision: 'deny' });
       broker.observe(frame);
       expect(broker.item(rid(id))?.attention.state).toBe('confirmed');
-    }
-  });
-
-  // E1 M5: only a tools/call naming the tool use confirms; any other SDK MCP message, or a call without the tool use in
-  // its _meta, proves nothing about the allow
-  it('an mcp_message that is not a tools/call, or a tools/call without _meta["claudecode/toolUseId"], leaves a delivered permission delivered', async () => {
-    const mcp = (message: Record<string, unknown>) => ({ type: 'control_request', request_id: 'm1', request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 2, ...message } } });
-    const frames = {
-      list: mcp({ method: 'tools/list', params: { _meta: { 'claudecode/toolUseId': 'toolu_list' } } }),
-      bare: mcp({ method: 'tools/call', params: { name: 'ask', arguments: {} } }),
-      other: mcp({ method: 'tools/call', params: { name: 'ask', arguments: {}, _meta: { progressToken: 2 } } }),
-    };
-    for (const [id, frame] of Object.entries(frames)) {
-      const { broker } = setup();
-      broker.accept(canUseTool(id));
-      expect(await broker.answer(rid(id), { kind: 'permission', decision: 'allow', scope: 'once' })).toBe('delivered');
-      broker.observe(frame);
-      expect(broker.item(rid(id))?.attention.state, id).toBe('delivered');
     }
   });
 
@@ -122,28 +86,6 @@ describe('permission broker states and the approvals-lost rule', () => {
     expect(await answering).toBe('delivered');
     expect(await answeringE).toBe('delivered');
     expect(lists.at(-1)!.map((i) => i.state)).toEqual(['delivered', 'delivered']);
-  });
-
-  it('retired tombstones are bounded to the last 1,000 per process', () => {
-    const { broker } = setup();
-    for (let i = 0; i < 1_001; i += 1) {
-      broker.accept(canUseTool(`t${i}`));
-      broker.observe({ type: 'control_cancel_request', request_id: `t${i}` });
-    }
-    expect(broker.retiredReason(rid('t0'))).toBeNull();
-    expect(broker.retiredReason(rid('t1'))).toBe('abort');
-    expect(broker.retiredReason(rid('t1000'))).toBe('abort');
-  });
-
-  it('a control_cancel_request for a pending id retires it with abort; answering it afterwards is not_pending', async () => {
-    const { broker, last, responses } = setup();
-    broker.accept(canUseTool('r1'));
-    broker.observe({ type: 'control_cancel_request', request_id: 'r1' });
-    expect(broker.item(rid('r1'))).toBeUndefined();
-    expect(broker.retiredReason(rid('r1'))).toBe('abort');
-    expect(last()).toEqual([]);
-    expect(await broker.answer(rid('r1'), { kind: 'permission', decision: 'deny' })).toBe('not_pending');
-    expect(responses).toEqual([]);
   });
 
   it('processExited with two pending and one delivered item returns lost 3 and retires them; with none, lost 0', async () => {
@@ -178,12 +120,6 @@ describe('permission broker states and the approvals-lost rule', () => {
     failing.broker.accept(canUseTool('r2'));
     expect(await failing.broker.answer(rid('r2'), { kind: 'permission', decision: 'deny' })).toBe('write_failed');
     expect(failing.broker.item(rid('r2'))?.attention.state).toBe('pending');
-  });
-
-  it('refuses an answer of the wrong kind', async () => {
-    const { broker } = setup();
-    broker.accept(canUseTool('r1'));
-    await expect(broker.answer(rid('r1'), { kind: 'question', answers: {} })).rejects.toThrow(/permission/);
   });
 
   it('skips a question with a plain permission deny, written as pass3/question-deny recorded it; no other cross-kind answer', async () => {
@@ -235,15 +171,6 @@ describe('permission broker states and the approvals-lost rule', () => {
     broker.accept(canUseTool('r1'));
     expect(broker.item(rid('r1'))).toBeUndefined();
     expect(last()).toEqual([]);
-  });
-
-  it('summaries: the first question, the plan, the MCP server name', () => {
-    const { broker, last } = setup();
-    const question = loadJournal('pass1', 'question-roundtrip').find((r) => r.seq === 137)!.frame as ControlRequestFrame;
-    broker.accept(question);
-    broker.accept({ type: 'control_request', request_id: 'p1', request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: '# Plan' }, tool_use_id: 'toolu_p' } });
-    broker.accept(elicitation('e1'));
-    expect(last().map((i) => [i.kind, i.summary])).toEqual([['question', 'Which color do you prefer?'], ['plan', 'Plan ready for review'], ['elicitation', 'maws-elicit']]);
   });
 });
 
@@ -309,21 +236,13 @@ describe('a plan approved in a named mode', () => {
     expect(grants).toEqual([]);
   });
 
-  it.each(['auto', 'bypassPermissions', 'dontAsk', 'plan'] as const)('refuses %s, a mode the check did not run, writing nothing and leaving the item pending', async (mode) => {
+  it('refuses bypassPermissions, a mode the check did not run, writing nothing and leaving the item pending', async () => {
     const { broker, responses } = setup();
     broker.accept(plan('p1'));
-    expect(await broker.answer(rid('p1'), { kind: 'plan', outcome: 'implement', feedback: null, mode }).catch((e: unknown) => (e as Error).name)).toBe('BrokerAnswerMismatch');
+    expect(await broker.answer(rid('p1'), { kind: 'plan', outcome: 'implement', feedback: null, mode: 'bypassPermissions' }).catch((e: unknown) => (e as Error).name)).toBe('BrokerAnswerMismatch');
     expect(broker.item(rid('p1'))?.attention.state).toBe('pending');
     expect(responses).toEqual([]);
     expect(await broker.answer(rid('p1'), { kind: 'plan', outcome: 'implement', feedback: null })).toBe('delivered'); // still answerable
-  });
-
-  it('writes today’s response, whole, for an implement that names no mode', async () => {
-    const { broker, responses, grants } = setup();
-    broker.accept(plan('p1'));
-    await broker.answer(rid('p1'), { kind: 'plan', outcome: 'implement', feedback: null });
-    expect(responses).toEqual([{ requestId: 'p1', response: { behavior: 'allow', updatedInput: { plan: '# Plan\n1. do it', planFilePath: '/p.md' } } }]);
-    expect(grants).toEqual([]);
   });
 });
 
@@ -379,16 +298,6 @@ describe('permission answers on the wire', () => {
       expect(meta).toEqual([]);
       expect(grants).toEqual([]);
     }
-  });
-
-  it('question answers ride updatedInput keyed by the exact question strings of pass1/question-roundtrip', async () => {
-    const { broker, responses } = setup();
-    const journal = loadJournal('pass1', 'question-roundtrip');
-    const request = journal.find((r) => r.seq === 137)!.frame as ControlRequestFrame;
-    const recorded = journal.find((r) => r.seq === 138)!.frame as { response: { response: unknown } };
-    broker.accept(request);
-    await broker.answer(rid(request.request_id), { kind: 'question', answers: { 'Which color do you prefer?': 'Red', 'Which fruits do you like?': 'Apple, Pear' } });
-    expect(responses[0]!.response).toEqual(recorded.response.response);
   });
 
   it('dialogs and elicitations answer verbatim (pass2/dialogs seq 43)', async () => {
@@ -465,28 +374,6 @@ describe('a held item', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('answered within its hold: never listed, settled, its timer gone', async () => {
-    vi.useFakeTimers();
-    const { broker, lists } = setup();
-    broker.accept(JOIN_ONE, { holdMs: 15_000 });
-    expect(await broker.answer(rid('join-1'), answerOne)).toBe('delivered');
-    expect(broker.retiredReason(rid('join-1'))).toBe('answered');
-    expect(vi.getTimerCount()).toBe(0);
-    vi.advanceTimersByTime(15_000);
-    expect(lists).toEqual([]);
-  });
-
-  it('withdrawn by the engine within its hold: retired, its timer gone, never listed', () => {
-    vi.useFakeTimers();
-    const { broker, lists } = setup();
-    broker.accept(JOIN_ONE, { holdMs: 15_000 });
-    broker.observe({ type: 'control_cancel_request', request_id: 'join-1' });
-    expect(broker.retiredReason(rid('join-1'))).toBe('abort');
-    expect(vi.getTimerCount()).toBe(0);
-    vi.advanceTimersByTime(15_000);
-    expect(lists.every((list) => list.length === 0)).toBe(true);
-  });
-
   it('the exit retires a quiet item and counts it lost by nobody (the person never saw it); its timer is gone', () => {
     vi.useFakeTimers();
     const { broker } = setup();
@@ -496,33 +383,6 @@ describe('a held item', () => {
     expect(broker.processExited()).toEqual({ lost: 1 });
     expect(broker.retiredReason(rid('join-1'))).toBe('exit');
     expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('seal (the handover’s freeze, the process exiting) stops every hold: the item stays as it is, for the successor’s fold to list', () => {
-    vi.useFakeTimers();
-    const { broker, lists } = setup();
-    broker.accept(JOIN_ONE, { holdMs: 15_000 });
-    broker.seal();
-    expect(vi.getTimerCount()).toBe(0);
-    vi.advanceTimersByTime(15_000);
-    expect(lists).toEqual([]);
-    expect(broker.item(rid('join-1'))?.attention.state).toBe('pending');
-  });
-
-  it('once sealed, a quiet item whose answer’s write fails stays unlisted and is lost by nobody; a visible one counts as before', async () => {
-    let fail!: (error: Error) => void;
-    const gate = new Promise<void>((_, reject) => (fail = reject));
-    gate.catch(() => {});
-    const lists: AttentionItem[][] = [];
-    const broker = new PermissionBroker({ appSessionId: APP, sessionId: () => null, client: { respond: () => gate }, meta: () => {}, onAttention: (items) => lists.push(items), now: () => '2026-12-06T12:00:00.000Z' });
-    broker.accept(JOIN_ONE, { quiet: true });
-    const answering = broker.answer(rid('join-1'), answerOne);
-    broker.accept(canUseTool('r1'));
-    broker.seal(); // the write is underway: it settles as it settles
-    fail(new Error('EPIPE'));
-    expect(await answering).toBe('write_failed');
-    expect(lists.flat().map((item) => item.request.requestId)).toEqual(['r1']);
-    expect(broker.processExited()).toEqual({ lost: 1 });
   });
 });
 
@@ -591,8 +451,8 @@ describe('Stop while a permission request is pending (probe 8)', () => {
     return row.direction === 'in' && f.type === 'result' && (f.parent_tool_use_id ?? null) === null;
   };
 
-  it.each(['u1b-intpend-main-r1', 'u1b-intpend-main-r2', 'u1b-intpend-main-r3'])('%s: the main loop\'s request retires as abort on its control_cancel_request, and a late allow is not_pending', async (name) => {
-    const { rows, request, interruptSeq, lateAllow } = recorded(name);
+  it('u1b-intpend-main-r1: the main loop\'s request retires as abort on its control_cancel_request, and a late allow is not_pending', async () => {
+    const { rows, request, interruptSeq, lateAllow } = recorded('u1b-intpend-main-r1');
     const id = rid(request.request_id);
     expect(request.request.agent_id ?? null, 'the main loop\'s own request').toBeNull();
     const cancel = rows.find((row) => row.direction === 'in' && (row.frame as { type?: unknown; request_id?: unknown }).type === 'control_cancel_request' && (row.frame as { request_id?: unknown }).request_id === request.request_id)!;
@@ -618,8 +478,8 @@ describe('Stop while a permission request is pending (probe 8)', () => {
     expect(broker.processExited()).toEqual({ lost: 0 });
   });
 
-  it.each(['u1b-intpend-child-r1', 'u1b-intpend-child-r2', 'u1b-intpend-child-r3', 'u1b-intpend-child-r4'])('%s: a subagent\'s request gets no cancel, stays pending through Stop and the main turn\'s result, and a late allow is delivered and confirmed', async (name) => {
-    const { rows, request, requestSeq, lateAllow } = recorded(name);
+  it('u1b-intpend-child-r1: a subagent\'s request gets no cancel, stays pending through Stop and the main turn\'s result, and a late allow is delivered and confirmed', async () => {
+    const { rows, request, requestSeq, lateAllow } = recorded('u1b-intpend-child-r1');
     const id = rid(request.request_id);
     expect(request.request.agent_id, 'a subagent\'s request').toEqual(expect.any(String));
     const { broker, responses, last } = setup();

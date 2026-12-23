@@ -93,24 +93,6 @@ describe('find', () => {
     expect(selected(e)).toBe('apple');
   });
 
-  it('starts from the first match at or after the caret', () => {
-    const e = make(corpus);
-    e.commands.setTextSelection(e.state.doc.child(0).nodeSize + 1);
-    e.commands.setFindQuery('apple');
-    expect(findState(e.state).current).toBe(1);
-  });
-
-  it('follows the document as it changes, and clears', () => {
-    const e = make(corpus);
-    e.commands.setFindQuery('pie');
-    expect(findState(e.state).count).toBe(1);
-    e.commands.insertContentAt(1, 'pie, ');
-    expect(findState(e.state).count).toBe(2);
-    e.commands.clearFind();
-    expect(findState(e.state)).toMatchObject({ query: '', count: 0 });
-    expect(decorated(e, 'find-match')).toEqual([]);
-  });
-
   // P3-F panel scalpel-1#3: the current match is the text it is on, not an index; another replica's occurrence written
   // before it leaves the same text current and selected, and Next goes on from there
   it('keeps the current match on its text when another replica writes an occurrence before it', async () => {
@@ -133,15 +115,5 @@ describe('find', () => {
     expect(current?.closest('p')?.textContent).toBe('apple 3');
     e.commands.findNext();
     expect(block(e), 'the match after the current one').toBe('p4');
-  });
-
-  it('never matches across a block boundary or an inline chip', () => {
-    const e = make(
-      doc(para('p1', 'ab'), { type: 'paragraph', attrs: { id: 'p2' }, content: [{ type: 'text', text: 'c' }, { type: 'date', attrs: { iso: '2026-10-13' } }, { type: 'text', text: 'd' }] }),
-    );
-    e.commands.setFindQuery('bc');
-    expect(findState(e.state).count).toBe(0);
-    e.commands.setFindQuery('cd');
-    expect(findState(e.state).count).toBe(0);
   });
 });

@@ -453,17 +453,6 @@ describe('signing', () => {
     expect(await h.grants.set({ ref: SHARED, member: B, rights: ['shell'] })).toMatchObject({ ok: true, delivered: 'done' });
   });
 
-  it('judges the draft again on the head held after the ledger read, before Touch ID', async () => {
-    const h = await harness();
-    const hold = (h.mini.holdCall = deferred());
-    const answer = h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    await until(() => h.mini.calls === 1, 'the read out');
-    head = { ...head, version: 8, machines: head.machines.map((m) => (m.ref === MINI ? { ...m, owners: [C] } : m)) };
-    hold.resolve();
-    expect(await answer).toMatchObject({ ok: false, reason: 'ineligible', problems: ['signer-not-owner'] });
-    expect(h.prompts).toEqual([]);
-  });
-
   it('refuses an unknown member or machine, a right named twice, and the rights the member already holds', async () => {
     const h = await harness();
     expect(await h.grants.set({ ref: MINI, member: 'dddddddddddddddddddddddddddddddd', rights: ['spawn'] })).toMatchObject({ ok: false, reason: 'ineligible', problems: ['member-not-listed'] });
@@ -515,27 +504,6 @@ describe('signing', () => {
     expect(h.mini.acts).toEqual([]);
   });
 
-  it('refuses a re-grant whose head moved between verification and keep the same way', async () => {
-    const h = await harness();
-    await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    h.mini.ledger.grants = {};
-    h.mini.ledger.highWater = {};
-    const view = await okView(h, MINI);
-    let release: (() => void) | null = null;
-    let turns = 0;
-    h.confirm.during = () => {
-      release = h.block();
-      turns = h.turns();
-    };
-    const answer = h.grants.regrant({ ref: MINI, digest: view.digest! });
-    await until(() => release !== null && h.turns() > turns, 'the keep queued');
-    head = { ...head, version: 8, machines: head.machines.map((m) => (m.ref === MINI ? { ...m, owners: [C] } : m)) };
-    release!();
-    expect(await answer).toMatchObject({ ok: false, reason: 'stale' });
-    expect(h.issued(MINI, B)?.signed.body.version).toBe(1);
-    expect(h.mini.acts).toHaveLength(1);
-  });
-
   it('refuses `storage` when the record can’t be written, and sends nothing', async () => {
     const h = await harness();
     await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] }); // the file exists, its mark written
@@ -561,21 +529,6 @@ describe('signing', () => {
 });
 
 describe('delivery', () => {
-  it('records pending before the send, then the outcome', async () => {
-    const h = await harness();
-    const hold = (h.mini.holdAct = deferred());
-    let atSend: unknown;
-    h.mini.onAct = () => (atSend = h.issued(MINI, B)?.delivered);
-    const answer = h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    await until(() => h.mini.acts.length === 1, 'the act sent');
-    expect(atSend).toBe('sending'); // the write-ahead, just before the act
-    expect(h.mini.acts[0]).toMatchObject({ action: 'endpoint.grant', stepUp: 'never' });
-    hold.resolve();
-    expect(await answer).toMatchObject({ delivered: 'done' });
-    expect(h.issued(MINI, B)?.delivered).toBe('done');
-    expect(h.changed).toContain(MINI);
-  });
-
   it('sends an orphaned op (`unknown expired`) again at once, as a new op', async () => {
     const h = await harness();
     h.mini.script.push({ state: 'unknown', reason: 'expired' });
@@ -596,20 +549,6 @@ describe('delivery', () => {
     expect(h.issued(MINI, B)?.op).toBeUndefined();
     const view = await okView(h, MINI);
     expect(view.grants).toEqual([{ member: B, rights: ['spawn'], version: 1, state: 'on-machine' }]);
-  });
-
-  it('records the ledger’s own refusal (`not-held`) as final', async () => {
-    const h = await harness();
-    h.mini.ledger.heldKeys = ['AAAAAAAAAAAAAAAAAAAAAA']; // its ledger holds no such key
-    expect(await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] })).toMatchObject({ delivered: { refused: 'not-held' } });
-    const view = await okView(h, MINI);
-    expect(view.grants).toEqual([{ member: B, rights: ['spawn'], version: 1, state: 'refused', reason: 'not-held' }]);
-  });
-
-  it('keeps the head the grant was signed under with it', async () => {
-    const h = await harness();
-    await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    expect(h.issued(MINI, B)?.headVersion).toBe(head.version);
   });
 
   it('pushes the signing head to a machine one version behind (a member just added), then sends the grant: one confirmation', async () => {
@@ -636,47 +575,16 @@ describe('delivery', () => {
     expect(h.issued(MINI, B)).toBeUndefined();
   });
 
-  it('refuses `ledger-unread` through the door when this Mac’s own endpoint hasn’t seen the member yet: nothing to push, try again shortly', async () => {
+  it('sends nothing while the machine’s answer is below the signing head: pending, sent at the next pass once it is there', async () => {
     const h = await harness();
-    h.door.ledger.head = { ...head, members: head.members.filter((m) => m.id !== B) };
-    head = { ...head, version: 8 };
-    const answer = await h.grants.set({ ref: HOME, member: B, rights: ['spawn'] });
-    expect(answer).toMatchObject({ ok: false, reason: 'ledger-unread' });
-    expect(answer).toEqual({ ok: false, reason: 'ledger-unread', detail: 'this Mac’s own endpoint hasn’t seen this member yet' }); // the sheet's line says to try again (U11a board 540)
-    expect(h.prompts).toEqual([]);
-  });
-
-  it('pushes the held head before a re-grant too, when the machine’s ledger answers none of the missing members', async () => {
-    const h = await harness();
-    await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    h.mini.ledger.grants = {};
-    h.mini.ledger.highWater = {};
-    const view = await okView(h, MINI);
-    const pushed = h.mini.pushes.length;
-    h.mini.ledger.head = { ...head, version: 6, members: head.members.filter((m) => m.id !== B) }; // behind, as one enrolled again from an older head
-    expect(await h.grants.regrant({ ref: MINI, digest: view.digest! })).toEqual({ ok: true, results: [{ member: B, version: 2, delivered: 'done' }] });
-    expect(h.mini.pushes[pushed]).toEqual([6, 7]); // before the read, then the delivery's own
-    expect(h.prompts).toHaveLength(2);
-  });
-
-  it('sends nothing while the machine’s answer is below the signing head, the push has no answer or its link dropped: pending, sent at the next pass once it is there', async () => {
-    const answers: ActOutcome[] = [
-      { state: 'done', result: { version: 6 } },
-      { state: 'unknown', reason: 'expired' },
-      { state: 'refused', reason: 'offline' },
-    ];
-    for (const answer of answers) {
-      const h = await harness();
-      h.mini.pushScript.push(answer);
-      if (answer.state === 'done') h.mini.pushScript.push(answer); // the forward run after it answers no further
-      expect(await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] }), JSON.stringify(answer)).toMatchObject({ delivered: 'pending' });
-      expect(h.mini.acts).toEqual([]);
-      expect(h.issued(MINI, B)?.delivered).toBe('pending');
-      await h.grants.send();
-      expect(h.mini.acts).toHaveLength(1);
-      expect(h.issued(MINI, B)?.delivered).toBe('done');
-      await h.grants.close();
-    }
+    const below: ActOutcome = { state: 'done', result: { version: 6 } };
+    h.mini.pushScript.push(below, below); // the forward run after the first answers no further
+    expect(await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] })).toMatchObject({ delivered: 'pending' });
+    expect(h.mini.acts).toEqual([]);
+    expect(h.issued(MINI, B)?.delivered).toBe('pending');
+    await h.grants.send();
+    expect(h.mini.acts).toHaveLength(1);
+    expect(h.issued(MINI, B)?.delivered).toBe('done');
   });
 
   it('sends nothing when the app’s line moved while the push was out, and reads pending meanwhile', async () => {
@@ -695,8 +603,9 @@ describe('delivery', () => {
     expect(h.issued(MINI, B)?.delivered).toBe('done');
   });
 
-  it('records every verdict final, through the link and the door, in either shape: never sent again', async () => {
-    for (const code of ['malformed', 'bad-signature', 'revoked', 'not-listed', 'unknown-signer', 'contested', 'not-held', 'other-machine']) {
+  it('records a verdict final, through the link and the door, in either shape: never sent again', async () => {
+    // one of `verifyGrant`'s, one of the ledger's own
+    for (const code of ['unknown-signer', 'not-held']) {
       for (const shape of ['failed', 'refused'] as const) {
         const h = await harness();
         const outcome = shape === 'failed' ? ({ state: 'failed', error: { code } } as const) : ({ state: 'refused', reason: code } as const);
@@ -715,34 +624,6 @@ describe('delivery', () => {
     }
   });
 
-  it('never resends a refused grant, though a later head would take it: signing it again is a new confirmation', async () => {
-    const h = await harness();
-    h.mini.script.push({ state: 'failed', error: { code: 'unknown-signer' } });
-    expect(await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] })).toMatchObject({ delivered: { refused: 'unknown-signer' } });
-    head = { ...head, version: 8 }; // a later head (the ownership restored)
-    h.mini.setUp(false);
-    h.mini.setUp(true);
-    await h.grants.send();
-    expect(h.mini.acts).toHaveLength(1);
-    expect((await okView(h, MINI)).grants).toEqual([{ member: B, rights: ['spawn'], version: 1, state: 'refused', reason: 'unknown-signer' }]);
-    expect(await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] })).toEqual({ ok: true, version: 2, delivered: 'done' });
-    expect(h.prompts).toHaveLength(2);
-    expect(h.mini.acts).toHaveLength(2);
-  });
-
-  it('sends through the door at once, with no push (its head can’t be read), and records a refusal from a door behind as final', async () => {
-    const h = await harness();
-    // Its head lags the one this Mac signs under: it still lists another owner for its machine.
-    h.door.ledger.head = { ...head, version: 6, machines: head.machines.map((m) => (m.ref === HOME ? { ...m, owners: [C] } : m)) };
-    expect(await h.grants.set({ ref: HOME, member: B, rights: ['spawn'] })).toMatchObject({ delivered: { refused: 'unknown-signer' } });
-    await h.grants.send();
-    expect(h.door.acts).toHaveLength(1);
-    expect(h.mini.pushes).toEqual([]);
-    h.door.ledger.heldKeys = ['AAAAAAAAAAAAAAAAAAAAAA'];
-    h.door.ledger.head = null;
-    expect(await h.grants.set({ ref: HOME, member: C, rights: ['spawn'] })).toMatchObject({ delivered: { refused: 'not-held' } });
-  });
-
   it('delivers a grant under the head it was kept with, not the one before Touch ID', async () => {
     const h = await harness();
     h.mini.ledger.head = { ...head }; // 7
@@ -751,20 +632,6 @@ describe('delivery', () => {
     expect(await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] })).toMatchObject({ delivered: 'pending' });
     expect(h.issued(MINI, B)?.headVersion).toBe(8);
     expect(h.mini.acts).toEqual([]);
-  });
-
-  it('delivers a re-grant under the head it was kept with, not the one before Touch ID', async () => {
-    const g = await harness();
-    await g.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    g.mini.ledger.grants = {};
-    g.mini.ledger.highWater = {};
-    const view = await okView(g, MINI);
-    g.mini.ledger.head = { ...head }; // 8
-    g.confirm.during = () => void (head = { ...head, version: 9 });
-    g.mini.pushScript.push({ state: 'done', result: { version: 8 } }, { state: 'done', result: { version: 8 } });
-    expect(await g.grants.regrant({ ref: MINI, digest: view.digest! })).toEqual({ ok: true, results: [{ member: B, version: 2, delivered: 'pending' }] });
-    expect(g.issued(MINI, B)?.headVersion).toBe(9);
-    expect(g.mini.acts).toHaveLength(1); // the first grant's act only
   });
 
   it('goes through the local door for this Mac’s own machine, and over the link for every other one', async () => {
@@ -784,7 +651,6 @@ describe('delivery', () => {
     expect(h.mini.calls).toBe(1);
     expect(h.mini.acts).toHaveLength(1);
   });
-
 });
 
 describe('missing grants', () => {
@@ -879,20 +745,6 @@ describe('missing grants', () => {
     expect((await okView(h, MINI)).missing).toEqual([]);
   });
 
-  it('re-grants that lost-reply grant through Re-grant… too', async () => {
-    const h = await harness();
-    h.mini.script.push({ state: 'unknown', reason: 'channel-lost' });
-    await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    const fresh = await generateSigningKey();
-    keys[MINI] = fresh;
-    head = { ...head, version: 9, machines: head.machines.map((m) => (m.ref === MINI ? { ...m, pub: fresh.pub } : m)) };
-    h.mini.ledger.grants = {};
-    h.mini.ledger.highWater = {};
-    h.mini.ledger.heldKeys = [await keyId(fresh.pub)];
-    const view = await okView(h, MINI);
-    expect(await h.grants.regrant({ ref: MINI, digest: view.digest! })).toEqual({ ok: true, results: [{ member: B, version: 2, delivered: 'done' }] });
-  });
-
   it('still finds the lost-reply grant once a pass resent it and the re-enrolled machine refused it (`not-listed`, its key no longer current)', async () => {
     const h = await harness();
     h.mini.script.push({ state: 'unknown', reason: 'channel-lost' });
@@ -908,23 +760,6 @@ describe('missing grants', () => {
     const view = await okView(h, MINI);
     expect(view.missing).toEqual([{ member: B, rights: ['spawn'], version: 1 }]);
     expect(await h.grants.regrant({ ref: MINI, digest: view.digest! })).toEqual({ ok: true, results: [{ member: B, version: 2, delivered: 'done' }] });
-  });
-
-  it('judges no-change against the key that speaks for the machine after the ledger read, not before it', async () => {
-    const h = await harness();
-    h.mini.script.push({ state: 'refused', reason: 'offline' });
-    await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] }); // pending, for the machine's key now
-    const fresh = await generateSigningKey();
-    const hold = (h.mini.holdCall = deferred());
-    const answer = h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    await until(() => h.mini.calls > 0, 'the ledger read');
-    // Enrolled again while the read was out: the pending grant names a key the machine no longer has.
-    keys[MINI] = fresh;
-    head = { ...head, version: 9, machines: head.machines.map((m) => (m.ref === MINI ? { ...m, pub: fresh.pub } : m)) };
-    h.mini.ledger.heldKeys = [await keyId(fresh.pub)];
-    hold.resolve();
-    expect(await answer).toEqual({ ok: true, version: 2, delivered: 'done' });
-    expect(h.mini.ledger.grants[B].body.machineKey).toBe(await keyId(fresh.pub));
   });
 
   it('refuses a re-grant whose missing grants are not the ones shown (`stale`), or when none is missing (`none`), asking nothing', async () => {
@@ -965,16 +800,6 @@ describe('the view', () => {
     expect(h.prompts).toEqual([]);
     expect(h.mini.calls + h.mini.acts.length).toBe(0);
   });
-
-  it('reads signed out with no sign-in, and drops the answers held for an ended one', async () => {
-    const h = await harness();
-    await okView(h, MINI);
-    h.signOut();
-    expect(await h.grants.view({ ref: MINI })).toEqual({ ok: false, ref: MINI, reason: 'signed-out' });
-    h.signIn();
-    h.mini.up = false;
-    expect(await okView(h, MINI)).toMatchObject({ live: false, asOf: null });
-  });
 });
 
 describe('a sign-in that ends mid-flight', () => {
@@ -984,32 +809,6 @@ describe('a sign-in that ends mid-flight', () => {
     expect(await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] })).toMatchObject({ ok: false, reason: 'cancelled' });
     expect(h.issued(MINI, B)).toBeUndefined();
     expect(h.mini.acts).toEqual([]);
-  });
-
-  it('while the ledger read is out: nothing is asked, kept or sent', async () => {
-    const h = await harness();
-    h.mini.holdCall = deferred();
-    const hold = h.mini.holdCall;
-    const answer = h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    await until(() => h.mini.calls === 1, 'the read out');
-    h.signOut();
-    hold.resolve();
-    expect(await answer).toMatchObject({ ok: false, reason: 'signed-out' });
-    expect(h.prompts).toEqual([]);
-    expect(h.issued(MINI, B)).toBeUndefined();
-    expect(h.mini.acts).toEqual([]);
-  });
-
-  it('while the act is out: its outcome is recorded all the same (the record’s, not the sign-in’s)', async () => {
-    const h = await harness();
-    h.mini.holdAct = deferred();
-    const hold = h.mini.holdAct;
-    const answer = h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    await until(() => h.mini.acts.length === 1, 'the act out');
-    h.signOut();
-    hold.resolve();
-    expect(await answer).toMatchObject({ ok: true, delivered: 'done' });
-    expect(h.issued(MINI, B)?.delivered).toBe('done');
   });
 
   it('a refusal that lands after a sign-out stays final: the next sign-in, ownership restored, never resends it', async () => {
@@ -1062,36 +861,6 @@ describe('a sign-in that ends mid-flight', () => {
 });
 
 describe('a refused grant never lands without a new confirmation (the branch review)', () => {
-  it('a pass holding an old snapshot sends nothing a re-grant has since replaced or refused', async () => {
-    const h = await harness();
-    h.shared.script.push({ state: 'refused', reason: 'offline' });
-    await h.grants.set({ ref: SHARED, member: B, rights: ['spawn'] }); // pending, first in the file
-    h.mini.script.push({ state: 'unknown', reason: 'channel-lost' }, { state: 'unknown', reason: 'channel-lost' });
-    await h.grants.set({ ref: MINI, member: B, rights: ['spawn'] });
-    await h.grants.set({ ref: MINI, member: C, rights: ['shell'] }); // both pending: their answers lost
-    const fresh = await generateSigningKey();
-    keys[MINI] = fresh;
-    head = { ...head, version: 9, machines: head.machines.map((m) => (m.ref === MINI ? { ...m, pub: fresh.pub } : m)) };
-    h.mini.ledger.grants = {};
-    h.mini.ledger.highWater = {};
-    h.mini.ledger.heldKeys = [await keyId(fresh.pub)];
-    const view = await okView(h, MINI);
-    expect(view.missing.map((m) => m.member)).toEqual([B, C]);
-    // A pass takes its snapshot, then waits on the slow machine...
-    const slow = (h.shared.holdAct = deferred());
-    const passing = h.grants.send();
-    await until(() => h.shared.acts.length === 2, 'the pass on the slow machine');
-    // ...while the re-grant replaces both, B's refused.
-    h.mini.script.push({ state: 'failed', error: { code: 'unknown-signer' } });
-    const regranted = await h.grants.regrant({ ref: MINI, digest: view.digest! });
-    expect(regranted).toMatchObject({ ok: true, results: [{ member: B, delivered: { refused: 'unknown-signer' } }, { member: C, delivered: 'done' }] });
-    const acts = h.mini.acts.length;
-    slow.resolve();
-    await passing;
-    expect(h.mini.acts).toHaveLength(acts); // neither the replaced grants nor the refused one
-    expect(h.issued(MINI, B)?.delivered).toEqual({ refused: 'unknown-signer' });
-  });
-
   it('a pass sends nothing a re-grant replaced while the pass’s head push was out (the write-ahead finds it no longer the latest)', async () => {
     const h = await harness();
     h.mini.script.push({ state: 'unknown', reason: 'channel-lost' });

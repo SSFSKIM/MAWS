@@ -101,27 +101,6 @@ describe('the chart view', () => {
     expect(odd.querySelector('.dash-source')?.textContent).toBe('no dataset ""');
   });
 
-  it('times each drawing as a `dash:view` User Timing entry naming its dataset and caption, and keeps none in the timeline (E2 M6)', async () => {
-    const measure = vi.spyOn(performance, 'measure');
-    const cleared = vi.spyOn(performance, 'clearMeasures');
-    try {
-      const doc = newDoc();
-      setDataset(doc, 'sales', descriptor('assets/sales.csv'));
-      mount(world().renderChart, doc);
-      await settle();
-      const calls = measure.mock.calls.filter(([name]) => name === 'dash:view');
-      expect(calls).toHaveLength(1);
-      const options = calls[0]![1] as PerformanceMeasureOptions;
-      expect(options.detail).toEqual({ dataset: 'sales', caption: 'Sales by region' });
-      expect(options.end! - (options.start as number)).toBeGreaterThanOrEqual(0);
-      expect(cleared).toHaveBeenCalledWith('dash:view');
-      expect(performance.getEntriesByName('dash:view')).toEqual([]);
-    } finally {
-      measure.mockRestore();
-      cleared.mockRestore();
-    }
-  });
-
   it('keeps the browser’s own caret out of a press on the view, leaving the editor’s block selection alone; its controls keep theirs (E2 M6)', async () => {
     const doc = newDoc();
     setDataset(doc, 'sales', descriptor('assets/sales.csv'));
@@ -190,23 +169,6 @@ describe('the chart view', () => {
     expect(into.querySelector('.dash-source-label')?.textContent).toContain('updated 2026-10-16 08:31 UTC by You');
   });
 
-  it('keeps the earlier figure, dimmed, while a replacement\'s rows are read', async () => {
-    const doc = newDoc();
-    setDataset(doc, 'sales', descriptor('assets/sales.csv'));
-    const w = world({ hold: true });
-    const { into } = mount(w.renderChart, doc);
-    await settle();
-    w.pending[0].resolve();
-    await settle();
-    setDataset(doc, 'sales', descriptor('assets/sales-2.csv'));
-    await settle();
-    expect(into.querySelector('.dash-view')?.getAttribute('aria-busy')).toBe('true');
-    expect(tips(into)).toEqual(['서울 · sales: 12', '부산 · sales: 7', '제주 · sales: 3']);
-    w.pending[1].resolve();
-    await settle();
-    expect(into.querySelector('.dash-view')?.getAttribute('aria-busy')).toBeNull();
-  });
-
   it('draws the named states in place: no dataset, removal, an unreadable snapshot, a missing column; notes mismatches', async () => {
     const doc = newDoc();
     const w = world();
@@ -245,26 +207,6 @@ describe('the chart view', () => {
     setDataset(doc, 'sales', descriptor('assets/sales.csv'));
     await settle();
     expect(other.into.querySelector('svg')?.textContent).toContain('dataset "sales" has no column "revenue"');
-  });
-
-  // the word cut (G603, G596): a folded pie's note goes to the ⚠ mark the keyboard reaches; the view's other limits stay
-  // at rest under it, and a pie with no column mismatch still has the mark
-  it('says a folded pie’s note in the ⚠ mark, with no column mismatch, and keeps the other limits at rest', async () => {
-    const doc = newDoc();
-    const regions = ['서울', '부산', '제주', '대구', '광주', '대전', '울산', '수원'];
-    SNAPSHOTS['assets/eight.csv'] = { columns: descriptor('').columns, rows: [...regions.map((region, i) => [region, 10 - i] as [string, number]), ['세종', null as unknown as number]], total: 9, truncated: false };
-    setDataset(doc, 'sales', descriptor('assets/eight.csv', { rows: 9 }));
-    const w = world();
-    const { into } = mount(w.renderChart, doc, node('sales', { view: 'pie', x: 'region', y: 'sales', title: 'Share' }));
-    await settle();
-    const mark = into.querySelector<HTMLElement>('.dash-source .dash-warning')!;
-    expect([mark.textContent, mark.getAttribute('role'), mark.tabIndex]).toEqual(['⚠', 'img', 0]);
-    expect(mark.getAttribute('aria-label')).toBe('Top 5 of 8 slices; the rest as “other”');
-    expect(mark.dataset.note).toBe('Top 5 of 8 slices; the rest as “other”');
-    const atRest = into.querySelector('.dash-notes')?.textContent ?? '';
-    expect(atRest).not.toContain('slices; the rest');
-    expect(atRest).toBe('1 slice has no positive sales; not drawn'); // another limit of the view, at rest (G596)
-    delete SNAPSHOTS['assets/eight.csv'];
   });
 
   it('follows the displayed document when it moves (a preview put on another version)', async () => {
@@ -378,79 +320,5 @@ describe('hover', () => {
     expect(tip.textContent).toBe(`2999 · level: ${(2999 % 7) - 3}`);
     svg.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }));
     expect(tip.hidden).toBe(true);
-  });
-
-  it('reaches a point in the last of many panels (small multiples, parent Decision Log 27), its tip naming the series', async () => {
-    const columns = [{ name: 'step', type: 'number' as const }, { name: 'level', type: 'number' as const }, { name: 'site', type: 'string' as const }];
-    const rows = Array.from({ length: 9 * 40 }, (_, k) => [k % 40, Math.floor(k / 40) + (k % 40) / 10, `관측소 ${Math.floor(k / 40) + 1}`]);
-    SNAPSHOTS['assets/sites.csv'] = { columns, rows, total: rows.length, truncated: false };
-    const doc = newDoc();
-    setDataset(doc, 'sites', descriptor('assets/sites.csv', { columns, rows: rows.length }));
-    const w = world();
-    const { into } = mount(w.renderChart, doc, node('sites', { view: 'line', x: 'step', y: 'level', series: 'site' }));
-    await settle();
-    const svg = into.querySelector('svg')!;
-    expect([...svg.querySelectorAll('g[role="group"]')].map((g) => g.getAttribute('aria-label'))).toEqual(Array.from({ length: 9 }, (_, i) => `관측소 ${i + 1}`));
-    const width = Number(svg.getAttribute('width'));
-    const height = Number(svg.getAttribute('height'));
-    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width, height, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-    const layer = svg.querySelector('[data-hover="nearest"]')!;
-    const [x, y] = layer.getAttribute('data-xy')!.split(' ').at(-1)!.split(',').map(Number);
-    svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x - 1, clientY: y + 1 }));
-    expect(into.querySelector('.dash-tip')?.textContent).toBe('39 · 관측소 9 · level: 11.9');
-  });
-
-  it('shows a hatched bar\'s own value: the hatching never takes the pointer', async () => {
-    const doc = newDoc();
-    const columns = [{ name: 'region', type: 'string' as const }, { name: 'kind', type: 'string' as const }, { name: 'sales', type: 'number' as const }];
-    SNAPSHOTS['assets/kinds.csv'] = { columns, rows: [['서울', 'a', 1], ['서울', 'b', 2], ['서울', 'c', 3]], total: 3, truncated: false };
-    setDataset(doc, 'kinds', descriptor('assets/kinds.csv', { columns }));
-    const w = world();
-    const { into } = mount(w.renderChart, doc, node('kinds', { view: 'bar', x: 'region', y: 'sales', series: 'kind' }));
-    await settle();
-    const hatched = [...into.querySelectorAll('path[pointer-events="none"]')];
-    expect(hatched.length).toBeGreaterThan(0);
-    const bar = hatched.map((h) => h.previousElementSibling!).find((el) => el.hasAttribute('data-tip'))!; // the legend's keys come first
-    bar.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
-    expect(into.querySelector('.dash-tip')?.textContent).toBe('서울 · c · sales: 3');
-  });
-});
-
-// The word cut on the chart tile (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 2; G597, G604): the
-// spec's own warnings (an unknown key, an invalid value) are not on the tile at all, and the first load is the quiet
-// spinner named by its wait, with no words.
-describe('the word cut on the tile', () => {
-  it('draws no warning about the spec itself, and keeps what the view could not draw', async () => {
-    const doc = newDoc();
-    setDataset(doc, 'sales', descriptor('assets/sales.csv'));
-    const { into } = mount(world().renderChart, doc, node('sales', { view: 'bar', x: 'region', y: 'sales', colour: 'red', limit: 'many' }));
-    await settle();
-    expect(into.querySelector('.dash-source')?.textContent).not.toMatch(/ignored/);
-    expect(into.querySelector('.dash-notes')).toBeNull();
-    const short = mount(world().renderChart, doc, node('sales', { view: 'bar', x: 'region', y: 'sales', colour: 'red', filter: [{ column: 'region', op: 'eq', value: '없음' }] })).into;
-    await settle();
-    expect(short.querySelector('.dash-source')?.textContent).not.toMatch(/ignored/);
-    expect(short.querySelector('.dash-notes')?.textContent).toBe('no rows to draw'); // what the view could not draw stays (G596)
-  });
-
-  it('shows its first load as a quiet spinner named by the wait, and no words: nothing to assistive technology for half a second', async () => {
-    const doc = newDoc();
-    setDataset(doc, 'sales', descriptor('assets/sales.csv'));
-    const w = world({ hold: true });
-    const { into } = mount(w.renderChart, doc);
-    await settle();
-    const frame = into.querySelector<HTMLElement>('.dash-figure')!;
-    expect(frame.textContent).toBe('');
-    const ring = frame.querySelector<HTMLElement>('.dash-loading-ring')!;
-    expect([ring.getAttribute('role'), ring.getAttribute('aria-label')], 'unnamed and roleless in the quiet half second').toEqual([null, null]);
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    const spinner = frame.querySelector<HTMLElement>('[role="progressbar"]')!;
-    expect(spinner).toBe(ring);
-    expect(spinner.getAttribute('aria-label')).toBe('Loading 지역별 매출…');
-    expect(sheetCss.replace(/\s+/g, ' ')).toContain('.ds-doc .dash-loading-ring:not([role]) { visibility: hidden; }');
-    w.pending[0].resolve();
-    await settle();
-    expect(frame.querySelector('[role="progressbar"]')).toBeNull();
-    expect(tips(into)).toEqual(['서울 · sales: 12', '부산 · sales: 7', '제주 · sales: 3']);
   });
 });

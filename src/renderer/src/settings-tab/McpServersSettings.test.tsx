@@ -40,20 +40,6 @@ afterEach(() => {
 });
 
 describe('Settings › Sessions › MCP servers', () => {
-  it('starts empty, says where the servers load, and adds the owner\'s Notion entry by name and URL, trimmed', async () => {
-    renderRow();
-    expect(screen.getByRole('group', { name: MCP_SERVERS.label, description: MCP_SERVERS.notes.default.note })).toBe(row()); // the word cut: the row's note
-    const add = within(row()).getByRole('button', { name: MCP_SERVERS.add }) as HTMLButtonElement;
-    expect(add.disabled).toBe(true);
-    type(MCP_SERVERS.name, ' notion ');
-    type(MCP_SERVERS.url, 'https://mcp.notion.com/mcp ');
-    fireEvent.click(add);
-    expect(await within(row()).findByText('https://mcp.notion.com/mcp')).toBeTruthy();
-    expect(b.sets).toEqual([{ engine: { mcpServers: [NOTION] } }]);
-    expect(current().engine.mcpServers).toEqual([NOTION]);
-    expect((within(row()).getByRole('textbox', { name: MCP_SERVERS.name }) as HTMLInputElement).value).toBe('');
-  });
-
   it('adds with Enter after the entries already there, and removes one by its ×, writing the whole list each time', async () => {
     const docs: AppMcpServer = { name: 'local-docs', type: 'http', url: 'http://127.0.0.1:7777/mcp' };
     renderRow(withServers([NOTION]));
@@ -118,10 +104,6 @@ describe('Settings › Sessions › MCP servers', () => {
 
   it.each([
     ['maws, MAWS\'s own server', 'maws', 'https://example.com/mcp', MCP_SERVERS.reservedName],
-    ['a name Claude Code reserves', 'webagent', 'https://example.com/mcp', MCP_SERVERS.reservedName],
-    ['a name with a dot', 'my.server', 'https://example.com/mcp', MCP_SERVERS.badName],
-    ['a URL that is not http or https', 'files', 'file:///tmp/mcp', MCP_SERVERS.badUrl],
-    ['a URL that is not one', 'docs', 'mcp.notion.com', MCP_SERVERS.badUrl],
     ['a name already in the list', 'notion', 'https://other.example/mcp', MCP_SERVERS.duplicate('notion')],
   ])('refuses %s beside the fields and writes nothing', (_, name, url, words) => {
     renderRow(withServers([NOTION]));

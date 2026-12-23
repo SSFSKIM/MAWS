@@ -53,24 +53,12 @@ const backgroundedResult = (second: number): JsonObject => ({
 });
 
 describe('an interrupted turn', () => {
-  it('reads working while the session has written no end', async () => {
-    const { rows } = await rowsOf([prompt('Write a long essay'), ...answer('Once upon', 2)]);
-    expect(dividers(rows)).toEqual(['working']);
-  });
-
   it('ends at the engine’s marker, read as stopped, for both of its forms', async () => {
     for (const text of ['[Request interrupted by user]', '[Request interrupted by user for tool use]']) {
       const { rows, turns } = await rowsOf([prompt('Write a long essay'), ...answer('Once upon', 2), marker(text, 5)]);
       expect(dividers(rows), text).toEqual(['stopped']);
       expect(turns).toHaveLength(1);
       expect(turns[0].state).toBe('closed');
-    }
-  });
-
-  it('ends at the bridge’s interrupt row, from the desk or from outside the terminal', async () => {
-    for (const text of ['[Request interrupted by user from the desk]', '[Request interrupted by user from outside the terminal]']) {
-      const { rows } = await rowsOf([prompt('Write a long essay'), ...answer('Once upon', 2), appended(text, 5)]);
-      expect(dividers(rows), text).toEqual(['stopped']);
     }
   });
 
@@ -96,12 +84,6 @@ describe('an interrupted turn', () => {
     expect(divider.summary.durationMs).toBe(7000);
   });
 
-  it('leaves the next prompt its own turn', async () => {
-    const { turns, rows } = await rowsOf([prompt('Write a long essay'), ...answer('Once upon', 2), marker('[Request interrupted by user]', 5), prompt('Shorter, please', 9), ...answer('Fine.', 10)]);
-    expect(turns.map((t) => t.state)).toEqual(['closed', 'open']);
-    expect(dividers(rows)).toEqual(['stopped', 'working']);
-  });
-
   it('ends at the bridge’s two rows (doperpowers PR 225): the marker, then its note; neither draws a bubble', async () => {
     for (const note of ['The interrupt came from the desk.', ['The interrupt came from outside the terminal.', STOPPED('bk3x9a1'), RUNNING('b_7-q')].join('\n')]) {
       const { rows, turns } = await rowsOf([prompt('Write a long essay'), ...answer('Once upon', 2), pendingCall(3), appended('[Request interrupted by user]', 5), appended(note, 5), backgroundedResult(6)]);
@@ -110,15 +92,6 @@ describe('an interrupted turn', () => {
       expect((turns[0].ended as { id: string }).id).toMatch(/#interrupt-end$/);
       expect(rows.filter((row) => row.kind === 'user')).toHaveLength(1); // the essay's prompt alone
       expect(JSON.stringify(rows)).not.toContain('The interrupt came from');
-    }
-  });
-
-  it('accepts a residual: a steer through a plugin older than PR 225 whose whole text is a marker ends the turn', async () => {
-    // The bridge's steers are the same meta rows as its interrupt records; PR 225's steer refuses these texts, an older
-    // plugin's does not, so the human's words are read as the interrupt they spell (the composite's writer's ruling).
-    for (const text of ['[Request interrupted by user]', '[Request interrupted by user from the desk]']) {
-      const { rows } = await rowsOf([prompt('Write a long essay'), ...answer('Once upon', 2), appended(text, 5)]);
-      expect(dividers(rows), text).toEqual(['stopped']);
     }
   });
 

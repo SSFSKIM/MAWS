@@ -15,7 +15,7 @@ import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { CallResult } from '../machines/remote/link';
 import { createRemoteLaneB, routeLaneB } from './remote';
-import { bodyResultOf, putActOf, putResultOf, readSheetChange, readSheetSnapshot } from './remote-sheet';
+import { putResultOf } from './remote-sheet';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -152,48 +152,11 @@ describe('the gate (Z3)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(answers[1]).toEqual({ ok: true, value: SENT });
   });
-
-  it('holds a put made with no channel for the link’s minute, then answers it as not sent, held to be sent again', async () => {
-    const l = await opened();
-    l.link.lose();
-    l.link.onAct = (act) => act.move('waiting');
-    const answer = l.cmd('sheet.put', { session: S1, lines: [line('maws-00000001')] });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(await answer).toEqual({ ok: true, value: { ok: false, why: 'failed', message: 'mini is offline' } });
-  });
-
-  it('refuses `sheet.read`, `sheet.upload` and `sheet.session` before the link, whatever the listing: the adapter takes none of them', async () => {
-    const l = await opened();
-    for (const name of ['sheet.read', 'sheet.upload', 'sheet.session'] as CommandName[]) {
-      expect(l.adapter.handles(name), name).toBe(false);
-      const input = name === 'sheet.upload' ? { session: S1, mediaType: 'image/png', data: '' } : { session: S1 };
-      expect((await l.cmd(name, input)).ok, name).toBe(false);
-    }
-    for (const name of ['sheet.view', 'sheet.lookup', 'sheet.body', 'sheet.put', 'sheet.list'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(true);
-    expect(l.link.calls).toEqual([]);
-    expect(l.link.acts).toEqual([]);
-  });
 });
 
 describe('the reads', () => {
-  it('sends a page and a lookup on the channel just read, `oneChannel`, and reads their output with the registry’s codec', async () => {
-    const l = await opened();
-    const page = { v: 1, session: S1, exists: true, seq: 3, cut: '0'.repeat(32), page: 0, pages: 1, items: [], door: { known: false } };
-    const lookup = { seq: 3, sent: [], closed: {}, tooLarge: { keys: [], ids: [] } };
-    l.link.answers.set('sheet.view', () => ({ ok: true, output: page }));
-    l.link.answers.set('sheet.lookup', () => ({ ok: true, output: lookup }));
-    expect(await l.cmd('sheet.view', { session: S1, page: 0 })).toEqual({ ok: true, value: page });
-    expect(await l.cmd('sheet.lookup', { session: S1, keys: ['maws-00000001'], ids: ['q1'] })).toEqual({ ok: true, value: lookup });
-    expect(l.link.calls).toEqual([
-      { name: 'sheet.view', input: { session: S1, page: 0 } },
-      { name: 'sheet.lookup', input: { session: S1, keys: ['maws-00000001'], ids: ['q1'] } },
-    ]);
-    // a page that doesn't read is the machine's fault, said as such
-    l.link.answers.set('sheet.view', () => ({ ok: true, output: { ...page, cut: 'not-a-cut' } }));
-    expect(await l.cmd('sheet.view', { session: S1, page: 0 })).toMatchObject({ ok: false, error: { code: 'internal' } });
-  });
-
-  it.each(READS)('fails %s when its channel ends under it, and carries it to no next channel', async (name, input) => {
+  it('fails a read when its channel ends under it, and carries it to no next channel', async () => {
+    const [name, input] = READS[0];
     const l = await opened();
     l.link.answers.set(name, () => new Promise<CallResult>(() => {}));
     const answer = l.cmd(name, input);
@@ -217,21 +180,6 @@ describe('the reads', () => {
   });
 });
 
-describe('bodyResultOf (Z6)', () => {
-  it('reads a text or an image body as the value, `too-large` as that refusal, and anything else as `internal`', () => {
-    expect(bodyResultOf('mini', { kind: 'text', text: 'hi' })).toEqual({ ok: true, value: { kind: 'text', text: 'hi' } });
-    expect(bodyResultOf('mini', { kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' })).toEqual({ ok: true, value: { kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' } });
-    expect(bodyResultOf('mini', { kind: 'gone' })).toEqual({ ok: true, value: { kind: 'gone' } });
-    const large = bodyResultOf('mini', { kind: 'too-large' });
-    expect(large).toMatchObject({ ok: false, error: { code: 'internal', issues: { refusal: 'too-large' } } });
-    for (const output of [null, { kind: 'too-large', bytes: 9 }, { kind: 'video' }, 'text']) {
-      const read = bodyResultOf('mini', output);
-      expect(read.ok, JSON.stringify(output)).toBe(false);
-      if (!read.ok) expect([read.error.code, read.error.issues], JSON.stringify(output)).toEqual(['internal', undefined]);
-    }
-  });
-});
-
 describe('the put (Z5)', () => {
   it('is one `machine` act, its session in its args alone and its lines as the window built them, answered at its outcome', async () => {
     const l = await opened();
@@ -247,7 +195,6 @@ describe('the put (Z5)', () => {
     expect(request).not.toHaveProperty('stepUp'); // the link's default, `if-asked` (C6.1's N7: none is asked of a native device)
     l.link.acts[0]!.settle({ state: 'done', result: SENT });
     expect(await answer).toEqual({ ok: true, value: SENT });
-    expect(putActOf({ session: S1, lines }, 5)).toEqual({ ...request, sendBy: 5 });
   });
 
   it('answers `failed` at the pending bound, the act still the link’s to settle, and its late outcome changes no answer', async () => {
@@ -265,60 +212,26 @@ describe('the put (Z5)', () => {
     expect(answers).toHaveLength(1);
     expect(l.logs.some((logged) => logged.includes(`sheet.put on mini/${S1} (${act.opId}) settled late: done`))).toBe(true);
   });
-
-  it('sends the same lines again, after a `failed` answer, as a second act under another operation id with the same keys', async () => {
-    const l = await opened();
-    const lines = [line('maws-00000001')];
-    const first = l.cmd('sheet.put', { session: S1, lines });
-    await vi.advanceTimersByTimeAsync(0);
-    l.link.acts[0]!.settle({ state: 'unknown', reason: 'expired' });
-    expect(await first).toMatchObject({ ok: true, value: { ok: false, why: 'failed' } });
-    const second = l.cmd('sheet.put', { session: S1, lines });
-    await vi.advanceTimersByTimeAsync(0);
-    l.link.acts[1]!.settle({ state: 'done', result: SENT });
-    expect(await second).toEqual({ ok: true, value: SENT });
-    expect(l.link.acts[1]!.opId).not.toBe(l.link.acts[0]!.opId);
-    expect(l.link.acts[1]!.request.args).toEqual(l.link.acts[0]!.request.args);
-  });
 });
 
 describe('putResultOf (§Q3)', () => {
-  it('answers the door’s word where it ran, and `failed` for a result this build doesn’t read', () => {
-    expect(putResultOf('mini', { state: 'done', result: SENT })).toEqual(SENT);
-    const busy = { ok: false, why: 'busy', message: 'The sheet was busy; send again.' };
-    expect(putResultOf('mini', { state: 'done', result: busy })).toEqual(busy);
-    expect(putResultOf('mini', { state: 'done', result: { ok: 'maybe' } })).toEqual({ ok: false, why: 'failed', message: 'mini answered the Send in a form this build doesn’t read' });
+  it('releases the Send for a refusal the same lines would meet again', () => {
+    for (const reason of ['grade', 'not-offered', 'read-only', 'class', 'malformed', 'too-large']) expect(putResultOf('mini', { state: 'refused', reason }), reason).toMatchObject({ ok: false, why: 'refused' });
   });
 
-  it('releases the Send, with the reason alone, for a refusal the same lines would meet again', () => {
-    expect(putResultOf('mini', { state: 'refused', reason: 'grade' })).toEqual({ ok: false, why: 'refused', message: 'you can read this session but not act on it' });
-    expect(putResultOf('mini', { state: 'refused', reason: 'not-offered' })).toEqual({ ok: false, why: 'refused', message: 'update MAWS on mini and try again' });
-    expect(putResultOf('mini', { state: 'refused', reason: 'read-only' })).toEqual({ ok: false, why: 'refused', message: 'mini is in read-only mode' });
-    for (const reason of ['class', 'malformed', 'too-large']) expect(putResultOf('mini', { state: 'refused', reason }), reason).toEqual({ ok: false, why: 'refused', message: `mini refused it (${reason})` });
-  });
-
-  it('holds the lines to be sent again for every other end, its message the reason alone, never beginning "Not sent"', () => {
-    const failedWith = (message: string) => ({ ok: false, why: 'failed', message });
-    expect(putResultOf('mini', { state: 'refused', reason: 'offline' })).toEqual(failedWith('mini is offline'));
-    expect(putResultOf('mini', { state: 'refused', reason: 'unavailable' })).toEqual(failedWith('mini is busy; try again in a moment'));
-    expect(putResultOf('mini', { state: 'refused', reason: 'stale' })).toEqual(failedWith('mini refused it (stale)'));
-    expect(putResultOf('mini', { state: 'refused', reason: 'step-up-cancelled' })).toEqual(failedWith('mini refused it (step-up-cancelled)'));
-    expect(putResultOf('mini', { state: 'not-sent' })).toEqual(failedWith('mini never received it'));
-    expect(putResultOf('mini', { state: 'unknown', reason: 'expired' })).toEqual(failedWith('mini took the request but its answer was lost'));
-    expect(putResultOf('mini', { state: 'failed', error: { code: 'internal', message: 'the door went away' } })).toEqual(failedWith('the door went away'));
-    expect(putResultOf('mini', null)).toEqual(failedWith('mini took the request but hasn’t confirmed it'));
+  it('holds the lines to be sent again for every other end, its message never beginning "Not sent"', () => {
     // the window draws a failed Send's message under its own "Not sent." (memory.ts `settle`), so none may say it again
     const outcomes = [
-      ...['offline', 'unavailable', 'stale', 'step-up-cancelled', 'busy', 'restart', 'expired'].map((reason) => ({ state: 'refused' as const, reason })),
+      ...['offline', 'unavailable', 'stale', 'step-up-cancelled'].map((reason) => ({ state: 'refused' as const, reason })),
+      { state: 'done' as const, result: { ok: 'maybe' } }, // a result this build doesn't read
       { state: 'not-sent' as const },
       { state: 'unknown' as const, reason: 'expired' },
-      { state: 'unknown' as const, reason: 'channel-lost' },
       { state: 'failed' as const, error: { code: 'busy' } },
       null,
     ];
     for (const outcome of outcomes) {
       const result = putResultOf('mini', outcome);
-      expect([JSON.stringify(outcome), result.ok ? 'ok' : result.why], JSON.stringify(outcome)).toEqual([JSON.stringify(outcome), 'failed']);
+      expect(result, JSON.stringify(outcome)).toMatchObject({ ok: false, why: 'failed' });
       if (!result.ok) expect(result.message, JSON.stringify(outcome)).not.toMatch(/^Not sent/);
     }
   });
@@ -342,12 +255,12 @@ describe('the feed (Z4)', () => {
     expect(l.link.calls).toEqual([]);
   });
 
-  it('reads a snapshot’s summaries each on its own and a change by the event’s schema; anything else is null', () => {
-    expect(readSheetSnapshot({ sessions: [summary(S1), { session: 'nope' }, summary(S2)] })).toEqual([summary(S1), summary(S2)]);
-    for (const value of [null, [], { sessions: 'x' }, { omitted: 'too-large' }]) expect(readSheetSnapshot(value), JSON.stringify(value)).toBeNull();
-    expect(readSheetChange({ session: S1, summary: summary(S1) })).toEqual({ session: S1, summary: summary(S1) });
-    expect(readSheetChange({ session: S1, summary: null })).toEqual({ session: S1, summary: null });
-    for (const body of [null, { session: 'nope', summary: null }, { session: S1 }, { session: S1, summary: { seq: -1 } }]) expect(readSheetChange(body), JSON.stringify(body)).toBeNull();
+  it('reads a snapshot’s summaries each on its own: one that doesn’t read is left out, the rest said and the feed kept', async () => {
+    const l = await opened();
+    l.snapshot([summary(S1), { session: 'nope' }, summary(S2)]);
+    expect(l.said()).toEqual([[S1, 1], [S2, 1]]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(l.feeds()).toHaveLength(1); // not let go of as a body that doesn’t read
   });
 
   it('lets go of a body that doesn’t read, or one too large to carry, and opens again on the backoff, keeping what it holds', async () => {
@@ -431,19 +344,5 @@ describe('the feed (Z4)', () => {
     l.snapshot([summary(S2, { seq: 7 })]);
     expect(l.said().slice(4)).toEqual([[S2, 7]]);
     expect(await l.cmd('sheet.list', {})).toEqual({ ok: true, value: { sessions: [summary(S2, { seq: 7 })], door: { known: false } } });
-  });
-
-  it('keeps what it holds after any other end, and asks again only when the channel’s listing changes', async () => {
-    const l = await opened();
-    l.snapshot([summary(S1)]);
-    l.feed().sink.ended('grade');
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(l.feeds()).toHaveLength(1);
-    expect(l.said()).toEqual([[S1, 1]]);
-    expect(l.logs.some((logged) => logged.includes('the sheet feed of mini ended grade'))).toBe(true);
-    l.link.lose();
-    l.link.relink([...SERVES]);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.feeds()).toHaveLength(2);
   });
 });

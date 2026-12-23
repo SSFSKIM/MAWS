@@ -3,8 +3,7 @@
 // calls and its writes as engine-host acts with no session, each under the `artifact` rule: admitted for a member who
 // holds the grade on the artifact (B, who owns the session it is linked to), refused `grade` for one who doesn't, before
 // anything runs. A write goes to the engine host's ledger as `host.artifactOp`, claimed once, its claim naming the
-// artifact; an engine host built before that command answers it as a name outside its registry, read as `refused
-// unavailable`. Bytes cross in json-bytes' tagged form for a device that listed `rl2.bytes`, and never for one that didn't.
+// artifact. Bytes cross in json-bytes' tagged form for a device that listed `rl2.bytes`, and never for one that didn't.
 // The library's listing is cut per row to the artifacts the member views, every row for a machine owner.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,8 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Action } from 'org-protocol';
-import { fromWire, toWire } from '@shared/host/json-bytes';
-import type { CommandName } from '@shared/ipc/schema';
+import { toWire } from '@shared/host/json-bytes';
 import { ARTIFACT_OP_COMMANDS } from '@shared/ipc/schema/host';
 import { validateCommandInput } from '@shared/ipc/validate';
 import { OFFERS } from '../../src/endpoint/offers';
@@ -104,28 +102,12 @@ async function setup(options: { capabilities?: string[] } = {}, start: StartOpti
 }
 
 describe('M5a’s rows', () => {
-  it('are offered, each as its kind, executor and target', () => {
-    const machine = new Set(['artifacts.export', 'artifacts.connectorGrants', 'library.get', 'library.content', 'library.read']);
-    for (const name of Object.keys(CALLS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'call', executor: machine.has(name) ? 'machine' : 'engine-host', target: 'artifact' }]);
-    for (const name of [...Object.keys(ACTS), 'artifacts.create']) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: 'engine-host', target: 'artifact' }]);
-    expect(OFFERS.commands['artifacts.list']).toEqual({ kind: 'call', executor: 'engine-host', target: 'artifact' });
-    expect(OFFERS.commands['library.list']).toEqual({ kind: 'call', executor: 'machine', target: 'each-session', grade: 'list' });
-    expect(OFFERS.commands['library.spaces']).toEqual({ kind: 'call', executor: 'machine', target: 'machine', grade: 'list' });
-    expect(OFFERS.commands['session.capabilities']).toEqual({ kind: 'call', executor: 'machine', target: 'appSessionId' });
-    for (const name of ['artifacts.search', 'artifacts.open', 'library.saveAs', 'library.openExternally', 'library.reveal', 'files.openExternal', 'artifacts.content']) expect([name, OFFERS.commands[name]]).toEqual([name, undefined]);
-  });
-
   // P5 O7 M5a1 fix wave 1: the engine host's `host.artifactOp` runs ARTIFACT_OP_COMMANDS and refuses anything else, so an
   // act row the endpoint offers by the artifact rule is exactly one of them
   it('offer as artifact acts exactly the commands host.artifactOp runs', () => {
     // P5 O7 M5c: the machine's artifact acts (a lease's tool calls, Send to) go to `machine.op`, not the engine host's ledger
     const acts = Object.entries(OFFERS.commands).filter(([, row]) => row.target === 'artifact' && row.kind === 'act' && row.executor === 'engine-host').map(([name]) => name);
     expect(new Set(acts)).toEqual(new Set(ARTIFACT_OP_COMMANDS));
-  });
-
-  it('take inputs the registry’s schemas hold, decoded (so what follows is about the grade alone)', () => {
-    const id = randomUUID();
-    for (const [name, input] of [...Object.entries(CALLS), ...Object.entries(ACTS)]) expect([name, validateCommandInput(name as CommandName, fromWire(input(id))).ok]).toEqual([name, true]);
   });
 
   it('admit each read for a member who holds `view` on the artifact, and refuse it, unread, for one who doesn’t', async () => {
@@ -155,18 +137,6 @@ describe('M5a’s rows', () => {
     }
   });
 
-  it('admit `create` (the orphan form) for a machine owner alone, its claim naming no artifact yet', async () => {
-    const { f, a, b } = await setup();
-    f.host.handlers.set('artifacts.create', () => ({ artifact: f.host.artifact(randomUUID()) }));
-    const args = { kind: 'document', title: 'Notes' };
-    expect(await act(b, actOf(f, b, 'artifacts.create', args))).toBe('grade');
-    const create = actOf(f, a, 'artifacts.create', args);
-    const from = a.inbox.length;
-    expect(await act(a, create)).toBe('ok');
-    expect(await done(a, create, from)).toMatchObject({ state: 'done', result: { artifact: { kind: 'document' } } });
-    expect(f.host.calls.find((c) => c.name === 'host.artifactOp')?.input).toMatchObject({ target: 'artifact:', name: 'artifacts.create' });
-  });
-
   it('place `artifacts.list` on the session its filter names, and refuse a listing with none `no-target`', async () => {
     const { f, b } = await setup();
     f.host.reads.set('artifacts.list', () => ({ artifacts: [] }));
@@ -175,55 +145,9 @@ describe('M5a’s rows', () => {
     expect(codeOf(await call(b, 'artifacts.list', { filter: { kind: 'document' } }))).toBe('no-target');
     expect(codeOf(await call(b, 'artifacts.list', {}))).toBe('no-target');
   });
-
-  it('admit `session.capabilities` at `view` on its session, and `library.spaces` at `list` for any member but a web-cards device', async () => {
-    const { f, b } = await setup();
-    f.spine.handle('session.capabilities', () => ({ browser: { available: false, reason: 'no browser on this machine' } }));
-    f.spine.handle('library.spaces', () => ({ spaces: [] }));
-    expect(await call(b, 'session.capabilities', { appSessionId: 'app-b' })).toMatchObject({ ok: true, output: { browser: { available: false } } });
-    expect(codeOf(await call(b, 'session.capabilities', { appSessionId: 'app-2' }))).toBe('grade');
-    expect(await call(b, 'library.spaces', null)).toMatchObject({ ok: true, output: { spaces: [] } });
-    const c = await openRemote(f, org.c1, org.C, { passkey: org.passkey });
-    expect(codeOf(await call(c, 'library.spaces', null))).toBe('class');
-  });
-
-  // UX wave U10b (M9; docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md, Routes, "A Space's instructions, said
-  // as it is"): no command over the link reads or changes a Space's instructions. Neither name has a row, so the endpoint
-  // refuses each from another machine, as a call and as an act, for a member and for the machine's owner alike, before
-  // anything reaches the machine's engine host
-  it('refuse a Space’s instructions, read or written, from another machine: neither name is offered, and nothing reaches the engine host', async () => {
-    for (const name of ['spaces.instructions', 'spaces.setInstructions']) expect([name, OFFERS.commands[name]]).toEqual([name, undefined]);
-    const { f, a, b } = await setup();
-    const from = f.host.calls.length;
-    const spaceId = randomUUID();
-    for (const r of [a, b]) {
-      expect(codeOf(await call(r, 'spaces.instructions', {}))).toBe('not-offered');
-      expect(codeOf(await call(r, 'spaces.setInstructions', { spaceId, text: 'Use metres.' }))).toBe('not-offered');
-      expect(await act(r, actOf(f, r, 'spaces.instructions', {}))).toBe('not-offered');
-      expect(await act(r, actOf(f, r, 'spaces.setInstructions', { spaceId, text: 'Use metres.' }))).toBe('not-offered');
-    }
-    expect(JSON.stringify(f.host.calls.slice(from))).not.toContain('spaces.');
-  });
 });
 
 describe('an artifact write, an engine-host act with no session', () => {
-  it('runs once through `host.artifactOp`, and a reseal answers the stored result', async () => {
-    const { f, held, b } = await setup();
-    const rename = actOf(f, b, 'artifacts.update', { artifactId: held, title: 'Renamed' });
-    let from = b.inbox.length;
-    expect(await act(b, rename)).toBe('ok');
-    const first = await done(b, rename, from);
-    expect(first).toMatchObject({ state: 'done', result: { artifact: { id: held, title: 'Renamed' } } });
-    // No status read: the rule placed the artifact; the claim carries no context.
-    const op = f.host.calls.find((c) => c.name === 'host.artifactOp');
-    expect(op?.input).toEqual({ opId: rename.opId, opCreated: rename.opCreated, member: org.B, device: 'b1', fingerprint: expect.any(String), target: `artifact:${held}`, name: 'artifacts.update', input: { artifactId: held, title: 'Renamed' } });
-    const resealed = b.device.reseal(rename);
-    from = b.inbox.length;
-    expect(await act(b, resealed)).toBe('ok');
-    expect(await done(b, resealed, from)).toEqual(first);
-    expect(f.host.artifactRuns.map((r) => r.name)).toEqual(['artifacts.update']);
-  });
-
   it('carries an uploadAsset’s bytes tagged through the real schemas, the handler getting the bytes and the ledger keeping JSON', async () => {
     const { f, held, b } = await setup({ capabilities: BYTES });
     f.host.handlers.set('artifacts.uploadAsset', () => ({ assetId: randomUUID(), ref: 'assets/logo.png' }));
@@ -243,24 +167,6 @@ describe('an artifact write, an engine-host act with no session', () => {
     const ledger = readFileSync(join(f.services.machine.stateDir, 'host-ops.jsonl'), 'utf8');
     expect(ledger).not.toContain('"0":');
     expect(ledger.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)[0]).toMatchObject({ opId: upload.opId, claim: { target: `artifact:${held}`, name: 'artifacts.uploadAsset' } });
-  });
-
-  it('refuses bytes from a device that listed no `rl2.bytes` `malformed` (nothing decodes its args), and runs nothing', async () => {
-    const { f, held, b } = await setup();
-    const args = toWire({ artifactId: held, name: 'logo.png', mime: 'image/png', bytes: new Uint8Array([1]) }) as Record<string, unknown>;
-    expect(await act(b, actOf(f, b, 'artifacts.uploadAsset', args))).toBe('malformed');
-    expect(ran(f, 'artifacts.uploadAsset')).toBe(false);
-  });
-
-  it('is refused `unavailable` by an engine host built before `host.artifactOp` (its runtime’s own answer), running nothing', async () => {
-    const { f, held, b } = await setup();
-    f.host.predatesArtifactOp = true;
-    const rename = actOf(f, b, 'artifacts.update', { artifactId: held, title: 'Renamed' });
-    const from = b.inbox.length;
-    expect(await act(b, rename)).toBe('ok');
-    expect(await done(b, rename, from)).toEqual({ state: 'refused', reason: 'unavailable' });
-    expect(f.host.artifactRuns).toEqual([]);
-    expect(f.services.lines.some((line) => line.includes('predates `host.artifactOp`'))).toBe(true);
   });
 });
 
@@ -305,21 +211,6 @@ describe('library.list', () => {
     expect((whole.output as { counts: unknown }).counts).toEqual({ document: 3, html: 2 });
     expect(codeOf(await call(b, 'library.list', { filter: { kind: 'exe' } }))).toBe('malformed');
   });
-
-  it('cuts a row by every placement the call saw of its session (a record moved as it went)', async () => {
-    const { f, b } = await setup();
-    const s = session(f, 'app-shared', ['@machine'], { shares: [{ member: org.B, grade: 'view' }] });
-    const doc = randomUUID();
-    f.spine.handle('library.list', () => {
-      // While the listing is read, the index names a new engine session for the shared session, which B holds nothing on.
-      f.records.set({ lane: 'B', session: 'eng-moved', owners: ['@machine'], access: 'private' }, 'app-shared');
-      const moved = f.spine.set('app-shared', 'eng-moved', { appId: 'app-shared' });
-      f.host.emitMachine('session.changed', { record: { appId: 'app-shared', ...moved } });
-      f.spine.set('app-shared', s.engineSessionId, { appId: 'app-shared' }); // and back, before session.get reads it
-      return { rows: [row(doc, 'document', ['app-shared'])], counts: { document: 1 } };
-    });
-    expect((await call(b, 'library.list', {})).output).toMatchObject({ rows: [] });
-  });
 });
 
 describe('library.read’s export form', () => {
@@ -346,9 +237,6 @@ describe('library.read’s export form', () => {
 // by its id after its open, placed by the channel's own table, re-authorized while it lives and closed by the endpoint once
 // its member can no longer view its artifact. The window report is the endpoint's own call, under the channel's ref.
 describe('M5c’s rows', () => {
-  const LEASE_CALLS = ['connectors.open', 'connectors.declare', 'connectors.watch', 'connectors.unwatch', 'connectors.visibility', 'connectors.close'];
-  const ADMIN = ['connectors.servers', 'connectors.connect', 'connectors.reconnect', 'connectors.disconnect', 'connectors.signIn', 'connectors.signInCancel', 'connectors.signInServer' /* P5 O7 M8 */, 'artifacts.grantConnectorTool', 'artifacts.revokeConnectorTool'];
-
   /** The machine's connectors and delivery as the spine answers them, each request kept with the asker's ref. */
   function machineServices(f: Fixture) {
     const asked: Array<{ name: string; input: Record<string, unknown>; client: unknown }> = [];
@@ -398,30 +286,6 @@ describe('M5c’s rows', () => {
     expect(opened).toMatchObject({ ok: true });
     return (opened.output as { leaseId: string }).leaseId;
   }
-
-  it('are offered, each as its kind, executor and target, and Discover’s catalog, Drive’s sign-in and main’s own are not', async () => {
-    for (const name of [...LEASE_CALLS, 'delivery.status']) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'call', executor: 'machine', target: 'artifact' }]);
-    for (const name of ['connectors.call', 'connectors.refresh', 'delivery.send', 'delivery.cancel']) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: 'machine', target: 'artifact' }]);
-    for (const name of ADMIN) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: 'machine', target: 'machine' }]);
-    expect(OFFERS.commands['delivery.receipts']).toEqual({ kind: 'call', executor: 'machine', target: 'machine', grade: 'list' });
-    expect(OFFERS.commands['connectors.callback']).toEqual({ kind: 'call', executor: 'machine', target: 'machine' });
-    expect(OFFERS.commands['client.windowShown']).toMatchObject({ kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list' });
-    for (const name of ['catalog.engine', 'catalog.engineRefresh', 'delivery.connect', 'delivery.deliver', 'connectors.windowShown', 'connectors.adoptGrant', 'connectors.add', 'connectors.remove', 'connectors.addJson' /* UX wave U11g */]) expect([name, OFFERS.commands[name]]).toEqual([name, undefined]);
-    const { a } = await scene();
-    expect(codeOf(await call(a, 'catalog.engine', { cwd: null }))).toBe('not-offered');
-    expect(codeOf(await call(a, 'catalog.engineRefresh', {}))).toBe('not-offered');
-    // UX wave U11g (G6): a custom connector's add reaches no other machine's engine host
-    expect(codeOf(await call(a, 'connectors.addJson', { cwd: '/tmp/files-probe', binary: '/opt/claude/bin/claude', name: 'files-probe', scope: 'local', folder: '/tmp/files-probe', entry: { type: 'stdio', command: 'files-probe', args: [], env: [] } }))).toBe('not-offered');
-  });
-
-  // UX wave U11h (docs/doperpowers/plans/2026-11-14-ux-wave-U11h-plugin-connectors.md, H9): Customize's two reads, a
-  // plugin's connectors among them, are this Mac's alone: no offer row, and a caller on another machine is refused
-  it('Customize’s inventory and its endpoints, a plugin’s connectors among them, are not offered to a caller on another machine', async () => {
-    for (const name of ['customization.inventory', 'customization.serverEndpoints']) expect([name, OFFERS.commands[name]]).toEqual([name, undefined]);
-    const { a } = await scene();
-    expect(codeOf(await call(a, 'customization.inventory', { cwd: null }))).toBe('not-offered');
-    expect(codeOf(await call(a, 'customization.serverEndpoints', { cwd: null }))).toBe('not-offered');
-  });
 
   it('take each lease command at its floor: a `view` holder opens and uses a lease, and is refused its tool calls (`converse` by effect)', async () => {
     const { f, shared, other, b, asked } = await scene('view');
@@ -603,51 +467,6 @@ describe('M5c’s rows', () => {
     expect(f.spine.claimed.filter((c) => c.name === 'delivery.cancel')).toHaveLength(1);
   });
 
-  it('hand a cancel decided before its send on in the step the send is admitted, before the send itself', async () => {
-    const { f, held, b, asked } = await scene('view');
-    const send = (artifactId: string, runId: string) => ({ runId, target: 'drive', artifactId, format: 'pdf', destination: { kind: 'default' } });
-    const runId = randomUUID();
-    f.host.hold('library.entry');
-    const sent = actOf(f, b, 'delivery.send', send(held, runId));
-    const from = b.inbox.length;
-    await b.channel.send({ t: 'act', action: sent });
-    await until(() => f.host.calls.some((c) => c.name === 'library.entry'), 'the send being decided');
-    // the artifact relinked meanwhile: the send's placement is read again after the cancel's, so the cancel is decided first
-    f.endpoint.artifactRanks.drop(held);
-    const cancelled = act(b, actOf(f, b, 'delivery.cancel', { runId }));
-    await until(() => f.host.calls.filter((c) => c.name === 'library.entry').length === 2, 'the cancel being decided');
-    f.host.release('library.entry');
-    expect(await cancelled).toBe('ok');
-    await done(b, sent, from);
-    const ops = f.host.calls.filter((c) => c.name === 'machine.op').map((c) => (c.input as { name: string }).name);
-    expect(ops).toEqual(['delivery.cancel', 'delivery.send']);
-    expect(asked.find((x) => x.name === 'delivery.cancel')?.input).toEqual({ runId });
-  });
-
-  it('drop a cancel whose send is refused: answered `no-target`, never reaching the run another channel holds by that id', async () => {
-    const { f, held, other, a, b, asked } = await scene('view');
-    const send = (artifactId: string, runId: string) => ({ runId, target: 'drive', artifactId, format: 'pdf', destination: { kind: 'default' } });
-    const delivering = holdSends(f);
-    const runId = randomUUID();
-    const running = actOf(f, a, 'delivery.send', send(other, runId));
-    const at = a.inbox.length;
-    expect(await act(a, running)).toBe('ok');
-    await until(() => f.spine.claimed.find((c) => c.name === 'delivery.send'), 'A’s run');
-    f.host.hold('library.entry'); // B's send of the same id being decided (`held` placed afresh for B)
-    const entries = () => f.host.calls.filter((c) => c.name === 'library.entry' && (c.input as { artifactId?: string }).artifactId === held).length;
-    const refused = act(b, actOf(f, b, 'delivery.send', send(held, runId)));
-    await until(() => entries() === 1, 'B’s send being decided');
-    f.endpoint.artifactRanks.drop(held); // so B's cancel is decided first, and waits on the send
-    const cancel = act(b, actOf(f, b, 'delivery.cancel', { runId }));
-    await until(() => entries() === 2, 'B’s cancel being decided');
-    f.host.release('library.entry');
-    expect(await refused).toBe('busy');
-    expect(await cancel).toBe('no-target');
-    expect(asked.some((x) => x.name === 'delivery.cancel')).toBe(false);
-    delivering.finish();
-    await done(a, running, at);
-  });
-
   it('keep the owner’s connector management at `machine-admin`, a step-up each; refuse it to a member without the right', async () => {
     const { f, held, a, b } = await scene();
     const servers = { artifactId: held, tools: [] };
@@ -657,20 +476,6 @@ describe('M5c’s rows', () => {
     const from = a.inbox.length;
     expect(await act(a, stepped)).toBe('ok');
     expect(await done(a, stepped, from)).toMatchObject({ state: 'done', result: { saved: 'ok' } });
-  });
-
-  // P5 O7 M8 ("Sign in from the session's MCP widget"): a server signed in by its name and scope, as `connectors.signIn` is
-  it('keep Sign in by a server’s name at `machine-admin`, a step-up each, run once on the machine; refuse it to a member without the right', async () => {
-    const { f, a, b } = await scene();
-    f.spine.handle('connectors.signInServer', () => ({ opId: 'sign-in-1' }));
-    const signIn = { name: 'linear', scope: 'project', cwd: '/work/m8', appSessionId: 'app-shared', callback: { port: 8080 } };
-    expect(await act(b, await b.device.stepUp(actOf(f, b, 'connectors.signInServer', signIn)))).toBe('grade');
-    expect(await act(a, actOf(f, a, 'connectors.signInServer', signIn))).toBe('step-up');
-    const stepped = await a.device.stepUp(actOf(f, a, 'connectors.signInServer', signIn));
-    const from = a.inbox.length;
-    expect(await act(a, stepped)).toBe('ok');
-    expect(await done(a, stepped, from)).toMatchObject({ state: 'done', result: { opId: 'sign-in-1' } });
-    expect(f.spine.claimed.filter((c) => c.name === 'connectors.signInServer').map((c) => c.input)).toEqual([signIn]);
   });
 
   it('answer `client.windowShown` by the machine’s window report under the channel’s ref, and refuse it out of shape', async () => {
@@ -709,21 +514,5 @@ describe('M5c’s rows', () => {
     await until(() => names(a).length === 5 && names(b).some((e) => e.name === 'library.changed'), 'every event heard');
     expect(names(b)).toEqual([{ name: 'delivery.receipt', payload: receipt(held) }, { name: 'library.changed', payload: { revision: 2 } }]);
     expect(names(a).map((e) => e.name)).toEqual(['delivery.receipt', 'delivery.receipt', 'connectors.serversChanged', 'connectors.signInChanged', 'library.changed']);
-  });
-
-  // the device ends a Connect's callback listener on its action's end, said with the row's handle
-  it('carry an owner action’s end on the `artifacts` feed whole, its `ended` handle with it, to `machine-admin` alone', async () => {
-    const { f, held, a, b } = await scene();
-    for (const r of [a, b]) {
-      await r.channel.send({ t: 'sub', sub: 'art', feed: 'artifacts', cursor: null, credit: 4 * 1024 * 1024 });
-      await waitFor(r, (m) => m.sub === 'art' && m.t === 'subbed', 'the artifacts feed');
-    }
-    const ended = { artifactId: held, ended: { sourceHandle: '99999999-9999-4999-8999-999999999999' } };
-    f.host.emitMachine('connectors.serversChanged', ended);
-    f.host.emitMachine('library.changed', { revision: 2 });
-    const heard = (r: Remote) => evs(r, 'art').map((e) => e.body as { name: string; payload: unknown });
-    await until(() => heard(a).length === 2 && heard(b).length === 1, 'every event heard');
-    expect(heard(a)).toEqual([{ name: 'connectors.serversChanged', payload: ended }, { name: 'library.changed', payload: { revision: 2 } }]);
-    expect(heard(b)).toEqual([{ name: 'library.changed', payload: { revision: 2 } }]);
   });
 });

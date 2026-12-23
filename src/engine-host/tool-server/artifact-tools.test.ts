@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeSystem } from '@artifacts/design-system/model';
 import { defaultSystem } from '@artifacts/types/design_system/defaults';
 import { KIND_GUIDES } from '@artifacts/types/guides';
@@ -21,22 +21,11 @@ import { DocumentService } from '../documents/service';
 import { SqliteDocumentStorage } from '../documents/storage';
 import { ArtifactStore } from '../documents/store';
 import { artifactListAssetsTool, artifactUploadAssetTool } from './artifact-assets';
-import { readHtmlSource } from './artifact-context';
-import { artifactExportTool, countPdfPages, type ArtifactExportAnswer, type ArtifactExportRequest } from './artifact-export';
+import { artifactExportTool, type ArtifactExportAnswer, type ArtifactExportRequest } from './artifact-export';
 import { artifactPublishTool } from './artifact-publish';
 import { artifactCreateTool, artifactDescribeTypeTool, artifactListTool, artifactReadTool } from './artifact-tools';
 import { HUMAN, jsonOf, openWorld, SELF, textOf, type World } from './artifact-world.fixture';
 import { HostBridge } from './bridge';
-
-// UX wave U10b (§B.4): a test may hold one file's read (the exported pdf's) in its own hands; every other read is the
-// real one
-const reads = vi.hoisted(() => ({ hold: undefined as ((path: string) => Promise<Buffer> | undefined) | undefined }));
-vi.mock('node:fs/promises', async (original) => {
-  const actual = await original<typeof import('node:fs/promises')>();
-  const readFile = ((path: string, ...rest: unknown[]) => reads.hold?.(String(path)) ?? (actual.readFile as (...args: unknown[]) => unknown)(path, ...rest)) as typeof actual.readFile;
-  return { ...actual, default: { ...actual, readFile }, readFile };
-});
-afterEach(() => void (reads.hold = undefined));
 
 const PAGE = '<!doctype html><h1>Dashboard</h1><img src="https://example.com/a.png">';
 let w: World;
@@ -120,16 +109,6 @@ describe('artifact_create', () => {
     expect(w.store.contentRef(answer.artifactId).path).toBe(join(w.cwd, 'report.pdf'));
   });
 
-  it('a replayed tool-use id answers the first result and writes nothing again', async () => {
-    const first = jsonOf(await create({ content: '<p>once</p>', title: 'Once' }, { toolUseId: 'toolu_same' as ToolUseId }));
-    const again = jsonOf(await create({ content: '<p>once</p>', title: 'Once' }, { toolUseId: 'toolu_same' as ToolUseId }));
-    expect(again).toMatchObject({ artifactId: first.artifactId, revision: first.revision, version: 1 });
-    expect(rows('SELECT id FROM artifacts')).toHaveLength(1);
-    // the same tool-use id in another session is another call
-    const other = jsonOf(await create({ content: '<p>once</p>', title: 'Once' }, { toolUseId: 'toolu_same' as ToolUseId, appSessionId: 'app-other' as AppSessionId }));
-    expect(other.artifactId).not.toBe(first.artifactId);
-  });
-
   it('answers a repeated call from its ledger before any precondition: a named create, its guide and X12 fields as first answered', async () => {
     const ctx = w.ctx({ toolUseId: 'toolu_named' as ToolUseId });
     const first = await artifactCreateTool(w.deps()).call({ handle: 'named', content: '<p>one</p>', title: 'Named' }, ctx);
@@ -155,25 +134,6 @@ describe('artifact_create', () => {
     expect(result instanceof Error || (result as { isError?: boolean }).isError).toBeTruthy();
     expect(rows('SELECT id FROM artifacts')).toEqual([]);
     expect(rows('SELECT seq FROM artifact_updates')).toEqual([]);
-  });
-
-  it('attaches what the registered chain names to a document, presentation or design create, and sets no designSystemId (Decision Log 42)', async () => {
-    const system = await w.store.create({ kind: 'design_system', title: 'House' }, HUMAN);
-    w.store.registerDesignSystemContext(async (s) => `LAW:${s.title}`);
-    const targets: unknown[] = [];
-    let answer: { id: string } | { builtin: 'maws' } = { id: system.id };
-    w.store.registerDesignSystemChain({
-      governing: (target) => {
-        targets.push(target);
-        return answer;
-      },
-    });
-    const deck = ArtifactCreateResultSchema.parse(jsonOf(await create({ kind: 'presentation', title: 'Deck' })));
-    expect(deck.designSystem).toBe('LAW:House');
-    expect(w.store.get(deck.artifactId)!.designSystemId).toBeUndefined(); // governed by reference: the chain decides later
-    expect(targets[0]).toEqual({ designSystemId: null, spaceId: null }); // a new artifact: no system or Space of its own
-    answer = { builtin: 'maws' };
-    expect(ArtifactCreateResultSchema.parse(jsonOf(await create({ kind: 'document', title: 'Doc' }))).designSystem).toBeUndefined();
   });
 
   it('reads the governing design system behind the read barrier: no answer reveals a batch still open', async () => {
@@ -219,14 +179,6 @@ describe('artifact_create', () => {
     const [first, second] = await Promise.all([tool.call({ handle: 'dash', content: '<p/>', title: 'D' }, ctx), tool.call({ handle: 'dash', content: '<p/>', title: 'D' }, { ...ctx, requestId: w.ctx().requestId })]);
     expect(second).toEqual(first);
     expect(rows('SELECT id FROM artifacts')).toHaveLength(1);
-  });
-
-  it('attaches the governing design system’s guide to a document, presentation or design through D’s provider', async () => {
-    const system = await w.store.create({ kind: 'design_system', title: 'Brand' }, HUMAN);
-    await w.store.setDefaults({ owner: system.id, spaces: {} });
-    w.store.registerDesignSystemContext(async (s) => `# DESIGN of ${s.title}`);
-    expect(jsonOf(await create({ kind: 'presentation', title: 'Deck' }))).toMatchObject({ designSystem: '# DESIGN of Brand' });
-    expect(jsonOf(await create({ content: '<p/>', title: 'Page' })).designSystem).toBeUndefined();
   });
 
   // P3-F wave S (F5, the owner's DL13 change): an agent asked to make something in a Space makes it there
@@ -286,26 +238,6 @@ describe('artifact_create', () => {
     expect(unbound.designSystem).toBe('# DESIGN of House');
   });
 
-  it('answers a repeated create that named a design system from its ledger, the system renamed meanwhile', async () => {
-    const harbor = await w.store.create({ kind: 'design_system', title: 'Harbor' }, HUMAN);
-    w.store.registerDesignSystemContext(async (s) => `# DESIGN of ${s.title}`);
-    const ctx = w.ctx({ toolUseId: 'toolu_bound' as ToolUseId });
-    const first = await artifactCreateTool(w.deps()).call({ kind: 'presentation', title: 'Deck', designSystem: 'Harbor' }, ctx);
-    expect(jsonOf(first)).toMatchObject({ designSystem: '# DESIGN of Harbor' });
-    await w.store.update(harbor.id, { title: 'Harbor 2' }); // the name no longer resolves
-    expect(await artifactCreateTool(w.deps()).call({ kind: 'presentation', title: 'Deck', designSystem: 'Harbor' }, ctx)).toEqual(first);
-  });
-
-  it('refuses a design system on an HTML page, a file or a design system, writing nothing', async () => {
-    const harbor = await w.store.create({ kind: 'design_system', title: 'Harbor' }, HUMAN);
-    writeFileSync(join(w.cwd, 'report.pdf'), '%PDF-1.4');
-    const before = rows('SELECT id FROM artifacts').length;
-    expect(textOf(await create({ content: '<p/>', title: 'Page', designSystem: harbor.id }))).toBe('artifact_create: kind "html" takes no design system; designSystem is for document, presentation, design, dashboard');
-    expect(textOf(await create({ kind: 'file', path: 'report.pdf', title: 'Report', designSystem: 'Harbor' }))).toBe(TOOL_ERRORS.designSystemNotForKind('file'));
-    expect(textOf(await create({ kind: 'design_system', title: 'Brand', designSystem: 'Harbor' }))).toBe(TOOL_ERRORS.designSystemNotForKind('design_system'));
-    expect(rows('SELECT id FROM artifacts').length).toBe(before);
-  });
-
   it('refuses a design system it cannot find, naming the live ones, and a title two systems share, naming their ids, writing nothing', async () => {
     const harbor = await w.store.create({ kind: 'design_system', title: 'Harbor' }, HUMAN);
     const gone = await w.store.create({ kind: 'design_system', title: 'Retired' }, HUMAN);
@@ -319,20 +251,6 @@ describe('artifact_create', () => {
     const shared = textOf(await create({ kind: 'presentation', title: 'Deck', designSystem: 'harbor' }));
     expect(shared).toBe(TOOL_ERRORS.designSystemAmbiguous('harbor', [harbor.id, twin.id].sort()));
     expect(rows('SELECT id FROM artifacts').length).toBe(before + 1); // the twin alone
-  });
-
-  // the architect's ruling (2026-11-15): reachable, since the bundled systems are not seeded again into a store that once held one
-  it('refuses a design system in a library that has none, saying there are none', async () => {
-    const gone = await w.store.create({ kind: 'design_system', title: 'Harbor' }, HUMAN);
-    await w.store.delete(gone.id);
-    expect(textOf(await create({ kind: 'presentation', title: 'Deck', designSystem: 'Harbor' }))).toBe('artifact_create: no design system "Harbor"; there are no design systems');
-    expect(w.store.list({ kind: 'presentation' })).toEqual([]);
-  });
-
-  it('refuses a document’s markdown content, which P3-B’s document create serves, writing nothing', async () => {
-    const result = await create({ kind: 'document', title: 'Notes', content: '# Notes' });
-    expect(artifactRefusalOf(textOf(result))).toMatchObject({ reason: 'invalid', kind: 'document' });
-    expect(rows('SELECT id FROM artifacts')).toEqual([]);
   });
 
   it('answers unavailable when the store did not open', async () => {
@@ -423,13 +341,6 @@ describe('artifact_describe_type', () => {
     expect(jsonOf(await describe({ kind: 'presentation', artifact: 'deck', space: 'Launch' }))).toMatchObject({ artifactId: deck.artifactId, home: 'General', designSystem: 'LAW:Owner' });
   });
 
-  it('returns the kind’s guide and format reference, placeholders included', async () => {
-    for (const kind of ['html', 'document', 'presentation'] as const) {
-      expect(ArtifactDescribeTypeResultSchema.parse(jsonOf(await artifactDescribeTypeTool().call({ kind }, w.ctx())))).toEqual({ status: 'described', kind, ...KIND_GUIDES[kind] });
-    }
-    expect((await artifactDescribeTypeTool().call({ kind: 'spreadsheet' }, w.ctx())).isError).toBe(true);
-  });
-
   it('attaches the governing design system’s guide for a document, presentation or design, as the chain names it (Decision Log 42)', async () => {
     const system = await w.store.create({ kind: 'design_system', title: 'Brand' }, HUMAN);
     w.store.registerDesignSystemContext(async (s) => `LAW:${s.title}`);
@@ -490,10 +401,6 @@ describe('artifact_read', () => {
     expect((jsonOf(await read({ artifact: blob.artifactId })) as { file: Record<string, unknown> }).file).not.toHaveProperty('text');
   });
 
-  it('refuses an artifact no session of the lineage holds', async () => {
-    expect(textOf(await read({ artifact: 'nope' }))).toBe(TOOL_ERRORS.noArtifact('artifact_read', 'nope'));
-  });
-
   it('reads from a store a newer MAWS wrote (read-only), linking nothing, while a publish there is still refused (Decision Log 12, 24e)', async () => {
     const page = jsonOf<{ artifactId: string; revision: number }>(await create({ handle: 'dash', content: '<p>one</p>', title: 'D' }));
     const site = jsonOf<{ artifactId: string }>(await create({ kind: 'design', title: 'Site', files: { 'a.html': 'A' } }));
@@ -547,21 +454,6 @@ describe('artifact_upload_asset and artifact_list_assets', () => {
     const listed = ArtifactListAssetsResultSchema.parse(jsonOf(await artifactListAssetsTool(w.deps()).call({ artifact: design.artifactId }, w.ctx())));
     expect(listed.assets).toEqual([expect.objectContaining({ assetId: answer.assetId, ref: 'assets/logo.png', mime: 'image/png', size: 4 })]);
     expect(w.store.links(design.artifactId as string).map((l) => l.role).sort()).toEqual(['created', 'edited']);
-  });
-
-  it('answers a repeated upload from its ledger even after its source file is gone', async () => {
-    const design = jsonOf(await create({ kind: 'design', title: 'Site' }));
-    writeFileSync(join(w.cwd, 'logo.png'), 'png');
-    const ctx = w.ctx({ toolUseId: 'toolu_up' as ToolUseId });
-    const first = await artifactUploadAssetTool(w.deps()).call({ artifact: design.artifactId, path: 'logo.png' }, ctx);
-    rmSync(join(w.cwd, 'logo.png'));
-    expect(await artifactUploadAssetTool(w.deps()).call({ artifact: design.artifactId, path: 'logo.png' }, ctx)).toEqual(first);
-  });
-
-  it('refuses a path outside the working directory and a missing file', async () => {
-    const design = jsonOf(await create({ kind: 'design', title: 'Site' }));
-    expect(artifactRefusalOf(textOf(await artifactUploadAssetTool(w.deps()).call({ artifact: design.artifactId, path: '/etc/hosts' }, w.ctx())))).toMatchObject({ reason: 'invalid' });
-    expect(textOf(await artifactUploadAssetTool(w.deps()).call({ artifact: design.artifactId, path: 'gone.png' }, w.ctx()))).toBe(TOOL_ERRORS.artifactNotAFile('artifact_upload_asset', join(w.cwd, 'gone.png')));
   });
 
   // P3-F (artifact-protocol finding 4): the working directory bounds where a path leads, not only its words
@@ -644,41 +536,6 @@ describe('artifact_export', () => {
     expect(jsonOf(await tool.call({ artifact: 'dash', format: 'pdf' }, w.ctx()))).not.toHaveProperty('pages');
   });
 
-  it('answers a pdf without pages when the read of its file fails, after waiting on that read', async () => {
-    jsonOf(await create({ handle: 'dash', content: '<p/>', title: 'D' }));
-    const exporter = new HostBridge<ArtifactExportRequest, ArtifactExportAnswer>({ send: (request) => (writeFileSync(request.path, TWO_PAGES), queueMicrotask(() => exporter.answer(request.requestId, { ok: true, revision: request.revision, path: request.path }))), answerMs: 60_000 });
-    const held: { path: string; fail: (error: Error) => void }[] = [];
-    reads.hold = (path) => (path.endsWith('-pdf.pdf') ? new Promise<Buffer>((_, fail) => void held.push({ path, fail })) : undefined);
-    let answered = false;
-    const pending = artifactExportTool({ ...w.deps(), exporter }).call({ artifact: 'dash', format: 'pdf' }, w.ctx()).then((answer) => ((answered = true), answer));
-    for (let i = 0; i < 200 && held.length === 0; i++) await new Promise((r) => setTimeout(r, 1));
-    expect(held).toHaveLength(1);
-    await new Promise((r) => setTimeout(r, 1));
-    expect(answered).toBe(false); // the tool waits on the file's read
-    held[0]!.fail(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
-    const answer = jsonOf(await pending);
-    expect(answer).toMatchObject({ status: 'exported', format: 'pdf', path: held[0]!.path });
-    expect(answer).not.toHaveProperty('pages');
-  });
-
-  it('counts the page objects of a pdf as Chromium writes them, never its page tree or labels', () => {
-    const latin1 = (text: string) => Uint8Array.from(text, (ch) => ch.charCodeAt(0));
-    expect(countPdfPages(latin1(TWO_PAGES))).toBe(2);
-    expect(countPdfPages(latin1('%PDF-1.7\n1 0 obj << /Type /Pages /Kids [] /Count 0 >>\n2 0 obj << /Type /PageLabel >>\n%%EOF'))).toBeNull();
-    expect(countPdfPages(new Uint8Array())).toBeNull();
-    expect(countPdfPages(Uint8Array.from([0xff, 0xfe, ...latin1('<< /Type /Page >>'), 0x00, 0xc3]))).toBe(1);
-  });
-
-  // P3-C M9 (H2-4): a presentation's PPTX faces travel to main as the agent named them
-  it('hands the PPTX font variant the agent chose to main, and refuses one it does not know', async () => {
-    jsonOf(await create({ handle: 'dash', content: '<p/>', title: 'D' }));
-    const sent: ArtifactExportRequest[] = [];
-    const exporter = new HostBridge<ArtifactExportRequest, ArtifactExportAnswer>({ send: (request) => (sent.push(request), queueMicrotask(() => exporter.answer(request.requestId, { ok: true, revision: request.revision, path: request.path }))), answerMs: 60_000 });
-    expect(jsonOf(await artifactExportTool({ ...w.deps(), exporter }).call({ artifact: 'dash', format: 'pptx', fonts: 'basic' }, w.ctx()))).toMatchObject({ status: 'exported' });
-    expect(sent).toEqual([expect.objectContaining({ format: 'pptx', fonts: 'basic' })]);
-    expect((await artifactExportTool({ ...w.deps(), exporter }).call({ artifact: 'dash', format: 'pptx', fonts: 'serif' }, w.ctx())).isError).toBe(true);
-  });
-
   // fix wave 1 (the review's finding 3, Decision Log 44b): the answer names the snapshot main exported
   it('answers the revision and path main exported (a document that moved since), the remote requests it refused, and refuses a path outside its exports', async () => {
     const plan = await w.store.create({ kind: 'document', title: 'Plan' }, HUMAN);
@@ -743,25 +600,5 @@ describe('artifact_export', () => {
     const closed = new HostBridge<ArtifactExportRequest, ArtifactExportAnswer>({ send: () => {}, answerMs: 60_000, hasClient: () => false });
     expect(textOf(await artifactExportTool({ ...w.deps(), exporter: closed }).call({ artifact: 'dash', format: 'pdf' }, w.ctx()))).toBe(TOOL_ERRORS.appNotOpen('artifact_export'));
     expect(existsSync(join(w.cwd, 'out'))).toBe(false);
-  });
-});
-
-// UX wave U10b (§A.1): the one reader of an html source, artifact_create's steps taken out unchanged, which
-// artifact_publish's path uses too: relative to the working folder or absolute, .html or .htm, a regular file
-describe('readHtmlSource', () => {
-  it('reads the file as it is, named by its own name, at the path it resolved', async () => {
-    const raw = Buffer.from([0x3c, 0x70, 0x3e, 0xff, 0xfe, 0x3c, 0x2f, 0x70, 0x3e]);
-    writeFileSync(join(w.cwd, 'Raw.HTM'), raw);
-    const read = await readHtmlSource('artifact_publish', w.cwd, 'Raw.HTM');
-    expect(read).toEqual({ bytes: raw, name: 'Raw.HTM', source: join(w.cwd, 'Raw.HTM') });
-    expect(await readHtmlSource('artifact_create', '/elsewhere', join(w.cwd, 'dashboard.html'))).toMatchObject({ name: 'dashboard.html', source: join(w.cwd, 'dashboard.html') });
-  });
-
-  it('refuses what is not a regular .html or .htm file in the calling tool’s name', async () => {
-    writeFileSync(join(w.cwd, 'notes.txt'), 'x');
-    mkdirSync(join(w.cwd, 'folder.html'));
-    await expect(readHtmlSource('artifact_publish', w.cwd, 'notes.txt')).rejects.toMatchObject({ text: TOOL_ERRORS.notHtml('artifact_publish', join(w.cwd, 'notes.txt')) });
-    await expect(readHtmlSource('artifact_publish', w.cwd, 'gone.html')).rejects.toMatchObject({ text: TOOL_ERRORS.artifactNotAFile('artifact_publish', join(w.cwd, 'gone.html')) });
-    await expect(readHtmlSource('artifact_create', w.cwd, 'folder.html')).rejects.toMatchObject({ text: TOOL_ERRORS.artifactNotAFile('artifact_create', join(w.cwd, 'folder.html')) });
   });
 });

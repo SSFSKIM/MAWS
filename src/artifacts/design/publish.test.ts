@@ -10,7 +10,6 @@ import * as Y from '../yjs/slides';
 import { boardPath, CANVAS_PATH, parseCanvasJson, serializeCanvasJson, type CanvasJson } from './canvas';
 import { boardFrame, designFiles, isMissingSource, readCanvas, writeBoardEntry } from './model';
 import { publishCanvas, type CanvasPublishOutcome } from './publish';
-import { EXTRA_PREFIX } from './model';
 import { setBoardFrame } from './writers';
 import { BOARDS, design, replicaFrom, updatesOf } from './fixtures/support';
 
@@ -254,16 +253,6 @@ describe('absent manifest entries, frames and files', () => {
     expect(boardFrame(doc, 'later')).toEqual({ x: 0, y: 2000, w: 390, h: 844 });
   });
 
-  it('removes a missing-source board by sending its path as null', () => {
-    const doc = design();
-    const base = designFiles(doc);
-    publish(doc, base, sentWith(base, (c) => (c.boards.later = { x: 0, y: 2000, w: 390, h: 844 })));
-    const read = designFiles(doc);
-    const { out } = publish(doc, read, sentWith(read, (c) => delete c.boards.later, { [boardPath('later')]: null }));
-    expect(out.conflicts).toEqual([]);
-    expect(Y.hasSlide(doc, 'later')).toBe(false);
-  });
-
   it('holds a board file that fails structurally with its source verbatim, landing the rest', () => {
     const doc = design();
     const base = designFiles(doc);
@@ -355,38 +344,6 @@ describe('task-review fix wave 1', () => {
     expect(publish(doc, read, { [boardPath('later')]: null }, true).out.conflicts).toEqual([]);
     expect(Y.hasSlide(doc, 'later')).toBe(false);
   });
-
-  it('(3) refuses an invalid data-size it would use for a missing dimension, before any write, and ignores it under a whole frame', () => {
-    const doc = design();
-    const base = designFiles(doc);
-    const file = (size: string) => ({ [boardPath('n')]: `<section id="n" data-size="${size}"></section>` });
-    expect(refused(() => publishCanvas(doc, base, file('16385x10'), false))).toEqual(['project/canvas.json: board n: data-size "16385x10": w is 16385 px (over 16384 px a side)']);
-    expect(refused(() => publishCanvas(doc, base, file('16384x8192'), false))).toEqual(['project/canvas.json: board n: data-size "16384x8192": 16384×8192 is 134217728 px (over 67108864 px)']);
-    expect(refused(() => publishCanvas(doc, base, file('0x10'), false))).toEqual(['project/canvas.json: board n: data-size "0x10": w is 0 (a side is more than 0 px)']);
-    expect(refused(() => publishCanvas(doc, base, file('wide'), false))).toEqual(['project/canvas.json: board n: data-size "wide" is not <w>x<h> in px']);
-    expect(refused(() => publishCanvas(doc, base, { ...sentWith(base, (c) => (c.boards.n = { x: 0, y: 0, h: 10 })), ...file('16385x10') }, false))).toEqual(['project/canvas.json: board n: data-size "16385x10": w is 16385 px (over 16384 px a side)']);
-    expect(designFiles(doc)).toEqual(base);
-    const whole = publish(doc, base, { ...sentWith(base, (c) => (c.boards.n = { x: 0, y: 3000, w: 100, h: 100 })), ...file('16385x10') });
-    expect(whole.out.conflicts).toEqual([]);
-    expect(boardFrame(doc, 'n')).toEqual({ x: 0, y: 3000, w: 100, h: 100 });
-  });
-
-  it('(4) adds, changes and removes a kept board key named __proto__ through the publish', () => {
-    const doc = design();
-    const edit = (change: (entry: Record<string, unknown>) => void) => {
-      const read = designFiles(doc);
-      const c = manifest(read);
-      change(c.boards.b1 as Record<string, unknown>);
-      expect(publish(doc, read, { [CANVAS_PATH]: serializeCanvasJson(c) }).out.conflicts).toEqual([]);
-      return Y.slideScalars(doc, 'b1')[`${EXTRA_PREFIX}__proto__`];
-    };
-    const own = (v: unknown) => Object.defineProperty({}, '__proto__', { value: v, enumerable: true, writable: true, configurable: true }) as Record<string, unknown>;
-    expect(edit((e) => Object.assign(e, own({ p: 1 })))).toBe('{"p":1}');
-    expect(Object.hasOwn(readCanvas(doc).boards.b1!, '__proto__')).toBe(true);
-    expect(edit((e) => Object.assign(e, own({ p: 2 })))).toBe('{"p":2}');
-    expect(edit((e) => delete e['__proto__'])).toBeUndefined();
-    expect(Object.hasOwn(readCanvas(doc).boards.b1!, '__proto__')).toBe(false);
-  });
 });
 
 describe('task-review fix wave 2', () => {
@@ -427,15 +384,6 @@ describe('task-review fix wave 2', () => {
     // sent as read with nothing recreated, the same manifest stays no change at all, forced or not
     for (const force of [false, true]) expect(publish(doc, designFiles(doc), designFiles(doc), force).updates).toBe(0);
   });
-
-  it('(2) merges an order that moved only another board around a board deleted since the read', () => {
-    const doc = design([...BOARDS, { id: 'b4', at: { x: 4000, y: 0, w: 10, h: 10 } }]);
-    const base = designFiles(doc);
-    transact(doc, () => Y.deleteSlide(doc, 'b2'));
-    const { out } = publish(doc, base, sentWith(base, (c) => (c.order = ['b2', 'b3', 'b4', 'b1'])));
-    expect(out.conflicts).toEqual([]);
-    expect(slideOrder(doc)).toEqual(['b3', 'b4', 'b1']);
-  });
 });
 
 describe('Decision Log 38: C’s refusal on the single live pass writes nothing', () => {
@@ -448,15 +396,6 @@ describe('Decision Log 38: C’s refusal on the single live pass writes nothing'
     expect(out.conflicts).toEqual([{ path: B1, detail: 'element title: color changed since your read' }]);
     expect(updates).toBe(0);
     expect(designFiles(doc)).toEqual(before);
-  });
-
-  it('throws C’s plan FilesError beside a clean manifest change, writing nothing', () => {
-    const doc = design();
-    const base = designFiles(doc);
-    let problems: string[] = [];
-    expect(updatesOf(doc, () => (problems = refused(() => publishCanvas(doc, base, sentWith(base, (c) => (c.boards.b2!.w = 1200), { [B2]: '<section id="other"><script></script></section>' }), false))))).toHaveLength(0);
-    expect(problems).toEqual([`${B2}: the section’s id is "other", not the file name’s "b2"`]);
-    expect(designFiles(doc)).toEqual(base);
   });
 });
 

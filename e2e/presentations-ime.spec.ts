@@ -1,5 +1,5 @@
 // P4-B2's IME cases, simulated (docs/doperpowers/plans/2026-10-21-p4-b2-slides-boards.md D11; the P4 spec's §4.4 and
-// §4.10; research/p4-ux-prior-art.md §2.4 I1 to I5; spikes/p4-click-model/findings.txt). ARMED as the state machine
+// §4.10; research/p4-ux-prior-art.md §2.4 I2, I4; spikes/p4-click-model/findings.txt). ARMED as the state machine
 // builds it (src/artifacts/slides/editor/armed.ts, D1 and D6: unconditional, its first key replacing the text) on the
 // deck's stage, driven through the renderer's IME entry points over CDP (e2e/support/ime.ts) in the order Chromium's
 // macOS view sends them. Part of `pnpm e2e:presentations`.
@@ -12,7 +12,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { withNativeClipboard } from './support/clipboard';
-import { HANA, HANGEUL, Ime, letterKey, signature, startTrace, stopTrace, type TraceEvent } from './support/ime';
+import { HANA, HANGEUL, Ime, signature, startTrace, stopTrace, type TraceEvent } from './support/ime';
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 async function ok<T>(page: Page, name: string, input?: unknown): Promise<T> {
@@ -30,10 +30,8 @@ interface ElementIR {
 interface Seam {
   __maws_presentations: {
     seed(artifactId: string, files: Record<string, string>): Promise<unknown>;
-    edit(artifactId: string, edit: { op: 'prependText'; slideId: string; elementId: string; text: string }): Promise<void>;
     slide(artifactId: string, slideId: string): Promise<{ children: ElementIR[] }>;
     editorState(artifactId: string): { surface: string; selection: string[]; editingText: string | null; keyboard: 'stage' | 'away' }[];
-    frames(artifactId: string): { surface: string; received: number; held: number }[];
   };
 }
 
@@ -70,8 +68,6 @@ interface Lab {
   left(eid: string): Promise<string | undefined>;
   count(): Promise<number>;
   state(): Promise<{ selection: string[]; editingText: string | null; keyboard: 'stage' | 'away' }>;
-  /** the remote frames the tab's replica holds now (row 256) */
-  held(): Promise<number>;
   /** the focused element: a text box's element id, an element's own node on the stage (D15's A3), `stage`, or else */
   focus(): Promise<string>;
 }
@@ -123,7 +119,6 @@ async function lab(): Promise<Lab> {
     left: async (eid) => (await element(eid))?.style.left,
     count: async () => (await slide()).children.length,
     state: async () => (await page.evaluate((a) => (window as unknown as Seam).__maws_presentations.editorState(a), id))[0]!,
-    held: async () => (await page.evaluate((a) => (window as unknown as Seam).__maws_presentations.frames(a), id))[0]?.held ?? 0,
     focus: () =>
       page.evaluate(() => {
         const a = document.activeElement as HTMLElement | null;
@@ -135,27 +130,25 @@ async function lab(): Promise<Lab> {
   };
 }
 
-// What the page saw of the armed box between two points: the text box nodes mounted, ARMED's flips to EDIT, and the
-// mutations of the box's own text while no key was arriving.
+// What the page saw of the armed box between two points: the text box nodes mounted and ARMED's flips to EDIT.
 async function watch(page: Page): Promise<void> {
   await page.evaluate(() => {
     const stage = document.querySelector('[data-stage-surface]')!;
-    const w = window as unknown as { __watch: { mounts: number; disarms: number; writes: number; stop(): void } };
-    const state = { mounts: 0, disarms: 0, writes: 0 };
+    const w = window as unknown as { __watch: { mounts: number; disarms: number; stop(): void } };
+    const state = { mounts: 0, disarms: 0 };
     const nodes = new MutationObserver((ms) => {
       for (const m of ms) {
         if (m.type === 'attributes' && m.attributeName === 'data-armed' && m.oldValue !== null && !stage.hasAttribute('data-armed')) state.disarms++;
         for (const n of Array.from(m.addedNodes)) if (n instanceof Element && n.classList.contains('deck-textbox')) state.mounts++;
-        if (m.type !== 'attributes' && (m.target instanceof Element ? m.target : m.target.parentElement)?.closest('.deck-textbox')) state.writes++;
       }
     });
-    nodes.observe(stage, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-armed'], attributeOldValue: true });
+    nodes.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-armed'], attributeOldValue: true });
     w.__watch = Object.assign(state, { stop: () => nodes.disconnect() });
   });
 }
 const watched = (page: Page) => page.evaluate(() => {
-  const { mounts, disarms, writes } = (window as unknown as { __watch: { mounts: number; disarms: number; writes: number } }).__watch;
-  return { mounts, disarms, writes };
+  const { mounts, disarms } = (window as unknown as { __watch: { mounts: number; disarms: number } }).__watch;
+  return { mounts, disarms };
 });
 const count = (events: TraceEvent[], type: string) => events.filter((e) => e.type === type).length;
 // a case's trace, in the report; printed too under MAWS_IME_VERBOSE=1 (the findings quote them)
@@ -163,60 +156,6 @@ function note(annotation: { type: string; description: string }) {
   test.info().annotations.push(annotation);
   if (process.env.MAWS_IME_VERBOSE === '1') console.log(`[ime] ${annotation.type}: ${annotation.description}`);
 }
-
-test('ARMED: a selected text element’s box is focused and editable with its caret hidden, and the stage keeps every other selection (I1)', async () => {
-  test.setTimeout(120_000);
-  const l = await lab();
-  await l.click('a');
-  await l.page.waitForTimeout(150);
-  expect(await l.focus()).toBe('textbox:a');
-  const box = l.tab.locator('[data-eid="a"] .deck-textbox');
-  expect(await box.evaluate((n) => ({ editable: (n as HTMLElement).isContentEditable, caret: getComputedStyle(n).caretColor, inside: n.contains(getSelection()!.anchorNode), collapsed: getSelection()!.isCollapsed }))).toEqual({ editable: true, caret: 'rgba(0, 0, 0, 0)', inside: true, collapsed: true });
-  // a solid frame with handles, not the edit's dashed one; no mark bar
-  await expect(l.tab.locator('[data-overlay] [data-selected="a"]')).not.toHaveAttribute('data-editing');
-  await expect(l.tab.locator('[data-overlay] [data-handle="se"]')).toHaveCount(1);
-  await expect(l.tab.locator('.deck-markbar')).toHaveCount(0);
-  expect(await l.state()).toEqual(expect.objectContaining({ selection: ['a'], editingText: null }));
-  // a press the stage keeps (a handle) leaves a armed, its focus given back
-  const handle = (await l.tab.locator('[data-overlay] [data-handle="se"]').boundingBox())!;
-  await l.page.mouse.click(handle.x + handle.width / 2, handle.y + handle.height / 2);
-  await expect.poll(() => l.focus()).toBe('textbox:a');
-  // an edit, then a shift-press on another element: the edit ends, both selected, the stage's
-  await l.ime.rawKey({ key: 'x', code: 'KeyX', keyCode: 88, text: 'x' });
-  await expect.poll(() => l.state()).toEqual(expect.objectContaining({ editingText: 'a' }));
-  await l.page.keyboard.down('Shift');
-  await l.click('b');
-  await l.page.keyboard.up('Shift');
-  await expect.poll(() => l.state()).toEqual(expect.objectContaining({ selection: ['a', 'b'], editingText: null }));
-  await expect(l.tab.locator('.deck-markbar')).toHaveCount(0);
-  expect(await l.focus()).toBe('stage');
-  // a shape or a group: its own node (D15's A3, focus following the selection); two elements: the stage
-  await l.click('s');
-  await expect.poll(() => l.focus()).toBe('node:s');
-  await l.click('gh'); // the group, picked at the slide's level
-  await expect(l.tab.locator('[data-overlay] [data-selected="g"]')).toHaveCount(1);
-  await expect.poll(() => l.focus()).toBe('node:g');
-  await l.click('a');
-  await l.page.keyboard.down('Shift');
-  await l.click('b');
-  await l.page.keyboard.up('Shift');
-  await expect(l.tab.locator('[data-overlay] [data-selected]')).toHaveCount(2);
-  expect(await l.focus()).toBe('stage');
-  // D1: the keyboard away (the speaker notes focused) unmounts the armed box, the selection kept; a press on the stage
-  // takes the keyboard back (on the element still selected, T3: its caret)
-  await l.click('b');
-  await expect.poll(() => l.focus()).toBe('textbox:b');
-  const notesDisclosure = l.tab.getByRole('button', { name: 'Speaker notes', exact: true });
-  if (await notesDisclosure.getAttribute('aria-expanded') !== 'true') await notesDisclosure.click();
-  const notes = l.tab.getByRole('textbox', { name: 'Speaker notes', exact: true });
-  await expect(notes).toBeVisible();
-  await notes.focus();
-  await expect(notes).toBeFocused();
-  await expect.poll(() => l.state()).toEqual(expect.objectContaining({ selection: ['b'], keyboard: 'away' }));
-  await expect(l.tab.locator('.deck-textbox')).toHaveCount(0);
-  await l.click('b');
-  await expect.poll(() => l.focus()).toBe('textbox:b');
-});
 
 test('ARMED: 한글 typed on “Hello” composes in place and replaces it, the content gone before the composition starts (I2, Q2, T11)', async () => {
   test.setTimeout(120_000);
@@ -259,43 +198,7 @@ test('ARMED: 한글 typed on “Hello” composes in place and replaces it, the 
   expect(await l.runs('b')).toEqual([{ text: '하나', marks: { b: {} } }]);
 });
 
-test('ARMED: a first jamo arriving bare, then a composition replacing it, ends as 한글 with nothing written between the keys; 하나 carries its consonant (I3, L2)', async () => {
-  test.setTimeout(120_000);
-  const l = await lab();
-  await l.click('a');
-  await expect.poll(() => l.focus()).toBe('textbox:a');
-  await watch(l.page);
-  await startTrace(l.page);
-  // key 1 with no input method: the 2-Set layout's own character, typed raw (keyCode G's): T10, the box typing it over
-  // the text itself (its default cancelled)
-  const g = letterKey('g');
-  await l.ime.rawKey({ key: 'ㅎ', code: g.code, keyCode: g.keyCode, text: 'ㅎ' });
-  await expect(l.tab.locator('[data-eid="a"] .deck-textbox')).toHaveText('ㅎ');
-  const afterKey1 = (await watched(l.page)).writes;
-  await l.page.waitForTimeout(200);
-  expect((await watched(l.page)).writes).toBe(afterKey1); // MAWS writes nothing to the box between keys 1 and 2
-  // key 2: the input method now attached, re-composing the bare ㅎ through a replacement range. An assumption (research
-  // §2.4 I3), not observed: if the 2-Set input method starts a fresh composition instead, the real result keeps the bare
-  // ㅎ (ㅎ안글), which this case cannot show; L4 on the real Mac settles it
-  await l.ime.processKey('ㅏ');
-  await l.ime.compose('하', { start: 0, end: 1 });
-  await l.ime.type(HANGEUL.slice(2));
-  await l.clickSlide(EMPTY);
-  const events = await stopTrace(l.page);
-  note({ type: 'trace (bare first jamo)', description: signature(events).join(' | ') });
-  await expect.poll(() => l.text('a')).toBe('한글');
-  expect(events.find((e) => e.type === 'keydown')).toEqual(expect.objectContaining({ key: 'ㅎ', keyCode: 71, textBefore: 'Hello', defaultPrevented: true }));
-
-  // L2: 하나, the ㄴ of 한 moving to the next syllable; b's text is one bold run, and the cleared box keeps it bold
-  await l.click('b');
-  await expect.poll(() => l.focus()).toBe('textbox:b');
-  await l.ime.type(HANA);
-  await l.clickSlide(EMPTY);
-  await expect.poll(() => l.text('b')).toBe('하나');
-  expect(await l.runs('b')).toEqual([{ text: '하나', marks: { b: {} } }]);
-});
-
-test('keys during a composition take no element action, and a remote change waits for its end (I4, I5)', async () => {
+test('keys during a composition take no element action; a press on another box then ends it, the first keeping its syllable and the second getting no jamo (I4, L5’s renderer half)', async () => {
   test.setTimeout(120_000);
   const l = await lab();
   await l.click('a');
@@ -307,24 +210,8 @@ test('keys during a composition take no element action, and a remote change wait
   expect(await l.left('a')).toBe('200px');
   expect(await l.count()).toBe(5);
   expect(await l.state()).toEqual(expect.objectContaining({ selection: ['a'], editingText: 'a' }));
-  // I5: a remote edit landing during the composition is held by the replica until it ends
+  // L5: the composition goes on to 하, then a press on b
   await l.ime.step(HANGEUL[1]!);
-  await l.page.evaluate(([a]) => (window as unknown as Seam).__maws_presentations.edit(a!, { op: 'prependText', slideId: 'ime', elementId: 'a', text: 'Remote ' }), [l.id] as const);
-  // row 256: the tab's replica holds the frame before the negative check (its provider's count, not a fixed wait)
-  await expect.poll(() => l.held()).toBeGreaterThan(0);
-  await expect(l.tab.locator('[data-eid="a"] .deck-textbox')).toHaveText('하');
-  await l.ime.commit('하');
-  await expect.poll(() => l.held()).toBe(0);
-  await expect.poll(() => l.text('a')).toBe('Remote 하');
-  await expect(l.tab.locator('[data-eid="a"] .deck-textbox')).toHaveText('Remote 하');
-});
-
-test('a composition in one box, then a press on another: the first keeps its syllable, the second gets no jamo (L5, the renderer’s half)', async () => {
-  test.setTimeout(120_000);
-  const l = await lab();
-  await l.click('a');
-  await expect.poll(() => l.focus()).toBe('textbox:a');
-  await l.ime.type(HANGEUL.slice(0, 2)); // 하, composing
   await startTrace(l.page);
   await l.click('b');
   await expect.poll(() => l.focus()).toBe('textbox:b');

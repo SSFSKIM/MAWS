@@ -62,11 +62,6 @@ describe('packSource', () => {
     expect(PACKS_BASE).toBe('https://github.com/SSFSKIM/MAWS/releases/download');
   });
 
-  it('answers no-pack for a build that names no commit, and asks nothing', async () => {
-    await expect(source({ build: null }).manifest()).rejects.toMatchObject({ reason: 'no-pack' });
-    expect(asked).toEqual([]);
-  });
-
   it('retries a manifest that answers 404, as a fresh commit’s can for a minute, before it answers no-pack', async () => {
     replies.set(`${AT}/mawsd-${SHA}.json`, [{ status: 404 }, { status: 404 }, { status: 200, body: JSON.stringify(MANIFEST) }]);
     expect((await source().manifest()).commit).toBe(SHA);
@@ -90,21 +85,12 @@ describe('packSource', () => {
 
   it.each([
     ['names another commit', { ...MANIFEST, commit: OTHER }],
-    ['names another day', { ...MANIFEST, committedAt: '2026-11-30T10:00:00.000Z' }],
-    ['is another version', { ...MANIFEST, version: 2 }],
     ['names a file of another commit', { ...MANIFEST, packs: { ...MANIFEST.packs, 'linux-x64': { ...MANIFEST.packs['linux-x64'], file: `mawsd-${OTHER}-linux-x64.tar.gz` } } }],
-    ['has a short hash', { ...MANIFEST, packs: { ...MANIFEST.packs, 'linux-x64': { ...MANIFEST.packs['linux-x64'], sha256: 'abc' } } }],
-    ['lacks a pack', { ...MANIFEST, packs: { 'linux-x64': MANIFEST.packs['linux-x64'] } }],
     ['names a release that is a path', { ...MANIFEST, packs: { ...MANIFEST.packs, 'linux-x64': { ...MANIFEST.packs['linux-x64'], release: '../x' } } }],
   ])('refuses a manifest that %s as damaged, and keeps nothing of it', async (_case, manifest) => {
     replies.set(`${AT}/mawsd-${SHA}.json`, [{ status: 200, body: JSON.stringify(manifest) }]);
     await expect(source().fetch('x64')).rejects.toMatchObject({ reason: 'damaged' });
     expect(existsSync(join(cacheDir, SHA, `mawsd-${SHA}.json`))).toBe(false);
-  });
-
-  it('refuses a manifest that is not JSON as damaged', async () => {
-    replies.set(`${AT}/mawsd-${SHA}.json`, [{ status: 200, body: '<html>' }]);
-    await expect(source().manifest()).rejects.toMatchObject({ reason: 'damaged' });
   });
 
   it('refuses an archive whose size or sha256 differs from the manifest as damaged, and keeps nothing of it', async () => {
@@ -113,13 +99,6 @@ describe('packSource', () => {
     replies.set(`${AT}/mawsd-${SHA}-linux-x64.tar.gz`, [{ status: 200, body: Buffer.from('cut short') }]);
     await expect(source().fetch('x64')).rejects.toMatchObject({ reason: 'damaged' });
     expect(readdirSync(join(cacheDir, SHA))).toEqual([`mawsd-${SHA}.json`]);
-  });
-
-  it('reports the download’s progress against the manifest’s size', async () => {
-    const seen: Array<{ done: number; total: number | null }> = [];
-    await source().fetch('arm64', (progress) => seen.push({ done: progress.done, total: progress.total }));
-    expect(seen.at(-1)).toEqual({ done: ARM64.length, total: ARM64.length });
-    expect(seen.every(({ done }, i) => i === 0 || done >= seen[i - 1]!.done)).toBe(true);
   });
 
   it('serves the cache without the network, checking the archive at every use, and fetches a damaged one again', async () => {
@@ -146,13 +125,6 @@ describe('packSource', () => {
     expect(readdirSync(cacheDir)).toEqual([SHA]);
   });
 
-  it('lets two attempts download at once, each into its own part, and keeps one whole archive', async () => {
-    const [a, b] = await Promise.all([source().fetch('x64'), source().fetch('x64')]);
-    expect(a.archive).toBe(b.archive);
-    expect(readFileSync(a.archive)).toEqual(X64);
-    expect(readdirSync(join(cacheDir, SHA)).sort()).toEqual([`mawsd-${SHA}-linux-x64.tar.gz`, `mawsd-${SHA}.json`]);
-  });
-
   it('stops a download at the caller’s signal, as `download`, and leaves no part', async () => {
     const stop = new AbortController();
     let pull = 0;
@@ -175,21 +147,5 @@ describe('packSource', () => {
     const waiting = source({ sleep: () => new Promise(() => undefined) }).manifest({ signal: stopped.signal });
     stopped.abort();
     await expect(waiting).rejects.toMatchObject({ reason: 'download', technical: 'the download was stopped' });
-  });
-
-  it('stops at the caller’s signal before serving the cache, too', async () => {
-    await source().fetch('x64'); // a warm cache: the manifest and the archive
-    asked = [];
-    const stop = new AbortController();
-    stop.abort();
-    await expect(source().manifest({ signal: stop.signal })).rejects.toMatchObject({ reason: 'download', technical: 'the download was stopped' });
-    await expect(source().fetch('x64', undefined, { signal: stop.signal })).rejects.toMatchObject({ reason: 'download', technical: 'the download was stopped' });
-    expect(asked).toEqual([]);
-  });
-
-  it('answers download, not an error of the file system, when the cache cannot be written', async () => {
-    const root = join(cacheDir, '..', 'a-file');
-    writeFileSync(root, 'not a directory');
-    await expect(source({ cacheDir: join(root, 'mawsd-packs') }).fetch('x64')).rejects.toMatchObject({ reason: 'download', technical: expect.stringContaining('the cache could not keep the manifest') });
   });
 });

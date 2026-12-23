@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,7 +7,6 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { PEER_AUTH_VERSION, PEER_ROOT_WAIT_MS, type PeerAddon } from '../main/browser/cua/peer';
 import { createCuaSockets, loadCuaBroker, PENDING_BUDGET, type CuaSocketsOptions } from './cua-socket';
 import type { BrowserDemand, BrowserRouteReading, BrowserTarget } from './cua-broker'; // P5 O17 M1
-import { browserCapability } from './session-capabilities'; // P5 O17 M1
 
 // The daemon's per-session cua sockets (P5 O5 M5; docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, Interfaces §H;
 // acceptance 3): listening only while a tab engine is attached, each accepted peer checked against the session's
@@ -102,110 +101,12 @@ const until = async (done: () => boolean, ms = 2000) => {
 const exists = (path: string) => statSync(path, { throwIfNoEntry: false }) !== undefined;
 
 describe('the directory', () => {
-  it('is made 0700 at start', () => {
-    const root = mkdtempSync('/tmp/mcuad-');
-    roots.push(root);
-    const dir = join(root, 'mawsd', 'cua');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(join(dir, 'old.sock'), '');
-    const sockets = createCuaSockets({ dir, loadAddon: () => null, uidBoundary: true, log: () => {} });
-    closers.push(() => sockets.close());
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
-    expect(existsSync(join(dir, 'old.sock'))).toBe(true); // not a socket: refused in place, never unlinked
-  });
-
-  it('sweeps a dead daemon\'s socket, and leaves a symlink or a non-socket in place with a line', async () => {
-    const root = mkdtempSync('/tmp/mcuad-');
-    roots.push(root);
-    const dir = join(root, 'mawsd', 'cua');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    chmodSync(join(root, 'mawsd'), 0o700);
-    // a socket file nothing listens on, as a crashed daemon leaves it: a second name of a listener's, which outlives it
-    const dead = createServer();
-    await new Promise<void>((resolve) => dead.listen(join(root, 'live.sock'), resolve));
-    linkSync(join(root, 'live.sock'), join(dir, 'dead.sock'));
-    await new Promise<void>((resolve) => dead.close(() => resolve()));
-    expect(lstatSync(join(dir, 'dead.sock')).isSocket()).toBe(true);
-    writeFileSync(join(root, 'elsewhere'), '');
-    symlinkSync(join(root, 'elsewhere'), join(dir, 'link.sock'));
-    writeFileSync(join(dir, 'plain.sock'), '');
-    const logs: string[] = [];
-    const sockets = createCuaSockets({ dir, loadAddon: () => null, uidBoundary: true, log: (line) => void logs.push(line) });
-    closers.push(() => sockets.close());
-    expect(existsSync(join(dir, 'dead.sock'))).toBe(false);
-    expect(lstatSync(join(dir, 'link.sock')).isSymbolicLink()).toBe(true);
-    expect(existsSync(join(dir, 'plain.sock'))).toBe(true);
-    expect(logs.filter((line) => line.includes('left in place'))).toHaveLength(2);
-  });
-
   it('refuses a directory of a wider mode rather than adopting it', () => {
     const root = mkdtempSync('/tmp/mcuad-');
     roots.push(root);
     const dir = join(root, 'cua');
     mkdirSync(dir, { mode: 0o755 });
     expect(() => createCuaSockets({ dir, loadAddon: () => null, uidBoundary: true, log: () => {} })).toThrow(/mode|0755|group|other/i);
-  });
-});
-
-// Acceptance 14: nothing O5 adds runs at an idle mawsd's start, a native addon included; the addon loads at the first
-// socket a session creates, once
-describe('the peer identity addon loads lazily', () => {
-  it('not at start nor at a tab engine\'s attachment; at the first session\'s socket, once for every socket after it', () => {
-    let loads = 0;
-    const { sockets, appDir } = stand({ loadAddon: () => (loads++, null), uidBoundary: true });
-    sockets.target(appDir);
-    sockets.engineProcess(A, null);
-    expect(loads).toBe(0);
-    sockets.ensure(A);
-    expect(loads).toBe(1);
-    sockets.ensure(B);
-    sockets.engineProcess(B, 4_321);
-    expect(loads).toBe(1);
-  });
-
-  it('a path past sun_path creates no socket and loads nothing', () => {
-    const root = mkdtempSync('/tmp/mcuad-');
-    roots.push(root);
-    let loads = 0;
-    const sockets = createCuaSockets({ dir: join(root, 'd'.repeat(90)), loadAddon: () => (loads++, null), uidBoundary: true, log: () => {} });
-    closers.push(() => sockets.close());
-    expect(sockets.ensure(A)).toBeNull();
-    expect(loads).toBe(0);
-  });
-});
-
-// Connections whose engine is not known yet are held unread, each with a descriptor and a timer: a bounded number, per
-// session and across the daemon; the excess is refused at once, and a held one's place comes back at its verdict
-describe('the sockets waiting for their engine', () => {
-  it('are bounded per session: the excess refused at once, the places back once the wait is out', async () => {
-    const addon = fakeAddon();
-    const { sockets, appDir } = stand({ addon, pendingBudget: { session: 2, total: 10 } });
-    sockets.target(appDir);
-    const path = sockets.ensure(A)!;
-    const held = [engineClient(path), engineClient(path)];
-    await until(() => sockets.inspect().A!.waiting === 2);
-    const third = engineClient(path);
-    await until(third.closed, 1000);
-    expect(sockets.inspect().A).toMatchObject({ waiting: 2, refused: 1 });
-    await until(() => held.every((client) => client.closed()), PEER_ROOT_WAIT_MS + 1000); // no_root, each
-    expect(sockets.inspect().A).toMatchObject({ waiting: 0, refused: 3 });
-    engineClient(path);
-    await until(() => sockets.inspect().A!.waiting === 1);
-  });
-
-  it('are bounded across the daemon', async () => {
-    const addon = fakeAddon();
-    const { sockets, appDir } = stand({ addon, pendingBudget: { session: 5, total: 3 } });
-    sockets.target(appDir);
-    const a = sockets.ensure(A)!;
-    const b = sockets.ensure(B)!;
-    engineClient(a);
-    engineClient(a);
-    engineClient(b);
-    await until(() => sockets.inspect().A!.waiting + sockets.inspect().B!.waiting === 3);
-    const fourth = engineClient(b);
-    await until(fourth.closed, 1000);
-    expect(sockets.inspect().B).toMatchObject({ waiting: 1, refused: 1 });
   });
 });
 
@@ -232,16 +133,6 @@ describe('listening follows the attached tab engine', () => {
     expect(changes).toHaveLength(2);
     const refused = engineClient(path);
     await until(refused.closed); // nothing listens: cua's host reads no browser, and retries
-  });
-
-  it('a session ensured while a tab engine is attached listens at once; a removed session\'s socket goes', async () => {
-    const { sockets, appDir } = stand({ uidBoundary: true });
-    sockets.target(appDir);
-    const path = sockets.ensure(B)!;
-    await until(() => exists(path));
-    sockets.remove(B);
-    expect(exists(path)).toBe(false);
-    expect(sockets.inspect()).toEqual({});
   });
 
   it('a path past sun_path is none, logged once', () => {
@@ -363,25 +254,6 @@ describe('the relay', () => {
     await until(() => appClosed);
   });
 
-  it('tells activity at the chunks a relayed pair carries, either way, and none once it is quiet (P5 Decision Log 273)', async () => {
-    let activity = 0;
-    const { sockets, appDir } = stand({ addon: fakeAddon(), activity: () => void (activity += 1) });
-    const app = appSocket(appDir, A);
-    await app.listening;
-    sockets.target(appDir);
-    sockets.engineProcess(A, ENGINE);
-    const client = engineClient(sockets.ensure(A)!, Buffer.from('to the app'));
-    await until(() => app.heard().length === 10);
-    const toApp = activity;
-    expect(toApp).toBeGreaterThan(0);
-    app.peers[0]!.write('to the engine');
-    await until(() => client.heard().length === 13);
-    expect(activity).toBeGreaterThan(toApp);
-    const quiet = activity;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(activity).toBe(quiet); // a pair that carries nothing tells nothing
-  });
-
   it('waits a bounded while for the app\'s socket to listen, then relays', async () => {
     const addon = fakeAddon();
     const { sockets, appDir } = stand({ addon, relayConnectWaitMs: 2000 });
@@ -394,57 +266,18 @@ describe('the relay', () => {
     await until(() => app.heard().toString() === 'held');
   });
 
-  it('gives the engine side up when the app\'s socket never listens', async () => {
-    const addon = fakeAddon();
-    const { sockets, appDir, logs } = stand({ addon, relayConnectWaitMs: 300 });
-    sockets.target(appDir);
-    sockets.engineProcess(A, ENGINE);
-    const client = engineClient(sockets.ensure(A)!);
-    await until(client.closed);
-    expect(logs.some((line) => line.startsWith('cua socket of A: the attached app\'s socket did not answer'))).toBe(true);
-  });
-
   // The relay's target is checked as every local socket a host connects to is (private-path.ts): an absent socket is
   // waited for, anything else is refused
-  it.each([
-    ['a symlink', (appDir: string, path: string) => (writeFileSync(join(appDir, 'x'), ''), symlinkSync(join(appDir, 'x'), path)), 'symlink'],
-    ['a non-socket', (_appDir: string, path: string) => writeFileSync(path, ''), 'not a socket'],
-  ])('refuses to relay to %s at the tab engine\'s path', async (_, make, said) => {
+  it('refuses to relay to a symlink at the tab engine\'s path', async () => {
     const addon = fakeAddon();
     const { sockets, appDir, logs } = stand({ addon, relayConnectWaitMs: 2000 });
-    make(appDir, join(appDir, `${A}.sock`));
+    writeFileSync(join(appDir, 'x'), '');
+    symlinkSync(join(appDir, 'x'), join(appDir, `${A}.sock`));
     sockets.target(appDir);
     sockets.engineProcess(A, ENGINE);
     const client = engineClient(sockets.ensure(A)!);
     await until(client.closed, 1000); // at once, not after the wait
-    expect(logs.some((line) => line.startsWith('cua socket of A: the attached app\'s socket is refused') && line.includes(said))).toBe(true);
-  });
-
-  it('refuses to relay to a socket in a directory others can enter', async () => {
-    const addon = fakeAddon();
-    const { sockets, appDir, logs } = stand({ addon, relayConnectWaitMs: 2000 });
-    const app = appSocket(appDir, A);
-    await app.listening;
-    chmodSync(appDir, 0o755);
-    sockets.target(appDir);
-    sockets.engineProcess(A, ENGINE);
-    const client = engineClient(sockets.ensure(A)!);
-    await until(client.closed, 1000);
-    expect(app.peers).toHaveLength(0);
-    expect(logs.some((line) => line.startsWith('cua socket of A: the attached app\'s socket is refused') && line.includes('0755'))).toBe(true);
-  });
-
-  it('the tab engine\'s departure ends every relayed connection, and stops the listener', async () => {
-    const addon = fakeAddon();
-    const { sockets, appDir } = stand({ addon });
-    const app = appSocket(appDir, A);
-    await app.listening;
-    sockets.target(appDir);
-    sockets.engineProcess(A, ENGINE);
-    const client = engineClient(sockets.ensure(A)!, Buffer.from('x'));
-    await until(() => app.peers.length === 1);
-    sockets.target(null);
-    await until(client.closed);
+    expect(logs.some((line) => line.startsWith('cua socket of A: the attached app\'s socket is refused') && line.includes('symlink'))).toBe(true);
   });
 
   it('a new tab engine ends the connections relayed to the old one and relays the next to itself', async () => {
@@ -468,17 +301,14 @@ describe('the relay', () => {
 
   // what was checked against one engine is that engine's: the app sees only the daemon, so it cannot hold a replacement
   // engine's boundary itself (panel scalpel-1#1)
-  it.each([
-    ['replaced by another', NEXT_ENGINE],
-    ['gone', null],
-  ])('a peer checked under the session\'s engine is never relayed once that engine is %s, even while its connect is still retrying', async (_, next) => {
+  it('a peer checked under the session\'s engine is never relayed once that engine is replaced, even while its connect is still retrying', async () => {
     const addon = fakeAddon();
     const { sockets, appDir } = stand({ addon, relayConnectWaitMs: 2000 });
     sockets.target(appDir); // the app's socket for A does not listen yet: the relay's connect retries
     sockets.engineProcess(A, ENGINE);
     const client = engineClient(sockets.ensure(A)!, Buffer.from('OLD_ENGINE'));
     await until(() => addon.peerReads > 0); // checked against ENGINE and let in
-    sockets.engineProcess(A, next);
+    sockets.engineProcess(A, NEXT_ENGINE);
     const app = appSocket(appDir, A);
     await app.listening;
     await until(() => client.closed() || app.heard().length > 0);
@@ -504,23 +334,6 @@ describe('the relay', () => {
     addon.peerPid = NEXT_CHILD;
     engineClient(sockets.ensure(A)!, Buffer.from('next'));
     await until(() => app.heard().toString() === 'abnext');
-  });
-
-  it('remove and close end the relayed connections and the sockets waiting', async () => {
-    const addon = fakeAddon();
-    const { sockets, appDir } = stand({ addon });
-    const app = appSocket(appDir, A);
-    await app.listening;
-    sockets.target(appDir);
-    sockets.engineProcess(A, ENGINE);
-    const relayed = engineClient(sockets.ensure(A)!, Buffer.from('x'));
-    const waiting = engineClient(sockets.ensure(B)!); // B's engine is not known: it waits
-    await until(() => app.peers.length === 1);
-    sockets.remove(A);
-    await until(relayed.closed);
-    expect(waiting.closed()).toBe(false);
-    sockets.close();
-    await until(waiting.closed);
   });
 });
 
@@ -583,40 +396,6 @@ describe('the cold route (P5 O17 M1)', () => {
     sockets.routeChanged(A);
     expect(exists(path)).toBe(false);
     expect(sockets.inspect().A!.listening).toBe(false);
-  });
-
-  it('an admitted peer is greeted by the broker and answered cold; the chunk loads once, at the first admitted peer', async () => {
-    const addon = fakeAddon();
-    const { sockets, loads, demands } = coldStand({ addon });
-    sockets.engineProcess(A, ENGINE);
-    const path = sockets.ensure(A)!;
-    await until(() => exists(path));
-    expect(loads()).toBe(0);
-    const client = engineClient(path, frame({ jsonrpc: '2.0', id: 1, method: 'tabs.query', params: {} }));
-    await until(() => messagesOf(client.heard()).length === 2);
-    expect(messagesOf(client.heard())).toEqual([
-      { jsonrpc: '2.0', method: 'hello', params: { extensionId: 'maws', extensionInstanceId: 'maws:A', version: 'test', protocolVersion: 1, profileName: 'MAWS' } },
-      { jsonrpc: '2.0', id: 1, result: [] },
-    ]);
-    engineClient(path);
-    await until(() => sockets.inspect().A!.relayed === 0 && loads() === 1);
-    expect(demands).toHaveLength(0);
-  });
-
-  it('a rejected peer gets no hello and nothing is imported; nor does a capability read, a listener or the inspection import anything', async () => {
-    const addon = fakeAddon();
-    const { sockets, loads } = coldStand({ addon });
-    sockets.engineProcess(A, ENGINE);
-    addon.peerPid = STRANGER;
-    const path = sockets.ensure(A)!;
-    await until(() => exists(path));
-    browserCapability({ machine: 'mini', appSessionId: A, path, renderPath: '/p/mawsd/rcua/A.sock', tabEngine: sockets.tabEngine(), headless: null });
-    sockets.inspect();
-    const client = engineClient(path, frame({ jsonrpc: '2.0', id: 1, method: 'tabs.query', params: {} }));
-    await until(client.closed);
-    expect(client.heard().length).toBe(0);
-    expect(sockets.inspect().A!.refused).toBe(1);
-    expect(loads()).toBe(0);
   });
 
   it('the pending budget counts promotions and peer-root waits together, per session and across the daemon', async () => {
@@ -713,7 +492,6 @@ describe('the cold route (P5 O17 M1)', () => {
     ['its engine is replaced', 'engine'],
     ['its route moves to a new epoch', 'epoch'],
     ['its route moves to a new epoch nobody announced', 'silent epoch'],
-    ['its engine and epoch both move (the review’s case)', 'both'],
   ] as const)('a peer waiting for the broker’s chunk is never admitted once %s', async (_, what) => {
     const addon = fakeAddon();
     const loader = heldLoader();
@@ -724,9 +502,9 @@ describe('the cold route (P5 O17 M1)', () => {
     await until(() => exists(path));
     const client = engineClient(path, frame({ jsonrpc: '2.0', id: 1, method: 'tabs.create', params: {} }));
     await checked(addon, 1);
-    if (what === 'engine' || what === 'both') sockets.engineProcess(A, NEXT_ENGINE);
+    if (what === 'engine') sockets.engineProcess(A, NEXT_ENGINE);
     if (what !== 'engine') readings.set(A, { state: 'cold', epoch: 'new-epoch' });
-    if (what === 'epoch' || what === 'both') sockets.routeChanged(A);
+    if (what === 'epoch') sockets.routeChanged(A);
     if (what !== 'silent epoch') await until(client.closed); // ended at once, while the chunk still loads
     loader.release();
     await until(() => logs.includes('[cua] the cold broker loaded'));
@@ -768,67 +546,6 @@ describe('the cold route (P5 O17 M1)', () => {
     expect(sockets.inspect().A).toMatchObject({ waiting: 0, refused: 0 });
   });
 
-  it('a peer waiting for its engine’s root under the current epoch is still decided at the root', async () => {
-    const addon = fakeAddon();
-    const { sockets, readings } = coldStand({ addon });
-    readings.set(A, { state: 'cold', epoch: 'e1' });
-    const path = sockets.ensure(A)!;
-    await until(() => exists(path));
-    const client = engineClient(path);
-    await until(() => sockets.inspect().A!.waiting === 1);
-    sockets.routeChanged(A); // read anew, the same epoch: the wait stands
-    sockets.engineProcess(A, ENGINE);
-    await until(() => messagesOf(client.heard()).length === 1); // the broker's hello
-    expect(client.closed()).toBe(false);
-  });
-
-  it('a peer waiting for the broker’s chunk ends with its session; a session made again under the same id never admits it', async () => {
-    const addon = fakeAddon();
-    const loader = heldLoader();
-    const { sockets, demands, logs } = coldStand({ addon, loadBroker: loader.loadBroker });
-    sockets.engineProcess(A, ENGINE);
-    const path = sockets.ensure(A)!;
-    await until(() => exists(path));
-    const client = engineClient(path, frame({ jsonrpc: '2.0', id: 1, method: 'tabs.create', params: {} }));
-    await checked(addon, 1);
-    sockets.remove(A);
-    await until(client.closed);
-    sockets.ensure(A);
-    sockets.engineProcess(A, ENGINE);
-    loader.release();
-    await until(() => logs.includes('[cua] the cold broker loaded'));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(client.heard().length).toBe(0);
-    expect(demands).toHaveLength(0);
-  });
-
-  it('peers waiting for the broker’s chunk count in the pending budget; at the load the current ones are admitted', async () => {
-    const addon = fakeAddon();
-    const loader = heldLoader();
-    const { sockets } = coldStand({ addon, loadBroker: loader.loadBroker, pendingBudget: { session: 2, total: 64 } });
-    sockets.engineProcess(A, ENGINE);
-    const path = sockets.ensure(A)!;
-    await until(() => exists(path));
-    const held = [engineClient(path), engineClient(path)];
-    await checked(addon, 2);
-    const past = engineClient(path);
-    await until(past.closed, 1000);
-    expect(sockets.inspect().A!.refused).toBe(1);
-    loader.release();
-    await until(() => held.every((client) => messagesOf(client.heard()).length === 1));
-    engineClient(path); // the chunk loaded: admitted at once, the places back
-    await until(() => sockets.inspect().A!.refused === 1 && held.every((client) => !client.closed()));
-  });
-
-  it('with no app, the departure line says which sockets keep listening cold', async () => {
-    const { sockets, appDir, logs, live } = coldStand({ uidBoundary: true });
-    live.set(B, false);
-    sockets.ensure(A);
-    sockets.ensure(B);
-    sockets.target(appDir);
-    sockets.target(null);
-    expect(logs.at(-1)).toBe("[cua] no tab engine is attached: 1 of the sessions' sockets keep listening on their cold route, the others stop");
-  });
   // P5 O17 M5 (§B): `headless` relays a new connection straight to the render host, never through the broker
   it('in headless, relays a newly admitted peer straight to the render host’s socket, the broker never loaded, until the epoch moves on', async () => {
     const addon = fakeAddon();

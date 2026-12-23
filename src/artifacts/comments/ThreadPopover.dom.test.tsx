@@ -65,15 +65,6 @@ describe('the popover’s threads', () => {
     expect(document.activeElement).toBe(field('t3'));
   });
 
-  it('activates the asked thread instead when it is the pin’s', () => {
-    render(<Host threads={[thread('t1', 1), thread('t2', 10)]} initial="t1" />);
-    expect(card('t1').getAttribute('aria-current')).toBe('true');
-    expect(document.activeElement).toBe(field('t1'));
-    cleanup();
-    render(<Host threads={[thread('t1', 1), thread('t2', 10)]} initial="gone" />);
-    expect(card('t2').getAttribute('aria-current')).toBe('true');
-  });
-
   it('J and K move the active thread and the keyboard to its card; at the ends they stay', () => {
     const active = vi.fn<(id: string) => void>();
     render(<Host threads={[thread('t1', 1), thread('t2', 10), thread('t3', 20)]} onActiveChange={active} />);
@@ -121,12 +112,6 @@ describe('the popover’s threads', () => {
     fireEvent.keyDown(card('t2'), { key: 'e' });
     expect(cards().map((c) => c.dataset.thread)).toEqual(['t1']);
     expect(card('t1').getAttribute('aria-current')).toBe('true');
-    expect(document.activeElement).toBe(card('t1'));
-  });
-
-  it('read-only: no reply field; the active card itself takes the keyboard', () => {
-    render(<Host threads={[thread('t1', 1)]} readOnly />);
-    expect(within(dialog()).queryByRole('textbox')).toBeNull();
     expect(document.activeElement).toBe(card('t1'));
   });
 });

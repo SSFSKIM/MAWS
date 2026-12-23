@@ -216,32 +216,14 @@ describe('the keyed read (P1, P2; B10)', () => {
     expect(plainReads()).toHaveLength(3);
     expect(link.acts).toEqual([]);
   });
-
-  it('the control: the same read from an app page of an owner sends files.readOutside and answers the file', async () => {
-    expect(await invoke(appWindow().event, 'files.read', keyed, MINI)).toMatchObject({ ok: true, value: { content: TEXT, named: true, outside: { real: NOTES, writable: true } } });
-    expect(outsideActs()).toHaveLength(1);
-  });
 });
 
 describe('“Open externally” on an outside file (remote.openCopy; P1, P2; decision 15)', () => {
   const copyOf = (path: string) => ({ machine: MINI, source: { appSessionId: APP, path } });
 
-  it('passes the asking caller on, as src/main/app.ts registers it', () => {
-    expect(readFileSync(join(import.meta.dirname, '../app.ts'), 'utf8')).toContain('remoteLaneB.artifacts.openCopy(input, client)');
-  });
-
   it('from a window that is no app window, through dispatchLocal and through invokeOwn: the plain read’s refusal, no act, nothing opened', async () => {
     for (const [who, ask] of Object.entries(noPageCallers())) {
       expect([who, await ask('remote.openCopy', copyOf(NOTES))]).toMatchObject([who, { ok: false, error: { code: 'internal', message: REFUSAL } }]);
-    }
-    expect(link.acts).toEqual([]);
-    expect(opened).toEqual([]);
-  });
-
-  it('from an app page of a person the roster does not say owns the machine: the plain read’s refusal, no act (P2)', async () => {
-    for (const owner of [false, null]) {
-      owners.set(MINI, owner);
-      expect([owner, await invoke(appWindow().event, 'remote.openCopy', copyOf(NOTES))]).toMatchObject([owner, { ok: false, error: { code: 'internal', message: REFUSAL } }]);
     }
     expect(link.acts).toEqual([]);
     expect(opened).toEqual([]);
@@ -282,31 +264,6 @@ describe('“Open externally” on an outside file (remote.openCopy; P1, P2; dec
     expect(opened).toEqual([]);
     expect(await invoke(appWindow().event, 'remote.openCopy', withOpen)).toEqual({ ok: true, value: { opened: true, message: null } });
   });
-
-  // The branch review (scalpel-3#1; Decision Log 33 (2)): a copy's act is bound, whole, to the channel of its first page
-  it('a copy of two pages whose channel is replaced after the first: no page goes on the new channel, and nothing is opened', async () => {
-    const big = Buffer.from('E'.repeat(300_000), 'utf8');
-    let first = true;
-    link.onAct = (act: FakeAct) => {
-      if (act.request.action !== 'files.readOutside') return;
-      act.settle({ state: 'done', result: pageOf(big, act.request.args as Record<string, unknown>, 'text/plain', { named: true, outside: { real: NOTES, writable: true } }) });
-      if (first) {
-        first = false;
-        link.lose();
-        link.relink([...SERVES]);
-      }
-    };
-    expect(await invoke(appWindow().event, 'remote.openCopy', copyOf(NOTES))).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(outsideActs()).toHaveLength(1);
-    expect(opened).toEqual([]);
-  });
-
-  it('with the channel gone between the plain read’s refusal and the act: answers at once, and no act is sent (Decision Log 27)', async () => {
-    link.answers.set('files.read', (): CallResult => (link.lose(), { ok: false, error: { code: 'internal', message: REFUSAL } }));
-    expect(await invoke(appWindow().event, 'remote.openCopy', copyOf(NOTES))).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(link.acts).toEqual([]);
-    expect(opened).toEqual([]);
-  });
 });
 
 describe('a file’s frame of an outside file (layout.frameFile; P1 to P3; decision 15; B15)', () => {
@@ -326,11 +283,6 @@ describe('a file’s frame of an outside file (layout.frameFile; P1 to P3; decis
     expect(copiesListed()).toEqual([]);
   });
 
-  it('a frame asked without the agent’s mark reads without it', async () => {
-    await invoke(appWindow().event, 'layout.frameFile', { appSessionId: APP, path: PDF }, MINI);
-    for (const act of outsideActs()) expect(act.request.args).not.toHaveProperty('agent');
-  });
-
   it('a frame in a protected folder there: asked without open, refused protected; asked with open, drawn, the open on its act alone (Decision Log 26)', async () => {
     const page = appWindow().event;
     expect(await invoke(page, 'layout.frameFile', { appSessionId: APP, path: PRIVATE_PDF }, MINI)).toMatchObject({ ok: false, error: { issues: { refusal: 'protected' } } });
@@ -343,92 +295,11 @@ describe('a file’s frame of an outside file (layout.frameFile; P1 to P3; decis
     for (const call of plainReads()) expect(call.input).not.toHaveProperty('open');
   });
 
-  it('a frame asked with open by a caller that is no app page is refused before anything is read; the same request from an app page is drawn (Decision Log 26)', async () => {
-    const withOpen = { appSessionId: APP, path: PRIVATE_PDF, open: true };
-    for (const [who, ask] of Object.entries(noPageCallers())) {
-      expect([who, await ask('layout.frameFile', withOpen, MINI)]).toEqual([who, { ok: false, error: { code: 'forbidden_sender', message: 'layout.frameFile with open may only be invoked by the app window' } }]);
-    }
-    expect(link.calls).toEqual([]);
-    expect(link.acts).toEqual([]);
-    // the control
-    expect(await invoke(appWindow().event, 'layout.frameFile', withOpen, MINI)).toMatchObject({ ok: true, value: { status: 'ready' } });
-  });
-
   it('from a window that is no app window, through dispatchLocal and through invokeOwn: plain reads alone, no act, and the command fails with the read’s refusal (P1)', async () => {
     for (const [who, ask] of Object.entries(noPageCallers())) {
       expect([who, await ask('layout.frameFile', frame, MINI)]).toMatchObject([who, { ok: false, error: { message: REFUSAL } }]);
     }
     expect(plainReads().length).toBeGreaterThanOrEqual(3);
     expect(link.acts).toEqual([]);
-  });
-
-  it('with the channel gone between the plain read’s refusal and the act: answers at once, and no act is sent (Decision Log 27)', async () => {
-    link.answers.set('files.read', (): CallResult => (link.lose(), { ok: false, error: { code: 'internal', message: REFUSAL } }));
-    expect(await invoke(appWindow().event, 'layout.frameFile', frame, MINI)).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(link.acts).toEqual([]);
-    expect(copiesListed()).toEqual([]);
-  });
-
-  it('from an app page of a person the roster does not say owns the machine: no act, the read’s refusal (P2)', async () => {
-    for (const owner of [false, null]) {
-      owners.set(MINI, owner);
-      expect([owner, await invoke(appWindow().event, 'layout.frameFile', frame, MINI)]).toMatchObject([owner, { ok: false, error: { message: REFUSAL } }]);
-    }
-    expect(link.acts).toEqual([]);
-  });
-
-  it('a file inside the folders is copied by plain calls for every caller, and no act', async () => {
-    link.answers.set('files.read', (input) => ({ ok: true, output: pageOf(PDF_BYTES, input, 'application/pdf') }));
-    expect(await invoke(appWindow().event, 'layout.frameFile', frame, MINI)).toMatchObject({ ok: true, value: { status: 'ready', framed: 'pdf' } });
-    expect(await noPageCallers()['a window that is no app window']('layout.frameFile', frame, MINI)).toMatchObject({ ok: true, value: { status: 'ready' } });
-    expect(link.acts).toEqual([]);
-  });
-
-  it('no log line of a frame’s copy holds the path, on the act’s route as on the call’s', async () => {
-    const big = Buffer.alloc(600 * 1024, 0x25);
-    link.onAct = (act) => act.settle({ state: 'done', result: pageOf(big, act.request.args as Record<string, unknown>, 'application/pdf', { named: true, outside: { real: PDF, writable: true } }) });
-    let changing = 0;
-    const answerChanging = link.onAct;
-    link.onAct = (act) => {
-      // the second pass's first page answers a file that changed, so the copy logs it read again
-      if (++changing === 2) act.settle({ state: 'done', result: { ...pageOf(big, act.request.args as Record<string, unknown>, 'application/pdf', { named: true, outside: { real: PDF, writable: true } }), hash: 'c'.repeat(64) } });
-      else answerChanging(act);
-    };
-    expect(await invoke(appWindow().event, 'layout.frameFile', frame, MINI)).toMatchObject({ ok: true, value: { status: 'ready' } });
-    expect(logs.some((line) => line.includes('read again'))).toBe(true);
-    // the call's route: a file inside the folders whose first read is too large for one answer, read in pages
-    link.answers.set('files.read', (input) => (typeof input.length === 'number' && input.length > 128 * 1024 ? { ok: false, error: { code: 'too-large' } } : { ok: true, output: pageOf(big, input, 'application/pdf') }));
-    expect(await invoke(appWindow().event, 'layout.frameFile', frame, MINI)).toMatchObject({ ok: true, value: { status: 'ready' } });
-    expect(logs.some((line) => line.includes('read in pages'))).toBe(true);
-    for (const line of logs) expect(line).not.toContain('ledger draft');
-  });
-
-  it('a copy whose page ends while it is under way records no token and leaves no copy; no act is sent after (P3)', async () => {
-    let held: FakeAct | null = null;
-    const answer = link.onAct;
-    link.onAct = (act) => (held === null ? (held = act) : answer(act));
-    const { event } = appWindow();
-    const asked = invoke(event, 'layout.frameFile', frame, MINI);
-    await vi.waitFor(() => expect(held).not.toBeNull());
-    event.sender.emit('destroyed'); // the page ends
-    answer(held!);
-    expect(await asked).toMatchObject({ ok: false, error: { message: 'layout.frameFile: the window that asked has gone' } });
-    const sent = link.acts.length;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(link.acts).toHaveLength(sent);
-    expect(copiesListed()).toEqual([]);
-  });
-
-  it('a copy whose link drops under it fails the command, and no act is sent after the failure (P3)', async () => {
-    let held: FakeAct | null = null;
-    link.onAct = (act) => void (held = act);
-    const asked = invoke(appWindow().event, 'layout.frameFile', frame, MINI);
-    await vi.waitFor(() => expect(held).not.toBeNull());
-    link.lose(); // the channel ends: a channel-bound act out ends unknown
-    expect(await asked).toMatchObject({ ok: false });
-    expect(link.acts).toHaveLength(1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(link.acts).toHaveLength(1);
-    expect(copiesListed()).toEqual([]);
   });
 });

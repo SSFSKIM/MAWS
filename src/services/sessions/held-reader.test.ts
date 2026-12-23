@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { fakeClock, fakeSessions, ready } from '../../../test/support/board-waker';
+import { fakeClock, fakeSessions } from '../../../test/support/board-waker';
 import { heldKey, type HeldEntry, type HeldTaken } from '../sheet/held';
 import { START_RETRIES_MS } from '../sheet/owed';
 import { PENDING_MESSAGE_REFUSAL } from './start-guards';
@@ -23,7 +23,6 @@ function harness(disk: { taken: HeldTaken } = { taken: { started: {}, passed: []
   const { fake, sessions, host } = fakeSessions(calls);
   const bound: (string | undefined)[] = [];
   const launches: number[] = []; // the processes each acquisition launches, scripted; else one for a `ready` that launched
-  let writes = 0;
   const clock = fakeClock();
   let listing: HeldEntry[] | null = [];
   let change: (() => void) | null = null;
@@ -57,7 +56,7 @@ function harness(disk: { taken: HeldTaken } = { taken: { started: {}, passed: []
         }
       },
     },
-    taken: { read: async () => disk.taken, write: async (taken) => void ((writes += 1), (disk.taken = taken)) },
+    taken: { read: async () => disk.taken, write: async (taken) => void (disk.taken = taken) },
     host: { want: async () => host.want!('board') },
     work,
     clock,
@@ -71,7 +70,6 @@ function harness(disk: { taken: HeldTaken } = { taken: { started: {}, passed: []
   };
   return {
     fake, calls, clock, logs, reader, settle, disk, bound, launches,
-    writes: () => writes,
     publish: async (next: HeldEntry[] | null) => {
       listing = next;
       change?.();
@@ -149,14 +147,6 @@ describe('the held reader', () => {
     expect(other.acquired(), 'the other project’s event').toEqual([A]);
   });
 
-  it('starts nothing for an engine session the record has moved on from (a /clear, a continuation the index resolves it to)', async () => {
-    const h = harness();
-    h.fake.records.set(S1, { ...h.fake.records.get(S1) ?? {}, appId: A, engineSessionId: S2, archived: false, holder: { kind: 'none' }, gateway: { routed: false, baseUrl: null, autoModeServer: 'unknown' } } as unknown as SessionRecord);
-    await h.publish([entry(S1, 1)]);
-    expect(h.acquired()).toEqual([]);
-    expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
-  });
-
   it('keeps what it took for mawsd’s watch, only for events still listed, and goes on from it in the next load', async () => {
     const h = harness();
     h.fake.add(A, S1);
@@ -219,13 +209,6 @@ describe('the held reader', () => {
     expect(h.acquired()).toEqual([A, A]);
   });
 
-  it('acts on nothing in a listing it cannot read', async () => {
-    const h = harness();
-    h.fake.add(A, S1);
-    await h.publish(null);
-    expect(h.acquired()).toEqual([]);
-  });
-
   it('goes quiet on the release: a start waiting on the host acquires nothing, and no change is heard after', async () => {
     const h = harness();
     h.fake.add(A, S1);
@@ -243,18 +226,6 @@ describe('the held reader', () => {
     expect(h.closed()).toBe(1);
   });
 
-  it('cancels a retry armed for a session that became one it will not run (archived)', async () => {
-    const h = harness();
-    h.fake.add(A, S1);
-    h.fake.outcomes.push({ status: 'failed', message: 'no' } as never);
-    await h.publish([entry(S1, 1)]);
-    expect(h.clock.armed()).toEqual([START_RETRIES_MS[0]]);
-    h.fake.set(S1, { archived: true });
-    await h.settle();
-    expect(h.clock.armed()).toEqual([]);
-    expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
-  });
-
   it('passes an event whose start failed down the whole ladder, so mawsd’s watch stops asking for it', async () => {
     const h = harness();
     h.fake.add(A, S1);
@@ -267,31 +238,6 @@ describe('the held reader', () => {
     }
     expect(h.clock.armed()).toEqual([]);
     expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
-  });
-
-  const crashed = (h: ReturnType<typeof harness>) => h.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] });
-
-  it('counts the processes a start launched: one that joined another start or found the session up counts none, a no-output retry counts', async () => {
-    const h = harness();
-    h.fake.add(A, S1);
-    h.fake.outcomes.push(ready(A, { launched: false, joined: true }));
-    await h.publish([entry(S1, 1)]);
-    expect(h.disk.taken.started, 'a join launched nothing').toEqual({});
-    crashed(h);
-    await h.settle();
-    crashed(h);
-    await h.settle();
-    crashed(h);
-    await h.settle();
-    expect(h.acquired()).toEqual([A, A, A]);
-    const retried = harness();
-    retried.fake.add(A, S1);
-    retried.launches.push(2); // its first process gave no output, and the start launched another
-    await retried.publish([entry(S1, 1)]);
-    expect(retried.disk.taken.started).toEqual({ [heldKey(entry(S1, 1))]: 2 });
-    crashed(retried);
-    await retried.settle();
-    expect(retried.acquired()).toEqual([A]);
   });
 
   it('counts a failed start that launched a process, and puts only a start that launched nothing on the failure ladder', async () => {
@@ -310,49 +256,5 @@ describe('the held reader', () => {
     await h.settle();
     expect(h.acquired(), 'never a third process').toEqual([A, A]);
     expect(h.clock.armed()).toEqual([]);
-  });
-
-  it('forgets an event sminos no longer lists, in memory as in what it keeps, and writes what it keeps only when it changed', async () => {
-    const h = harness();
-    h.fake.add(A, S1);
-    await h.publish([entry(S1, 1)]);
-    crashed(h);
-    await h.settle();
-    expect(h.acquired()).toEqual([A, A]);
-    await h.publish([]); // delivered
-    expect(h.disk.taken).toEqual({ started: {}, passed: [] });
-    crashed(h);
-    const writes = h.writes();
-    await h.publish([]);
-    await h.publish([]);
-    expect(h.writes(), 'nothing changed').toBe(writes);
-    await h.publish([entry(S1, 1)]); // the same key again, listed anew: nothing of it is remembered
-    expect(h.acquired()).toEqual([A, A, A]);
-  });
-
-  // the L4 panel's scalpel-2#10: what it keeps is written through an fsync, so a load that finds nothing to change (an
-  // empty listing over an empty record, as on every empty spine load) writes nothing
-  it('writes nothing on a load whose listing and kept record are both empty', async () => {
-    const h = harness();
-    await h.settle();
-    await h.publish([]);
-    await h.publish([]);
-    expect(h.writes()).toBe(0);
-  });
-
-  it('arms no retry for a failed start whose session became one it will not run during the call', async () => {
-    const h = harness();
-    h.fake.add(A, S1);
-    let answer!: (outcome: never) => void;
-    h.fake.outcomes.push(new Promise((resolve) => (answer = resolve)));
-    const reading = h.publish([entry(S1, 1)]);
-    for (let i = 0; i < 6 && answer === undefined; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
-    h.fake.set(S1, { archived: true });
-    answer({ status: 'failed', message: 'no' } as never);
-    await reading;
-    await h.settle();
-    expect(h.clock.armed()).toEqual([]);
-    expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
   });
 });

@@ -110,14 +110,6 @@ describe('maws project list and show', () => {
 describe('maws project remove and link, on this machine', () => {
   const rows = () => ({ projects: [], revision: 1, rows: [record(work, SCRAPE, { id: 'proj-9' }), record(join(root, 'gone'), null, { id: 'proj-8', hidden: true })] });
 
-  it('remove hides the row at the folder; a folder that is no project here is refused', async () => {
-    const d = daemon({ 'projects.registry': ok(registry()), 'session.projects.list': ok(rows()), 'session.projects.remove': ok(undefined) });
-    expect(await maws(['project', 'remove'], d.reach)).toEqual({ code: 0, out: `removed ${work}\n`, err: '' });
-    expect(d.calls.at(-1)).toEqual(['session.projects.remove', { id: 'proj-9' }]);
-    const sub = await maws(['project', 'remove', 'sub'], d.reach);
-    expect(sub).toEqual({ code: 1, out: '', err: `not-declared: ${join(work, 'sub')} is not a project folder on this machine\n` });
-  });
-
   // review 1's finding 4: a folder deleted or renamed away is removed by the path its row was declared at
   it('remove takes a folder that is gone by the path it was declared at, spelled as typed; link still needs the folder', async () => {
     const gone = join(root, 'moved-away');

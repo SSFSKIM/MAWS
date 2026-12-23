@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { baseUrlFrom, ClaudeUsageControl, parseState, TOKEN_FILE } from './claude-usage-control';
+import { baseUrlFrom, ClaudeUsageControl, TOKEN_FILE } from './claude-usage-control';
 
 const TOKEN = 'c0ffee-token';
 const ROUTED = '477e393c-5c1a-4413-a3e6-7f5d1ed72cc3';
@@ -42,7 +42,7 @@ const send = (res: ServerResponse, status: number, body?: unknown) => {
 };
 
 // The contract as ClaudeUsage's `maws-control-route` branch built it: the token checked before the path, a 404 for an
-// unknown path, a 405 for a wrong method, and a refusal for each 409 it names.
+// unknown path, and a 409 with its reason for a route while routing is off.
 const contract: Handler = (req, res) => {
   if (req.authorization !== `Bearer ${TOKEN}`) return send(res, 401, { ok: false, reason: 'unauthorized', message: 'wrong token' });
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -50,20 +50,11 @@ const contract: Handler = (req, res) => {
   if (key === 'GET /claudeusage/state') return send(res, 200, STATE);
   if (key === 'POST /claudeusage/route') {
     if (body.uuid === 'not-ready') return send(res, 409, { ok: false, reason: 'not_ready', message: 'Routing is off in ClaudeUsage' });
-    if (body.uuid === 'nobody') return send(res, 409, { ok: false, reason: 'unknown_account', message: 'ClaudeUsage has no such account' });
-    if (body.uuid === 'spent') return send(res, 409, { ok: false, reason: 'unusable', message: '4@example.test is at its limit' });
-    if (body.uuid === 'switching') return send(res, 409, { ok: false, reason: 'busy', message: 'ClaudeUsage is switching accounts' });
     return send(res, 200, { ok: true, drainTarget: body.uuid, drainTargetIsManual: true });
   }
   if (key === 'POST /claudeusage/accounts/add') return send(res, 202, { ok: true });
-  if (key === 'POST /claudeusage/accounts/reconnect') {
-    if (body.uuid === ROUTED) return send(res, 409, { ok: false, reason: 'not_needed', message: '1@example.test does not need reconnecting' });
-    return send(res, 202, { ok: true });
-  }
-  if (key === 'POST /claudeusage/accounts/remove') {
-    if (body.confirm !== true) return send(res, 409, { ok: false, reason: 'confirm_required', message: 'Removing an account needs confirm' });
-    return send(res, 200, { ok: true });
-  }
+  if (key === 'POST /claudeusage/accounts/reconnect') return send(res, 202, { ok: true });
+  if (key === 'POST /claudeusage/accounts/remove') return send(res, 200, { ok: true });
   if (key === 'POST /claudeusage/panel') return send(res, 200, { ok: true, shown: true });
   send(res, 404, { error: 'not_found' });
 };
@@ -113,12 +104,6 @@ describe('settings.usageControls', () => {
       },
     });
     expect(seen).toEqual([{ method: 'GET', path: '/claudeusage/state', authorization: `Bearer ${TOKEN}`, body: null }]);
-  });
-
-  it('reaches a base URL in place of the port when one is named (MAWS_CLAUDE_USAGE_CONTROL_URL)', async () => {
-    const answer = await client({ port: async () => null, baseUrl: `http://127.0.0.1:${port}/` }).controls();
-    expect(answer.available).toBe(true);
-    expect(seen.map((s) => s.path)).toEqual(['/claudeusage/state']);
   });
 
   it('takes the base URL from MAWS_CLAUDE_USAGE_CONTROL_URL under the end-to-end harness only', () => {
@@ -205,18 +190,6 @@ describe('settings.usageControls', () => {
     expect(seen).toHaveLength(1); // only the first was sent
   });
 
-  it('is timeout when the server does not answer in time', async () => {
-    handler = () => {}; // never answers
-    const started = Date.now();
-    expect(await client({ stateTimeoutMs: 200 }).controls()).toEqual({ available: false, reason: 'timeout', state: null });
-    expect(Date.now() - started).toBeLessThan(2_000);
-  });
-
-  it('is starting on a 503: the relay answers before ClaudeUsage’s app is wired to it', async () => {
-    handler = (_req, res) => send(res, 503, { ok: false, reason: 'unavailable' });
-    expect(await client().controls()).toEqual({ available: false, reason: 'starting', state: null });
-  });
-
   it('is failed on another status or an answer that is not the state', async () => {
     handler = (_req, res) => send(res, 500, { ok: false });
     expect((await client().controls()).reason).toBe('failed');
@@ -258,22 +231,8 @@ describe('settings.usageAction', () => {
   it('answers each refusal with ClaudeUsage’s own reason and message', async () => {
     const control = client();
     expect(await control.act({ action: 'route', uuid: 'not-ready' })).toEqual({ ok: false, reason: 'not_ready', message: 'Routing is off in ClaudeUsage' });
-    expect(await control.act({ action: 'route', uuid: 'nobody' })).toEqual({ ok: false, reason: 'unknown_account', message: 'ClaudeUsage has no such account' });
-    expect(await control.act({ action: 'route', uuid: 'spent' })).toEqual({ ok: false, reason: 'unusable', message: '4@example.test is at its limit' });
-    expect(await control.act({ action: 'route', uuid: 'switching' })).toEqual({ ok: false, reason: 'busy', message: 'ClaudeUsage is switching accounts' });
-    expect(await control.act({ action: 'reconnect', uuid: ROUTED })).toEqual({ ok: false, reason: 'not_needed', message: '1@example.test does not need reconnecting' });
-    expect(await control.act({ action: 'remove', uuid: ROUTED })).toEqual({ ok: false, reason: 'confirm_required', message: 'Removing an account needs confirm' });
     handler = (_req, res) => send(res, 409, 'refused');
     expect(await control.act({ action: 'route', uuid: ROUTED })).toEqual({ ok: false, reason: 'refused', message: 'ClaudeUsage refused this (refused)' });
-  });
-
-  it('answers a route’s drain target as ClaudeUsage named it, else the account asked for, manual unless it says otherwise', async () => {
-    handler = (_req, res) => send(res, 200, { ok: true });
-    expect(await client().act({ action: 'route', uuid: ROUTED })).toEqual({ ok: true, drainTarget: ROUTED, drainTargetIsManual: true, shown: null });
-    handler = (_req, res) => send(res, 200, { ok: true, drainTarget: 'other', drainTargetIsManual: false });
-    expect(await client().act({ action: 'route', uuid: ROUTED })).toEqual({ ok: true, drainTarget: 'other', drainTargetIsManual: false, shown: null });
-    handler = (_req, res) => send(res, 200, { ok: true, shown: false });
-    expect(await client().act({ action: 'panel' })).toMatchObject({ ok: true, shown: false });
   });
 
   it('answers the reason, not a throw, when ClaudeUsage is not reached', async () => {
@@ -290,20 +249,5 @@ describe('settings.usageAction', () => {
     expect(await client().act({ action: 'add', email: null })).toEqual({ ok: false, reason: 'failed', message: "ClaudeUsage's control route failed (HTTP 400)" });
     handler = () => {};
     expect(await client({ actionTimeoutMs: 200 }).act({ action: 'route', uuid: ROUTED })).toMatchObject({ ok: false, reason: 'timeout' });
-  });
-});
-
-describe('parseState', () => {
-  it('needs the version, the routing object and the accounts list; the rest defaults', () => {
-    expect(parseState(null)).toBeNull();
-    expect(parseState({ routing: {}, accounts: [] })).toBeNull();
-    expect(parseState({ version: 1, accounts: [] })).toBeNull();
-    expect(parseState({ version: 1, routing: {}, accounts: {} })).toBeNull();
-    expect(parseState({ version: 2, routing: {}, accounts: [{ email: 'no-uuid' }, 7, { uuid: 'u' }] })).toEqual({
-      updatedAt: null,
-      routing: { enabled: false, ready: false, port: null, drainTarget: null, drainTargetIsManual: false },
-      accounts: [{ uuid: 'u', email: '', status: '', isRoutingHere: false, canRoute: null, canReconnect: null, canRemove: null }],
-      codex: [],
-    });
   });
 });

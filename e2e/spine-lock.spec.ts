@@ -3,8 +3,8 @@
 // the test's, its pid and start time in the lock as takeLock writes them) runs with the spine refused: every file §1's
 // table gives the spine stays byte-identical and no new one appears under those paths, whatever service a later change
 // adds, and a split the holder left in progress (its machine file written, settings.json still unified) is not finished
-// by the refused run; host.status names the holder. Once the holder is gone, the next launch breaks the stale lock, takes
-// it, finishes the split, and releases the lock when it quits.
+// by the refused run; host.status names the holder. A stale lock taken and the split finished under it are
+// src/services/settings/spine-lock.test.ts's and src/main/profile-upgrade.test.ts's.
 //
 // P5 O3-D M5a (docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §L, D21): what macOS Electron writes as
 // the profile's single-instance lock, recorded once by a probe here (hosted e2e:settings run 40978897272; the probe since
@@ -31,11 +31,6 @@ const HOLDER_BUILD = '9.9.9+e2e-holder';
 
 const procStartOf = (pid: number) => execFileSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], { env: { LC_ALL: 'C', TZ: 'UTC' }, encoding: 'utf8' }).trim();
 const hostStatus = async (page: Parameters<typeof invoke>[0]) => value(await invoke(page, 'host.status', undefined));
-// P5 O3-D M5b: the pid that holds the spine for this launch, main's or its mawsd's
-const spineHolder = async (maws: MawsLaunch) => {
-  const status = await hostStatus(maws.page);
-  return status.transport === 'daemon' ? status.daemon!.pid : maws.app.process().pid!;
-};
 // A launch's end with its spine's holder stopped cleanly: on the daemon shape the app closed, then its mawsd stopped
 async function endLaunch(maws: MawsLaunch): Promise<void> {
   const status = await hostStatus(maws.page).catch(() => null);
@@ -48,8 +43,8 @@ async function endLaunch(maws: MawsLaunch): Promise<void> {
   await maws.cleanup();
 }
 
-test('beside a live holder of spine.lock a launch writes no spine file and finishes no split; once the holder is gone the next launch takes the lock', async () => {
-  test.setTimeout(240_000);
+test('beside a live holder of spine.lock a launch writes no spine file and finishes no split', async () => {
+  test.setTimeout(180_000);
   const userData = mkdtempSync(join(tmpdir(), 'maws-e2e-spine-lock-'));
   let holder: ChildProcess | null = null;
   try {
@@ -100,23 +95,6 @@ test('beside a live holder of spine.lock a launch writes no spine file and finis
     expect(spineFiles(userData), 'every spine file byte-identical, and none new').toEqual(before);
     expect(readFileSync(join(userData, 'settings.json'), 'utf8'), 'the split is not finished by a refused run').toBe(unified);
     expect(readFileSync(join(userData, 'spine.lock'), 'utf8'), 'the holder’s lock untouched').toBe(lock);
-
-    // the holder gone: its lock is stale, broken and taken; the split finished; the lock released at quit
-    holder.kill('SIGKILL');
-    await new Promise((resolve) => holder!.once('exit', resolve));
-    holder = null;
-    maws = await launchMaws({ userData });
-    try {
-      expect((await hostStatus(maws.page)).spineRefused ?? null).toBeNull();
-      const holds = await spineHolder(maws); // P5 O3-D M5b: main, or on the daemon shape its mawsd
-      await expect.poll(() => JSON.parse(readFileSync(join(userData, 'spine.lock'), 'utf8')).pid, { timeout: 30_000 }).toBe(holds);
-      expect(value(await invoke(maws.page, 'settings.get', undefined)).settings).toMatchObject({ theme: 'dark', gateway: { defaultRoute: 'direct' } });
-    } finally {
-      await endLaunch(maws);
-    }
-    expect(JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8'))).toMatchObject({ version: 21, theme: 'dark' });
-    expect(JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8'))).not.toHaveProperty('gateway');
-    expect(existsSync(join(userData, 'spine.lock'))).toBe(false);
   } finally {
     holder?.kill('SIGKILL');
     rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

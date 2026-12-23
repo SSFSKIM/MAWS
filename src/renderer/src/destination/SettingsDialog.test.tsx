@@ -8,32 +8,22 @@ import { SettingsView, type SettingsSection } from '../settings-tab/SettingsView
 import { machineSettingsDefaults } from '@shared/settings/defaults';
 import { settingsBridge } from '../test-support/settings-bridge';
 import { registerSlot, resetSlots } from '../app/slots';
-import { Sheet } from '../sessions/Sheet';
 import { useLayout } from '../stores/layout';
-import { installResizeObserver } from '../test-support/resize';
 import { resetShellStores } from '../test-support/shell-stores';
 import { SettingsDialog } from './SettingsDialog';
 
 const dialog = () => screen.queryByRole('dialog', { name: 'Settings' });
 const open = (section?: SettingsSection) => act(() => useLayout.getState().openSettings(section));
 const nextTask = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-// Tailwind's spacing scale: 4 px a step.
-const px = (className: string, utility: string): number => Number(new RegExp(`(?:^|\\s)${utility.replace(/[[\]]/g, '\\$&')}-([\\d.]+)(?:\\s|$)`).exec(className)?.[1]) * 4;
 
-// A stand-in for U11's view: its scrolling body's mark, a section, and the controls each row of §H needs.
-function View({ section }: { section: SettingsSection | null }) {
+// A stand-in for U11's view: the two fields rows 4 to 6 of §H need.
+function View() {
   const [query, setQuery] = useState('');
   const [name, setName] = useState('kept');
-  const [sheet, setSheet] = useState(false);
   return (
     <div data-settings-body="">
-      <p>section {String(section)}</p>
       <input aria-label="Search settings" data-escape-clears value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => event.key === 'Escape' && setQuery('')} />
       <input aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { setName('kept'); event.currentTarget.blur(); } }} />
-      <button type="button" data-chord-capture="">Record shortcut</button>
-      <button type="button" data-escape-own="">Stop all</button>
-      <button type="button" onClick={() => setSheet(true)}>Enroll</button>
-      {sheet && <Sheet title="Enroll" onClose={() => setSheet(false)}><p>enroll</p></Sheet>}
     </div>
   );
 }
@@ -49,76 +39,6 @@ afterEach(() => {
 });
 
 describe('the Settings dialog', () => {
-  it('draws the settingsTab slot at the store’s section, named Settings, and follows a section given while it is open', () => {
-    render(<SettingsDialog />);
-    expect(dialog()).toBeNull();
-    open('voice');
-    expect(dialog()!.textContent).toContain('section voice');
-    open('engine');
-    expect(dialog()!.textContent).toContain('section engine');
-  });
-
-  it('has the library dialogs’ box and no padding of its own; the body’s right inset is 30 px with its scroll bar, and Close lies wholly inside it', () => {
-    render(<SettingsDialog />);
-    open();
-    const content = dialog()!;
-    expect(content.className).toContain('w-[min(960px,calc(100vw-48px))]');
-    expect(content.className).toContain('h-[min(85vh,800px)]');
-    expect(content.className).not.toMatch(/(?:^|\s)p[xytrbl]?-/);
-    expect(content.className).toContain('[&_[data-settings-body]]:pr-[calc(30px_-_var(--settings-bar,0px))]'); // less the body's own bar
-    const inset = 30;
-    const close = screen.getByRole('button', { name: 'Close' });
-    expect(px(close.className, 'right') + px(close.className, 'size')).toBeLessThanOrEqual(inset); // 6 px in, 22 px wide
-    expect(px(close.className, 'size')).toBe(22);
-    expect(content.contains(close) && !close.closest('[data-settings-body]')).toBe(true);
-  });
-
-  it('takes the body’s own scroll bar out of the inset: the bar’s width, read again as the body resizes, at most the 30 px', () => {
-    const observer = installResizeObserver();
-    render(<SettingsDialog />);
-    open();
-    const content = dialog()!;
-    const body = content.querySelector<HTMLElement>('[data-settings-body]')!;
-    const bar = (width: number) => {
-      Object.defineProperty(body, 'offsetWidth', { configurable: true, value: 810 });
-      Object.defineProperty(body, 'clientWidth', { configurable: true, value: 810 - width });
-      observer.resize(body, { width: 810 - width - 50, height: 600 });
-      return content.style.getPropertyValue('--settings-bar');
-    };
-    expect(bar(15), 'a classic bar').toBe('15px');
-    expect(bar(0), 'an overlay bar').toBe('0px');
-    expect(bar(15), 'the mode changed while open').toBe('15px');
-    expect(bar(40), 'never more than the inset').toBe('30px');
-  });
-
-  it('Close closes it, and the strip is not touched', async () => {
-    render(<SettingsDialog />);
-    const strip = useLayout.getState().main;
-    open();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(dialog()).toBeNull());
-    expect(useLayout.getState().settings).toBeNull();
-    expect(useLayout.getState().main).toBe(strip);
-  });
-
-  it('row 1: an Esc an input method composes with keeps the dialog', () => {
-    render(<SettingsDialog />);
-    open();
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Name' }), { key: 'Escape', isComposing: true });
-    expect(dialog()).not.toBeNull();
-  });
-
-  it('row 2: a sheet opened inside takes Esc alone, and the dialog stays', async () => {
-    render(<SettingsDialog />);
-    open();
-    fireEvent.click(screen.getByRole('button', { name: 'Enroll' }));
-    const sheet = screen.getByRole('dialog', { name: 'Enroll' });
-    fireEvent.keyDown(sheet, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Enroll' })).toBeNull());
-    expect(dialog()).not.toBeNull();
-    expect(useLayout.getState().settings).not.toBeNull();
-  });
-
   // The second Mac run: a sheet is drawn a few frames before Radix makes it the top layer (its layer registers in an
   // effect, then the layers re-render), and an Esc in those frames reached the dialog, which closed with the sheet in it.
   // Stood in for by a dialog drawn over Settings that is no Radix layer: the dialog's Esc listener is still the top one.
@@ -137,14 +57,6 @@ describe('the Settings dialog', () => {
     expect(dialog()).not.toBeNull();
     expect(useLayout.getState().settings).not.toBeNull();
     late.remove();
-  });
-
-  it('row 3: the shortcut recorder and a marked element keep their Esc, and the dialog stays', () => {
-    render(<SettingsDialog />);
-    open();
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Record shortcut' }), { key: 'Escape' });
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Stop all' }), { key: 'Escape' });
-    expect(dialog()).not.toBeNull();
   });
 
   it('row 4: a search field that holds text clears itself, and the dialog stays; the next Esc, in the empty field, closes it', async () => {

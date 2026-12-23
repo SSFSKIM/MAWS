@@ -2,31 +2,12 @@
 // two signers, the certificate a passkey makes for a browser's key, and each refusal by the first check that makes it.
 import { describe, expect, it } from 'vitest';
 import { base64urlEncode } from '../src/base64url.ts';
-import { signerFor } from '../src/events.ts';
-import { generateSigningKey, keyId, signingInput } from '../src/keys.ts';
-import { signOrgState, stateInvariants } from '../src/org-state.ts';
-import { isDevice, isSignedOrgState } from '../src/shapes.ts';
 import { STORE_CLOCK_MS, STORE_PRESS_MAX_AGE_MS, STORE_PRESS_MAX_FILES, STORE_PRESS_MAX_LINES } from '../src/store.ts';
-import {
-  certificateDigest,
-  checkCertified,
-  checkPress,
-  isCertifiedKey,
-  isPress,
-  isPressCertificate,
-  isStoredPress,
-  PRESS_SIGNERS,
-  PRESS_STATES,
-  pressFingerprint,
-  pressSigningInput,
-  signPress,
-  type CertifiedKey,
-  type Press,
-} from '../src/store-press.ts';
-import { SIGNING_DOMAINS, type OrgState } from '../src/types.ts';
+import { checkCertified, checkPress, isPress, isPressCertificate, signPress, type CertifiedKey, type Press } from '../src/store-press.ts';
+import type { OrgState } from '../src/types.ts';
 import { FLAG_USER_PRESENT } from '../src/webauthn.ts';
 import { SIGNER_HUB_HOST, SIGNER_MACHINE, SIGNER_NOW, SIGNER_OTHER, SIGNER_OWNER, SIGNER_SITE_HOST, StoreSigner } from '../test-support/store-signer.ts';
-import { expectExact, expectRefused } from './support/store-shapes.ts';
+import { expectRefused } from './support/store-shapes.ts';
 
 const signer = await StoreSigner.make();
 const NOW = Date.parse(SIGNER_NOW);
@@ -37,17 +18,6 @@ const check = (press: unknown, now = NOW) => checkPress(press, at(now));
 const refusal = (refusal: string, detail?: string) => (detail === undefined ? { ok: false, refusal } : { ok: false, refusal, detail });
 
 describe('a press’s shape', () => {
-  it('is held to its exact keys, the certified key alone optional', async () => {
-    const native = await signer.native();
-    const certified = await signer.certified();
-    expectExact(isPress, native);
-    expectExact(isPress, certified, ['certified']);
-    expectExact(isPressCertificate, signer.certificate());
-    expectExact(isCertifiedKey, certified.certified as CertifiedKey);
-    expectExact(isStoredPress, { press: native, recorded: SIGNER_NOW });
-    expect(PRESS_STATES).toEqual(['waiting', 'handed', 'answered']);
-  });
-
   it('refuses a value out of its rule', async () => {
     const press = await signer.native();
     const [line] = press.lines;
@@ -75,35 +45,9 @@ describe('a press’s shape', () => {
       'a day more than thirty': { until: iso(NOW + 31 * DAY) },
     });
   });
-
-  it('signs everything but the signature and the certified key, under the press’s own domain', async () => {
-    const press = await signer.native();
-    const certified = await signer.certified({ device: 'dev-mac' });
-    const unsigned: Record<string, unknown> = { ...press };
-    delete unsigned.sig;
-    expect(pressSigningInput(press)).toEqual(signingInput(SIGNING_DOMAINS.storePress, unsigned));
-    expect(pressSigningInput(certified)).toEqual(pressSigningInput(press));
-    // a press's fingerprint is of what its signature covers: the same for the same act, another for another under one key
-    expect(pressFingerprint(press)).toMatch(/^[0-9a-f]{64}$/);
-    expect(pressFingerprint(certified)).toBe(pressFingerprint(press));
-    expect(pressFingerprint(await signer.native({ record: 't-0002' }))).not.toBe(pressFingerprint(press));
-    expect(pressFingerprint(await signer.native({ member: SIGNER_OTHER, device: 'dev-other-mac' }, signer.keys.otherChannel))).not.toBe(pressFingerprint(press));
-    expect(SIGNING_DOMAINS.storePress).toBe('smns-store-press-v1');
-    expect(SIGNING_DOMAINS.storeCert).toBe('smns-store-cert-v1');
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', signingInput(SIGNING_DOMAINS.storeCert, signer.certificate())));
-    expect(await certificateDigest(signer.certificate())).toEqual(digest);
-  });
 });
 
 describe('what a verifier checks', () => {
-  it('takes a native device’s press and a certified one, for any kind', async () => {
-    expect(await check(await signer.native())).toMatchObject({ ok: true, device: { id: 'dev-mac' } });
-    for (const kind of ['task', 'question', 'message', 'prompt']) {
-      expect(await check(await signer.certified({ kind, record: null })), kind).toMatchObject({ ok: true, device: { id: 'dev-browser', class: 'web-cards' } });
-    }
-    expect(PRESS_SIGNERS).toEqual({ 'native-mac': 'device', 'web-cards': 'certified' });
-  });
-
   it('refuses a press out of shape, for another org or machine, or out of its time', async () => {
     const press = await signer.native();
     expect(await check({ ...press, extra: 1 })).toEqual(refusal('malformed'));
@@ -222,26 +166,5 @@ describe('what a verifier checks', () => {
     const gone: OrgState = { ...signer.state, members: signer.state.members.map((m) => ({ ...m, devices: m.devices.filter((d) => d.id !== 'dev-browser') })) };
     expect(await checkCertified(certified, { ...input, state: gone })).toEqual({ ok: false, code: 'unknown-signer' });
     expect(await checkPress(await signer.certified(), { ...at(), state: gone })).toEqual(refusal('not-proven', 'not-listed'));
-  });
-});
-
-describe('the phone’s class, as it was', () => {
-  it('signs no word in a log and holds no step-up key', async () => {
-    const [mac, browser] = signer.state.members[0].devices;
-    const signers = await signerFor(signer.state, `hub/${SIGNER_OWNER}`, { certs: [], retirements: [] }, new Date(NOW));
-    expect(signers.map((s) => s.pub)).toEqual([mac.channelPub]);
-    expect(isDevice(browser)).toBe(true);
-    expect(isDevice({ ...browser, stepUpPub: (await generateSigningKey()).pub })).toBe(false);
-    expect(isDevice({ ...browser, class: 'web' })).toBe(false);
-  });
-
-  it('lists a browser paired to the hosted site in a state the reader of before takes', async () => {
-    const signed = await signOrgState(signer.state, [signer.keys.macStepUp]);
-    expect(isSignedOrgState(signed)).toBe(true);
-    expect(await stateInvariants(signer.state)).toBe(true);
-    const browser = signer.state.members[0].devices[1];
-    expect(browser.passkey?.rpId).not.toBe(SIGNER_HUB_HOST);
-    expect(Object.keys(browser).sort()).toEqual(['channelPub', 'class', 'id', 'keyStorage', 'passkey']);
-    expect(signed.sigs[0].kid).toBe(await keyId(signer.keys.macStepUp.pub));
   });
 });

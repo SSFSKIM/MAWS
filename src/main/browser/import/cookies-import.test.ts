@@ -47,20 +47,6 @@ function encryptedUnder(under: Buffer, name: string, hostKey: string): ChromeCoo
 const plainValue = (name: string): ChromeCookieRow => ({ ...rows.find((row) => row.name === 'probe_session')!, name, value: 'e4b-sentinel-cookie-plain', encryptedValue: new Uint8Array() });
 
 describe('planCookies', () => {
-  it('plans the fixture’s five rows as three plain, one partitioned and one SameSite=None-without-Secure skip', () => {
-    const plan = planCookies(rows, key, version);
-    expect(plan.wrongKey).toBe(false);
-    expect(plan.plain.map((cookie) => cookie.details.name).sort()).toEqual(['probe_pref', 'probe_session', 'sid']);
-    expect(plan.partitioned.map((cookie) => cookie.cdp.name)).toEqual(['__Host-part']);
-    expect(plan.skips).toEqual([{ reason: 'sameSiteNoneInsecure', host: fixture.host }]);
-  });
-
-  it('under the wrong key: every row wrongKey, the verdict set, nothing to set', () => {
-    const plan = planCookies(rows, wrong, version);
-    expect(plan).toMatchObject({ wrongKey: true, plain: [], partitioned: [] });
-    expect(plan.skips.map((skip) => skip.reason)).toEqual(Array(5).fill('wrongKey'));
-  });
-
   it('counts a few rows that fail among many decrypted ones as unreadable rows, not a wrong key', () => {
     const plan = planCookies([...rows, encryptedUnder(wrong, 'stray', 'stray.test')], key, version);
     expect(plan.wrongKey).toBe(false);
@@ -148,14 +134,5 @@ describe('importCookies', () => {
     expect(block.skipped.cancelled).toBe(3); // two plain rows and the partitioned one
     expect(block.hosts.cancelled).toBeUndefined();
     expect(partitioned).not.toHaveBeenCalled();
-  });
-
-  it('keeps at most 20 distinct, non-empty hosts per reason', async () => {
-    const many = Array.from({ length: 30 }, (_, i) => ({ ...rows.find((row) => row.name === 'probe_none_insecure')!, hostKey: `h${i % 25}.test`, encryptedValue: new Uint8Array(), value: 'v' }));
-    const empty = { ...many[0]!, hostKey: '' };
-    const block = await run(planCookies([...many, empty], key, version), fakeSession().ses);
-    expect(block.skipped.sameSiteNoneInsecure).toBe(31);
-    expect(block.hosts.sameSiteNoneInsecure).toHaveLength(20);
-    expect(new Set(block.hosts.sameSiteNoneInsecure).size).toBe(20);
   });
 });

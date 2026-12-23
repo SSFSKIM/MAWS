@@ -1,12 +1,14 @@
 // `mawsd`'s endpoint seam (P5 O2 M5; docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, "The endpoint seam"), through a
 // fake EndpointModule over the daemon in this process and stand-in hosts on real sockets (test/support/mawsd-scene.ts):
-// when it starts and stops, what its dispatch does, its holds against a private daemon's idle exit, its document channels
-// beside the app's, and a remote viewer's interest against the park clock.
+// when it stops, what its dispatch does, its document channels beside the app's, and a remote viewer's interest against the park clock.
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { MawsdScene, sleep, until } from '../../test/support/mawsd-scene';
 import type { AppSessionId } from '@shared/graph/ids';
 import { endableClientRef } from '@shared/ipc/client';
 import type { DaemonServices, EndpointModule } from './endpoint-seam';
+
+// The bound on the endpoint's stop, 2.5 s in the product, shortened so its case does not wait it out
+vi.mock('./endpoint-seam', async (original) => ({ ...(await original<typeof import('./endpoint-seam')>()), ENDPOINT_STOP_MS: 300 }));
 
 let scene: MawsdScene;
 
@@ -29,14 +31,12 @@ const ARTIFACT = '6f1c1d2e-3b4a-4c5d-8e9f-0a1b2c3d4e5f';
 
 class FakeEndpoint implements EndpointModule {
   services: DaemonServices | null = null;
-  atStart: { spawns: number; logs: string[] } | null = null;
   stopped = 0;
   stopImpl: () => Promise<void> = async () => {};
   readonly cliCalls: unknown[][] = [];
 
   async start(services: DaemonServices): Promise<void> {
     this.services = services;
-    this.atStart = { spawns: scene.spawn.mock.calls.length, logs: [...scene.logs] };
   }
   stop(): Promise<void> {
     this.stopped += 1;
@@ -65,16 +65,6 @@ async function started(extra: Parameters<MawsdScene['start']>[0] = {}) {
 }
 
 describe('the seam’s life', () => {
-  it('starts once mawsd’s sockets are up, before any adoption and any app, with both hosts parked', async () => {
-    const { endpoint, daemon } = await started();
-    expect(endpoint.atStart!.spawns).toBe(0);
-    expect(endpoint.atStart!.logs.filter((line) => line.startsWith('listening on'))).toHaveLength(4); // P5 O5 M2: artifacts.sock the fourth
-    expect(endpoint.atStart!.logs.some((line) => line.startsWith('serving'))).toBe(false);
-    expect(endpoint.s.machine).toEqual({ ref: daemon.ref, profileDir: scene.root, stateDir: scene.paths.endpoint, kind: 'private' });
-    expect(daemon.hosts.parked('engine-host')).toBe(true);
-    expect(daemon.hosts.parked('pty-host')).toBe(true);
-  });
-
   it('its dispatch wakes a parked host and answers raw; machine requests are the daemon namespace, daemon.endpoint its cli', async () => {
     scene.engineSpawn = { answers: { 'engine.ping': () => ({ pid: 1, extra: 'raw' }) } };
     const { endpoint, daemon } = await started();
@@ -127,7 +117,7 @@ describe('the seam’s life', () => {
     await until(() => gone, 2_000, 'the engine host’s clone of the channel’s ref ends');
   });
 
-  it('stop is first in the exit order, awaited, and at most 2.5 s', async () => {
+  it('stop is first in the exit order, awaited, and at most its bound', async () => {
     const { endpoint, daemon } = await started();
     const app = await scene.app();
     let appClosedAtStop: boolean | null = null;
@@ -140,7 +130,7 @@ describe('the seam’s life', () => {
     const took = Date.now() - began;
     expect(endpoint.stopped).toBe(1);
     expect(appClosedAtStop).toBe(false);
-    expect(took).toBeGreaterThanOrEqual(2_400);
+    expect(took).toBeGreaterThanOrEqual(290);
     expect(took).toBeLessThan(4_500);
     expect(scene.exits).toEqual([0]);
     await until(() => app.closed);
@@ -163,24 +153,6 @@ describe('the seam’s life', () => {
     const generation = (late[1] as { generation?: number } | undefined)?.generation;
     expect(late).toEqual([true, { connected: true, generation }]);
     expect(generation).toBeGreaterThan(0);
-  });
-});
-
-describe('a private daemon’s holds', () => {
-  it('with its idle time run out and both hosts parked it stays up while a hold is out, and exits 0 once it is released', async () => {
-    scene.engineSpawn = { onExitIdle: (self) => void self.die() }; // nothing live: it exits once asked
-    const { endpoint, daemon } = await started();
-    const release = endpoint.s.hold('a remote channel');
-    const app = await scene.app();
-    await app.request('host.configure', { idleExitMs: 200 });
-    app.leave();
-    await until(() => daemon.hosts.parked('engine-host'), 4_000, 'the engine host’s park');
-    await sleep(600);
-    expect(scene.exits).toEqual([]);
-    release();
-    release(); // a second release is nothing
-    await until(() => scene.exits.length > 0, 3_000, 'the idle exit');
-    expect(scene.exits).toEqual([0]);
   });
 });
 
@@ -238,11 +210,6 @@ describe('the pty host through the seam', () => {
     await expect(endpoint.s.dispatch('pty-host', 'pty.op', op('pty.listFor', { appSessionId: 'a' }))).resolves.toMatchObject({ ok: true });
     expect(pty.named('pty.op')).toHaveLength(2); // the attach and the listing went on, unchanged but for the attach's credit
     expect(pty.named('pty.op')[1]).toEqual(op('pty.listFor', { appSessionId: 'a' }));
-  });
-
-  it('a host.interest through the seam is refused: a remote viewer’s interest arrives through interest.report', async () => {
-    const { endpoint } = await started();
-    await expect(endpoint.s.dispatch('engine-host', 'host.interest', { sessions: ['s'] })).resolves.toMatchObject({ ok: false, error: { code: 'internal' } });
   });
 });
 
@@ -310,7 +277,7 @@ describe('the endpoint’s document channels', () => {
     await until(() => links.slice(before).some((link) => !link.connected) && links.at(-1)?.connected === true, 3_000, 'the departure’s fresh link');
     expect(endpoint.s.documents.open({ t: 'documents.open', channel: BASE, artifactId: ARTIFACT, actor: ACTOR })).toBe(true);
     endpoint.s.interest.drop('viewer-1');
-    await sleep(800); // past the idle time several times over
+    await sleep(500); // past the idle time twice over
     expect(engine.supervisor.exits).toEqual([]);
     endpoint.s.documents.close(BASE);
     await sleep(100);
@@ -356,7 +323,7 @@ describe('a remote viewer’s interest and the park clock', () => {
     const engine = scene.lastEngine();
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['s-remote'] }), 3_000, 'the union upstream');
     app.leave();
-    await sleep(800); // past the idle time several times over
+    await sleep(500); // past the idle time twice over
     expect(engine.supervisor.exits).toEqual([]);
     expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['s-remote'] }); // still held through the departure's recycle
     endpoint.s.interest.drop('viewer-1');

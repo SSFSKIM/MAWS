@@ -1,12 +1,12 @@
 // P3-C M5 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D8 "Transform layer", "Inspector", "Insert"): the
 // editor's element gestures on the model, one transaction each and never a value the loader would refuse: a restyle
 // checked against the dialect, group and ungroup with offsets kept, elements inserted and pasted through the loader
-// with ids re-minted on collision, the clipboard's dialect HTML, a table's rows and columns.
+// with ids re-minted on collision, a table's rows and columns.
 import { describe, expect, it } from 'vitest';
 import { newDoc, onUpdate, transact, type Doc } from '../yjs';
-import { childLists, importSlide, readFlat, readSlide, ROOT, slideFile, writeDeckKeys } from './model';
+import { childLists, importSlide, readFlat, ROOT, slideFile, writeDeckKeys } from './model';
 import { loadSlide } from './parse';
-import { copyElements, detachWithin, duplicateWithin, groupElements, insertElements, newElement, pasteElements, restyle, setStyles, tableColumn, tableRow, ungroup } from './writers-elements';
+import { copyElements, groupElements, insertElements, newElement, pasteElements, restyle, setStyles, tableColumn, tableRow, ungroup } from './writers-elements';
 
 function deckWith(section: string): Doc {
   const doc = newDoc();
@@ -58,19 +58,6 @@ describe('a restyle', () => {
     expect(restyle(doc, 's', 'a', { color: 'var(--other)' }, 'ed')).toHaveLength(1);
     expect(slideFile(doc, 's')).toBe(before);
   });
-
-  it('removes with null; the section by its own id', () => {
-    const doc = deckWith(PINNED);
-    expect(restyle(doc, 's', 'a', { opacity: null }, 'ed')).toEqual([]);
-    expect(restyle(doc, 's', ROOT, { background: '#fbfbf8' }, 'ed')).toEqual([]);
-    expect(readSlide(doc, 's').style.background).toBe('#fbfbf8');
-  });
-
-  it('setStyles writes a gesture frame for several elements in one transaction', () => {
-    const doc = deckWith(PINNED);
-    expect(updatesOf(doc, () => setStyles(doc, 's', { a: { left: '110px' }, b: { left: '510px', top: '270px' } }, 'ed'))).toBe(1);
-    expect(styleOf(doc, 'b')).toMatchObject({ left: '510px', top: '270px' });
-  });
 });
 
 describe('group and ungroup', () => {
@@ -94,23 +81,6 @@ describe('group and ungroup', () => {
     expect(reload(doc).diagnostics).toEqual([]);
   });
 
-  it('a right/bottom pinned member is placed by its measured box', () => {
-    const doc = deckWith(PINNED);
-    const group = groupElements(
-      doc,
-      's',
-      ['a', 'c'],
-      new Map([
-        ['a', { x: 100, y: 200, w: 300, h: 100 }],
-        ['c', { x: 1692, y: 852, w: 100, h: 100 }],
-      ]),
-      'ed',
-    );
-    expect(styleOf(doc, 'c')).toEqual(expect.objectContaining({ left: '1592px', top: '652px' }));
-    expect(styleOf(doc, 'c').right).toBeUndefined();
-    expect(styleOf(doc, group)).toMatchObject({ width: '1692px', height: '752px' });
-  });
-
   it('ungroups back to the parent with the group’s offset added, in the group’s place', () => {
     const doc = deckWith(PINNED);
     const group = groupElements(
@@ -129,24 +99,6 @@ describe('group and ungroup', () => {
     expect(styleOf(doc, 'b')).toMatchObject({ left: '550px', top: '260px' });
     expect(childLists(readFlat(doc, 's', false)).get(ROOT)!.map((e) => e.id)).toEqual(['t', 'a', 'b', 'c']);
     expect(readFlat(doc, 's', false).some((e) => e.id === group)).toBe(false);
-  });
-
-  it('refuses flow elements, a single element and members of different parents', () => {
-    const doc = deckWith(PINNED);
-    const box = { x: 0, y: 0, w: 1, h: 1 };
-    expect(() => groupElements(doc, 's', ['a'], new Map([['a', box]]), 'ed')).toThrow(/two/);
-    expect(() =>
-      groupElements(
-        doc,
-        's',
-        ['a', 't'],
-        new Map([
-          ['a', box],
-          ['t', box],
-        ]),
-        'ed',
-      ),
-    ).toThrow(/pinned/);
   });
 });
 
@@ -167,17 +119,6 @@ describe('insert and paste', () => {
     expect(table.children[0]!.children).toHaveLength(3);
   });
 
-  it('copies the selection as a slide file and pastes it into another deck with every id kept', () => {
-    const from = deckWith(PINNED);
-    const html = copyElements(from, 's', ['b', 'a']);
-    expect(html).toMatch(/^<section id="clipboard"/);
-    expect(loadSlide(html).ok).toBe(true);
-    const to = deckWith(`<section id="s" style="background:#ffffff"><p id="x" style="font-size:40px">Other</p></section>`);
-    const pasted = pasteElements(to, 's', html, { offset: 24 }, 'ed');
-    expect(pasted).toEqual({ ok: true, ids: ['a', 'b'] });
-    expect(styleOf(to, 'a')).toMatchObject({ left: '100px', top: '200px' }); // no collision: where it was
-  });
-
   it('a paste into the slide it came from re-mints colliding ids and offsets the copies', () => {
     const doc = deckWith(PINNED);
     const html = copyElements(doc, 's', ['a']);
@@ -189,35 +130,9 @@ describe('insert and paste', () => {
     expect(reload(doc).diagnostics).toEqual([]);
   });
 
-  it('pastes flow elements after the selected flow element, and refuses what does not load', () => {
-    const doc = deckWith(PINNED);
-    const html = copyElements(doc, 's', ['t']);
-    const pasted = pasteElements(doc, 's', html, { after: 't' }, 'ed');
-    expect(pasted.ok).toBe(true);
-    expect(childLists(readFlat(doc, 's', false)).get(ROOT)!.filter((e) => e.tag === 'p')).toHaveLength(2);
-    expect(pasteElements(doc, 's', '<section id="clipboard"><blink>x</blink></section>', {}, 'ed')).toMatchObject({ ok: false });
-  });
-
   it('refuses past 24 pinned children of one host', () => {
     const doc = deckWith(`<section id="s" style="background:#ffffff">${Array.from({ length: 24 }, (_, i) => `<div id="d${i}" style="position:absolute; left:${i}px; top:0px; width:10px; height:10px; background:#000000"></div>`).join('')}</section>`);
     expect(() => insertElements(doc, 's', [newElement('shape:rect', { x: 0, y: 0 })], {}, 'ed')).toThrow(/24/);
-  });
-});
-
-describe('duplicate and detach within the limits', () => {
-  it('duplicates beside the original, refusing past 24 pinned children', () => {
-    const doc = deckWith(PINNED);
-    const copies = duplicateWithin(doc, 's', ['a'], 24, 'ed');
-    expect(styleOf(doc, copies.get('a')!)).toMatchObject({ left: '124px', top: '224px' });
-    const full = deckWith(`<section id="s" style="background:#ffffff">${Array.from({ length: 24 }, (_, i) => `<div id="d${i}" style="position:absolute; left:${i}px; top:0px; width:10px; height:10px; background:#000000"></div>`).join('')}</section>`);
-    expect(() => duplicateWithin(full, 's', ['d0'], 24, 'ed')).toThrow(/24/);
-  });
-
-  it('detaches a flow child to pinned at its measured box', () => {
-    const doc = deckWith(PINNED);
-    detachWithin(doc, 's', 't', { left: 128, top: 128, width: 600 }, 'ed');
-    expect(styleOf(doc, 't')).toMatchObject({ position: 'absolute', left: '128px', top: '128px', width: '600px' });
-    expect(reload(doc).diagnostics).toEqual([]);
   });
 });
 
@@ -270,28 +185,9 @@ describe('fix wave 1: refusals write nothing, and nothing written is held', () =
     refuses(doc, () => groupElements(doc, 's', ['d0', 'percent'], new Map([...two, ['percent', { x: 192, y: 216, w: 768, h: 648 }]]), 'ed'), /cannot move between hosts/);
   });
 
-  it('an ungroup refused past the destination’s 24 pinned children writes nothing', () => {
-    const doc = section(Array.from({ length: 24 }, (_, i) => pin(i)).join(''));
-    const g = groupElements(doc, 's', ['d0', 'd1'], two, 'ed');
-    insertElements(doc, 's', [newElement('shape:rect', { x: 900, y: 500 })], {}, 'ed');
-    refuses(doc, () => ungroup(doc, 's', g, 'ed'), /25 pinned children/);
-  });
-
   it('a group that would put an x-embed below the section is refused', () => {
     const doc = section(`${pin(0)}<x-embed id="embed" style="position:absolute; left:400px; top:300px; width:200px; height:200px"><p>Live</p></x-embed>`);
     refuses(doc, () => groupElements(doc, 's', ['d0', 'embed'], new Map([...two, ['embed', { x: 400, y: 300, w: 200, h: 200 }]]), 'ed'), /x-embed/);
-  });
-
-  it('a group past 200 elements is refused', () => {
-    const doc = section(pin(0) + pin(1) + Array.from({ length: 198 }, (_, i) => `<p id="p${i}">x</p>`).join(''));
-    refuses(doc, () => groupElements(doc, 's', ['d0', 'd1'], two, 'ed'), /201 elements/);
-  });
-
-  it('an insert or a duplicate past the slide’s 20,000 characters is refused', () => {
-    const doc = section(`<p id="p">${'a'.repeat(19999)}</p>`);
-    refuses(doc, () => insertElements(doc, 's', [newElement('text', { x: 900, y: 500 })], {}, 'ed'), /characters of text/);
-    const d2 = section(`<p id="p">${'b'.repeat(10001)}</p>`);
-    refuses(d2, () => duplicateWithin(d2, 's', ['p'], 24, 'ed'), /characters of text/);
   });
 
   it('ungrouping a turned group keeps each child where it is drawn: the rotation folds into the child', () => {

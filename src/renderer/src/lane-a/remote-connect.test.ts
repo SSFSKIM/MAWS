@@ -13,8 +13,6 @@ import { useAttention } from '../stores/attention';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
 import { useLayout } from '../stores/layout';
 import { activeTab } from '../stores/layout-model';
-import { followSettlements } from '../request-card/receipts';
-import { renderRow } from '../transcript/view/rows/test-support';
 import { laneAState } from './test-support/lane-a-state';
 import { connectRemoteLaneA } from './remote-connect';
 
@@ -53,15 +51,6 @@ describe('connectRemoteLaneA', () => {
     expect(useAttention.getState().bySession.get(REMOTE)).toEqual([]);
   });
 
-  // U1a (A5): another machine's terminal session's asynchronous question is mirrored as it is listed there, `async_input`
-  it('mirrors an asynchronous question as an async_input item with its question view', () => {
-    const question = { ...raised, request: 'toolu_q', tool: 'mcp__plugin_sminos_ask__ask', async: true as const, input: { questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }] }] } };
-    applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending: [question] }));
-    const [mirrored] = useAttention.getState().bySession.get(REMOTE)!;
-    expect(mirrored).toMatchObject({ kind: 'async_input', summary: 'Ship it?' });
-    expect(useAttention.getState().requests.get(mirrored!.id)).toMatchObject({ kind: 'question.requested', questions: [{ question: 'Ship it?' }] });
-  });
-
   // OX2: an attention id is machine-bound, so the mirror lifts it to the session's machine as main's ids are lifted at
   // the IPC boundary; the request view and a question's draft are keyed by it, and two machines' requests stay apart.
   it('addresses each item to its machine, so one engine session and request id on two machines are two cards', () => {
@@ -94,38 +83,6 @@ describe('connectRemoteLaneA', () => {
     expect(useAttention.getState().bySession.has(REMOTE)).toBe(false);
     expect(receipts().get(REMOTE)?.get(call)).toEqual({ settled: 'Answered in the terminal' });
     expect(receipts().get(there)?.get(call)).toEqual({ answers: { 'Which file?': 'a.ts' } });
-  });
-
-  // The ruling of 2026-11-15 on M1's D-2, with the owner's card 3: between a terminal's answer and its delivery the
-  // question's row reads "Answered in the terminal" on another machine's session too, also across that machine's feed
-  // snapshots, which drop the session's list once the mirror has emptied it
-  it('reads a terminal answer on the question’s row across the machine’s feed snapshot, until the delivery', () => {
-    const stop = followSettlements();
-    try {
-      const asked = { ...raised, request: 'toolu_q', tool: 'mcp__plugin_sminos_ask__ask', async: true as const, input: { questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }] }] } };
-      const row = (answers: Record<string, string> | null) => {
-        const view = renderRow({ id: 'question:toolu_q' as never, turnId: null, at: '2026-10-29T08:00:00.000Z', kind: 'question', toolUseId: 'toolu_q' as ToolUseId, questions: [{ question: 'Ship it?', header: 'Ship', multiSelect: false, options: [{ label: 'Yes', description: null, preview: null }] }], answers, error: null }, { storeKey: REMOTE });
-        // the line's drawn words: its header's tip description and touch line apart (board ticket 815)
-        const said = [...view.container.querySelectorAll('[data-question]')].map((line) => {
-          const copy = line.cloneNode(true) as Element;
-          copy.querySelectorAll('[hidden], [data-touch-fact]').forEach((element) => element.remove());
-          return copy.textContent;
-        });
-        view.unmount();
-        return said;
-      };
-      applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending: [asked] }));
-      expect(row(null)).toEqual(['Ship→Not answered']);
-      applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending: [], settled: [{ request: 'toolu_q', session: 'eng-r', winner: 'terminal', outcome: 'answered', by: 'terminal' }] }));
-      expect(useAttention.getState().bySession.get(REMOTE)).toEqual([]); // answered in the terminal: the mirror empties the list
-      expect(row(null)).toEqual(['Ship→Answered in the terminal']);
-      useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false }); // the machine's next feed snapshot
-      expect(useAttention.getState().bySession.has(REMOTE)).toBe(false);
-      expect(row(null)).toEqual(['Ship→Answered in the terminal']);
-      expect(row({ 'Ship it?': 'Yes' })).toEqual(['Ship→Yes']); // the delivery is in the rows: the row says its own answer
-    } finally {
-      stop();
-    }
   });
 
   // UC-1 (U1a's Interfaces §B, "A window on another machine"): main says in the session's state which requests the

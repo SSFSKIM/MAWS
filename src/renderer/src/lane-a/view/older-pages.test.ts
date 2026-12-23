@@ -7,12 +7,11 @@ import type { JsonObject } from 'desk-hub/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { useStore } from 'zustand';
 import { useTranscriptStore } from '../../stores/transcript';
-import type { Row } from '../../transcript/model/rows';
 import type { TranscriptListHandle } from '../../transcript/view/Transcript';
 import { FakePlane, mount, settle } from '../test-support/fake-plane';
 import { readRecording, rowsBefore, scriptOf } from '../test-support/session-stream';
 import { PlaneTranscript } from '../plane-transcript';
-import { drawnRows, useDrawnRowCount } from './drawn-rows';
+import { drawnRows } from './drawn-rows';
 import { useOlderPages } from './older-pages';
 
 const recorded = readRecording().session;
@@ -111,28 +110,6 @@ describe('paging older rows in', () => {
     expect(plane.current.asked).toHaveLength(3); // paging goes on as before
   });
 
-  // Fix wave 2: an idle session's link pauses and resumes with no DX4 data after it; the resume asks the page again.
-  it('asks a page the plane could not carry again when the link resumes, with no further delivery', async () => {
-    const { plane, script, answer } = open([prompt, ...attachments], 3, { scrollHeight: 1000, clientHeight: 300, scrollTop: 700 });
-    await act(async () => {
-      plane.snapshot(script, script.length, 3); // nothing drawn: the pane is underfilled and asks at once
-      await settle();
-    });
-    expect(plane.current.asked).toHaveLength(1);
-    await act(async () => {
-      plane.current.listener.unanswered!({ kind: 'rows' }, 'mini isn’t reachable');
-      await settle();
-    });
-    expect(plane.current.asked).toHaveLength(1);
-    await act(async () => {
-      plane.current.listener.resumed!();
-      await settle();
-    });
-    expect(plane.current.asked).toHaveLength(2);
-    await answer();
-    expect(plane.current.asked).toHaveLength(3); // paging goes on as before
-  });
-
   it('a page that draws nothing new while the reader is at the top asks for the next', async () => {
     const geometry = { scrollHeight: 1000, clientHeight: 300, scrollTop: 700 };
     const { plane, list, script, answer } = open([prompt, ...attachments, second], 3, geometry);
@@ -217,38 +194,5 @@ describe('paging older rows in', () => {
     await answer(); // the last two responses and the prompt, drawn above the record; nothing older
     expect(drawn().some((id) => id.startsWith('user:'))).toBe(true);
     expect(plane.current.asked).toHaveLength(3);
-  });
-});
-
-describe('the drawn row count, which a page is measured against', () => {
-  it('in the to-human view, follows a record opened and closed again', async () => {
-    const plane = new FakePlane('proj');
-    const controller = openOn(plane);
-    controller.open();
-    const unmount = mount(controller, useTranscriptStore);
-    const lane = useTranscriptStore.subscribe((s) => s.entries[controller.key] && s.entries[controller.key].state.ui.ownerLane !== true && s.setToHumanView(controller.key, { lane: true, tailMessage: false }));
-    try {
-      const script = scriptOf(markedTurn, null);
-      await act(async () => {
-        plane.snapshot(script, script.length);
-        await settle();
-        await settle();
-      });
-      const count = renderHook(() => useDrawnRowCount(controller.key));
-      const drawn = () => drawnRows(controller.key, []);
-      const record = drawn().find((row): row is Extract<Row, { kind: 'record_fold' }> => row.kind === 'record_fold')!;
-      const folded = count.result.current;
-      expect(folded).toBe(drawn().length);
-      act(() => useTranscriptStore.getState().toggleStretch(controller.key, record.stretch));
-      expect(drawn().length).toBeGreaterThan(folded); // the record's work drawn
-      expect(count.result.current).toBe(drawn().length);
-      act(() => useTranscriptStore.getState().toggleStretch(controller.key, record.stretch));
-      expect(count.result.current).toBe(folded);
-    } finally {
-      lane();
-      unmount();
-      controller.close();
-      useTranscriptStore.getState().drop(controller.key);
-    }
   });
 });

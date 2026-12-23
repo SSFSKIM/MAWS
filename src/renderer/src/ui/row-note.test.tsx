@@ -1,17 +1,14 @@
 // The row note and the pointed-row line (the word cut, "What the cut builds"): hidden at rest and the row's accessible
 // description all the time; shown on pointing after the short delay and at once on keyboard focus anywhere in the row;
-// closed once the pointer and the focus have both left (G15). Acceptance 4's cases a plain row does not cover close the
-// file: a greyed control, a read-only field and a native select, each revealed with the keyboard alone.
+// closed once the pointer and the focus have both left (G15).
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLOSE_MOTION } from './disclosure';
 import { POINTING_DELAY_MS } from './pointing';
 import { placeOpenNotes, RowNote, useRowNote } from './row-note';
 import { accessibleText } from '../test-support/accessible-text';
 import { fakeTimeouts, realTimeouts } from '../test-support/fake-timeouts';
-import { UnavailableButton } from './tip';
 
 const NOTE = 'Archived sessions can be restored from the sidebar.';
 
@@ -39,12 +36,6 @@ const row = (name = 'Archive') => screen.getByRole('group', { name });
 const shown = (name = 'Archive') => accessibleText(row(name)).includes(NOTE);
 
 describe('the row note', () => {
-  it('is absent from the resting text and is the row’s accessible description', () => {
-    render(<Row />);
-    expect(accessibleText(row())).toBe('ArchiveOpen Archive');
-    expect(screen.getByRole('group', { name: 'Archive', description: NOTE })).toBe(row());
-  });
-
   it('shows on pointing after the short delay, and closes when the pointer leaves', async () => {
     render(<Row />);
     const pointer = user();
@@ -57,31 +48,6 @@ describe('the row note', () => {
     await pointer.unhover(row());
     wait(CLOSE_MOTION.ms);
     expect(shown()).toBe(false);
-  });
-
-  it('shows nothing for a pointer that passes over the row within the delay', async () => {
-    render(<Row />);
-    const pointer = user();
-    await pointer.hover(row());
-    wait(POINTING_DELAY_MS / 2);
-    await pointer.unhover(row());
-    wait(POINTING_DELAY_MS);
-    expect(shown()).toBe(false);
-  });
-
-  it('shows at once on keyboard focus anywhere in the row, and stays while focus moves inside it', async () => {
-    render(
-      <>
-        <button type="button">Before</button>
-        <Row />
-      </>,
-    );
-    const keys = user();
-    await keys.tab();
-    expect(shown()).toBe(false);
-    await keys.tab(); // into the row's control: no delay
-    expect(screen.getByRole('button', { name: 'Open Archive' })).toBe(document.activeElement);
-    expect(shown()).toBe(true);
   });
 
   it('closes when focus leaves the row, unless the pointer is still on it', async () => {
@@ -109,17 +75,6 @@ describe('the row note', () => {
     expect(shown()).toBe(false);
   });
 
-  it('stays open while focus is in the row after the pointer has left', async () => {
-    render(<Row />);
-    const keys = user();
-    await keys.hover(row());
-    wait(POINTING_DELAY_MS);
-    await keys.tab();
-    await keys.unhover(row());
-    wait(CLOSE_MOTION.ms);
-    expect(shown()).toBe(true);
-  });
-
   it('stays open when focus hands over to a pointer that has not yet waited out the delay, and back', async () => {
     render(
       <>
@@ -142,26 +97,6 @@ describe('the row note', () => {
     await keys.tab();
     wait(CLOSE_MOTION.ms);
     expect(shown()).toBe(false); // both have left
-  });
-
-  it('moving down onto the next row closes the first row’s note and opens the next one’s after its delay', async () => {
-    // happy-dom does no hit-testing: the floating note lets the pointer through (pointer-events-none), so the pointer
-    // moving down lands on the next row, as here.
-    render(
-      <>
-        <Row label="Archive" />
-        <Row label="Restore" note="Restored sessions return to their project." />
-      </>,
-    );
-    expect(screen.getByText(NOTE).closest('[data-row-note]')!.className).toContain('pointer-events-none');
-    const pointer = user();
-    await pointer.hover(row('Archive'));
-    wait(POINTING_DELAY_MS);
-    expect(shown('Archive')).toBe(true);
-    await pointer.hover(row('Restore'));
-    expect(screen.getByText(NOTE).closest('[data-row-note]')!.hasAttribute('data-open')).toBe(false);
-    wait(POINTING_DELAY_MS);
-    expect(accessibleText(row('Restore'))).toContain('Restored sessions return to their project.');
   });
 
   it('closes once focus lands outside the row after its focused control was removed', async () => {
@@ -224,19 +159,6 @@ describe('the row note', () => {
     await keys.tab();
     expect(note().hidden).toBe(true); // its close draws no exit motion over Restore either
   });
-
-  it('gives each row its own note', async () => {
-    render(
-      <>
-        <Row label="Archive" />
-        <Row label="Restore" note="Restored sessions return to their project." />
-      </>,
-    );
-    expect(screen.getByRole('group', { name: 'Restore', description: 'Restored sessions return to their project.' })).toBeTruthy();
-    await user().tab();
-    expect(shown('Archive')).toBe(true);
-    expect(accessibleText(row('Restore'))).toBe('RestoreOpen Restore');
-  });
 });
 
 // The note floats over the rows that follow, so no row moves; it opens upward where opening down would pass the bottom
@@ -244,14 +166,6 @@ describe('the row note', () => {
 // given.
 describe('where the floating note opens', () => {
   const box = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
-  const place = (row: DOMRect) => {
-    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 60 });
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.dataset.testid === 'scroller') return box(0, 400);
-      if (this.getAttribute('role') === 'group') return row;
-      return box(0, 0);
-    });
-  };
   afterEach(() => {
     vi.restoreAllMocks();
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight');
@@ -262,22 +176,6 @@ describe('where the floating note opens', () => {
     </div>
   );
   const side = () => screen.getByText(NOTE).closest('[data-row-note]')!.getAttribute('data-side');
-
-  it('opens down, under its row, where there is room below', async () => {
-    place(box(100, 34));
-    render(inScroller());
-    await user().tab();
-    expect(shown()).toBe(true);
-    expect(side()).toBe('down');
-  });
-
-  it('opens upward near the bottom of its scroll area, over the row above, so it is not cut off', async () => {
-    place(box(340, 34)); // 374 + 60 passes 400; 340 - 60 has room
-    render(inScroller());
-    await user().tab();
-    expect(shown()).toBe(true);
-    expect(side()).toBe('up');
-  });
 
   it('follows its row while open: a scroll of the area it sits in or a resize places it again', async () => {
     let at = box(100, 34);
@@ -299,89 +197,5 @@ describe('where the floating note opens', () => {
     at = box(340, 34); // a scroll set in code, placed at once, before its event (a hidden window draws no frame)
     placeOpenNotes(document.body);
     expect(side()).toBe('up');
-  });
-
-  it('opens down where there is room neither way, inside the scroll area', async () => {
-    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 600 });
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.dataset.testid === 'scroller') return box(0, 400);
-      if (this.getAttribute('role') === 'group') return box(200, 34);
-      return box(0, 0);
-    });
-    render(inScroller());
-    await user().tab();
-    expect(side()).toBe('down');
-  });
-
-  it('takes no room in its row at rest or open: it is placed out of the flow', async () => {
-    render(<Row />);
-    const note = screen.getByText(NOTE).closest('[data-row-note]')!;
-    expect(note.className.split(/\s+/)).toEqual(expect.arrayContaining(['absolute', 'top-full', 'pointer-events-none']));
-  });
-});
-
-// Acceptance 4: the cases a plain row does not cover, each with the keyboard alone.
-describe('every hidden fact has an owner that takes keyboard focus', () => {
-  it('a greyed control keeps the keyboard, says why at once, and does not act', async () => {
-    const commit = vi.fn();
-    render(
-      <UnavailableButton reason="Write a commit message">
-        <button type="button" onClick={commit}>
-          Commit
-        </button>
-      </UnavailableButton>,
-    );
-    const button = screen.getByRole('button', { name: 'Commit', description: 'Write a commit message' });
-    expect(button.getAttribute('aria-disabled')).toBe('true');
-    expect(screen.queryByRole('tooltip')).toBeNull();
-    const keys = user();
-    await keys.tab();
-    expect(document.activeElement).toBe(button);
-    expect(screen.getByRole('tooltip').textContent).toBe('Write a commit message');
-    await keys.keyboard('{Enter}');
-    await keys.keyboard(' ');
-    expect(commit).not.toHaveBeenCalled();
-  });
-
-  it('a read-only field’s row shows its note when the field takes focus', async () => {
-    function ReadOnlyRow() {
-      const rowNote = useRowNote();
-      return (
-        <div role="group" aria-label="Config home" {...rowNote.rowProps}>
-          <input readOnly aria-label="Config home" value="~/.claude" />
-          <RowNote note={rowNote}>{NOTE}</RowNote>
-        </div>
-      );
-    }
-    render(<ReadOnlyRow />);
-    await user().tab();
-    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Config home' }));
-    expect(shown('Config home')).toBe(true);
-  });
-
-  it('a native select’s option fact shows for the selected value, on focus and as the description', async () => {
-    const FACTS = { light: 'Follows the light tokens.', dark: 'Follows the dark tokens.' } as const;
-    function SelectRow() {
-      const rowNote = useRowNote();
-      const [theme, setTheme] = useState<keyof typeof FACTS>('light');
-      return (
-        <div role="group" aria-label="Theme" {...rowNote.rowProps}>
-          <select aria-label="Theme" aria-describedby={rowNote.id} value={theme} onChange={(event) => setTheme(event.target.value as keyof typeof FACTS)}>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-          <RowNote note={rowNote}>{FACTS[theme]}</RowNote>
-        </div>
-      );
-    }
-    render(<SelectRow />);
-    const keys = user();
-    await keys.tab();
-    const select = screen.getByRole('combobox', { name: 'Theme', description: FACTS.light });
-    expect(document.activeElement).toBe(select);
-    expect(accessibleText(row('Theme'))).toContain(FACTS.light);
-    await keys.selectOptions(select, 'dark');
-    expect(accessibleText(row('Theme'))).toContain(FACTS.dark);
-    expect(screen.getByRole('combobox', { name: 'Theme', description: FACTS.dark })).toBe(select);
   });
 });

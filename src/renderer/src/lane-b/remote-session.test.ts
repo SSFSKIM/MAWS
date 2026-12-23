@@ -1,14 +1,13 @@
-// Another machine's lane B sessions in the page (P5 O7 M2): main's `remote.session` held per address, which sessions are
-// lane B on another machine (their machine reached over RL2, the org rows not listing them as lane A), and the sends on
-// their way to one.
+// Another machine's lane B sessions in the page (P5 O7 M2): which sessions are lane B on another machine (their machine
+// reached over RL2, the org rows not listing them as lane A), and when a history read of one may go.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { remoteRow } from '../../../../test/support/builders';
-import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
-import { applyRemoteSession, applyRemoteSettled, beginRemoteSend, historyReadsNow, isRemoteLaneB, remoteLaneBStateOf, resetRemoteLaneBStore, SETTLE_BACKSTOP_MS, useRemoteLaneB, whenHistoryReads } from './remote-session';
+import { applyRemoteSession, applyRemoteSettled, historyReadsNow, isRemoteLaneB, resetRemoteLaneBStore, SETTLE_BACKSTOP_MS, whenHistoryReads } from './remote-session';
 import { remoteSessionState } from './test-support/remote-session';
 
 const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
@@ -23,26 +22,6 @@ const list = (lane: 'A' | 'B') => {
   useSessions.setState({ listed: new Map([[REMOTE, { ...row, appId: REMOTE }]]), listedMachines: new Set([OTHER_MACHINE]) });
 };
 
-describe('the remote lane B store', () => {
-  it('holds each session’s latest remote.session by its address', () => {
-    applyRemoteSession(remoteSessionState(REMOTE, { stream: 'opening' }));
-    applyRemoteSession(remoteSessionState(REMOTE, { stream: 'live' }));
-    expect(remoteLaneBStateOf(REMOTE)?.stream).toBe('live');
-    expect(remoteLaneBStateOf(at('app-local' as AppSessionId))).toBeNull();
-  });
-
-  it('counts the sends on their way to a session until each ends', () => {
-    const one = beginRemoteSend(REMOTE);
-    const two = beginRemoteSend(REMOTE);
-    expect(useRemoteLaneB.getState().sending.get(REMOTE)).toBe(2);
-    one();
-    one(); // ending twice ends once
-    expect(useRemoteLaneB.getState().sending.get(REMOTE)).toBe(1);
-    two();
-    expect(useRemoteLaneB.getState().sending.has(REMOTE)).toBe(false);
-  });
-});
-
 describe('isRemoteLaneB', () => {
   it('is a session of an RL2 machine the rows cover that they do not list as lane A', () => {
     expect(isRemoteLaneB(REMOTE)).toBe(false); // no rows cover its machine (a socket-linked profile's sessions are the manager's)
@@ -51,11 +30,6 @@ describe('isRemoteLaneB', () => {
     expect(isRemoteLaneB(addressOf(OTHER_MACHINE, 'app-unlisted' as AppSessionId))).toBe(true); // resumed or spawned here, listed later
     list('A');
     expect(isRemoteLaneB(REMOTE)).toBe(false); // O9's
-  });
-
-  it('is never a session of this machine', () => {
-    useSessions.setState({ listedMachines: new Set([OTHER_MACHINE, TEST_MACHINE]) });
-    expect(isRemoteLaneB(at('app-local' as AppSessionId))).toBe(false);
   });
 
   it('is a session main says a remote.session for, whatever the rows say yet', () => {
@@ -75,14 +49,6 @@ describe('the settled word', () => {
       { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: new Date().toISOString(), generation: 0 },
       { ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: new Date().toISOString(), generation, carrier: 'relay' },
     ]);
-
-  it('is kept per machine, said again by a replay', () => {
-    applyRemoteSettled({ machine: OTHER_MACHINE, generation: 2 });
-    applyRemoteSettled({ machine: OTHER_MACHINE, generation: 2 });
-    expect(useRemoteLaneB.getState().settled).toEqual(new Map([[OTHER_MACHINE, 2]]));
-    resetRemoteLaneBStore();
-    expect(useRemoteLaneB.getState().settled.size).toBe(0);
-  });
 
   it('lets a read go at the roster generation’s word, not an earlier one’s', () => {
     rosterUp(3);

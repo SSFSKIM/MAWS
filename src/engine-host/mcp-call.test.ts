@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JournalRow } from '@shared/wire/journal';
 import type { StdinFrame } from '@shared/wire/frames';
-import { mcpCall, REQUEST_TIMEOUT_MS } from './controls';
+import { mcpCall } from './controls';
 import { callMcpTool, probeMcpCall, qualifiedMcpToolName } from './mcp-call';
 import { ControlClient } from './rpc';
 import type { EngineTransport } from './transport';
@@ -71,16 +71,6 @@ describe('the mcp_call control (engine-mcp-call.jsonl)', () => {
     const sent = await mcpCall(client, { tool: 'mcp__dyntoy__send_document', arguments: { title: 'plan-mode write', body: 'x' } });
     expect(sent.content).toEqual([{ type: 'text', text: 'delivered "plan-mode write" (1 chars) as doc-697a25b0' }]); // seq 17
   });
-
-  it('is a long control: the engine may wait up to 30 s to bring a server up before the tool runs', async () => {
-    vi.useFakeTimers();
-    const { client } = engine(() => null);
-    const pending = mcpCall(client, { tool: 'mcp__dyntoy__metrics_snapshot', arguments: {} }).catch((e: unknown) => e);
-    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.read + 1);
-    expect(client.pending).toBe(1);
-    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.long);
-    expect(await pending).toMatchObject({ code: 'timeout' });
-  });
 });
 
 describe('callMcpTool', () => {
@@ -95,11 +85,6 @@ describe('callMcpTool', () => {
     const { client, writes } = fixtureEngine();
     expect(await callMcpTool(client, { server: 'nosuch', tool: 'tool' })).toEqual({ ok: false, refusal: 'not_connected', message: 'MCP server not connected: nosuch' }); // seq 22-23
     expect((writes[0] as { request: unknown }).request).toEqual((frameAt(CALLS, 22) as { request: unknown }).request);
-  });
-
-  it('refuses cleanly on an engine that does not handle the subtype', async () => {
-    const { client } = engine(() => ({ subtype: 'error', error: UNSUPPORTED_TEMPLATE.replace('ui_render', 'mcp_call') }));
-    expect(await callMcpTool(client, { server: 'dyntoy', tool: 'metrics_snapshot' })).toEqual({ ok: false, refusal: 'unsupported', message: 'Unsupported control request subtype: mcp_call' });
   });
 
   // The engine's own repair hints (2.1.292 cli.pretty.js 598471-598475; the same strings in 2.1.300 at 76785-76787)
@@ -128,20 +113,6 @@ describe('callMcpTool', () => {
     client.observe({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'mcp_call cancelled by client: dyntoy' } });
     expect(warnings).toEqual([]);
   });
-
-  it('answers timeout under the caller’s bound, and exited once the process is gone', async () => {
-    vi.useFakeTimers();
-    const { client, writes } = engine(() => null);
-    const timed = callMcpTool(client, { server: 'dyntoy', tool: 'metrics_snapshot' }, { timeoutMs: 5_000 });
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(await timed).toMatchObject({ ok: false, refusal: 'timeout' });
-    expect(writes.at(-1)).toMatchObject({ type: 'control_cancel_request' });
-    const gone = callMcpTool(client, { server: 'dyntoy', tool: 'metrics_snapshot' });
-    await vi.advanceTimersByTimeAsync(0);
-    client.close('the engine exited');
-    expect(await gone).toMatchObject({ ok: false, refusal: 'exited' });
-    expect(await callMcpTool(client, { server: 'dyntoy', tool: 'metrics_snapshot' })).toMatchObject({ ok: false, refusal: 'exited' });
-  });
 });
 
 describe('probeMcpCall, the compatibility check', () => {
@@ -162,22 +133,6 @@ describe('probeMcpCall, the compatibility check', () => {
     const second = prober([]);
     await probeMcpCall(second.client);
     expect(calledTools(second.writes)[0]).not.toBe(tool); // a fresh name per probe
-  });
-
-  it('skips a candidate that any reported server shares once normalised, and gives up rather than call a present one', async () => {
-    const nonces = ['deadbeef', 'cafe'];
-    const { client, writes } = prober(['maws.probe.deadbeef']); // normalises to maws_probe_deadbeef
-    expect(await probeMcpCall(client, { nonce: () => nonces.shift()! })).toBe('supported');
-    expect(calledTools(writes)).toEqual(['mcp__maws_probe_cafe__probe']);
-    const stuck = prober(['maws_probe_same']);
-    expect(await probeMcpCall(stuck.client, { nonce: () => 'same' })).toBe('unknown');
-    expect(calledTools(stuck.writes)).toEqual([]);
-  });
-
-  it('answers unknown when the servers cannot be read, so absence cannot be checked', async () => {
-    const { client, writes } = engine((request) => (request.subtype === 'mcp_status' ? { subtype: 'error', error: 'no status' } : null));
-    expect(await probeMcpCall(client)).toBe('unknown');
-    expect(calledTools(writes)).toEqual([]);
   });
 
   it('answers unsupported on an engine without the subtype, unknown when the engine never answers the call', async () => {

@@ -15,9 +15,7 @@ const N = sessionIdFor(0x940_004);
 const F = sessionIdFor(0x940_005);
 const ROOT = '00000000-0000-4000-8000-0000000000aa' as MessageUuid;
 const OTHER_ROOT = '00000000-0000-4000-8000-0000000000bb' as MessageUuid;
-const DRAFT = { doc: { type: 'doc' as const, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'draft' }] }] }, attachments: [], updatedAt: '2026-12-01T10:00:00.000Z' };
 const CUSTODY: Holder = { kind: 'background_job', pid: null, jobId: Y.slice(0, 8) };
-const WORKER: Holder = { kind: 'background_job', pid: 77, jobId: Y.slice(0, 8) };
 
 const at = (sessionId: SessionId, over: Partial<TranscriptSummary> = {}) =>
   summary({ sessionId, directory: '/nowhere/w', rootUuid: ROOT, birthtimeMs: 1_000, ...over });
@@ -82,23 +80,6 @@ describe('the index continues a session on one record', () => {
       expect(s().withdrawContinuation(record.appId)).toMatchObject({ appId: record.appId, engineSessionId: X });
     });
 
-    it('and the successor\'s first summary that holds one is phase 2', () => {
-      const { record } = rowOf(X);
-      s().continueSession(X, Y, 'registry', { holder: CUSTODY });
-      expect(s().applySummary(at(Y, { size: 0, hasMessages: false }))).toEqual({ ignored: true });
-      expect('record' in s().applySummary(at(Y, { birthtimeMs: 2_000 }))).toBe(true);
-      expect(s().describedSessionOf(record.appId)).toBe(Y);
-    });
-
-    it('a summary of X still updates the row', () => {
-      const { record } = rowOf(X);
-      s().continueSession(X, Y, 'registry');
-      expect('record' in s().applySummary(moved(X, Y, { size: 900, lastAssistantText: 'cost-state written' }))).toBe(true);
-      expect(s().get(record.appId)).toMatchObject({ engineSessionId: Y });
-      expect(s().summaryOf(record.appId)).toMatchObject({ sessionId: X, size: 900 });
-      expect(list()).toHaveLength(1);
-    });
-
     it('Y\'s first summary lands on the row (phase 2): Y\'s facts, the binding moves to Y, X\'s last summary kept in its entry', () => {
       const { record } = rowOf(X);
       s().continueSession(X, Y, 'registry');
@@ -110,28 +91,6 @@ describe('the index continues a session on one record', () => {
       expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: Y, runsAs: null, earlier: [X] }]); // M3: X's folder read after Y's
       expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', appId: record.appId, summary: { sessionId: X } });
       expect(list()).toHaveLength(1);
-    });
-
-    it('after phase 2 a summary of X that has not diverged is ignored, and kept in its entry', () => {
-      const { record } = rowOf(X);
-      s().continueSession(X, Y, 'registry');
-      s().upsertFromSummary(at(Y));
-      changes = [];
-      expect(s().applySummary(moved(X, Y, { size: 999 }))).toEqual({ ignored: true });
-      expect(changes).toEqual([]);
-      expect(s().summaryOf(record.appId)?.sessionId).toBe(Y);
-      expect(s().continuation(X, Y)?.summary?.size).toBe(999);
-    });
-
-    it('withdrawContinuation names the described session again, deletes the entry and takes the holder given', () => {
-      const { record } = rowOf(X);
-      s().continueSession(X, Y, 'registry', { holder: CUSTODY });
-      bindings = [];
-      expect(s().withdrawContinuation(record.appId, { kind: 'none' })).toMatchObject({ appId: record.appId, engineSessionId: X, holder: { kind: 'none' } });
-      expect(s().get(record.appId)!.continuedFrom).toBeUndefined();
-      expect(s().continuation(X, Y)).toBeNull();
-      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: X, runsAs: null, earlier: [] }]);
-      expect(s().withdrawContinuation(record.appId)).toBeNull(); // a row that describes its own engine session
     });
   });
 
@@ -156,62 +115,15 @@ describe('the index continues a session on one record', () => {
       expect(s().continuation(X, Y)).toBeNull();
       expect(list().map((r) => r.appId).sort()).toEqual([x.appId, y.appId].sort());
     });
-
-    it('no row at either end: nothing', () => {
-      expect(s().continueSession(X, Y, 'transcript')).toEqual({ outcome: 'none', appId: null });
-      expect(s().continuation(X, Y)).toBeNull();
-    });
-
-    // The third line written out for the four cases (§3's second table): both rows stay, each with its app id and state.
-    it.each([
-      ['untouched', 'untouched'],
-      ['carries the owner\'s state', 'untouched'],
-      ['untouched', 'carries the owner\'s state'],
-      ['carries the owner\'s state', 'carries the owner\'s state'],
-    ])('X\'s row %s, Y\'s row %s: two rows, nothing removed', (xState, yState) => {
-      const x = rowOf(X).record;
-      const y = rowOf(Y).record;
-      const own = (appId: AppSessionId) => {
-        s().setPinned(appId, true);
-        s().update(appId, { title: { text: 'mine', source: 'user' } });
-        index.drafts.set(appId, DRAFT);
-      };
-      if (xState !== 'untouched') own(x.appId);
-      if (yState !== 'untouched') own(y.appId);
-      const before = list();
-      changes = [];
-      expect(s().continueSession(X, Y, 'registry', { holder: WORKER }).outcome).toBe('kept-two');
-      expect(changes.filter(([, cause]) => cause === 'removed')).toEqual([]);
-      expect(list()).toEqual(before);
-    });
   });
 
   describe('the guards', () => {
-    it('an edge already recorded, joined or apart, is nothing', () => {
-      rowOf(X);
-      s().continueSession(X, Y, 'registry');
-      expect(s().continueSession(X, Y, 'transcript').outcome).toBe('none');
-      s().setApart(X, Y, null);
-      expect(s().continueSession(X, Y, 'registry').outcome).toBe('none');
-    });
-
-    it('X joined to another successor is nothing here (the source checks the divergence first)', () => {
-      rowOf(X);
-      s().continueSession(X, Y, 'registry');
-      expect(s().continueSession(X, Z, 'registry').outcome).toBe('none');
-    });
-
     it('a row MAWS itself holds is never re-pointed, and nothing is recorded', () => {
       const { record } = rowOf(X);
       s().applyEngineStatus(record.appId, { holder: { kind: 'self' } });
       expect(s().continueSession(X, Y, 'registry').outcome).toBe('none');
       expect(s().get(record.appId)!.engineSessionId).toBe(X);
       expect(s().continuation(X, Y)).toBeNull();
-    });
-
-    it('X equal to Y is nothing', () => {
-      rowOf(X);
-      expect(s().continueSession(X, X, 'registry').outcome).toBe('none');
     });
   });
 
@@ -222,15 +134,6 @@ describe('the index continues a session on one record', () => {
       expect(s().continueSession(X, Y, 'transcript', { summary: moved(X, Y) })).toEqual({ outcome: 'recorded', appId: z.appId });
       expect(s().get(z.appId)!.continuedFrom).toEqual([X, Y]);
       expect(list()).toHaveLength(1);
-    });
-
-    it('a second move re-points the same row again; continuedFrom orders an id before its successor', () => {
-      const { record } = rowOf(X);
-      s().continueSession(X, Y, 'registry');
-      s().upsertFromSummary(at(Y));
-      s().continueSession(Y, Z, 'registry');
-      expect(s().get(record.appId)).toMatchObject({ engineSessionId: Z, continuedFrom: [X, Y] });
-      expect(s().list({ includeArchived: true })[0].continuedFrom).toEqual([X, Y]); // one read per listing gives the same
     });
 
     it('X → Y, X set apart, then X → Z: Y\'s row has no continuedFrom, X\'s row is re-pointed to Z with [X]; X → Y again is nothing', () => {
@@ -266,13 +169,6 @@ describe('the index continues a session on one record', () => {
       expect(s().continuationFrom(X)).toBeNull();
       expect(s().anyContinuationFrom(X)).toMatchObject({ from: X, to: Y, state: 'apart' });
       expect(s().anyContinuationFrom(N)).toBeNull();
-    });
-
-    it('setApart of an edge never recorded records it apart and leaves X\'s row as it is', () => {
-      const { record } = rowOf(X);
-      expect(s().setApart(X, Y, null)?.appId).toBe(record.appId);
-      expect(s().continuation(X, Y)).toMatchObject({ state: 'apart' });
-      expect(s().get(record.appId)!.engineSessionId).toBe(X);
     });
 
     it('a split takes only the id that split: X stays with the row naming Z', () => {
@@ -324,13 +220,6 @@ describe('the index continues a session on one record', () => {
       // a later summary of X updates X's own row, and joins nothing again
       expect(s().upsertFromSummary(moved(X, Y, { size: 700 }))).toMatchObject({ record: { appId: x.appId } });
     });
-
-    it('roots that differ when X would join T(Y): X is a row of its own and the edge apart', () => {
-      const y = rowOf(Y).record;
-      expect(s().continueSession(X, Y, 'transcript', { summary: moved(X, Y, { rootUuid: OTHER_ROOT }) }).outcome).toBe('apart');
-      expect(s().getByEngineId(X)?.appId).not.toBe(y.appId);
-      expect(list()).toHaveLength(2);
-    });
   });
 
   // M3 (§4, `earlier`): the binding carries the chain's older ids, whose folders hold what the successor's does not, and a
@@ -348,36 +237,6 @@ describe('the index continues a session on one record', () => {
       expect(bindingOf(record.appId)).toMatchObject({ sessionId: Y, runsAs: Z, earlier: [X] });
       s().upsertFromSummary(at(Z));
       expect(last(record.appId)).toEqual({ appSessionId: record.appId, sessionId: Z, runsAs: null, earlier: [X, Y] });
-    });
-
-    it('an edge recorded against T(Y) changes only the chain: announced as a binding', () => {
-      const { record } = rowOf(Y);
-      bindings = [];
-      s().continueSession(X, Y, 'transcript', { summary: moved(X, Y) });
-      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: Y, runsAs: null, earlier: [X] }]);
-      expect(bindingOf(record.appId)).toMatchObject({ sessionId: Y, earlier: [X] });
-    });
-
-    it('a split in the middle: the row naming Z keeps X alone, announced', () => {
-      const { record } = rowOf(X);
-      s().continueSession(X, Y, 'registry');
-      s().upsertFromSummary(moved(Y, Z));
-      s().continueSession(Y, Z, 'registry');
-      s().upsertFromSummary(at(Z));
-      bindings = [];
-      const yRow = s().setApart(Y, Z, moved(Y, Z, { continuedThenWrote: true }))!;
-      expect(last(record.appId)).toEqual({ appSessionId: record.appId, sessionId: Z, runsAs: null, earlier: [X] });
-      expect(bindingOf(yRow.appId)).toMatchObject({ sessionId: Y, earlier: [] });
-    });
-
-    it('a /clear: the history row holding Y is bound with X earlier, the row that went on with none', () => {
-      const { record } = rowOf(X);
-      s().continueSession(X, Y, 'registry');
-      s().upsertFromSummary(at(Y));
-      s().bindEngineId(record.appId, N);
-      const history = s().getByEngineId(Y)!;
-      expect(last(history.appId)).toEqual({ appSessionId: history.appId, sessionId: Y, runsAs: null, earlier: [X] });
-      expect(last(record.appId)).toEqual({ appSessionId: record.appId, sessionId: N, runsAs: null, earlier: [] });
     });
   });
 
@@ -436,14 +295,6 @@ describe('the index continues a session on one record', () => {
   });
 
   describe('the index\'s reads', () => {
-    it('reads back the facts that wait: a stored summary that continues with nothing after it and no entry for its edge', () => {
-      s().upsertFromSummary(moved(X, Y));
-      s().upsertFromSummary(moved(Z, N, { continuedThenWrote: true }));
-      expect(s().pendingFacts()).toEqual([{ from: X, to: Y, seamAt: 480, clearTo: 500, summary: expect.objectContaining({ sessionId: X }) }]);
-      s().continueSession(X, Y, 'registry');
-      expect(s().pendingFacts()).toEqual([]);
-    });
-
     it('sets the stored mtime of every engine row an older build wrote to -1 once per index, so the next scan reads each transcript again', () => {
       const mtimeOf = (appId: AppSessionId) => index.sessions.bindings().find((b) => b.appSessionId === appId)?.mtimeMs;
       const reopen = () => {

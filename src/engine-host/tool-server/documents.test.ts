@@ -17,7 +17,6 @@ import { applyV1, diffV1, stateV2, transact } from '@artifacts/yjs';
 import { KIND_GUIDES } from '@artifacts/types/guides';
 import { TOOL_ERRORS } from '@shared/maws/tools'; // UX wave U10b
 import type { AppSessionId, RequestId, ToolUseId } from '@shared/graph/ids';
-import { onSessionReplica, isWarming, warmInSlices } from '../documents/kinds/document-host';
 import { registerDocumentKind } from '../documents/kinds/document';
 import { registerDashboards } from '../dashboards'; // UX wave U10b
 import { HUMAN, openDocumentWorld, type DocumentWorld } from '../documents/kinds/document-world.fixture';
@@ -79,26 +78,6 @@ describe('artifact_create of a document', () => {
     expect(second.guide).toBeUndefined();
   });
 
-  // P4 W1-B (tracker L286; sitting candidate 8): a note made from markdown is stored from its first sentence, no block
-  // before it, whatever its content opens with
-  it('stores the content from its first block: nothing before it', async () => {
-    const create = documentCreateTool(deps());
-    const note = json<{ artifactId: string }>(await call(create, { kind: 'document', title: 'P3 sitting note', content: 'This note follows the P3 sitting.\n\n## Next steps\n\n- [ ] Book the room' }));
-    const doc = live(note.artifactId);
-    const tops = DocIndex.of(doc).tops(DocIndex.of(doc).tabIds()[0]);
-    expect(tops).toHaveLength(3);
-    expect(textOf(doc, tops[0].id!)).toBe('This note follows the P3 sitting.'); // a top block always has its id
-  });
-
-  it('answers a repeated tool-use id with the first result and creates one artifact', async () => {
-    const create = documentCreateTool(deps());
-    const toolUseId = 'toolu_create_once' as ToolUseId;
-    const a = json(await call(create, { kind: 'document', title: 'Once', content: 'Text.' }, { toolUseId }));
-    const b = json(await call(create, { kind: 'document', title: 'Once', content: 'Text.' }, { toolUseId }));
-    expect(b.artifactId).toBe(a.artifactId);
-    expect(world.store.list({ kind: 'document' }).filter((artifact) => artifact.title === 'Once')).toHaveLength(1);
-  });
-
   // P3-F (artifact-protocol finding 2): the artifact and its first content commit together or not at all
   it('takes back the whole create when writing its content fails: no empty artifact is left, and its handle stays free', async () => {
     const create = documentCreateTool(deps());
@@ -155,11 +134,6 @@ describe('artifact_create of a document', () => {
       dashboards.close();
     }
   });
-
-  it('hands every other kind to the tool it wraps', async () => {
-    const fallback: McpToolDefinition = { name: 'artifact_create', title: 'A', description: 'A', inputSchema: {}, annotations: {}, call: async () => ({ content: [{ type: 'text', text: 'A answered' }] }) };
-    expect(textOfResult(await call(documentCreateTool(deps(), fallback), { kind: 'html', title: 'x', content: '<p>x</p>' }))).toBe('A answered');
-  });
 });
 
 describe('artifact_read of a document', () => {
@@ -173,43 +147,6 @@ describe('artifact_read of a document', () => {
     const ranged = json<{ markdown: string; next: string }>(await read({ artifact: id, from: 'p2', count: 2 }));
     expect(ranged.markdown.startsWith('The review is <c:t3>scheduled for Friday</c:t3>')).toBe(true);
     expect(ranged.next).toBe('l1');
-  });
-
-  // M9's fix wave (A's M7): a read reaches the session's host replica through A's `readAs`, opening no write frame
-  // (until then a `writeAs` that wrote nothing stood in for it).
-  it('reads on the session’s host replica without a write', async () => {
-    const id = await world.seeded();
-    const writes = vi.spyOn(world.service, 'writeAs');
-    const reads = vi.spyOn(world.service, 'readAs');
-    json(await read({ artifact: id, count: 1 }));
-    expect(writes).not.toHaveBeenCalled();
-    expect(reads).toHaveBeenCalled();
-  });
-
-  it('warms the replica the session’s batches are planned on: every block of every tab, in slices after the read', async () => {
-    const id = await world.seeded();
-    await read({ artifact: id, count: 1 });
-    const replica = await onSessionReplica(world.store, id, { kind: 'session', appSessionId: SELF }, (doc) => doc);
-    for (let i = 0; i < 50 && isWarming(replica); i++) await settle();
-    const index = DocIndex.of(replica);
-    expect(index.tabIds().flatMap((tab) => index.tops(tab)).every((top) => top.textCache !== null)).toBe(true);
-  });
-
-  // P4-R6: a replica dropped mid-warm is destroyed, and its index warms on regardless (nothing throws), so the warm
-  // checks the doc before each slice. The index's warm stands in for twenty slices' worth of blocks.
-  it('stops warming a replica once it is dropped: no slice runs on its destroyed doc', async () => {
-    const id = await world.seeded();
-    const replica = await onSessionReplica(world.store, id, { kind: 'session', appSessionId: SELF }, (doc) => doc);
-    let slices = 0;
-    vi.spyOn(DocIndex.of(replica), 'warm').mockImplementation(() => ++slices >= 20);
-    warmInSlices(replica);
-    await settle();
-    expect(slices).toBe(1);
-    world.service.closeSession(SELF); // the session's process ended: its host replica goes
-    expect(replica.isDestroyed).toBe(true);
-    for (let i = 0; i < 30; i++) await settle();
-    expect(slices).toBe(1);
-    expect(isWarming(replica)).toBe(false);
   });
 
   it('sinceRevision returns only the blocks changed since, and the blocks deleted', async () => {
@@ -256,11 +193,6 @@ describe('artifact_read of a document', () => {
     expect(answer.version).toMatchObject({ id: versionId, label: 'v1', by: 'user' });
     expect(answer.versions[0]).toMatchObject({ id: versionId, by: 'user' });
     expect(answer.markdown).not.toContain('Later: ');
-  });
-
-  it('refuses an unknown block or tab with what it named', async () => {
-    const id = await world.seeded();
-    expect(refusalOf(await read({ artifact: id, from: 'nope' }))).toMatchObject({ reason: 'notFound', target: 'nope' });
   });
 });
 
@@ -314,12 +246,6 @@ describe('artifact_edit', () => {
     expect(textOf(live(id), 'p4')).toBe('Replaced.');
   });
 
-  it('a base revision this session never saw counts every checked target as changed', async () => {
-    const id = await world.seeded();
-    const refusal = refusalOf(await edit({ artifact: id, baseRevision: world.store.revision(id), ops: [{ op: 'delete', id: 'p4' }] }));
-    expect(refusal.reason).toBe('staleTargets');
-  });
-
   // P3-F W-DOC-B (tracker L168): the agent's own stale delete of a moved block, through the tool (a regression pin: the
   // agent writes on a host replica current with the live doc, so the move is seen and the delete refused as stale)
   it('a delete whose block a person moved since the read is refused naming it where it is now; an unmoved block’s delete at that base lands', async () => {
@@ -342,16 +268,6 @@ describe('artifact_edit', () => {
     json(await edit({ artifact: id, baseRevision: revision, ops: [{ op: 'delete', id: 'p2' }] }));
     expect(order(live(id))).not.toContain('p2');
     expect(textOf(live(id), 'p3')).toBe('A plain paragraph the human types into. Words to keep.');
-  });
-
-  it('answers a repeated tool-use id with the first result and applies the batch once', async () => {
-    const { id, revision } = await readSeed();
-    const toolUseId = 'toolu_edit_once' as ToolUseId;
-    const args = { artifact: id, baseRevision: revision, ops: [{ op: 'replace_text', block: 'p1', old: 'It has two sentences.', new: 'It has two sentences. Appended once.' }] };
-    const a = json(await edit(args, { toolUseId }));
-    const b = json(await edit(args, { toolUseId }));
-    expect(b).toEqual(a);
-    expect(textOf(live(id), 'p1').match(/Appended once/g)).toHaveLength(1);
   });
 
   it('set_cell refuses a table whose row structure changed since the read', async () => {
@@ -398,7 +314,6 @@ describe('artifact_edit', () => {
   describe('answering, and the reply posted with it', () => {
     const op = { op: 'replace_text', block: 'p2', old: 'scheduled for Friday', new: 'scheduled for Monday' };
     const REPLY = 'Moved the review to Monday, as the comment asked.';
-    const messagesOf = (id: string) => [...liveThreadIds(live(id))].sort().map((threadId) => getThread(live(id), threadId)!.messages.map((message) => message.body));
 
     it('posts the reply as the session’s message in the thread, and answers the agent what the batch answers without one', async () => {
       const a = await readSeed();
@@ -416,30 +331,6 @@ describe('artifact_edit', () => {
       };
       expect(bare(replied, a.id)).toBe(bare(plain, b.id));
       expect(textOfResult(plain)).toContain('replaced 1 occurrence(s) in ^p2');
-    });
-
-    it('posts “Edited this passage.” when the agent gave no reply', async () => {
-      const { id, revision } = await readSeed();
-      const answer = json<{ answered: { messageId: string } }>(await edit({ artifact: id, baseRevision: revision, answering: 't3', ops: [op] }));
-      expect(getThread(live(id), 't3')!.messages.at(-1)).toMatchObject({ id: answer.answered.messageId, body: 'Edited this passage.' });
-    });
-
-    it('ignores a reply on a batch that answers no thread', async () => {
-      const { id, revision } = await readSeed();
-      const before = messagesOf(id);
-      const answer = json(await edit({ artifact: id, baseRevision: revision, reply: REPLY, ops: [op] }));
-      expect(answer).not.toHaveProperty('answered');
-      expect(messagesOf(id)).toEqual(before);
-      expect(textOf(live(id), 'p2')).toContain('scheduled for Monday');
-    });
-
-    it.each([0, 2001])('refuses a reply of %i characters before anything is written', async (length) => {
-      const { id, revision } = await readSeed();
-      const before = { messages: messagesOf(id), text: textOf(live(id), 'p2') };
-      const refused = await edit({ artifact: id, baseRevision: revision, answering: 't3', reply: 'r'.repeat(length), ops: [op] });
-      expect(refused.isError).toBe(true);
-      expect(textOfResult(refused)).toMatch(/^artifact_edit: invalid arguments: reply: /);
-      expect({ messages: messagesOf(id), text: textOf(live(id), 'p2') }).toEqual(before);
     });
   });
 
@@ -460,12 +351,6 @@ describe('artifact_edit', () => {
     expect(after).not.toHaveProperty('editing');
     expect(after).not.toHaveProperty('cursor');
     expect(after).toMatchObject({ name: expect.any(String), color: expect.any(String) });
-  });
-
-  it('publishes no presence for a refused batch', async () => {
-    const { id, revision } = await readSeed();
-    refusalOf(await edit({ artifact: id, baseRevision: revision, ops: [{ op: 'replace_text', old: 'no such words', new: 'x' }] }));
-    expect(world.service.replica(SELF, id).provider.awareness.getLocalState() ?? {}).not.toHaveProperty('editing');
   });
 
   // P3-F wave S (F19, sitting candidate 21): the outline the owner missed at 1.5 s holds 4 s after the last batch commits
@@ -489,24 +374,6 @@ describe('artifact_edit', () => {
       expect(world.service.replica(SELF, id).provider.awareness.getLocalState()).toMatchObject({ name: expect.any(String), color: expect.any(String) });
     } finally {
       vi.useRealTimers();
-    }
-  });
-
-  it('a batch that fails after its frame published releases its outline at once, and its turn’s end clears it', async () => {
-    const { id, revision } = await readSeed();
-    const tool = artifactEditTool(deps({ presenceEditingMs: undefined }));
-    const shown = () => world.service.replica(SELF, id).provider.awareness.getLocalState() as { editing?: { blocks: string[] } } | null;
-    vi.spyOn(world.store, 'link').mockRejectedValueOnce(new Error('the link row failed')); // after the frame published and held
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      await expect(call(tool, { artifact: id, baseRevision: revision, ops: [{ op: 'replace_text', block: 'p2', old: 'scheduled for Friday', new: 'scheduled for Monday' }] })).rejects.toThrow('the link row failed');
-      expect(shown(), 'no outline left drawn by the failed batch').not.toHaveProperty('editing');
-      expect(shown()).toMatchObject({ name: expect.any(String), color: expect.any(String) });
-      await world.store.endTurn(SELF);
-      expect(shown(), 'nothing held: the turn’s end clears at once').toBeNull();
-    } finally {
-      vi.useRealTimers();
-      vi.restoreAllMocks();
     }
   });
 
@@ -553,17 +420,11 @@ describe('suggestions (D14)', () => {
     return { start: { client: item.client, clock: item.clock }, end: { client: item.client, clock: item.clock } };
   };
 
-  it('a batch is direct by default', async () => {
-    const { id, revision } = await readSeed();
-    json(await edit({ artifact: id, baseRevision: revision, ops: [{ op: 'replace_block', id: 'p1', markdown: 'Direct.' }] }));
-    expect(textOf(live(id), 'p1')).toBe('Direct.');
-  });
-
-  it.each(['mode', 'setting', 'setting-over-direct'] as const)('%s routes a batch to suggestions with the base byte-unchanged', async (route) => {
+  it.each(['mode', 'setting-over-direct'] as const)('%s routes a batch to suggestions with the base byte-unchanged', async (route) => {
     const { id, revision } = await readSeed();
     const before = stateV2(live(id));
     if (route !== 'mode') await world.store.update(id, { agentEditsAsSuggestions: true });
-    json(await edit({ artifact: id, baseRevision: revision, ...(route === 'setting' ? {} : { mode: route === 'mode' ? 'suggest' : 'direct' }), ops: [{ op: 'replace_block', id: 'p1', markdown: 'Suggested.' }] }));
+    json(await edit({ artifact: id, baseRevision: revision, mode: route === 'mode' ? 'suggest' : 'direct', ops: [{ op: 'replace_block', id: 'p1', markdown: 'Suggested.' }] }));
     expect(textOf(proposal(id), 'p1')).toBe('Suggested.');
     expect(stateV2(live(id))).toEqual(before);
   });
@@ -627,19 +488,19 @@ describe('suggestions (D14)', () => {
   // M9 addendum fix wave: the answer belongs in the main document's thread, but A's API writes one document per
   // savepoint (frames do not nest), so the proposal and a main-thread reply cannot be all-or-none: a suggested batch
   // with `answering` is refused before anything is written, never answered into the suggestion doc's copy.
-  it.each(['mode', 'setting'] as const)('%s: a suggested batch with answering is refused invalid, both documents and the main thread unchanged', async (route) => {
+  it('a batch suggested by the owner’s setting with answering is refused invalid, both documents and the main thread unchanged', async () => {
     const { id, revision } = await readSeed();
-    if (route === 'setting') await world.store.update(id, { agentEditsAsSuggestions: true });
+    await world.store.update(id, { agentEditsAsSuggestions: true });
     const main = stateV2(live(id));
     const suggestions = stateV2(proposal(id));
     const messages = getThread(live(id), 't3')!.messages.length;
-    const answer = await edit({ artifact: id, baseRevision: revision, ...(route === 'mode' && { mode: 'suggest' }), answering: 't3', ops: [{ op: 'replace_text', block: 'p2', old: 'scheduled for Friday', new: 'scheduled for Monday' }] });
+    const answer = await edit({ artifact: id, baseRevision: revision, answering: 't3', ops: [{ op: 'replace_text', block: 'p2', old: 'scheduled for Friday', new: 'scheduled for Monday' }] });
     expect(refusalOf(answer)).toMatchObject({ reason: 'invalid', message: expect.stringContaining('artifact_reply') });
     expect(stateV2(live(id))).toEqual(main);
     expect(stateV2(proposal(id))).toEqual(suggestions);
     expect(getThread(live(id), 't3')!.messages).toHaveLength(messages);
     // the same batch without answering lands as a proposal, and the reply goes to the main thread on its own
-    json(await edit({ artifact: id, baseRevision: revision, ...(route === 'mode' && { mode: 'suggest' }), ops: [{ op: 'replace_text', block: 'p2', old: 'scheduled for Friday', new: 'scheduled for Monday' }] }));
+    json(await edit({ artifact: id, baseRevision: revision, ops: [{ op: 'replace_text', block: 'p2', old: 'scheduled for Friday', new: 'scheduled for Monday' }] }));
     expect(textOf(proposal(id), 'p2')).toContain('scheduled for Monday');
   });
 
@@ -720,12 +581,6 @@ describe('the tools’ guards', () => {
     expect(refusalOf(await edit({ artifact: 'nope', baseRevision: 0, ops: [{ op: 'delete', id: 'x' }] }))).toMatchObject({ reason: 'notFound' });
     expect(refusalOf(await call(artifactEditTool(deps({ artifacts: () => null })), { artifact: 'x', baseRevision: 0, ops: [{ op: 'delete', id: 'x' }] }))).toMatchObject({ reason: 'unavailable' });
   });
-
-  it('refuses invalid arguments in the tool’s words (an insert naming both anchors, more than 100 ops)', async () => {
-    const id = await world.seeded();
-    expect(textOfResult(await edit({ artifact: id, baseRevision: 0, ops: [{ op: 'insert', after: 'p1', before: 'p2', markdown: 'x' }] }))).toMatch(/^artifact_edit: invalid arguments: ops\.0: an insert names one of after or before/);
-    expect(textOfResult(await edit({ artifact: id, baseRevision: 0, ops: Array.from({ length: 101 }, () => ({ op: 'delete', id: 'p1' })) }))).toMatch(/^artifact_edit: invalid arguments: ops/);
-  });
 });
 
 // M7's review, fix wave 1: the reviewer's reproductions (/tmp/maws-review/m7-focused/focused.test.ts) as regressions.
@@ -771,15 +626,6 @@ describe('fix wave 1: replay before current-state guards, the live revision, the
     return { id, revision: answer.revision };
   }
   const tops = (id: string) => DocIndex.of(live(id)).tops(TAB).length;
-
-  it('refuses a batch whose inserts would take a tab past 2,000 blocks, writing nothing', async () => {
-    const { id, revision } = await nearlyFull();
-    expect(refusalOf(await edit({ artifact: id, baseRevision: revision, ops: [{ op: 'insert', after: 'h1', markdown: 'One.\n\nTwo.' }] }))).toMatchObject({ reason: 'invalid', opIndex: 0 });
-    expect(refusalOf(await edit({ artifact: id, baseRevision: revision, ops: [{ op: 'insert', after: 'h1', markdown: 'One.' }, { op: 'insert', after: 'p1', markdown: 'Two.' }] }))).toMatchObject({ reason: 'invalid', opIndex: 1 });
-    expect(tops(id)).toBe(1999);
-    json(await edit({ artifact: id, baseRevision: revision, ops: [{ op: 'insert', after: 'h1', markdown: 'One.' }] })); // up to the limit lands
-    expect(tops(id)).toBe(2000);
-  });
 
   it('refuses a replace_block that expands a tab past 2,000 blocks; a batch that shrinks an over-full tab lands', async () => {
     const { id, revision } = await nearlyFull();

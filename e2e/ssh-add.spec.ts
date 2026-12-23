@@ -8,8 +8,8 @@
 //
 // The walks: the picker from the machine menu and from the Org page (Acceptance 1); a first contact and a password, a
 // host without Claude Code added, the code in one stdin and no argument, and the picker opened again (Acceptance 3, 4, 7,
-// 8); a host that echoes the code (7); an update from the picker and the Org row's action (12); two windows over one
-// seeded enrollment (10). The typed target, the failure cards and the member's greyed menu are the unit suites'
+// 8); an update from the picker and the Org row's action (12). A host that echoes the code, a run beside another
+// enrollment, the typed target, the failure cards and the member's greyed menu are the unit suites'
 // (src/main/ssh-add/run.test.ts, machines-add.test.tsx, MachineMenu.test.tsx).
 // `pnpm e2e:ssh-add` builds the harness; under any other build the group skips.
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +21,6 @@ import { readOrMintMachineRef } from '../src/shared/machine/identity-file';
 import { ADD } from '../src/renderer/src/machines-add/copy';
 import { ORG, SECTIONS } from '../src/renderer/src/settings-tab/copy';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { seamReady } from './support/documents';
 import { menu } from './support/menu';
 import { settingsDialog } from './support/shell';
 import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, makeSshAddScene, OLD_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene';
@@ -36,13 +35,13 @@ const MACHINE_MENU = { chip: 'Machine This Mac', menu: 'Choose a machine', remot
 type Opened = { maws: MawsLaunch; scene: SshAddScene; root: string };
 
 /** A launch over its own scene: the profile, the fake host, the org, the scripted enrollment and the links file. */
-async function opened(options: { host: FakeHost; enroll?: SceneEnroll | null; buildBox?: boolean; enrolling?: unknown; links?: unknown; machines?: Array<{ ref: string; build: string }> }): Promise<Opened> {
+async function opened(options: { host: FakeHost; enroll?: SceneEnroll | null; buildBox?: boolean; links?: unknown; machines?: Array<{ ref: string; build: string }> }): Promise<Opened> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-ssh-add-')));
   const userData = join(root, 'profile');
   const local = readOrMintMachineRef(userData);
   const scene = await makeSshAddScene(join(root, 'scene'), {
     host: options.host,
-    org: sceneOrg({ local, buildBox: options.buildBox, enrolling: options.enrolling }),
+    org: sceneOrg({ local, buildBox: options.buildBox }),
     enroll: options.enroll === undefined ? { code: CODE, candidate: MATCH } : options.enroll,
     machines: options.machines,
   });
@@ -169,23 +168,6 @@ test('a host without Claude Code, added: a first contact and a password, the not
   }
 });
 
-test('a host that echoes the code into its output and its JSON: the sheet never shows it', async () => {
-  test.setTimeout(180_000);
-  const o = await opened({ host: freshLinuxHost({ echo: true }) });
-  try {
-    const { app, page } = o.maws;
-    await openPicker(app, page);
-    const run = await toNameStep(page);
-    await run.getByRole('button', { name: ADD.install, exact: true }).click();
-    await ended(page);
-    await expect(run.getByText(ADD.added('build-box'), { exact: true })).toBeVisible();
-    expect(await page.locator('body').innerText()).not.toContain(CODE);
-    expect(await sheet(page).innerHTML()).not.toContain(CODE);
-  } finally {
-    await closed(o);
-  }
-});
-
 test('an update: Update mawsd on the picker’s row and on the Org row; the update installs this build and the mark goes', async () => {
   test.setTimeout(180_000);
   const host = freshLinuxHost({
@@ -211,33 +193,6 @@ test('an update: Update mawsd on the picker’s row and on the Org row; the upda
     await expect(sheet(page).getByText(ADD.updated('build-box'), { exact: true })).toBeVisible();
     await sheet(page).getByRole('button', { name: ADD.done, exact: true }).click();
     await expect(row.getByRole('button', { name: ADD.update, exact: true }), 'the mark gone').toHaveCount(0, { timeout: 15_000 });
-  } finally {
-    await closed(o);
-  }
-});
-
-// The picker opens in the first window before the second exists, since a menu item runs in the first window when none is
-// focused (src/main/menu.ts); the second window reaches Settings by its sidebar's gear.
-test('two windows over one seeded enrollment: one window’s sheet takes it up, the other’s run is refused busy, and the sheet still shows its candidate', async () => {
-  test.setTimeout(180_000);
-  const candidate = { name: 'gpu-box-02', ref: 'gpuBox02Ref0000000000x', keyId: 'gpuBox02Key00000000001', digest: 'seeded-digest' };
-  const enrolling = { generation: 2, name: 'gpu-box-02', replace: null, expires: new Date(Date.now() + 50 * 60_000).toISOString(), candidate, problem: null, owner: 'sheet' };
-  const o = await opened({ host: freshLinuxHost(), enrolling });
-  try {
-    const { app, page } = o.maws;
-    await openPicker(app, page);
-    const [second] = await Promise.all([app.waitForEvent('window'), app.evaluate(() => (globalThis as unknown as { __maws_documents: { openWindow(): number } }).__maws_documents.openWindow())]);
-    await seamReady(second);
-    await second.locator('[data-region="sidebar"]').getByRole('button', { name: 'Workspace settings', exact: true }).click();
-    const settings = settingsDialog(second);
-    await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: SECTIONS.org, exact: true }).click();
-    await settings.locator('[data-org-enroll]').getByRole('button', { name: ORG.enrollShow, exact: true }).click();
-    const enrollSheet = second.getByRole('dialog', { name: ORG.enrollTitle, exact: true });
-    await expect(enrollSheet.getByText(candidate.keyId, { exact: true })).toBeVisible();
-    await hostRow(page, 'build-box').getByRole('option').first().click();
-    await expect(picker(page).getByText(ORG.enrollRefusals.busy, { exact: true })).toBeVisible();
-    expect(o.scene.log(), 'no ssh process started').toEqual([]);
-    await expect(enrollSheet.getByText(candidate.keyId, { exact: true }), 'the second window’s sheet still shows its candidate').toBeVisible();
   } finally {
     await closed(o);
   }

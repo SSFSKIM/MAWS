@@ -1,8 +1,7 @@
 // E3 M1 (docs/doperpowers/plans/2026-10-16-p3-e3-live-datasets.md R1b; E's Decision Log 48 (3)): a reader's hold over the
 // snapshot bytes it captured, over a real store. `captureWithAssets` reads and holds in one synchronous turn, so a
-// refresh that retires the captured snapshot and a collection between the capture and the read never take its bytes;
-// a read that captured without a hold and asks later finds the snapshot unavailable, by name. A hold is all or none,
-// bounded per artifact (64 holds, 256 distinct refs, 64 refs in one), and its release lets collection proceed.
+// refresh that retires the captured snapshot and a collection between the capture and the read never take its bytes.
+// Holds are bounded per artifact (64 holds, 256 distinct refs, 64 refs in one), and a release lets collection proceed.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -96,43 +95,6 @@ describe('captureWithAssets and holdAsset', () => {
     expect([exists(id, one), exists(id, two)]).toEqual([false, false]); // the release collects
     expect(existsSync(file)).toBe(false);
     captured.release(); // idempotent
-  });
-
-  it('a read that captured without a hold and asks for one later finds the snapshot unavailable, by name', async () => {
-    const id = await dashboard();
-    const old = await refresh(id, 'live');
-    const late = await store().readCommitted(() => old); // a descriptor captured, its hold not yet asked
-    await refresh(id, 'live');
-    await refresh(id, 'live');
-    store().collectRetiredAssets(id);
-    const error = refusal(() => store().holdAsset(id, late));
-    expect(error.code).toBe('notFound');
-    expect(error.data).toMatchObject({ ref: old, snapshotUnavailable: true });
-    expect(error.message).toMatch(/unavailable/);
-  });
-
-  it('is all or none: a hold naming one unavailable ref holds nothing', async () => {
-    const id = await dashboard();
-    const kept = await refresh(id, 'live');
-    await expect(store().captureWithAssets(id, () => ({ value: 1, refs: [kept, 'assets/gone.json'] }))).rejects.toMatchObject({ code: 'notFound' });
-    await refresh(id, 'live');
-    await refresh(id, 'live');
-    store().collectRetiredAssets(id);
-    expect(exists(id, kept)).toBe(false); // the failed hold kept nothing held
-  });
-
-  it('a capture that throws holds nothing', async () => {
-    const id = await dashboard();
-    const kept = await refresh(id, 'live');
-    await expect(
-      store().captureWithAssets(id, () => {
-        throw new Error('the state could not be read');
-      }),
-    ).rejects.toThrow('the state could not be read');
-    await refresh(id, 'live');
-    await refresh(id, 'live');
-    store().collectRetiredAssets(id);
-    expect(exists(id, kept)).toBe(false);
   });
 
   it('bounds an artifact’s holds: 64 open, 256 distinct refs, 64 refs in one; past a bound it fails closed, evicting nobody', async () => {

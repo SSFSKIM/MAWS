@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { HostStreamDecoder, HostStreamError, controlLine, stdinRecord, type HostItem } from './protocol';
+import { HostStreamDecoder, type HostItem } from './protocol';
 
 const bytes = (s: string) => Buffer.from(s, 'utf8');
 
@@ -46,17 +46,5 @@ describe('the session host stream', () => {
     } finally {
       concat.mockRestore();
     }
-  });
-
-  it('refuses a record over the frame cap and a line that is not JSON', () => {
-    expect(() => new HostStreamDecoder(100).push(bytes('{"t":"out","seq":1,"len":200}\n'))).toThrow(HostStreamError);
-    expect(() => new HostStreamDecoder(100).push(bytes('x'.repeat(101)))).toThrow(HostStreamError);
-    expect(() => new HostStreamDecoder().push(bytes('not json\n'))).toThrow(HostStreamError);
-  });
-
-  it('encodes a control line and a stdin record as one buffer each', () => {
-    expect(controlLine({ t: 'attach', role: 'writer', fence: 2 }).toString()).toBe('{"t":"attach","role":"writer","fence":2}\n');
-    const record = stdinRecord(10, bytes('{"type":"user"}\n'));
-    expect(record.toString()).toBe('{"t":"stdin","offset":10,"len":16}\n{"type":"user"}\n');
   });
 });

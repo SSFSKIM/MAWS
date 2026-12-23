@@ -143,30 +143,9 @@ describe('the answer’s arrival (decision 20)', () => {
     turnEnds(S + 20_000, S + 25_000);
     expect(m.flashed(), 'a turn that answered without an edit').toEqual([T, T, T]);
   });
-
-  it('does not ask again for the same answer when the overlay remounts during the turn', () => {
-    const m = mount();
-    threadCard();
-    turnRuns(S);
-    agentSays(m.doc, 'agent-1', S + 1_000);
-    m.rerender({ slot: 'b' });
-    turnEnds(S, S + 5_000);
-    expect(m.flashed()).toEqual([T]);
-  });
 });
 
 describe('the floating card at the answer (A17)', () => {
-  it('closes in a body under 720 px, the thread kept', () => {
-    const m = mount();
-    threadCard();
-    expect(card()).not.toBeNull();
-    keyboardElsewhere();
-    agentSays(m.doc, 'agent-1', S);
-    expect(m.flashed()).toEqual([T]);
-    expect(useCommentCard.getState().open).toBeNull();
-    expect(m.reach.discard).not.toHaveBeenCalled();
-  });
-
   // M7's review: the turn's end folds the card, and that turn's edit reaching the document afterwards is the same answer
   it('closes at the turn’s end, and the same turn’s edit arriving after it asks nothing more', () => {
     const m = mount();

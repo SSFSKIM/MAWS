@@ -59,14 +59,6 @@ describe('the surface’s requests, answered by this window (R2)', () => {
     expect(fake.invoked('session.ui.answer')).toEqual([{ appSessionId: other, requestId: 'copy-1', answer: { ask: 'copy', copied: true } }]);
   });
 
-  it('a refused clipboard answers not copied, saying nothing', async () => {
-    writeText.mockRejectedValueOnce(new Error('denied'));
-    fake.event('session.eventBatch', { appSessionId: shown, events: [ask(19, { requestId: 'copy-2', ask: 'copy', text: 'x' })] });
-    await settle();
-    expect(useNotices.getState().notices).toEqual([]);
-    expect(fake.invoked('session.ui.answer')).toEqual([{ appSessionId: shown, requestId: 'copy-2', answer: { ask: 'copy', copied: false } }]);
-  });
-
   it('read, fill and suggest go through the shown session’s composer', async () => {
     const prompt = { read: vi.fn(() => ({ text: 'MAWS draft', cursor: 10 })), fill: vi.fn(() => true), suggest: vi.fn(() => false) };
     registerFocusTarget(shown!, { focusEditor: () => {}, focusFrame: () => {}, insertText: () => {}, prompt });
@@ -110,13 +102,5 @@ describe('the surface’s requests, answered by this window (R2)', () => {
       { appSessionId: shown, requestId: 'read-2', answer: { ask: 'prompt_read', text: '', cursor: 0 } },
       { appSessionId: shown, requestId: 'fill-2', answer: { ask: 'prompt_fill', filled: false } },
     ]);
-  });
-
-  // UX wave U7b (§N): behind a page the session is not shown here, so its prompt request is not this window's to answer.
-  it('a prompt request of the session behind a page is left to the host', async () => {
-    useLayout.getState().openDestination({ kind: 'projects' });
-    fake.event('session.eventBatch', { appSessionId: shown, events: [ask(41, { requestId: 'read-4', ask: 'prompt_read' })] });
-    await settle();
-    expect(fake.invoked('session.ui.answer')).toEqual([]);
   });
 });

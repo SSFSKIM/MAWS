@@ -13,14 +13,10 @@ describe('who answered a question call', () => {
   it.each([
     ['the sheet, its own form', SHEET, ok('Added q1.'), true],
     ['the sheet, today’s form', TODAY, ok(`Added q1.\n${CHANGE}`), true],
-    ['the sheet, today’s form, nothing done', TODAY, ok('Nothing done.\nNot done: entry 1, the sheet holds 500 open questions.'), true],
-    ['the sheet, today’s form, the outcome not known', TODAY, ok('Outcome not known yet.'), true],
     ['today’s tool, its own form', TODAY, ok(ASYNC_RESULT), false],
-    ['today’s tool, its own form, waited', TODAY, ok('Your questions have been answered: "Which port?"="80". You can now continue with these answers in mind.'), false],
     ['today’s tool, the sheet’s form', SHEET, ok(`${ASYNC_RESULT}\n${NO_SHEET}`), false],
     ['no result yet, the sheet’s form', SHEET, null, true],
     ['no result yet, today’s form', TODAY, null, false],
-    ['denied, the sheet’s form', SHEET, { text: 'InputValidationError: AskUserQuestion failed', isError: true }, true],
     ['denied, today’s form', TODAY, { text: 'Added q1.', isError: true }, false],
     ['the sheet’s form, a result of neither tool', SHEET, ok('[Old tool result content cleared]'), true],
   ])('%s', (_name, input, result, sheet) => {

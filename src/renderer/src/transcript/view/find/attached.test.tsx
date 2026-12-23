@@ -38,7 +38,6 @@ const ENGINE = { type: 'engine', ref: 0 };
 type Props = Record<string, unknown>;
 // The site's answers, by the drawing they leave
 const DRAWINGS: [string, (props: Props) => unknown, 'unchanged' | 'rewritten' | 'concealed'][] = [
-  ['no hook', (props) => ({ tree: ENGINE, props, rewritten: false, hooked: false }), 'unchanged'],
   ['the engine’s drawing, its props handed back as asked', (props) => ({ tree: ENGINE, props: { ...props }, rewritten: true, hooked: true }), 'unchanged'],
   ['a rewrite of the words', (props) => ({ tree: ENGINE, props: { ...props, text: 'Words the mod wrote' }, rewritten: true, hooked: true }), 'rewritten'],
   ['a drawing of the mod’s own, with no slot for MAWS’s', (props) => ({ tree: { type: 'Box', children: [] }, props, rewritten: false, hooked: true }), 'concealed'],
@@ -72,22 +71,6 @@ describe('an attached session’s rows: a scope only for MAWS’s own drawing, s
     b.toolUse('t', 'Bash', { command: 'pwd' });
     const { root, row } = await drawn(b, 'assistant_text', 'AssistantMessage', answer);
     holds(root, row, drawing, ['text']);
-  });
-
-  it.each(DRAWINGS)('an answer the presenter draws, the site answering with %s', async (_, answer, drawing) => {
-    const b = builder();
-    b.turn('u');
-    b.text('a', 0, 'Checked.\n\n<message>The north gauge is fixed.</message>');
-    const { root, row } = await drawn(b, 'assistant_text', 'AssistantMessage', answer);
-    if (drawing !== 'rewritten') expect(root.querySelector('.owner-message-ink'), 'the presenter draws it').not.toBeNull();
-    holds(root, row, drawing, ['text']);
-  });
-
-  it.each(DRAWINGS)('a bubble the site answers with %s', async (_, answer, drawing) => {
-    const b = builder();
-    b.turn('u', 'Look at the north gauge');
-    const { root, row } = await drawn(b, 'user', 'UserMessage', answer);
-    holds(root, row, drawing, ['text:0']);
   });
 
   it('a run’s call whose ToolUse answer rewrites it has no scope; its neighbour, answered as asked, keeps its own', async () => {

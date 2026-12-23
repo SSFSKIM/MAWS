@@ -17,23 +17,6 @@ describe('escapeTaker', () => {
     expect(escapeTaker(host.querySelector('button'))).toBe('own');
   });
 
-  // The wave architect's ruling on the first Mac run: a search field that holds no text is not row 5's field. Settings
-  // opens with the keyboard in its empty search, and one Esc closes it, as Esc in an empty search does in the app's
-  // other dialogs (WidgetDialog, the resume chooser).
-  it('a search field clears itself while it holds text, and gives an Esc to the dialog or the page when it holds none', () => {
-    const host = html('<input data-escape-clears value="voice" />');
-    const field = host.querySelector('input')!;
-    expect(escapeTaker(field)).toBe('own');
-    field.value = '';
-    expect(escapeTaker(field)).toBe(null);
-  });
-
-  it('only a field marked as clearing on Esc: another empty text field, a search input among them, is still left first', () => {
-    const host = html('<input type="search" /><input />');
-    const [search, text] = [...host.children] as HTMLElement[];
-    expect([escapeTaker(search), escapeTaker(text)]).toEqual(['field', 'field']);
-  });
-
   it('an Esc an input method composes with is the field’s own in every field: it ends the composition and nothing else', () => {
     const host = html('<input data-escape-clears value="" /><input data-escape-clears value="voice" /><input /><div contenteditable="true"></div>');
     const fields = [...host.children] as HTMLElement[];

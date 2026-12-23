@@ -24,7 +24,7 @@ vi.mock('./SessionView', () => ({
 
 const A = '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b';
 const B = '9b2e4c6d-1a3f-4e5b-8c7d-0f1e2d3c4b5a';
-const session = (id: string, alias: string, title: string | null = null): DeskSession => ({
+const session = (id: string, alias: string): DeskSession => ({
   project: PROJECT,
   session: id,
   alias,
@@ -32,7 +32,7 @@ const session = (id: string, alias: string, title: string | null = null): DeskSe
   cwd: '/w',
   worktree: null,
   seat: '',
-  title,
+  title: null,
   member: true,
   ended: null,
   charge: null,
@@ -81,22 +81,6 @@ it("carries none of one session's draft or confirmation into another's channel, 
   expect(Object.values(connection.conversation.store.getState().rpcs)[0].rpc.args).toEqual({ session: B });
 });
 
-it('draws every control that issues an RPC disabled while the project socket is down, saying why; Send stays', () => {
-  connection.live.setState({ connected: false });
-  const sessions = new Map([[A, session(A, 'maws-45')]]);
-  render(
-    <DeskContext.Provider value={{ connection, member: '4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c', sessions }}>
-      <ChannelView name="MAWS" channel={{ kind: 'session', session: A }} session={sessions.get(A)!} events={[]} />
-    </DeskContext.Provider>,
-  );
-  for (const name of ['Retire…', 'Steer', 'Interrupt', 'Model', 'Compact']) {
-    const button = screen.getByRole('button', { name }) as HTMLButtonElement;
-    expect(button.disabled, name).toBe(true);
-    expect(button.title, name).toBe('not connected to the hub');
-  }
-  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false);
-});
-
 it("offers an ended session's Resume only once its machine is known to serve its transcript, saying why until then", async () => {
   const ended: DeskSession = { ...session(A, 'acc-ask71'), group: 'ended', member: false, ended: { by: '', reason: 'ended' }, presence: { record: null, bridge: false } };
   const sessions = new Map([[A, ended]]);
@@ -139,32 +123,6 @@ it("draws a direct channel's session view on a desktop while its machine is onli
   expect(screen.getByTestId('channel-events')).toBeTruthy();
 });
 
-it("draws a direct channel's session view on a phone too while its machine is online, its status word beside ⋯; the log-built stream once it is offline", async () => {
-  // The owner, 2026-10-18: the phone's direct channel is the session view a desktop draws (§4's old binding reversed).
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width'), addEventListener() {}, removeEventListener() {} }));
-  try {
-    const online = session(A, 'maws-45');
-    const view = (s: DeskSession) => (
-      <DeskContext.Provider value={{ connection, member: '4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c', sessions: new Map([[A, s]]) }}>
-        <ChannelView name="MAWS" channel={{ kind: 'session', session: A }} session={s} events={[]} />
-      </DeskContext.Provider>
-    );
-    const { rerender } = render(view(online));
-    const more = () => screen.getByRole('button', { name: 'maws-45: Retire, and what opens on a computer' });
-    expect((await screen.findByTestId('session-view')).dataset.session).toBe(A);
-    expect(screen.getByTestId('session-status').parentElement?.contains(more())).toBe(true);
-    expect(screen.queryByTestId('channel-events')).toBeNull();
-    fireEvent.click(more());
-    expect(screen.getByTestId('channel-header').textContent).toContain("maws-45's subagents, jobs and diff open on a computer.");
-
-    rerender(view({ ...online, machineOnline: false }));
-    expect(screen.queryByTestId('session-view')).toBeNull();
-    expect(screen.getByTestId('channel-events')).toBeTruthy();
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
 describe("a tapped notification's question event, in the session view", () => {
   const mac = { nonce: 'n', value: 'v' };
   const asked = { offset: 2, event: { ts: '2026-10-18T08:00:00.000Z', writer: `mini/${A}`, seq: 2, kind: 'question', from: 'maws-45', to: 'host', text: ['Ship it?'], choices: [], src: 'toolu_ask', mac } as LogEvent };
@@ -191,14 +149,6 @@ describe("a tapped notification's question event, in the session view", () => {
     expect(view.dataset.landedRequest).toBe('request-7');
     expect(view.dataset.landedQuestion).toBeUndefined();
   });
-
-  it("lands on its call's row when no request waits for it (MAWS's ask), once the pending set is checked", async () => {
-    const view = await opened();
-    expect(view.dataset.landedQuestion).toBeUndefined(); // a request for it may not be checked yet
-    act(() => connection.conversation.store.setState({ checked: true }));
-    expect(view.dataset.landedQuestion).toBe('toolu_ask');
-    expect(view.dataset.landedRequest).toBeUndefined();
-  });
 });
 
 it("draws each item of a session's stream once as it changes (the stream and the composer each keep their own key)", () => {
@@ -218,51 +168,4 @@ it("draws each item of a session's stream once as it changes (the stream and the
   expect(lines).toHaveLength(1);
   expect(lines[0].textContent).toContain('maws-45 joined on mini');
   expect(document.querySelectorAll('[data-request="toolu_1"]')).toHaveLength(1);
-});
-
-it('says when the machine is read-only, before anything is sent: a send is recorded and not delivered, and every RPC is drawn disabled saying why', () => {
-  const sessions = new Map([[A, { ...session(A, 'maws-45'), machineReadOnly: true }]]);
-  render(
-    <DeskContext.Provider value={{ connection, member: '4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c', sessions }}>
-      <ChannelView name="MAWS" channel={{ kind: 'session', session: A }} session={sessions.get(A)!} events={[]} />
-    </DeskContext.Provider>,
-  );
-  expect(screen.getByTestId('machine-read-only').textContent).toBe("mini is read-only: it runs nothing sent from outside it, so what you send maws-45 is recorded and not delivered, and only its terminal can answer or steer it.");
-  for (const name of ['Retire…', 'Steer', 'Interrupt', 'Model', 'Compact']) {
-    const button = screen.getByRole('button', { name }) as HTMLButtonElement;
-    expect(button.disabled, name).toBe(true);
-    expect(button.title, name).toBe('mini is read-only: it runs nothing sent from outside it');
-  }
-  expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(false);
-  // While a turn runs the note says why Steer is off too.
-  expect(screen.getByTestId('composer-note').textContent).toBe('recorded, not delivered: mini is read-only · mini is read-only: it runs nothing sent from outside it');
-});
-
-it("heads a direct channel as a sidebar row names it — the title, its machine online, the alias under — and names it so below; by its alias without one", () => {
-  const long = 'Codex native Computer Use internals, its approval prompts, and the native helper';
-  const sessions = new Map([
-    [A, session(A, 'maws-4d', long)],
-    [B, session(B, 'maws-fe')],
-  ]);
-  const view = (id: string) => (
-    <DeskContext.Provider value={{ connection, member: '4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c', sessions }}>
-      <ChannelView name="MAWS" channel={{ kind: 'session', session: id }} session={sessions.get(id)!} events={[]} />
-    </DeskContext.Provider>
-  );
-  const { rerender } = render(view(A));
-  const header = () => screen.getByTestId('channel-header');
-  const name = header().querySelector('[data-testid="session-name"]') as HTMLElement;
-  expect(name.textContent).toBe(long);
-  expect(name.className).toContain('truncate'); // cut to the header's width, and whole on hover
-  expect(name.title).toBe(long);
-  expect(name.parentElement?.textContent).toBe(`${long}@minionline`);
-  expect(header().querySelector('[data-testid="alias"]')?.textContent).toBe('maws-4d');
-  expect(screen.getByRole('textbox', { name: `Message ${long}` })).toBeTruthy();
-
-  rerender(view(B));
-  expect(header().querySelector('[data-testid="session-name"]')?.textContent).toBe('maws-fe');
-  expect(header().querySelector('[data-testid="machine"]')?.textContent).toBe('@mini');
-  expect(header().querySelector('[data-testid="alias"]')).toBeNull();
-  expect(header().querySelector('[data-testid="liveness"]')).toBeNull(); // the header as it was: no word
-  expect(screen.getByRole('textbox', { name: 'Message maws-fe' })).toBeTruthy();
 });

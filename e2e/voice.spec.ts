@@ -1,17 +1,18 @@
 // E9's push-to-talk dictation end to end (E9 execution document, M5 and Acceptance items 2 and 4). No case ever opens
 // the microphone or raises a consent dialog:
-// - The scripted cases launch with MAWS_E2E_VOICE set, so main chooses the scripted recognizer (Design §3) and each
-//   case scripts its next answer on main's `process.env` before the hold, reading what main asked from the stub's log
-//   (`globalThis.__mawsVoiceScript`). They drive the `#composer` harness page (C7's, with the app's DictationKeys
+// - The scripted case launches with MAWS_E2E_VOICE set, so main chooses the scripted recognizer (Design §3), and
+//   scripts its next answer on main's `process.env` before the hold, reading what main asked from the stub's log
+//   (`globalThis.__mawsVoiceScript`). It drives the `#composer` harness page (C7's, with the app's DictationKeys
 //   mounted) over an unstarted session and the page's stub of C10's intent, so an unstarted composer is shown to take
-//   dictation and Enter's send is read from the stub's `starts`. `pnpm e2e:voice` builds the harness and runs this file;
-//   under a plain build those cases skip.
+//   dictation. `pnpm e2e:voice` builds the harness and runs this file; under a plain build that case skips. Where the words
+//   land, ⌥ let go first and Enter while finishing are the unit suites' (composer/editor/dictation.test.tsx,
+//   keymap/key-dispatch.test.tsx).
 // - The packaged case runs only against `MAWS_E2E_EXECUTABLE` and launches without MAWS_E2E_VOICE, so main runs the
 //   bundled helper probe-only: `voice.status` is answered by the real helper and `voice.start` is refused.
-// `composer.dictate` is unbound by default (M6), so the hold cases bind it to ⌥Space first through the app's own
+// `composer.dictate` is unbound by default (M6), so the hold case binds it to ⌥Space first through the app's own
 // `settings.set`, as Settings › Keyboard would. The hold is ⌥Space as Playwright presses it: Alt down, Space down (a
-// second Space down carries `repeat`), Space up, Alt up. The toolbar microphone is a click toggle. Interim text is the editor's `.text-fg-muted` span; settled text is the editor's text. With MAWS_E9_SHOTS
-// naming a directory the hold case leaves dictation-listening.png there.
+// second Space down carries `repeat`), Space up, Alt up. Interim text is the editor's `.text-fg-muted` span; settled text
+// is the editor's text. With MAWS_E9_SHOTS naming a directory the hold case leaves dictation-listening.png there.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -147,8 +148,6 @@ const holdUp = async (page: Page) => {
 const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: join(SHOTS, name) });
 };
-// The editor's text as the human reads it, a hard break as a newline.
-const linesOf = (page: Page, index: 0 | 1) => messageIn(page, index).evaluate((el) => (el as HTMLElement).innerText.replace(/\n$/, ''));
 
 // ---- the scripted recognizer over the composer ----------------------------------------------------------------------
 
@@ -182,87 +181,6 @@ test('a hold shows Listening…, draws the partials greyed in place, settles the
   await expect(messageIn(page, 0)).toHaveText('');
   await page.keyboard.press('Meta+z'); // nothing of the dictation is left to undo, no partial comes back
   await expect(messageIn(page, 0)).toHaveText('');
-  expect(voice.consoleErrors()).toEqual([]);
-});
-
-test('dictation lands at a mid-paragraph caret with a leading space, and after a selection without replacing it', async ({ voice }) => {
-  const { page } = voice;
-  await showComposers(page, ['e9-caret', 'e9-selection']);
-
-  // between `alpha` and ` beta`, with a hard break and a second line below
-  await page.keyboard.type('alpha beta');
-  await page.keyboard.press('Shift+Enter');
-  await page.keyboard.type('gamma');
-  await page.keyboard.press('Meta+ArrowUp'); // the document's start
-  for (let i = 0; i < 'alpha'.length; i++) await page.keyboard.press('ArrowRight');
-  await holdDown(page);
-  await expect(interimIn(page, 0)).toHaveText('hello world');
-  expect(await linesOf(page, 0)).toBe('alpha hello world beta\ngamma');
-  await holdUp(page);
-  await expect(interimIn(page, 0)).toHaveCount(0);
-  await expect.poll(() => linesOf(page, 0)).toBe('alpha Hello world. beta\ngamma');
-
-  // with `alpha` selected (Select All), the words go after it and `alpha` stays
-  await messageIn(page, 1).click();
-  await page.keyboard.type('alpha');
-  await page.keyboard.press('Meta+a');
-  await holdDown(page);
-  await expect(interimIn(page, 1)).toHaveText('hello world');
-  await expect(messageIn(page, 1)).toHaveText('alpha hello world');
-  await holdUp(page);
-  await expect(messageIn(page, 1)).toHaveText('alpha Hello world.');
-  await expect(interimIn(page, 1)).toHaveCount(0);
-  expect(voice.consoleErrors()).toEqual([]);
-});
-
-test('letting go of ⌥ first ends the hold, and the still-held Space types nothing', async ({ voice }) => {
-  const { page, app } = voice;
-  await showComposers(page, ['e9-alt-first']);
-
-  await holdDown(page);
-  await expect(interimIn(page, 0)).toHaveText('hello world');
-  await page.keyboard.up('Alt');
-  await expect(messageIn(page, 0)).toHaveText('Hello world.');
-  expect(await cards(page, 'dictation')).toBeNull();
-  for (let i = 0; i < 3; i++) await page.keyboard.down('Space'); // auto-repeat of the key still down, ⌥ up
-  await page.keyboard.up('Space');
-  await expect(messageIn(page, 0)).toHaveText('Hello world.');
-  expect(await linesOf(page, 0)).toBe('Hello world.');
-  expect((await voiceLog(app)).starts).toHaveLength(1);
-
-  // after its own keyup the key types again
-  await page.keyboard.press('Space');
-  await page.keyboard.type('ok');
-  await expect(messageIn(page, 0)).toHaveText('Hello world. ok');
-  expect(voice.consoleErrors()).toEqual([]);
-});
-
-test('Enter while finishing sends the greyed words as they stand, and the late final changes nothing', async ({ voice }) => {
-  const { page, app } = voice;
-  await showComposers(page, ['e9-enter']);
-  await script(app, { partials: ['send these words'], partialDelayMs: 100, final: 'A different final.' });
-
-  await holdDown(page);
-  await expect(interimIn(page, 0)).toHaveText('send these words');
-  // The scripted stop answers its final within one IPC round trip, so the release and the Enter happen in one task:
-  // the final cannot arrive between them.
-  const phaseAtEnter = await page.evaluate(() => {
-    const editor = document.querySelector('[data-pane="0"] [contenteditable="true"]')!;
-    editor.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
-    const phase = (window as unknown as CardsWindow).__maws_cards.dictation()?.phase ?? null;
-    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
-    return phase;
-  });
-  expect(phaseAtEnter).toBe('finishing');
-  await page.keyboard.up('Space');
-  await page.keyboard.up('Alt');
-
-  await expect.poll(() => cards(page, 'starts')).toEqual([{ appSessionId: 'e9-enter', content: 'send these words', display: 'send these words' }]);
-  await expect.poll(async () => (await voiceLog(app)).stops).toHaveLength(1);
-  await page.waitForTimeout(300);
-  await expect(messageIn(page, 0)).toHaveText('send these words'); // the start is still pending; the final never landed
-  await expect(interimIn(page, 0)).toHaveCount(0);
-  expect(await cards(page, 'dictation')).toBeNull();
   expect(voice.consoleErrors()).toEqual([]);
 });
 

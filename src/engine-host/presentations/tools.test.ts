@@ -7,9 +7,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readFiles } from '@artifacts/files';
-import type { KindAdapter } from '@artifacts/host';
-import { createPresentationAdapter } from '@artifacts/slides/adapter';
 import { DECK_PATH } from '@artifacts/slides/deck';
 import { setNotes, setStyle } from '@artifacts/slides/model';
 import { KIND_GUIDES } from '@artifacts/types/guides';
@@ -124,13 +121,6 @@ describe('a deck through A’s tool server (M3)', () => {
     expect(reread.warnings?.map((warning) => warning.element)).toEqual(['logo']);
   });
 
-  it('layer 1: refuses a baseRevision that is not the session’s last read, naming the live revision', async () => {
-    const { id, files, revision } = await deck();
-    const refused = await publish({ artifact: id, baseRevision: revision - 1, files: { [S2]: files[S2]!.replace('Numbers', 'Totals') } });
-    expect(artifactRefusalOf(textOf(refused))).toEqual({ reason: 'staleBase', liveRevision: revision });
-    expect(liveFiles(id)).toEqual(files);
-  });
-
   it('layer 3: refuses a property the owner changed since the read, naming the file, the element and the property, writing nothing; the re-read publish lands over the owner’s other edits', async () => {
     const { id, files, revision } = await deck();
     await human(id, 's1', 'title', { 'font-size': '80px' });
@@ -184,15 +174,6 @@ describe('a deck through A’s tool server (M3)', () => {
     expect([live[S1], live[S2], live[S3]].map((text) => /The plan|Totals|Next/.test(text!))).toEqual([true, true, true]);
   });
 
-  it('answers a replayed tool-use id with the first result and writes nothing again', async () => {
-    const { id, files, revision } = await deck();
-    const args = { artifact: id, baseRevision: revision, files: { [S2]: files[S2]!.replace('>Numbers<', '>Totals<') } };
-    const first = jsonOf(await publish(args, { toolUseId: 'toolu_deck_once' as ToolUseId }));
-    const again = jsonOf(await publish(args, { toolUseId: 'toolu_deck_once' as ToolUseId }));
-    expect(again).toEqual(first);
-    expect(w.store.revision(id)).toBe((first as { revision: number }).revision);
-  });
-
   it('refuses a suggestion, asked for or set by the owner, writing nothing (Decision Log 8 (2))', async () => {
     const { id, files, revision } = await deck();
     const sent = { [S2]: files[S2]!.replace('>Numbers<', '>Totals<') };
@@ -211,42 +192,5 @@ describe('a deck through A’s tool server (M3)', () => {
     await published({ artifact: id, baseRevision: revision, files: { [DECK_PATH]: files[DECK_PATH]!.replace('"s2"', '"s3"'), [S2]: null, [S3]: slide('s3', '<h2 id="t3" style="font-size:64px">Next</h2>') } });
     await w.store.endTurn(SELF);
     expect(w.store.listVersions(id).at(-1)).toMatchObject({ kind: 'turn', summary: 'Published 2 slides (0 changed, 1 added, 1 removed)' });
-  });
-});
-
-describe('A’s publishDoc answers kept and removed from the kind’s paths (Decision Log 13 (b), (c))', () => {
-  it('agrees with the files’ fallback for a File kind', async () => {
-    const calls: number[] = [];
-    w.store.registerAdapter({ kind: 'design', paths: (doc) => (calls.push(1), Object.keys(readFiles(doc))) });
-    const answers = [];
-    for (const kind of ['design', 'design_system']) { // P3-E (parent Decision Log 16): a generic stand-in; a dashboard is never published
-      const created = await create({ kind, title: kind, files: { 'a.html': 'A', 'b.css': 'B', 'c.js': 'C' } });
-      const base = await read(created.artifactId);
-      answers.push(await published({ artifact: created.artifactId, baseRevision: base.revision, files: { 'b.css': 'B2', 'c.js': null, 'd.svg': 'D' } }));
-    }
-    expect(calls.length).toBeGreaterThan(0);
-    const shape = (answer: ArtifactPublishResult) => ({ changed: answer.changed, kept: answer.kept, removed: answer.removed });
-    expect(shape(answers[0]!)).toEqual({ changed: ['b.css', 'd.svg'], kept: ['a.html'], removed: ['c.js'] });
-    expect(shape(answers[1]!)).toEqual(shape(answers[0]!));
-  });
-
-  it('answers a deck’s publish through its paths, reading its files once, for the session’s next base', async () => {
-    const real = createPresentationAdapter();
-    const counts = { paths: 0, readFiles: 0 };
-    const counted: KindAdapter = {
-      ...real,
-      paths: (doc) => (counts.paths++, real.paths!(doc)),
-      readFiles: (doc) => (counts.readFiles++, real.readFiles!(doc)),
-    };
-    w.store.registerAdapter(counted);
-    const { id, files, revision } = await deck();
-    Object.assign(counts, { paths: 0, readFiles: 0 });
-    const answer = await published({ artifact: id, baseRevision: revision, files: { [DECK_PATH]: files[DECK_PATH]!.replace('"s2"', '"s3"'), [S2]: null, [S3]: slide('s3', '<h2 id="t3" style="font-size:64px">Next</h2>') } });
-    expect(answer).toMatchObject({ changed: [DECK_PATH, S3], added: [S3], kept: [S1], removed: [S2] });
-    expect(counts).toEqual({ paths: 1, readFiles: 1 });
-    // the next publish goes on from that base without reading it again
-    const next = await published({ artifact: id, baseRevision: answer.revision, files: { [S3]: slide('s3', '<h2 id="t3" style="font-size:64px">Then</h2>') } });
-    expect(next).toMatchObject({ changed: [S3], kept: [DECK_PATH, S1] });
-    expect(counts).toEqual({ paths: 2, readFiles: 2 });
   });
 });

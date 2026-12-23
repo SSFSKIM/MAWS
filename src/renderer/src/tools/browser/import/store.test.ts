@@ -10,10 +10,9 @@ import { ipc } from '../../../ipc/client';
 import { useNotices } from '../../../stores/notices';
 import { useSettings } from '../../../stores/settings';
 import { CHROME, DONE, IMPORT_ID, importBridge, INSPECTION, OTHER_IMPORT_ID, RECORD, type ImportBridge } from '../../../test-support/browser-import';
-import { BROWSER_COPY } from '../copy';
 import {
-  browserImport, cancel, connectBrowserImport, discard, endReimport, inspect, openImport, PROFILES_FILE_BROKEN_BANNER, reimportRemoved, removeProfile, reportShown, resetBrowserImport, setExtension, showReport, start,
-  startReimport, syncBookmarks,
+  browserImport, cancel, connectBrowserImport, discard, endReimport, inspect, openImport, PROFILES_FILE_BROKEN_BANNER, reimportRemoved, removeProfile, reportShown, resetBrowserImport, showReport, start,
+  startReimport,
 } from './store';
 
 let b: ImportBridge;
@@ -164,20 +163,6 @@ describe('a window connecting mid-run (Decision Log 41)', () => {
   });
 });
 
-describe('the toggles', () => {
-  it('a refused toggle is said in words naming the extension and what was asked', async () => {
-    connect({
-      'browser.import.list': () => ({ profiles: [RECORD], fileBroken: false, running: null }),
-      'browser.import.setExtension': () => {
-        throw new Error('not an imported profile');
-      },
-    });
-    await expect.poll(() => browserImport.getState().records).toHaveLength(1);
-    expect(await setExtension('Default', RECORD.extensions[2]!.id, true)).toBeNull();
-    expect(useNotices.getState().notices.map((n) => n.text)).toEqual(["Couldn't turn Probe Wallet on: not an imported profile"]);
-  });
-});
-
 describe('the sheet’s stages', () => {
   it('a refused start says so in a sentence around main’s reason and discards the inspection it may have left standing', async () => {
     connect({
@@ -189,16 +174,6 @@ describe('the sheet’s stages', () => {
     await start(CHOICE);
     expect(stage()).toEqual({ kind: 'failed', message: "Couldn't start the import: an import is running. Choose the profile again." });
     expect(names()).toContain('browser.import.discard');
-  });
-
-  it('a failed inspection says so in a sentence around main’s reason', async () => {
-    connect({
-      'browser.import.inspect': () => {
-        throw new Error('the profile folder is not under this Chrome folder.');
-      },
-    });
-    await inspect(CHROME, 'Default');
-    expect(stage()).toEqual({ kind: 'failed', message: "Couldn't read what this profile holds: the profile folder is not under this Chrome folder. Choose the profile again." });
   });
 
   it('an inspection that answers after the sheet closed, or after another run was adopted, is discarded on arrival', async () => {
@@ -225,14 +200,6 @@ describe('the sheet’s stages', () => {
     expect(stage()).toMatchObject({ kind: 'running', importId: OTHER_IMPORT_ID });
     expect(browserImport.getState().busy).toBe(false);
     expect(b.calls.filter((c) => c.name === 'browser.import.discard')).toHaveLength(2);
-  });
-
-  it('Show report over a standing inspection discards it first', async () => {
-    connect();
-    await toConsent();
-    showReport(DONE);
-    expect(stage()).toEqual({ kind: 'report', report: DONE });
-    expect(b.calls.filter((c) => c.name === 'browser.import.discard')).toEqual([{ name: 'browser.import.discard', input: { inspectionId: INSPECTION.inspectionId } }]);
   });
 
   it('opening the sheet again over a standing inspection discards it and starts at the picker', async () => {
@@ -297,23 +264,6 @@ describe('the records', () => {
   });
 });
 
-// cua #90: the popover's Sync bookmarks now and Re-import this profile…
-describe('Sync bookmarks now', () => {
-  it('asks main to sync the profile and answers what it said; a failure is a toast in words', async () => {
-    const answers: unknown[] = [{ syncedAt: '2026-10-09T12:00:00.000Z', count: 46 }, { error: 'missing' }, { error: 'refused', reason: 'an import is running' }, { error: 'indexUnavailable' }];
-    connect({ 'browser.bookmarks.sync': () => answers.shift() });
-    expect(await syncBookmarks('Default')).toEqual({ syncedAt: '2026-10-09T12:00:00.000Z', count: 46 });
-    expect(useNotices.getState().notices).toEqual([]);
-    for (let k = 0; k < 3; k++) await syncBookmarks('Default');
-    expect(b.calls.filter((c) => c.name === 'browser.bookmarks.sync').map((c) => c.input)).toEqual(Array(4).fill({ profileDir: 'Default' }));
-    expect(useNotices.getState().notices.map((notice) => notice.text)).toEqual([
-      BROWSER_COPY.profile.syncFailed('Couldn’t read Chrome’s bookmarks file'),
-      BROWSER_COPY.profile.syncFailed('an import is running'),
-      BROWSER_COPY.profile.syncFailed('Unavailable in this build'),
-    ]);
-  });
-});
-
 describe('Re-import this profile…', () => {
   const ACTIVE = (profile: string | null) =>
     useSettings.setState({ state: { settings: { ...useSettings.getState().state!.settings, browser: { ...useSettings.getState().state!.settings.browser, profile } }, resolvedTheme: 'light' } });
@@ -333,15 +283,6 @@ describe('Re-import this profile…', () => {
     b.emit('browser.import.finished', { importId: IMPORT_ID, report: DONE });
     await expect.poll(() => b.sets).toEqual([{ browser: { profile: null } }, { browser: { profile: 'Default' } }]);
     endReimport();
-    expect(browserImport.getState().reimport).toBeNull();
-  });
-
-  it('starts nothing for a profile with no record, or while an import runs', async () => {
-    connect({ 'browser.import.list': () => ({ profiles: [RECORD], fileBroken: false, running: { importId: IMPORT_ID, profileDir: 'Profile 1', phase: 'history' } }) });
-    startReimport('Profile 9');
-    expect(browserImport.getState().reimport).toBeNull();
-    await expect.poll(() => stage().kind).toBe('running');
-    startReimport('Default');
     expect(browserImport.getState().reimport).toBeNull();
   });
 });

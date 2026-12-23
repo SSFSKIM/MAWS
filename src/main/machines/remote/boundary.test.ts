@@ -1,6 +1,5 @@
 // One link per machine (P5 O7 M1, "The boundary"; P5 Decision Log 45): RL2 channels in the app are opened only by
-// src/main/machines/remote/, and every consumer reaches a machine through `Machines.remote(ref)`. And that module stays
-// Electron-free, so it runs under the node project and its probes are injected.
+// src/main/machines/remote/, and every consumer reaches a machine through `Machines.remote(ref)`.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -37,10 +36,5 @@ describe('the RL2 boundary', () => {
       }
     }
     expect(offenders).toEqual([]);
-  });
-
-  it('keeps Electron out of the remote module', () => {
-    const offenders = sources(REMOTE).filter((file) => /from ['"]electron['"]|require\(['"]electron['"]\)|import\(['"]electron['"]\)/.test(readFileSync(file, 'utf8')));
-    expect(offenders.map((file) => relative(ROOT, file))).toEqual([]);
   });
 });

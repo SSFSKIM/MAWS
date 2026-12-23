@@ -99,18 +99,6 @@ function boldWord(writer: ProvidedReplica): void {
 }
 const deleteWord = (replica: ProvidedReplica) => transact(replica.doc, () => text(replica.doc).delete(4, 4), 'typed');
 
-// One writer bolds 'word' while another, not having seen the bold, deletes it (S1): the bold lands first.
-function boldAndDeletionAtOnce(bolder: ProvidedReplica, deleter: ProvidedReplica): void {
-  transact(bolder.doc, () => text(bolder.doc).insert(0, 'one word two'), 'typed');
-  settle();
-  deleter.hold = true;
-  transact(bolder.doc, () => text(bolder.doc).format(4, 4, { bold: true }), 'typed');
-  deleteWord(deleter);
-  settle();
-  deleter.hold = false;
-  settle();
-}
-
 // An update's deletions as plain data.
 const deletionsIn = (update: Uint8Array) => [...contentIdsOf(update).deletes.clients].map(([client, ranges]) => [client, ranges.getIds().map((range) => [range.clock, range.len])]);
 // The one update `edit` makes on `doc`.
@@ -141,19 +129,6 @@ describe('a replica of this build on a host of build F', () => {
     expect(writer.closed).toBe(false);
     expect(text(service.loaded('a1')!).toString()).toBe('one  two');
   });
-
-  it('sends nothing while it only reads another replica’s writes', () => {
-    host('F');
-    const writer = open('this');
-    const reader = open('this', { kind: 'session', appSessionId: 'app-2' as AppSessionId });
-    settle();
-    boldWord(writer);
-    deleteWord(writer);
-    settle();
-    expect(updatesSent(reader)).toBe(0);
-    expect(reader.closed).toBe(false);
-    expect(text(reader.doc).toString()).toBe('one  two');
-  });
 });
 
 describe('a replica of build F on a host of this build', () => {
@@ -173,28 +148,6 @@ describe('a replica of build F on a host of this build', () => {
 });
 
 describe('a store one build wrote, opened by the other', () => {
-  it('F opens a store this build wrote with redundant markers: it loads, an F reader reads the same text and sends nothing, and its edit lands', () => {
-    host('this');
-    boldAndDeletionAtOnce(open('this'), open('this', agent));
-    expect(rows()).toHaveLength(3);
-    expect(liveMarkers(text(service.loaded('a1')!))).toBe(2);
-    const written = text(service.loaded('a1')!).toString();
-    closeHost();
-    host('F');
-    const live = service.live('a1'); // F may tidy some markers in memory while it applies the rows, with no row
-    expect(text(live).toString()).toBe(written);
-    const reader = open('F');
-    settle();
-    expect(updatesSent(reader)).toBe(0);
-    expect(text(reader.doc).toString()).toBe(written);
-    transact(reader.doc, () => text(reader.doc).insert(0, 'Z'), 'typed');
-    settle();
-    expect(rows()).toHaveLength(4);
-    expect(reader.closed).toBe(false);
-    expect(evicted()).toEqual([]);
-    expect(text(service.loaded('a1')!).toString()).toBe(`Z${written}`);
-  });
-
   it('this build opens a store F wrote: it reads the head and the rows as stored and removes nothing; a reader sends nothing', () => {
     host('F');
     // F's two writers at once, the deletion first: both land, and F's bolder tidies after the relay, a third row

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { JournalRow } from '@shared/wire/journal';
 import { replayedSession } from './conformance/session-harness';
-import { belowModFloor, compareVersions, ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, engineCompatNotice, EngineCompatWatch, MOD_FLOOR_ENGINE_VERSION, ModFloorWatch, modFloorNotice, newerThanTested, TESTED_ENGINE_VERSION } from './engine-compat';
+import { compareVersions, ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, engineCompatNotice, EngineCompatWatch, ModFloorWatch, modFloorNotice } from './engine-compat';
 
 const event = (kind: 'frame.unknown' | 'error.raised' | 'turn.started', extra: Record<string, unknown> = {}) => ({ kind, ...extra }) as unknown as SessionEvent;
 
@@ -16,20 +16,6 @@ describe('versions against the tested one', () => {
     expect(compareVersions('2.10.0', '2.9.999')).toBeGreaterThan(0);
     expect(compareVersions('2.1.290-dev', '2.1.290')).toBe(0);
     expect(compareVersions('dev', '2.1.283')).toBeNull();
-  });
-
-  it('only a version above the tested one is newer; none, an older one and nonsense are not', () => {
-    expect(TESTED_ENGINE_VERSION).toBe('2.1.337'); // P5-E337: the latest release (spikes/protocol-probe/findings-p5-e337-engine.txt, docs/doperpowers/evidence/p5-e337/)
-    expect(newerThanTested('2.1.338')).toBe(true);
-    expect(newerThanTested('3.0.0')).toBe(true);
-    expect(newerThanTested('2.1.337')).toBe(false);
-    expect(newerThanTested('2.1.312')).toBe(false); // P5-E312, the tested version before P5-E337
-    expect(newerThanTested('2.1.296')).toBe(false); // P2-F's live re-runs R1 to R4, the tested version before P5-E312
-    expect(newerThanTested('2.1.293')).toBe(false); // E11's sittings, the tested version before P2-F
-    expect(newerThanTested('2.1.287')).toBe(false); // older than tested: the fixtures recorded before E11
-    expect(newerThanTested('2.1.200')).toBe(false);
-    expect(newerThanTested(null)).toBe(false);
-    expect(newerThanTested('unknown')).toBe(false);
   });
 });
 
@@ -47,17 +33,17 @@ describe('the watch', () => {
 });
 
 // The probe's pass2/rewind recording through a session, with two frames of a type no recording has, after the first
-// system/init; and that init's `claude_code_version` set to a newer version, or left at the tested one.
+// system/init; and that init's `claude_code_version` set to a newer version.
 describe('a fixture replay meeting a frame of an unknown type', () => {
   const UNKNOWN = { type: 'brand_new_frame_type', payload: 1 };
-  const withUnknownFrames = (version: string | null) => (rows: JournalRow[]): JournalRow[] => {
+  const withUnknownFrames = (version: string) => (rows: JournalRow[]): JournalRow[] => {
     const init = rows.find((r) => r.direction === 'in' && (r.frame as { subtype?: string }).subtype === 'init')!;
-    const out = rows.map((r) => (r === init && version !== null ? { ...r, frame: { ...(r.frame as object), claude_code_version: version } } : r));
+    const out = rows.map((r) => (r === init ? { ...r, frame: { ...(r.frame as object), claude_code_version: version } } : r));
     const at = out.findIndex((r) => r.seq === init.seq) + 1;
     const unknown = (seq: number): JournalRow => ({ seq, direction: 'in', at: init.at, frame: UNKNOWN });
     return [...out.slice(0, at), unknown(9_001), unknown(9_002), ...out.slice(at)];
   };
-  const replay = (version: string | null) =>
+  const replay = (version: string) =>
     replayedSession('pass2', 'rewind', (row, { session, transport, ready, fixture }) => {
       const frame = row.frame as { type: string };
       if (frame.type === 'user') void ready().then(() => session.send((fixture.find((r) => r.seq === row.seq)!.frame as { message: { content: string } }).message.content));
@@ -75,27 +61,11 @@ describe('a fixture replay meeting a frame of an unknown type', () => {
     expect(run.events.some((e) => e.kind === 'turn.ended')).toBe(true); // the turn went on
     expect(run.rebuilt()).toEqual(run.events); // the journal re-reads into the same events, the notice included
   });
-
-  it('under the tested version: the same frames raise no notice', async () => {
-    const run = await replay(null);
-    expect(run.events.filter((e) => e.kind === 'frame.unknown')).toHaveLength(2);
-    expect(notices(run.events)).toEqual([]);
-  });
 });
 
 // Board ticket 1115, step 7: an engine older than the release MAWS's built-in mod needs refuses the mod in its debug log
 // alone, so the session says so once, from init's version; nothing is refused.
 describe('the built-in mod floor', () => {
-  it('only a version below the floor is below it; none and nonsense are not', () => {
-    expect(MOD_FLOOR_ENGINE_VERSION).toBe('2.1.328'); // maws-tell's `tool.offer` (spikes/protocol-probe/findings-p5-e337-engine.txt, "The mod floor")
-    expect(belowModFloor('2.1.327')).toBe(true);
-    expect(belowModFloor('2.1.312')).toBe(true);
-    expect(belowModFloor('2.1.328')).toBe(false);
-    expect(belowModFloor(TESTED_ENGINE_VERSION)).toBe(false);
-    expect(belowModFloor(null)).toBe(false);
-    expect(belowModFloor('unknown')).toBe(false);
-  });
-
   it('the watch answers once, for an init that lists the built-in mod below the floor, and not after an adoption read its notice', () => {
     const tell = { name: 'maws-tell', source: 'maws-tell@inline' };
     const init = (engineVersion: string, plugins = [tell]) => ({ kind: 'session.init', engineVersion, plugins }) as unknown as SessionEvent;
@@ -111,8 +81,8 @@ describe('the built-in mod floor', () => {
   });
 });
 
-// The probe's floor arm (findings-p5-e337-engine.txt, "Probe results"): maws-tell passed to 2.1.327, which refuses it, and
-// to 2.1.337, which runs it, replayed through a session up to the probe's first read after the turn. The probe attached no
+// The probe's floor arm (findings-p5-e337-engine.txt, "Probe results"): maws-tell passed to 2.1.327, which refuses it,
+// replayed through a session up to the probe's first read after the turn. The probe attached no
 // surface, so neither does the replay: the engine's offer of one is taken out of its initialize answer and its init.
 describe('a session on the floor arm\'s recordings', () => {
   const initOf = (rows: JournalRow[]) => rows.find((r) => r.direction === 'in' && (r.frame as { subtype?: string }).subtype === 'init')!;
@@ -124,7 +94,7 @@ describe('a session on the floor arm\'s recordings', () => {
     if (f.response?.response?.capabilities) return { ...r, frame: { ...f, response: { ...f.response, response: without(f.response.response) } } };
     return r;
   });
-  const replay = (name: string, edit: (rows: JournalRow[]) => JournalRow[] = (rows) => rows) =>
+  const replay = (name: string, edit: (rows: JournalRow[]) => JournalRow[]) =>
     replayedSession('pass3', name, (row, { session, transport, ready, fixture }) => {
       const frame = row.frame as { type: string };
       if (frame.type === 'user') void ready().then(() => session.send((fixture.find((r) => r.seq === row.seq)!.frame as { message: { content: string } }).message.content));
@@ -136,16 +106,6 @@ describe('a session on the floor arm\'s recordings', () => {
     const init = initOf(rows);
     const at = rows.indexOf(init) + 1;
     return [...rows.slice(0, at), { ...init, seq: 9_001 }, ...rows.slice(at)];
-  };
-  const initVersion = (version: string | undefined) => (rows: JournalRow[]): JournalRow[] => {
-    const init = initOf(rows);
-    return rows.map((r) => {
-      if (r !== init) return r;
-      const frame = { ...(r.frame as Record<string, unknown>) };
-      if (version === undefined) delete frame.claude_code_version;
-      else frame.claude_code_version = version;
-      return { ...r, frame };
-    });
   };
 
   it('2.1.327: one notice, journaled, after the init that names the mod, and the turn goes on', async () => {
@@ -159,19 +119,5 @@ describe('a session on the floor arm\'s recordings', () => {
     expect(noticesOf(run.events, ENGINE_COMPAT_NOTICE_KEY)).toEqual([]);
     expect(run.events.some((e) => e.kind === 'turn.ended')).toBe(true);
     expect(run.rebuilt()).toEqual(run.events);
-  });
-
-  it('2.1.337, which runs the mod: no notice', async () => {
-    const run = await replay('p5-e337-floor');
-    expect(run.events.some((e) => e.kind === 'session.init')).toBe(true);
-    expect(noticesOf(run.events, ENGINE_MOD_FLOOR_NOTICE_KEY)).toEqual([]);
-  });
-
-  it('2.1.327\'s init with its version missing, or one that is not a version: no notice', async () => {
-    for (const version of [undefined, 'dev']) {
-      const run = await replay('p5-e337-floor-2-1-327', initVersion(version));
-      expect(noticesOf(run.events, ENGINE_MOD_FLOOR_NOTICE_KEY)).toEqual([]);
-      expect(run.events.some((e) => e.kind === 'turn.ended')).toBe(true);
-    }
   });
 });

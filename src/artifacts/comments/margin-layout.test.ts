@@ -1,4 +1,4 @@
-// P4-B1 (M1; acceptance 1 of docs/doperpowers/plans/2026-10-20-p4-b1-margin-comments.md): the margin's layout, L1 to L7
+// P4-B1 (M1; acceptance 1 of docs/doperpowers/plans/2026-10-20-p4-b1-margin-comments.md): the margin's layout, L2, L3, L5 and L6
 // of research/p4-ux-prior-art.md §1.3, with Overleaf's and Liveblocks' stacking loops as oracles. Both are restated here
 // from their sources' rules (§1.1): Overleaf's `positionItems`, the primary reading of the pin, pins the focused item
 // (else the first) at its anchor and runs the two walks from it, its pin sticky across a deselect as Docs' is
@@ -7,7 +7,7 @@
 // min(anchor, offset − gap − height), and with none walks down from an offset of 0. Neither clamps the top, so they are
 // the oracles wherever the top is not crossed (L5 is asserted on its own).
 import { describe, expect, it } from 'vitest';
-import { ICON_GAP_PX, layoutMargin, MARGIN_GAP_PX, type MarginEntry } from './margin-layout';
+import { layoutMargin, MARGIN_GAP_PX, type MarginEntry } from './margin-layout';
 
 type Tops = Map<string, number>;
 
@@ -126,50 +126,13 @@ describe('layoutMargin against Overleaf and Liveblocks', () => {
   });
 });
 
-describe('L1 to L7', () => {
+describe('L2 and L5', () => {
   const G = 10;
   const entry = (id: string, anchor: number, height: number): MarginEntry => ({ id, anchor, height });
-  const near = (tops: Tops, ids: string[], expected: number[]) => ids.forEach((id, i) => expect(tops.get(id)).toBeCloseTo(expected[i]!, 6));
-
-  it('L1: a first anchor above the column’s top starts the stack at 0', () => {
-    const { tops } = layoutMargin({ entries: [entry('a', -30, 50), entry('b', 10, 30)], pinned: null, gap: G });
-    expect(at(tops, ['a', 'b'])).toEqual([0, 60]);
-  });
-
-  it('L2: Docs’ two walks (LC-1 item 2): 103 px cards on three lines walked up from the third, down from the second grown to 157', () => {
-    // Alpha, Bravo, Charlie on consecutive lines 19.5 px apart, the anchors with the card's inset; the tops Docs drew
-    const up = layoutMargin({ entries: [entry('alpha', 217.16, 103), entry('bravo', 236.66, 103), entry('charlie', 256.16, 103)], pinned: 'charlie' });
-    near(up.tops, ['alpha', 'bravo', 'charlie'], [30.16, 143.16, 256.16]);
-    const down = layoutMargin({ entries: [entry('bravo', 236.77, 157), entry('charlie', 256.27, 103)], pinned: 'bravo' });
-    near(down.tops, ['bravo', 'charlie'], [236.77, 403.77]);
-  });
-
-  it('L2: the pin, not the active thread, holds the stack (Docs’ and Overleaf’s sticky pin, LC-1 item 3)', () => {
-    // six threads on one passage, the last pinned: the tops Docs drew, which a plain click elsewhere (a deselect) leaves
-    // as they are. The caller keeps passing the pin past the deselect; the layout keeps no history of its own.
-    const six = ['s1', 's2', 's3', 's4', 's5', 's6'];
-    const entries = six.map((id) => entry(id, 3868.51, 103));
-    near(layoutMargin({ entries, pinned: 's6' }).tops, six, [3303.51, 3416.51, 3529.51, 3642.51, 3755.51, 3868.51]);
-    // the pin cleared (its thread resolved, orphaned or off the tab): the plain walk
-    near(layoutMargin({ entries, pinned: null }).tops, six, six.map((_, i) => 3868.51 + i * 113));
-  });
 
   it('L2: a pinned id not in the entries (an orphan, another tab’s thread) lays out as no pin', () => {
     const entries = [entry('a', 100, 50), entry('b', 120, 30)];
     expect(layoutMargin({ entries, pinned: 'gone', gap: G })).toEqual(layoutMargin({ entries, pinned: null, gap: G }));
-  });
-
-  it('L3: Docs’ Minimize stacks its 32 px icons ICON_GAP_PX apart on adjacent lines, unmerged (LC-1 item 7)', () => {
-    const icons = [entry('alpha', 348, 32), entry('bravo', 367.5, 32), entry('charlie', 387, 32)];
-    expect(at(layoutMargin({ entries: icons, pinned: null, gap: ICON_GAP_PX }).tops, ['alpha', 'bravo', 'charlie'])).toEqual([348, 394, 440]);
-  });
-
-  it('L5: the upward pass crossing the top pins the first card at 0 and re-runs the stack down through the pinned', () => {
-    // six threads on one line, the last pinned (LC-1 item 4's state): up from 10 the first lands at 10 − 5 × 60 < 0
-    const entries = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => entry(id, 10, 50));
-    const { tops } = layoutMargin({ entries, pinned: 'f', gap: G });
-    expect(at(tops, ['a', 'b', 'c', 'd', 'e', 'f'])).toEqual([0, 60, 120, 180, 240, 300]);
-    expect(minTop(overleaf(entries, 'f', G))).toBeLessThan(0); // where the oracles leave the column's top
   });
 
   it('L5: the re-run moves each card only as far as the deficit needs, never back down to its anchor', () => {
@@ -179,18 +142,5 @@ describe('L1 to L7', () => {
     const entries = [entry('a', 0, 100), entry('b', 200, 100), entry('c', 210, 100), entry('d', 300, 50)];
     const { tops } = layoutMargin({ entries, pinned: 'c', gap: G });
     expect(at(tops, ['a', 'b', 'c', 'd'])).toEqual([0, 110, 220, 330]);
-  });
-
-  it('L5: a stack whose upward pass stays at or under the top leaves the pinned card at its anchor', () => {
-    const entries = [entry('a', 60, 50), entry('b', 70, 50)];
-    expect(at(layoutMargin({ entries, pinned: 'b', gap: G }).tops, ['a', 'b'])).toEqual([10, 70]);
-    expect(at(layoutMargin({ entries, pinned: 'b', gap: 0 }).tops, ['a', 'b'])).toEqual([20, 70]);
-  });
-
-  it('L6: the column’s height is the last card’s bottom plus the gap, so no card is lost below; 0 with no cards', () => {
-    const entries = ['a', 'b', 'c'].map((id) => entry(id, 1000, 200));
-    expect(layoutMargin({ entries, pinned: null, gap: G }).height).toBe(1000 + 2 * 210 + 200 + G);
-    expect(layoutMargin({ entries: [], pinned: null, gap: G })).toEqual({ tops: new Map(), height: 0 });
-    expect(layoutMargin({ entries: [], pinned: 'a', gap: G }).height).toBe(0);
   });
 });

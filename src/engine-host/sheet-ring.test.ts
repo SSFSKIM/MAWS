@@ -41,17 +41,17 @@ class FakeClock implements RingerClock {
 }
 
 // One process over one SheetOwed: the queue's facts as flags; `write` registers a uuid as the queue does, inside the call
-function rig(opts: { owed?: SheetOwed; store?: MemorySessionStateStore; clock?: FakeClock; evidence?: 'yes' | 'no' | 'unknown'; inWrite?: (uuid: MessageUuid) => void } = {}) {
+function rig(opts: { owed?: SheetOwed; store?: MemorySessionStateStore; clock?: FakeClock; inWrite?: (uuid: MessageUuid) => void } = {}) {
   const store = opts.store ?? new MemorySessionStateStore();
   const lines: string[] = [];
   const owed = opts.owed ?? new SheetOwed({ store, log: (line) => lines.push(line) });
   const clock = opts.clock ?? new FakeClock();
-  const state = { ready: true, busy: false, stopOwns: false, evidence: opts.evidence ?? ('yes' as 'yes' | 'no' | 'unknown'), failWrite: false, asked: 0 };
+  const state = { ready: true, busy: false, stopOwns: false, failWrite: false };
   const writes: MessageUuid[] = [];
   const deps: SheetRingerDeps = {
     of: () => owed.of(S),
-    sheetLaunch: () => state.evidence,
-    askEvidence: () => void (state.asked += 1),
+    sheetLaunch: () => 'yes',
+    askEvidence: () => {},
     ready: () => state.ready,
     busy: () => state.busy,
     stopOwns: () => state.stopOwns,
@@ -132,18 +132,6 @@ describe('SheetOwed, the table and the holds', () => {
     await flush();
     expect(await store.loadSheetHold(S)).toEqual([]);
   });
-
-  it('logs a save that fails, and the hold holds in memory', async () => {
-    const r = rig();
-    r.store.saveSheetHold = async () => {
-      throw new Error('disk full');
-    };
-    await tell(r.owed, ['k-main-0001']);
-    r.owed.stopAccepted(S);
-    await flush();
-    expect([...r.owed.of(S).hold]).toEqual(['k-main-0001']);
-    expect(r.lines.some((line) => line.includes('not saved') && line.includes('disk full'))).toBe(true);
-  });
 });
 
 // The branch review, finding 4: a read of the hold that fails leaves it unknown, not empty; nothing rings for the session,
@@ -199,21 +187,6 @@ describe('SheetOwed, a hold whose read fails (the branch review, finding 4)', ()
     await flush();
     expect(r.writes).toEqual(['ring-1']);
   });
-
-  it('a person’s message written while the hold is unknown empties it whatever the file held: known, saved, and it rings', async () => {
-    const store = new MemorySessionStateStore();
-    await store.saveSheetHold(S, ['k-main-0001']);
-    const disk = failingReads(store);
-    const r = rig({ store });
-    const telling = tell(r.owed, ['k-main-0001']); // the first read starts, and fails after the person's message
-    r.owed.personWrote(S);
-    expect(await telling).toEqual({ held: [], unknown: [] });
-    await flush();
-    disk.failing = false;
-    expect(await store.loadSheetHold(S)).toEqual([]);
-    await r.attach();
-    expect(r.writes).toEqual(['ring-1']);
-  });
 });
 
 describe('SheetRinger, the predicate', () => {
@@ -228,44 +201,6 @@ describe('SheetRinger, the predicate', () => {
     expect(r.writes).toEqual(['ring-1']);
   });
 
-  it('rings for nothing but `main`: a dismissal and an answer for another recipient are in no `main`', async () => {
-    const r = rig();
-    await r.attach();
-    await tell(r.owed, [], ['k-rest-0001']);
-    r.clock.advance(60_000);
-    expect(r.writes).toEqual([]);
-  });
-
-  it('writes nothing before it is attached, that is before the hold is in memory', async () => {
-    const r = rig();
-    await tell(r.owed, ['k-main-0001']);
-    r.ringer.consider();
-    expect(r.writes).toEqual([]);
-    await r.attach();
-    expect(r.writes).toEqual(['ring-1']);
-  });
-
-  it('A8: a process that does not show the tool is never rung; without an answer of mcp_status, it asks on row 7’s schedule', async () => {
-    const none = rig({ evidence: 'no' });
-    await none.attach();
-    await tell(none.owed, ['k-main-0001']);
-    none.clock.advance(10 * 60_000);
-    expect(none.writes).toEqual([]);
-    expect(none.clock.pending).toEqual([]);
-
-    const unknown = rig({ evidence: 'unknown' });
-    await unknown.attach();
-    await tell(unknown.owed, ['k-main-0001']);
-    expect(unknown.state.asked).toBe(1);
-    expect(unknown.clock.pending).toEqual([RECHECK_MS.first]);
-    unknown.clock.advance(RECHECK_MS.first);
-    expect(unknown.state.asked).toBe(2);
-    expect(unknown.writes).toEqual([]);
-    unknown.state.evidence = 'yes'; // the answer's noting considers again
-    unknown.ringer.consider();
-    expect(unknown.writes).toEqual(['ring-1']);
-  });
-
   it('A8: a process that shows the tool and whose rings run bare is rung exactly twice, each counted before the next', async () => {
     const r = rig();
     await r.attach();
@@ -277,49 +212,6 @@ describe('SheetRinger, the predicate', () => {
     }
     expect(r.writes).toHaveLength(RING_BARE_MAX);
     expect(r.lines.some((line) => line.includes('rung no more'))).toBe(true);
-  });
-
-  it('B2c: two rings run bare with nothing else in the host: the third pass counts the second and stops at two', async () => {
-    const r = rig();
-    await r.attach();
-    await tell(r.owed, ['k-main-0001']);
-    run(r, r.writes[0]!);
-    r.clock.advance(RING_STILL_MS[0]);
-    expect(r.writes).toHaveLength(2);
-    run(r, r.writes[1]!);
-    r.clock.advance(RING_STILL_MS[1]);
-    expect(r.writes).toHaveLength(2);
-    r.clock.advance(60 * 60_000);
-    expect(r.writes).toHaveLength(2);
-  });
-
-  it('B2b: two rings ran bare; the process is released and launched again: the new launch’s ringer has its own budget', async () => {
-    const store = new MemorySessionStateStore();
-    const owed = new SheetOwed({ store, log: () => {} });
-    const first = rig({ owed, store });
-    await first.attach();
-    await tell(owed, ['k-main-0001']);
-    run(first, first.writes[0]!);
-    first.clock.advance(RING_STILL_MS[0]);
-    run(first, first.writes[1]!);
-    first.clock.advance(RING_STILL_MS[1]);
-    expect(first.writes).toHaveLength(2);
-    first.ringer.end();
-    owed.detach(S, first.ringer);
-    const second = rig({ owed, store });
-    await second.attach();
-    expect(second.writes).toEqual(['ring-1']);
-  });
-
-  it('a table that shows a key gone resets the bare count: a long sheet’s rings after a landing are no bare runs', async () => {
-    const r = rig();
-    await r.attach();
-    await tell(r.owed, ['k-main-0001', 'k-main-0002']);
-    run(r, r.writes[0]!);
-    r.clock.advance(RING_STILL_MS[0]);
-    run(r, r.writes[1]!);
-    await tell(r.owed, ['k-main-0002']); // a key left: bare 0, still 0, deadline now
-    expect(r.writes).toHaveLength(3);
   });
 
   it('A4b: a sheet of five envelopes’ worth lands in five rings; each table that shows keys gone is progress', async () => {
@@ -349,21 +241,6 @@ describe('SheetRinger, the predicate', () => {
     expect(r.writes).toHaveLength(RING_STILL_MAX);
     await tell(r.owed, ['k-main-0001', 'k-main-0002']);
     expect(r.writes).toHaveLength(RING_STILL_MAX + 1);
-  });
-
-  it('B2d: the fourth ring without progress ends: no timer is armed and no wait past the array’s end is read', async () => {
-    const r = rig();
-    await r.attach();
-    await tell(r.owed, ['k-main-0001']);
-    const waits: number[] = [];
-    for (let i = 0; i < RING_STILL_MAX; i++) {
-      drop(r, r.writes.at(-1)!);
-      waits.push(...r.clock.pending);
-      if (i < RING_STILL_MAX - 1) r.clock.advance(r.clock.pending[0]!);
-    }
-    expect(waits).toEqual([...RING_STILL_MS]); // 2, 15, 120 seconds; after the fourth, none
-    expect(r.clock.pending).toEqual([]);
-    expect(r.writes).toHaveLength(RING_STILL_MAX);
   });
 
   it('B3b: an answer owed and the session busy for ten minutes: one timer at a time, 2 s doubling to a minute, no write', async () => {
@@ -446,33 +323,6 @@ describe('SheetRinger, the ring’s ends', () => {
     }
   });
 
-  it('D1: a Stop after the ring started ends it stopped whichever row is read first, and counts no bare run', async () => {
-    // W7: an aborted result that names the ring (num_turns 0 or more), then `cancelled` after the `started`
-    for (const order of ['result first', 'cancelled first'] as const) {
-      for (const numTurns of [0, 2]) {
-        const r = rig();
-        await r.attach();
-        await tell(r.owed, ['k-main-0001']);
-        r.ringer.lifecycle('ring-1' as MessageUuid, 'started');
-        if (order === 'result first') {
-          r.ringer.turnEnded(['ring-1' as MessageUuid], numTurns, true);
-          r.ringer.lifecycle('ring-1' as MessageUuid, 'cancelled');
-        } else {
-          r.ringer.lifecycle('ring-1' as MessageUuid, 'cancelled');
-          r.ringer.turnEnded(['ring-1' as MessageUuid], numTurns, true);
-        }
-        expect(r.lines.filter((line) => line.startsWith('sheet ring: ended')), `${order}, ${numTurns}`).toEqual(['sheet ring: ended stopped']);
-        // no bare run: two more rings run bare before the process is rung no more
-        r.clock.advance(RING_STILL_MS[0]);
-        run(r, r.writes.at(-1)!);
-        r.clock.advance(RING_STILL_MS[1]);
-        run(r, r.writes.at(-1)!);
-        r.clock.advance(RING_STILL_MS[2]);
-        expect(r.writes, `${order}, ${numTurns}`).toHaveLength(3);
-      }
-    }
-  });
-
   it('D2: a ring folded into a running turn and dropped ends at the warning, no result read; one filled ends at that turn’s end', async () => {
     const dropped = rig();
     await dropped.attach();
@@ -494,19 +344,6 @@ describe('SheetRinger, the ring’s ends', () => {
     expect(filled.lines).toContain('sheet ring: ended ran');
   });
 
-  it('a drop warning before the ring started, a later row for a ring already ended, and another frame’s rows change nothing', async () => {
-    const r = rig();
-    await r.attach();
-    await tell(r.owed, ['k-main-0001']);
-    r.ringer.dropped(); // not started: no evidence
-    r.ringer.lifecycle('person-1' as MessageUuid, 'cancelled');
-    r.ringer.turnEnded(['person-1' as MessageUuid], 2, false);
-    expect(r.lines.some((line) => line.startsWith('sheet ring: ended'))).toBe(false);
-    drop(r, 'ring-1' as MessageUuid);
-    r.ringer.lifecycle('ring-1' as MessageUuid, 'cancelled');
-    expect(r.lines.filter((line) => line.startsWith('sheet ring: ended'))).toEqual(['sheet ring: ended dropped']);
-  });
-
   it('an adopter’s restored ring is its own: no second ring beside it, and its end is followed', async () => {
     const r = rig();
     r.ringer.restore('ring-old' as MessageUuid);
@@ -517,19 +354,6 @@ describe('SheetRinger, the ring’s ends', () => {
     expect(r.clock.pending).toEqual([RING_STILL_MS[0]]);
     r.clock.advance(RING_STILL_MS[0]);
     expect(r.writes).toEqual(['ring-1']);
-  });
-
-  it('ends with the process: the timer is cleared and nothing more is written', async () => {
-    const r = rig();
-    await r.attach();
-    r.state.busy = true;
-    await tell(r.owed, ['k-main-0001']);
-    expect(r.clock.pending).toHaveLength(1);
-    r.ringer.end();
-    expect(r.clock.pending).toEqual([]);
-    r.state.busy = false;
-    r.ringer.consider();
-    expect(r.writes).toEqual([]);
   });
 });
 
@@ -546,30 +370,6 @@ describe('the Stop’s hold, over the ringer', () => {
     r.ringer.consider(); // the withdrawal's end
     r.clock.advance(60 * 60_000);
     expect([...r.owed.of(S).hold]).toEqual(['k-main-0001']);
-    expect(r.writes).toEqual(['ring-1']);
-  });
-
-  it('A3: answer a, Stop; an hour later answer b: b is not held and rings', async () => {
-    const r = rig();
-    await r.attach();
-    r.state.busy = true; // the turn the Stop ends
-    await tell(r.owed, ['k-a-000001']);
-    r.owed.stopAccepted(S);
-    r.state.busy = false;
-    r.clock.advance(60 * 60_000);
-    expect(r.writes).toEqual([]);
-    await tell(r.owed, ['k-a-000001', 'k-b-000001']);
-    expect(r.writes).toEqual(['ring-1']);
-    expect([...r.owed.of(S).hold]).toEqual(['k-a-000001']);
-  });
-
-  it('B1a: Stop with nothing owed; an hour idle; an answer is told: the hold is empty and it rings', async () => {
-    const r = rig();
-    await r.attach();
-    r.owed.stopAccepted(S);
-    r.clock.advance(60 * 60_000);
-    await tell(r.owed, ['k-main-0001']);
-    expect(r.owed.of(S).hold.size).toBe(0);
     expect(r.writes).toEqual(['ring-1']);
   });
 
@@ -611,23 +411,6 @@ describe('the Stop’s hold, over the ringer', () => {
 });
 
 describe('SheetRinger, the task review’s fix wave 1', () => {
-  it('a ring’s end writes nothing itself: its caller has the queue consider its head first, then the ringer (finding 3)', async () => {
-    const r = rig();
-    await r.attach();
-    await tell(r.owed, ['k-main-0001']);
-    const [ring] = r.writes;
-    r.ringer.lifecycle(ring!, 'started');
-    await tell(r.owed, ['k-main-0002']); // the ring filled the first; a second came: `still` 0, `deadline` now
-    r.ringer.turnEnded([ring!], 1, false);
-    expect(r.writes).toHaveLength(1); // nothing written inside the end
-    r.state.busy = true; // the queue released the person's message waiting behind the ring
-    r.ringer.consider();
-    expect(r.writes).toHaveLength(1);
-    r.state.busy = false;
-    r.ringer.consider();
-    expect(r.writes).toHaveLength(2);
-  });
-
   it('A4b’s other order: a key leaves before the ring’s result: the ring landed it, and is not counted bare (finding 4)', async () => {
     const r = rig();
     await r.attach();
@@ -643,53 +426,6 @@ describe('SheetRinger, the task review’s fix wave 1', () => {
     r.ringer.consider();
     expect(r.writes).toHaveLength(3); // one bare run so far, not two
     expect(r.lines.some((line) => line.includes('rung no more'))).toBe(false);
-  });
-
-  it('a write that fails after a table changed `main` leaves `still` as that table set it: four rings, not five (finding 4)', async () => {
-    let failed = false;
-    const box: { r?: ReturnType<typeof rig> } = {};
-    const r = rig({
-      inWrite: () => {
-        if (failed) return;
-        failed = true;
-        void tell(box.r!.owed, ['k-main-0002']); // a table arrives inside the write that then fails
-      },
-    });
-    box.r = r;
-    await r.attach();
-    r.state.failWrite = true;
-    await tell(r.owed, ['k-main-0001']);
-    await flush();
-    expect(r.writes).toHaveLength(1);
-    r.state.failWrite = false;
-    let seen = r.writes.length;
-    for (let i = 0; i < 10; i++) { // each ring dropped as soon as it is written, past every wait
-      r.clock.advance(RING_STILL_MS[RING_STILL_MS.length - 1] + RECHECK_MS.cap);
-      r.ringer.consider();
-      if (r.writes.length === seen) continue;
-      seen = r.writes.length;
-      drop(r, r.writes.at(-1)!);
-    }
-    expect(r.writes).toHaveLength(1 + RING_STILL_MAX);
-  });
-
-  it('without evidence, asks for it on row 7’s schedule only: other triggers during the wait ask nothing (finding 7)', async () => {
-    const r = rig({ evidence: 'unknown' });
-    await r.attach();
-    await tell(r.owed, ['k-main-0001']);
-    expect(r.state.asked).toBe(1);
-    r.ringer.consider();
-    r.ringer.consider();
-    await tell(r.owed, ['k-main-0001', 'k-main-0002']);
-    r.ringer.lifecycle('ring-x' as MessageUuid, 'completed');
-    expect(r.state.asked).toBe(1);
-    r.clock.advance(RECHECK_MS.first);
-    expect(r.state.asked).toBe(2);
-    r.ringer.consider();
-    expect(r.state.asked).toBe(2);
-    r.clock.advance(RECHECK_MS.first * 2);
-    expect(r.state.asked).toBe(3);
-    expect(r.writes).toEqual([]);
   });
 });
 

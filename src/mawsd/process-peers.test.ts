@@ -163,35 +163,23 @@ describe('the listing across the boundary', () => {
     expect(runs()).toHaveLength(1);
   });
 
-  it('starts no command after main’s connection ends, its hold let go with it', async () => {
-    await start();
-    const app = await link();
-    const main = mainPeers(app);
-    main.watch(true);
-    await sleep(2_500);
-    moveStamp();
-    await until(() => runs().length >= 1, 10_000, 'the held read');
-    await sleep(6_000); // the trailing read
-    const held = runs().length;
-    app.destroy();
-    await sleep(500);
-    moveStamp();
-    await sleep(5_000);
-    moveStamp();
-    await sleep(3_000);
-    expect(runs()).toHaveLength(held);
-  });
-
-  it('gives main’s hold back after mawsd restarts, and a read runs at the stamp', async () => {
+  it('gives main’s hold back after mawsd restarts, and a read runs at the stamp; none starts after main’s connection ends', async () => {
     const daemon = await start();
     const main = mainPeers(await link());
     main.watch(true);
     await daemon.stop('restart');
     await start();
-    main.relink(await link());
+    const app = await link();
+    main.relink(app);
     await sleep(2_500); // the new service's baseline
     const before = runs().length;
     moveStamp();
     await until(() => runs().length > before, 10_000, 'a read at the stamp, under the hold given back');
+    app.destroy(); // the hold let go with it, the trailing read owed at five seconds included
+    await sleep(500);
+    const held = runs().length;
+    moveStamp();
+    await sleep(5_500); // past the stamp's two seconds and that trailing read
+    expect(runs()).toHaveLength(held);
   });
 });

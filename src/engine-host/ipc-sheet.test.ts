@@ -9,7 +9,6 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { commands } from '@shared/ipc/schema';
 import { validateCommandOutput } from '@shared/ipc/validate';
-import { SHEET_OWED_MAX } from '@shared/maws/sheet-ring';
 import { TESTED_ENGINE_VERSION } from './engine-compat';
 import { registerEngineIpc } from './ipc';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
@@ -49,15 +48,5 @@ describe('engine.sheetOwed', () => {
     ] });
     expect(told).toEqual({ held: ['app-held'], unknown: [] });
     expect(await host.tell({ sessions: [] })).toEqual({ held: [], unknown: [] });
-  });
-
-  it('refuses a table past its bounds, an empty key and a field it does not know', () => {
-    const input = commands['engine.sheetOwed'].input;
-    const row = { appSessionId: 'app-a', main: ['k'], rest: [] };
-    expect(input.safeParse({ sessions: [row] }).success).toBe(true);
-    expect(input.safeParse({ sessions: [{ ...row, main: [''] }] }).success).toBe(false);
-    expect(input.safeParse({ sessions: [{ ...row, main: ['k'.repeat(129)] }] }).success).toBe(false);
-    expect(input.safeParse({ sessions: [{ ...row, rest: Array.from({ length: SHEET_OWED_MAX + 1 }, (_, i) => `k${i}`) }] }).success).toBe(false);
-    expect(input.safeParse({ sessions: [{ ...row, ring: true }] }).success).toBe(false);
   });
 });

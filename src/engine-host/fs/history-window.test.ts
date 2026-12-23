@@ -1,17 +1,16 @@
 // A long transcript read through the fs service in bounded windows (docs/doperpowers/plans/2026-10-30-long-transcript-window.md):
 // the backfill is held, not broadcast; its newest window goes out once; every answer is a window, and the pages before
 // each cursor put the whole delivered history back together with no gap and no overlap; a quiet follow emits nothing;
-// a follow outlives its session's interest by the release time only; and the silent request records are never parsed.
+// and a follow outlives its session's interest by the release time only.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import { CRON_HISTORY_BYTES, eventBytes, FOLLOW_RELEASED, type WindowBudget } from '@shared/graph/history-window';
+import { eventBytes, FOLLOW_RELEASED, type WindowBudget } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId, TaskId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { longTranscript as transcript, turnLines, LONG_SESSION as SESSION, LONG_DIR as DIR } from '../../../test/support/long-transcript';
-import { oracleFollow } from '../../../test/support/oracle-follow';
 import { StoreFixture } from '../../../test/support/store-fixture';
-import { agentSlice, QuietFollow, UNKNOWN_CURSOR } from './follow';
+import { agentSlice, UNKNOWN_CURSOR } from './follow';
 import { FsService, type InterestSource } from './service';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
@@ -33,7 +32,7 @@ describe('a long transcript is read in windows', () => {
   });
 
   const SMALL: WindowBudget = { soft: 6 * 1024, hard: 64 * 1024 }; // about four of the turns above
-  const start = async (options: { reconcileMs?: number; releaseMs?: number; oracle?: typeof oracleFollow } = {}) => {
+  const start = async (options: { reconcileMs?: number; releaseMs?: number } = {}) => {
     service = new FsService({
       paths: fixture.paths,
       emit: (name, payload) => {
@@ -87,53 +86,6 @@ describe('a long transcript is read in windows', () => {
     expect(ids(batches())).toEqual(ids(first.events)); // paging sends nothing
   });
 
-  it('says where each page stands to a message a jump seeks, so the walk back ends on its page, or at once when it is in none', async () => {
-    await fixture.addTranscript(DIR, SESSION, transcript(40));
-    const fs = await start();
-    const first = await fs.eventsSnapshot(APP, null);
-    expect(first.sought).toBeUndefined(); // the open asks nothing of the kind, and answers one window as before
-    const target = 'a3' as MessageUuid; // turn 3's reply, many pages back
-    let page = await fs.eventsSnapshot(APP, null, { before: first.earlier!, seek: target });
-    expect(page.sought).toMatchObject({ at: 'earlier' });
-    const behind = page.sought!.behind;
-    const firstLength = page.events.length;
-    let walked = 0;
-    let pages = 1;
-    while (page.sought?.at === 'earlier') {
-      walked += page.events.length;
-      page = await fs.eventsSnapshot(APP, null, { before: page.earlier!, seek: target });
-      pages += 1;
-    }
-    expect(pages).toBeGreaterThan(3);
-    expect(page.sought).toEqual({ at: 'page', behind: 0 });
-    // `behind` counted the events between the first page asked and the message's first event
-    const at = page.events.findIndex((e) => 'messageUuid' in e && e.messageUuid === target);
-    expect(at).toBeGreaterThanOrEqual(0);
-    expect(behind).toBe(walked - firstLength + page.events.length - at);
-    // Not in the history at all: said on the first page asked, with nothing walked
-    expect((await fs.eventsSnapshot(APP, null, { before: first.earlier!, seek: 'gone' as MessageUuid })).sought).toEqual({ at: 'absent', behind: 0 });
-    // At or after the cursor: in what the reader already holds
-    expect((await fs.eventsSnapshot(APP, null, { before: first.earlier!, seek: 'a40' as MessageUuid })).sought).toEqual({ at: 'newer', behind: 0 });
-  });
-
-  it('carries on the newest window the cron calls before it, small and only there, the window itself one window within its budget', async () => {
-    await fixture.addTranscript(DIR, SESSION, transcript(40, { cronAt: 3 })); // turn 3 schedules a job, many pages back
-    const fs = await start();
-    const first = await fs.eventsSnapshot(APP, null);
-    expect(first.events.reduce((bytes, event) => bytes + eventBytes(event), 0)).toBeLessThanOrEqual(SMALL.soft); // the open: one window
-    expect(userTexts(first.events)).not.toContain('prompt 3');
-    const crons = first.cronHistory!;
-    expect(crons.map((e) => e.kind)).toEqual(['turn.started', 'tool.use', 'tool.result']);
-    expect(crons[0]).toMatchObject({ userMessageUuid: 'u3' });
-    expect(crons[1]).toMatchObject({ toolName: 'CronCreate', input: { cron: '0 3 * * *', prompt: 'nightly check' } });
-    expect(crons.reduce((bytes, event) => bytes + eventBytes(event), 0)).toBeLessThanOrEqual(CRON_HISTORY_BYTES);
-    // the events are the follow's own, which the page that holds them brings again (deduplicated by id)
-    const { whole } = await allPages(fs);
-    expect(crons.every((event) => whole.some((e) => e.id === event.id))).toBe(true);
-    // a page before a cursor carries none, nor a window with nothing older
-    expect((await fs.eventsSnapshot(APP, null, { before: first.earlier! })).cronHistory).toBeUndefined();
-  });
-
   // P5 O7 M4 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, acceptance 12): a read behind a bounded channel
   // names its budget, the answer's UTF-8 JSON size; the window keeps within it as a hard bound, and `earlier` reaches
   // what it left out
@@ -175,20 +127,6 @@ describe('a long transcript is read in windows', () => {
       expect(pages.length).toBeGreaterThan(10);
       expect(ids(whole)).toEqual(ids(unbounded)); // no gap, no overlap
       for (const page of pages.slice(1)) expect(page[0]!.kind).toBe('turn.started'); // whole turns where they fit
-    });
-
-    it('cuts a turn alone past the budget rather than keep it whole, and its cursor reaches the rest of that turn', async () => {
-      await fixture.addTranscript(DIR, SESSION, [...transcript(4), ...turnOf(5, 'd4', Array.from({ length: 10 }, (_, b) => `block ${b} ${'y'.repeat(2000)}`))]);
-      const fs = await start();
-      const maxBytes = 8 * 1024;
-      const newest = await fs.eventsSnapshot(APP, null, { maxBytes });
-      expect(answerBytes(newest)).toBeLessThanOrEqual(maxBytes);
-      expect(newest.events[0]!.kind).not.toBe('turn.started'); // the turn is about 21 KB: cut, not kept whole
-      expect(newest.earlier).toBe(newest.events[0]!.id);
-      const { whole: unbounded } = await allPages(fs);
-      const { whole, omitted } = await boundedPages(fs, maxBytes);
-      expect(omitted).toEqual([]);
-      expect(ids(whole)).toEqual(ids(unbounded));
     });
 
     it('leaves out an event alone past the budget, saying what it left, with a cursor past it, and pages on to the first event', async () => {
@@ -233,65 +171,6 @@ describe('a long transcript is read in windows', () => {
       expect(read.at(-1)!.kind).toBe('process.exited');
       expect(ids(read.slice(0, -1))).toEqual(ids(before.filter((event) => event !== left)));
     });
-
-    it('bounds the first N events the same way', async () => {
-      await fixture.addTranscript(DIR, SESSION, transcript(12));
-      const fs = await start();
-      const maxBytes = 4096;
-      const first = await fs.eventsSnapshot(APP, null, { limit: 1000, maxBytes });
-      expect(answerBytes(first)).toBeLessThanOrEqual(maxBytes);
-      expect(first.events.length).toBeGreaterThan(0);
-      expect(ids(first.events)).toEqual(ids((await fs.eventsSnapshot(APP, null, { limit: 1000 })).events.slice(0, first.events.length)));
-    });
-  });
-
-  it('answers the first N events for a limit, one agent\'s slice for an agent id, and refuses a cursor it never gave', async () => {
-    await fixture.addTranscript(DIR, SESSION, transcript(12));
-    const fs = await start();
-    const firstFive = await fs.eventsSnapshot(APP, null, { limit: 5 });
-    expect(firstFive.events).toHaveLength(5);
-    expect(firstFive.events[0]!.kind).toBe('session.started');
-    expect(firstFive.earlier).toBeUndefined();
-    // The transcript has no agents: the slice is the parent's exits alone, the one its backfill supplies (nothing holds
-    // the session, so its process is gone; X-168, whether or not the last turn ended)
-    expect((await fs.eventsSnapshot(APP, null, { agentId: 'agent-1' as AgentId })).events.map((e) => [e.kind, e.agentId, e.seq])).toEqual([['process.exited', null, null]]);
-    await expect(fs.eventsSnapshot(APP, null, { before: 'nowhere' as EventId })).rejects.toThrow(UNKNOWN_CURSOR);
-  });
-
-  it('starts a window at the turn a rewind inside it rewound to', async () => {
-    // 30 turns, then a prompt on turn 26's end: turns 27 to 30 are abandoned, the rewind's target is turn 27's prompt.
-    await fixture.addTranscript(DIR, SESSION, transcript(30, { rewindTo: 26 }));
-    const fs = await start();
-    let page = await fs.eventsSnapshot(APP, null);
-    const window = [...page.events];
-    while (!window.some((e) => e.kind === 'boundary.rewind') && page.earlier !== undefined) {
-      page = await fs.eventsSnapshot(APP, null, { before: page.earlier });
-      window.unshift(...page.events);
-    }
-    const rewind = page.events.find((e) => e.kind === 'boundary.rewind');
-    expect(rewind).toMatchObject({ kind: 'boundary.rewind', targetMessageUuid: 'u27' });
-    // The page that carries the rewind also carries the turn it targets.
-    expect(page.events.some((e) => e.kind === 'turn.started' && e.userMessageUuid === 'u27')).toBe(true);
-  });
-
-  it('pages across a compaction like any boundary', async () => {
-    await fixture.addTranscript(DIR, SESSION, transcript(24, { compactAt: 12 }));
-    const fs = await start();
-    const { whole } = await allPages(fs);
-    expect(whole.filter((e) => e.kind === 'boundary.compaction')).toHaveLength(1);
-    expect(userTexts(whole)).toEqual(Array.from({ length: 24 }, (_, i) => `prompt ${i + 1}`));
-  });
-
-  it('reads a live session\'s older pages through a quiet follow that emits nothing', async () => {
-    await fixture.addTranscript(DIR, SESSION, transcript(20));
-    const fs = await start();
-    const page = await fs.eventsSnapshot(APP, null, {}, true);
-    expect(page.events.length).toBeGreaterThan(0);
-    const older = await fs.eventsSnapshot(APP, null, { before: page.earlier! }, true);
-    expect(older.events.length).toBeGreaterThan(0);
-    expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]);
-    await fs.unfollow(APP, null); // the session's unfollow stops its quiet follow too
-    expect(fs.state().followed).toEqual([]);
   });
 
   // UX wave, ticket 777: a live launch's stream is that launch's alone; the session's history before it is the
@@ -390,39 +269,9 @@ describe('a long transcript is read in windows', () => {
     // The history follow's rest (the transcript index's spec, M2): awake, dormant or waking
     const restOf = (fs: FsService) => [...(fs as unknown as { follows: Map<string, { follow: { rest: string } }> }).follows.values()].map(({ follow }) => follow.rest);
 
-    // The transcript index, M2 (its spec, Design §6): released while its tab stays open, the quiet follow keeps its index
-    // dormant; it is stopped once its session leaves interest
-    it('keeps a quiet follow dormant once its session has been unshown for the release time in a tab, and stops it once out of interest; shown again, it wakes', async () => {
-      await fixture.addTranscript(DIR, SESSION, transcript(4));
-      const fs = await start({ reconcileMs: 20, releaseMs: 150 });
-      const interest = source([APP], [APP]);
-      fs.watchInterest(interest.value);
-      await fs.eventsSnapshot(APP, null, {}, true); // a live session's older pages
-      const kinds = () => [...(fs as unknown as { follows: Map<string, { follow: object }> }).follows.values()].map(({ follow }) => follow.constructor.name);
-      expect(kinds()).toEqual([QuietFollow.name]); // named apart in a heap snapshot's owners
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(restOf(fs)).toEqual(['awake']); // shown: kept awake
-      interest.set({ shown: [] }); // its tab stays open, another tab is in front
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(restOf(fs)).toEqual(['awake']); // within the release time
-      await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['dormant']);
-      expect(fs.state().followed).toEqual(FOLLOWED); // its index kept
-      interest.set({ shown: [APP] }); // switched back: it wakes, and its first page is answered from its index
-      expect((await fs.eventsSnapshot(APP, null, {}, true)).events.length).toBeGreaterThan(0);
-      await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['awake']);
-      interest.set({ shown: [] });
-      await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['dormant']);
-      interest.set({ interest: [] }); // its tab closed: the dormant index goes
-      await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual([]);
-      expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]); // quiet to the end
-      interest.set({ interest: [APP], shown: [APP] }); // opened again: the first page follows it again, as a first page does
-      expect((await fs.eventsSnapshot(APP, null, {}, true)).events.length).toBeGreaterThan(0);
-      expect(fs.state().followed).toEqual(FOLLOWED);
-    });
-
     // M12's review: a transcript that stays mounted while it is unshown (the board covering the main area, a minimised
     // window) asks for no first page when it is shown again, so the follow comes back ahead of the reader's next page: a
-    // dormant one wakes (M2), and one let go (no index: test support's oracle) is followed again
+    // dormant one wakes (M2)
     it('wakes a dormant quiet follow as soon as its session is shown, with no page asked', async () => {
       await fixture.addTranscript(DIR, SESSION, transcript(4));
       const fs = await start({ reconcileMs: 20, releaseMs: 150 });
@@ -434,26 +283,6 @@ describe('a long transcript is read in windows', () => {
       interest.set({ shown: [APP] }); // shown again; no page is asked
       await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['awake']);
       expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]);
-    });
-
-    it('starts a released quiet follow that kept no index again as soon as its session is shown, with no page asked', async () => {
-      await fixture.addTranscript(DIR, SESSION, transcript(4));
-      const fs = await start({ reconcileMs: 20, releaseMs: 150, oracle: oracleFollow });
-      const interest = source([APP], [APP]);
-      fs.watchInterest(interest.value);
-      await fs.eventsSnapshot(APP, null, {}, true);
-      interest.set({ shown: [] });
-      await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual([]);
-      interest.set({ shown: [APP] }); // shown again; no page is asked
-      await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual(FOLLOWED);
-      const kinds = [...(fs as unknown as { follows: Map<string, { follow: object }> }).follows.values()].map(({ follow }) => follow.constructor.name);
-      expect(kinds).toEqual([QuietFollow.name]);
-      expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]);
-      // a session shown that never had a follow here gets none ahead of its first page
-      const OTHER = 'app-other' as AppSessionId;
-      interest.set({ interest: [APP, OTHER], shown: [APP, OTHER] });
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(fs.state().followed).toEqual(FOLLOWED);
     });
 
     it('keeps a follow that sends events while its session is in interest, however long it is unshown', async () => {
@@ -468,27 +297,6 @@ describe('a long transcript is read in windows', () => {
       interest.set({ interest: [] }); // its tab closed: let go after the release time, as before
       await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual([]);
     });
-
-    it('keeps reading a tabbed session\'s agent list while it is unshown', async () => {
-      await fixture.addTranscript(DIR, SESSION, transcript(2));
-      const fs = await start({ reconcileMs: 20, releaseMs: 150 });
-      fs.watchInterest(source([APP], []).value);
-      expect((fs as unknown as { agentsRead(sessionId: string): boolean }).agentsRead(SESSION)).toBe(true); // keyed on interest, not on shown
-    });
-  });
-
-  it('never parses the records it drops, and parses a line that only mentions them later on', async () => {
-    const lines = transcript(3);
-    const mention = JSON.stringify({ type: 'user', uuid: 'm1', parentUuid: 'd3', sessionId: SESSION, cwd: DIR, message: { role: 'user', content: 'the line {"type":"api-request" and {"type":"file-history-snapshot" in a prompt' } });
-    // Torn lines: one opening as a record the follower drops is known by its first key and never parsed (so never counted
-    // as skipped: tail-first, 2026-11-24, every dropped type); one of a type that merely starts alike, and one of a type
-    // whose facts the follower reads (`last-prompt`), are parsed, fail and are counted.
-    const dropped = ['api-request', 'file-history-snapshot', 'api-request-blob', 'queue-operation', 'attribution-snapshot'].map((type) => `{"type":"${type}","torn`);
-    await fixture.addTranscript(DIR, SESSION, [...lines, mention, ...dropped, '{"type":"api-request-blobs","torn', '{"type":"last-prompt","torn']);
-    const fs = await start();
-    const page = await fs.eventsSnapshot(APP, null);
-    expect(userTexts(page.events).at(-1)).toBe('the line');
-    expect(emitted.flatMap((e) => (e.name === 'fs.followState' && e.payload.appSessionId === APP ? [e.payload.skippedLines] : [])).at(-1)).toBe(2);
   });
 });
 

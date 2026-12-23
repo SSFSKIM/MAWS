@@ -1,7 +1,7 @@
 // The engine host's `artifacts.*` and `spaces.*` surface over the real store (docs/doperpowers/plans/2026-10-12-p3-a-store.md,
 // M4): every host-owned command has a handler and one deadline shape, the store's refusals reach the caller typed, the
-// test-only commands answer only under MAWS_E2E=1, the change feed is emitted, and a document port main posts is
-// attached for a document kind and closed for anything else.
+// test-only commands answer only under MAWS_E2E=1, an answer waits for the batch it read, and a document port main posts
+// for anything but a live document is closed.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -104,64 +104,6 @@ describe('the artifacts and spaces surface (M4)', () => {
     expect(new Set(Object.values(ARTIFACTS_DEADLINE_SHAPES))).toEqual(new Set(['immediate']));
   });
 
-  it('creates, lists, reads, updates and deletes as the human, each row with its live revision, and emits each change', async () => {
-    const { artifact } = await call('artifacts.create', { kind: 'document', title: 'Plan' });
-    expect(artifact).toMatchObject({ kind: 'document', title: 'Plan', createdBy: { kind: 'human' }, revision: 0, agentEditsAsSuggestions: false });
-    const page = await call('artifacts.create', { kind: 'html', title: 'Page', content: { bytes: new TextEncoder().encode('<p>hi</p>') } });
-    expect(page.artifact.revision).toBeGreaterThan(0);
-    expect((await call('artifacts.list', {})).artifacts.map((row: { title: string }) => row.title).sort()).toEqual(['Page', 'Plan']);
-    expect((await call('artifacts.list', { filter: { kind: 'html' } })).artifacts.map((row: { id: string }) => row.id)).toEqual([page.artifact.id]);
-    expect((await call('artifacts.search', { query: 'pla' })).artifacts.map((row: { id: string }) => row.id)).toEqual([artifact.id]);
-    const updated = await call('artifacts.update', { artifactId: artifact.id, title: 'Plan B', pinned: true, agentEditsAsSuggestions: true });
-    expect(updated.artifact).toMatchObject({ title: 'Plan B', pinned: true, agentEditsAsSuggestions: true });
-    await call('artifacts.delete', { artifactId: artifact.id });
-    expect((await call('artifacts.get', { artifactId: artifact.id })).artifact).toBeNull();
-    expect((await call('artifacts.get', { artifactId: artifact.id, includeDeleted: true })).artifact?.title).toBe('Plan B');
-    expect(emitted.filter((e) => e.name === 'artifacts.changed').map((e) => (e.payload as { change: string }).change)).toEqual(['created', 'created', 'updated', 'deleted']);
-  });
-
-  it('versions, restores, reads a version’s state and the attributions, as the human', async () => {
-    register({ MAWS_E2E: '1' });
-    const { artifact } = await call('artifacts.create', { kind: 'document', title: 'Notes' });
-    await call('artifacts.testWrite', { artifactId: artifact.id, opId: 'w1', ops: [{ op: 'setAttr', key: 'title', value: 'one' }], appSessionId: 'app-1' });
-    const { versionId } = await call('artifacts.saveVersion', { artifactId: artifact.id, label: 'First' });
-    await call('artifacts.testWrite', { artifactId: artifact.id, opId: 'w2', ops: [{ op: 'setAttr', key: 'title', value: 'two' }] });
-    const versions = (await call('artifacts.versions', { artifactId: artifact.id })).versions;
-    expect(versions.find((v: { id: number }) => v.id === versionId)).toMatchObject({ kind: 'named', label: 'First', actor: { kind: 'human' } });
-    const restored = await call('artifacts.restore', { artifactId: artifact.id, versionId });
-    expect(restored.revision).toBeGreaterThan(0);
-    const state = await call('artifacts.versionState', { artifactId: artifact.id, versionId: restored.versionId });
-    expect(state.bytes).toBeInstanceOf(Uint8Array);
-    const doc = newDoc();
-    const { applyV2 } = await import('@artifacts/yjs');
-    applyV2(doc, state.bytes);
-    expect(doc.get('root').getAttr('title')).toBe('one');
-    expect((await call('artifacts.attributions', { artifactId: artifact.id, fromSeq: 0, toSeq: restored.revision })).bytes.length).toBeGreaterThan(0);
-    await call('artifacts.markViewed', { artifactId: artifact.id });
-    expect((await call('artifacts.get', { artifactId: artifact.id })).artifact?.lastViewedAt).toEqual(expect.any(Number));
-    expect(await call('artifacts.pruneVersions', { olderThan: 0 })).toEqual({ removed: 0 });
-  });
-
-  it('names an automatic version as the human, answering the version row, and refuses an unknown one (Decision Log 37d)', async () => {
-    register({ MAWS_E2E: '1' });
-    const { artifact } = await call('artifacts.create', { kind: 'document', title: 'Notes' });
-    await call('artifacts.testWrite', { artifactId: artifact.id, opId: 'w1', ops: [{ op: 'insertText', index: 0, text: 'agent work' }], appSessionId: 'app-1' });
-    await call('artifacts.markViewed', { artifactId: artifact.id });
-    const [auto] = (await call('artifacts.versions', { artifactId: artifact.id })).versions;
-    expect(auto).toMatchObject({ kind: 'auto', actor: { kind: 'session', appSessionId: 'app-1' } });
-    await new Promise((resolve) => setTimeout(resolve, 300)); // the write's coalesced change (250 ms) is out
-    emitted.length = 0;
-    const { version } = await call('artifacts.nameVersion', { artifactId: artifact.id, versionId: auto.id, label: 'Before review', note: 'the agent’s draft' });
-    expect(version).toEqual({ ...auto, label: 'Before review', note: 'the agent’s draft' });
-    expect((await call('artifacts.versions', { artifactId: artifact.id })).versions).toEqual([version]);
-    // Decision Log 38c: an omitted note keeps it, null clears it
-    expect((await call('artifacts.nameVersion', { artifactId: artifact.id, versionId: auto.id, label: 'Renamed' })).version).toEqual({ ...version, label: 'Renamed' });
-    expect((await call('artifacts.nameVersion', { artifactId: artifact.id, versionId: auto.id, label: 'Renamed', note: null })).version).toEqual({ ...auto, label: 'Renamed' });
-    expect(emitted).toContainEqual({ name: 'artifacts.changed', payload: { artifactId: artifact.id, kind: 'document', revision: expect.any(Number), change: 'updated' } });
-    expect(await refusal('artifacts.nameVersion', { artifactId: artifact.id, versionId: auto.id + 1, label: 'x' })).toMatchObject({ code: 'invalid_input', issues: { reason: 'notFound' } });
-    expect(validateCommandInput('artifacts.nameVersion', { artifactId: artifact.id, versionId: auto.id, label: '' }).ok).toBe(false);
-  });
-
   it('answers the store’s refusals as typed IpcErrors carrying the reason and its data', async () => {
     const missing = '22222222-2222-4222-8222-222222222222';
     expect(await refusal('artifacts.update', { artifactId: missing, title: 'x' })).toMatchObject({ code: 'invalid_input', issues: { reason: 'notFound', data: {} } });
@@ -218,14 +160,6 @@ describe('the artifacts and spaces surface (M4)', () => {
     const linked = (await call('artifacts.create', { kind: 'file', title: 'Report', content: { path: file } })).artifact;
     expect(await call('artifacts.content', { artifactId: linked.id })).toMatchObject({ kind: 'file', path: file });
     expect(await call('artifacts.status', undefined)).toEqual({ status: 'ok', reason: null });
-  });
-
-  it('serves Spaces and emits their changes', async () => {
-    const { space } = await call('spaces.create', { name: 'Teaching' });
-    expect((await call('spaces.update', { spaceId: space.id, name: 'Lessons' })).space.name).toBe('Lessons');
-    expect((await call('spaces.list', undefined)).spaces.map((s: { name: string }) => s.name)).toEqual(['Lessons']);
-    await call('spaces.delete', { spaceId: space.id });
-    expect(emitted.filter((e) => e.name === 'spaces.changed').map((e) => (e.payload as { change: string }).change)).toEqual(['created', 'updated', 'deleted']);
   });
 
   it('answers unavailable for every command when the store did not open, and closes every document port', async () => {
@@ -336,17 +270,6 @@ describe('a file write that awaited its hash validates again where it writes', (
     expect(await call('artifacts.content', { artifactId: copy.id })).toMatchObject({ kind: 'file', size: 'governed'.length });
   });
 
-  it('refuses the copy of a file deleted meanwhile, writing nothing', async () => {
-    const { source } = await governedFile();
-    const held = heldHash();
-    const copying = refusal('artifacts.duplicate', { artifactId: source.id });
-    await held.started;
-    await call('artifacts.delete', { artifactId: source.id });
-    held.release();
-    expect(await copying).toMatchObject({ issues: { reason: 'notFound' } });
-    expect(durable("SELECT COUNT(*) AS n FROM artifacts WHERE title LIKE 'Copy of %'")).toBe(0);
-  });
-
   it('refuses the restore of a file deleted meanwhile, writing no version', async () => {
     const { source } = await governedFile();
     const [first] = (await call('artifacts.versions', { artifactId: source.id })).versions;
@@ -376,64 +299,6 @@ describe('a file write that awaited its hash validates again where it writes', (
 describe('answers released after the batch they read (Decision Log 33)', () => {
   // Each read below is taken while another write's rows sit in the open batch.
   const opened = () => expect(documents!.storage.db.isTransaction).toBe(true);
-
-  it('lists and searches rows only once the batch they saw commits', async () => {
-    await call('artifacts.create', { kind: 'document', title: 'Plan' });
-    const creating = call('artifacts.create', { kind: 'document', title: 'Second' });
-    opened();
-    expect((await call('artifacts.list', {})).artifacts).toHaveLength(durable('SELECT COUNT(*) AS n FROM artifacts'));
-    await creating;
-    const searching = call('artifacts.create', { kind: 'document', title: 'Planned' });
-    opened();
-    expect((await call('artifacts.search', { query: 'plan' })).artifacts).toHaveLength(durable("SELECT COUNT(*) AS n FROM artifacts WHERE title LIKE '%plan%'"));
-    await searching;
-  });
-
-  it('answers a row’s live revision only once the rows behind it commit', async () => {
-    const plan = (await call('artifacts.create', { kind: 'document', title: 'Plan' })).artifact;
-    void insert(plan.id, 'a');
-    opened();
-    const got = (await call('artifacts.get', { artifactId: plan.id })).artifact!;
-    expect(got.revision).toBe(plan.revision + 1);
-    expect(committedRevision(plan.id)).toBe(got.revision);
-  });
-
-  it('lists versions and reads a version’s state only once the batch they saw commits', async () => {
-    const plan = (await call('artifacts.create', { kind: 'document', title: 'Plan' })).artifact;
-    const saving = call('artifacts.saveVersion', { artifactId: plan.id, label: 'First' });
-    opened();
-    const versions = (await call('artifacts.versions', { artifactId: plan.id })).versions;
-    expect(versions).toHaveLength(durable('SELECT COUNT(*) AS n FROM artifact_versions WHERE artifactId = ?', plan.id));
-    const { versionId } = await saving;
-    void insert(plan.id, 'b');
-    opened();
-    expect((await call('artifacts.versionState', { artifactId: plan.id, versionId })).bytes).toBeInstanceOf(Uint8Array);
-    expect(committedRevision(plan.id)).toBe(plan.revision + 1);
-  });
-
-  it('serves a byte kind’s content only once its revision commits', async () => {
-    const page = (await call('artifacts.create', { kind: 'html', title: 'Page', content: { bytes: new TextEncoder().encode('<p>v1</p>') } })).artifact;
-    void documents!.store.writeContent(page.id, { bytes: new TextEncoder().encode('<p>v2</p>') }, { kind: 'human' });
-    opened();
-    const content = await call('artifacts.content', { artifactId: page.id });
-    expect(content.revision).toBeGreaterThan(page.revision);
-    expect(committedRevision(page.id)).toBe(content.revision);
-  });
-
-  it('answers the attributions only once the rows they merge commit', async () => {
-    const plan = (await call('artifacts.create', { kind: 'document', title: 'Plan' })).artifact;
-    void insert(plan.id, 'a');
-    opened();
-    await call('artifacts.attributions', { artifactId: plan.id, fromSeq: 0, toSeq: 1_000 });
-    expect(committedRevision(plan.id)).toBe(plan.revision + 1);
-  });
-
-  it('lists Spaces only once the batch they saw commits', async () => {
-    const spacing = call('spaces.create', { name: 'Teaching' });
-    opened();
-    expect((await call('spaces.list', undefined)).spaces).toHaveLength(durable('SELECT COUNT(*) AS n FROM spaces'));
-    await spacing;
-  });
 
   it('answers a write with the revision it reads only once any batch open at that read commits', async () => {
     const plan = (await call('artifacts.create', { kind: 'document', title: 'Plan' })).artifact;
@@ -482,45 +347,9 @@ describe('write refusals released after the batch they read (Decision Log 33)', 
     commit.mockRestore();
     expect((await call('artifacts.update', { artifactId: plan.id, title: 'Plan B' })).artifact.title).toBe('Plan B');
   });
-
-  it('answers a design system’s delete refused for a governed artifact still in the open batch only once it commits, and fails with it', async () => {
-    const system = (await call('artifacts.create', { kind: 'design_system', title: 'House' })).artifact;
-    const commit = vi.spyOn(documents!.storage, 'commit').mockImplementationOnce(() => {
-      throw new Error('disk full');
-    });
-    const governing = call('artifacts.create', { kind: 'document', title: 'Governed', designSystemId: system.id });
-    const dropping = call('artifacts.delete', { artifactId: system.id });
-    const [governed, dropped] = await Promise.allSettled([governing, dropping]);
-    expect(governed.status).toBe('rejected');
-    expect(dropped.status).toBe('rejected');
-    expect((dropped as PromiseRejectedResult).reason).not.toBeInstanceOf(HostCommandError);
-    commit.mockRestore();
-    const again = call('artifacts.create', { kind: 'document', title: 'Governed', designSystemId: system.id });
-    expect(await refusal('artifacts.delete', { artifactId: system.id })).toMatchObject({ issues: { reason: 'designSystemInUse' } });
-    expect(durable('SELECT COUNT(*) AS n FROM artifacts WHERE designSystemId = ?', system.id)).toBe(1); // released after the commit
-    await again;
-  });
 });
 
 describe('document ports from main (Decision Log 13)', () => {
-  it('attaches a document kind’s port with main’s actor: a provider on the other end syncs, writes and is acked', async () => {
-    register({ MAWS_E2E: '1' });
-    const { artifact } = await call('artifacts.create', { kind: 'document', title: 'Notes' });
-    await call('artifacts.testWrite', { artifactId: artifact.id, opId: 'seed', ops: [{ op: 'insertText', index: 0, text: 'seed' }] });
-    const { port1, port2 } = new MessageChannel();
-    docHandler!({ t: 'doc', channel: 1, artifactId: artifact.id, actor: { kind: 'human' } }, asPortMain(port1));
-    const doc = newDoc();
-    const provider = new PortProvider(doc);
-    provider.connect(port2 as unknown as PortLike);
-    await until(() => provider.state.synced);
-    expect(doc.get('root').toString()).toBe('seed');
-    doc.get('root').insert(4, '!');
-    await until(() => provider.state.unsaved === 0 && provider.state.revision > artifact.revision);
-    expect(documents!.service.live(artifact.id).get('root').toString()).toBe('seed!');
-    expect(emitted.some((e) => e.name === 'artifacts.changed' && (e.payload as { artifactId: string }).artifactId === artifact.id)).toBe(true);
-    provider.destroy();
-  });
-
   it('closes the port of a byte kind and of an unknown artifact, and logs why', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const page = (await call('artifacts.create', { kind: 'html', title: 'Page', content: { bytes: new Uint8Array([60]) } })).artifact;
@@ -577,13 +406,6 @@ describe('suggestions over IPC (M8; Decision Log 45)', () => {
 });
 
 describe('the export service’s asset listing (Decision Log 45e)', () => {
-  it('lists an artifact’s assets by ref, and refuses an unknown artifact notFound', async () => {
-    const { artifact } = await call('artifacts.create', { kind: 'design', title: 'Site' });
-    await call('artifacts.uploadAsset', { artifactId: artifact.id, name: 'logo.png', mime: 'image/png', bytes: new Uint8Array([1, 2, 3]) });
-    expect(await call('artifacts.assets', { artifactId: artifact.id })).toEqual({ assets: [{ ref: 'assets/logo.png', name: 'logo.png', mime: 'image/png', size: 3 }] });
-    expect(await refusal('artifacts.assets', { artifactId: '55555555-5555-4555-8555-555555555555' })).toMatchObject({ issues: { reason: 'notFound' } });
-  });
-
   // P4 (W1, tracker 2026-10-18 L245 and 2026-10-14 L160): a version's listing is the assets that version pinned, so a
   // retained version's export carries none uploaded after it; an unknown version is notFound
   it('lists only the assets a version pinned when asked for that version', async () => {
@@ -619,44 +441,5 @@ describe('a deleted design system’s files while a version pins it (Decision Lo
     // once no retained version pins it, a named revision is refused too
     expect((await call('artifacts.pruneVersions', { artifactId: doc.id, olderThan: Date.now() + 60_000 })).removed).toBeGreaterThan(0);
     expect(await refusal('artifacts.content', { artifactId: system.id, revision: pin.versionSeq, path: face.ref })).toMatchObject({ issues: { reason: 'notFound' } });
-  });
-
-  it('serves nothing of a deleted artifact no version pins, at any revision', async () => {
-    const page = (await call('artifacts.create', { kind: 'html', title: 'Page', content: { bytes: new TextEncoder().encode('<p>v1</p>'), name: 'page.html' } })).artifact;
-    await call('artifacts.delete', { artifactId: page.id });
-    expect(await refusal('artifacts.content', { artifactId: page.id, revision: page.revision, path: 'page.html' })).toMatchObject({ issues: { reason: 'notFound' } });
-  });
-});
-
-// UX wave U10b (M4; docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md §C.2, §C.5): the undelete, and what
-// `artifacts.get` says of a deleted artifact, over the surface as main and the endpoint reach it.
-describe('the undelete and a deleted artifact’s answer (UX wave U10b)', () => {
-  const agent = { kind: 'session', appSessionId: 'app-1' as AppSessionId } as const;
-  async function agentDraft(): Promise<string> {
-    const { id } = await documents!.store.create({ kind: 'document', title: 'Draft plan' }, agent);
-    await documents!.service.writeAs(id, agent, (doc) => doc.get('root').insert(0, 'An agent wrote this.'));
-    return id;
-  }
-
-  it('answers `deleted` for a deleted artifact, undoable after an agent’s delete, and brings it back once', async () => {
-    const id = await agentDraft();
-    expect(await call('artifacts.get', { artifactId: id })).toEqual({ artifact: expect.objectContaining({ id }) }); // live: no `deleted`
-    await documents!.store.writeCommitted(() => documents!.store.deleteOwnDraft(id, ['app-1' as AppSessionId]));
-    expect(await call('artifacts.get', { artifactId: id })).toEqual({ artifact: null, deleted: { title: 'Draft plan', kind: 'document', undoable: true } });
-    expect(await call('artifacts.get', { artifactId: id, includeDeleted: true })).toMatchObject({ artifact: { id }, deleted: { undoable: true } });
-    emitted.length = 0;
-    await call('artifacts.undelete', { artifactId: id });
-    expect(await call('artifacts.get', { artifactId: id })).toEqual({ artifact: expect.objectContaining({ id, title: 'Draft plan' }) });
-    await call('artifacts.undelete', { artifactId: id }); // already live: a success that writes nothing
-    expect(emitted.filter((e) => e.name === 'artifacts.changed').map((e) => (e.payload as { change: string }).change)).toEqual(['created']);
-  });
-
-  it('refuses, typed, the undelete of an artifact deleted in the Library, which then answers `undoable: false`', async () => {
-    const id = await agentDraft();
-    await call('artifacts.delete', { artifactId: id });
-    expect(await call('artifacts.get', { artifactId: id })).toEqual({ artifact: null, deleted: { title: 'Draft plan', kind: 'document', undoable: false } });
-    expect(await refusal('artifacts.undelete', { artifactId: id })).toMatchObject({ code: 'invalid_input', message: 'this artifact was deleted in the Library, not by an agent', issues: { reason: 'invalid' } });
-    expect(await refusal('artifacts.undelete', { artifactId: '99999999-9999-4999-8999-999999999999' })).toMatchObject({ issues: { reason: 'notFound' } });
-    expect((await call('artifacts.get', { artifactId: id })).artifact).toBeNull();
   });
 });

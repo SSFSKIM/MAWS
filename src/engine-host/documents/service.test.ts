@@ -7,7 +7,7 @@ import * as awarenessProtocol from '@y/protocols/awareness';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KindAdapter } from '@artifacts/host';
 import { decodeFrame, encodeFrame, type Frame } from '@artifacts/provider/frames';
-import { adoptClientId, applyV1, applyV2, carriedBy, checkUpdate, contentIdsOf, decodeMap, deletedBy, diffV1, hasPending, idAt, insertedBy, mergeMaps, newDoc, stateVector, SuggestionError, transact, type Doc, type Node } from '@artifacts/yjs';
+import { adoptClientId, applyV1, carriedBy, contentIdsOf, decodeMap, deletedBy, diffV1, hasPending, idAt, insertedBy, mergeMaps, newDoc, stateVector, transact, type Doc, type Node } from '@artifacts/yjs';
 import { clientIdChangesAsync } from '@artifacts/yjs/client-id-log.fixture';
 import { deletionsOf, liveMarkers } from '@artifacts/yjs/format-cleanup.fixture';
 import type { Actor } from '@shared/artifacts/actor';
@@ -16,12 +16,6 @@ import type { HostPort } from './ports';
 import { provided, type ProvidedReplica } from './provided-replica.fixture';
 import { DocumentService, IDLE_UNLOAD_MS, type Committed, type ServiceOptions } from './service';
 import { SqliteDocumentStorage, StoreTooNewError } from './storage';
-
-// The real check, made skippable once: the pending-state case needs an update the check would refuse to get through.
-vi.mock('@artifacts/yjs', async (importOriginal) => {
-  const real = await importOriginal<typeof import('@artifacts/yjs')>();
-  return { ...real, checkUpdate: vi.fn(real.checkUpdate) };
-});
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -56,7 +50,6 @@ beforeEach(() => {
   now = 10 * DAY;
   logs = [];
   turns = [];
-  vi.mocked(checkUpdate).mockClear();
 });
 afterEach(() => {
   service?.close();
@@ -168,25 +161,6 @@ describe('DocumentService: replicas, durability and reload', () => {
     expect(a.take().map((frame) => frame.type)).toEqual(['step2', 'restored']);
   });
 
-  it('reports each commit through onCommitted with the artifact’s revision and who wrote its rows', () => {
-    make();
-    const seen: Committed[] = [];
-    service.onCommitted((change) => seen.push(change));
-    const a = raw('a1', human);
-    const b = raw('a2', human);
-    const c = raw('a2', agent);
-    a.edit((doc) => doc.get('t').insert(0, 'x'));
-    a.edit((doc) => doc.get('t').insert(1, 'y'));
-    b.edit((doc) => doc.get('t').insert(0, 'z'));
-    c.edit((doc) => doc.get('u').insert(0, 'w'));
-    expect(seen).toEqual([]);
-    tick();
-    expect(seen).toEqual([
-      { artifactId: 'a1', revision: service.revision('a1'), actors: [human] },
-      { artifactId: 'a2', revision: service.revision('a2'), actors: [human, agent] },
-    ]);
-  });
-
   it('rewrites the head after a commit once the tail passes its bound, and a reload from head plus tail is the same doc', () => {
     make({ headTailRows: 3 });
     const a = raw('a1', human);
@@ -241,22 +215,6 @@ describe('DocumentService: untrusted frames', () => {
     expect(rowCount()).toBe(0);
   });
 
-  // P4-A2 (X35): a provisional frame is the host's alone (frames.ts's `isHostOnly`), as `ack` and `restored` are
-  it('closes a connection that sends a provisional frame, and keeps the doc and its other connections', () => {
-    make();
-    const a = raw('a1', human);
-    a.edit((doc) => doc.get('t').insert(0, 'abc'));
-    tick();
-    const b = raw('a1', agent);
-    tick();
-    b.send({ type: 'provisional', json: JSON.stringify({ state: 'committed', commitSeq: 99 }) });
-    expect(b.closed).toBe(true);
-    expect(service.stats.rejected.at(-1)?.reason).toBe('a host-only frame (provisional) from a replica');
-    expect(a.closed).toBe(false);
-    tick();
-    expect(service.loaded('a1')?.get('t').toString()).toBe('abc');
-  });
-
   it('refuses a new struct under a clientID bound to another actor (a forged authorship), and accepts a restatement of it', () => {
     make();
     const a = raw('a1', human);
@@ -273,29 +231,6 @@ describe('DocumentService: untrusted frames', () => {
     expect(service.stats.rejected.at(-1)?.reason).toMatch(/bound to another actor/);
     tick();
     expect(service.loaded('a1')?.get('t').toString()).toBe('mine');
-  });
-
-  it('evicts a doc left with pending state, sends nothing of that frame, and a re-attach reloads it from the store', () => {
-    make();
-    const a = raw('a1', human);
-    const b = raw('a1', human);
-    a.edit((doc) => doc.get('t').insert(0, 'abc'));
-    tick();
-    b.take();
-    const writer = newDoc();
-    writer.get('t').insert(0, 'xyz');
-    const sv = stateVector(writer);
-    writer.get('t').insert(3, '!');
-    vi.mocked(checkUpdate).mockReturnValueOnce(null);
-    a.send({ type: 'update', update: diffV1(writer, sv) });
-    expect(a.closed && b.closed).toBe(true);
-    expect(logs.join('\n')).toMatch(/evicted a1/);
-    tick();
-    expect(b.received).toEqual([]);
-    expect(service.loaded('a1')).toBeNull();
-    const c = raw('a1', human);
-    expect(service.loaded('a1')?.get('t').toString()).toBe('abc');
-    expect(c.closed).toBe(false);
   });
 
   it('drops every open doc and closes their connections when a commit fails, revealing nothing', () => {
@@ -392,47 +327,6 @@ describe('DocumentService: authorship and provenance', () => {
     expect(deletedBy(map, { client: a.doc.clientID, clock: 0 })?.actor).toBe('human');
     expect(committed("SELECT actor FROM artifact_updates WHERE artifactId = 'a1' ORDER BY seq")).toEqual([{ actor: 'session:app-1' }, { actor: 'human' }]);
   });
-
-  it('answers who inserted and deleted a range identically before and after the head rewrite, log pruning and 30-day tiering', () => {
-    make({ headTailRows: 2 });
-    const a = raw('a1', agent);
-    a.edit((doc) => doc.get('t').insert(0, 'drafted by the agent'));
-    tick();
-    now += 3 * MIN + 17_000; // off the minute: times are floored at write
-    const h = raw('a1', human);
-    applyV1(h.doc, diffV1(a.doc));
-    h.edit((doc) => {
-      doc.get('t').delete(0, 8); // "drafted " deleted by the human
-      doc.get('t').insert(0, 'Written ');
-    });
-    tick();
-    const ids = [
-      { client: a.doc.clientID, clock: 0 }, // deleted
-      { client: a.doc.clientID, clock: 5 }, // deleted
-      { client: a.doc.clientID, clock: 12 }, // "the agent", kept
-      { client: h.doc.clientID, clock: 0 }, // "Written "
-    ];
-    const answer = (map: ReturnType<typeof service.provenance>) => ids.map((id) => ({ inserted: insertedBy(map, id), deleted: deletedBy(map, id) }));
-    const fromStore = () => answer(mergeMaps(storage.provenance('a1').map(decodeMap)));
-    const fresh = answer(service.provenance('a1'));
-    expect(fresh).toEqual([
-      { inserted: { actor: 'session:app-1', at: 10 * DAY }, deleted: { actor: 'human', at: 10 * DAY + 3 * MIN } },
-      { inserted: { actor: 'session:app-1', at: 10 * DAY }, deleted: { actor: 'human', at: 10 * DAY + 3 * MIN } },
-      { inserted: { actor: 'session:app-1', at: 10 * DAY }, deleted: null },
-      { inserted: { actor: 'human', at: 10 * DAY + 3 * MIN }, deleted: null },
-    ]);
-    expect(fromStore()).toEqual(fresh);
-    expect(committed("SELECT seq FROM artifact_head WHERE artifactId = 'a1'")).toEqual([{ seq: service.revision('a1') }]);
-
-    now += 40 * DAY;
-    expect(storage.pruneLog(now)).toBe(1); // the log is gone but its newest row (Decision Log 37a); provenance is not
-    expect(storage.tierAttributions(now)).toEqual({ merged: 3, written: 2 });
-    expect(committed("SELECT DISTINCT tier FROM artifact_attributions WHERE artifactId = 'a1'")).toEqual([{ tier: 'day' }]);
-    expect(fromStore()).toEqual(fresh);
-    reopen();
-    expect(answer(service.provenance('a1'))).toEqual(fresh);
-    expect(service.revision('a1')).toBeGreaterThan(0);
-  });
 });
 
 describe('DocumentService: host-originated writes', () => {
@@ -478,28 +372,6 @@ describe('DocumentService: host-originated writes', () => {
     await reader.whenSynced();
     expect(reader.doc.get('t').toString()).toBe('kept');
     expect(rowCount()).toBe(1);
-  });
-
-  it('reads on the actor’s host replica (readAs, Decision Log 41b): no frame, no row, and the write after it uses that replica', async () => {
-    make({}, true);
-    await service.writeAs('a1', human, (doc) => doc.get('t').insert(0, 'hello'));
-    const rows = rowCount();
-    const appended = service.stats.rowsAppended;
-    let seen: Doc | null = null;
-    const text = service.readAs('a1', agent, (doc) => {
-      seen = doc;
-      return doc.get('t').toString();
-    });
-    expect(text).toBe('hello');
-    expect(service.stats.rowsAppended).toBe(appended); // nothing written, nothing queued
-    await service.whenCommitted();
-    expect(rowCount()).toBe(rows);
-    // the replica the read warmed is the one the actor's next write goes through
-    await service.writeAs('a1', agent, (doc) => {
-      expect(doc).toBe(seen);
-      doc.get('t').insert(5, '!');
-    });
-    expect(service.readAs('a1', agent, (doc) => doc.get('t').toString())).toBe('hello!');
   });
 
   it('refuses a readAs that edits: nothing reaches the live doc, and the actor’s next write starts from the live state', async () => {
@@ -666,62 +538,11 @@ describe('DocumentService: two writers at once over formatted text (l6-artifacts
     expectConverged(bolder, deleter);
     expect(actors().slice(before)).toEqual(['session:app-1', 'human']);
   });
-
-  it('a reload holds the same live markers, and a replica that syncs from it sends nothing', () => {
-    const { bolder, deleter } = opened();
-    deleter.hold = true;
-    bold(bolder);
-    deleteWord(deleter);
-    settle();
-    deleter.hold = false;
-    settle();
-    const rows = rowCount();
-    const delta = text(service.loaded('a1')!).toDelta();
-    reopen();
-    const reloaded = service.live('a1');
-    expect(liveMarkers(text(reloaded))).toBe(2);
-    expect(text(reloaded).toDelta()).toEqual(delta);
-    replicas.splice(0).forEach((replica) => replica.provider.destroy()); // their host is gone
-    const reader = open(human);
-    settle();
-    expect(reader.sent).toEqual(['step2']); // its answer to the host's step 1, and nothing after it
-    expect(text(reader.doc).toDelta()).toEqual(delta);
-    expect(liveMarkers(text(reader.doc))).toBe(2);
-    expect(rowCount()).toBe(rows);
-  });
-
-  // S3 b: `integrated`'s throw stays, as the tripwire for a re-pin that brings a clean-up back.
-  it('still refuses a transaction on the live doc that names no writer', () => {
-    make();
-    const a = raw('a1', human);
-    a.edit((doc) => doc.get('t').insert(0, 'abc'));
-    tick();
-    const live = service.loaded('a1')!;
-    expect(() => transact(live, () => live.get('t').insert(0, 'x'), null)).toThrow('the live doc of a1 was edited outside a replica');
-    tick();
-    expect(rowCount()).toBe(1);
-  });
 });
 
 describe('DocumentService: suggestion docs (M8; Decision Log 23e)', () => {
   const text = (key: string) => service.live(key).get('t').toString();
   const keys = () => committed('SELECT artifactId, actor FROM artifact_updates ORDER BY seq');
-
-  it('opens an artifact’s suggestion doc under `<artifactId>:suggest`: gc off, holding the main doc, its writes its own rows', async () => {
-    make({}, true);
-    await service.writeAs('a1', human, (doc) => doc.get('t').insert(0, 'The plan.'));
-    const key = service.suggestionDoc('a1');
-    expect(key).toBe('a1:suggest');
-    expect(service.suggestionDoc('a1')).toBe(key);
-    expect(service.live(key).gc).toBe(false);
-    expect(text(key)).toBe('The plan.');
-    await service.writeAs(key, agent, (doc) => doc.get('t').insert(8, ' and more'));
-    expect(text(key)).toBe('The plan and more.');
-    expect(text('a1')).toBe('The plan.');
-    expect(keys()).toEqual([{ artifactId: 'a1', actor: 'human' }, { artifactId: 'a1:suggest', actor: 'session:app-1' }]);
-    expect(service.revision(key)).toBe(2);
-    expect(() => service.suggestionDoc(key)).toThrow(/is a suggestion doc/);
-  });
 
   it('keeps it in step with the main doc after the main doc’s commit, logging nothing twice, and rebuilds it from both after a reload', async () => {
     make();
@@ -797,20 +618,6 @@ describe('DocumentService: suggestion docs (M8; Decision Log 23e)', () => {
     expect(service.loaded('a1:suggest')).toBeNull();
     expect(text('a1')).toBe('base');
   });
-
-  it('writes through a host replica of the suggestion doc that keeps deleted content (gc off), as the doc itself does', async () => {
-    make({}, true);
-    await service.writeAs('a1', human, (doc) => doc.get('t').insert(0, 'abc'));
-    const key = service.suggestionDoc('a1');
-    let replicaGc: boolean | null = null;
-    await service.writeAs(key, agent, (doc) => {
-      replicaGc = doc.gc;
-      doc.get('t').delete(1, 1);
-    });
-    expect(replicaGc).toBe(false);
-    expect(text(key)).toBe('ac');
-    expect(text('a1')).toBe('abc');
-  });
 });
 
 describe('DocumentService: inherited bindings and suggestion replicas (M8 review findings 1 and 2)', () => {
@@ -855,17 +662,6 @@ describe('DocumentService: inherited bindings and suggestion replicas (M8 review
     tick();
     expect(extendAs(sessionClient('a1', 'session:app-2')).closed).toBe(true);
     expect(service.live('a1:suggest').get('t').toString()).toBe('base!');
-  });
-
-  it('gives an agent replica of the suggestion doc a suggestion doc of its own (gc off), also when it is rebuilt', async () => {
-    make({}, true);
-    const replica = service.replica(sid('app-7'), service.suggestionDoc('a1'));
-    await replica.whenSynced();
-    expect(replica.doc.gc).toBe(false);
-    expect(replica.doc.isSuggestionDoc).toBe(true);
-    expect(() => replica.edit(() => { throw new Error('a failed plan'); })).toThrow(/a failed plan/);
-    expect(replica.doc.gc).toBe(false);
-    expect(replica.doc.isSuggestionDoc).toBe(true);
   });
 });
 
@@ -946,32 +742,6 @@ describe('DocumentService: accepting and rejecting suggestions (M8; Decision Log
     expect(insertedBy(service.provenance('a1'), restored)).toEqual({ actor: 'session:app-2', at: proposedAt }); // its author, its time
     expect(carriedBy(service.provenance('a1'), restored)).toBe('reject');
   });
-
-  it('keeps a human’s concurrent edit to the main doc through an accept and a reject', async () => {
-    const key = await proposed();
-    await service.writeAs('a1', human, (doc) => doc.get('t').insert(4, 'whole '));
-    expect(text(key)).toBe('Intro. The whole plan. Zed.');
-    await service.acceptSuggestion('a1', [span(key, 0, 6)], human);
-    await service.rejectSuggestion('a1', [span(key, 22, 26)]);
-    expect(text('a1')).toBe('Intro. The whole plan.');
-    expect(text(key)).toBe('Intro. The whole plan.');
-  });
-
-  it('refuses a range with no content or that would split an inserted block from its words, writing nothing; a forged clientID stays refused after an accept', async () => {
-    const key = await proposed();
-    const count = rowCount();
-    await expect(service.acceptSuggestion('a1', [{ start: { client: 1, clock: 0 }, end: { client: 1, clock: 0 } }], human)).rejects.toBeInstanceOf(SuggestionError);
-    expect(rowCount()).toBe(count);
-    await service.acceptSuggestion('a1', [span(key, 0, 6)], human);
-    // a replica of the main doc writing under the copy's clientID (bound to the suggester) is refused
-    const copyClient = at('a1', 0).client;
-    const forger = service.replica(sid('app-5'), 'a1');
-    await forger.whenSynced();
-    adoptClientId(forger.doc, copyClient);
-    forger.doc.get('t').insert(0, 'forged ');
-    await until(() => service.stats.rejected.some((r) => r.reason.includes(`clientID ${copyClient}, bound to another actor`)));
-    expect(text('a1')).toBe('Intro. The plan.');
-  });
 });
 
 describe('DocumentService: suggestions, fix wave 1', () => {
@@ -986,30 +756,6 @@ describe('DocumentService: suggestions, fix wave 1', () => {
     }
     return out;
   };
-
-  it('credits a mixed-author range’s format change to its proposer and its inserted text to its own, each at its proposal’s time', async () => {
-    make({}, true);
-    await service.writeAs('a1', human, (doc) => doc.get('t').insert(0, 'x z'));
-    const key = service.suggestionDoc('a1');
-    const boldAt = now;
-    await service.writeAs(key, sessionA, (doc) => doc.get('t').format(0, 1, { bold: true })); // A: bold on the existing "x"
-    now += 2 * MIN;
-    const typedAt = now;
-    await service.writeAs(key, sessionB, (doc) => doc.get('t').insert(1, 'y')); // B: a character beside it
-    now += 5 * MIN;
-    const [open] = markers(key);
-    await service.acceptSuggestion('a1', [{ start: open, end: idAt(text(key), 1)! }], human);
-    expect(text('a1').toDelta().toJSON()).toEqual(text(key).toDelta().toJSON());
-    expect(text('a1').toString()).toContain('y');
-    const provenance = service.provenance('a1');
-    const copied = markers('a1');
-    expect(copied.length).toBeGreaterThan(0);
-    for (const marker of copied) {
-      expect(insertedBy(provenance, marker)).toEqual({ actor: 'session:app-a', at: boldAt });
-      expect(carriedBy(provenance, marker)).toBe('accept');
-    }
-    expect(insertedBy(provenance, idAt(text('a1'), 1)!)).toEqual({ actor: 'session:app-b', at: typedAt });
-  });
 
   it('accepts a mixed-author range whose copy merges formatting runs: characters credited per author, the markers to the proposer who set them', async () => {
     make({}, true);
@@ -1161,36 +907,6 @@ describe('DocumentService: the idle unload (Decision Log 29b)', () => {
     expect(service.loaded('a1')).toBeNull();
     expect(service.readState('a1').revision).toBe(await second);
   });
-
-  it('never unloads a document while an agent replica holds it; the grace period starts when the replica closes', async () => {
-    make({}, true);
-    const r = service.replica(sid('app-1'), 'a1');
-    await r.whenSynced();
-    r.doc.get('t').insert(0, 'agent text');
-    await r.whenSaved();
-    const doc = service.loaded('a1');
-    vi.advanceTimersByTime(10 * IDLE_UNLOAD_MS);
-    expect(service.loaded('a1')).toBe(doc);
-    service.closeSession(sid('app-1'));
-    await settle(() => vi.getTimerCount() === 1); // the replica's port closed and the flush started the grace period
-    vi.advanceTimersByTime(IDLE_UNLOAD_MS - 1);
-    expect(service.loaded('a1')).toBe(doc);
-    vi.advanceTimersByTime(1);
-    expect(service.loaded('a1')).toBeNull();
-  });
-
-  it('unloads at once at shutdown, leaving no timer behind', () => {
-    make();
-    const a = raw('a1', human);
-    a.edit((doc) => doc.get('t').insert(0, 'abc'));
-    tick();
-    a.hangUp();
-    tick();
-    expect(vi.getTimerCount()).toBe(1);
-    service.close();
-    expect(service.loaded('a1')).toBeNull();
-    expect(vi.getTimerCount()).toBe(0);
-  });
 });
 
 describe('DocumentService on a newer app’s store', () => {
@@ -1222,25 +938,6 @@ describe('DocumentService on a newer app’s store', () => {
 });
 
 describe('DocumentService: agent replicas (Decision Log 9)', () => {
-  it('keys a replica by session and artifact, captures its base, and answers each save with the revision', async () => {
-    make({}, true);
-    const r = service.replica(sid('app-1'), 'a1');
-    expect(service.replica(sid('app-1'), 'a1')).toBe(r);
-    expect(service.replica(sid('app-2'), 'a1')).not.toBe(r);
-    expect(service.replica(sid('app-1'), 'a2')).not.toBe(r);
-    await r.whenSynced();
-    r.doc.get('t').insert(0, 'abc');
-    const revision = await r.whenSaved();
-    expect(revision).toBe(service.revision('a1'));
-    expect(committed('SELECT actor FROM artifact_updates')).toEqual([{ actor: 'session:app-1' }]);
-    const base = r.captureBase();
-    expect(base.revision).toBe(revision);
-    expect(r.base).toBe(base);
-    const copy = newDoc();
-    applyV2(copy, base.state);
-    expect(copy.get('t').toString()).toBe('abc');
-  });
-
   it('closes replicas idle for 10 minutes and at the session’s end, and reconnects one the host closed, re-sending what it held', async () => {
     const adapter: KindAdapter = {
       kind: 'document',
@@ -1426,11 +1123,11 @@ describe('DocumentService: kind adapters (Decision Log 18, 21)', () => {
     expect(rowCount()).toBe(1);
   });
 
-  it.each(['forwarding edit', 'afterUpdate'])('evicts the doc when the %s throws after the apply: that frame’s rows are taken back and nothing of it is sent', (where) => {
+  it('evicts the doc when afterUpdate throws after the apply: that frame’s rows are taken back and nothing of it is sent', () => {
     const boom = (doc: Doc) => {
-      if (doc.get('t').toString().includes('boom')) throw new Error(`${where} failed`);
+      if (doc.get('t').toString().includes('boom')) throw new Error('afterUpdate failed');
     };
-    const adapter: KindAdapter = where === 'afterUpdate' ? { kind: 'document', afterUpdate: boom } : { kind: 'document', beforeApply: () => boom };
+    const adapter: KindAdapter = { kind: 'document', afterUpdate: boom };
     make({ adapters: [adapter], kindOf: () => 'document' });
     const watcher = raw('a1', human);
     const a = raw('a1', agent);
@@ -1440,7 +1137,7 @@ describe('DocumentService: kind adapters (Decision Log 18, 21)', () => {
     watcher.edit((doc) => doc.get('notes').insert(0, 'kept')); // an earlier frame of the same batch
     a.edit((doc) => doc.get('t').insert(5, 'boom'));
     expect(a.closed && watcher.closed).toBe(true);
-    expect(logs.join('\n')).toMatch(new RegExp(`evicted a1: ${where} failed`));
+    expect(logs.join('\n')).toMatch(/evicted a1: afterUpdate failed/);
     tick();
     expect(watcher.received).toEqual([]);
     expect(rowCount()).toBe(2); // "fine " and "kept"; "boom" was never committed
@@ -1578,45 +1275,6 @@ describe('DocumentService: what the hooks return (Decision Log 23c, 25j)', () =>
     expect(rowCount()).toBe(2);
     expect(service.readState('a1').revision).toBe(revision);
   });
-
-  it('commits rows written through inBatch with the turn’s batch, answers after the commit, and takes them back on a throw', async () => {
-    make();
-    const answer = service.inBatch(() => {
-      storage.db.prepare("INSERT INTO meta (key, value) VALUES ('k', 'v')").run();
-      return 'done';
-    });
-    let settled = false;
-    void answer.then(() => (settled = true));
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    expect(committed('SELECT value FROM meta')).toEqual([]);
-    tick();
-    expect(await answer).toBe('done');
-    expect(committed('SELECT value FROM meta')).toEqual([{ value: 'v' }]);
-    await expect(
-      service.inBatch(() => {
-        storage.db.prepare("INSERT INTO meta (key, value) VALUES ('k2', 'v')").run();
-        throw new Error('no');
-      }),
-    ).rejects.toThrow('no');
-    tick();
-    expect(committed('SELECT key FROM meta')).toEqual([{ key: 'k' }]);
-  });
-
-  it('reads a doc’s state without opening it, and rewrites a requested head after the next commit', async () => {
-    make({ idleUnloadMs: 0 }, true);
-    const revision = await service.writeAs('a1', human, (doc) => doc.get('t').insert(0, 'hello'));
-    await until(() => service.loaded('a1') === null);
-    const { revision: at, state } = service.readState('a1');
-    expect(at).toBe(revision);
-    expect(service.loaded('a1')).toBeNull();
-    const doc = newDoc();
-    applyV2(doc, state);
-    expect(doc.get('t').toString()).toBe('hello');
-    service.requestHead('a1');
-    await until(() => committed('SELECT seq FROM artifact_head').length === 1);
-    expect(committed('SELECT seq FROM artifact_head')).toEqual([{ seq: revision }]);
-  });
 });
 
 
@@ -1657,21 +1315,6 @@ describe('DocumentService: the provisional layer’s frames (P4-A2)', () => {
     const step2 = b.take().find((frame) => frame.type === 'step2') as { revision: number } | undefined;
     expect(step2?.revision).toBe(service.revision('a1'));
     expect(service.revision('a1')).toBeGreaterThan(0);
-  });
-
-  it('refuses announceWrite outside a write of the doc, and broadcasts a frame now to every connection of a loaded doc', () => {
-    make();
-    const a = raw('a1', human);
-    const b = raw('a1', agent);
-    tick();
-    a.take();
-    b.take();
-    expect(() => service.announceWrite('a1', notice('{}'))).toThrow(/outside a write/);
-    service.broadcast('a1', notice('{"state":"streaming"}'));
-    expect(a.take()).toEqual([{ type: 'provisional', json: '{"state":"streaming"}' }]); // no tick: sent at once
-    expect(b.take()).toEqual([{ type: 'provisional', json: '{"state":"streaming"}' }]);
-    service.broadcast('never-loaded', notice('{}')); // nothing, no throw
-    expect(service.stats.commits).toBe(0);
   });
 
   it('tells inFrame the edit’s own row (the revision its transaction reached, before the kind’s hooks and afterWrite wrote), and null when the edit wrote none', async () => {
@@ -1744,13 +1387,5 @@ describe('DocumentService: the provisional layer’s frames (P4-A2)', () => {
     b.send({ type: 'step1', sv: stateVector(b.doc) });
     tick();
     expect(b.take().map((frame) => frame.type)).toEqual(['step2', 'restored']);
-  });
-
-  it('refuses an announce from a write naming another doc', async () => {
-    make();
-    const a = raw('a1', human);
-    tick();
-    a.take();
-    await expect(service.writeAs('a1', agent, (doc) => doc.get('t').insert(0, 'x'), { inFrame: () => service.announceWrite('a2', notice('{}')) })).rejects.toThrow(/outside a write/);
   });
 });

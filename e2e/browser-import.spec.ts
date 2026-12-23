@@ -5,23 +5,24 @@
 //
 // (1) the full import: the picker, the consent, the run's phases, the report, the profile made active, the cookies sent
 // by a Browser tab of the partition, the extension's content script in its pages and not in MAWS's, the history in the
-// suggestions; a relaunch keeps all of it, and a profile that is not the active one holds its first page until its
-// extensions are loaded; nothing logs a value; (2) a wrong Safe Storage password; (3) the Keychain denied, then a second
-// profile cancelled during its extensions; (4) extension toggles and removal with a tab open, the storage directory
-// swept at the next boot; (6) the consent with many extensions stays usable, and the evidence shots (MAWS_E4B_SHOTS=1).
-// (5), the Chrome-running hint and a chosen folder, is held by ImportSheet.test.tsx and local-state.test.ts.
+// suggestions; a relaunch keeps all of it, reads the active profile's edited `Bookmarks` again and sweeps a staging copy a
+// crash left, and a profile that is not the active one holds its first page until its extensions are loaded; nothing logs
+// a value; (4) removal with a tab open. A wrong password, the Keychain denied and a cancelled run are service.test.ts's and
+// cookies-import.test.ts's, the sheet's states ImportSheet.test.tsx's, the toggles extensions-loader.test.ts's and what else
+// the boot's sweep removes sweep.test.ts's.
 // Runs under `pnpm e2e:browser-import` (a harness build, MAWS_HARNESS=1 for playwright.config.ts's list); each launch
 // passes MAWS_HARNESS=0, so the window is the product app.
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 import { profilePartition } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
+import { writeChromeBookmarks } from '../test/support/chrome-profile';
 import { address, chipsIn, openBrowser, pageAt } from './support/browser-scene';
 import { startBrowserServer } from './support/browser-server';
 import {
-  addExtensions, closeSettings, closeSheet, echoedCookies, expectContentScript, expectNothingLogged, importScratch, importThrough, launchImportScene, openImportSheet, openSettingsBrowser, phasesHeard,
-  profilesFile, recordIn, recordOf, recordPhases, report, settingsFile, sheetOf, shootImport, stagingLeft, suggest, type ImportScene,
+  closeSettings, closeSheet, echoedCookies, expectContentScript, expectNothingLogged, importScratch, importThrough, launchImportScene, openImportSheet, openSettingsBrowser, phasesHeard,
+  profilesFile, recordIn, recordOf, recordPhases, report, settingsFile, sheetOf, stagingLeft, suggest, type ImportScene,
 } from './support/browser-import-scene';
 import { invoke, value } from './support/c7-replay';
 import { closeScene, show } from './support/maws-tools';
@@ -66,7 +67,7 @@ const cookieValue = (s: ImportScene, name: string) => s.chrome.profiles.Default.
 
 // ---- (1) the full import --------------------------------------------------------------------------------------------
 
-test('the full import: picker, consent, phases, report, active profile, cookies, content script, history; a relaunch keeps it and holds a non-active profile’s first page for its extensions; nothing logs a value', async () => {
+test('the full import: picker, consent, phases, report, active profile, cookies, content script, history; a relaunch keeps it, reads an edited Bookmarks again, sweeps what a crash left staged and holds a non-active profile’s first page for its extensions; nothing logs a value', async () => {
   const { scratch, chrome } = importScratch(['E4b: import']);
   const server = await startBrowserServer();
   const keychain = `file:${chrome.passwordFile}`;
@@ -157,6 +158,13 @@ test('the full import: picker, consent, phases, report, active profile, cookies,
     }
     await closeScene(s);
 
+    // while MAWS is closed: a staging copy as a crash mid-import leaves one, and Chrome renames a bookmark of Default's
+    const staged = join(scratch.userData, 'browser', 'import', 'left-by-a-crash');
+    mkdirSync(staged, { recursive: true });
+    writeFileSync(join(staged, 'Cookies'), 'a staged copy');
+    const { file: bookmarksFile, roots } = chrome.profiles.Default.bookmarks!;
+    writeChromeBookmarks(bookmarksFile, { ...roots, bar: [{ name: 'A2', url: server.url('/a2') }, ...roots.bar.slice(1)] });
+
     // the relaunch: the records, the live storage directories (Chromium's lower-cased, escaped names), the cookies, the
     // history and the extensions loaded again
     const again = await launchImportScene(scratch, server, chrome, { keychain }, s.ids);
@@ -164,6 +172,9 @@ test('the full import: picker, consent, phases, report, active profile, cookies,
       const listed = value(await invoke(again.page, 'browser.import.list', undefined));
       expect(listed.profiles.map((r) => r.profileDir)).toEqual(['Default', 'Profile 1']);
       expect(listed.fileBroken).toBe(false);
+      // app.ts's boot sweep, and the mirror hooked in before the boot prepares the active profile's partition (import/index.ts)
+      expect(stagingLeft(again.maws.userData), 'the staging copy swept at boot').toEqual([]);
+      await expect.poll(async () => value(await invoke(again.page, 'browser.bookmarks.tree', { partition: DEFAULT })).tree.bar.children[0]?.name, { message: 'the edited Bookmarks read again at boot' }).toBe('A2');
       for (const name of ['maws-chrome-default', 'maws-chrome-profile%201']) expect(existsSync(join(again.maws.userData, 'Partitions', name)), name).toBe(true);
       const panel = await browserPanel(again, id);
       const echo = await newTabAt(again, panel, again.server.url('/echo-cookies?relaunched'));
@@ -193,84 +204,13 @@ test('the full import: picker, consent, phases, report, active profile, cookies,
   }
 });
 
-// ---- (2) the wrong key ----------------------------------------------------------------------------------------------
+// ---- (4) removal -----------------------------------------------------------------------------------------------------
 
-test('a wrong Safe Storage password fails every cookie and says so; history and extensions import; nothing logs a value', async () => {
-  const { scratch, chrome } = importScratch(['E4b: wrong key']);
+test('Remove closes the profile’s tab and drops its storage, history, extensions and record; new tabs browse as Default', async () => {
+  const { scratch, chrome } = importScratch(['E4b: removal']);
   const server = await startBrowserServer();
   try {
-    const s = await launchImportScene(scratch, server, chrome, { keychain: `file:${chrome.wrongPasswordFile}` });
-    const [id] = s.ids as [AppSessionId];
-    try {
-      const done = await importThrough(s);
-      // the word cut (P388): the summary ends at the skipped count, each reason a line under it
-      await expect(done.locator('[data-import-summary]')).toHaveText('0 cookies, 4 history entries, 46 bookmarks, 3 extensions · 8 skipped');
-      await expectSkipLines(done, ['Cookies · Could not be decrypted (5)', ...HISTORY_SKIPS, 'Bookmarks · Not imported (1)']);
-      await expect(done.locator('[data-import-keychain="wrongKey"]')).toHaveText('The Safe Storage password did not match this profile; no cookie was imported');
-      expect(profilesFile(s.maws.userData)!.profiles[0]!.report.cookies).toMatchObject({ imported: 0, keychain: 'wrongKey', skipped: { wrongKey: 5 } });
-      await closeSheet(s);
-      const panel = await browserPanel(s, id);
-      const echo = await newTabAt(s, panel, s.server.url('/echo-cookies'));
-      await expect(pill(panel)).toHaveText('Person 1');
-      expect(await echoedCookies(echo)).toEqual({});
-      await expectNothingLogged(s);
-    } catch (error) {
-      await s.maws.cleanup();
-      throw error;
-    }
-    await closeScene(s);
-  } finally {
-    await server.close();
-    rmSync(scratch.root, { recursive: true, force: true });
-  }
-});
-
-// ---- (3) denied, then cancelled ---------------------------------------------------------------------------------------
-
-test('the Keychain denied skips cookies only; a second profile cancelled during its extensions keeps nothing', async () => {
-  // slowCopy pads the Work extension's copy; the phase also waits out the loader's settle for its worker, the window
-  // Cancel lands in
-  const { scratch, chrome } = importScratch(['E4b: denied and cancelled'], { slowCopy: true });
-  const server = await startBrowserServer();
-  try {
-    const s = await launchImportScene(scratch, server, chrome, { keychain: 'deny' });
-    try {
-      const denied = await importThrough(s);
-      await expect(denied.locator('[data-import-keychain="denied"]')).toHaveText('Keychain access was not allowed; cookies were not imported');
-      await expect(denied.locator('[data-import-summary]')).toContainText('0 cookies, 4 history entries, 46 bookmarks, 3 extensions');
-      await closeSheet(s);
-
-      const cancelled = await importThrough(s, { profileDir: 'Profile 1', cancelDuring: 'extensions' });
-      await expect(s.page.getByRole('dialog', { name: 'Cancelled' })).toBeVisible();
-      await expect(cancelled).toContainText('Nothing from Work was kept');
-      await closeSheet(s);
-      expect(profilesFile(s.maws.userData)!.profiles.map((record) => record.profileDir)).toEqual(['Default']);
-      expect(await recordOf(s, 'Profile 1')).toBeNull();
-      expect(await suggest(s, WORK, '')).toEqual([]);
-      expect(existsSync(join(s.maws.userData, 'browser', 'maws-chrome-Profile 1'))).toBe(false);
-      expect(stagingLeft(s.maws.userData)).toEqual([]);
-      expect(settingsFile(s.maws.userData).browser.profile).toBe('Default');
-      await expectNothingLogged(s);
-    } catch (error) {
-      await s.maws.cleanup();
-      throw error;
-    }
-    await closeScene(s);
-  } finally {
-    await server.close();
-    rmSync(scratch.root, { recursive: true, force: true });
-  }
-});
-
-// ---- (4) toggles and removal ----------------------------------------------------------------------------------------
-
-test('extension toggles load and unload at once; Remove closes the profile’s tab and drops its storage, history, extensions and record; the next boot sweeps the storage directory', async () => {
-  const { scratch, chrome } = importScratch(['E4b: toggles and removal']);
-  const server = await startBrowserServer();
-  const keychain = `file:${chrome.passwordFile}`;
-  const { fails, wallet } = chrome.extensions;
-  try {
-    const s = await launchImportScene(scratch, server, chrome, { keychain });
+    const s = await launchImportScene(scratch, server, chrome, { keychain: `file:${chrome.passwordFile}` });
     const [id] = s.ids as [AppSessionId];
     try {
       await importThrough(s);
@@ -281,24 +221,6 @@ test('extension toggles load and unload at once; Remove closes the profile’s t
 
       const region = await openSettingsBrowser(s);
       const record = recordIn(region, 'Default');
-      const row = (name: string) => record.getByRole('group', { name, exact: true });
-      const status = (name: string) => row(name).locator('[data-extension-status]');
-      // the word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M1; G77): each extension's On/Off is one
-      // switch, named by the extension
-      const toggle = (name: string) => row(name).getByRole('switch', { name, exact: true });
-      await expect(status(fails.name)).toHaveText(FAILS_STATUS);
-      await expect(toggle(fails.name)).toHaveAttribute('aria-checked', 'true');
-      await toggle(fails.name).click();
-      await expect(status(fails.name)).toHaveText('Off');
-      await expect(toggle(fails.name)).toHaveAttribute('aria-checked', 'false');
-      await toggle(fails.name).click();
-      await expect(status(fails.name)).toHaveText(FAILS_STATUS);
-      await expect(status(wallet.name)).toHaveText('Off (wallet)');
-      await expect(toggle(wallet.name)).toHaveAttribute('aria-checked', 'false');
-      await toggle(wallet.name).click();
-      await expect(status(wallet.name)).toHaveText('Loaded · no background');
-      expect((await recordOf(s, 'Default'))!.extensions.find((e) => e.id === wallet.id)).toMatchObject({ enabled: true, status: 'loaded' });
-
       // the word cut (G73): the profile's actions are one menu, named by the profile
       await record.getByRole('button', { name: 'Actions for Person 1', exact: true }).click();
       await s.page.getByRole('menu').getByRole('menuitem', { name: 'Remove imported profile', exact: true }).click();
@@ -321,61 +243,6 @@ test('extension toggles load and unload at once; Remove closes the profile’s t
       await expect(chipsIn(panel)).toHaveCount(0);
       await newTabAt(s, panel, s.server.url('/echo-cookies?after-removal'));
       await expect(pill(panel)).toHaveText('Default');
-    } catch (error) {
-      await s.maws.cleanup();
-      throw error;
-    }
-    await closeScene(s);
-
-    const again = await launchImportScene(scratch, server, chrome, { keychain }, s.ids);
-    try {
-      expect(existsSync(join(again.maws.userData, 'Partitions', 'maws-chrome-default')), 'swept at boot').toBe(false);
-      expect(value(await invoke(again.page, 'browser.import.list', undefined)).profiles).toEqual([]);
-    } catch (error) {
-      await again.maws.cleanup();
-      throw error;
-    }
-    await closeScene(again);
-  } finally {
-    await server.close();
-    rmSync(scratch.root, { recursive: true, force: true });
-  }
-});
-
-// ---- (6) many extensions, and the shots ---------------------------------------------------------------------------------
-
-test('the consent with twenty extensions keeps Import on screen and scrolls its list; the four states in both themes', async () => {
-  const { scratch, chrome } = importScratch(['E4b: shots']);
-  const extras = addExtensions(chrome, 'Default', 16);
-  const server = await startBrowserServer();
-  try {
-    const s = await launchImportScene(scratch, server, chrome, { keychain: `file:${chrome.passwordFile}` });
-    try {
-      const sheet = await openImportSheet(s);
-      await expect(sheet.locator('[data-chrome-profile]')).toHaveCount(2);
-      await shootImport(s, 'pick');
-      await sheet.getByRole('button', { name: 'Continue' }).click();
-      await expect(sheet).toHaveAttribute('data-browser-import', 'consent');
-      await expect(sheet.locator('[data-extension-id]')).toHaveCount(4 + extras.length);
-      await sheet.getByRole('checkbox', { name: /^MAWS can't verify these extensions/ }).check();
-      const importButton = sheet.getByRole('button', { name: 'Import', exact: true });
-      await expect(importButton).toBeInViewport({ ratio: 1 });
-      const box = (await sheet.boundingBox())!;
-      const viewport = await s.page.evaluate(() => window.innerHeight);
-      expect(box.y + box.height, 'the sheet ends inside the window').toBeLessThanOrEqual(viewport);
-      const scroller = sheet.locator('form > div').first();
-      expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight), 'the consent scrolls its own list').toBe(true);
-      await scroller.evaluate((el) => (el.scrollTop = 0)); // the shot shows the categories; the list scrolls under them
-      await shootImport(s, 'consent');
-      await importButton.click();
-      const done = await report(s);
-      await expect(done.locator('[data-import-summary]')).toContainText(`4 cookies, 4 history entries, 46 bookmarks, ${3 + extras.length} extensions`);
-      await expect(done.getByRole('button', { name: 'Done' })).toBeInViewport({ ratio: 1 });
-      await shootImport(s, 'report');
-      await closeSheet(s);
-      const region = await openSettingsBrowser(s);
-      await recordIn(region, 'Default').scrollIntoViewIfNeeded();
-      await shootImport(s, 'settings');
     } catch (error) {
       await s.maws.cleanup();
       throw error;

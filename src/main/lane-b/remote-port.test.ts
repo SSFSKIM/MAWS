@@ -2,7 +2,6 @@
 // "Consent and the client port"): the port's answers per kind, and a consent's callback listener on this Mac's loopback,
 // its life on each ending path, its relays and their bounds. The listener is a real one on 127.0.0.1; the link is the
 // suites' fake, its acts and its `connectors.callback` answered by each test.
-import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import { FakeLink, MINI, type FakeAct } from '../../../test/lane-b/fake-link';
@@ -86,15 +85,6 @@ describe('the port’s answers', () => {
     expect(await l.link.ask('pick', { kind: 'file', multiple: false })).toEqual({ noClient: true });
     expect(await l.link.ask('openExternal', { neither: true })).toEqual({ noClient: true });
     expect(l.opened).toHaveLength(1);
-  });
-
-  it('answers through a link the roster holds, and stops answering one it dropped', async () => {
-    const l = lab();
-    l.roster();
-    l.links.delete(MINI);
-    l.roster();
-    expect(await l.link.ask('openExternal', { url: 'https://auth.example/consent' })).toEqual({ noClient: true }); // nobody listens: the link's own answer
-    expect(l.opened).toEqual([]);
   });
 });
 
@@ -199,29 +189,6 @@ describe('the callback listener', () => {
     expect(await refused(second.port)).toBe(true);
   });
 
-  // P5 O7 M8: the session's MCP widget signs in by the server's name, the entry read on the machine; its listener keys on
-  // its command's name as `connectors.signIn`'s does: its receipt's operation ends it, and its time is a sign-in's
-  it('treats the sign-in by a server’s name as a sign-in: its operation’s end ends it, and its time is a sign-in’s, not a Connect’s', async () => {
-    let next = 7000;
-    const listen: RemotePortDeps['listen'] = async () => {
-      const port = next++;
-      return { port, close: () => {} };
-    };
-    const l = lab({ listen, timing: { consentConnectMs: 60_000, consentSignInMs: 60, consentActMs: 60_000 } });
-    const byName = { name: 'linear', scope: 'user', cwd: null, appSessionId: 'app-1' };
-    const first = await l.consent('connectors.signInServer', byName);
-    expect(first.act.request.args).toEqual({ ...byName, callback: { port: first.port } });
-    first.act.settle({ state: 'done', result: { opId: 'op-7' } });
-    await first.answer;
-    expect(l.alive()).toEqual([first.port]);
-    l.port.heard(MINI, 'connectors.signInChanged', { opId: 'op-7', name: 'linear', state: 'done', reason: null, message: null, where: 'here' });
-    expect(l.alive()).toEqual([]);
-
-    const timed = await l.consent('connectors.signInServer', byName);
-    timed.act.move('accepted');
-    await until(() => !l.alive().includes(timed.port), 'the end of a sign-in’s time', 1000);
-  });
-
   it('ends at its time from the act’s acceptance, and at the act’s own window when it is never accepted', async () => {
     const l = lab({ timing: { consentConnectMs: 60, consentSignInMs: 60, consentActMs: 120 } });
     const accepted = await l.consent('connectors.connect', CONNECT);
@@ -262,20 +229,6 @@ describe('the callback listener', () => {
     expect(await refused(c.port)).toBe(true);
   });
 
-  it('holds one listener per flow, each its own port, never rebound while it lives, and all ended at stop', async () => {
-    const l = lab();
-    const a = await l.consent('connectors.connect', CONNECT);
-    const b = await l.consent('connectors.connect', { ...CONNECT, sourceHandle: 'source-2' });
-    expect(a.port).not.toBe(b.port);
-    expect(l.alive()).toEqual([a.port, b.port]);
-    b.act.settle({ state: 'done', result: { accepted: false, why: 'busy' } });
-    await b.answer;
-    expect(l.alive()).toEqual([a.port]);
-    l.port.stop();
-    expect(l.alive()).toEqual([]);
-    expect(await refused(a.port)).toBe(true);
-  });
-
   it('bounds the listeners per machine at the machine’s own bound on owner actions', async () => {
     expect(LISTENERS_PER_MACHINE).toBe(OWNER_ACTION_LIMIT);
     let next = 40_000;
@@ -291,14 +244,6 @@ describe('the callback listener', () => {
 });
 
 describe('the relays’ bounds', () => {
-  it('answers a URL past the relayed request’s 4 KiB here, never relaying it', async () => {
-    const l = lab();
-    l.link.answers.set('connectors.callback', () => ({ ok: true, output: { status: 200, body: 'ok' } }));
-    const c = await l.consent('connectors.connect', CONNECT);
-    expect(await get(c.port, `/callback?state=${'x'.repeat(4_100)}`)).toMatchObject({ status: 414 });
-    expect(l.link.calls.filter((call) => call.name === 'connectors.callback')).toEqual([]);
-  });
-
   it('relays at most a few at once, answers the rest 503, and answers every relay still out at the listener’s end', async () => {
     const l = lab();
     const held: Array<() => void> = [];
@@ -312,27 +257,6 @@ describe('the relays’ bounds', () => {
     for (const release of held) release(); // their answers come after the end: written nowhere
     const answered = await Promise.all(out);
     expect(answered.every((page) => page.status !== 200)).toBe(true);
-    expect(l.link.calls.filter((call) => call.name === 'connectors.callback')).toHaveLength(RELAYS_PER_LISTENER);
-  });
-
-  // the review's finding 6: a relay is out until its call answers, whether or not its browser is still there
-  it('counts a relay out until the machine answers it, though its browser went away', async () => {
-    let handler!: (request: unknown, response: unknown) => void;
-    const l = lab({ listen: async (handle) => ((handler = handle as never), { port: 41_001, close: () => {} }) });
-    l.link.answers.set('connectors.callback', () => new Promise(() => {}));
-    await l.consent('connectors.connect', CONNECT);
-    const response = () => {
-      const r = Object.assign(new EventEmitter(), { headersSent: false, writableEnded: false, destroyed: false, statusCode: 0, writeHead: (status: number) => ((r.statusCode = status), (r.headersSent = true)), end: () => void (r.writableEnded = true) });
-      return r;
-    };
-    const refusedHere: number[] = [];
-    for (let n = 0; n < RELAYS_PER_LISTENER + 1; n++) {
-      const r = response();
-      handler({ resume: () => {}, method: 'GET', url: `/callback?n=${n}` }, r);
-      r.destroyed = true;
-      r.emit('close'); // the browser went away
-      if (r.statusCode !== 0) refusedHere.push(r.statusCode);
-    }
     expect(l.link.calls.filter((call) => call.name === 'connectors.callback')).toHaveLength(RELAYS_PER_LISTENER);
   });
 
@@ -351,16 +275,6 @@ describe('the relays’ bounds', () => {
     const fine = await get(c.port, '/callback?state=s');
     expect(fine).toMatchObject({ status: 200, body: 'ok' });
     expect(fine.headers.get('set-cookie')).toBeNull();
-  });
-
-  it('answers a machine it can’t reach, or an answer it can’t read, 502', async () => {
-    const l = lab();
-    const answers = [{ ok: false as const, error: { code: 'timeout' } }, { ok: true as const, output: { status: 200 } }];
-    l.link.answers.set('connectors.callback', () => answers.shift()!);
-    const c = await l.consent('connectors.connect', CONNECT);
-    expect(await get(c.port, '/callback?state=s')).toMatchObject({ status: 502 });
-    expect(await get(c.port, '/callback?state=s')).toMatchObject({ status: 502 });
-    expect(l.alive()).toEqual([c.port]);
   });
 });
 

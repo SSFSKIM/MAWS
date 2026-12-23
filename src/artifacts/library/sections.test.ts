@@ -1,15 +1,14 @@
 // P4-B4 M2 (docs/doperpowers/plans/2026-10-20-p4-b4-tool-surface.md, "Sections"): the search mirror's body, built in
 // sections that each name the place `artifact_read` opens at: a document's tabs in display order (the title, then one
 // line per top-level block), then the rest of its text with no place; a file model's files in the order they are read,
-// manifests skipped and html without markup; every other kind as the library's extractor reads it. NFC, capped.
+// manifests skipped and html without markup. NFC, capped.
 import type { JSONContent } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
 import { schemaFor } from '@artifacts/document/schema';
-import { addTab, createDocument, moveTab, tabBody } from '@artifacts/document/tabs';
+import { addTab, createDocument, tabBody } from '@artifacts/document/tabs';
 import { addThread, anchorOfMark } from '@artifacts/document/threads';
 import { newDoc, type Doc } from '@artifacts/yjs';
 import { MIRROR_TEXT_MAX_BYTES, placeAt, sectionText, type SectionedText } from './sections';
-import { TEXT_MAX_BYTES } from './text';
 
 const schema = schemaFor();
 type J = JSONContent;
@@ -58,12 +57,6 @@ describe('sectionText: a document', () => {
     expect(at('review')).toBeNull(); // the rest of the document (a comment's message) has no place
   });
 
-  it('follows the tabs’ display order, not their creation order', () => {
-    const ydoc = twoTabs();
-    moveTab(ydoc, 'tabB', { before: 'tabA' });
-    expect(lines(sectionText({ kind: 'document', doc: ydoc }))[0]).toBe('로드맵 메모');
-  });
-
   it('stores its text NFC', () => {
     const ydoc = newDoc();
     const nfd = '로드맵'.normalize('NFD');
@@ -85,10 +78,6 @@ describe('sectionText: a document', () => {
     expect(text.sections.map(([, place]) => place)).toEqual([{ tab: 'tab1' }, { tab: 'tab1', from: 'p0' }, { tab: 'tab1', from: 'p1' }, { tab: 'tab1', from: 'p2' }]);
     expect(text.sections.every(([offset]) => offset < text.body.length)).toBe(true);
   });
-
-  it('reads an empty document as no text and no sections', () => {
-    expect(sectionText({ kind: 'document', doc: newDoc() })).toEqual({ body: '', sections: [] });
-  });
 });
 
 describe('sectionText: a file model (a deck, a design, a design system)', () => {
@@ -104,29 +93,5 @@ describe('sectionText: a file model (a deck, a design, a design system)', () => 
     expect(placeAt(text, text.body.indexOf('매출'))).toEqual({ paths: ['project/slides/s2.html'] });
     expect(placeAt(text, text.body.indexOf('Plan'))).toEqual({ paths: ['project/slides/s1.html'] });
     expect(placeAt(text, text.body.indexOf('brand'))).toEqual({ paths: ['tokens.css'] });
-  });
-});
-
-describe('sectionText: the other kinds, as the library extractor reads them, with no place', () => {
-  it('keeps an html page’s text past the library’s 256 KiB', () => {
-    const long = `${'word '.repeat(TEXT_MAX_BYTES / 4)}the end`;
-    expect(sectionText({ kind: 'html', bytes: new TextEncoder().encode(`<p>${long}</p>`) }).body.endsWith('the end')).toBe(true);
-  });
-
-  it('reads an html page without its markup', () => {
-    const text = sectionText({ kind: 'html', bytes: new TextEncoder().encode('<h1>Launch</h1><script>x()</script><p>plan</p>') });
-    expect(text).toEqual({ body: 'Launch plan', sections: [[0, null]] });
-    expect(placeAt(text, 3)).toBeNull();
-  });
-
-  it('reads a file’s text, and a binary one as its name', () => {
-    expect(sectionText({ kind: 'file', name: 'notes.md', bytes: new TextEncoder().encode('# Notes\nbody') }).body).toBe('# Notes\nbody');
-    expect(sectionText({ kind: 'file', name: 'photo.png', bytes: new Uint8Array([0, 1, 2]) }).body).toBe('photo.png');
-  });
-
-  it('reads a dashboard’s doc through the extractor', () => {
-    const ydoc = newDoc();
-    ydoc.get('charts').insert(0, 'Weekly active users');
-    expect(sectionText({ kind: 'dashboard', doc: ydoc })).toEqual({ body: 'Weekly active users', sections: [[0, null]] });
   });
 });

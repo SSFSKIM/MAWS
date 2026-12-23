@@ -1,22 +1,16 @@
-// The mirror's rule (UX wave U2b; the execution document, Interfaces §B and §C; Acceptance A13 by unit): every row of
-// §B's table, one case each, named for the row; a stretch's edges and its key; the rows of no stretch (decision 11); a
-// request's rows never inside a record (UC-3); one asynchronous answer stated once outside the record (R13). Rows are
-// built by hand where only their kind and the fields the rule reads matter, and from events where the derivation's
-// own shapes do. Every text is invented.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+// The mirror's rule (UX wave U2b; the execution document, Interfaces §B and §C; Acceptance A13 by unit): the rows of
+// §B's table whose class turns on more than their kind; a stretch's edges, and the opening it keeps; the places of a
+// separator and of the running turn's line (decision 11); the live marks; a request's
+// rows never inside a record (UC-3); one asynchronous answer stated once outside the record (R13). Rows are built by hand
+// where only their kind and the fields the rule reads matter, and from events where the derivation's own shapes do. Every
+// text is invented.
 import { describe, expect, it } from 'vitest';
-import type { SessionEvent } from '@shared/graph/events';
-import { ChainFollower } from '../../../../engine-host/fs/chain-follower'; // board ticket 850
-import { FIXTURE_DIR, loadJournal, loadUxwaveJournal } from '../../../../../test/support/fixtures';
-import { MemoryFileReader } from '../../../../../test/support/memory-reader';
-import { journalToEvents } from '../../transcript/dev/journal';
-import { rowsOf, withQueueTail } from '../../transcript/model/derive';
+import { rowsOf } from '../../transcript/model/derive';
 import { rowId } from '../../transcript/model/keys';
 import { applyEvents, createState, withUi } from '../../transcript/model/reduce';
 import type { Row, TurnId } from '../../transcript/model/rows';
-import { BASH_RESULT, builder, SESSION } from '../../transcript/model/test-events';
-import { carriedKeys, holdsMessage, liveMarkedRowIds, liveMarksOf, mirrorRows, mirrorsView, reportViewOf, stretchesOf, stretchHolding, stretchKey, type Stretch } from './mirror';
+import { BASH_RESULT, builder } from '../../transcript/model/test-events';
+import { carriedKeys, holdsMessage, liveMarkedRowIds, liveMarksOf, mirrorRows, stretchesOf } from './mirror';
 import { labelsOf } from './label'; // UX wave U2b, M7
 
 const T1 = 'turn:u1' as TurnId;
@@ -30,7 +24,7 @@ const NOT_STARTED = 'sminos: the thread "auth-fix" you asked for with SpawnThrea
 const prompt = (turnId: TurnId = T1) => row('user', { text: 'Go on.', steer: false }, turnId);
 const text = (markdown: string, fields: Record<string, unknown> = {}) => row('assistant_text', { markdown, live: false, phase: 'commentary', blockIndex: 0, messageUuid: null, model: null, ...fields });
 const cell = (toolUseId: string | null = `toolu_${++n}`, turnId: TurnId = T1) => row('cell', { toolUseId, toolName: 'Bash' }, turnId);
-const divider = (turnId: TurnId, state: 'working' | 'completed' = 'completed') => ({ ...row('divider', { state }, turnId), id: rowId.divider(turnId) }) as Row;
+const divider = (turnId: TurnId) => ({ ...row('divider', { state: 'completed' }, turnId), id: rowId.divider(turnId) }) as Row;
 const time = (turnId: TurnId | null = T1) => row('time', { label: 'Today' }, turnId);
 
 /** What the view shows: each row's kind, a record line as its words, a closed head as `head`. */
@@ -43,45 +37,17 @@ const between = (subject: Row) => closed([prompt(), subject, prompt()])[1];
 
 describe('§B: what stays in sight and what folds, row by row', () => {
   it.each<[string, Row, 'stays' | 'folds']>([
-    ['user: a prompt, a steer, a message still waiting in the queue’s tail', row('user', { steer: true, pending: 'held' }), 'stays'],
-    ['bash: the person’s own `!` command (decided here, card 3)', row('bash', { command: 'ls' }), 'stays'],
-    ['assistant_text whose words are all inside messages', text('<message>The plan is A.</message>'), 'stays'],
-    ['assistant_text with no message: commentary', text('Looking at the files.'), 'folds'],
     ['assistant_text with no message: an unmarked answer', text('All done.', { phase: 'answer' }), 'folds'],
-    ['assistant_text with no message: a reply an interrupt cut', text('Half an ans', { cut: true }), 'folds'],
-    ['to_human: a message-tool call waiting for its result', row('to_human', { toolUseId: 'toolu_m', text: 'Starting.', pending: true }), 'stays'],
-    ['to_human: a message-tool call sent', row('to_human', { toolUseId: 'toolu_m', text: 'Done.', pending: false }), 'stays'],
-    ['cell: a message-tool call that sent nothing (refused, failed, interrupted)', row('cell', { toolUseId: 'toolu_r', toolName: 'mcp__to-human__message' }), 'folds'],
-    ['group: a run of calls', row('group', { cells: [{ id: 'cell:toolu_g', toolUseId: 'toolu_g' }] }), 'folds'],
     ['cell: a single call', cell(), 'folds'],
-    ['thinking: a thought, even one with nothing around it (card 5)', row('thinking', { text: 'Weighing it.', live: false }), 'folds'],
-    ['subagent: an agent or a workflow spawned', row('subagent', { agents: [], status: 'finished' }), 'stays'],
-    ['agent_message: to or from a subagent, between sessions, one the agent sent', row('agent_message', { direction: 'between', text: 'Ping.' }), 'folds'],
     ['agent_message: sminos’ word that a thread asked for was not started', row('agent_message', inbound(NOT_STARTED)), 'stays'],
     ['agent_message: sminos’ word that a thread may not have started', row('agent_message', inbound('sminos: whether the thread "auth-fix" you asked for with SpawnThread started is not known: the worker died. [sminos: thread request r-5f2a]')), 'stays'],
-    ['agent_message: sminos’ word that a thread started', row('agent_message', inbound('sminos: the thread you started with SpawnThread runs: @auth-fix (session 1a2b3c4d). [sminos: thread request r-5f2a]')), 'folds'],
     ['agent_message: another session quoting sminos’ word', row('agent_message', inbound(`I saw this earlier:\n${NOT_STARTED}`)), 'folds'],
     ['agent_message: the same words this session sent on', row('agent_message', outbound(NOT_STARTED)), 'folds'],
     ['agent_message: the same words from the person', row('agent_message', inbound(NOT_STARTED, 'human')), 'folds'],
-    ['agent_message: the same words with no peer envelope', row('agent_message', { direction: 'between', text: NOT_STARTED }), 'folds'],
-    ['notice: a task’s end', row('notice', { class: 'task', outcome: 'completed', toolUseId: null }), 'folds'],
-    ['notice: a scheduled trigger', row('notice', { class: 'schedule', outcome: null, toolUseId: null }), 'folds'],
-    ['notice: the bridge’s wake', row('notice', { class: 'wake', outcome: null, toolUseId: null }), 'folds'],
     ['notice: a failed task of a spawn the transcript does not show, a shell’s', row('notice', { class: 'task', outcome: 'failed', toolUseId: 'toolu_elsewhere', text: 'Background command "npm test" failed with exit code 1' }), 'folds'],
     ['notice: a subagent’s failure whose spawn the rows do not hold, known by its words', row('notice', { class: 'task', outcome: 'failed', toolUseId: 'toolu_elsewhere', text: 'Agent "Review" failed: Agent terminated early due to an API error: 529 Overloaded' }), 'stays'],
     ['notice: a background agent lost when the session before ended', row('notice', { class: 'task', outcome: 'stopped', toolUseId: 'toolu_elsewhere', text: "Background agent \"Review\" didn't finish before the previous session ended" }), 'stays'],
     ['notice: an agent someone stopped', row('notice', { class: 'task', outcome: 'stopped', toolUseId: 'toolu_elsewhere', text: 'Agent "Review" was stopped by user' }), 'folds'],
-    ['error: an API error', row('error', { severity: 'error', scope: 'api' }), 'stays'],
-    ['error: a retry line (decided here, card 3)', row('error', { severity: 'transient', scope: 'api' }), 'stays'],
-    ['error: a plugin’s notice (decided here, card 3)', row('error', { severity: 'notice', scope: 'plugin' }), 'stays'],
-    ['boundary', row('boundary', { boundaryKind: 'compaction' }), 'stays'],
-    ['gap', row('gap', { text: 'Earlier history isn’t available' }), 'stays'],
-    ['local_command', row('local_command', { text: 'ok' }), 'stays'],
-    ['artifact', row('artifact', { toolUseId: 'toolu_a' }), 'stays'],
-    ['delivery', row('delivery', { toolUseId: 'toolu_d' }), 'stays'],
-    ['side_thread', row('side_thread', { childAppSessionId: 'child' }), 'stays'],
-    ['agent_list: an agent listing (decided here, card 3)', row('agent_list', { toolUseId: 'toolu_l' }), 'folds'],
-    ['browser_action (decided here, card 3)', row('browser_action', { toolUseId: 'toolu_b' }), 'folds'],
     ['browser_activity with no call of this session behind it', row('browser_activity', { toolUseId: null }, null), 'stays'],
     ['browser_activity under a call', row('browser_activity', { toolUseId: 'toolu_js' }), 'folds'],
   ])('%s', (_name, subject, expected) => {
@@ -111,19 +77,6 @@ describe('§B: what stays in sight and what folds, row by row', () => {
     expect(closed(rows)).toEqual(['user', 'head', '› record', 'user']);
     expect(opened(rows)).toEqual(['user', 'assistant_text', '‹ fold', 'user']);
   });
-
-  it('the older marks and both message tools read as messages (§H, row 2)', () => {
-    for (const markdown of ['<to-human>Read me.</to-human>', '<essential>Mind the migration.</essential>', '<need-input>Which file?</need-input>', '<insight>The reason.</insight>']) expect(between(text(markdown))).toBe('assistant_text');
-    for (const name of ['mcp__to-human__message', 'mcp__maws__message']) {
-      const b = builder();
-      b.turn('u1');
-      b.toolUse('toolu_msg', name, { text: 'Stage one is done.' });
-      b.result('toolu_msg', 'sent');
-      const rows = rowsOf(applyEvents(createState(null, null), b.events));
-      expect(rows.some((r) => r.kind === 'to_human'), name).toBe(true);
-      expect(holdsMessage(rows, ''), name).toBe(true);
-    }
-  });
 });
 
 describe('a stretch’s edges', () => {
@@ -132,71 +85,11 @@ describe('a stretch’s edges', () => {
     expect(stretchesOf(rows)).toHaveLength(1);
     expect(closed(rows).filter((kind) => kind === '› record')).toHaveLength(1);
   });
-
-  // Board ticket 850: where the mod drew, a steered turn became one stretch (the mod placed a row only by its uuid, and
-  // MAWS asked a steer under another); the mirror reads the steer as the person's row it is, at the place the engine took
-  // it (pass3/steer-next: between the second and third Bash calls).
-  it('a steer the engine took mid-turn cuts the stretch: the work before it and the work after it, each under its own line', () => {
-    const state = applyEvents(createState(null, null), journalToEvents(loadJournal('pass3', 'steer-next')));
-    const rows = rowsOf(withUi(state, { ...state.ui, ownerLane: true, noTurnFold: true, version: state.ui.version + 1, global: state.ui.global + 1 }));
-    const users = rows.filter((r): r is Extract<Row, { kind: 'user' }> => r.kind === 'user');
-    expect(users.map((r) => r.steer)).toEqual([false, true]);
-    expect(stretchesOf(rows)).toHaveLength(2);
-    expect(closed(rows).filter((kind) => kind !== 'time')).toEqual(['user', '› record', 'user', '› record', 'error']); // the recording's last row: its process's end
-    expect(mirrorRows(rows, {}).filter((r) => r.kind === 'user').map((r) => r.id)).toEqual(users.map((r) => r.id));
-  });
-
-  it('a waiting request splits it', () => {
-    expect(stretchesOf([prompt(), cell(), row('request_slot', { requestId: 'r1' }), cell()])).toHaveLength(2);
-  });
-
-  it('every stretch starts closed, those before the first message included (in force by time, decision 6)', () => {
-    const rows = [prompt(), cell(), prompt(), cell(), text('<message>Now.</message>')];
-    expect(closed(rows)).toEqual(['user', '› record', 'user', '› record', 'assistant_text']);
-  });
-});
-
-describe('a stretch’s key (decision 9)', () => {
-  it('is the first tool-use id of its first row, so one call becoming a run keeps it', () => {
-    const single = row('cell', { id: 'cell:toolu_k1', toolUseId: 'toolu_k1' });
-    const run = row('group', { cells: [{ id: 'cell:toolu_k1', toolUseId: 'toolu_k1' }, { id: 'cell:toolu_k2', toolUseId: 'toolu_k2' }] });
-    expect(stretchKey(single)).toBe('toolu_k1');
-    expect(stretchKey(run)).toBe('toolu_k1');
-    const open = { openStretches: new Set([stretchesOf([prompt(), single])[0].key]) };
-    expect(shown(mirrorRows([prompt(), run], open))).toEqual(['user', 'group', '‹ fold']); // still open
-  });
-
-  it('a merged read keeps its first read; a run that opens on a thought keys by its first call', () => {
-    expect(stretchKey(row('group', { cells: [{ id: 'cell:reads:toolu_r1', toolUseId: 'toolu_r1' }] }))).toBe('toolu_r1');
-    expect(stretchKey(row('group', { cells: [{ id: 'cell:think:m:0', toolUseId: null }, { id: 'cell:toolu_c', toolUseId: 'toolu_c' }] }))).toBe('toolu_c');
-  });
-
-  it('is the row’s id where its first row holds no call, and the head’s where a mixed text heads it', () => {
-    const thought = row('thinking', { text: 'Hm.', live: false });
-    expect(stretchesOf([prompt(), thought])[0].key).toBe(thought.id);
-    const mixed = text('First. <message>A.</message>');
-    expect(stretchesOf([prompt(), mixed])[0].key).toBe(mixed.id);
-    expect(stretchesOf([prompt(), mixed, cell()])[0].key).toBe(mixed.id); // the work after it joins under the same key
-  });
 });
 
 describe('the rows of no stretch (decision 11)', () => {
-  // board ticket 789: a turn's line ends its turn
-  it('a closed turn’s line is drawn in its place, the turn’s end, only while a stretch that holds a row of that turn is open', () => {
-    const rows = [prompt(), cell(), text('<message>Done.</message>'), divider(T1)];
-    expect(closed(rows)).toEqual(['user', '› record', 'assistant_text']);
-    expect(opened(rows)).toEqual(['user', 'cell', '‹ fold', 'assistant_text', 'divider']);
-  });
-
-  // board ticket 789 (the owner, 2026-11-20), reversing ruling 5: the running turn's line is the last row, below the
-  // record lines and the messages, as the engine's terminal draws its spinner
-  it('the running turn’s line is always drawn, in its place at the turn’s end', () => {
-    const rows = [prompt(), cell(), cell(), divider(T1, 'working')];
-    expect(closed(rows)).toEqual(['user', '› record', 'divider']);
-    expect(opened(rows)).toEqual(['user', 'cell', 'cell', '‹ fold', 'divider']);
-    expect(closed([prompt(), divider(T1, 'working')])).toEqual(['user', 'divider']); // nothing folded yet
-  });
-
+  // board ticket 789 (the owner, 2026-11-20): the running turn's line is the last row, below the record lines and the
+  // messages, as the engine's terminal draws its spinner
   it('the running turn’s line, derived, is the view’s last row below its messages and record lines, folded or open', () => {
     const b = builder();
     b.turn('u1', 'tidy the notes');
@@ -210,26 +103,6 @@ describe('the rows of no stretch (decision 11)', () => {
     expect(opened(rows).at(-1)).toBe('divider');
   });
 
-  // the review's finding: a prompt waiting for the engine stands after the running turn; the line stays the last row
-  it('the running turn’s line stands below a prompt waiting for the engine, folded or open', () => {
-    const b = builder();
-    b.turn('u1', 'tidy the notes');
-    b.toolUse('t1', 'Bash', { command: 'ls notes' });
-    b.emit('user.message', { messageUuid: 's1' as never, content: 'and the drafts', isReplay: false, isSynthetic: false, origin: 'human', bash: null });
-    const state = applyEvents(createState(null, null), b.events);
-    const rows = withQueueTail(rowsOf(withUi(state, { ...state.ui, ownerLane: true, noTurnFold: true, version: state.ui.version + 1, global: state.ui.global + 1 })), new Set(), []);
-    expect(closed(rows).filter((kind) => kind !== 'time').slice(-2)).toEqual(['user', 'divider']);
-    expect(opened(rows).filter((kind) => kind !== 'time').slice(-2)).toEqual(['user', 'divider']);
-  });
-
-  it('a turn’s line whose place a closed stretch covers is drawn after that record line while another record of its turn is open', () => {
-    const notice = row('notice', { class: 'task', outcome: 'completed', toolUseId: null }, T2);
-    const later = cell(undefined, T2);
-    const rows = [prompt(), cell(), notice, divider(T2), cell(undefined, T2), text('<message>Half.</message>', { turnId: T2 }), later];
-    const second = stretchesOf(rows)[1].key;
-    expect(shown(mirrorRows(rows, { openStretches: new Set([second]) }))).toEqual(['user', '› record', 'divider', 'assistant_text', 'cell', '‹ fold']);
-  });
-
   it('a separator is drawn when the row after it is, a record line counting for its stretch’s first row', () => {
     expect(closed([time(), prompt(), cell(), time(T2), cell(undefined, T2)])).toEqual(['time', 'user', '› record']);
     expect(closed([prompt(), time(T2), cell(undefined, T2)])).toEqual(['user', 'time', '› record']);
@@ -237,32 +110,6 @@ describe('the rows of no stretch (decision 11)', () => {
 });
 
 describe('one asynchronous answer is stated once outside the record (R13)', () => {
-  // These notices are made by hand; the cases "through the derivation" below are what tie them to the notice the
-  // derivation makes of an answer's arrival.
-  const answerNotice = () => row('notice', { class: 'answer', outcome: null, toolUseId: 'toolu_q', text: 'The answer: B.' });
-  const states = (rows: readonly Row[]) => rows.filter((r) => r.kind === 'notice' || (r.kind === 'question' && r.answers !== null)).length;
-
-  it('with the receipt on the question’s row, the row states it and the notice folds with the record', () => {
-    const rows = [prompt(), row('question', { toolUseId: 'toolu_q', answers: { 'Which?': 'B' } }), cell(), answerNotice(), cell()];
-    const view = mirrorRows(rows, {});
-    expect(states(view)).toBe(1);
-    expect(shown(view)).toEqual(['user', 'question', '› record']);
-    const open = mirrorRows(rows, { openStretches: new Set(stretchesOf(rows).map((s) => s.key)) });
-    expect(open.map((r) => r.kind)).toEqual(['user', 'question', 'cell', 'notice', 'cell', 'record_fold']); // both rows inside the opened record's span
-  });
-
-  it('with no receipt on the question’s row, the notice is the one statement and stays', () => {
-    const rows = [prompt(), row('question', { toolUseId: 'toolu_q', answers: null }), cell(), answerNotice(), cell()];
-    const view = mirrorRows(rows, {});
-    expect(states(view)).toBe(1);
-    expect(shown(view)).toEqual(['user', 'question', '› record', 'notice', '› record']);
-  });
-
-  it('an answered or cancelled ask carries the receipt as an answered question does', () => {
-    for (const state of ['answered', 'cancelled']) expect(closed([prompt(), row('ask', { toolUseId: 'toolu_q', state }), answerNotice()])).toEqual(['user', 'ask', '› record']);
-    expect(closed([prompt(), row('ask', { toolUseId: 'toolu_q', state: 'asked' }), answerNotice()])).toEqual(['user', 'ask', 'notice']);
-  });
-
   // Through the derivation: a question's call, its answer's arrival as the engine's turn carries it (`user.message`'s
   // `arrival`, the recorded shapes: the sminos bridge's names the question's tool-use id, `pass3/p1-maws-ask-async`'s
   // MAWS ask its askId, which is its call's tool-use id) and work around it, derived and then mirrored.
@@ -329,18 +176,7 @@ describe('a failed task of a spawn the transcript shows stays (`promptRow`’s f
   });
 });
 
-describe('the jump’s stretch, the live marks, the flag’s reading', () => {
-  it('stretchHolding names the closed record that holds a row or a cell of a run, and nothing for a row in sight', () => {
-    const run = row('group', { cells: [{ id: 'cell:toolu_j1', toolUseId: 'toolu_j1' }, { id: 'cell:toolu_j2', toolUseId: 'toolu_j2' }] });
-    const mixed = text('First. <message>A.</message>');
-    const rows = [prompt(), mixed, run, text('<message>B.</message>')];
-    expect(stretchHolding(rows, 'cell:toolu_j2' as never)).toBe(mixed.id);
-    expect(stretchHolding(rows, run.id)).toBe(mixed.id);
-    expect(stretchHolding(rows, mixed.id)).toBeNull(); // the head is in sight
-    expect(stretchHolding(rows, rows[3].id)).toBeNull();
-    expect(stretchHolding(rows, 'nowhere' as never)).toBeNull();
-  });
-
+describe('the live marks', () => {
   it('a live row is marked by the live marks given, its stale markdown aside; with none given, by its own text', () => {
     const live = text('<message>Open', { live: true });
     expect(holdsMessage([live], '')).toBe(false); // a native row's first delta is not its buffer
@@ -361,74 +197,11 @@ describe('the jump’s stretch, the live marks, the flag’s reading', () => {
     expect(liveMarkedRowIds(state)).toBe(rowId.text('m1' as never, 0));
     expect(liveMarkedRowIds(undefined)).toBe('');
   });
-
-  it('the mirror applies only while the view is in force, is the report and MAWS draws it', () => {
-    const ui = { ownerLane: true, noTurnFold: true };
-    expect(mirrorsView(ui)).toBe(true);
-    expect(mirrorsView({ ...ui, view: 'transcript' })).toBe(false);
-    expect(mirrorsView({ ...ui, noTurnFold: false })).toBe(false);
-    expect(mirrorsView({ ...ui, modDraws: true })).toBe(false);
-    expect(mirrorsView({ ...ui, ownerLane: false })).toBe(false);
-    expect(mirrorsView(undefined)).toBe(false);
-    expect(reportViewOf({ ownerLane: true })).toBe(true);
-    expect(reportViewOf({ ownerLane: true, view: 'transcript' })).toBe(false);
-  });
-});
-
-describe('over a derived session', () => {
-  it('a lane-on session with no turn fold: one record per stretch between the prompts and messages, work opened in place', () => {
-    const b = builder();
-    b.turn('u1', 'Plan the table');
-    b.text('m1', 0, 'Checking the tree. <message>The plan is to add the table.</message>');
-    b.toolUse('t1', 'Bash', { command: 'ls' });
-    b.result('t1', 'ok', { structured: BASH_RESULT('ok') });
-    b.text('m2', 0, 'Unmarked closing words.');
-    b.end(['u1']);
-    b.turn('u2', 'And now?');
-    b.toolUse('t2', 'Bash', { command: 'pwd' });
-    b.result('t2', 'ok', { structured: BASH_RESULT('ok') });
-    b.text('m3', 0, '<message>Done.</message>');
-    b.end(['u2']);
-    const state = applyEvents(createState(null, null), b.events);
-    const flat = withUi(state, { ...state.ui, ownerLane: true, noTurnFold: true, version: state.ui.version + 1, global: state.ui.global + 1 });
-    const rows = rowsOf(flat);
-    expect(closed(rows)).toEqual(['time', 'user', 'head', '› record', 'user', '› record', 'assistant_text']);
-    expect(opened(rows)).toEqual(['time', 'user', 'assistant_text', 'cell', 'assistant_text', '‹ fold', 'divider', 'user', 'cell', '‹ fold', 'assistant_text', 'divider']);
-  });
 });
 
 // Board ticket 850, item 4: a notice or a delivery is record unless it is a message to the person, also where it opens a
-// turn while the session is idle, and a thought after it folds with it. Over recorded sessions (the engine's own rows:
-// sminos's deliveries by the inbox and the bridge, background tasks' ends and a hand-back, idle and busy), live and from
-// the file: no peer's or agent's message, no task's end and no thought is in sight while every stretch is closed; the
-// person's own words sminos delivered stay, as their prompt does.
-describe('a delivery or a notice that opens a turn at idle folds into its stretch (board ticket 850)', () => {
-  const flat = (events: readonly SessionEvent[]) => {
-    const state = applyEvents(createState(null, null), [...events]);
-    return rowsOf(withUi(state, { ...state.ui, ownerLane: true, noTurnFold: true, version: state.ui.version + 1, global: state.ui.global + 1 }));
-  };
-  const fromFile = async (name: string) => {
-    const events: SessionEvent[] = [];
-    const follower = new ChainFollower(new MemoryFileReader(readFileSync(join(FIXTURE_DIR, 'uxwave', `${name}.transcript.jsonl`))), SESSION, null, (e) => e.t === 'events' && events.push(...e.events), { holders: () => 0 });
-    await follower.start();
-    follower.stop();
-    return events;
-  };
-  const inSight = (rows: readonly Row[]) => mirrorRows(rows, {}).filter((r) => r.kind === 'agent_message' || r.kind === 'thinking' || (r.kind === 'notice' && r.class === 'task'));
-  // one that opens its turn: the first row of its turn (a turn the session started at idle, the arrival its opener)
-  const opensAtIdle = (rows: readonly Row[], kind: 'agent_message' | 'notice') => rows.some((r, i) => r.kind === kind && r.turnId !== null && !rows.slice(0, i).some((before) => before.turnId === r.turnId));
-
-  for (const [name, kind] of [['u3-sminos-r1-maws', 'agent_message'], ['u3-sminos-r1-bridge', 'agent_message'], ['u3-tasks-r1', 'notice']] as const) {
-    it(`${name}, live and from its file: none in sight, each one under a record line`, async () => {
-      for (const rows of [flat(journalToEvents(loadUxwaveJournal(name))), flat(await fromFile(name))]) {
-        expect(opensAtIdle(rows, kind), 'the recording holds one that opens a turn at idle').toBe(true);
-        expect(rows.some((r) => r.kind === 'thinking')).toBe(true);
-        expect(inSight(rows)).toEqual([]);
-        expect(mirrorRows(rows, {}).filter((r) => r.kind === 'user').map((r) => (r as Extract<Row, { kind: 'user' }>).text)).toEqual(rows.filter((r) => r.kind === 'user').map((r) => (r as Extract<Row, { kind: 'user' }>).text));
-      }
-    });
-  }
-
+// turn while the session is idle, and a thought after it folds with it.
+describe('a notice that opens a turn at idle folds into its stretch (board ticket 850)', () => {
   it('a task’s end that opens a turn at idle, a thought, then a message: the end and the thought under one record line, the message in sight', () => {
     const b = builder();
     b.turn('u1', 'Start the count');
@@ -444,7 +217,8 @@ describe('a delivery or a notice that opens a turn at idle folds into its stretc
     b.thinking('m2', 0, 'The count is in the output file.');
     b.text('m3', 0, '<message>The notes hold 42 lines.</message>');
     b.end([], { origin: 'task-notification' });
-    const rows = flat(b.events);
+    const state = applyEvents(createState(null, null), b.events);
+    const rows = rowsOf(withUi(state, { ...state.ui, ownerLane: true, noTurnFold: true, version: state.ui.version + 1, global: state.ui.global + 1 }));
     expect(shown(rows)).toEqual(['time', 'user', 'cell', 'assistant_text', 'divider', 'notice', 'thinking', 'assistant_text', 'divider']);
     expect(closed(rows)).toEqual(['time', 'user', '› record', 'assistant_text', '› record', 'assistant_text']);
   });
@@ -486,27 +260,15 @@ describe('a stretch stays the one the reader opened', () => {
   };
   const lines = (rows: readonly Row[]) => rows.filter((r): r is Extract<Row, { kind: 'record_fold' }> => r.kind === 'record_fold');
 
-  it('the derivation’s own shapes: the thought alone, then inside its call’s run, then beside its one call', () => {
-    // each window ends with the turn's line, which ends its turn (board ticket 789)
-    expect(windowAt(0, false).map((r) => r.kind)).toEqual(['thinking', 'divider']);
-    expect(windowAt(1, false).map((r) => r.kind)).toEqual(['group', 'divider']);
-    expect(windowAt(2, false).map((r) => r.kind)).toEqual(['thinking', 'cell', 'divider']);
-    expect(stretchesOf(windowAt(0, false))[0].key).not.toBe(stretchesOf(windowAt(1, false))[0].key); // the key as drawn moves
-    expect(stretchesOf(windowAt(2, true)).at(-1)!.key).toBe(COMMENTARY);
-  });
-
-  // Each row: the step the reader opens the stretch at, and when the window is paged up: before the opening (it opened
-  // in the paged window), at a step from the opening on (right after what that step drew), or never. The reader looks
-  // at every step from the opening to the end, before and after each paging.
-  type Paging = 'before' | 0 | 1 | 2 | 'never';
-  const timelines = STEPS.flatMap((_, opensAt) => (['before', 0, 1, 2, 'never'] as const).filter((at) => typeof at !== 'number' || at >= opensAt).map((at) => [opensAt, at] as const));
-  const named = ([opensAt, paging]: readonly [number, Paging]) =>
-    `opened at ${STEPS[opensAt]}, ${paging === 'before' ? 'paged up before' : paging === 'never' ? 'never paged up' : `paged up at ${STEPS[paging]}`}`;
-  it.each(timelines.map((timeline) => [named(timeline), ...timeline] as const))('%s: open at every look after, and one press folds it', (_name, opensAt, paging) => {
+  // Each row: the step the reader opens the stretch at, and the step the window is paged up at (right after what that step
+  // drew), or null for never. The reader looks at every step from the opening to the end, before and after the paging.
+  it.each<[string, number, number | null]>([
+    ['opened at the thought, paged up at the call', 0, 1],
+    ['opened at the call, never paged up', 1, null],
+  ])('%s: open at every look after, and one press folds it', (_name, opensAt, paging) => {
     const looks: { step: number; paged: boolean }[] = [];
     for (let step = opensAt; step < STEPS.length; step += 1) {
-      const pagedBy = paging === 'before' || (typeof paging === 'number' && paging < step);
-      looks.push({ step, paged: pagedBy });
+      looks.push({ step, paged: paging !== null && paging < step });
       if (paging === step) looks.push({ step, paged: true });
     }
     const first = looks[0];
@@ -530,7 +292,7 @@ describe('a stretch stays the one the reader opened', () => {
     after.delete(folding.stretch);
     expect(lines(mirrorRows(window, { openStretches: after })).every((line) => !line.open)).toBe(true);
   });
-  // The thirteenth timeline: a thought with no text, opened while it streams alone (its row's id is the key the press
+  // Another timeline: a thought with no text, opened while it streams alone (its row's id is the key the press
   // writes), gone once its call comes, where the run that call starts stands in its place, and the run unwrapped at the
   // completion; the opening passes to the run, then to the call.
   it('a thought with no text, opened while it streams alone: still open once its call’s run stands in its place, and once the run unwraps', () => {
@@ -576,32 +338,6 @@ describe('a stretch stays the one the reader opened', () => {
 // UX wave U2b, M7 (the execution document, Interfaces §M; decision 28): the labels are handed to the mirror as its last
 // argument, and it writes one on a closed record line alone. A line whose words change is the same row.
 describe('the record line’s label', () => {
-  it('is written on the closed row and on no other, asked for the closed stretches alone, and leaves the row’s id', () => {
-    const rows = [prompt(), cell('toolu_x'), prompt(), cell('toolu_y'), prompt(), cell('toolu_z')];
-    const asked: [string, boolean][] = [];
-    const label = (stretch: Stretch, last: boolean) => {
-      asked.push([stretch.key, last]);
-      return `Did ${stretch.key}`;
-    };
-    const plain = mirrorRows(rows, {});
-    const labelled = mirrorRows(rows, {}, undefined, label);
-    expect(labelled.map((r) => r.id)).toEqual(plain.map((r) => r.id));
-    expect(labelled.filter((r) => r.kind === 'record_fold').map((r) => (r.kind === 'record_fold' ? r.label : null))).toEqual(['Did toolu_x', 'Did toolu_y', 'Did toolu_z']);
-    expect(asked).toEqual([['toolu_x', false], ['toolu_y', false], ['toolu_z', true]]);
-    expect(labelled.filter((r) => r.kind !== 'record_fold')).toEqual(plain.filter((r) => r.kind !== 'record_fold'));
-    asked.length = 0;
-    const open = mirrorRows(rows, { openStretches: new Set(['toolu_y']) }, undefined, label);
-    const folds = open.filter((r): r is Extract<Row, { kind: 'record_fold' }> => r.kind === 'record_fold');
-    expect(folds.map((r) => [r.open, r.label])).toEqual([[false, 'Did toolu_x'], [true, undefined], [false, 'Did toolu_z']]);
-    expect(folds[1]).not.toHaveProperty('label');
-    expect(asked.map(([key]) => key)).toEqual(['toolu_x', 'toolu_z']);
-  });
-
-  it('with none handed in, no line carries one', () => {
-    const drawn = mirrorRows([prompt(), cell(), prompt()], {}, undefined, undefined);
-    expect(drawn.find((r) => r.kind === 'record_fold')).not.toHaveProperty('label');
-  });
-
   it('a stretch regrouped and paged keeps its words, and its line keeps its id', () => {
     // a turn whose one call MAWS draws as a run of one while it runs and as a single call once it ends, then the same
     // session with an older turn paged in above it

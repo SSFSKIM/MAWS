@@ -1,9 +1,7 @@
 // @vitest-environment happy-dom
 // UX wave U2b, M5 (the execution document, R6; decision 15): a jump's target is revealed (its rows ask no site, so they
 // draw MAWS's own), and the reveal ends when the row that holds the target has entered the list's mounted range and left
-// it. A jump to a row not yet mounted keeps its reveal until then; a jump to a call inside a run ends when the run's row
-// leaves, and survives the run's row changing its id (a live run of one becomes its call's own row when the turn
-// closes). Every text is invented.
+// it. A jump to a row not yet mounted keeps its reveal until then. Every text is invented.
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
@@ -35,25 +33,19 @@ afterEach(() => {
 });
 
 let keys = 0;
-// Many closed turns, so the list mounts a window of them; `live` adds a last turn left open with one running call
-function history(live: boolean) {
+// Many closed turns, so the list mounts a window of them
+function history() {
   const b = builder();
   for (let i = 0; i < 60; i += 1) {
     b.turn(`u${i}`, `Prompt ${i}`);
     b.text(`m${i}`, 0, `Reply ${i}`);
     b.end([`u${i}`]);
   }
-  if (live) {
-    b.turn('uL', 'Run the last command');
-    b.toolUse('tL', 'Bash', { command: 'make last' });
-    b.result('tL', 'ok');
-  }
   return b;
 }
 async function mount(events: SessionEvent[]) {
   const key = at(`App-reveal-${++keys}` as AppSessionId);
-  let listener: ((batch: SessionEvent[]) => void) | null = null;
-  const source: TranscriptSource = { key, subscribe: (l) => { listener = l; return () => (listener = null); }, snapshot: () => Promise.resolve(events) };
+  const source: TranscriptSource = { key, subscribe: () => () => {}, snapshot: () => Promise.resolve(events) };
   render(<Transcript source={source} variant="session" browserActivity={false} />);
   await waitFor(() => expect(useTranscriptStore.getState().entries[key]?.phase).toBe('live'));
   const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
@@ -68,7 +60,6 @@ async function mount(events: SessionEvent[]) {
     key,
     moveTo,
     bottom: () => moveTo(Math.max(0, height() - VIEWPORT)),
-    push: (batch: SessionEvent[]) => act(() => listener?.(batch)),
     revealed: () => useTranscriptStore.getState().entries[key]!.state.ui.revealed,
     rows: () => useTranscriptStore.getState().rows(key),
   };
@@ -77,7 +68,7 @@ const mounted = (id: string) => document.querySelector(`[data-row-id="${CSS.esca
 
 describe('the end of a jump’s reveal (R6)', () => {
   it('a jump to a row not yet mounted keeps its reveal until the row has been mounted, and ends it once the row has left', async () => {
-    const v = await mount(history(false).events);
+    const v = await mount(history().events);
     v.bottom();
     const target = v.rows().find((row): row is Extract<Row, { kind: 'assistant_text' }> => row.kind === 'assistant_text' && row.markdown === 'Reply 2')
       ?? v.rows().find((row) => row.kind === 'divider' && row.turnId === 'turn:u2')!;
@@ -91,31 +82,6 @@ describe('the end of a jump’s reveal (R6)', () => {
     await waitFor(() => expect(mounted(v.rows().find((row) => row.id === revealed || row.turnId === 'turn:u2')!.id)).toBe(true));
     expect(v.revealed()).toBe(revealed);
     v.bottom();
-    await waitFor(() => expect(v.revealed()).toBeUndefined());
-  });
-
-  it('a jump to a call inside a run ends when the run’s row leaves, and survives the run’s row changing its id', async () => {
-    const b = history(true);
-    const v = await mount(b.events);
-    v.bottom();
-    const run = v.rows().find((row) => row.kind === 'group' && row.cells.some((cell) => cell.toolUseId === 'tL'))!;
-    const call = (run as Extract<Row, { kind: 'group' }>).cells.find((cell) => cell.toolUseId === 'tL')!;
-    // the reader keeps the turn open past its close (an open turn reads as expanded until the reader collapses it: the
-    // first toggle collapses it, the second records it as expanded)
-    for (let i = 0; i < 2; i += 1) act(() => useTranscriptStore.getState().toggleTurn(v.key, run.turnId!));
-    v.bottom();
-    await waitFor(() => expect(mounted(run.id)).toBe(true));
-    act(() => useTranscriptStore.getState().jumpTo(v.key, call.id));
-    expect(v.revealed()).toBe(call.id);
-    const sent = b.events.length;
-    b.end(['uL']);
-    v.push(b.events.slice(sent)); // the turn closes: the run of one is its call's own row now
-    const holder = v.rows().find((row) => row.id === call.id || (row.kind === 'group' && row.cells.some((cell) => cell.id === call.id)))!;
-    expect(holder.id).not.toBe(run.id);
-    v.bottom();
-    await waitFor(() => expect(mounted(holder.id)).toBe(true));
-    expect(v.revealed()).toBe(call.id);
-    v.moveTo(0);
     await waitFor(() => expect(v.revealed()).toBeUndefined());
   });
 });

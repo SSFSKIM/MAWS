@@ -1,19 +1,15 @@
 // @vitest-environment happy-dom
 // The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5, M7b; ux-wave's answers 1, 2, 4 to 6
-// and 10), drawn over a stand-in copy: Tasks is the Task Board of every Mac serving the store and Questions the sheet's
-// overview, each drawing a Mac behind by H7's rule; one sidebar wide; the way back leads to the place's list as it was
-// filtered, or where a lead came from (FV4's G3); an address no place claims leads to the channels; the Band says only
-// that the page is not connected; the notifications' ask is a row shown once; a notification's tap moves the open page to
-// its address. The foot bar, the breakpoint and the touch rules are measured in a browser (e2e/shell.spec.ts), the places
-// with a hub's copy in e2e/places.spec.ts.
+// and 10), drawn over a stand-in copy: Tasks is the Task Board of every Mac serving the store, a Mac behind drawn by H7's
+// rule; the way back leads to the place's list as it was filtered, or where a lead came from (FV4's G3); the
+// notifications' ask is a row shown once. The sidebar, the foot bar, the breakpoint, the touch rules and the sign-out are
+// a browser's (e2e/shell.spec.ts), a notification's tap e2e/push.spec.ts's, the places with a hub's copy e2e/places.spec.ts's.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PushController, PushState } from '../push/push';
 import type { LiveCopy, MachineCopy } from '@shared/store-client/copy';
-import { OPEN_MESSAGE } from '../sw/handlers';
 import { PlacesState } from '../places/state';
-import { NOTIFY } from './copy';
-import { Router, type WorkerMessages } from './router';
+import { Router } from './router';
 import { Shell } from './Shell';
 
 const NOW = Date.now();
@@ -33,36 +29,25 @@ const ASLEEP: MachineCopy = {
 };
 const OFF_STORE: MachineCopy = { ref: 'offRef000000000000', name: 'old-mini', store: false, indexed: false, heard: null, silent: false, kinds: [], presses: [] };
 
-function fakeCopy(machines: MachineCopy[]) {
-  const listeners = new Set<() => void>();
-  let down = false;
+function fakeCopy(machines: MachineCopy[]): LiveCopy {
   const copy = {
     machines: () => machines,
     rostered: () => true,
-    feedDown: () => down,
+    feedDown: () => false,
     records: () => [],
     presses: () => [],
     live: () => true,
     fate: () => null,
     bytesUrl: () => '',
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
+    subscribe: () => () => {},
   };
-  return {
-    copy: copy as unknown as LiveCopy,
-    setDown(next: boolean) {
-      down = next;
-      for (const l of [...listeners]) l();
-    },
-  };
+  return copy as unknown as LiveCopy;
 }
 
 /** Which account answered the ask, kept across draws as the browser keeps it. */
 let askedBy: string | null = null;
 
-function fakePush(initial: PushState, outcome: PushState = { kind: 'on', kinds: ['task', 'question'] }) {
+function fakePush(initial: PushState, outcome: PushState) {
   const listeners = new Set<() => void>();
   let state = initial;
   const asked: string[] = [];
@@ -86,29 +71,16 @@ function fakePush(initial: PushState, outcome: PushState = { kind: 'on', kinds: 
   return { push: push as unknown as PushController, asked };
 }
 
-/** A worker's side of the window, whose messages a test sends. */
-function workerSide() {
-  const listeners = new Set<(event: { data: unknown }) => void>();
-  const side: WorkerMessages & { send(data: unknown): void } = {
-    addEventListener: (_type, listener) => void listeners.add(listener),
-    removeEventListener: (_type, listener) => void listeners.delete(listener),
-    send: (data) => {
-      for (const l of [...listeners]) l({ data });
-    },
-  };
-  return side;
-}
-
 let router: Router;
-function draw(options: { at?: string; machines?: MachineCopy[]; push?: PushState; outcome?: PushState; onSignOut?: () => void; signingOut?: boolean } = {}) {
-  history.replaceState(null, '', options.at ?? '/');
-  const worker = workerSide();
-  router = new Router(window, worker);
-  const copy = fakeCopy(options.machines ?? [AWAKE, ASLEEP, OFF_STORE]);
-  const push = fakePush(options.push ?? { kind: 'on', kinds: ['task', 'question'] }, options.outcome);
-  const places = new PlacesState({ copy: copy.copy, acts: {} as never, client: {} as never, frameOrigin: 'https://frames.test' });
-  render(<Shell router={router} copy={copy.copy} places={places} push={push.push} email="owner@example.com" signingOut={options.signingOut ?? false} onSignOut={options.onSignOut ?? (() => {})} />);
-  return { worker, copy, push, places };
+const ON: PushState = { kind: 'on', kinds: ['task', 'question'] };
+function draw(options: { at: string; push?: PushState; outcome?: PushState }) {
+  history.replaceState(null, '', options.at);
+  router = new Router(window);
+  const copy = fakeCopy([AWAKE, ASLEEP, OFF_STORE]);
+  const push = fakePush(options.push ?? ON, options.outcome ?? ON);
+  const places = new PlacesState({ copy, acts: {} as never, client: {} as never, frameOrigin: 'https://frames.test' });
+  render(<Shell router={router} copy={copy} places={places} push={push.push} email="owner@example.com" signingOut={false} onSignOut={() => {}} />);
+  return { push, places };
 }
 
 const wideness = (width: number) => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 });
@@ -130,37 +102,9 @@ describe('a place', () => {
     expect(document.body.textContent).toContain('laptop · copy from 3');
     expect(document.body.textContent).not.toContain('studio · copy from');
   });
-
-  it('draws Questions as the sheet’s overview of the same Macs, each with its own kind’s copy', () => {
-    draw({ at: '/questions' });
-    expect(document.body.textContent).toContain('laptop · copy from 2');
-  });
-
-  it('draws the overview of the one Mac `?machine=` names, and leads back to all where it names none', () => {
-    draw({ at: `/questions?machine=${ASLEEP.ref}` });
-    expect(document.body.textContent).toContain('laptop · copy from 2');
-    cleanup();
-    draw({ at: '/questions?machine=nobodyRef000000000' });
-    fireEvent.click(screen.getByRole('link', { name: 'All questions' }));
-    expect(location.pathname + location.search).toBe('/questions');
-  });
 });
 
-describe('wide and narrow', () => {
-  it('lists the places in one sidebar when wide, the current one marked', () => {
-    draw({ at: '/questions' });
-    const sidebar = screen.getByRole('navigation', { name: 'Places' });
-    expect(sidebar.hasAttribute('data-fleet-sidebar')).toBe(true);
-    // R35's order, less Channels, whose channels the sidebar lists below them (FV4)
-    expect(within(sidebar).getAllByRole('link').slice(0, 3).map((l) => [l.textContent, l.getAttribute('href'), l.getAttribute('aria-current')])).toEqual([
-      ['Questions', '/questions', 'page'],
-      ['Tasks', '/tasks', null],
-      ['Messages', '/messages', null],
-    ]);
-    expect(within(sidebar).getByRole('navigation', { name: 'Channels' })).toBeTruthy();
-    expect(document.querySelector('[data-fleet-foot]')).toBeNull();
-  });
-
+describe('the way back', () => {
   it('leads back from a task to the list as it was filtered', () => {
     wideness(390);
     draw({ at: `/tasks?machine=${ASLEEP.ref}` });
@@ -185,20 +129,8 @@ describe('wide and narrow', () => {
     });
     expect(document.querySelector('[data-place]')?.getAttribute('data-place')).toBe('tasks');
   });
-});
 
-describe('an address no place claims', () => {
-  it('says nothing is there and leads to the channels', () => {
-    draw({ at: '/machines/mini/prompts/r-1' });
-    expect(screen.getByTestId('elsewhere').textContent).toContain('Nothing at this address');
-    fireEvent.click(screen.getByRole('link', { name: 'Go to Channels' }));
-    expect(location.pathname).toBe('/');
-    expect(document.querySelector('[data-place]')?.getAttribute('data-place')).toBe('fleet');
-  });
-});
-
-describe('the way back (FV4’s G3)', () => {
-  it('goes where a lead came from, kept in the history entry, else to the place’s list', () => {
+  it('goes where a lead came from (FV4’s G3), kept in the history entry, else to the place’s list', () => {
     wideness(390);
     draw({ at: '/' });
     act(() => router.go({ at: 'questions', machine: null, channel: 'c-1' }, { address: '/channels/c-1', label: 'MAWS' }));
@@ -216,45 +148,7 @@ describe('the way back (FV4’s G3)', () => {
   });
 });
 
-describe('the numbers (R36)', () => {
-  it('are on no place at zero, and never on Channels', () => {
-    wideness(390);
-    draw({ at: '/' });
-    expect(document.querySelectorAll('[data-fleet-count]')).toHaveLength(0);
-  });
-});
-
-describe('the Band', () => {
-  it('shows only while the page is not connected', () => {
-    const { copy } = draw({ at: '/tasks' });
-    const band = () => document.querySelector('[data-fleet-band]');
-    expect(band()).toBeNull();
-    act(() => copy.setDown(true));
-    expect(band()?.getAttribute('role')).toBe('status');
-    expect(band()?.textContent).toBe('Not connected to the hub. Fleet keeps trying, and shows what it read last.');
-    act(() => copy.setDown(false));
-    expect(band()).toBeNull();
-  });
-});
-
 describe('the notifications’ ask', () => {
-  it('is a row at the top of the first place’s list while they are off, and nowhere else', () => {
-    draw({ at: '/', push: { kind: 'off' } });
-    expect(screen.getByTestId('notifications-ask').textContent).toContain(NOTIFY.ask.what);
-    act(() => router.go('/questions'));
-    expect(screen.queryByTestId('notifications-ask')).toBeNull();
-    cleanup();
-    draw({ at: '/', push: { kind: 'needs-install' } });
-    expect(screen.queryByTestId('notifications-ask')).toBeNull();
-  });
-
-  it('turns them on from the tap, and is not shown again', () => {
-    const { push } = draw({ at: '/', push: { kind: 'off' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on notifications' }));
-    expect(push.asked).toEqual(['enable']);
-    expect(screen.queryByTestId('notifications-ask')).toBeNull();
-  });
-
   it('is shown once: Not now keeps it gone in this browser', () => {
     const { push } = draw({ at: '/', push: { kind: 'off' } });
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
@@ -273,40 +167,5 @@ describe('the notifications’ ask', () => {
     expect(within(ask).getByRole('button', { name: 'Try again' })).toBeTruthy();
     fireEvent.click(within(ask).getByRole('button', { name: 'Close' }));
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
-  });
-});
-
-describe('a notification’s tap', () => {
-  it('moves the open page to its address, in place', () => {
-    const { worker } = draw({ at: '/tasks' });
-    act(() => worker.send({ type: OPEN_MESSAGE, url: `/machines/${ASLEEP.ref}/s/sess-1` }));
-    expect(location.pathname).toBe(`/machines/${ASLEEP.ref}/s/sess-1`);
-    expect(screen.getByRole('navigation', { name: 'Where you are' }).textContent).toBe('Questions/laptop');
-    // Another origin's address, or another message, moves nothing.
-    act(() => worker.send({ type: OPEN_MESSAGE, url: 'https://other.test/tasks' }));
-    act(() => worker.send({ type: 'something', url: '/tasks' }));
-    expect(location.pathname).toBe(`/machines/${ASLEEP.ref}/s/sess-1`);
-  });
-});
-
-describe('signing out', () => {
-  it('is confirmed, and the confirmation says notifications on this phone stop too', async () => {
-    const signedOut: string[] = [];
-    draw({ at: '/tasks', onSignOut: () => void signedOut.push('signed out') });
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Menu' }), { button: 0, pointerType: 'mouse' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
-    const confirm = await screen.findByTestId('sign-out-confirm');
-    expect(confirm.textContent).toContain('Notifications on this phone stop too.');
-    expect(signedOut).toEqual([]);
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Sign out' }));
-    expect(signedOut).toEqual(['signed out']);
-  });
-
-  it('takes no notification press once it has begun: the menu’s entry is disabled and the ask is gone', async () => {
-    draw({ at: '/', push: { kind: 'off' }, signingOut: true });
-    expect(screen.queryByTestId('notifications-ask')).toBeNull();
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Menu' }), { button: 0, pointerType: 'mouse' });
-    const entry = await screen.findByRole('menuitem', { name: 'Turn on notifications' });
-    expect(entry.getAttribute('data-disabled')).not.toBeNull();
   });
 });

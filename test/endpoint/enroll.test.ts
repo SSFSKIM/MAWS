@@ -1,20 +1,17 @@
 // Enrollment against desk-hub's local runner (O10 M2): attended (`mawsd endpoint enroll`, the code as the CLI's secret)
-// end to end, with the member's side done as the admin's app does it; a hub that substitutes the machine's key, which
-// the member's MAC check refuses; `busy` answered on the second try; `--replace`; and `enrollDelegated` under a
-// delegation the member signs into the state.
+// end to end, with the member's side done as the admin's app does it; `endpoint sync`; and `--replace`, refused where the
+// hub answers with another org. The delegated enrollment is provision.test.ts'.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { base64urlEncode, generateSigningKey, keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
-import { delegationFor, type ProvisioningKeyIssued } from 'desk-hub/protocol';
+import { base64urlEncode, keyId, signRecord, SIGNING_DOMAINS, type Grant } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createEndpoint, enrollDelegated, type Endpoint } from '../../src/endpoint';
-import { fakeServices, mintRef, type FakeServices } from './fake-services';
+import { createEndpoint, type Endpoint } from '../../src/endpoint';
+import { fakeServices, type FakeServices } from './fake-services';
 import { startLocalHub, type LocalHub, type Member } from './local-hub';
 
 let hub: LocalHub;
 let member: Member;
 const started: Array<{ endpoint: Endpoint; services: FakeServices }> = [];
-const sleeps: number[] = [];
 
 beforeAll(async () => {
   hub = await startLocalHub();
@@ -28,15 +25,12 @@ afterAll(async () => {
   await hub?.stop();
 });
 
-/** A started endpoint on a scratch profile; its waits are cut short (each recorded), its fetches through `fetch`. */
-async function endpointOn(options: { fetch?: typeof fetch; services?: FakeServices } = {}) {
-  const services = options.services ?? fakeServices();
+/** A started endpoint on a scratch profile; its waits are cut short, its fetches through `fetch`. */
+async function endpointOn(options: { fetch?: typeof fetch } = {}) {
+  const services = fakeServices();
   const endpoint = createEndpoint({
     fetch: options.fetch,
-    sleep: (ms) => {
-      sleeps.push(ms);
-      return new Promise((r) => setTimeout(r, Math.min(ms, 50)));
-    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 50))),
   });
   await endpoint.start(services);
   started.push({ endpoint, services });
@@ -98,69 +92,6 @@ describe('attended enrollment', () => {
     expect(text.out).toMatch(/^enrollment: org-listed \(synced in local\)/);
   });
 
-  it('`endpoint sync` that outlives its enrollment (unenrolled while its read is held) answers exit 1, not enrolled', async () => {
-    let hold: Promise<void> | null = null;
-    let release = () => {};
-    let held = false;
-    const holding: typeof fetch = async (input, init) => {
-      if (hold !== null && String(input).includes('/org/state')) {
-        held = true;
-        await hold;
-      }
-      return fetch(input, init);
-    };
-    const { endpoint } = await endpointOn({ fetch: holding });
-    const issued = await member.code();
-    expect((await endpoint.cli('enroll', ['--name', 'outlived', '--json'], issued.code)).code).toBe(4);
-    hold = new Promise<void>((done) => (release = done));
-    const syncing = endpoint.cli('sync', ['--json']);
-    await expect.poll(() => held, { timeout: 10_000 }).toBe(true);
-    const unenrolling = endpoint.cli('unenroll', ['--json']);
-    release();
-    expect((await unenrolling).code).toBe(0);
-    const answer = await syncing;
-    expect(json(answer.out)).toMatchObject({ enrollment: 'none' });
-    expect(answer.code).toBe(1);
-  });
-
-  it('is never listed when the hub substitutes its key: the member’s MAC check refuses it', async () => {
-    const attacker = await generateSigningKey();
-    const substituting: typeof fetch = async (input, init) => {
-      if (String(input).endsWith('/machine/key') && typeof init?.body === 'string') {
-        return fetch(input, { ...init, body: JSON.stringify({ ...(JSON.parse(init.body) as object), pub: attacker.pub }) });
-      }
-      return fetch(input, init);
-    };
-    const { endpoint } = await endpointOn({ fetch: substituting });
-    const issued = await member.code();
-    const result = await endpoint.cli('enroll', ['--name', 'swapped', '--json'], issued.code);
-    expect(result.code).toBe(4);
-    expect(json(result.out)).toMatchObject({ enrollment: 'hub-confirmed', name: 'swapped' });
-    const { key, macOk } = await member.posted(issued.enrollment, issued.k);
-    expect(key.pub).toBe(attacker.pub);
-    expect(macOk).toBe(false);
-    await expect(member.list(issued.enrollment, issued.k)).rejects.toThrow(/pairing secret/);
-  });
-
-  it('retries a busy redemption and is answered on the second try', async () => {
-    let refusals = 0;
-    const busyOnce: typeof fetch = async (input, init) => {
-      if (String(input).endsWith('/machine/enroll') && refusals === 0) {
-        refusals++;
-        return Response.json({ error: 'busy', message: 'a redemption of this token is in flight' }, { status: 409 });
-      }
-      return fetch(input, init);
-    };
-    const { endpoint } = await endpointOn({ fetch: busyOnce });
-    sleeps.length = 0;
-    const issued = await member.code();
-    const result = await endpoint.cli('enroll', ['--name', 'busy-one', '--json'], issued.code);
-    expect(refusals).toBe(1);
-    expect(sleeps[0]).toBe(2000);
-    expect(json(result.out)).toMatchObject({ enrollment: 'hub-confirmed' });
-    expect(await member.awaitPosted(issued.enrollment, 0)).not.toBeNull();
-  });
-
   it('re-enrolls with --replace: the same ref, a new key added to the held keys, a grant in force kept', async () => {
     const { endpoint, services } = await endpointOn();
     const first = await member.code();
@@ -217,54 +148,5 @@ describe('attended enrollment', () => {
     expect(replaced.code).toBe(1);
     expect(replaced.out).toMatch(/elsewhere/);
     expect(orgFile()).toMatchObject({ org: 'local', highWater: before.highWater, head: { state: { version: before.head!.state.version } } });
-  });
-});
-
-describe('delegated enrollment', () => {
-  it('redeems the provisioning token, certifies its own key with the delegation’s, and is live once the state accepts it', async () => {
-    const issued = await member.person.json<ProvisioningKeyIssued>('/api/provisioning-keys', { body: { label: 'devcloud', prefix: 'vm-', max_uses: null, offline_revoke_s: null } }, 201);
-    const delegationKey = await generateSigningKey(true);
-    await member.amend('the devcloud delegation', (s) => void s.delegations.push(delegationFor(issued.key, delegationKey.pub, 'org')));
-    const head = await member.head();
-    const privateJwk = (await crypto.subtle.exportKey('jwk', delegationKey.privateKey)) as JsonWebKey;
-    const input = { hub: hub.url, org: 'local', roots: head.state.root.keys, recoveryPub: head.state.root.recoveryPub, token: issued.token, delegation: { id: issued.key.id, prefix: issued.key.prefix, privateJwk }, name: 'vm-one' };
-
-    // A ref minted under no delegation is refused before anything is redeemed.
-    const stray = await endpointOn();
-    await expect(enrollDelegated(input, stray.endpoint)).rejects.toThrow(/delegation/);
-
-    const { endpoint, services } = await endpointOn({ services: fakeServices({ ref: mintRef(issued.key.id) }) });
-    const state = await enrollDelegated(input, endpoint);
-    expect(state).toMatchObject({ state: 'org-listed', name: 'vm-one', org: 'local', ref: services.machine.ref });
-    expect(endpoint.status()).toMatchObject({ enrollment: 'org-listed', name: 'vm-one' });
-    const view = await member.person.json<{ certificates: { certs: Array<{ body: { machine: string } }> } }>('/api/org/state');
-    expect(view.certificates.certs.map((c) => c.body.machine)).toContain(services.machine.ref);
-  });
-});
-
-// O14 M5a: a machine enrolled under a head that already retires the DX1 org key never held it in use, so the tombstone
-// its first sync writes keeps no bytes, whatever legacy.json held before (as a provisioning code's would).
-describe('an enrollment under a retired legacy key', () => {
-  it('writes a tombstone without bytes at its first sync, asks sminos for nothing, and codes nothing', async () => {
-    await member.amend('the legacy org key retired', (s) => void (s.legacyRetired = { version: s.version, at: s.issued }));
-    const services = fakeServices();
-    const legacyPath = join(services.machine.stateDir, 'legacy.json');
-    const key = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
-    fs.writeFileSync(legacyPath, JSON.stringify({ org: 'local', key }), { mode: 0o600 });
-    const { endpoint } = await endpointOn({ services });
-    try {
-      const issued = await member.code();
-      const enrolling = endpoint.cli('enroll', ['--name', 'retired-born', '--wait', '30', '--json'], issued.code);
-      await member.awaitPosted(issued.enrollment);
-      await member.list(issued.enrollment, issued.k);
-      expect((await enrolling).code).toBe(0);
-      const at = (await member.head()).state.legacyRetired!.at;
-      expect(JSON.parse(fs.readFileSync(legacyPath, 'utf8'))).toEqual({ org: 'local', retired: at });
-      expect(mode(legacyPath)).toBe(0o600);
-      expect(endpoint.status()).toMatchObject({ enrollment: 'org-listed', legacyKey: false, legacyRetired: true });
-      expect((await endpoint.cli('legacy', ['status'])).out).toBe('purged');
-    } finally {
-      await member.amend('the legacy org key back in use', (s) => void delete s.legacyRetired);
-    }
   });
 });

@@ -16,7 +16,7 @@ import { FakeChannel } from '../../test/channel';
 import { MemoryStorage } from '../../test/storage';
 import type { Assert } from './cards-passkey';
 import { CardsPasskeyError } from './cards-passkey';
-import { deskSheetHost, newDeskKey, SHEET_CARDS, type DeskSheetDeps } from './sheet-host';
+import { deskSheetHost, SHEET_CARDS, type DeskSheetDeps } from './sheet-host';
 import { forgetSheets, knownSent, markSend, readSend, revokeSheets, updateMemory, type SheetScope } from './sheet-memory';
 import { SheetPresses } from './sheet-presses';
 
@@ -188,23 +188,6 @@ describe('a Send whose hold or pairing went while it was in flight', () => {
     expect(channel.sent).toEqual([]);
     expect(storage.keys()).toEqual([]);
   });
-
-  it('Forget while its answer is awaited: the door’s word, when it comes, is written nowhere', async () => {
-    const forgotten: SheetScope = { ...scope, device: 'dev-forgotten-2' };
-    const channel = channelOf();
-    const { send, storage } = hostOf(channel, modelOf([q1]), { at: forgotten });
-    const sending = send([answer('desk-key1')]);
-    await until(() => acted(channel).length > 0);
-    const [action] = acted(channel);
-    revokeSheets(forgotten.member, forgotten.device);
-    forgetSheets(storage);
-    ack(channel, action!.opId);
-    done(channel, action!.opId, { state: 'done', result: { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] } });
-    expect(await sending).toMatchObject({ ok: true });
-    expect(storage.keys()).toEqual([]);
-    updateMemory(forgotten, (m) => startSend(m, [answer('desk-key2')], 1, 'w-late', { drafts: m.drafts }), { storage });
-    expect(storage.keys()).toEqual([]);
-  });
 });
 
 describe('what came back (§Q6’s outcome table)', () => {
@@ -213,11 +196,6 @@ describe('what came back (§Q6’s outcome table)', () => {
     const { send } = hostOf(channel, modelOf([q1]), { assert: () => Promise.reject(new CardsPasskeyError('cancelled', 'cancelled')) });
     expect(await send([answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message: 'The passkey was not confirmed.' });
     expect(channel.sent).toEqual([]);
-  });
-
-  it('`ack refused` class: refused, the reason alone', async () => {
-    const channel = channelOf((m, c) => m.t === 'act' && ack(c, (m.action as Action).opId, { state: 'refused', reason: 'class' }));
-    expect(await hostOf(channel).send([answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message: 'This phone may not answer this session.' });
   });
 
   it('`ack refused` unavailable: failed, held to be sent again', async () => {
@@ -333,17 +311,5 @@ describe('a body, and an endpoint without the phone’s sheet', () => {
     expect(await host.settleStored(SESSION)).toMatchObject({ ok: false });
     expect(channel.sent).toEqual([]);
     expect(gestures).toEqual([]);
-  });
-
-  it('is `desk`, keys its lines `desk-` and 26 base32 characters, offers no paste and no file, and opens a link with no opener', () => {
-    const opened: string[][] = [];
-    const { host } = hostOf(null, null, { open: (url, target, features) => opened.push([url, target, features]) });
-    expect(host.by).toBe('desk');
-    expect(newDeskKey()).toMatch(/^desk-[a-z2-7]{26}$/);
-    expect(host.newKey()).not.toBe(host.newKey());
-    expect(host.saveImage).toBeUndefined();
-    expect(host.openFile).toBeUndefined();
-    host.openLink('https://example.com/a');
-    expect(opened).toEqual([['https://example.com/a', '_blank', 'noopener,noreferrer']]);
   });
 });

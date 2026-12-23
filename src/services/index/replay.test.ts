@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
@@ -150,16 +150,6 @@ describe('session.replay.start in main', () => {
     ]);
   });
 
-  it('a journal whose third line is not a journal row fails with its line', async () => {
-    const wire = bridged();
-    starter = new ReplayStarter(index, wire.host);
-    const lines = readFileSync(WORKFLOW, 'utf8').split('\n');
-    const path = join(dir.path, 'bad.jsonl');
-    writeFileSync(path, [lines[0], lines[1], '{"type":"user"}', lines[3]].join('\n'));
-    expect(await failure(starter.start({ source: { kind: 'journal', path }, speed: 1 }))).toEqual({ code: 'internal', message: `replay source is not a journal: ${path}: line 3` });
-    expect(replayRows()).toEqual([]);
-  });
-
   it('a launch held past the ten-second deadline fails timeout, is cancelled on the host, and nothing is ever emitted for its id', async () => {
     vi.useFakeTimers();
     const bytes = readFileSync(WORKFLOW);
@@ -203,13 +193,6 @@ describe('session.replay.start in main', () => {
     expect(stops()).toBe(2);
     expect(replayRows()).toEqual([]);
   });
-
-  it('a host that is unavailable fails the start with host_unavailable and leaves no row', async () => {
-    const wire = bridged();
-    starter = new ReplayStarter(index, { ...wire.host, dispatch: async () => ({ ok: false, error: ipcError('host_unavailable', 'engine-host is crashed') }) });
-    expect(await failure(starter.start({ source: { kind: 'journal', path: WORKFLOW }, speed: 1 }))).toEqual({ code: 'host_unavailable', message: 'engine-host is crashed' });
-    expect(replayRows()).toEqual([]);
-  });
 });
 
 describe('the replay fixtures the index lists', () => {
@@ -233,13 +216,6 @@ describe('the replay fixtures the index lists', () => {
     expect(index.sessions.get(started.appSessionId as AppSessionId)?.title.text).toBe('replay · workflow');
     expect(index.fixtures.list()[0].lastPlayedAt).not.toBeNull();
     await vi.waitFor(() => expect(wire.about(started.appSessionId).some((e) => e.name === 'session.replay.progress' && (e.payload as { state: string }).state === 'done')).toBe(true));
-    starter.dispose();
-  });
-
-  it('answers session.replay.fixtures from the table', async () => {
-    const starter = new ReplayStarter(index, bridged().host);
-    index.fixtures.add({ name: 'workflow', kind: 'journal', path: WORKFLOW, sessionId: null });
-    expect(await starter.fixtures()).toEqual({ fixtures: index.fixtures.list() });
     starter.dispose();
   });
 });

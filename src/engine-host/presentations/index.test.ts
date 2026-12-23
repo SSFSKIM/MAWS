@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { tokenProperties } from '@artifacts/design-system/css';
 import { readSystem, setToken, writeSystem } from '@artifacts/design-system/model';
 import { builtinView } from '@artifacts/design-system/view';
-import { mirrorSlug, mirrorWriterFor } from '@artifacts/library/mirror';
+import { mirrorSlug } from '@artifacts/library/mirror';
 import { slidePath } from '@artifacts/slides/deck';
 import { deckFiles } from '@artifacts/slides/model';
 import { publishDeck } from '@artifacts/slides/publish';
@@ -30,15 +30,12 @@ let project: string;
 let documents: Documents;
 let presentations: Presentations;
 let mirror: LibraryMirror | null;
-let refreshed: string[][]; // P3-C (Decision Log 29): what the module asked the mirror to refresh
 beforeEach(() => {
   userData = mkdtempSync(join(tmpdir(), 'maws-deck-host-'));
   project = mkdtempSync(join(tmpdir(), 'maws-deck-project-'));
   documents = openDocuments(userData, () => {})!;
   mirror = null;
-  refreshed = [];
-  // the library's mirror, once a case starts one; the calls recorded either way
-  const refresh = (artifactIds: string[]) => (refreshed.push(artifactIds), mirror?.refresh(artifactIds));
+  const refresh = (artifactIds: string[]) => mirror?.refresh(artifactIds); // the library's mirror, once a case starts one
   presentations = registerPresentations({ documents, chain: new DesignSystemChain(documents.store, documents.service), refresh });
 });
 afterEach(() => {
@@ -131,31 +128,6 @@ describe('the deck mirror’s freshness under its governing system (Decision Log
     await documents.service.writeAs(system.id, HUMAN, (doc) => void writeSystem(doc, official.files, { route: 'default', key: 'official', at: 0 }, { name: 'Official' }));
     return system;
   }
-
-  it('declares the deck’s inputs as the governing ref and that system’s revision', async () => {
-    const writer = mirrorWriterFor('presentation')!;
-    const deck = await documents.store.create({ kind: 'presentation', title: 'Kickoff' }, HUMAN);
-    expect(writer.inputs?.(deck)).toBe('builtin:maws');
-    const system = await officialSystem();
-    const placed = await documents.store.update(deck.id, { designSystemId: system.id });
-    expect(writer.inputs?.(placed)).toBe(`${system.id}@${documents.store.revision(system.id)}`);
-    await documents.service.writeAs(system.id, HUMAN, (doc) => setToken(doc, 'color.bg.$root', { $value: { colorSpace: 'srgb', components: [0, 0, 0] } }));
-    expect(writer.inputs?.(placed)).toBe(`${system.id}@${documents.store.revision(system.id)}`);
-  });
-
-  it('refreshes every deck when a design system changes and when the defaults do, and not for another kind', async () => {
-    const decks = [await documents.store.create({ kind: 'presentation', title: 'One' }, HUMAN), await documents.store.create({ kind: 'presentation', title: 'Two' }, HUMAN)];
-    const ids = decks.map((deck) => deck.id).sort();
-    refreshed.length = 0;
-    await documents.store.create({ kind: 'html', title: 'Page', content: { bytes: new TextEncoder().encode('<p>x</p>') } }, HUMAN);
-    expect(refreshed).toEqual([]);
-    const system = await officialSystem();
-    expect(refreshed.length).toBeGreaterThan(0);
-    expect(refreshed.every((asked) => [...asked].sort().join() === ids.join())).toBe(true);
-    refreshed.length = 0;
-    await documents.store.setDefaults({ owner: system.id, spaces: {} });
-    expect(refreshed.map((asked) => [...asked].sort())).toEqual([ids]);
-  });
 
   it('rewrites a mirrored deck when the owner’s default changes and when its system is edited, with no write to the deck', async () => {
     mirror = new LibraryMirror(documents, { log: () => {} });

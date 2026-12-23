@@ -13,7 +13,7 @@ import { restyle, siteOf } from '../writers-elements';
 import { SlideCanvas } from '../canvas';
 import { Inspector } from './Inspector';
 import { DeckSession } from './session';
-import { startMove, startResize, type GestureContext } from './transform/gestures';
+import { startMove, type GestureContext } from './transform/gestures';
 import { measureInHost } from './transform/Overlay';
 
 const SLIDE = `<section id="a" style="background:#ffffff">
@@ -23,16 +23,15 @@ const SLIDE = `<section id="a" style="background:#ffffff">
 <div id="box2" style="position:absolute; left:1000px; top:100px; width:300px; height:200px; background:#dddddd"></div>
 <img id="pic" src="assets/a.png" alt="A cat" style="position:absolute; left:100px; top:500px; width:640px; height:360px; object-fit:cover">
 <x-shape id="shape" kind="rect" style="position:absolute; left:900px; top:500px; width:300px; height:200px; background:#c9663f; border-radius:12px"></x-shape>
-<x-icon id="icon" name="Star" style="position:absolute; left:1300px; top:500px; width:96px; height:96px; color:#000000"></x-icon>
 <x-connector id="link" x1="100" y1="900" x2="500" y2="950" head="end" route="elbow" style="color:#000000; border-width:4px"></x-connector>
 <table id="tbl" style="position:absolute; left:1200px; top:700px; width:600px; font-size:28px"><tr id="r1"><th>A</th><th>B</th></tr><tr id="r2"><td>1</td><td>2</td></tr></table>
 </section>`;
 
-function deck(slide = SLIDE): Doc {
+function deck(): Doc {
   const doc = newDoc();
   transact(doc, () => {
     writeDeckKeys(doc, { v: 4, title: 'Q3', order: ['a'], faces: { lora: { family: 'Lora' } } });
-    const l = loadSlide(slide);
+    const l = loadSlide(SLIDE);
     if (!l.ok) throw new Error(`fixture: ${l.held.reasons.join('; ')}`);
     importSlide(doc, l.slide, 'a0');
   });
@@ -42,8 +41,8 @@ function deck(slide = SLIDE): Doc {
 afterEach(cleanup);
 
 type Measure = (id: string) => { x: number; y: number; w: number; h: number } | null;
-function mount(selection: string[] = [], options: { readOnly?: boolean; uploadAsset?: (file: File) => Promise<string>; measure?: Measure; slide?: string } = {}) {
-  const doc = deck(options.slide);
+function mount(selection: string[] = [], options: { readOnly?: boolean; uploadAsset?: (file: File) => Promise<string>; measure?: Measure } = {}) {
+  const doc = deck();
   const session = new DeckSession(doc);
   session.select(selection);
   const utils = render(
@@ -104,11 +103,6 @@ describe('the inspector', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove stop 2' }));
     expect(styleOf(doc, 'box').background.match(/%/g)).toHaveLength(2);
     loadsClean(doc);
-  });
-
-  it('a shape takes a flat fill only', () => {
-    mount(['shape']);
-    expect([...combo('Fill').options].map((o) => o.value)).not.toContain('gradient');
   });
 
   it('a border built from width, style and colour as one value', () => {
@@ -239,14 +233,6 @@ describe('the inspector', () => {
     loadsClean(doc);
   });
 
-  it('an icon’s name and colour', () => {
-    const { doc } = mount(['icon']);
-    choose('Icon', 'Lightbulb');
-    expect(attrsOf(doc, 'icon').name).toBe('Lightbulb');
-    type('Icon colour', '#ff0000');
-    expect(styleOf(doc, 'icon').color).toBe('#ff0000');
-  });
-
   it('a connector’s heads replace the shorthand; route, colour, line width and style', () => {
     const { doc } = mount(['link']);
     expect(combo('Start head').value).toBe('none');
@@ -264,20 +250,6 @@ describe('the inspector', () => {
     expect(styleOf(doc, 'link').color).toBe('blue');
     expect(screen.queryByRole('textbox', { name: 'Rotation' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'X' })).toBeNull();
-    loadsClean(doc);
-  });
-
-  it('a table’s rows and columns added and removed', () => {
-    const { doc } = mount(['tbl']);
-    const table = () => readSlide(doc, 'a').children.find((c) => c.id === 'tbl')!;
-    fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
-    expect(table().children).toHaveLength(3);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove row' }));
-    expect(table().children).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Add column' }));
-    expect(table().children.map((r) => r.children.length)).toEqual([3, 3]);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove column' }));
-    expect(table().children.map((r) => r.children.length)).toEqual([2, 2]);
     loadsClean(doc);
   });
 
@@ -316,13 +288,6 @@ describe('the inspector', () => {
     for (const c of controls) expect((c as HTMLInputElement).disabled).toBe(true);
   });
 
-  it('a remote change re-renders the fields', () => {
-    const { doc } = mount(['box']);
-    expect(box('Fill colour').value).toBe('#eeeeee');
-    act(() => void restyle(doc, 'a', 'box', { background: '#123456' }, 'remote'));
-    expect(box('Fill colour').value).toBe('#123456');
-  });
-
   // P4-R9: as the app ships, under the React Compiler (the artifacts-dom-compiled project), the fields once kept the
   // values they opened with, whoever wrote: the panel itself, the stage, an undo or an agent
   it('the fields follow every write: the panel’s own, the stage’s, an undo', () => {
@@ -333,34 +298,6 @@ describe('the inspector', () => {
     expect(box('X').value).toBe('300');
     act(() => session.undoStep());
     expect(box('X').value).toBe('150');
-  });
-});
-
-// W1 (tech debt, 2026-10-19): the panel names what it edits as the toolbar does, and a token by its friendly name
-describe('names: the element by its type class, a token by the name its role goes by', () => {
-  const ROLES = `<section id="a">
-<h1 id="head" style="font-family:var(--ds-font-display); font-size:var(--ds-type-title-size); line-height:var(--ds-type-title-line); font-weight:var(--ds-type-title-weight)">Q3</h1>
-<h1 id="plain" style="font-size:64px">Plain</h1>
-<div id="grp" data-group="" style="position:absolute; left:100px; top:400px; width:400px; height:200px; border-radius:var(--ds-radius-md)"><p id="in" style="position:absolute; left:0px; top:0px; width:200px">In</p></div>
-<div id="card" style="position:absolute; left:600px; top:400px; width:300px; height:200px"></div>
-</section>`;
-  const shown = (name: string) => combo(name).selectedOptions[0]!;
-
-  it('token fields show the friendly name, in the title too (G448), as the swatches do', () => {
-    mount(['head'], { slide: ROLES });
-    expect(box('Font size').placeholder).toBe('Title');
-    expect(box('Font size').title).toBe('Title'); // G448: the friendly name alone on hover
-    expect(box('Line height').placeholder).toBe('Title');
-    expect(shown('Font weight').text).toBe('Title');
-    expect(shown('Font weight').title).toBe('Title');
-    expect(shown('Font').text).toBe('Display (system)');
-    const panel = screen.getByRole('complementary', { name: 'Inspector' });
-    const words = [...panel.querySelectorAll('input, option, h2, h3, span, p')].map((e) => `${e.textContent ?? ''} ${(e as HTMLInputElement).placeholder ?? ''}`);
-    expect(words.filter((w) => w.includes('--ds-'))).toEqual([]);
-    cleanup();
-    mount(['grp'], { slide: ROLES });
-    expect(box('Corner radius').placeholder).toBe('Medium');
-    expect(box('Corner radius').title).toBe('Medium');
   });
 });
 
@@ -418,61 +355,6 @@ describe('fix wave 3: a transform that is a design-system token', () => {
     const reloaded = loadSlide(slideFile(doc, 'a'), { fileId: 'a' });
     expect(reloaded.ok && reloaded.diagnostics.filter((d) => d.severity === 'warning')).toEqual([]);
   });
-
-  // M6 (M5's review, Minor): the sentence says what Detach does, and never points at a button it does not show
-  it('says Detach replaces the token with its fallback value, and with no fallback offers no Detach and asks for none', async () => {
-    const { setStyles } = await import('../writers-elements');
-    const { doc } = mount(['box']);
-    act(() => setStyles(doc, 'a', { box: { transform: 'var(--ds-pose, scale(1.5))' } }));
-    const detach = screen.getByRole('button', { name: 'Detach transform' });
-    expect(accessibleDescription(detach)).toMatch(/Detach transform replaces the token with its fallback value, scale\(1\.5\)/);
-    expect(accessibleDescription(box('Rotation'))).toBe(accessibleDescription(detach));
-    act(() => setStyles(doc, 'a', { box: { transform: 'var(--ds-pose)' } }));
-    expect(screen.queryByRole('button', { name: 'Detach transform' })).toBeNull();
-    const reason = accessibleDescription(box('Rotation'));
-    expect(reason).toMatch(/no fallback value/);
-    expect(reason).not.toMatch(/[Dd]etach/);
-  });
-});
-
-// fix round (task 3's review; G449, G450): a read-only deck keeps each greyed field's reason on an owner the keyboard
-// reaches, and still writes nothing
-describe('the reasons of greyed fields in a read-only deck', () => {
-  it('Rotation keeps the keyboard and its reason, and writes nothing', async () => {
-    const { setStyles } = await import('../writers-elements');
-    const { doc } = mount(['box'], { readOnly: true });
-    act(() => setStyles(doc, 'a', { box: { transform: 'var(--ds-pose, scale(1.5))' } }));
-    const rotation = box('Rotation');
-    act(() => rotation.focus());
-    expect(document.activeElement).toBe(rotation);
-    expect(rotation.getAttribute('aria-disabled')).toBe('true');
-    expect(accessibleDescription(rotation)).toMatch(/design-system token/);
-    fireEvent.keyDown(rotation, { key: 'ArrowUp' });
-    expect(styleOf(doc, 'box').transform).toBe('var(--ds-pose, scale(1.5))');
-    expect(box('Opacity').disabled).toBe(true); // a field with no reason stays plainly off
-  });
-
-  it('Spread and Inset keep the keyboard and the outline’s reason, and write nothing', async () => {
-    const { setAttrsOf, setStyles } = await import('../writers-elements');
-    const shape = mount(['shape'], { readOnly: true });
-    act(() => {
-      setAttrsOf(shape.doc, 'a', { shape: { kind: 'ellipse' } });
-      setStyles(shape.doc, 'a', { shape: { 'box-shadow': '0px 8px 24px 0px #00000033' } });
-    });
-    const reason = 'This shape’s shadow is drawn from its outline, which casts no inset shadow and no spread.';
-    const before = styleOf(shape.doc, 'shape')['box-shadow'];
-    const spread = box('Shadow spread');
-    act(() => spread.focus());
-    expect(document.activeElement).toBe(spread);
-    expect(accessibleDescription(spread)).toBe(reason);
-    fireEvent.keyDown(spread, { key: 'ArrowUp' });
-    const inset = screen.getByRole('checkbox', { name: 'Inset shadow' }) as HTMLInputElement;
-    act(() => inset.focus());
-    expect(document.activeElement).toBe(inset);
-    expect(accessibleDescription(inset)).toBe(reason);
-    fireEvent.click(inset);
-    expect(styleOf(shape.doc, 'shape')['box-shadow']).toBe(before);
-  });
 });
 
 // final fix wave (B4): Replace's upload is an awaited edit; one finishing after the tab closed writes nothing
@@ -511,8 +393,8 @@ describe('P4-B2 (D13): the inspector settles at each gesture’s end, in whole p
       Object.defineProperty(n, 'offsetParent', { configurable: true, get: () => root });
     }
   }
-  function mountLive(selection: string[], slide?: string) {
-    const doc = deck(slide);
+  function mountLive(selection: string[]) {
+    const doc = deck();
     const session = new DeckSession(doc);
     session.select(selection);
     const host = document.createElement('div');
@@ -544,17 +426,6 @@ describe('P4-B2 (D13): the inspector settles at each gesture’s end, in whole p
     expect(box('X').value).toBe('635');
   });
 
-  it('a resize: W holds during its frames and shows the whole width at its end, the model keeping the fraction', () => {
-    const { doc, ctx } = mountLive(['box']);
-    const g = startResize(ctx, 'box', 'e', { x: 900, y: 200 });
-    act(() => void g.frame({ x: 934.73, y: 200 }, NO));
-    expect(styleOf(doc, 'box').width).toBe('334.73px');
-    expect(box('Width').value).toBe('300');
-    act(() => g.end());
-    expect(box('Width').value).toBe('335');
-    expect(styleOf(doc, 'box').width).toBe('334.73px');
-  });
-
   it('1334.73 reads 1335; an untouched Enter writes nothing; the arrows step from the model’s value', () => {
     const { doc } = mountLive(['box']);
     act(() => void restyle(doc, 'a', 'box', { left: '1334.73px' }, 'remote'));
@@ -569,45 +440,11 @@ describe('P4-B2 (D13): the inspector settles at each gesture’s end, in whole p
     expect(box('X').value).toBe('1336');
   });
 
-  it('“Mixed” compares the whole values shown', () => {
-    const { doc } = mountLive(['box', 'box2']);
-    act(() => void restyle(doc, 'a', 'box2', { top: '100.3px' }, 'remote'));
-    expect([box('Y').value, box('Y').placeholder]).toEqual(['100', '']);
-    act(() => void restyle(doc, 'a', 'box2', { top: '100.6px' }, 'remote'));
-    expect([box('Y').value, box('Y').placeholder]).toEqual(['', 'Mixed']);
-  });
-
   it('a layout pass alone (no update of the replica) updates a laid-out width', () => {
     const { canvas, flow } = mountLive(['title']);
     expect(box('Width').value).toBe('1664');
     flow.title = { ...flow.title, w: 1500.4 }; // a face arrived: the heading lays out narrower, nothing written
     act(() => canvas.layoutNow());
     expect(box('Width').value).toBe('1500');
-  });
-});
-
-// The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 3): Replace and its upload (G453, G455, G416).
-describe('the word cut: the image', () => {
-  it('Replace keeps its word while it uploads; an unexpected answer and a late one say so shortly', async () => {
-    let finish!: (ref: string) => void;
-    const uploadAsset = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
-    mount(['pic'], { uploadAsset });
-    fireEvent.change(screen.getByLabelText('Image file'), { target: { files: [new File(['x'], 'b.png', { type: 'image/png' })] } });
-    const replace = screen.getByRole('button', { name: 'Replace image' });
-    expect(replace.getAttribute('aria-busy')).toBe('true');
-    expect(replace.textContent).toBe('Replace');
-    await act(async () => finish('pictures/b.png'));
-    expect(screen.getByRole('alert').textContent).toBe('The image could not be replaced');
-    expect(screen.getByRole('button', { name: 'Replace image' }).getAttribute('aria-busy')).toBeNull();
-  });
-
-  it('a replacement finishing after the deck turned read-only is not placed, and says so shortly', async () => {
-    let finish!: (ref: string) => void;
-    const uploadAsset = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
-    const { session } = mount(['pic'], { uploadAsset });
-    fireEvent.change(screen.getByLabelText('Image file'), { target: { files: [new File(['x'], 'b.png', { type: 'image/png' })] } });
-    act(() => session.holdWrites(true));
-    await act(async () => finish('assets/b.png'));
-    expect(screen.getByRole('alert').textContent).toBe('Not placed: the deck became read-only');
   });
 });

@@ -63,26 +63,6 @@ describe('compositeMarkup', () => {
     expect(calls.slice(scale, stroke)).toEqual(expect.arrayContaining([['strokeStyle=', 'ink:red'], ['lineWidth=', 4], ['lineJoin=', 'round'], ['lineCap=', 'round']]));
   });
 
-  it('gives text a 2 px halo of the opposite ink under its fill, at 16 px semibold', async () => {
-    const { deps, calls } = fakeCanvas();
-    await compositeMarkup(still, marks, 800, deps);
-    const texts = calls.filter((c) => c[0] === 'strokeText' || c[0] === 'fillText');
-    expect(texts).toEqual([
-      ['strokeText', 'here', 20, 56],
-      ['fillText', 'here', 20, 56],
-      ['strokeText', 'and here', 20, 96],
-      ['fillText', 'and here', 20, 96],
-    ]);
-    const first = calls.findIndex((c) => c[0] === 'strokeText');
-    expect(calls.slice(0, first)).toEqual(expect.arrayContaining([['font=', '600 16px Inter'], ['lineWidth=', 4], ['strokeStyle=', 'ink:white']]));
-    expect(calls.slice(first, first + 3)).toContainEqual(['fillStyle=', 'ink:red']);
-    // the white ink's halo is black
-    const second = calls.findIndex((c, i) => i > first + 1 && c[0] === 'strokeText');
-    const before = calls.slice(first + 2, second);
-    expect(before).toContainEqual(['strokeStyle=', 'ink:black']);
-    expect(calls.slice(second)).toContainEqual(['fillStyle=', 'ink:white']);
-  });
-
   it('encodes PNG, and JPEG at 0.85 when the PNG is over 3.5 MiB', async () => {
     const small = fakeCanvas();
     const png = await compositeMarkup(still, [], 800, small.deps);

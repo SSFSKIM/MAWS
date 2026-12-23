@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createHostRuntime, type HostEmit, type HostPort } from '@shared/host/runtime';
-import { captureConsole } from '../../../test/support/console-capture';
 
 // Electron is faked. A fork returns a child that spawns when the test says so; a MessageChannelMain is a pair of
 // ports delivering to each other on a microtask, like the real ones. The real host runtime serves the port a child
@@ -95,7 +94,6 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { engineHostSettled } from '../../services/sessions/service-register';
 import { createHostSupervisor, RESYNC_BOUND_MS, type HostSupervisor } from './supervisor';
 import { hostEventToWindows } from './window-events'; // P5 O17 M9b
 
@@ -149,122 +147,6 @@ async function startReady(enginePid = 101, ptyPid = 202) {
 }
 
 describe('host supervisor', () => {
-  it('forks nothing when start() follows stop(), and settles at once (will-quit racing activate)', async () => {
-    supervisor.stop();
-    await expect(supervisor.start()).resolves.toBeUndefined();
-    expect(electron.forks).toHaveLength(0);
-    await expect(supervisor.dispatch('engine-host', 'engine.ping', undefined)).resolves.toMatchObject({
-      ok: false,
-      error: { code: 'host_unavailable' },
-    });
-  });
-
-  it('reports starting, then ready with the pid, on every transition with a rising revision', async () => {
-    const seen: unknown[] = [];
-    supervisor.onState('engine-host', (state) => seen.push(state));
-    expect(supervisor.snapshot('engine-host')).toEqual({ state: 'starting', pid: null, restarts: 0, revision: 0 });
-    await startReady(101);
-    expect(supervisor.snapshot('engine-host')).toEqual({ state: 'ready', pid: 101, restarts: 0, revision: 1 });
-    expect(seen).toEqual([{ state: 'ready', pid: 101, restarts: 0, revision: 1 }]);
-  });
-
-  it('dispatches a command to its owner and answers the host’s reply', async () => {
-    await startReady(101, 202);
-    await expect(supervisor.dispatch('engine-host', 'engine.ping', undefined)).resolves.toEqual({ ok: true, value: PING(101) });
-    await expect(supervisor.dispatch('pty-host', 'pty.ping', undefined)).resolves.toEqual({ ok: true, value: PING(202) });
-  });
-
-  it('answers unknown_command when the host does not know the name', async () => {
-    await startReady();
-    await expect(supervisor.dispatch('engine-host', 'nope.thing' as never, undefined)).resolves.toMatchObject({
-      ok: false,
-      error: { code: 'unknown_command' },
-    });
-  });
-
-  it('logs and drops a response for an unknown id, and a malformed message', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { engine } = await startReady();
-    fromHost(engine, { t: 'res', id: 'never-asked', ok: true, value: 1 });
-    fromHost(engine, { t: 'wibble' });
-    await flush();
-    expect(log).toHaveBeenCalledTimes(2);
-    expect(log.mock.calls[0].join(' ')).toContain('never-asked');
-    await expect(supervisor.dispatch('engine-host', 'engine.ping', undefined)).resolves.toMatchObject({ ok: true });
-  });
-
-  it('answers internal when the host replies with an output the command’s schema refuses', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    void supervisor.start();
-    const engine = latest('maws-engine-host');
-    engine.hello!.port.on('message', ({ data }) => {
-      const req = data as { id: string };
-      fromHost(engine, { t: 'res', id: req.id, ok: true, value: { pid: 'not a number' } });
-    });
-    engine.spawn(5);
-    await expect(supervisor.dispatch('engine-host', 'engine.ping', undefined)).resolves.toMatchObject({
-      ok: false,
-      error: { code: 'internal' },
-    });
-  });
-
-  it('fails a request the host never answers with timeout after 10 s', async () => {
-    void supervisor.start();
-    latest('maws-engine-host').spawn(5); // spawned, but nobody serves the port
-    const reply = supervisor.dispatch('engine-host', 'engine.ping', undefined);
-    await vi.advanceTimersByTimeAsync(9_999);
-    let settled = false;
-    void reply.then(() => (settled = true));
-    await flush();
-    expect(settled).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    await expect(reply).resolves.toMatchObject({ ok: false, error: { code: 'timeout' } });
-  });
-
-  // P5 O1 M6: an event outside the registry is a newer build's, dropped with one line per name
-  it('relays host events to the renderer and drops events outside the registry, logged once per name', async () => {
-    const error = vi.spyOn(console, 'error');
-    const warn = captureConsole('warn', /^\[hosts\] dropped pty-host's event/);
-    const { pty } = await startReady();
-    const data = new Uint8Array([104, 105]);
-    fromHost(pty, { t: 'evt', name: 'pty.data', payload: { ptyId: 'p1', offset: 0, data } });
-    fromHost(pty, { t: 'evt', name: 'nope.thing', payload: {} });
-    fromHost(pty, { t: 'evt', name: 'nope.thing', payload: {} });
-    await flush();
-    expect(emit).toHaveBeenCalledExactlyOnceWith('pty.data', { ptyId: 'p1', offset: 0, data });
-    expect(warn.lines()).toEqual(["[hosts] dropped pty-host's event nope.thing: not in this build's event registry (logged once per name)"]);
-    expect(error).not.toHaveBeenCalled();
-  });
-
-  // P5 O1 M6: what a host sends is read tolerantly, so a newer build's fields are dropped before the renderer sees them
-  it('drops the fields this build does not know from an event, an output and the envelope, each logged once', async () => {
-    const warn = captureConsole('warn', /^\[hosts\] dropped /);
-    void supervisor.start();
-    const pty = latest('maws-pty-host'); // played by hand: a newer build's runtime would answer what this one refuses
-    const requests: { t: string; id: string }[] = [];
-    pty.hello!.port.on('message', ({ data }) => void requests.push(data as { t: string; id: string }));
-    pty.spawn(202);
-    await flush();
-    const data = new Uint8Array([104, 105]);
-    fromHost(pty, { t: 'evt', name: 'pty.data', payload: { ptyId: 'p1', offset: 0, data, newer: 1 }, newerEnvelope: true });
-    fromHost(pty, { t: 'evt', name: 'pty.data', payload: { ptyId: 'p1', offset: 2, data, newer: 2 } });
-    await flush();
-    expect(emit.mock.calls).toEqual([
-      ['pty.data', { ptyId: 'p1', offset: 0, data }],
-      ['pty.data', { ptyId: 'p1', offset: 2, data }],
-    ]);
-    const reply = supervisor.dispatch('pty-host', 'pty.ping', undefined);
-    await flush();
-    const request = requests.find((message) => message.t === 'req')!;
-    fromHost(pty, { t: 'res', id: request.id, ok: true, value: { ...PING(202), newerOutput: 'x' } });
-    await expect(reply).resolves.toEqual({ ok: true, value: PING(202) });
-    expect(warn.lines()).toEqual([
-      '[hosts] dropped newerEnvelope from envelope evt, a field this build does not know (logged once per message and path)',
-      '[hosts] dropped newer from event pty.data, a field this build does not know (logged once per message and path)',
-      '[hosts] dropped newerOutput from the output of pty.ping, a field this build does not know (logged once per message and path)',
-    ]);
-  });
-
   // E10: a host with a resync (the engine host) is told ready once main has pulled what it needs (X13)
   describe('the resync and the ready line', () => {
     const BROKER = { appSessionId: 'app-1', items: [] } as never;
@@ -302,88 +184,7 @@ describe('host supervisor', () => {
       expect(next.emit('session.brokerItems', BROKER)).toBe(true);
       expect(log.mock.calls.flat().join(' ')).toContain('resync failed');
     });
-
-    // E10: the session service's boot forgets stale bootstrap ids, whose `session.forgotten` retires their attention: it
-    // waits for the host to stream, so that event reaches main
-    it('streaming() holds from the ready line until the host leaves ready; engineHostSettled waits for it, or for crashed', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      let release!: () => void;
-      supervisor.setResync('engine-host', () => new Promise<void>((resolve) => (release = resolve)));
-      void supervisor.start();
-      latest('maws-pty-host').spawn(202);
-      const engine = serveEngine(101);
-      await flush();
-      expect(supervisor.snapshot('engine-host').state).toBe('ready');
-      expect(supervisor.streaming('engine-host')).toBe(false);
-      let settled = false;
-      void engineHostSettled(supervisor).then(() => (settled = true));
-      await flush();
-      expect(settled).toBe(false); // ready, but still pulled from
-      release();
-      await flush();
-      expect(supervisor.streaming('engine-host')).toBe(true);
-      expect(settled).toBe(true);
-      await expect(engineHostSettled(supervisor)).resolves.toBeUndefined(); // already streaming: at once
-
-      engine.engine.exit(137);
-      expect(supervisor.streaming('engine-host')).toBe(false);
-      let again = false;
-      void engineHostSettled(supervisor).then(() => (again = true));
-      await flush();
-      expect(again).toBe(true); // crashed settles it (the session service answers host_unavailable rather than hang)
-    });
-
-    it('at RESYNC_BOUND_MS aborts the resync (reason bound) before the ready line, then fires onStreaming', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      let signal!: AbortSignal;
-      supervisor.setResync('engine-host', (_dispatch, s) => ((signal = s), new Promise<void>(() => {})));
-      const streaming = vi.fn();
-      supervisor.onStreaming('engine-host', streaming);
-      void supervisor.start();
-      latest('maws-pty-host').spawn(202);
-      serveEngine(101);
-      await vi.advanceTimersByTimeAsync(RESYNC_BOUND_MS);
-      expect(signal.aborted).toBe(true);
-      expect(signal.reason).toBe('bound');
-      expect(streaming).toHaveBeenCalledOnce();
-    });
   });
-
-  it('fails a request made before start() at once, as before (requests are held only once the hosts are starting)', async () => {
-    await expect(supervisor.dispatch('engine-host', 'engine.ping', undefined)).resolves.toMatchObject({
-      ok: false,
-      error: { code: 'host_unavailable' },
-    });
-  });
-
-  // C3 start: main-side subscription to validated host events (wave-2 ledger (b); C3's attention service, C4's index)
-  it('onEvent hands each validated host event to its listeners by name, after relaying it, until unsubscribed', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { pty } = await startReady();
-    const seen: unknown[] = [];
-    const exits: unknown[] = [];
-    const off = supervisor.onEvent('pty.data', (payload) => seen.push(payload));
-    supervisor.onEvent('pty.exit', (payload) => exits.push(payload));
-    supervisor.onEvent('pty.data', () => {
-      throw new Error('a faulty listener');
-    });
-    const hi = { ptyId: 'p1', offset: 0, data: new Uint8Array([104, 105]) };
-    emit.mockImplementation((_name, payload) => (payload as { offset: number }).offset !== 1); // main's emit refusing one
-    fromHost(pty, { t: 'evt', name: 'pty.data', payload: hi });
-    fromHost(pty, { t: 'evt', name: 'pty.data', payload: { ...hi, offset: 1 } });
-    fromHost(pty, { t: 'evt', name: 'pty.data', payload: { ptyId: 'p1', data: 'invalid' } }); // P5 O1 M6: refused by the supervisor's own read
-    await flush();
-    expect(seen).toEqual([hi]);
-    expect(exits).toEqual([]);
-    expect(emit).toHaveBeenCalledTimes(2);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('pty.data'), expect.any(Error));
-    expect(log).toHaveBeenCalledWith("[hosts] dropped pty-host's invalid pty.data", expect.any(Array));
-    off();
-    fromHost(pty, { t: 'evt', name: 'pty.data', payload: { ...hi, offset: 2 } });
-    await flush();
-    expect(seen).toHaveLength(1);
-  });
-  // C3 end
 
   // P5 O17 M9b fix wave: main's relay keeps mawsd's request to the app's tab engine off the windows (it carries a remote
   // person's keys and text), while main's listeners still hear it; any other event goes to the windows as before

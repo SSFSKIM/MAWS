@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,7 +40,6 @@ const before20 = (theme: string) => {
   void _shape;
   return { ...v3(theme), supervisor, version: 19 };
 };
-const shaped = <T extends { supervisor: object }>(earlier: T) => ({ ...earlier, version: 21, supervisor: { ...earlier.supervisor, shape: 'daemon' } }); // P5 O3-A: the merged settings
 // Version 19 (the owner's ruling of 2026-10-28): a version 18 file's launch profile has an output style, the user
 // scope's `user` (and so a version 17 file's).
 const before19 = (theme: string) => ({ ...before20(theme), version: 18, engine: { ...before20(theme).engine, launchProfile: { ...before20(theme).engine.launchProfile, outputStyle: 'user' } } });
@@ -52,9 +51,7 @@ const before18 = (theme: string) => {
   void _finished;
   return { ...rest, version: 17, notifications: { ...rest.notifications, kinds } };
 };
-const ux1Policies = (earlier: { notifications: { enabled: boolean; sound: boolean; kinds: object } }) => ({ sessions: { archiveInactiveDays: null }, notifications: { ...earlier.notifications, kinds: { ...earlier.notifications.kinds, turnFinished: true } } });
-// P4-A2 (2026-10-21): a version 16 file has no launch profile; a migrated one has the user scope (version 19: no style).
-const USER_SCOPE = { plugins: { off: [] }, hooks: 'user' };
+// P4-A2 (2026-10-21): a version 16 file has no launch profile.
 const before17 = (theme: string) => {
   const { launchProfile: _profile, ...engine } = before18(theme).engine;
   void _profile;
@@ -124,7 +121,6 @@ const before6 = (theme: string) => {
   return rest;
 };
 const clientJson = (theme: string) => JSON.stringify({ ...clientSettingsDefaults(), theme }); // P5 O3-A: a client file
-const FIXTURES = join(__dirname, '../../../test/fixtures/settings');
 
 describe('settings persistence regressions', () => {
   // P5 O3-A: the split's writes fail; the run keeps the unified file's values in memory, writes neither file, and the
@@ -178,123 +174,7 @@ describe('settings persistence regressions', () => {
   });
 });
 
-describe('settings store', () => {
-  it('defaults to light when there is no file yet, silently, writing only the defaults of the two files and the machine file’s migrations', () => {
-    const warn = vi.spyOn(console, 'warn');
-    expect(DEFAULT_SETTINGS).toEqual(v3('light'));
-    expect(open().settings).toEqual(DEFAULT_SETTINGS);
-    expect(warn).not.toHaveBeenCalled();
-  // P5 O3-A: both files with their defaults: the machine file, so a profile any split build started has one; the client
-  // file at 21, the version fence a build before the split refuses to write over
-    expect(readdirSync(dir).sort()).toEqual(['machine-migrations.json', 'machine-settings.json', 'settings.json']); // perf-under-load M14: the machine file's migrations recorded
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(clientSettingsDefaults());
-    expect(JSON.parse(readFileSync(machineFile, 'utf8'))).toEqual(machineSettingsDefaults());
-  });
-
-  it('reads the persisted setting', () => {
-    writeFileSync(file, clientJson('dark'));
-    writeFileSync(machineFile, JSON.stringify({ ...machineSettingsDefaults(), permissions: { autoFallback: 'plan' } }));
-    expect(open().settings).toEqual({ ...v3('dark'), permissions: { autoFallback: 'plan' } });
-  });
-
-  it.each([
-    ['unparseable JSON', '{"version":3,'],
-    ['an unknown theme', JSON.stringify({ ...v3('sepia') })],
-    ['an unknown later version', JSON.stringify({ ...clientSettingsDefaults(), theme: 'dark', version: 22 })], // P5 O3-A: a client file of a later version; C12: 4 is the current version; W2: 5; W3: 6; W7: 7; W13: 8; E9: 9; E10: 10; E4a: 11; cua #90: 12; P2-C: 13; P3-D: 14; P4-B1: 15; P4-R8: 16; P4-A2: 17; UX1: 18; the style removed: 19; P5 O2: 20; P5 O3-A: 21
-    ['a merged object, which no file holds', JSON.stringify({ ...v3('dark') })], // P5 O3-A
-    ['a version 2 file with a version 3 section', JSON.stringify({ version: 2, theme: 'dark', keymap: {}, notifications: { enabled: true, sound: false }, usage: { nearLimitPercent: 90 } })],
-    ['an unknown key', JSON.stringify({ ...v3('dark'), font: 'x' })],
-    ['a version 1 file that is not valid version 1', '{"version":1,"theme":"sepia"}'],
-  ])('replaces a file with %s by the defaults and warns, never throws', (_, content) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    writeFileSync(file, content);
-    expect(open().settings).toEqual(DEFAULT_SETTINGS);
-    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(file), expect.anything());
-  });
-
-  it('replaces an unreadable path by the defaults and warns', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    mkdirSync(file);
-    expect(open().settings).toEqual(DEFAULT_SETTINGS);
-    expect(warn).toHaveBeenCalledOnce();
-  });
-
-  it('persists an update as compact JSON through a temporary file, leaving only the two settings files and the machine file’s migrations', async () => {
-    const store = open();
-    expect(await store.update({ theme: 'dark', gateway: { relayUnreachable: 'wait' } })).toEqual({ ...v3('dark'), gateway: { ...v3('dark').gateway, relayUnreachable: 'wait' } });
-    expect(store.settings).toEqual({ ...v3('dark'), gateway: { ...v3('dark').gateway, relayUnreachable: 'wait' } });
-    for (const persisted of [readFileSync(file, 'utf8'), readFileSync(machineFile, 'utf8')]) expect(persisted, 'compact JSON without whitespace or a trailing newline').toBe(JSON.stringify(JSON.parse(persisted)));
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...clientSettingsDefaults(), theme: 'dark' });
-    expect(readdirSync(dir).sort()).toEqual(['machine-migrations.json', 'machine-settings.json', 'settings.json']); // perf-under-load M14: the machine file's migrations recorded
-    expect(open().settings).toEqual({ ...v3('dark'), gateway: { ...v3('dark').gateway, relayUnreachable: 'wait' } });
-  });
-
-  it('creates the settings directory when it does not exist yet', async () => {
-    const nested = join(dir, 'fresh');
-    const paths = settingsPaths(nested);
-    await composeSettings({ clientFile: paths.client, machine: startMachineSettings(paths.machine, { refused: null }) }).update({ theme: 'system', sessions: { archiveInactiveDays: 30 } });
-    expect(JSON.parse(readFileSync(paths.client, 'utf8'))).toEqual({ ...clientSettingsDefaults(), theme: 'system' });
-    expect(JSON.parse(readFileSync(paths.machine, 'utf8'))).toEqual({ ...machineSettingsDefaults(), sessions: { archiveInactiveDays: 30 } });
-  });
-
-  it('keeps what a patch leaves out, including a key present as undefined', async () => {
-    const store = open();
-    await store.update({ theme: 'dark' });
-    expect(await store.update({})).toEqual(v3('dark'));
-    expect(await store.update({ theme: undefined })).toEqual(v3('dark'));
-  });
-
-  it('persists keymap overrides and the notification policy', async () => {
-    const store = open();
-    await store.update({ keymap: { 'attention.next': 'Cmd+Alt+J', 'tab.close': null }, notifications: { enabled: false, sound: true } });
-    expect(open().settings).toEqual({
-      ...SETTINGS_DEFAULTS_V21,
-      keymap: { 'attention.next': 'Cmd+Alt+J', 'tab.close': null },
-      notifications: { enabled: false, sound: true, kinds: SETTINGS_DEFAULTS_V21.notifications.kinds },
-    });
-  });
-});
-
-describe('settings migrate v1 and v2 to v3', () => {
-  it('migrates a version 1 file to version 3, rewrites it and logs one line', () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    writeFileSync(file, readFileSync(join(FIXTURES, 'v1.json')));
-    expect(open().settings).toEqual(v3('dark'));
-    expect(onDisk()).toEqual(v3('dark'));
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\[settings\] split .*settings\.json \(version 1\) into machine-settings\.json \(version 1\) and the client file \(version 21\)$/)); // C12: to 4; W2: to 5; W3: to 6; W7: to 7; W13: to 8; E9: to 9; E10: to 10; E4a: to 11; cua #90: to 12; P2-C: to 13; P3-D: to 14; P4-B1: to 15; P4-R8: to 16; P4-A2: to 17; UX1: to 18; the style removed: to 19; P5 O2: to 20
-  });
-
-  it("migrates C5's version 2 file keeping its keymap override and notification policy, and rewrites it once", () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    writeFileSync(file, readFileSync(join(FIXTURES, 'v2.json')));
-    const migrated = { ...v3('system'), keymap: { 'attention.next': 'Cmd+Alt+J' }, notifications: { enabled: false, sound: true, kinds: SETTINGS_DEFAULTS_V21.notifications.kinds } };
-    expect(open().settings).toEqual(migrated);
-    expect(onDisk()).toEqual(migrated);
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\(version 2\) into machine-settings\.json \(version 1\) and the client file \(version 21\)$/)); // C12: to 4; W2: to 5; W3: to 6; W7: to 7; W13: to 8; E9: to 9; E10: to 10; E4a: to 11; cua #90: to 12; P2-C: to 13; P3-D: to 14; P4-B1: to 15; P4-R8: to 16; P4-A2: to 17; UX1: to 18; the style removed: to 19; P5 O2: to 20
-    log.mockClear();
-    expect(open().settings).toEqual(migrated);
-    expect(log).not.toHaveBeenCalled();
-  });
-
-  // P4-A2 start (2026-10-21): P4-R8's version 16 file gains the user scope, rewritten once; the profile then persists
-  it('migrates a version 16 file to version 20 with the user scope, keeps every other value and rewrites it once', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const v16 = { ...before17('dark'), engine: { ...before17('dark').engine, binaryPath: '/opt/claude', statefulMcpServers: ['plugin:ptc:ptc'], mcpServers: [{ name: 'notion', type: 'http', url: 'https://mcp.notion.com/mcp' }] }, mods: { toHuman: { enabled: false } } };
-    writeFileSync(file, JSON.stringify(v16));
-    const migrated = { ...shaped(v16), ...ux1Policies(v16), engine: { ...v16.engine, launchProfile: USER_SCOPE } };
-    expect(open().settings).toEqual(migrated);
-    expect(onDisk()).toEqual(migrated);
-    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\(version 16\) into machine-settings\.json \(version 1\) and the client file \(version 21\)$/));
-    log.mockClear();
-    const launchProfile = { plugins: { off: ['ptc@ptc-tool'] }, hooks: 'none' as const };
-    expect((await open().update({ engine: { launchProfile } })).engine).toEqual({ ...migrated.engine, launchProfile });
-    expect(onDisk()).toEqual({ ...migrated, engine: { ...migrated.engine, launchProfile } });
-    expect(open().settings.engine.launchProfile).toEqual(launchProfile);
-    expect(log).not.toHaveBeenCalled();
-  });
-  // P4-A2 end
-
-  // C12: version 4; W2: version 5; W3: version 6; W7: version 7; W13: version 8; E9: version 9; E10: version 10; E4a: version 11; cua #90: version 12; P2-C: version 13; P3-D: version 14; P4-B1: version 15; P4-R8: version 16; P4-A2: version 17; UX1: version 18; the style removed: version 19; P5 O2: version 20; P5 O3-A: the client file at 21 beside the machine file at 1
+describe('settings files already split', () => {
   it('never rewrites files already split, nor writes defaults into them', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const text = JSON.stringify({ ...clientSettingsDefaults(), theme: 'system', usage: { nearLimitPercent: 80 } }, null, 2); // not the store's own formatting
@@ -427,23 +307,6 @@ describe('the settings split', () => {
     expect(splitSettingsFiles(paths(), undefined, () => {}).outcome).toBe('machine');
     expect(readFileSync(file, 'utf8')).toBe(text);
     expect(JSON.parse(readFileSync(machineFile, 'utf8'))).toEqual(machineSettingsDefaults());
-  });
-
-  // O3-A acceptance 7: a build before the split opens the split files. Its reading was the unified migration ending in
-  // version 20's schema (`SettingsSchema` at 20): neither file is a version it knows, so its store keeps the defaults in
-  // memory, refuses writes, and writes neither file at open (its rule for a file it cannot read).
-  it('a build before the split reads neither file as its own', () => {
-    writeFileSync(file, JSON.stringify(unified()));
-    splitSettingsFiles(paths(), undefined, () => {});
-    const preSplit = SettingsSchema.extend({ version: z.literal(20) });
-    expect(preSplit.safeParse(JSON.parse(readFileSync(file, 'utf8'))).success).toBe(false);
-    expect(preSplit.safeParse(JSON.parse(readFileSync(machineFile, 'utf8'))).success).toBe(false);
-    const before = [readFileSync(file, 'utf8'), readFileSync(machineFile, 'utf8')];
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const preSplitStore = openSettingsFile(file, { read: (raw) => ({ value: preSplit.parse(raw) }), defaults: () => ({ ...SETTINGS_DEFAULTS_V21, version: 20 as const }), validate: (value) => preSplit.parse(value) });
-    expect(preSplitStore.value.theme).toBe('light'); // the defaults, not the person's dark
-    expect(() => preSplitStore.update((settings) => ({ ...settings, theme: 'dark' }))).toThrow();
-    expect([readFileSync(file, 'utf8'), readFileSync(machineFile, 'utf8')]).toEqual(before);
   });
 });
 

@@ -6,20 +6,12 @@
 // retry two minutes later, else the run is `blocked: relay`), on Haiku in default permission mode with the session's
 // `--max-budget-usd`, every permission allowed for the session through the request card at the transcript’s end (UX wave U1b). The
 // window is never shown (`launchMaws`'s quiet window).
-// One session, four prompts through the real composer:
-//   1. the agent builds a deck of five slides from a brief in one `artifact_create` from files (deck.json and one file
-//      per slide), each slide's heading an element `title` in Georgia, then reads it once;
-//   2. the owner, through the product (a replica of the deck in the window, the human's edits acknowledged by the host),
-//      changes the font of the second slide's heading, retitles the third slide and recolours and annotates the fourth;
-//      the agent, asked to change the heading font deck-wide without reading again, publishes every slide from its stale
-//      read in one call: refused, naming the second slide's file, the element `title` and `font-family`, and nothing of
-//      the publish landed (the deck's files and revision unchanged);
-//   3. the agent reads again and publishes the same change in one multi-file call: it lands at one revision (the
-//      store's next), every heading is in Verdana and the owner's retitle, colour and notes are intact; since board
-//      ticket 420 `artifact_read` and `artifact_publish` are deferred, so each was loaded by a ToolSearch before the
-//      session's first call of it (the tool-choice plan's M6, A12);
-//   4. the agent exports the deck as PPTX with `artifact_export`: the file is a zip with one slide part per slide, whose
-//      shapes are named by element ids (`title` on every slide).
+// One session, one prompt through the real composer: the agent builds a deck of five slides from a brief in one
+// `artifact_create` from files (deck.json and one file per slide), each slide's heading an element `title` in Georgia, then
+// reads it once; the deck opens in the editor with every slide drawn. It proves that the type's guide and format reference
+// still lead a model to a deck MAWS accepts. A stale publish refused and a merge over the owner's edits are
+// src/artifacts/slides/publish.test.ts's; a publish into a deck from the live engine is
+// e2e/presentations-provisional-live.spec.ts's; the PPTX is src/artifacts/slides/export/pptx.test.ts's.
 // The owner's ~/.claude.json is only read, for the A-15 delta before the launch and after the app closed. The run's lines
 // go to stdout and to `live-run.txt` under the scratch root, which is kept for inspection (journals included).
 // It spends money, within MAWS_LIVE_MAX_USD (US$0.75 when unset, at most US$1), the session's `--max-budget-usd`; run on
@@ -27,15 +19,14 @@
 //   MAWS_LIVE=1 pnpm e2e:presentations-live
 // (`pnpm e2e:presentations-live` alone builds and reports the case skipped.)
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import JSZip from 'jszip';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { JournalRow } from '@shared/wire/journal';
-import type { ArtifactCreateResult, ArtifactExportResult, ArtifactPublishResult } from '@shared/maws/tools';
+import type { ArtifactCreateResult } from '@shared/maws/tools';
 import { launchDefaults } from '../src/shared/composer/launch-defaults';
 import { RELAY_URL } from '../src/engine-host/launch';
 import { assertConfigHomeSafe } from '../test/live/support/live';
@@ -54,7 +45,6 @@ import { eventsOf, mcpCalls, mcpResultOf, ofKind, recordEvents, resultText, seed
 import { a15Line, a15Reading, chargeOf, initPluginsOf, installedEngine } from './support/p1-live';
 import { sidebarRow } from './support/sidebar';
 import { allowForTheSession } from './support/request-keys';
-import { throughToolSearch } from './support/tool-search'; // the tool-choice plan's M6 (A12)
 
 test.skip(process.env.MAWS_LIVE !== '1', 'the P3-C live run runs only under MAWS_LIVE=1');
 test.describe.configure({ timeout: 1_800_000 });
@@ -63,52 +53,33 @@ const CAP_USD = liveMaxUsd() ?? 0.75;
 const TURN_MS = 600_000;
 const TITLE = 'Harbor Tutoring — Fall term';
 const FIRST_FONT = 'Georgia, serif';
-const OWNER_FONT = 'Tahoma, sans-serif';
-const AGENT_FONT = 'Verdana, sans-serif';
-const RETITLE = 'This term: ';
-const OWNER_COLOUR = '#c0392b';
-const OWNER_NOTES = 'Mention the sibling discount.';
 
-const PROMPTS = {
-  build:
-    `Build a slide deck from this brief as a MAWS presentation artifact. The brief: "${TITLE}", a five-slide talk to parents of high-school students in Portland, Maine: ` +
-    '(1) a cover with the title and the subtitle "After-school tutoring, September to December"; (2) the courses: algebra, chemistry and essay writing; ' +
-    '(3) the weekly schedule: Monday to Thursday, 3:30 to 6 pm; (4) how to sign up: the form on the website, by September 1; (5) contact: hello@harbortutoring.example or the front desk.\n' +
-    'Do every step yourself, one after another, never through an agent:\n' +
-    '1. Call mcp__maws__artifact_describe_type with kind "presentation" and read its guide and format reference.\n' +
-    `2. Make ONE mcp__maws__artifact_create call with kind "presentation", title "${TITLE}" and files: "project/deck.json" plus one "project/slides/<id>.html" per slide, five slides with ids cover, courses, schedule, signup and contact, in that order. ` +
-    `On every slide the heading is an h1 or h2 with id "title" whose style includes font-family: ${FIRST_FONT} (write that value literally, not as a var()). Give every other element an id too. No pictures.\n` +
-    '3. If the create answers held slides or warnings, fix them with mcp__maws__artifact_publish.\n' +
-    '4. Call mcp__maws__artifact_read on the presentation once, last.\n' +
-    'Then reply with exactly one word: READY.',
-  stale:
-    `Change the heading font deck-wide: on every slide, set the font-family of the element with id "title" to ${AGENT_FONT}, and change nothing else. ` +
-    'Do NOT read the presentation again: start from the files your last mcp__maws__artifact_read returned, and make exactly ONE mcp__maws__artifact_publish call that sends every slide file with that change, with baseRevision the revision that read returned. ' +
-    'If the call is refused, do not retry, do not read, make no other call: reply REFUSED followed by the refusal’s reason.',
-  reread:
-    `Now read the presentation again with mcp__maws__artifact_read, apply the same change to what you read (on every slide, the element with id "title" gets font-family: ${AGENT_FONT}; keep every other property, text and id exactly as you read them), ` +
-    'and send every slide file in exactly ONE mcp__maws__artifact_publish call with baseRevision from that read. Make no other call. Reply DONE when the publish succeeds.',
-  export: 'Export the presentation as PowerPoint: call mcp__maws__artifact_export once with format "pptx", make no other call, and reply with exactly the path it returned.',
-} as const;
+const PROMPT =
+  `Build a slide deck from this brief as a MAWS presentation artifact. The brief: "${TITLE}", a five-slide talk to parents of high-school students in Portland, Maine: ` +
+  '(1) a cover with the title and the subtitle "After-school tutoring, September to December"; (2) the courses: algebra, chemistry and essay writing; ' +
+  '(3) the weekly schedule: Monday to Thursday, 3:30 to 6 pm; (4) how to sign up: the form on the website, by September 1; (5) contact: hello@harbortutoring.example or the front desk.\n' +
+  'Do every step yourself, one after another, never through an agent:\n' +
+  '1. Call mcp__maws__artifact_describe_type with kind "presentation" and read its guide and format reference.\n' +
+  `2. Make ONE mcp__maws__artifact_create call with kind "presentation", title "${TITLE}" and files: "project/deck.json" plus one "project/slides/<id>.html" per slide, five slides with ids cover, courses, schedule, signup and contact, in that order. ` +
+  `On every slide the heading is an h1 or h2 with id "title" whose style includes font-family: ${FIRST_FONT} (write that value literally, not as a var()). Give every other element an id too. No pictures.\n` +
+  '3. If the create answers held slides or warnings, fix them with mcp__maws__artifact_publish.\n' +
+  '4. Call mcp__maws__artifact_read on the presentation once, last.\n' +
+  'Then reply with exactly one word: READY.';
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 
 interface SlideIR {
   id: string;
   style: Record<string, string>;
-  notes: string;
   children: ElementIR[];
 }
 interface ElementIR {
   id: string;
   style: Record<string, string>;
   children: ElementIR[];
-  text?: { inline: ({ text: string } | { br: true })[] }[];
 }
 interface DeckSeam {
   __maws_presentations: {
-    edit(artifactId: string, edit: Record<string, unknown>): Promise<void>;
-    files(artifactId: string): Promise<Record<string, string>>;
     slide(artifactId: string, slideId: string): Promise<SlideIR>;
     order(artifactId: string): Promise<string[]>;
   };
@@ -123,11 +94,10 @@ const find = (children: ElementIR[], id: string): ElementIR | undefined => {
   }
   return undefined;
 };
-const textOf = (e: ElementIR | undefined) => (e?.text ?? []).map((b) => b.inline.map((r) => ('text' in r ? r.text : '\n')).join('')).join('\n');
 /** A font stack compared by meaning: quotes, case and spaces after commas aside. */
 const family = (value: string | undefined) => (value ?? '').replace(/["']/g, '').replace(/\s*,\s*/g, ',').trim().toLowerCase();
 
-test('the agent builds a deck from a brief; its stale deck-wide publish is refused naming the slide, element and property with nothing landed; after a re-read it lands whole with the owner’s edits kept; it exports a PPTX', async () => {
+test('the agent builds a deck from a brief in one create from files, reads it, and it opens in the editor with every slide drawn', async () => {
   const root = realpathSync(mkdtempSync('/tmp/maws-p3c-live-'));
   const config = join(root, 'claude-config');
   const repo = join(root, 'repo');
@@ -264,8 +234,7 @@ test('the agent builds a deck from a brief; its stale deck-wide publish is refus
     await expect.poll(async () => (await statusOf()).process, { timeout: 120_000 }).toBe('ready');
     enginePid = (await statusOf()).pid;
 
-    // ---- 1: the deck from a brief, in one create from files, then one read --------------------------------------------
-    const built = await turn('turn 1 (build)', PROMPTS.build);
+    const built = await turn('the build', PROMPT);
     const [init] = ofKind(await events(), 'session.init');
     expect(ownerPlugins(init?.plugins ?? [], [root]), 'none of the owner plugins').toEqual([]);
     note(`init plugins ${JSON.stringify(initPluginsOf(rows()))} (none of the owner's)`);
@@ -293,97 +262,19 @@ test('the agent builds a deck from a brief; its stale deck-wide publish is refus
       expect(family(find(slide.children, 'title')?.style['font-family']), `slide ${slideId}'s title in ${FIRST_FONT}`).toBe(family(FIRST_FONT));
     }
 
-    // ---- 2: the owner's edits through the product, then the agent's stale deck-wide publish ---------------------------
-    const [, conflicted, retitled, recoloured] = order as [string, string, string, string];
-    await deck(page, 'edit', artifactId, { op: 'setStyle', slideId: conflicted, elementId: 'title', props: { 'font-family': OWNER_FONT } });
-    await deck(page, 'edit', artifactId, { op: 'prependText', slideId: retitled, elementId: 'title', text: RETITLE });
-    await deck(page, 'edit', artifactId, { op: 'setStyle', slideId: recoloured, elementId: 'title', props: { color: OWNER_COLOUR } });
-    await deck(page, 'edit', artifactId, { op: 'setNotes', slideId: recoloured, text: OWNER_NOTES });
-    const retitledText = textOf(find((await deck(page, 'slide', artifactId, retitled)).children, 'title'));
-    expect(retitledText.startsWith(RETITLE)).toBe(true);
-    const ownerRevision = await revisionOf(artifactId);
-    const filesBeforeStale = await deck(page, 'files', artifactId);
-    note(`G2: the owner, through a replica of the deck in the window (acknowledged by the host): ${conflicted}/title font-family → ${OWNER_FONT}; ${retitled}/title retitled ${JSON.stringify(retitledText)}; ${recoloured}/title color → ${OWNER_COLOUR} and its notes ${JSON.stringify(OWNER_NOTES)}; revision ${readRevision} → ${ownerRevision}`);
-
-    const stale = await turn('turn 2 (the stale deck-wide publish)', PROMPTS.stale);
-    const stalePublishes = stale.made.filter((c) => c.name === 'artifact_publish');
-    expect(stale.made.filter((c) => c.name === 'artifact_read'), 'no read before the stale publish').toEqual([]);
-    expect(stalePublishes, 'one publish').toHaveLength(1);
-    const refusedCall = stalePublishes[0]!;
-    const refusedPaths = Object.keys(refusedCall.args.files as Record<string, string>);
-    expect(refusedCall.args.baseRevision, 'published from its stale read').toBe(readRevision);
-    expect(refusedPaths, 'the publish carried the owner-changed slide').toContain(`project/slides/${conflicted}.html`);
-    expect(refusedPaths.length, 'a multi-file publish').toBeGreaterThanOrEqual(4);
-    expect(refusedCall.result?.isError, 'the stale publish was refused').toBe(true);
-    const refusalText = resultText(refusedCall.result!);
-    const refusal = JSON.parse(refusalText.slice(refusalText.indexOf(' {"reason":') + 1)) as { reason: string; paths: string[]; conflicts: { path: string; detail?: string }[] };
-    note(`G3: refused ${JSON.stringify(refusal)}`);
-    expect(refusal.reason).toBe('conflict');
-    expect(refusal.conflicts, 'the refusal names the slide file, the element and the property').toContainEqual({ path: `project/slides/${conflicted}.html`, detail: 'element title: font-family changed since your read' });
-    expect(refusal.conflicts.map((c) => c.path), 'only the owner-changed slide conflicts').toEqual([`project/slides/${conflicted}.html`]);
-    expect(await deck(page, 'files', artifactId), 'nothing of the refused publish landed').toEqual(filesBeforeStale);
-    expect(await revisionOf(artifactId), 'the revision unchanged across the refusal').toBe(ownerRevision);
-    note(`G3b: the deck's files (${Object.keys(filesBeforeStale).length}) and revision (${ownerRevision}) unchanged across the refusal; the agent replied ${JSON.stringify(stale.reply.slice(0, 200))}`);
-
-    // ---- 3: a re-read and the same change, landing whole at one revision with the owner's edits kept -----------------
-    const reread = await turn('turn 3 (re-read and publish)', PROMPTS.reread);
-    const rereads = reread.made.filter((c) => c.name === 'artifact_read' && c.result && !c.result.isError);
-    const publishes = reread.made.filter((c) => c.name === 'artifact_publish');
-    expect(rereads.length, 'the agent read again').toBeGreaterThanOrEqual(1);
-    expect(publishes, 'one publish').toHaveLength(1);
-    const publish = publishes[0]!;
-    expect(publish.result?.isError, publish.result ? resultText(publish.result) : 'no answer').toBeUndefined();
-    const published = json<ArtifactPublishResult>(publish.result!);
-    const publishedSlides = published.changed.filter((path) => path.startsWith('project/slides/'));
-    note(`G4: published at revision ${published.revision} (the owner's last ${ownerRevision}): changed ${JSON.stringify(published.changed)}; kept ${published.kept.length}`);
-    expect(published.status).toBe('published');
-    expect(publishedSlides.length, 'a multi-file publish').toBeGreaterThanOrEqual(4);
-    expect.soft(published.revision, 'the whole publish is one revision: the store’s next after the owner’s last edit').toBe(ownerRevision + 1);
-    expect(await revisionOf(artifactId)).toBe(published.revision);
-    // A12 (board ticket 420): the edit landed with both its tools deferred, each loaded through tool search first
-    for (const tool of ['artifact_read', 'artifact_publish']) {
-      const first = throughToolSearch(rows(), tool);
-      note(`A12: the session's first ${tool} call at seq ${first.callSeq}, its definition loaded by ToolSearch at seq ${first.loadSeq ?? 'none'}`);
-      expect(first.loadSeq, `${tool} is deferred: a ToolSearch loaded it before its first call`).not.toBeNull();
-    }
-    for (const slideId of order) {
-      const slide = await deck(page, 'slide', artifactId, slideId);
-      expect(family(find(slide.children, 'title')?.style['font-family']), `slide ${slideId}'s title in ${AGENT_FONT} at revision ${published.revision}`).toBe(family(AGENT_FONT));
-    }
-    const retitledAfter = await deck(page, 'slide', artifactId, retitled);
-    const recolouredAfter = await deck(page, 'slide', artifactId, recoloured);
-    expect(textOf(find(retitledAfter.children, 'title')), 'the owner’s retitle kept').toBe(retitledText);
-    expect(find(recolouredAfter.children, 'title')?.style.color, 'the owner’s colour kept').toBe(OWNER_COLOUR);
-    expect(recolouredAfter.notes, 'the owner’s notes kept').toBe(OWNER_NOTES);
-    note(`G4b: every title in ${AGENT_FONT}; ${retitled}'s title ${JSON.stringify(textOf(find(retitledAfter.children, 'title')))}; ${recoloured}'s title colour ${find(recolouredAfter.children, 'title')?.style.color} and notes ${JSON.stringify(recolouredAfter.notes)}`);
-
-    // ---- 4: the PPTX through artifact_export ---------------------------------------------------------------------------
-    const exported = await turn('turn 4 (export)', PROMPTS.export);
-    const exports = exported.made.filter((c) => c.name === 'artifact_export' && c.result && !c.result.isError);
-    expect(exports.length, 'an artifact_export succeeded').toBeGreaterThanOrEqual(1);
-    const exportAnswer = json<ArtifactExportResult>(exports.at(-1)!.result!);
-    expect(exportAnswer).toMatchObject({ status: 'exported', artifactId, format: 'pptx' });
-    const zip = await JSZip.loadAsync(readFileSync(exportAnswer.path));
-    const slideParts = Object.keys(zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f)).sort();
-    const names = await Promise.all(slideParts.map(async (part) => [...(await zip.file(part)!.async('string')).matchAll(/<p:cNvPr id="\d+" name="([^"]*)"/g)].map((m) => m[1]!)));
-    note(`G5: ${exportAnswer.path} (revision ${exportAnswer.revision}): ${slideParts.length} slide parts; shape names ${JSON.stringify(names)}`);
-    expect(slideParts, 'one slide part per slide').toHaveLength(order.length);
-    for (const [k, shapes] of names.entries()) expect(shapes, `${slideParts[k]} names its heading by its element id`).toContain('title');
-    cpSync(exportAnswer.path, join(root, 'deck.pptx'));
-
     // the deck in the editor, as the owner opens it: every slide drawn, none held
     await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
     await page.locator('[data-library]').getByRole('article', { name: TITLE, exact: true }).click();
     const tab: Locator = page.locator(`[data-region="main"] [data-artifact-tab="${artifactId}"]`);
     await expect(tab.locator('[data-deck-editor]')).toBeVisible({ timeout: 30_000 });
     await expect(tab.locator('[data-slide-thumb] .maws-slide')).toHaveCount(order.length, { timeout: 30_000 });
-    note(`G6: the deck opens in a main tab with ${order.length} thumbnails`);
+    note(`G2: the deck opens in a main tab with ${order.length} thumbnails`);
 
     const errors = maws.consoleErrors();
     note(`the window's console errors: ${JSON.stringify(errors)}`);
     expect.soft(errors).toEqual([]);
-    note(`tool time (P4-A2, X34): ${guardToolTime(journalPath).line}`); // after the last turn; throws over the bound
-    note('PASS: built from a brief in one create; the stale deck-wide publish refused naming the slide file, the element and the property, nothing landed; re-read and published whole at one revision with the owner’s edits kept; exported as PPTX with shapes named by element ids');
+    note(`tool time (P4-A2, X34): ${guardToolTime(journalPath).line}`); // after the turn; throws over the bound
+    note('PASS: built from a brief in one create, read back, and drawn whole in the editor');
   } catch (error) {
     failure = error;
     note(`FAILED: ${error instanceof Error ? error.message : String(error)}`);
@@ -409,7 +300,7 @@ test('the agent builds a deck from a brief; its stale deck-wide publish is refus
     expect(compareA15(a15First.keys, a15After.keys, ours).breach, 'no project of the run’s scratch in the owner file (A-15)').toEqual([]);
     expect(spend.accounted, 'within the cap').toBeLessThanOrEqual(CAP_USD);
     if (failure === null) {
-      expect(spend.receipts.length, 'a passing run has the engine’s receipt for each turn').toBeGreaterThanOrEqual(4);
+      expect(spend.receipts.length, 'a passing run has the engine’s receipt for its turn').toBeGreaterThanOrEqual(1);
       expect(spend.settled, 'the last receipt came after the last prompt').toBe(true);
     }
   }

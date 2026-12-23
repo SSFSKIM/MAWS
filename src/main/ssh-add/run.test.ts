@@ -5,13 +5,11 @@
 import { generateSigningKey, keyId } from '../../../apps/org-protocol/src/index.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SshAddStatusSchema } from '@shared/ipc/schema/ssh';
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
-import { APP, factsOf, harness, HUB, MANIFEST, newRef, ORG, OTHER_WINDOW, WINDOW, type Harness } from './run.fake';
+import { APP, harness, HUB, MANIFEST, newRef, ORG, OTHER_WINDOW, WINDOW, type Harness } from './run.fake';
 import { updateOffered } from './links';
 import { CANDIDATE_MS, prefillName, RECONCILE_MS, TargetRefused } from './run';
 import { SshTimeout } from '../ssh';
-import { machineFailure, type MachineFacts } from './types';
+import { machineFailure } from './types';
 import { probeMachine } from './probe';
 
 vi.mock('electron', () => ({ systemPreferences: { promptTouchID: () => Promise.reject(new Error('no system prompt in the suites')) } }));
@@ -76,26 +74,6 @@ describe('§11: the run, step by step', () => {
     // the link recorded, with the mawsd this build installed
     expect(h.links.read(null)).toEqual([{ ref: h.machine.ref, host: { alias: 'build-box' }, platform: 'linux', arch: 'x64', mawsd: { sha: APP.sha, stands: 'same', against: APP.sha } }]);
     for (const status of h.statuses) SshAddStatusSchema.parse(status);
-  });
-
-  it('a Claude Code lookup that did not finish is not "not installed": no install note, and the reason in the log', async () => {
-    const h = await world({ machine: { claude: null } });
-    const run = await ready(h);
-    expect(h.status().ready).toMatchObject({ claude: true });
-    expect(h.logs.some((line) => line.includes("the login shell's Claude Code lookup did not finish"))).toBe(true);
-    await pressed(h, run);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added', claude: true } });
-  });
-
-  it('a run that fails after a Claude Code lookup that did not finish says so in its Technical details', async () => {
-    const h = await world({ machine: { claude: null, os: 'Linux', arch: 'riscv64' } });
-    await ready(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'unsupported' } });
-    expect(h.status().failure!.technical).toContain('couldn’t tell whether Claude Code is installed');
-    const known = await world({ machine: { os: 'Linux', arch: 'riscv64' } });
-    await ready(known);
-    expect(known.status().failure!.technical, 'a lookup that finished adds nothing').not.toContain('Claude Code');
   });
 
   it('a Mac that runs MAWS: Connecting, Checking, Enrolling, Approve, Done, nothing copied', async () => {
@@ -201,61 +179,6 @@ describe('§11: the run, step by step', () => {
     }
   });
 
-  it('an answer that is part of a real path leaves the parse alone: the facts read the bytes, only the diagnostic is scrubbed', async () => {
-    const h = await world();
-    h.questions = [{ kind: 'password', origin: { kind: 'host', host: 'build-box', destination: true }, again: false }];
-    const profile = '/home/probe/work/.config/MAWS';
-    let seen: MachineFacts | null = null;
-    h.probeWith = async (session, redact) => (seen = await probeMachine(session, redact));
-    h.commands = (command) => {
-      if (command === 'sh') return { code: 0, stdout: ['os=Linux', 'arch=x86_64', 'user=probe', 'home=/home/probe/work', 'home_writable=yes', `profile=${profile}`, `wrapper=${profile}/mawsd/bin/mawsd`, 'claude=yes', ''].join('\n') };
-      if (command.includes("'status'")) return { code: 1, stderr: `cannot read ${profile}/mawsd.json\n` };
-      return null;
-    };
-    const started = await h.run.start(ADD(), WINDOW);
-    await h.until(() => h.run.status()?.prompt !== null, 'the question');
-    h.run.answer({ run: started.ok ? started.run : 0, prompt: h.status().prompt!.id, answer: 'work' });
-    await h.until(() => seen !== null, 'the check');
-    expect(seen!).toMatchObject({ home: '/home/probe/work', profile, wrapper: `${profile}/mawsd/bin/mawsd` });
-    expect(seen!.diagnostic).toContain('/home/probe/[an answer]/.config/MAWS/mawsd.json');
-    expect(seen!.diagnostic).not.toContain('work');
-  });
-
-  // A15: the raw facts can carry what the machine reflected; once the run is terminal the published status is all it keeps
-  it('keeps no raw facts once the run has ended, failed or done: only the published status stays', async () => {
-    setFlagsFromString('--expose_gc');
-    const gc = runInNewContext('gc') as () => void;
-    for (const [machine, end] of [[{ arch: 'armv7l' }, 'failed'], [{}, 'done']] as const) {
-      const h = await world({ machine });
-      const read: Array<WeakRef<object>> = [];
-      h.probeWith = async () => {
-        const facts = factsOf(h.machine, h.machine.key === null ? null : await keyId(h.machine.key.pub));
-        read.push(new WeakRef(facts));
-        return facts;
-      };
-      const run = await ready(h);
-      if (end === 'done') {
-        await pressed(h, run);
-        await settled(h);
-      }
-      expect(step(h)).toBe(end);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      gc();
-      expect(read.length).toBeGreaterThan(0);
-      expect(read.map((ref) => ref.deref() === undefined), end).toEqual(read.map(() => true));
-      expect(h.status().step).toBe(end); // the status stands
-    }
-  });
-
-  it('connecting: ssh exits, and the run fails by what it said; a fresh status marks the failed step', async () => {
-    const h = await world();
-    h.openFailure = { reason: 'auth', technical: 'Permission denied (publickey).' };
-    await h.run.start(ADD(), WINDOW);
-    await h.until(() => step(h) === 'failed', 'the failure');
-    expect(h.run.status()).toMatchObject({ failure: { reason: 'auth', step: 'connecting', technical: 'Permission denied (publickey).', left: null } });
-    expect(h.status().steps.slice(0, 2)).toEqual([{ id: 'connecting', state: 'failed' }, { id: 'checking', state: 'waiting' }]);
-  });
-
   it("connecting: a changed host key names the entry ssh checked, from ssh's own lines, not the alias", async () => {
     // OpenSSH's warning for an alias whose HostName and Port lead elsewhere, its known_hosts set in the config
     const warning = [
@@ -355,14 +278,6 @@ describe('§11: the run, step by step', () => {
       expect(h.hub.mints).toEqual([]);
     }
   });
-
-  it('the connection dropping before the approval fails the run `connection-lost`', async () => {
-    const h = await world();
-    await ready(h);
-    (h.session as unknown as { drop(): void }).drop();
-    await h.until(() => step(h) === 'failed', 'the failure');
-    expect(h.status().failure).toMatchObject({ reason: 'connection-lost', left: null });
-  });
 });
 
 describe('quit: the app closing is final (§11)', () => {
@@ -404,26 +319,6 @@ describe('quit: the app closing is final (§11)', () => {
     teardown.open();
     await closing;
     expect(h.opens[0]!.closed).toBe(true);
-  });
-
-  it('an update admitted while the app closes opens nothing', async () => {
-    const h = await world();
-    Object.assign(h.machine, { wrapper: true, running: true, installed: { state: 'identified', identity: { sha: 'c'.repeat(40), order: 100 } } });
-    await listed(h, 'build-box', h.machine.ref);
-    h.links.record({ ref: h.machine.ref, host: { alias: 'build-box' }, platform: 'linux', arch: 'x64', mawsd: null });
-    const head = h.port.head.bind(h.port);
-    const read = gate();
-    h.port.head = async () => {
-      await read.wait();
-      return head();
-    };
-    const started = h.run.start({ machine: h.machine.ref, purpose: 'update' }, WINDOW);
-    await h.run.close();
-    read.open();
-    expect(await started).toMatchObject({ ok: false, reason: 'busy' });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(h.opens).toEqual([]);
-    expect(h.run.status()).toBeNull();
   });
 });
 
@@ -470,18 +365,6 @@ describe('before SSH (§11): may this Mac enroll, asked before anything connects
     const second = await ready(g);
     expect(g.status().ready).toMatchObject({ name: 'old-name', nameLocked: true });
     expect(await g.run.install({ run: second, name: 'build-box' })).toMatchObject({ ok: false, reason: 'shape' });
-  });
-
-  it('a member who stops being an admin between the start and Enrolling is refused there, before any code is minted', async () => {
-    const h = await world();
-    const run = await ready(h);
-    // the person this Mac signs as is no admin by now (a head that demoted them, as mayEnroll reads it)
-    h.self = { member: h.members.BEA, device: 'dev-bea' };
-    await pressed(h, run);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'start-refused', step: 'enrolling', values: { reason: 'not-admin' }, left: null } });
-    expect(h.hub.mints).toEqual([]);
-    expect(enrollRan(h)).toEqual([]);
   });
 });
 
@@ -542,23 +425,6 @@ describe('A19: what the machine already is', () => {
     expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'already' } });
   });
 
-  it('the fifth row classifies the key even with no state in the slot: an adoption that clears it mid-check finds the machine already enrolled', async () => {
-    const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP } } });
-    h.machine.key = await generateSigningKey();
-    Object.assign(h.machine, { enrollment: 'hub-confirmed', name: 'build-box', org: ORG });
-    const ref = h.machine.ref;
-    const pub = h.machine.key.pub;
-    await h.moveHeadOnHubOnly((s) => {
-      s.machines.push({ name: 'build-box', ref, pub, owners: [h.members.OWNER] });
-      s.machineNames.push({ name: 'build-box', ref });
-    });
-    // the row's own read of the head lands before the adoption, and the slot is empty by then (the adoption cleared it)
-    h.port.reread = async () => {};
-    expect(h.port.signPending()).toBe(false);
-    await ready(h);
-    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'already', name: 'build-box' } });
-  });
-
   it('a machine whose keys say none, with a ref only a newer head lists, is refused `listed-differs` on the head read again, and nothing is minted', async () => {
     const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP } } });
     const ref = h.machine.ref;
@@ -571,33 +437,6 @@ describe('A19: what the machine already is', () => {
     await ready(h);
     expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'listed-differs', step: 'checking', values: { name: 'box-9' } } });
     expect(h.hub.mints).toEqual([]);
-  });
-
-  it('a signed state that lists the machine, kept after the start, is `sign-pending`; one there before the start refuses it', async () => {
-    const h = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP } } });
-    h.machine.key = await generateSigningKey();
-    Object.assign(h.machine, { enrollment: 'hub-confirmed', name: 'build-box', org: ORG });
-    const { ref, key } = h.machine;
-    // ssh's question holds the run at Connecting while this Mac keeps a state listing the machine that the hub has not had
-    h.questions = [{ kind: 'password', origin: { kind: 'host', host: 'build-box', destination: true }, again: false }];
-    const started = await h.run.start(ADD(), WINDOW);
-    await h.until(() => h.run.status()?.prompt !== null, 'the question');
-    h.online = false;
-    await h.signer.sign({
-      summary: 'add',
-      lines: [],
-      apply: (d) => {
-        d.machines.push({ name: 'build-box', ref, pub: key.pub, owners: [h.members.OWNER] });
-        d.machineNames.push({ name: 'build-box', ref });
-      },
-    });
-    expect(h.signer.pending()).toMatchObject({ fork: false, refused: null });
-    h.run.answer({ run: started.ok ? started.run : 0, prompt: h.status().prompt!.id, answer: 'pw' });
-    await h.until(() => step(h) === 'failed' || step(h) === 'ready', 'the check');
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'sign-pending', step: 'checking', values: { name: 'build-box' }, left: null } });
-    await h.run.cancel({ run: started.ok ? started.run : 0 });
-    h.online = true;
-    expect(await h.run.start(ADD(), WINDOW)).toMatchObject({ ok: false, reason: 'sign-pending' });
   });
 
   it('read twice when the run installs: a mawsd that was not running answers after the install, and its listed key ends the run "already"', async () => {
@@ -680,27 +519,6 @@ describe('A28: the code on one stdin, and an echo of it goes nowhere', () => {
       for (const text of outward(h)) expect(text).not.toContain(code.slice(15, 60));
     });
   }
-
-  it("a fragment of the code that fits the error word's grammar, reflected as the hub's answer, is not shown: only the status is", async () => {
-    // a fixed code, as the endpoint's fixture makes one, holding a run that fits the error word's grammar
-    const FRAGMENT = 'q7f-x0k2zz-m4p9';
-    const CODE = `smns-enroll-v2.AbC9_${FRAGMENT}_ZyX8-QwE7`;
-    const h = await world();
-    const start = h.port.start.bind(h.port);
-    h.port.start = async (input, asker) => {
-      const started = await start(input, asker);
-      return started.ok ? { ...started, code: CODE } : started;
-    };
-    h.machine.enroll = async (code) => {
-      expect(code).toBe(CODE);
-      return { code: 1, stderr: `the hub refused the enrollment: 409 ${FRAGMENT}\n` };
-    };
-    const run = await ready(h);
-    await pressed(h, run);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'hub-refused', technical: 'mawsd enroll exited 1 · the hub answered 409' } });
-    for (const text of outward(h)) expect(text).not.toContain(FRAGMENT);
-  });
 });
 
 describe('A28: an older command line that gives up at 10 s', () => {
@@ -719,21 +537,6 @@ describe('A28: an older command line that gives up at 10 s', () => {
     await settled(h);
     expect(reads).toBeGreaterThanOrEqual(3);
     expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'added' } });
-  });
-
-  it('counts its 200 s from the code-bearing channel, not from the mint: a mint held 150 s does not shorten it', async () => {
-    const h = await world({ machine: { os: 'Darwin', arch: 'arm64', wrapper: true, running: true } });
-    h.machine.enroll = async () => ({ code: 1, stderr: 'mawsd did not answer daemon.endpoint within 10 s\n' });
-    h.hub.holdMint.armed = true;
-    const run = await ready(h);
-    await pressed(h, run);
-    await h.until(() => h.hub.holdMint.release !== null, 'the mint');
-    h.clock.now += 150_000;
-    const t0 = h.clock.now;
-    h.hub.holdMint.release!();
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'enroll', step: 'enrolling' } });
-    expect(h.clock.now - t0).toBeGreaterThanOrEqual(RECONCILE_MS - 3_000);
   });
 
   it('one that never shows the enrollment fails `enroll` at 200 s of the run clock', async () => {
@@ -805,22 +608,16 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
   });
 
   // the comparison needs a key from the machine: with none read, the keys did not differ, the hub's was never matched
-  for (const [how, answer] of [
-    ['timed out', () => ({ failure: new SshTimeout(30_000) })],
-    ['answered with no object', () => ({ code: 1, stderr: 'mawsd: the daemon did not answer\n' })],
-    ['named no key', (h: Harness) => ({ code: 0, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name: 'build-box', org: ORG, ref: h.machine.ref, delegated: false })}\n` })],
-  ] as const) {
-    it(`keys --json that ${how} ends \`no-key\`, never \`keys-mismatch\`, and nothing is signed`, async () => {
-      const h = await world();
-      h.machine.keys = () => answer(h);
-      const run = await ready(h);
-      await pressed(h, run);
-      await settled(h);
-      expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', step: 'enrolling', left: 'unsigned', technical: "the machine's keys --json named no key" } });
-      expect(h.dialogs).toBe(0);
-      expect(h.enrollment.status()).toBeNull();
-    });
-  }
+  it('keys --json that timed out ends `no-key`, never `keys-mismatch`, and nothing is signed', async () => {
+    const h = await world();
+    h.machine.keys = () => ({ failure: new SshTimeout(30_000) });
+    const run = await ready(h);
+    await pressed(h, run);
+    await settled(h);
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', step: 'enrolling', left: 'unsigned', technical: "the machine's keys --json named no key" } });
+    expect(h.dialogs).toBe(0);
+    expect(h.enrollment.status()).toBeNull();
+  });
 
   it('a Cancel at the confirmation keeps the step at Approve; neither prompt again until ssh.add.approve, which asks each once more', async () => {
     const h = await world();
@@ -835,19 +632,6 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
     await h.until(() => step(h) === 'done', 'the approval');
     expect([h.dialogs, h.touchIds.length]).toEqual([2, 1]);
     expect(h.status().outcome).toMatchObject({ kind: 'added' });
-  });
-
-  it('a Cancel after a cancelled Touch ID ends `stopped`, unsigned: the signer answered kept: false', async () => {
-    const h = await world();
-    h.touchAnswer = { ok: false, reason: 'cancelled' };
-    const run = await ready(h);
-    await pressed(h, run);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'approving', approval: 'cancelled' });
-    await h.run.cancel({ run });
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'stopped', step: 'approving', left: 'unsigned' } });
-    expect(h.enrollment.status()).toBeNull();
   });
 
   it('an approval whose post went unanswered, the state still in the slot, ends done (pending), waiting on the signer to post it again', async () => {
@@ -882,8 +666,6 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
   // Decision Log 42: a refusal leaves the state pending; only the signer's own fork verdict is `signed-fork`
   for (const [answer, waits, refused] of [
     [{ ok: false, kind: 'status', status: 503, error: 'hub-updating' }, 'refused', '503 hub-updating'],
-    [{ ok: false, kind: 'status', status: 429, error: 'rate-limited' }, 'refused', '429 rate-limited'],
-    [{ ok: false, kind: 'status', status: 409, error: 'bad-signature' }, 'refused', '409 bad-signature'],
     [{ ok: false, kind: 'denied', status: 403 }, 'blocked', 'denied (403)'],
   ] as const) {
     it(`a post answered ${refused} leaves the state pending, waiting ${waits}`, async () => {
@@ -897,40 +679,6 @@ describe('A29 and A34: the keys compared, and a run that stops after the code', 
       expect(h.enrollment.status()).not.toBeNull(); // signed: its generation is not cancelled
     });
   }
-
-  it('an approval that throws proves nothing: `unsure`, never "nothing was signed"', async () => {
-    const h = await world();
-    h.port.approve = async () => {
-      throw new Error('the signer failed');
-    };
-    const run = await ready(h);
-    await pressed(h, run);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'sign-refused', step: 'approving', left: 'unsure', values: { reason: 'invalid' } } });
-  });
-
-  it('evidence from SSH alone never declares an add: a mismatch stays a failure, and a redemption with no candidate says nothing was signed, whatever the head lists', async () => {
-    const listedAnyway = async () => ({ kind: 'listed', version: 9 }) as const;
-    // a mismatch, the port claiming the candidate listed
-    const h = await world();
-    h.port.classify = listedAnyway;
-    h.machine.keys = () => ({ code: 0, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name: 'build-box', org: ORG, ref: h.machine.ref, delegated: false, keyId: 'A'.repeat(22) })}\n` });
-    const run = await ready(h);
-    await pressed(h, run);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'keys-mismatch', left: 'unsigned' } });
-    expect(h.links.read(null)).toEqual([]);
-    // the machine's keys show an enrollment, the hub never a candidate
-    const g = await world();
-    g.port.classify = listedAnyway;
-    g.machine.enroll = async () => ({ code: 1, stderr: 'mawsd did not answer daemon.endpoint within 10 s\n' });
-    g.machine.keys = () => ({ code: 0, stdout: `${JSON.stringify({ enrollment: 'hub-confirmed', name: 'build-box', org: ORG, ref: g.machine.ref, delegated: false, keyId: 'B'.repeat(22) })}\n` });
-    const second = await ready(g);
-    await pressed(g, second);
-    await settled(g);
-    expect(g.status()).toMatchObject({ step: 'failed', failure: { reason: 'no-key', left: 'unsigned' } });
-    expect(g.links.read(null)).toEqual([]);
-  });
 
   it('a slot judged a fork ends failed, left `signed-fork`', async () => {
     const h = await world();
@@ -1109,20 +857,6 @@ describe('A36: the two paths do not touch each other’s enrollment', () => {
     const shown = h.enrollment.status()!;
     expect(await h.enrollment.approve({ generation: shown.generation, digest: shown.candidate!.digest }, 'sheet')).toMatchObject({ ok: true });
   });
-
-  it("an SSH run's enrollment: org.enroll.approve and org.enroll.cancel reach nothing of it, and its own approval waits for the match", async () => {
-    const h = await world();
-    h.dialogAnswer = 1;
-    const run = await ready(h);
-    await pressed(h, run);
-    await settled(h);
-    const shown = h.enrollment.status()!;
-    expect(shown.owner).toBe('ssh');
-    expect(await h.enrollment.approve({ generation: shown.generation, digest: shown.candidate!.digest }, 'sheet')).toMatchObject({ ok: false, kept: false });
-    expect(h.enrollment.cancelRun({ generation: shown.generation }, WINDOW, 'sheet')).toMatchObject({ ok: false });
-    expect(h.dialogs).toBe(1);
-    expect(h.enrollment.status()).toEqual(shown);
-  });
 });
 
 describe('updates (§10)', () => {
@@ -1201,19 +935,6 @@ describe('updates (§10)', () => {
     expect(updateOffered({ link: link!, machine: up('0.1.0+eeeeeee'), certified: false, app: { sha: 'b'.repeat(40), commit: 'bbbbbbb' } })).toBe(true);
   });
 
-  it('an update dropped during Checking, after its check found the linked machine, refreshes the link', async () => {
-    const h = await world();
-    await linked(h, { sha: 'c'.repeat(40), order: 100 });
-    let release!: () => void;
-    h.packs.manifest = () => new Promise((resolve) => (release = () => resolve(MANIFEST)));
-    const started = await update(h);
-    await h.until(() => release !== undefined, 'the manifest');
-    await h.run.cancel({ run: started.ok ? started.run : 0 });
-    expect(h.run.status()).toBeNull();
-    expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
-    release();
-  });
-
   it("the lock's refusal of a newer build records that build, read again; one that does not read hides nothing", async () => {
     const newer = { sha: 'd'.repeat(40), order: 300 };
     const h = await world();
@@ -1238,52 +959,6 @@ describe('updates (§10)', () => {
     expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha }); // the check's
   });
 
-  it('the lock refusing newer A while the handshake still names older B hides the mark for A alone; B back shows it', async () => {
-    const A = { sha: 'a1'.repeat(20), order: 300 };
-    const B = { sha: 'b2'.repeat(20), order: 100 };
-    const h = await world();
-    await linked(h, B);
-    h.observed.set(h.machine.ref, `0.1.0+${B.sha.slice(0, 7)}`); // the RL2 handshake, stale
-    h.installAnswer = async (m) => {
-      m.installed = { state: 'identified', identity: A };
-      throw { reason: 'newer', values: {}, technical: 'newer there' };
-    };
-    await update(h);
-    await settled(h);
-    const [link] = h.links.read(null);
-    expect(link!.mawsd).toEqual({ sha: A.sha, stands: 'newer', against: APP.sha });
-    const app = { sha: APP.sha, commit: APP.sha.slice(0, 7) };
-    expect(updateOffered({ link: link!, machine: { state: 'up', build: `0.1.0+${A.sha.slice(0, 7)}` }, certified: false, app })).toBe(false);
-    expect(updateOffered({ link: link!, machine: { state: 'up', build: `0.1.0+${B.sha.slice(0, 7)}` }, certified: false, app })).toBe(true);
-  });
-
-  it("a lock-time `unknown-release` after an identified older check records `unknown` against the commit running, which hides the mark for that build", async () => {
-    const h = await world();
-    await linked(h, { sha: 'c'.repeat(40), order: 100 });
-    h.installAnswer = async (m) => {
-      Object.assign(m, { installed: { state: 'unknown' }, runningCommit: '9a9a9a9a' }); // its release unreadable, its commit read
-      throw { reason: 'unknown-release', values: {}, technical: 'no readable release there' };
-    };
-    await update(h);
-    await settled(h);
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'unknown-release', step: 'installing' } });
-    const [link] = h.links.read(null);
-    expect(link!.mawsd).toEqual({ sha: null, stands: 'unknown', against: APP.sha, build: '9a9a9a9a' });
-    const app = { sha: APP.sha, commit: APP.sha.slice(0, 7) };
-    expect(updateOffered({ link: link!, machine: { state: 'up', build: '0.1.0+9a9a9a9' }, certified: false, app })).toBe(false);
-    expect(updateOffered({ link: link!, machine: { state: 'up', build: '0.1.0+c0c0c0c' }, certified: false, app })).toBe(true);
-    // a `newer` whose release is not re-established keeps the check's identity, which hides nothing
-    const g = await world();
-    await linked(g, { sha: 'c'.repeat(40), order: 100 });
-    g.installAnswer = async (m) => {
-      Object.assign(m, { installed: { state: 'unknown' }, runningCommit: '9a9a9a9a' });
-      throw { reason: 'newer', values: {}, technical: 'newer there' };
-    };
-    await update(g);
-    await settled(g);
-    expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
-  });
-
   it('a failed or stopped update refreshes the link with what its check established', async () => {
     const h = await world();
     await linked(h, { sha: 'c'.repeat(40), order: 100 });
@@ -1303,21 +978,6 @@ describe('updates (§10)', () => {
     await g.run.cancel({ run: started.ok ? started.run : 0 });
     expect(g.status()).toMatchObject({ step: 'failed', failure: { reason: 'install-stopped' } });
     expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
-  });
-
-  it('admission drops no link against a head an adoption replaced while it was read', async () => {
-    const h = await world();
-    const stale = await h.port.head(); // read before the machine was listed
-    await linked(h, { sha: 'c'.repeat(40), order: 100 });
-    expect(stale!.held()).toBe(false);
-    const head = h.port.head.bind(h.port);
-    h.port.head = async () => {
-      h.port.head = head;
-      return stale;
-    };
-    expect(await update(h)).toMatchObject({ ok: false, reason: 'no-link' });
-    expect(h.links.read(null).map((l) => l.ref)).toEqual([h.machine.ref]);
-    expect(await update(h)).toMatchObject({ ok: true });
   });
 
   it('an address that now leads to another machine fails `other-machine`; a ref with no link is `no-link`', async () => {

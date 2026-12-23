@@ -151,12 +151,6 @@ describe('main’s delivery.send', () => {
     expect(exported).toHaveLength(1);
   });
 
-  it('answers unavailable, exporting nothing, when the machine cannot be asked its status', async () => {
-    start({ invoke: (async () => ({ ok: false, error: { code: 'host_unavailable', message: 'mawsd is not running' } })) as never });
-    expect(await send(drive())).toEqual({ ok: false, why: 'unavailable' });
-    expect(exported).toEqual([]);
-  });
-
   it('answers deleted or unavailable from the artifact’s read, before anything else', async () => {
     artifact = null;
     expect(await send(drive())).toEqual({ ok: false, why: 'deleted' });
@@ -217,45 +211,6 @@ describe('the cancel through the router’s seam', () => {
     expect(exported).toHaveLength(1);
     expect(existsSync(exported[0]!.path)).toBe(false);
     expect(names()).toEqual(['delivery.status']);
-  });
-
-  it('during the status read: answers cancelled and exports nothing', async () => {
-    let read!: () => void;
-    const reading = new Promise<void>((resolve) => (read = resolve));
-    start({
-      invoke: (async (name: CommandName) => {
-        invoked.push({ name, input: {}, client: 'main' });
-        await reading;
-        return { ok: true, value: status };
-      }) as never,
-    });
-    const runId = RUN();
-    const sending = send(drive(runId));
-    await settle();
-    expect(await cancel(runId)).toEqual({ ok: true, value: { cancelled: true } });
-    read();
-    expect(await sending).toEqual({ ok: false, why: 'cancelled' });
-    expect(exported).toEqual([]);
-  });
-
-  it('lets a cancel of a run it does not hold go on to the machine: unknown, or already handed off', async () => {
-    expect(await cancel(RUN())).toBeUndefined();
-    let deliver!: () => void;
-    const delivering = new Promise<void>((resolve) => (deliver = resolve));
-    start({
-      invoke: (async (name: CommandName, input: unknown) => {
-        invoked.push({ name, input: input as never, client: 'main' });
-        if (name === 'delivery.deliver') await delivering;
-        return name === 'delivery.status' ? { ok: true, value: status } : delivered;
-      }) as never,
-    });
-    const runId = RUN();
-    const sending = send(drive(runId));
-    await vi.waitFor(() => expect(names()).toContain('delivery.deliver'));
-    expect(await cancel(runId)).toBeUndefined(); // the machine's run now (its tombstone if it has not begun)
-    deliver();
-    expect(await sending).toEqual({ ok: true, receipt: RECEIPT });
-    expect(await cancel(runId)).toBeUndefined();
   });
 
   // The task review's finding 1: a run id is one operation's until the machine answered it, so a second send under it

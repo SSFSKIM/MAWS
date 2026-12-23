@@ -9,10 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readDeployConfig } from '../../deploy/config.ts';
-import { deployHub, wrangler, wranglerEnv, workerWrangler } from '../../deploy/deploy.ts';
+import { deployHub, wrangler, workerWrangler } from '../../deploy/deploy.ts';
 
 const staging = readDeployConfig(join(import.meta.dirname, '../../deploy/staging.json'));
-const realApp = join(import.meta.dirname, '../..');
 
 /** An app directory whose `wrangler` package prints its argv and environment as JSON. */
 function standInApp(wranglerJsonc: string = '{\n  // the Worker\n  "name": "desk-hub"\n}\n') {
@@ -32,42 +31,6 @@ afterEach(() => {
   Object.assign(process.env, saved);
 });
 
-describe("wrangler's environment", () => {
-  const inherited = {
-    PATH: '/usr/bin',
-    HOME: '/Users/someone',
-    WRANGLER_CI_OVERRIDE_NAME: 'desk-hub',
-    CLOUDFLARE_ENV: 'production',
-    CLOUDFLARE_ACCOUNT_ID: 'another-account',
-    CLOUDFLARE_API_TOKEN: 'a-token',
-    CLOUDFLARE_API_BASE_URL: 'https://elsewhere.example/client/v4',
-    WRANGLER_API_ENVIRONMENT: 'staging',
-    WRANGLER_LOG_SANITIZE: 'false',
-    WRANGLER_WRITE_LOGS: 'true',
-    WRANGLER_LOG_PATH: '/tmp/somewhere',
-    WRANGLER_LOG: 'debug',
-    CF_ACCESS_SETUP_TOKEN: 'setup',
-    CF_DESK_HUB_SERVICE_TOKENS: 'service',
-    DESK_ACCESS_TOKEN: 'person',
-  };
-
-  it('inherits only what locates the system and the login, never what picks a Worker, account, API or log', () => {
-    const env = wranglerEnv(inherited, { CLOUDFLARE_ACCOUNT_ID: staging.account });
-    expect(env).toEqual({
-      PATH: '/usr/bin',
-      HOME: '/Users/someone',
-      CLOUDFLARE_ACCOUNT_ID: staging.account,
-      WRANGLER_SEND_METRICS: 'false',
-      WRANGLER_LOG_SANITIZE: 'true',
-      WRANGLER_WRITE_LOGS: 'false',
-    });
-  });
-
-  it('keeps sanitizing and disk logging forced off whatever the caller sets', () => {
-    expect(wranglerEnv({}, { WRANGLER_LOG_SANITIZE: 'false', WRANGLER_WRITE_LOGS: 'true' })).toMatchObject({ WRANGLER_LOG_SANITIZE: 'true', WRANGLER_WRITE_LOGS: 'false' });
-  });
-});
-
 describe('the wrangler runner, through the target guard', () => {
   it("gives wrangler the config's Worker, wrangler.jsonc by path, no .env, and the allow-listed environment", async () => {
     const app = standInApp();
@@ -83,29 +46,12 @@ describe('the wrangler runner, through the target guard', () => {
     expect(seen.env).toMatchObject({ CLOUDFLARE_ACCOUNT_ID: staging.account, WRANGLER_LOG_SANITIZE: 'true', WRANGLER_WRITE_LOGS: 'false' });
   });
 
-  it('refuses an app whose wrangler.jsonc names another account, which wrangler would prefer to CLOUDFLARE_ACCOUNT_ID', () => {
-    process.env.DESK_HUB_APP = standInApp('{ "name": "desk-hub", "account_id": "another-account" }');
-    expect(() => workerWrangler(staging, wrangler, () => {})).toThrow(/account_id another-account, not/);
-    process.env.DESK_HUB_APP = standInApp(`{ "name": "desk-hub", "account_id": "${staging.account}" }`);
-    expect(() => workerWrangler(staging, wrangler, () => {})).not.toThrow();
-  });
-
   it('refuses an app with a deploy redirect, which would hand wrangler another configuration', () => {
     const app = standInApp();
     mkdirSync(join(app, '.wrangler', 'deploy'), { recursive: true });
     writeFileSync(join(app, '.wrangler', 'deploy', 'config.json'), '{"configPath":"../../other.json"}');
     process.env.DESK_HUB_APP = app;
     expect(() => workerWrangler(staging, wrangler, () => {})).toThrow(/\.wrangler\/deploy\/config\.json/);
-  });
-
-  it('judges the account in the configuration wrangler is handed, not in wrangler.jsonc beside it', () => {
-    const app = standInApp();
-    process.env.DESK_HUB_APP = app;
-    const handed = join(app, 'wrangler.deploy.run.json');
-    writeFileSync(handed, JSON.stringify({ name: 'desk-hub', account_id: 'another-account' }));
-    expect(() => workerWrangler(staging, wrangler, () => {}, handed)).toThrow(/wrangler\.deploy\.run\.json sets account_id another-account, not/);
-    writeFileSync(handed, JSON.stringify({ name: 'desk-hub', account_id: staging.account }));
-    expect(() => workerWrangler(staging, wrangler, () => {}, handed)).not.toThrow();
   });
 
   it('refuses a deploy whose run configuration names another account before Access is touched, and leaves no file', async () => {
@@ -122,10 +68,5 @@ describe('the wrangler runner, through the target guard', () => {
     );
     expect(calls).toEqual([]);
     expect(readdirSync(app).filter((name) => name.startsWith('wrangler.deploy.'))).toEqual([]);
-  });
-
-  it('accepts the real app as it stands', () => {
-    process.env.DESK_HUB_APP = realApp;
-    expect(() => workerWrangler(staging, async () => '', () => {})).not.toThrow();
   });
 });

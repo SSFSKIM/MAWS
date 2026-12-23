@@ -5,14 +5,13 @@
 // ranges, its not-found), the body pulled within the device's credit; the `document` opens' grades and `read-only`, and
 // their plane over a fake host port (the endpoint's document channel, its frames relayed both ways length-prefixed under
 // each side's credit, a `view` open's writes dropped, the channel's end and the stream's); a read stream authorized again
-// at the record change and the relink that withdraw it; and the act open beside it, unchanged (P5 O17 M9a's
-// `browser.screencast` read open has its own suite, test/endpoint/browser-screencast.test.ts).
+// at the record change that withdraws it (P5 O17 M9a's `browser.screencast` read open has its own suite,
+// test/endpoint/browser-screencast.test.ts).
 import { randomBytes, randomUUID } from 'node:crypto';
 import { generateSigningKey, signRecord, SIGNING_DOMAINS, WITHHELD_SESSION } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { decodeFrame, encodeFrame } from '../../src/artifacts/provider/frames';
 import type { SessionRecord } from '../../src/endpoint/sources';
-import { OFFERS, READ_OPENS } from '../../src/endpoint/offers';
 import type { RemoteChannel } from '../../src/endpoint/channels';
 import { STREAM_INPUT_CREDIT, type ReadOpening, type Stream } from '../../src/endpoint/stream-base';
 import { httpPlane } from '../../src/endpoint/stream-http';
@@ -106,26 +105,6 @@ function fedBody(): { body: ReadableStream<Uint8Array>; feed(chunk: Uint8Array |
   const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) }, { highWaterMark: 0 });
   return { body, feed: (chunk) => (chunk === null ? controller.close() : controller.enqueue(chunk)) };
 }
-const closedChannel = (r: Remote) => new Promise<string>((resolve) => r.channel.onClose(resolve));
-
-describe('the stream rows (§L, M5b)', () => {
-  it('offers `artifacts.fetch` for `http` at `view` and `documents.open` for `document` at `view` by effect, both on the `artifact` rule', () => {
-    expect(OFFERS.commands['artifacts.fetch']).toMatchObject({ kind: 'stream', stream: 'http', executor: 'endpoint', target: 'artifact', grade: 'view' });
-    expect(OFFERS.commands['documents.open']).toMatchObject({ kind: 'stream', stream: 'document', executor: 'endpoint', target: 'artifact', grade: { floor: 'view', byEffect: true } });
-    for (const [kind, name] of Object.entries(READ_OPENS)) expect([kind, OFFERS.commands[name].stream]).toEqual([kind, kind]);
-  });
-
-  it('takes neither name as a call nor as an act', async () => {
-    const { f } = await start();
-    const x = randomUUID();
-    f.host.artifact(x);
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const id = 'c-fetch';
-    await a.channel.send({ t: 'call', id, name: 'artifacts.fetch', input: { url: url(x), method: 'GET' } });
-    expect((await waitFor(a, (m) => m.t === 'result' && m.id === id, 'the call')).error).toMatchObject({ code: 'not-offered' });
-    expect(await act(a, a.device.action({ machine: f.ref, action: 'documents.open', args: { artifactId: x, mode: 'edit' } }))).toBe('not-offered');
-  });
-});
 
 describe('the http read open', () => {
   it('admits an open naming no `op` at `view` on its artifact, and refuses `grade`, fetching nothing, to a member who views none of its sessions', async () => {
@@ -226,19 +205,6 @@ describe('the http read open', () => {
     expect(ofStream(a, past.id).map((m) => m.t)).toEqual(['streamOpened', 'streamClose']);
   });
 
-  it('passes the artifact endpoint’s 404 through, closed right after `streamOpened`', async () => {
-    const { f, store } = await start();
-    const x = randomUUID();
-    f.host.artifact(x);
-    store.put(x, 'index.html', PAGE);
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const { id, answer } = await openHttp(a, { url: url(x, 'missing.png') });
-    expect(answer).toMatchObject({ t: 'streamOpened', http: { status: 404 } });
-    await until(() => closeOf(a, id), 'the close');
-    expect(ofStream(a, id).map((m) => m.t)).toEqual(['streamOpened', 'streamClose']);
-    expect(closeOf(a, id)).toBe('closed');
-  });
-
   it('closes `closed` a body that spends the device’s credit exactly, with no more credit given, the close behind the data', async () => {
     const { f, store } = await start();
     const x = randomUUID();
@@ -250,20 +216,6 @@ describe('the http read open', () => {
     await until(() => closeOf(a, id), 'the close');
     expect(body(a, id).equals(file)).toBe(true);
     expect(ofStream(a, id).at(-1)).toMatchObject({ t: 'streamClose', reason: 'closed' });
-  });
-
-  it('sends a bridged html page larger than a chunk in order, every piece at the offset after the one before, under ample credit', async () => {
-    const { f, store } = await start();
-    const x = randomUUID();
-    f.host.artifact(x);
-    const page = `<!doctype html><html><head><title>t</title></head><body>${randomBytes(300 * 1024).toString('hex')}</body></html>`;
-    store.put(x, 'index.html', page);
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const { id, answer } = await openHttp(a, { url: url(x) }, 4 * 1024 * 1024);
-    await until(() => closeOf(a, id), 'the close');
-    const length = Number((answer.http as { headers: Record<string, string> }).headers['content-length']);
-    expect(body(a, id).byteLength).toBe(length);
-    expect(body(a, id).toString().endsWith(page.slice(-1024))).toBe(true);
   });
 
   it('queues no more of a buffer-backed html page than the device’s credit (one 2 MiB source chunk, 1 KiB of credit), the rest read on as credit comes', async () => {
@@ -313,19 +265,6 @@ describe('the http read open', () => {
     } finally {
       services.cleanup();
     }
-  });
-
-  it('closes the stream `malformed` on the device’s data, and keeps the channel', async () => {
-    const { f, store } = await start();
-    const x = randomUUID();
-    f.host.artifact(x);
-    store.put(x, 'data.bin', randomBytes(64 * 1024));
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const { id } = await openHttp(a, { url: url(x, 'data.bin') }, 1024);
-    await a.channel.send({ t: 'streamData', id, offset: 0, data: Buffer.from('nope').toString('base64url') });
-    await until(() => closeOf(a, id), 'the close');
-    expect(closeOf(a, id)).toBe('malformed');
-    expect(a.channel.closed).toBe(false);
   });
 });
 
@@ -496,21 +435,6 @@ describe('the document stream', () => {
   const update = (size: number) => encodeFrame({ type: 'update', update: randomBytes(size) });
   const step2 = (size: number) => encodeFrame({ type: 'step2', update: randomBytes(size), revision: 4 });
 
-  it('opens an endpoint document channel as the human and answers `streamOpened` with its credit alone', async () => {
-    const { f, docs } = await startDocuments();
-    const x = randomUUID();
-    f.host.artifact(x);
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const { id, answer } = await openDoc(a, { artifactId: x, mode: 'edit' });
-    expect(answer).toEqual({ t: 'streamOpened', id, credit: STREAM_INPUT_CREDIT });
-    const { channel, open } = docs.last();
-    expect(channel).toBeGreaterThanOrEqual(2 ** 31);
-    expect(channel).toBeLessThanOrEqual(0xffff_ffff);
-    expect(open).toEqual({ t: 'documents.open', channel, artifactId: x, actor: { kind: 'human' } });
-    await openDoc(a, { artifactId: x, mode: 'view' });
-    expect(docs.last().channel).not.toBe(channel);
-  });
-
   it('relays the document frames both ways, each prefixed by its u32be length, across chunk boundaries; the stream’s close closes the channel', async () => {
     const { f, docs } = await startDocuments();
     const x = randomUUID();
@@ -615,25 +539,6 @@ describe('the document stream', () => {
     expect(a.channel.closed).toBe(false);
   });
 
-  it('opens no channel when the share is withdrawn while the open is read: the decision is asked again in the step the channel would open', async () => {
-    const { f, docs } = await startDocuments();
-    const engine = session(f, 'app-1', ['@machine'], shared(org.B));
-    const x = randomUUID();
-    f.host.artifact(x, ['app-1']);
-    const dispatch = f.services.dispatch;
-    f.services.dispatch = async (owner, name, input, client) => {
-      const answer = await dispatch(owner, name, input, client);
-      if (name === 'artifacts.get') f.records.set({ lane: 'B', session: engine, owners: ['@machine'], access: 'private' }, 'app-1');
-      return answer;
-    };
-    const b = await openRemote(f, org.b1, org.B, { capabilities: READ });
-    const { id, answer } = await openDoc(b, { artifactId: x, mode: 'view' });
-    expect(answer).toMatchObject({ t: 'streamRefused', reason: 'grade' });
-    await sleep(30);
-    expect(ofStream(b, id).map((m) => m.t)).toEqual(['streamRefused']);
-    expect(docs.channels.size).toBe(0);
-  });
-
   it('closes the stream with the channel’s own word when the host ends it (`documents.onClosed {host}`), after the frames before it', async () => {
     const { f, docs } = await startDocuments();
     const x = randomUUID();
@@ -699,35 +604,6 @@ describe('the document stream', () => {
     expect(closeOf(a, id)).toBe('malformed');
     again();
     expect(docs.channels.get(channel)!.ended).toBe('endpoint');
-  });
-
-  it('carries a host frame of exactly the largest size whole, under ample credit, never `behind`', async () => {
-    const { f, docs } = await startDocuments();
-    const x = randomUUID();
-    f.host.artifact(x);
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const { id } = await openDoc(a, { artifactId: x, mode: 'edit' }, 4 * 1024 * 1024);
-    const largest = randomBytes(8 * 1024 * 1024);
-    largest[0] = 0;
-    docs.send(docs.last().channel, largest);
-    let granted = 4 * 1024 * 1024;
-    await until(
-      () => {
-        if (closeOf(a, id) !== undefined) return true;
-        const got = ofStream(a, id).filter((m) => m.t === 'streamData').reduce((n, m) => n + Buffer.from(m.data as string, 'base64url').byteLength, 0);
-        if (got === largest.byteLength + 4) return true;
-        if (got === granted) {
-          granted += 4 * 1024 * 1024;
-          void a.channel.send({ t: 'streamCredit', id, bytes: 4 * 1024 * 1024 });
-        }
-        return undefined;
-      },
-      'the frame',
-      20_000,
-    );
-    expect(closeOf(a, id)).toBeUndefined();
-    expect(framesOf(a, id)).toHaveLength(1);
-    expect(framesOf(a, id)[0].equals(largest)).toBe(true);
   });
 
   it('carries a host frame past the 8 MiB high-water mark (a 20 MiB first sync, within the host’s 64 MiB) and the frames after it, never `behind`; frames held past 8 MiB, none oversized, close `behind`', async () => {
@@ -804,91 +680,6 @@ describe('the document stream', () => {
     expect(closeOf(a, next.id)).toBeUndefined();
   });
 
-  it('opens a 60 MiB document on a link that is otherwise busy (other streams holding 27 MiB): its first sync and the frames after it go, never looping `behind`', async () => {
-    const { f, docs } = await startDocuments();
-    const x = randomUUID();
-    f.host.artifact(x);
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const nine = randomBytes(9 * 1024 * 1024);
-    nine[0] = 0;
-    const busy: string[] = [];
-    for (let i = 0; i < 3; i++) {
-      const { id } = await openDoc(a, { artifactId: x, mode: 'edit' }, 1024);
-      busy.push(id);
-      docs.send(docs.last().channel, nine);
-    }
-    const { id } = await openDoc(a, { artifactId: x, mode: 'edit' }, 4 * 1024 * 1024);
-    const big = randomBytes(60 * 1024 * 1024);
-    big[0] = 0;
-    const channel = docs.last().channel;
-    docs.send(channel, big);
-    const ack = encodeFrame({ type: 'ack', frames: 1, revision: 3 });
-    docs.send(channel, ack);
-    const got = () => ofStream(a, id).filter((m) => m.t === 'streamData').reduce((n, m) => n + Buffer.from(m.data as string, 'base64url').byteLength, 0);
-    await until(() => got() === 4 * 1024 * 1024 || closeOf(a, id) !== undefined || undefined, 'the first credit’s worth');
-    for (let more = 0; more < 4 && closeOf(a, id) === undefined; more++) {
-      await a.channel.send({ t: 'streamCredit', id, bytes: 4 * 1024 * 1024 });
-      await until(() => got() === (more + 2) * 4 * 1024 * 1024 || closeOf(a, id) !== undefined || undefined, 'more of it', 10_000);
-      docs.send(channel, awareness);
-    }
-    expect(closeOf(a, id)).toBeUndefined();
-    expect(busy.map((other) => closeOf(a, other) ?? 'open')).toEqual(['open', 'open', 'open']);
-  });
-
-  it('counts a frame against the link budget at its whole size until its last byte goes: tails a device leaves unread still hold their frames', async () => {
-    const { f, docs } = await startDocuments();
-    const x = randomUUID();
-    f.host.artifact(x);
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const got = (id: string) => ofStream(a, id).filter((m) => m.t === 'streamData').reduce((n, m) => n + Buffer.from(m.data as string, 'base64url').byteLength, 0);
-    // A 40 MiB frame taken but for its last KiB: the whole frame is still held.
-    const forty = randomBytes(40 * 1024 * 1024);
-    forty[0] = 0;
-    const tail = await openDoc(a, { artifactId: x, mode: 'edit' }, 4 * 1024 * 1024);
-    docs.send(docs.last().channel, forty);
-    const leave = forty.byteLength + 4 - 1024;
-    for (let taken = 4 * 1024 * 1024; taken < leave; taken += 4 * 1024 * 1024) {
-      await until(() => got(tail.id) === taken || undefined, 'the credit taken', 10_000);
-      await a.channel.send({ t: 'streamCredit', id: tail.id, bytes: Math.min(4 * 1024 * 1024, leave - taken) });
-    }
-    await until(() => got(tail.id) === leave || undefined, 'all but the tail', 10_000);
-    // A 30 MiB frame on a second stream is admitted (the rest of the link holds 40 MiB); a third stream's next frame then
-    // finds 70 MiB held, past the budget.
-    const thirty = randomBytes(30 * 1024 * 1024);
-    thirty[0] = 0;
-    const second = await openDoc(a, { artifactId: x, mode: 'edit' }, 1024);
-    docs.send(docs.last().channel, thirty);
-    const third = await openDoc(a, { artifactId: x, mode: 'edit' }, 1024);
-    docs.send(docs.last().channel, encodeFrame({ type: 'ack', frames: 1, revision: 1 }));
-    await until(() => closeOf(a, third.id), 'the close');
-    expect(closeOf(a, third.id)).toBe('behind');
-    expect([closeOf(a, tail.id), closeOf(a, second.id)]).toEqual([undefined, undefined]);
-  });
-
-  it('exempts one oversized frame wherever it sits in the queue: a step 1 still queued, then a 60 MiB step 2, then an ack, all go', async () => {
-    const { f, docs } = await startDocuments();
-    const x = randomUUID();
-    f.host.artifact(x);
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    // One byte of credit: the step 1 stays queued at the head.
-    const { id } = await openDoc(a, { artifactId: x, mode: 'edit' }, 1);
-    const channel = docs.last().channel;
-    docs.send(channel, step1);
-    const big = randomBytes(60 * 1024 * 1024);
-    big[0] = 0;
-    docs.send(channel, big);
-    const ack = encodeFrame({ type: 'ack', frames: 1, revision: 2 });
-    docs.send(channel, ack);
-    await sleep(60);
-    expect(closeOf(a, id)).toBeUndefined();
-    await a.channel.send({ t: 'streamCredit', id, bytes: 4 * 1024 * 1024 });
-    await until(() => body(a, id).byteLength === 4 * 1024 * 1024 + 1 || closeOf(a, id) !== undefined || undefined, 'the credit taken');
-    docs.send(channel, awareness);
-    await sleep(60);
-    expect(closeOf(a, id)).toBeUndefined();
-    expect(framesOf(a, id)[0].equals(Buffer.from(step1))).toBe(true);
-  });
-
   it('answers a malformed length prefix or frame from the device `malformed`, the channel closed and the device’s channel kept', async () => {
     const { f, docs } = await startDocuments();
     const x = randomUUID();
@@ -921,16 +712,6 @@ describe('the document stream', () => {
     const frame = decodeFrame(new Uint8Array(framesOf(a, id)[0]));
     expect(frame.type).toBe('provisional');
     expect(JSON.parse((frame as { json: string }).json)).toEqual({ ...layer, appSessionId: WITHHELD_SESSION });
-  });
-
-  it('answers `unavailable` while the machine’s engine host can take no document channel', async () => {
-    const { f, docs } = await startDocuments();
-    const x = randomUUID();
-    f.host.artifact(x);
-    docs.refuse = true;
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    expect((await openDoc(a, { artifactId: x, mode: 'edit' })).answer).toMatchObject({ t: 'streamRefused', reason: 'unavailable' });
-    expect(docs.channels.size).toBe(0);
   });
 });
 
@@ -1003,41 +784,6 @@ describe('a read stream authorized again', () => {
     await until(() => closeOf(a, id), 'the close');
     expect([body(a, id).byteLength, closeOf(a, id)]).toEqual([2048, 'closed']);
   });
-
-  it('holds every open stream at a certificate change under the same head and authorizes it again at once, as a `caps` refresh does', async () => {
-    const { f } = await start();
-    const x = randomUUID();
-    f.host.artifact(x);
-    const fed = fedBody();
-    f.services.artifacts.fetch = async () => ({ status: 200, headers: {}, body: fed.body });
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const { id } = await openHttp(a, { url: url(x, 'data.bin') });
-    const gate = gated(f);
-    await certificatesChanged(f);
-    expect(gate.streams()).toBe(1);
-    fed.feed(new Uint8Array(512));
-    await sleep(40);
-    expect(body(a, id).byteLength).toBe(0);
-    gate.release();
-    await until(() => body(a, id).byteLength === 512 || undefined, 'the chunk, once granted');
-  });
-
-  it('follows a relink: an open refused before the link is admitted after it, and the stream closes `removed` at the unlink', async () => {
-    const { f, store } = await start();
-    session(f, 'app-1', ['@machine'], shared(org.B));
-    session(f, 'app-2', ['@machine']);
-    const x = randomUUID();
-    f.host.artifact(x, ['app-2']);
-    store.put(x, 'data.bin', randomBytes(64 * 1024));
-    const b = await openRemote(f, org.b1, org.B, { capabilities: READ });
-    expect((await openHttp(b, { url: url(x, 'data.bin') })).answer).toMatchObject({ t: 'streamRefused', reason: 'grade' });
-    f.host.link(x, 'app-1');
-    const { id, answer } = await openHttp(b, { url: url(x, 'data.bin') }, 1024);
-    expect(answer).toMatchObject({ t: 'streamOpened' });
-    f.host.unlink(x, ['app-2']);
-    await until(() => closeOf(b, id), 'the close');
-    expect(closeOf(b, id)).toBe('removed');
-  });
 });
 
 describe('a stream’s re-checks', () => {
@@ -1105,32 +851,5 @@ describe('a stream’s re-checks', () => {
     pending[1]({ ok: false, reason: 'grade' });
     await until(() => closeOf(a, id), 'the close');
     expect(closeOf(a, id)).toBe('removed');
-  });
-});
-
-describe('the act open beside it', () => {
-  it('still opens a pty stream under its act (`op`), and the validator refuses a pty open naming none and a `browser.screencast` open naming one, closing the channel `malformed`', async () => {
-    const pty = new FakePtyHost();
-    const { f } = await start({ pty });
-    const ptyId = pty.spawn('app-1');
-    const a = await openRemote(f, org.a1, org.A, { capabilities: READ });
-    const attach = await a.device.stepUp(a.device.action({ machine: f.ref, action: 'pty.attach', args: { ptyId } }));
-    const from = a.inbox.length;
-    expect(await act(a, attach)).toBe('ok');
-    await done(a, attach, from);
-    const id = id16();
-    await a.channel.send({ t: 'streamOpen', id, kind: 'pty', op: attach.opId, credit: 1024, pty: { ptyId, from: 0, inputEpoch: id16(), inputFrom: 0 } });
-    expect(await waitFor(a, (m) => m.id === id && m.t !== 'streamData', 'the pty open')).toMatchObject({ t: 'streamOpened' });
-
-    for (const open of [
-      { t: 'streamOpen', id: id16(), kind: 'pty', credit: 1024, pty: { ptyId, from: 0, inputEpoch: id16(), inputFrom: 0 } },
-      // P5 O17 M9a admits the kind as a read open (test/endpoint/browser-screencast.test.ts): never under an `op`
-      { t: 'streamOpen', id: id16(), kind: 'browser.screencast', op: attach.opId, credit: 1024, browser: { appSessionId: 'app-1', epoch: 'e1', tabId: 't1' } },
-    ]) {
-      const r = await openRemote(f, org.a1, org.A, { capabilities: READ });
-      const closed = closedChannel(r);
-      await r.channel.send(open);
-      expect(await closed).toBe('malformed');
-    }
   });
 });

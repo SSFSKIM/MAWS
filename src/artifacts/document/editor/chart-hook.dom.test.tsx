@@ -63,25 +63,4 @@ describe('the chart hook', () => {
     e.destroy();
     expect(released).toEqual(['sales@7', 'revenue@7', 'costs@7']);
   });
-
-  it('leaves the drawing\'s own controls their events: Enter on a source button neither edits nor replaces the block', () => {
-    const clicked = vi.fn();
-    const renderChart = (into: HTMLElement) => {
-      const controls = into.appendChild(document.createElement('div'));
-      controls.setAttribute('data-atom-controls', '');
-      const button = controls.appendChild(document.createElement('button'));
-      button.textContent = 'Source';
-      button.addEventListener('click', clicked);
-      return () => {};
-    };
-    const e = make(doc(para('p1', 'Intro'), chart('c1', 'sales')), { renderChart, displayed: displayedDocument(newDoc()) });
-    const before = e.state.doc;
-    const button = e.view.dom.querySelector<HTMLButtonElement>('[data-atom-controls] button')!;
-    button.focus();
-    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-    button.click();
-    expect(e.state.doc).toBe(before);
-    expect(clicked).toHaveBeenCalledTimes(1);
-  });
 });

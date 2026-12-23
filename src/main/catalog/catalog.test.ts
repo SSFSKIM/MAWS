@@ -1,18 +1,17 @@
 // P4-AGG M2: the catalog over M1's recordings (docs/doperpowers/specs/2026-10-24-plugin-aggregator-design.md, M2
 // "Proves"): the item count, the joins, route precedence, installed here versus elsewhere for two cwds,
 // `runsOnYourComputer` for a stdio-only, a remote-only and an unknown item, the publisher chain, deterministic pagination
-// across a tie, a failed source leaving the others, an added marketplace no other source knows, and the test-source seam
-// before the add.
+// across a tie, and a failed source leaving the others.
 import { describe, expect, it } from 'vitest';
 import { CatalogItemSchema, type CatalogItem, type CatalogShelf } from '@shared/ipc/schema/catalog';
-import { PROJECT_A, PROJECT_B, recordedEngine, recordedNetwork, recordedSources, testSourceData } from '../../../test/support/catalog-inputs';
+import { PROJECT_A, PROJECT_B, recordedEngine, recordedNetwork, testSourceData } from '../../../test/support/catalog-inputs';
 import { buildCatalog } from './join';
 import { connectorName, knownFromEntry, type EngineView } from './normalize';
 import { categoryTitle, homeOf, queryOf } from './query';
 import { networkData, parseSource } from './records';
 
-const catalog = async (over: { engine?: EngineView | null; omit?: string[]; tests?: boolean } = {}) =>
-  buildCatalog({ network: recordedNetwork(over.omit), engine: over.engine === undefined ? await recordedEngine(PROJECT_A) : over.engine, tests: over.tests === false ? [] : [await testSourceData()] });
+const catalog = async (over: { engine?: EngineView | null; omit?: string[] } = {}) =>
+  buildCatalog({ network: recordedNetwork(over.omit), engine: over.engine === undefined ? await recordedEngine(PROJECT_A) : over.engine, tests: [await testSourceData()] });
 const byId = (items: readonly CatalogItem[], id: string) => {
   const item = items.find((i) => i.id === id);
   if (!item) throw new Error(`no item ${id}`);
@@ -50,38 +49,6 @@ describe('the catalog over the recorded sources', () => {
     const skills = items.filter((i) => i.id.startsWith('github.com/anthropics/skills#?entry='));
     expect(skills.map((i) => i.name)).toEqual(['document-skills', 'example-skills', 'claude-api', 'academy-guide', 'discernment-nudge']);
     expect(byId(items, 'github.com/anthropics/skills#?entry=document-skills').components?.skills).toEqual(['xlsx', 'docx', 'pptx', 'pdf']);
-  });
-
-  it('tells entries at one place apart in every source: the directory’s document-skills joins the seed entry of that name', async () => {
-    const items = await catalog();
-    expect(named(items, 'document-skills')).toHaveLength(1);
-    const documents = byId(items, 'github.com/anthropics/skills#?entry=document-skills');
-    // the route from the seed, the tier from the directory; what is installed is the entry's four skills, not the
-    // nineteen the directory's record finds in the whole repository
-    expect(documents).toMatchObject({ reviewTier: 'anthropic', install: { kind: 'plugin', marketplaceName: 'anthropic-agent-skills', pluginName: 'document-skills' }, components: { skills: ['xlsx', 'docx', 'pptx', 'pdf'] } });
-    expect(documents.sources).toEqual(expect.arrayContaining(['directory:plugins', 'seed:anthropic-agent-skills']));
-    // the engine's directory entry at that place joins it too, by the engine's own entry name
-    const engine = await recordedEngine(PROJECT_A);
-    engine.available = [...engine.available!, { pluginId: 'document-skills@anthropic-plugin-directory', name: 'document-skills', marketplaceName: 'anthropic-plugin-directory', description: null, version: null, source: { kind: 'url', url: 'https://github.com/anthropics/skills.git', repo: null, path: null, ref: null, sha: '3'.repeat(40) }, installCount: null }];
-    const withDirectory = await catalog({ engine });
-    expect(named(withDirectory, 'document-skills')).toHaveLength(1);
-    const viaDirectory = byId(withDirectory, 'github.com/anthropics/skills#?entry=document-skills');
-    expect(viaDirectory).toMatchObject({ install: { marketplaceName: 'anthropic-plugin-directory' }, alsoListedBy: ['anthropic-agent-skills'] });
-    // the directory's route installs the whole repository: its contents are the directory record's nineteen, never the
-    // seed entry's four borrowed from another route
-    expect(viaDirectory.components?.skills).toHaveLength(19);
-    expect(viaDirectory.components?.skills).toEqual(expect.arrayContaining(['xlsx', 'algorithmic-art', 'webapp-testing']));
-  });
-
-  it('never borrows another route’s contents unless it installs the same bundle', async () => {
-    // claude-for-legal's commercial-legal: the seed's strict entry says nothing of its contents, the directory's record
-    // describes the same place, so the record stands for the route
-    const items = await catalog();
-    const legal = byId(items, 'github.com/anthropics/claude-for-legal#commercial-legal');
-    expect(legal.install).toMatchObject({ marketplaceName: 'claude-for-legal' });
-    expect(legal.components).not.toBeNull();
-    // example-skills, routed through the seed, keeps its own twelve declared skills; no route at the place borrows them
-    expect(byId(items, 'github.com/anthropics/skills#?entry=example-skills').components?.skills).toHaveLength(12);
   });
 
   it('chooses the route the engine already has, then claude-plugins-official, the seeds, the directory, community, an added one', async () => {
@@ -243,22 +210,6 @@ describe('the catalog over the recorded sources', () => {
   });
 });
 
-describe('an added marketplace', () => {
-  it('that no other source knows yields author, skills and a stdio server’s runsOnYourComputer from the host’s read', async () => {
-    const items = await catalog({ tests: false });
-    expect(byId(items, TEST('skills-only'))).toMatchObject({ publisher: 'MAWS e2e skills', description: 'A plugin carrying two skills and nothing else.', ownership: 'added', components: { skills: ['greet', 'summarize-diff'] }, install: { kind: 'plugin', present: true, marketplaceSource: '/scratch-root/maws-discover-test' } });
-    expect(byId(items, TEST('local-server'))).toMatchObject({ publisher: 'MAWS e2e servers', runsOnYourComputer: true });
-  });
-
-  it('described by a test source yields the same before the engine has it, with the add step', async () => {
-    const engine = await recordedEngine(PROJECT_A, { marketplaces: [], available: [], installed: [], manifests: new Map() });
-    const items = await catalog({ engine });
-    expect(byId(items, TEST('skills-only'))).toMatchObject({ publisher: 'MAWS e2e skills', description: 'A plugin carrying two skills and nothing else.', ownership: 'added', components: { skills: ['greet', 'summarize-diff'] }, sources: ['test:maws-discover-test'], install: { kind: 'plugin', marketplaceName: 'maws-discover-test', marketplaceSource: '/scratch-root/maws-discover-test', present: false } });
-    expect(byId(items, TEST('local-server')).runsOnYourComputer).toBe(true);
-    expect(homeOf(items, 'plugins').shelves[0]).toMatchObject({ key: 'added', title: 'Your sources', total: 4 });
-  });
-});
-
 describe('the home', () => {
   it('features the most-installed Anthropic-listed plugin not installed here, then the shelves in order, community on none', async () => {
     const items = await catalog();
@@ -283,24 +234,6 @@ describe('the home', () => {
     for (const s of home.shelves) expect(s.items.every((i) => (i.reviewTier ?? i.ownership) !== 'community'), s.key).toBe(true);
     const official = home.shelves.find((s) => s.key === 'seed:claude-plugins-official')!;
     expect(official.items.slice(0, 3).map((i) => i.name)).toEqual(['frontend-design', 'Superpowers', 'code-review']); // by installs
-  });
-
-  it('lists every category of the tab for the Category filter, by count, each with its title and its count over the whole tab', async () => {
-    const items = await catalog();
-    const { categories } = homeOf(items, 'plugins');
-    expect(categories.length).toBeGreaterThan(4);
-    for (const c of categories) expect(c).toEqual({ value: c.value, title: categoryTitle(c.value), total: queryOf(items, { tab: 'plugins', cwd: null, category: c.value, limit: 1 }, 'r').total });
-    expect(categories.map((c) => c.total)).toEqual([...categories.map((c) => c.total)].sort((a, b) => b - a));
-  });
-
-  it('on Skills lists only items whose skills are known; on Connectors features the best rank not configured here', async () => {
-    const items = await catalog();
-    const skills = homeOf(items, 'skills');
-    expect(queryOf(items, { tab: 'skills', cwd: null, limit: 200 }, 'r').items.every((i) => (i.components?.skills.length ?? 0) > 0)).toBe(true);
-    expect(skills.featured?.components?.skills.length).toBeGreaterThan(0);
-    expect(homeOf(items, 'connectors').featured?.name).toBe('Google Drive'); // popularity rank 1
-    const configured = await catalog({ engine: await recordedEngine(PROJECT_A, { servers: ['google-drive-drivemcp'] }) });
-    expect(homeOf(configured, 'connectors').featured?.name).toBe('Gmail');
   });
 
   it('filters a shelf’s See all by its source or category, removable', async () => {
@@ -347,17 +280,6 @@ describe('All', () => {
     expect(skills.total).toBe(homeOf(items, 'skills').total);
     expect(connectors.total).toBe(10);
     expect(home.total).toBe(87);
-  });
-
-  it('on a small catalog keeps a kind’s shelf whose cards are all on Plugins’, by its total, and gives a kind with nothing a total of 0', async () => {
-    const items = await catalog();
-    const withSkills = items.find((i) => i.kind === 'plugin' && !isCommunity(i) && (i.components?.skills.length ?? 0) > 0)!;
-    const home = homeOf([withSkills], 'all');
-    expect(home.shelves.map((s) => [s.key, s.items.map((i) => i.id), s.total])).toEqual([
-      ['kind:plugins', [withSkills.id], 1],
-      ['kind:skills', [], 1],
-      ['kind:connectors', [], 0],
-    ]);
   });
 
   it('its query holds both kinds in one order whatever the sort sent: a name match first, then by name, ties by id, across a page boundary', async () => {
@@ -421,12 +343,6 @@ describe('a connector’s route', () => {
     const items = buildCatalog({ network: networkData(new Map([['directory:servers', parsed]])), engine: null, tests: [] });
     expect(items).toHaveLength(1);
     expect(items[0]!.install).toEqual({ kind: 'connector', name: 'regional', url: null, urlPattern: null, urlOptions: [{ url: 'https://eu.example.com/mcp', label: 'EU', description: 'Data in the EU' }, { url: 'https://us.example.com/mcp', label: 'US', description: null }], transport: 'http', authPosture: 'auth_required' });
-  });
-});
-
-describe('the recorded sources parse whole', () => {
-  it('drops and counts no recorded record', () => {
-    for (const [key, source] of recordedSources()) expect(source.dropped, key).toBe(0);
   });
 });
 

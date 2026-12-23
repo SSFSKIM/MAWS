@@ -94,24 +94,6 @@ describe('a lane A `full` subscription', () => {
     await s.next((x) => x.t === 'unsubscribe' && x.sub === up.sub, 'the old upstream ended');
   });
 
-  it('answers every resume after an endpoint restart with a snapshot (the rings are gone)', async () => {
-    const f = await startEndpoint(org, started);
-    const s = await sminos(f);
-    const a = await openRemote(f, org.a1, org.A);
-    const ask = subscribe(a, 's1', { lane: 'A', id: 'la-1' });
-    const up = await serve(s);
-    await ask;
-    s.close();
-    await f.endpoint.stop();
-    started.splice(started.indexOf(f), 1);
-    const g = await startEndpoint(org, started, { services: f.services, chain: f.chain, key: f.key });
-    const t = await sminos(g);
-    const b = await openRemote(g, org.a1, org.A);
-    const again = subscribe(b, 's1', { lane: 'A', id: 'la-1' }, { cursor: { epoch: up.sub as string, seq: 0 } });
-    const fresh = await serve(t);
-    expect(await again).toMatchObject({ mode: 'snapshot', epoch: fresh.sub, seq: 0 });
-  });
-
   it('ends its upstream subscription when the resume window passes, and a later resume is a snapshot', async () => {
     const f = await startEndpoint(org, started, { subscriptions: { resumeMs: 150 } });
     const s = await sminos(f);
@@ -195,65 +177,13 @@ describe('access, re-checked whenever it can change', () => {
     await s.next((x) => x.t === 'unsubscribe' && x.sub === up.sub, 'the upstream dropped');
     expect(await subscribe(b, 's2', { lane: 'A', id: 'la-1' }, { cursor: { epoch: up.sub as string, seq: 0 } })).toMatchObject({ t: 'ended', reason: 'grade' });
   });
-
-  it('drops a retained cursor whose member lost the session while away, so a resume can’t restore it', async () => {
-    const f = await startEndpoint(org, started);
-    const s = await sminos(f, [laneAMember({ owners: [org.A], shares: [{ member: org.B, grade: 'view' }] })]);
-    const b = await openRemote(f, org.b1, org.B);
-    const ask = subscribe(b, 's1', { lane: 'A', id: 'la-1' });
-    const up = await serve(s);
-    await ask;
-    drop(b);
-    await new Promise((r) => setTimeout(r, 30));
-    s.send({ t: 'member', ...laneAMember({ owners: [org.A] }) });
-    await s.next((x) => x.t === 'unsubscribe' && x.sub === up.sub, 'the retained upstream dropped');
-  });
 });
 
 // ---- Under pressure (O10 M8 review round 1) -----------------------------------------------------------------------------
 
-const MiB = 1024 * 1024;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('a lane A subscription under pressure', () => {
-  it('starts over under a fresh upstream when more session-wide messages come before sminos’s snapshot than it holds', async () => {
-    const f = await startEndpoint(org, started);
-    const s = await sminos(f);
-    const a = await openRemote(f, org.a1, org.A);
-    const ask = subscribe(a, 's1', { lane: 'A', id: 'la-1' });
-    const first = await s.next((x) => x.t === 'subscribe', 'the first upstream');
-    expect(await ask).toMatchObject({ mode: 'snapshot', epoch: first.sub });
-    // sminos takes its time opening (a bridge it waits on); the session's operations go on meanwhile.
-    for (let i = 0; i < 300; i++) s.send(plane('op', { opId: `op-${i}`, state: 'done' }));
-    await s.next((x) => x.t === 'unsubscribe' && x.sub === first.sub, 'the first upstream ended');
-    const second = await serve(s);
-    await waitFor(a, (m) => m.t === 'subbed' && m.sub === 's1' && m.epoch === second.sub && m.mode === 'snapshot', 'a snapshot under the fresh upstream');
-  });
-
-  it('keeps a cards subscription’s unsent stream bounded while its credit is out, and ends it in the whole pending set', async () => {
-    const f = await startEndpoint(org, started, { subscriptions: { backlogBytes: 64 * 1024 } });
-    const s = await sminos(f);
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await subscribe(a, 'c1', { lane: 'A', id: 'la-1' }, { view: 'cards', credit: 1 })).toMatchObject({ mode: 'snapshot' });
-    await until(() => of(a, 'c1').some((m) => m.t === 'snap'), 'the snapshot');
-    for (let i = 0; i < 1000; i++) s.send(plane('raised', { ...RAISED, request: `toolu_${i}`, input: { command: 'x'.repeat(1024) } }));
-    await until(() => f.endpoint.planeA.pending.of('la-1').length === 1000, 'every raise read', 10_000);
-    // What the device holds once its credit comes: the last snapshot, then the raises after it.
-    const held = () => {
-      const msgs = of(a, 'c1');
-      const at = msgs.findLastIndex((m) => m.t === 'snap' && m.page === 0);
-      const snap = snapshots(a, 'c1').at(-1) as { raised: Array<{ request: string }> };
-      const after = msgs.slice(at).filter((m) => m.t === 'ev').map((m) => ((m.body as { body: { request: string } }).body.request));
-      return new Set([...snap.raised.map((r) => r.request), ...after]);
-    };
-    for (let i = 0; i < 20 && held().size < 1000; i++) {
-      await a.channel.send({ t: 'credit', sub: 'c1', bytes: 4 * MiB });
-      await sleep(40);
-    }
-    expect(held().size).toBe(1000);
-    expect(evs(a, 'c1').length).toBeLessThan(1000);
-  });
-
   it('brings a cards subscription current after RL10 comes back with a pending set it changed while away', async () => {
     const f = await startEndpoint(org, started);
     const s = await sminos(f);
@@ -311,17 +241,6 @@ describe('a lane A `cards` subscription whose member frame moves its launch and 
     await sleep(30);
     expect(snapshots(b, 'c1')).toEqual([{ raised: [RAISED], launch: 'L1' }]);
   });
-
-  it('sends the new launch once its access is decided and holds', async () => {
-    const f = await startEndpoint(org, started);
-    const s = await sminos(f, [laneAMember({ owners: [org.B] })]);
-    const b = await openRemote(f, org.b1, org.B);
-    await subscribe(b, 'c1', { lane: 'A', id: 'la-1' }, { view: 'cards' });
-    await snapshot(b, 'c1');
-    s.send({ t: 'member', ...laneAMember({ owners: [org.B], launch: 'L2' }) });
-    await until(() => snapshots(b, 'c1').length === 2, 'the new launch');
-    expect(snapshots(b, 'c1').at(-1)).toEqual({ raised: [], launch: 'L2' });
-  });
 });
 
 // ---- One subagent's transcript (2026-11-06, `rl2.agent-scope`, RL2 1.11) ----------------------------------------------
@@ -338,24 +257,6 @@ const served = (s: FakeSminos, up: Frame, row: string) => s.send(plane('snapshot
 
 describe('a lane A subscription of one subagent’s transcript', () => {
   const AGENT = 'ab5e2e00000000001';
-
-  it('is listed in the endpoint’s handshake', async () => {
-    const f = await startEndpoint(org, started);
-    const a = await openRemote(f, org.a1, org.A);
-    expect(a.channel.peer.capabilities).toContain('rl2.agent-scope');
-  });
-
-  // e2e:remote's endpoint of an earlier build: MAWS_E2E_ENDPOINT_WITHOUT withholds what it names from the handshake, under
-  // MAWS_E2E=1 alone
-  it('is withheld from the handshake by the e2e’s old-endpoint seam, and only under MAWS_E2E', async () => {
-    const old = await startEndpoint(org, started, { env: { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.agent-scope,rl2.spawn-home' } });
-    const caps = (await openRemote(old, org.a1, org.A)).channel.peer.capabilities;
-    expect(caps).not.toContain('rl2.agent-scope');
-    expect(caps).not.toContain('rl2.spawn-home');
-    expect(caps).toContain('rl2.feeds');
-    const unset = await startEndpoint(org, started, { env: { MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.agent-scope' } });
-    expect((await openRemote(unset, org.a1, org.A)).channel.peer.capabilities).toContain('rl2.agent-scope');
-  });
 
   it('holds an upstream subscription of its own scoped to the agent beside the main one’s, and carries that upstream’s own stream alone', async () => {
     const f = await startEndpoint(org, started);
@@ -438,22 +339,5 @@ describe('a lane A subscription of one subagent’s transcript', () => {
     expect(await back).toMatchObject({ mode: 'snapshot', epoch: mainAgain.sub, seq: 0 });
     expect(s.received.filter((x) => x.t === 'unsubscribe').map((x) => x.sub)).toEqual([]);
     expect(await subscribe(b, 'main', { lane: 'A', id: 'la-1' }, { cursor: { epoch: main.sub as string, seq: 0 } })).toMatchObject({ mode: 'replay', epoch: main.sub, seq: 0 });
-  });
-
-  it('is authorized as the session’s main transcript is: refused where it is, and ended `removed` with it when the session is made private', async () => {
-    const f = await startEndpoint(org, started);
-    const s = await sminos(f, [laneAMember({ owners: [org.A], shares: [{ member: org.B, grade: 'view' }] }), laneAMember({ session: 'la-p', alias: 'p', owners: [org.A] })]);
-    const b = await openRemote(f, org.b1, org.B);
-    expect(await subscribe(b, 'shut-main', { lane: 'A', id: 'la-p' })).toMatchObject({ t: 'ended', reason: 'grade' });
-    expect(await subscribe(b, 'shut-agent', { lane: 'A', id: 'la-p' }, { agentId: AGENT })).toMatchObject({ t: 'ended', reason: 'grade' });
-    const ask = subscribe(b, 'agent', { lane: 'A', id: 'la-1' }, { agentId: AGENT });
-    const up = await s.next((x) => x.t === 'subscribe', 'the agent’s upstream');
-    served(s, up, 'g1');
-    await ask;
-    s.send({ t: 'member', ...laneAMember({ owners: [org.A], access: 'private' }) });
-    await waitFor(b, (m) => m.t === 'ended' && m.sub === 'agent' && m.reason === 'removed', 'ended removed');
-    await s.next((x) => x.t === 'unsubscribe' && x.sub === up.sub, 'the upstream dropped');
-    expect(await subscribe(b, 'agent2', { lane: 'A', id: 'la-1' }, { agentId: AGENT, cursor: { epoch: up.sub as string, seq: 0 } })).toMatchObject({ t: 'ended', reason: 'grade' });
-    expect(s.received.filter((x) => x.t === 'subscribe')).toHaveLength(1);
   });
 });

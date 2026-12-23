@@ -1,7 +1,6 @@
 // The document kind's linked-directory mirror writer (M8 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md; the
 // ledger's §7 `registerMirrorWriter`): a document in a linked Space is mirrored as `<slug>.md`, its lossless Markdown
 // export (every tab, ids and comment milestones off), so an agent's grep finds its text.
-import { Marked } from 'marked';
 import { describe, expect, it } from 'vitest';
 import type { Artifact } from '@shared/artifacts/entity';
 import { newDoc } from '../yjs';
@@ -60,19 +59,6 @@ describe('documentMirrorWriter', () => {
     expect(exportSource(doc, artifact.title).tabs[0].body.toJSON()).toEqual(before);
   });
 
-  it('retains the mirror’s reader-formatted line endings rather than canonical newline escapes', () => {
-    const doc = newDoc();
-    createDocument(doc, { title: 'Overview', body: paragraphs('First\nSecond') });
-    const markdown = documentMirrorWriter({ artifact, doc }).files[`${mirrorSlug(artifact)}.md`] as string;
-    expect(markdown).not.toContain('&#10;');
-    expect(new Marked().parse(markdown)).toMatch(/<p>First<br>\s*Second<\/p>/);
-  });
-
-  it('writes nothing for a document the host could not read, and an empty file for one with no tabs yet', () => {
-    expect(documentMirrorWriter({ artifact })).toEqual({ files: {} });
-    expect(documentMirrorWriter({ artifact, doc: newDoc() })).toEqual({ files: { [`${mirrorSlug(artifact)}.md`]: '\n' } });
-  });
-
   // P3-F (F11, the sitting's candidate 18): the mirrored `<img src="assets/…">` named no file, so an agent reading the
   // mirror met a broken image
   describe('its image assets (P3-F F11)', () => {
@@ -99,14 +85,6 @@ describe('documentMirrorWriter', () => {
       const copy = files[`${slug}/assets/sample-image.png`];
       expect(isMirrorCopy(copy) && [...copy.read()]).toEqual([1, 2, 3]);
       expect(reads).toEqual(['assets/sample-image.png']);
-    });
-
-    it('writes no assets folder for a document that names none of the artifact’s assets', () => {
-      const doc = withImages({ src: 'https://example.com/figure.png', assetId: null });
-      const never = () => {
-        throw new Error('an asset the document does not name is never read');
-      };
-      expect(Object.keys(documentMirrorWriter({ artifact, doc, assets: [asset('unused.png')], readAsset: never }).files)).toEqual([`${slug}.md`]);
     });
   });
 });

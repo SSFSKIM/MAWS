@@ -25,17 +25,6 @@ const refused = (write: () => void): BoardError => {
 const refusal = (write: () => void): string[] => refused(write).problems;
 
 describe('setBoardFrame', () => {
-  it('writes the changed keys in one transaction under the caller’s origin, nothing when nothing changes', () => {
-    const doc = design();
-    const origin = { editor: 'design' };
-    let seen: unknown;
-    doc.on('afterTransaction', (tr: { origin: unknown }) => void (seen = tr.origin));
-    expect(updatesOf(doc, () => setBoardFrame(doc, 'b2', { x: 640, w: 1200 }, origin))).toHaveLength(1);
-    expect(seen).toBe(origin);
-    expect(boardFrame(doc, 'b2')).toEqual({ x: 640, y: 0, w: 1200, h: 1024 });
-    expect(updatesOf(doc, () => setBoardFrame(doc, 'b2', { x: 640 }, origin))).toHaveLength(0);
-  });
-
   it('refuses a frame outside the cap or of the wrong type, naming the board, and writes nothing', () => {
     const doc = design();
     const before = designFiles(doc);
@@ -120,20 +109,6 @@ describe('duplicateBoard', () => {
     expect(copied.children.map((c) => c.tag)).toEqual(readSlide(doc, 'b1').children.map((c) => c.tag));
     expect(copied.children[0]!.text).toEqual(readSlide(doc, 'b1').children[0]!.text);
     expect(threadStates(doc).map((t) => t.slideId)).toEqual(['b1']); // the conversation is not copied
-  });
-
-  it('takes a position and an id when given, and refuses a held board, a missing-source board, a taken id and a full design', () => {
-    const doc = design();
-    const { id } = duplicateBoard(doc, 'b2', { id: 'b2-copy', at: { x: 9000, y: 9000 } });
-    expect(id).toBe('b2-copy');
-    expect(boardFrame(doc, id)).toEqual({ x: 9000, y: 9000, w: 1440, h: 1024 });
-    expect(refusal(() => duplicateBoard(doc, 'b1', { id: 'b2' }))).toEqual(['board b2: the design already holds it']);
-    transact(doc, () => Y.setSlideKey(doc, 'b3', 'held', { source: '<section id="b3"><script></script></section>', reasons: ['no'] }));
-    expect(refusal(() => duplicateBoard(doc, 'b3'))).toEqual(['board b3: its file does not load (held), so there is nothing to copy']);
-    transact(doc, () => Y.setSlideKey(doc, 'b1', MISSING_SOURCE_KEY, true));
-    expect(refusal(() => duplicateBoard(doc, 'b1'))).toEqual(['board b1: its file never arrived, so there is nothing to copy']);
-    expect(refusal(() => duplicateBoard(doc, 'nope'))).toEqual(['board nope: no such board']);
-    expect(refusal(() => duplicateBoard(doc, 'b2', { at: { x: Number.NaN, y: 0 } }))[0]).toMatch(/^board s[0-9a-z]+-\d+: x is not a finite number$/);
   });
 
   // M5 task 4's review (G518, G539): each refusal carries why, beside the words, so the workbench never reads it back

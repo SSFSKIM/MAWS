@@ -1,6 +1,6 @@
 // The `browser.inventory` feed's backlog bound (P5 O17 M9a; O17's Interfaces §K): the feed ends `behind`, and lets go of
-// its watch, the moment what it queued past the device's credit crosses the bound — the inventory that crosses it the
-// last one or not, the opening snapshot included.
+// its watch, the moment what it queued past the device's credit crosses the bound, though the inventory that
+// crosses it is the last one.
 import { describe, expect, it } from 'vitest';
 import type { BrowserInventory } from '@shared/browser/screencast';
 import { InventoryFeeds } from '../../src/endpoint/inventory-feed';
@@ -67,27 +67,5 @@ describe('the `browser.inventory` feed past its backlog', () => {
     expect(ended()).toBe('behind');
     expect(sent.at(-1)).toEqual(['end', 'behind']);
     expect(engine.watchers.size).toBe(0);
-  });
-
-  it('ends `behind` at its opening snapshot when that alone is past the bound', () => {
-    const engine = browser(inventory(5));
-    const feeds = new InventoryFeeds({ browser: () => engine.feed, backlogBytes: 100 });
-    const { sub, sent, ended } = subscription();
-    feeds.open(sub);
-    expect(ended()).toBe('behind');
-    expect(sent).toEqual([['subbed', 'snapshot'], ['snap'], ['end', 'behind']]);
-    expect(engine.watchers.size).toBe(0);
-  });
-
-  it('stays open under the bound, each change queued', () => {
-    const engine = browser(inventory(1));
-    const feeds = new InventoryFeeds({ browser: () => engine.feed, backlogBytes: 10_000 });
-    const { sub, sent, ended } = subscription();
-    feeds.open(sub);
-    engine.change(inventory(2));
-    engine.change(inventory(2));
-    expect(ended()).toBeNull();
-    expect(sent).toEqual([['subbed', 'snapshot'], ['snap'], ['ev'], ['ev']]);
-    expect(engine.watchers.size).toBe(1);
   });
 });

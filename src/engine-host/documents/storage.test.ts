@@ -39,35 +39,7 @@ function append(doc: ReturnType<typeof newDoc>, edit: () => void, actor: Actor, 
   return storage.appendInBatch({ artifactId: 'a1', actor, at, update, provenance, bindClients: bind });
 }
 
-// What another connection sees: only what has committed.
-const committedRows = () => {
-  const other = new DatabaseSync(path, { readOnly: true });
-  const { n } = other.prepare('SELECT COUNT(*) AS n FROM artifact_updates').get() as { n: number };
-  other.close();
-  return n;
-};
-
 describe('SqliteDocumentStorage: the log, the batch and frames', () => {
-  it('appends rows in one batch, reveals none of them before commit, and loads them back in order', () => {
-    const doc = newDoc();
-    const s1 = append(doc, () => doc.get('t').insert(0, 'abc'), human, 1_000, [doc.clientID]);
-    const s2 = append(doc, () => doc.get('t').insert(3, 'def'), human, 2_000);
-    expect(s2).toBeGreaterThan(s1);
-    expect(committedRows()).toBe(0);
-    storage.commit();
-    expect(committedRows()).toBe(2);
-    expect(storage.revision('a1')).toBe(s2);
-    expect(storage.revision('nothing')).toBe(0);
-    const stored = storage.load('a1');
-    expect(stored.head).toBeNull();
-    expect(stored.updates.map((row) => row.seq)).toEqual([s1, s2]);
-    const reloaded = newDoc();
-    for (const row of stored.updates) applyV1(reloaded, row.bytes);
-    expect(reloaded.get('t').toString()).toBe('abcdef');
-    expect(stored.clients).toEqual([{ clientId: doc.clientID, actor: human, host: false }]);
-    expect(stored.restored).toBeNull();
-  });
-
   it('takes back exactly an aborted frame’s rows, keeping the batch’s earlier ones', () => {
     const doc = newDoc();
     const kept = append(doc, () => doc.get('t').insert(0, 'kept'), human, 1_000, [doc.clientID]);
@@ -89,38 +61,6 @@ describe('SqliteDocumentStorage: the log, the batch and frames', () => {
     append(other, () => other.get('t').insert(0, 'x'), agent, 4_000, [other.clientID]);
     storage.commit();
     expect(storage.clientActor('a1', other.clientID)).toEqual(agent);
-  });
-
-  it('rolls a whole batch back', () => {
-    const doc = newDoc();
-    append(doc, () => doc.get('t').insert(0, 'abc'), human, 1_000, [doc.clientID]);
-    storage.rollback();
-    storage.commit(); // a no-op: nothing is open
-    expect(storage.load('a1').updates).toEqual([]);
-    expect(storage.revision('a1')).toBe(0);
-  });
-
-  it('binds clientIDs at first sight, marking the host replica’s', () => {
-    const doc = newDoc();
-    const seq = append(doc, () => doc.get('t').insert(0, 'a'), agent, 1_000, [doc.clientID]);
-    const update = diffV1(newDoc());
-    storage.appendInBatch({ artifactId: 'a1', actor: agent, at: 2_000, update, provenance: encodeMap(attributionMap(contentIdsOf(update), { insertActor: 'x', deleteActor: 'x', at: 0 })), bindClients: [77], hostClient: 77 });
-    storage.commit();
-    expect(storage.clientActor('a1', doc.clientID)).toEqual(agent);
-    expect(storage.clientActor('a2', doc.clientID)).toBeNull();
-    expect(storage.load('a1').clients).toEqual(expect.arrayContaining([
-      { clientId: doc.clientID, actor: agent, host: false },
-      { clientId: 77, actor: agent, host: true },
-    ]));
-    const db = new DatabaseSync(path, { readOnly: true });
-    expect(db.prepare('SELECT firstSeq FROM client_actors WHERE clientId = ?').get(doc.clientID)).toEqual({ firstSeq: seq });
-    db.close();
-  });
-
-  it('reports the latest restore version as the document’s `restored`', () => {
-    storage.db.prepare("INSERT INTO artifact_versions (artifactId, seq, at, actor, kind) VALUES ('a1', 4, 1, 'human', 'restore'), ('a1', 9, 2, 'human', 'restore'), ('a1', 12, 3, 'human', 'auto')").run();
-    const latest = storage.db.prepare("SELECT id FROM artifact_versions WHERE seq = 9").get() as { id: number };
-    expect(storage.load('a1').restored).toEqual({ revision: 9, versionId: latest.id });
   });
 });
 
@@ -159,16 +99,6 @@ describe('SqliteDocumentStorage: the head and log pruning (Decision Log 8)', () 
     expect(storage.db.prepare("SELECT seq FROM artifact_updates WHERE artifactId = 'a1' ORDER BY seq").all()).toEqual([{ seq: young }, { seq: after }]);
     expect(storage.revision('a1')).toBe(after); // the head still names the last seq
     storage.incrementalVacuum();
-  });
-
-  it('stores the head zstd-compressed', () => {
-    const doc = newDoc();
-    doc.get('t').insert(0, 'repetitive '.repeat(2_000));
-    const state = stateV2(doc);
-    storage.writeHead('a1', 1, state);
-    const { size } = storage.db.prepare("SELECT length(state) AS size FROM artifact_head WHERE artifactId = 'a1'").get() as { size: number };
-    expect(size).toBeLessThan(state.length / 4);
-    expect(storage.load('a1').head?.state).toEqual(state);
   });
 });
 

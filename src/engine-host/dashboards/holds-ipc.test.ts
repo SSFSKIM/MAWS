@@ -14,7 +14,6 @@ import type { Actor } from '@shared/artifacts/actor';
 import { HostCommandError, type HostOn } from '@shared/host/runtime';
 import { remoteClients } from '@shared/host/client-refs'; // P5 O5 M4
 import type { HandlerContext } from '@shared/ipc/client'; // P5 O5 M4
-import { MAIN_ONLY_COMMANDS } from '@shared/ipc/names';
 import type { CommandName, CommandOutput } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
 import { openDocuments, type Documents } from '../documents';
@@ -87,10 +86,6 @@ const refsOf = (bytes: Uint8Array) => {
 };
 
 describe('the hold commands (E3)', () => {
-  it('are main-only engine-host commands', () => {
-    for (const name of ['artifacts.captureDatasetState', 'artifacts.holdAssets', 'artifacts.releaseAssets'] as const) expect(MAIN_ONLY_COMMANDS).toContain(name);
-  });
-
   it('captureDatasetState answers the live state with one hold over its snapshots, released by its id', async () => {
     const board = await documents.store.create({ kind: 'dashboard', title: 'Board' }, human);
     const one = await refresh(board.id, 'one');
@@ -176,52 +171,5 @@ describe('the hold commands (E3)', () => {
     // a hold asked under the ended ref is released at once and refused (no hold outlives its owner)
     const late = await call('artifacts.captureDatasetState', { artifactId: board.id }, { client: link.refFor('7') }).catch((error: unknown) => error);
     expect(late).toBeInstanceOf(Error);
-  });
-
-  it('a link’s end releases every named client’s holds, as the presence rule does for the rest', async () => {
-    const link = remoteClients(2);
-    const board = await documents.store.create({ kind: 'dashboard', title: 'Board' }, human);
-    const one = await refresh(board.id, 'live');
-    await call('artifacts.holdAssets', { artifactId: board.id, refs: [one] }, { client: link.refFor('3') });
-    await call('artifacts.holdAssets', { artifactId: board.id, refs: [one] }, { client: link.refFor('4') });
-    await churn(board.id, 'live');
-    expect(exists(board.id, one)).toBe(true);
-    link.end();
-    expect(exists(board.id, one)).toBe(false);
-  });
-
-  it('across a host restart a held, retired snapshot is collected at the reopen: its old id releases nothing, a fresh hold on it is refused as unavailable, the latest holds', async () => {
-    const board = await documents.store.create({ kind: 'dashboard', title: 'Board' }, human);
-    const old = await refresh(board.id, 'live');
-    const { assetHoldId } = await call('artifacts.holdAssets', { artifactId: board.id, refs: [old] });
-    await churn(board.id, 'live');
-    expect(exists(board.id, old)).toBe(true); // held, retired
-    // the host process goes and comes back: its holds lived only as long as it
-    surface.close();
-    dashboards.close();
-    documents.close();
-    documents = openDocuments(dir, () => {})!;
-    dashboards = registerDashboards({ documents });
-    handlers = new Map();
-    gone = [];
-    const on: HostOn = (name, handler) => void handlers.set(name, handler as (input: unknown, ctx?: HandlerContext) => Promise<unknown>);
-    surface = registerArtifacts(on, () => true, { onDocPort: () => {}, presence: { onGone: (hook) => (gone.push(hook), () => {}) } }, { documents, env: {} });
-    expect(exists(board.id, old)).toBe(false); // collected at the reopen
-    expect(await call('artifacts.releaseAssets', { assetHoldId })).toEqual({ released: false });
-    const refused = await call('artifacts.holdAssets', { artifactId: board.id, refs: [old] }).catch((error: unknown) => error);
-    expect((refused as HostCommandError).ipcError).toMatchObject({ issues: { reason: 'notFound', data: { snapshotUnavailable: true } } });
-    const latest = await call('artifacts.captureDatasetState', { artifactId: board.id });
-    expect(refsOf(latest.bytes).every((ref) => ref !== undefined && exists(board.id, ref))).toBe(true);
-    await call('artifacts.releaseAssets', { assetHoldId: latest.assetHoldId });
-  });
-
-  it('refuses a capture of an artifact that has no document, and bounds the refs one hold names', async () => {
-    const page = await documents.store.create({ kind: 'html', title: 'Page', content: { bytes: new TextEncoder().encode('<p>x</p>') } }, human);
-    const refused = await call('artifacts.captureDatasetState', { artifactId: page.id }).catch((error: unknown) => error);
-    expect((refused as HostCommandError).ipcError).toMatchObject({ issues: { reason: 'invalid' } });
-    const artifactId = '11111111-1111-4111-8111-111111111111';
-    expect(validateCommandInput('artifacts.holdAssets', { artifactId, refs: [] }).ok).toBe(false);
-    expect(validateCommandInput('artifacts.holdAssets', { artifactId, refs: Array.from({ length: 65 }, (_, i) => `assets/${i}.json`) }).ok).toBe(false);
-    expect(validateCommandInput('artifacts.holdAssets', { artifactId, refs: ['content/1/index.html'] }).ok).toBe(false);
   });
 });

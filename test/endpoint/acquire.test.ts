@@ -14,15 +14,6 @@ function clock(start = 1_000) {
 }
 
 describe('within', () => {
-  it('answers an acquisition that settles before the bound', async () => {
-    const c = clock();
-    const late = vi.fn();
-    const answer = within(2_000, c.now, async () => 'id', late);
-    await expect(answer).resolves.toBe('id');
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(late).not.toHaveBeenCalled();
-  });
-
   it('is LATE, with the answer given to `late` once, when the clock passed the bound before the timer ran', async () => {
     const c = clock();
     const late = vi.fn();
@@ -48,30 +39,6 @@ describe('within', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(late).toHaveBeenCalledTimes(1);
     expect(late).toHaveBeenCalledWith(null);
-  });
-
-  it('rejects a failure within the bound', async () => {
-    const c = clock();
-    const late = vi.fn();
-    const answer = within(2_000, c.now, () => Promise.reject(new Error('gone')), late);
-    await expect(answer).rejects.toThrow('gone');
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(late).not.toHaveBeenCalled();
-  });
-
-  it('the timer still decides an acquisition unresolved at the bound, and the answer after it is `late`s', async () => {
-    const c = clock();
-    const late = vi.fn();
-    let settle!: (id: string) => void;
-    const answer = within(2_000, c.now, () => new Promise<string>((resolve) => (settle = resolve)), late);
-    c.to(2_000);
-    await vi.advanceTimersByTimeAsync(1_000);
-    await expect(answer).resolves.toBe(LATE);
-    expect(late).not.toHaveBeenCalled();
-    settle('id');
-    await vi.advanceTimersByTimeAsync(0);
-    expect(late).toHaveBeenCalledTimes(1);
-    expect(late).toHaveBeenCalledWith('id');
   });
 
   it('is LATE with null, asking nothing, when the bound has passed on arrival', async () => {

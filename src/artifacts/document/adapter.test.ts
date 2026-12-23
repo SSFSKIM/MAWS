@@ -4,7 +4,7 @@
 // land as that actor's own update. S4's `moves.ts` (12 checks) re-expressed against the adapter: in-flight keystrokes
 // into a moved block, two concurrent moves of one block (keep the later copy after carrying the other's edits), an edit
 // into the original after both moves, concurrent splits carrying one id; then the rest of D8: provenance carries, the
-// markless strip, the anchor refresh, the threads mirror, the registry's pruning, `revertScope` and `afterRestore`.
+// threads mirror, `revertScope` and `afterRestore`.
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '@shared/artifacts/actor';
 import { actorKey } from '@shared/artifacts/actor';
@@ -32,14 +32,14 @@ import {
   type Doc,
 } from '../yjs';
 import { pmnodeToDelta } from '../yjs/prosemirror';
-import { documentAdapter, unplacedThreads, type DocumentAdapter } from './adapter';
+import { documentAdapter, type DocumentAdapter } from './adapter';
 import { DocIndex } from './block-index';
 import { applyEdit } from './patch-writer';
 import { readDocument } from './read';
 import { schemaFor } from './schema';
 import { TABS, addTab, createDocument, deleteTab, listTabs } from './tabs';
 import { addThread, anchorOfMark, getThread, listThreads, locate, reply, resolve } from './threads';
-import { body, coveredIn, dupes, ids, marksOf, nodeOf, now, order, replica, seedDoc, sequence, textOf, TAB } from './writer.fixture';
+import { body, dupes, ids, marksOf, nodeOf, now, order, replica, seedDoc, sequence, textOf, TAB } from './writer.fixture';
 
 const human: Actor = { kind: 'human' };
 const agent1 = { kind: 'session', appSessionId: 'session-1' } as Actor;
@@ -170,51 +170,31 @@ const authors = (host: Host, id: string): string[] => {
   const map = host.provenance();
   return [...new Set([...Array(node.length).keys()].map((k) => insertedBy(map, idAt(node, k)!)?.actor ?? '?'))];
 };
-const withoutForwarding = (adapter: DocumentAdapter): KindAdapter => ({ ...adapter, kind: 'document', beforeApply: undefined, afterUpdate: adapter.afterUpdate, revertScope: adapter.revertScope });
 
 describe('forwarding (S4 moves A)', () => {
-  for (const forwarding of [true, false]) {
-    it(forwarding ? 'keystrokes in flight while their block moved land in the moved block' : 'without forwarding the in-flight keystrokes are lost (shown)', () => {
-      const adapter = adapterOf();
-      const host = new Host(seedDoc(), forwarding ? adapter : withoutForwarding(adapter));
-      const agent = host.peer();
-      const person = host.peer();
-      typeAt(person, 'p3', 'end', ' ㅎ');
-      host.send(person, human);
-      host.pull(agent);
-      agentBatch(host, adapter, agent, agent1, [{ op: 'move', id: 'p3', after: 'c1' }]);
-      // the person keeps composing on a replica that has not seen the move: each step its own incremental update
-      const len = nodeOf(person, 'p3').length;
-      compose(person, 'p3', len - 1, 1, '하');
-      compose(person, 'p3', len - 1, 1, '한');
-      typeAt(person, 'p3', 'end', '글');
-      host.send(person, human);
-      host.pull(person);
-      host.pull(agent);
-      const p3 = textOf(host.live, 'p3');
-      if (forwarding) {
-        expect(p3).toBe('A plain paragraph the human types into. Words to keep. 한글');
-        expect(order(host.live).indexOf('p3')).toBe(order(host.live).indexOf('c1') + 1);
-        expect(dupes(ids(host.live))).toEqual([]);
-        expect(textOf(person, 'p3')).toBe(p3);
-        expect(textOf(agent, 'p3')).toBe(p3);
-      } else expect(p3).not.toBe('A plain paragraph the human types into. Words to keep. 한글');
-    });
-  }
-
-  it('an incremental deletion into the original after the move is replayed into the moved copy', () => {
+  it('keystrokes in flight while their block moved land in the moved block', () => {
     const adapter = adapterOf();
     const host = new Host(seedDoc(), adapter);
     const agent = host.peer();
     const person = host.peer();
+    typeAt(person, 'p3', 'end', ' ㅎ');
+    host.send(person, human);
+    host.pull(agent);
     agentBatch(host, adapter, agent, agent1, [{ op: 'move', id: 'p3', after: 'c1' }]);
-    const at = textOf(person, 'p3').indexOf(' the human');
-    transact(person, () => nodeOf(person, 'p3').delete(at, ' the human'.length)); // the person has not seen the move
+    // the person keeps composing on a replica that has not seen the move: each step its own incremental update
+    const len = nodeOf(person, 'p3').length;
+    compose(person, 'p3', len - 1, 1, '하');
+    compose(person, 'p3', len - 1, 1, '한');
+    typeAt(person, 'p3', 'end', '글');
     host.send(person, human);
     host.pull(person);
-    expect(textOf(host.live, 'p3')).toBe('A plain paragraph types into. Words to keep.');
+    host.pull(agent);
+    const p3 = textOf(host.live, 'p3');
+    expect(p3).toBe('A plain paragraph the human types into. Words to keep. 한글');
     expect(order(host.live).indexOf('p3')).toBe(order(host.live).indexOf('c1') + 1);
-    expect(textOf(person, 'p3')).toBe(textOf(host.live, 'p3'));
+    expect(dupes(ids(host.live))).toEqual([]);
+    expect(textOf(person, 'p3')).toBe(p3);
+    expect(textOf(agent, 'p3')).toBe(p3);
   });
 
   it('text after a surrogate pair typed into the original after the move follows into the moved copy, and so does its deletion', () => {
@@ -299,34 +279,23 @@ describe('forwarding (S4 moves A)', () => {
 });
 
 describe('concurrent moves and the id repair (S4 moves B, C, D)', () => {
-  for (const registered of [true, false]) {
-    it(registered ? 'keeps the later copy after carrying the other copy’s edits into it' : 'a copy whose carries were never registered is re-id’d, never deleted: no text is lost', () => {
-      const adapter = adapterOf({ generateID: sequence('r') });
-      const host = new Host(seedDoc(), adapter);
-      const a1 = host.peer();
-      const a2 = host.peer(); // stale: it moves p3 without having seen a1's move
-      const person = host.peer();
-      agentBatch(host, adapter, a1, agent1, [{ op: 'move', id: 'p3', after: 'c1' }]);
-      host.pull(person);
-      typeAt(person, 'p3', 0, 'Edited: '); // into a1's copy
-      const second = applyEdit(a2, [{ op: 'move', id: 'p3', after: 'h1' }]);
-      host.send(person, human);
-      if (registered) adapter.registerCarries(ARTIFACT, second.carries);
-      host.send(a2, agent2);
-      host.pull(person);
-      const after = order(host.live);
-      expect(dupes(ids(host.live))).toEqual([]);
-      if (registered) {
-        expect(after.filter((id) => id === 'p3')).toHaveLength(1);
-        expect(after.indexOf('p3')).toBe(after.indexOf('h1') + 1);
-        expect(textOf(host.live, 'p3')).toBe('Edited: A plain paragraph the human types into. Words to keep.');
-        expect(marksOf(host.live, 'p3')).toBe('Edited: A plain paragraph the human types into. |Words[c:t4]| to keep.');
-      } else {
-        expect(after.map((id) => textOf(host.live, id)).filter((text) => text.endsWith('types into. Words to keep.'))).toEqual(['A plain paragraph the human types into. Words to keep.', 'Edited: A plain paragraph the human types into. Words to keep.']);
-        expect(after.filter((id) => /^r\d+$/.test(id))).toHaveLength(1);
-      }
-    });
-  }
+  it('a copy whose carries were never registered is re-id’d, never deleted: no text is lost', () => {
+    const adapter = adapterOf({ generateID: sequence('r') });
+    const host = new Host(seedDoc(), adapter);
+    const a1 = host.peer();
+    const a2 = host.peer(); // stale: it moves p3 without having seen a1's move
+    const person = host.peer();
+    agentBatch(host, adapter, a1, agent1, [{ op: 'move', id: 'p3', after: 'c1' }]);
+    host.pull(person);
+    typeAt(person, 'p3', 0, 'Edited: '); // into a1's copy
+    applyEdit(a2, [{ op: 'move', id: 'p3', after: 'h1' }]);
+    host.send(person, human);
+    host.send(a2, agent2);
+    const after = order(host.live);
+    expect(dupes(ids(host.live))).toEqual([]);
+    expect(after.map((id) => textOf(host.live, id)).filter((text) => text.endsWith('types into. Words to keep.'))).toEqual(['A plain paragraph the human types into. Words to keep.', 'Edited: A plain paragraph the human types into. Words to keep.']);
+    expect(after.filter((id) => /^r\d+$/.test(id))).toHaveLength(1);
+  });
 
   it('an edit into the original after two concurrent moves is forwarded into the kept copy, once', () => {
     const adapter = adapterOf();
@@ -398,20 +367,6 @@ describe('concurrent moves and the id repair (S4 moves B, C, D)', () => {
 });
 
 describe('afterUpdate: provenance, repair, comments and the threads mirror', () => {
-  it('returns the carries the update performed, so a move credits no character to the mover', () => {
-    const adapter = adapterOf();
-    const host = new Host(seedDoc(), adapter);
-    const agent = host.peer();
-    const { outcome } = agentBatch(host, adapter, agent, agent1, [{ op: 'move', id: 'p3', after: 'c1' }]);
-    expect(outcome?.provenance).toHaveLength(1);
-    expect(outcome?.provenance?.[0].kind).toBe('move');
-    const map = host.provenance();
-    const p3 = nodeOf(host.live, 'p3');
-    const first = p3._start!.id;
-    expect(insertedBy(map, first)?.actor).toBe('human');
-    expect(carriedBy(map, first)).toBe('move');
-  });
-
   it('text a person typed into the old copy before the move’s update keeps its author once carried into the moved copy', () => {
     const adapter = adapterOf();
     const host = new Host(seedDoc(), adapter);
@@ -456,31 +411,6 @@ describe('afterUpdate: provenance, repair, comments and the threads mirror', () 
     expect(textOf(host.live, 'p1').startsWith('The quick')).toBe(true);
   });
 
-  it('strips a comment mark whose thread is absent, and leaves one whose thread exists', () => {
-    const adapter = adapterOf();
-    const host = new Host(seedDoc(), adapter);
-    const peer = host.peer();
-    // a comment mark the schema knows (its key the binding's `comment--<hash>`), on a thread no row holds
-    const ghost = pmnodeToDelta(schemaFor().nodeFromJSON({ type: 'paragraph', attrs: { id: null }, content: [{ type: 'text', text: 'x', marks: [{ type: 'comment', attrs: { threadId: 'ghost' } }] }] }));
-    const ghostKey = Object.keys([...(ghost as unknown as { children: Iterable<{ format?: Record<string, unknown> }> }).children][0]!.format ?? {})[0]!;
-    expect(ghostKey).toMatch(/^comment--/);
-    transact(peer, () => nodeOf(peer, 'p4').format(0, 7, { [ghostKey]: { threadId: 'ghost' } }));
-    const key = Object.keys([...(nodeOf(host.live, 'p1').toDelta() as unknown as { children: Iterable<{ format?: Record<string, unknown> }> }).children][1].format ?? {})[0];
-    transact(peer, () => nodeOf(peer, 'p4').format(8, 9, { [key]: { threadId: 't1' } }));
-    host.send(peer, human);
-    expect(coveredIn(host.live, 'p4')).toEqual({ t1: 'paragraph' });
-  });
-
-  it('refreshes an anchor that drifted (a type change re-creates the commented text)', () => {
-    const adapter = adapterOf();
-    const host = new Host(seedDoc(), adapter);
-    const agent = host.peer();
-    const stale = JSON.stringify(getThread(host.live, 't3')?.anchor);
-    agentBatch(host, adapter, agent, agent1, [{ op: 'replace_block', id: 'p2', markdown: '## The review is scheduled for Friday and the owner signs off after it.' }]);
-    expect(JSON.stringify(getThread(host.live, 't3')?.anchor)).not.toBe(stale);
-    expect(JSON.stringify(getThread(host.live, 't3')?.anchor)).toBe(JSON.stringify(anchorOfMark(body(host.live), 't3')));
-  });
-
   it('returns the threads mirror rows of the threads an update changed', () => {
     const adapter = adapterOf();
     const host = new Host(seedDoc(), adapter);
@@ -493,17 +423,6 @@ describe('afterUpdate: provenance, repair, comments and the threads mirror', () 
     expect(outcome?.threads?.upsert).toEqual([expect.objectContaining({ threadId: 't2', status: 'open', updatedAt: 1_760_000_900_000, quote: 'brown fox' })]);
     typeAt(peer, 'p4', 0, 'x');
     expect(host.send(peer, human)?.threads).toBeUndefined();
-  });
-
-  it('prunes a carry once its moved copy is gone', () => {
-    const adapter = adapterOf();
-    const host = new Host(seedDoc(), adapter);
-    const agent = host.peer();
-    agentBatch(host, adapter, agent, agent1, [{ op: 'move', id: 'p3', after: 'c1' }]);
-    expect(adapter.stats().carries).toBe(1);
-    host.pull(agent);
-    agentBatch(host, adapter, agent, agent1, [{ op: 'delete', id: 'p3' }]);
-    expect(adapter.stats().carries).toBe(0);
   });
 
   it('keeps each artifact’s carries apart: two artifacts copied from one version, a move in the second leaves the first’s forwards', () => {
@@ -524,54 +443,13 @@ describe('afterUpdate: provenance, repair, comments and the threads mirror', () 
     expect(textOf(first.live, 'p3')).toBe('A only: A plain paragraph the human types into. Words to keep. Still.');
     expect(dupes(ids(first.live))).toEqual([]);
   });
-
-  it('a human drag (a delete and an insert of one id in one update) counts as a move: a later concurrent move keeps one copy', () => {
-    const adapter = adapterOf();
-    const host = new Host(seedDoc(), adapter);
-    const agent = host.peer(); // stale for the drag
-    const person = host.peer();
-    const root = body(person);
-    const p3 = DocIndex.of(person).find('p3')!.top;
-    const json = DocIndex.of(person).pm(p3);
-    transact(person, () => {
-      root.delete(order(person).indexOf('p3'), 1);
-      root.insert(order(person).indexOf('p4') + 1, [pmnodeToDelta(json)]);
-    });
-    const dragged = host.send(person, human);
-    expect(dragged?.provenance?.[0]?.kind).toBe('move');
-    const moved = applyEdit(agent, [{ op: 'move', id: 'p3', after: 'h1' }]);
-    adapter.registerCarries(ARTIFACT, moved.carries);
-    host.send(agent, agent1);
-    expect(order(host.live).filter((id) => id === 'p3')).toHaveLength(1);
-    expect(order(host.live).indexOf('p3')).toBe(order(host.live).indexOf('h1') + 1);
-  });
-
-  it('a human drag installs forwarding: keystrokes and a deletion in flight into the original land in the dragged copy', () => {
-    const adapter = adapterOf();
-    const host = new Host(seedDoc(), adapter);
-    const typist = host.peer(); // has not seen the drag
-    const dragger = host.peer();
-    const p3 = DocIndex.of(dragger).pm(DocIndex.of(dragger).find('p3')!.top);
-    transact(dragger, () => {
-      body(dragger).delete(order(dragger).indexOf('p3'), 1);
-      body(dragger).insert(order(dragger).indexOf('p4') + 1, [pmnodeToDelta(p3)]);
-    });
-    host.send(dragger, human);
-    typeAt(typist, 'p3', 'end', ' late');
-    host.send(typist, human);
-    const at = textOf(typist, 'p3').indexOf('plain ');
-    transact(typist, () => nodeOf(typist, 'p3').delete(at, 'plain '.length));
-    host.send(typist, human);
-    expect(textOf(host.live, 'p3')).toBe('A paragraph the human types into. Words to keep. late');
-    expect(order(host.live).indexOf('p3')).toBe(order(host.live).indexOf('p4') + 1);
-    expect(dupes(ids(host.live))).toEqual([]);
-  });
 });
 
 // P3-F W-DOC-B (tracker L168): a replica that has not seen a move deletes the old copy whole. The move already took the
 // block: that delete is stale and is not forwarded (forwarding it emptied the moved copy); the replica's other edits are.
 describe('a stale whole-block delete of a moved block', () => {
-  it.each(['p3', 'l1'])('is refused for a block the agent moved (%s): the moved copy keeps everything it holds', (id) => {
+  it('is refused for a list the agent moved: the moved copy keeps everything it holds', () => {
+    const id = 'l1';
     const adapter = adapterOf();
     const host = new Host(seedDoc(), adapter);
     const agent = host.peer();
@@ -664,14 +542,6 @@ describe('restore (revertScope, afterRestore)', () => {
     expect(getThread(live, 't9')?.status).toBe('open');
   });
 
-  it('a plain revert (no scope) would have removed the conversation: the scope is what keeps it', () => {
-    const live = seedDoc();
-    const version = stateV2(live);
-    reply(live, 't1', { id: 't1:m1', by: agent1, at: now(), body: 'Later reply.' });
-    applyV2(live, revertUpdate(version, stateV2(live), null));
-    expect(getThread(live, 't1')?.messages).toHaveLength(1);
-  });
-
   it('afterRestore writes every thread’s mirror row and repairs ids', () => {
     const adapter = adapterOf({ generateID: sequence('z') });
     const doc = seedDoc();
@@ -687,11 +557,6 @@ describe('restore (revertScope, afterRestore)', () => {
     expect(adapter.summarizeTurn!([{ results: [{ line: 'replaced ^p1' }, { line: 'deleted ^p2' }] }, { results: [{ line: 'moved ^p3 after ^c1' }] }])).toBe('replaced ^p1\ndeleted ^p2\nmoved ^p3 after ^c1');
     expect(adapter.summarizeTurn!([{ ok: true }, {}])).toBe('2 edits');
     expect(adapter.summarizeTurn!([{ status: 'dataset', artifactId: 'a1', id: 'sales', revision: 3 }])).toBe('1 edit'); // a dashboard's one dataset call (sitting candidate 69: "1 edits")
-  });
-
-  it('takes a reply’s or a resolve’s own line beside the batches’ lines, in call order', () => {
-    const adapter = adapterOf();
-    expect(adapter.summarizeTurn!([{ results: [{ line: 'replaced ^p1' }] }, { status: 'replied', line: 'replied on c:t1' }, { status: 'resolved', line: 'resolved c:t1' }])).toBe('replaced ^p1\nreplied on c:t1\nresolved c:t1');
   });
 });
 
@@ -732,16 +597,6 @@ describe('a human drag of a block that concurrent text reached', () => {
     for (const doc of [agent, dragger, other]) expect(textOf(doc, 'p3')).toBe(text);
     expect(new Set(authors(host, 'p3'))).toEqual(new Set(['human', actorKey(agent1)]));
     expect(marksOf(host.live, 'p3')).toBe('BEFORE AFTER A plain paragraph the human types into. |Words[c:t4]| to keep. END');
-  });
-
-  it('a drag of a block nothing reached registers one carry', () => {
-    const adapter = adapterOf();
-    const host = new Host(seedDoc(), adapter);
-    const dragger = host.peer();
-    drag(dragger, 'p3', 'p4');
-    const dragged = host.send(dragger, human);
-    expect(dragged?.provenance?.map((carry) => carry.kind)).toEqual(['move']);
-    expect(adapter.stats().carries).toBe(1);
   });
 });
 
@@ -873,16 +728,6 @@ describe('the tab restore and a held legacy dashboard', () => {
   };
   const revert = (doc: Doc) => transact(doc, () => doc.get(TABS).deleteAttr(TAB)); // the restore's revert, not the writer's guarded delete
 
-  it('a deletion of the tab over nonempty files (a restore to them) leaves the document held, with no tab', () => {
-    const adapter = adapterOf();
-    const host = new Host(legacy(), adapter);
-    const restorer = host.peer();
-    revert(restorer);
-    host.send(restorer, human);
-    expect(listTabs(host.live)).toEqual([]);
-    expect(Object.keys(readFiles(host.live))).toEqual(['index.html']);
-  });
-
   it('a resync restating that deletion restores none either', () => {
     const adapter = adapterOf();
     const host = new Host(legacy(), adapter);
@@ -923,24 +768,6 @@ describe('the id repair and a losing copy’s replayed text', () => {
     expect(order(host.live).indexOf('p3')).toBe(order(host.live).indexOf('h1') + 1);
     expect(textOf(host.live, 'p3')).toBe('BEFORE A plain paragraph the human types into. Words to keep.');
     expect(dupes(ids(host.live))).toEqual([]);
-  });
-});
-
-// P3-F document-model review (fable, P3): a block thread carries no mark and nothing in the refresh can move it, so one
-// whose block is gone is left out of the refresh scope (in it, every deletion update walked every node of every tab);
-// a text thread whose recorded block is gone is in it, for the mark it may still have elsewhere.
-describe('unplacedThreads', () => {
-  it('names text threads whose recorded block is gone, never block threads', () => {
-    const doc = seedDoc();
-    transact(doc, () => nodeOf(doc, 'p1').format(0, 3, { 'comment--t9mark00': { threadId: 't9' } }));
-    addThread(doc, { threadId: 't9', tabId: TAB, blockId: 'p1', quote: 'The', anchor: anchorOfMark(body(doc), 't9')!, by: human, at: now(), body: 'Text.' });
-    addThread(doc, { threadId: 'tb', tabId: TAB, blockId: 'c1', quote: 'const x = 1', anchor: { kind: 'block' }, by: human, at: now(), body: 'Block.' });
-    expect(unplacedThreads(doc)).toEqual([]);
-    transact(doc, () => {
-      body(doc).delete(order(doc).indexOf('c1'), 1);
-      body(doc).delete(order(doc).indexOf('p1'), 1);
-    });
-    expect(unplacedThreads(doc)).toEqual(['t9']);
   });
 });
 

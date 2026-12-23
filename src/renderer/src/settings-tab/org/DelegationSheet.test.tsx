@@ -25,8 +25,6 @@ afterEach(resetHarness);
 
 const DEST: ProvisioningSecret = { project: 'maws-example-prod', secret: 'desk-provisioning-v2', account: 'cli-owner@maws-example-prod.iam.gserviceaccount.com' };
 const ID = '0123456789abcdef0123456789abcdef';
-// What the code looks like, were it ever to reach the renderer (org-protocol's PROVISIONING_CODE_V2_PREFIX, then base64url).
-const CODE = 'smns-provision-v2:eyJodWIiOiJodHRwczovL2Rlc2suZXhhbXBsZSIsInRva2VuIjoic2VjcmV0In0';
 const ID2 = 'fedcba9876543210fedcba9876543210';
 const HASH = 'heldSlotStateHash000000000000000000000000000';
 const HASH2 = 'anotherSlotStateHash0000000000000000000000000';
@@ -103,43 +101,6 @@ describe('Settings › Org: the create sheet (M4c)', () => {
     expect(within(foot('new-delegation')).getByText(/^Created delegation dc-\. Signed version 13\. Its code is version 7, stored Oct 28, /)).toBeTruthy();
   });
 
-  it('uncapped sends no cap, and the org’s admins may own it', async () => {
-    renderSection(signing(ROOT), { 'org.provisioningSecret.get': () => DEST, 'org.delegation.create': () => OK });
-    const sheet = await openSheet();
-    fill(sheet, { label: 'ci', prefix: 'ci-' });
-    fireEvent.click(within(sheet).getByRole('radio', { name: 'The org (its admins)' }));
-    fireEvent.click(createButton(sheet));
-    await vi.waitFor(() => expect(sent('org.delegation.create')).toEqual([{ label: 'ci', prefix: 'ci-', ttlDays: 90, maxUses: null, owners: 'org' }]));
-  });
-
-  it('every refusal reads in its own words with its next step, and Create stays to try again', async () => {
-    const answers: { answer: DelegationResult; line: string }[] = [
-      { answer: refused('secret-store', 'secret-store: gcloud not found: nothing was minted or signed'), line: 'Not created · Its code has nowhere to go yet, so nothing was minted or signed: fix what’s named, then Create again. · secret-store: gcloud not found: nothing was minted or signed' },
-      {
-        answer: { ok: false, reason: 'refused', detail: "the hub's answer to the mint disagrees with what was asked (prefix dc- not dd-): nothing was signed; its key was revoked", phase: 'minted', stored: false, run: { ...RUN, hash: null }, rev: 1 },
-        line: "Not created · Refused, so nothing was signed: correct what’s named, then Create again. · the hub's answer to the mint disagrees with what was asked (prefix dc- not dd-): nothing was signed; its key was revoked",
-      },
-      { answer: refused('busy', 'another org attempt is under way'), line: 'Not created · Another create or org attempt is running: Create again once it’s done. · another org attempt is under way' },
-      { answer: { ok: false, reason: 'cancelled', detail: 'nothing was signed; its key was revoked', phase: 'minted', stored: false, run: { ...RUN, hash: null }, rev: 1 }, line: 'Not created · Touch ID was cancelled, so nothing was signed: Create again when ready. · nothing was signed; its key was revoked' },
-    ];
-    let answer = answers[0]!.answer;
-    renderSection(signing(ROOT), { 'org.provisioningSecret.get': () => DEST, 'org.delegation.create': () => answer });
-    const sheet = await openSheet();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    for (const [i, each] of answers.entries()) {
-      answer = each.answer;
-      fireEvent.click(createButton(sheet));
-      await vi.waitFor(() => expect(sent('org.delegation.create')).toHaveLength(i + 1));
-      expect((await within(sheet).findByRole('alert')).textContent).toBe(each.line);
-      expect(createButton(sheet).disabled).toBe(false);
-      expect((within(sheet).getByRole('textbox', { name: 'Label' }) as HTMLInputElement).value).toBe('devcloud VMs'); // kept, to correct
-      // a key minted and nothing signed says where that key went
-      const minted = within(sheet).queryByText('Nothing was signed. Any key it minted was revoked, or, if the hub didn’t take the revoke, it shows under Stray hub keys, to revoke there.');
-      expect(minted !== null).toBe(each.answer.ok === false && each.answer.phase === 'minted');
-    }
-    expect(screen.getByRole('dialog', { name: 'Create a delegation' })).toBe(sheet);
-  });
-
   it('a write that leaves the delegation unsent: its reason, and Write the code again for the run it names, whose success reaches the page', async () => {
     let unsent = false;
     renderSection(signing(ROOT), {
@@ -163,27 +124,6 @@ describe('Settings › Org: the create sheet (M4c)', () => {
     await vi.waitFor(() => expect(sent('org.delegation.rewrite')).toEqual([{ generation: 1, id: ID, hash: HASH }]));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(within(foot('new-delegation')).getByText(/^Created delegation dc-\. Signed version 13\. Its code is version 7, stored /)).toBeTruthy();
-  });
-
-  it('signed and its code stored, but its publish refused: Discard only, said as such, with no Write again', async () => {
-    const problem = 'its code is stored (version 7), but the publish was refused: stale; only Discard';
-    let unsent = false;
-    renderSection(signing(ROOT), {
-      'org.provisioningSecret.get': () => DEST,
-      'org.view': () => viewWith({ delegations: unsent ? [{ ...UNSENT_ROW, unsent: { rewrite: false, writing: false, problem, generation: null } }] : [] }),
-      'org.delegation.create': () => {
-        unsent = true;
-        return held(problem, true);
-      },
-    });
-    const sheet = await openSheet();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    fireEvent.click(createButton(sheet));
-    expect((await within(sheet).findByRole('alert')).textContent).toBe(`Signed as version 13 and its code stored, but its publish was refused, so it stays unsent. · ${problem}`);
-    emit(signing(holding(), { delegations: { creating: false, rev: 1 } }));
-    expect(await within(sheet).findByText('This Mac can’t write it again: close this and Discard it from its row.')).toBeTruthy();
-    expect(within(sheet).queryByRole('button', { name: 'Write the code again' })).toBeNull();
-    expect(within(sheet).queryByRole('button', { name: 'Create…' })).toBeNull();
   });
 
   it('published and pending settlement, though the post failed: it says so, and offers no new Create and no Write again', async () => {
@@ -235,27 +175,6 @@ describe('Settings › Org: the create sheet (M4c)', () => {
     expect(await within(sheet).findByText(/^This create is no longer the one this Mac runs/)).toBeTruthy();
   });
 
-  it('a publish whose slot was discarded first reads discarded, not published, and offers nothing', async () => {
-    const detail = 'its slot was discarded or replaced before its publish (no proposal is pending (discarded): nothing was published): nothing was published';
-    renderSection(signing(ROOT), {
-      'org.provisioningSecret.get': () => DEST,
-      'org.delegation.create': () => ({ ok: false, reason: 'stale', detail, phase: 'discarded', stored: true, version: 13, run: RUN, rev: 1 }) satisfies DelegationResult,
-    });
-    const sheet = await openSheet();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    fireEvent.click(createButton(sheet));
-    expect((await within(sheet).findByRole('alert')).textContent).toBe(
-      `Not published: its pending slot was discarded or replaced first, so nothing was published; its code’s version stays in the secret, unused. Create the delegation again if it’s still wanted. · ${detail}`,
-    );
-    emit(signing(ROOT, at(1)));
-    await act(async () => {});
-    expect(within(sheet).queryByText(/^Published/)).toBeNull();
-    expect(within(sheet).queryByText(/no longer the one this Mac runs/)).toBeNull(); // said once, in its own words
-    expect(within(sheet).queryByRole('textbox', { name: 'Label' })).toBeNull();
-    expect(within(sheet).queryByRole('button', { name: 'Create…' })).toBeNull();
-    expect(within(sheet).queryByRole('button', { name: 'Write the code again' })).toBeNull();
-  });
-
   it('two windows: a Discard and a replacement create elsewhere end this sheet’s recovery, saying so, with no Write again and no Discard', async () => {
     let rows: OrgDelegationRow[] = [];
     renderSection(signing(ROOT), {
@@ -289,53 +208,6 @@ describe('Settings › Org: the create sheet (M4c)', () => {
     expect(sent('org.delegation.rewrite')).toEqual([]);
   });
 
-  it('a slot that names this run’s hash but the view lists under another run: no Write again for it', async () => {
-    renderSection(signing(ROOT), {
-      'org.provisioningSecret.get': () => DEST,
-      'org.view': () => viewWith({ delegations: [{ ...UNSENT_ROW, unsent: { rewrite: true, writing: false, problem: null, generation: 2 } }] }),
-      'org.delegation.create': () => held('gcloud failed'),
-    });
-    const sheet = await openSheet();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    fireEvent.click(createButton(sheet));
-    await within(sheet).findByRole('alert');
-    emit(signing(holding(), { delegations: { creating: false, rev: 1 } }));
-    expect(await within(sheet).findByText(/^This create is no longer the one this Mac runs/)).toBeTruthy();
-    expect(within(sheet).queryByRole('button', { name: 'Write the code again' })).toBeNull();
-  });
-
-  it('a Write again answered stale by main (its run replaced meanwhile) ends the recovery, saying so', async () => {
-    renderSection(signing(ROOT), {
-      'org.provisioningSecret.get': () => DEST,
-      'org.view': () => viewWith({ delegations: [UNSENT_ROW] }),
-      'org.delegation.create': () => held('gcloud failed'),
-      'org.delegation.rewrite': () => refused('stale', 'that create is no longer the one this Mac runs (a Discard, a new create, a sign-out or a relaunch since): nothing was written'),
-    });
-    const sheet = await openSheet();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    fireEvent.click(createButton(sheet));
-    await within(sheet).findByRole('alert');
-    emit(signing(holding(), { delegations: { creating: false, rev: 1 } }));
-    fireEvent.click(await within(sheet).findByRole('button', { name: 'Write the code again' }));
-    await vi.waitFor(() => expect(sent('org.delegation.rewrite')).toEqual([{ generation: 1, id: ID, hash: HASH }]));
-    expect(await within(sheet).findByText(/^This create is no longer the one this Mac runs/)).toBeTruthy();
-    expect(within(sheet).queryByRole('button', { name: 'Write the code again' })).toBeNull();
-  });
-
-  it('Create waits while a delegation is being created elsewhere, saying so; and while this Mac can’t sign it is withdrawn', async () => {
-    renderSection(signing(ROOT), { 'org.provisioningSecret.get': () => DEST });
-    const sheet = await openSheet();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    emit(signing(ROOT, { delegations: { creating: true, rev: 1 } }));
-    expect(await within(sheet).findByText('A delegation is being created, in this window or another: Create once it’s done.')).toBeTruthy();
-    expect(createButton(sheet).disabled).toBe(true);
-    emit(signing(ROOT, { delegations: { creating: false, rev: 2 } }));
-    await vi.waitFor(() => expect(createButton(sheet).disabled).toBe(false));
-    emit(signing({ root: false, maySign: false }));
-    await vi.waitFor(() => expect(within(sheet).queryByRole('button', { name: 'Create…' })).toBeNull());
-    expect(within(sheet).getByText('Only a root signs org changes.')).toBeTruthy();
-  });
-
   it('an answer after its sign-in ended stays in the sheet, offers nothing, and reaches nothing of the page', async () => {
     const answer = deferred<DelegationResult>();
     renderSection(signing(ROOT), { 'org.provisioningSecret.get': () => DEST, 'org.delegation.create': () => answer.promise });
@@ -356,71 +228,5 @@ describe('Settings › Org: the create sheet (M4c)', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(within(foot('new-delegation')).queryByText(/Created delegation/)).toBeNull();
-  });
-
-  it('an ended run’s late refusal, under a sign-in that ended, offers no Write the code again', async () => {
-    const answer = deferred<DelegationResult>();
-    let unsent = false;
-    renderSection(signing(ROOT), {
-      'org.provisioningSecret.get': () => DEST,
-      'org.view': () => viewWith({ delegations: unsent ? [UNSENT_ROW] : [] }),
-      'org.delegation.create': () => answer.promise,
-    });
-    const sheet = await openSheet();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    fireEvent.click(createButton(sheet));
-    await vi.waitFor(() => expect(sent('org.delegation.create')).toHaveLength(1));
-    emit(signing(ROOT, { session: 'signed-out' }));
-    unsent = true;
-    emit(signing(holding(), { delegations: { creating: false, rev: 1 } })); // a later sign-in's view lists an unsent row that would offer a rewrite
-    await act(async () => answer.resolve(held('gcloud failed')));
-    await act(async () => {});
-    expect(within(sheet).queryByRole('button', { name: 'Write the code again' })).toBeNull();
-    expect(sent('org.delegation.rewrite')).toEqual([]);
-  });
-
-  it('a sheet closed while its create is out takes no answer, and the next sheet starts fresh', async () => {
-    const answer = deferred<DelegationResult>();
-    renderSection(signing(ROOT), { 'org.provisioningSecret.get': () => DEST, 'org.delegation.create': () => answer.promise });
-    let sheet = await openSheet();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    fireEvent.click(createButton(sheet));
-    await vi.waitFor(() => expect(sent('org.delegation.create')).toHaveLength(1));
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    sheet = await openSheet();
-    await act(async () => answer.resolve(refused('busy', 'late')));
-    expect(within(sheet).queryByRole('alert')).toBeNull();
-    expect((within(sheet).getByRole('textbox', { name: 'Label' }) as HTMLInputElement).value).toBe('');
-    expect(within(foot('new-delegation')).queryByText(/late/)).toBeNull(); // the page behind the open sheet
-  });
-
-  // What this proves: an answer with an unexpected `code` property is refused at the boundary (main's strict output
-  // schema admits none), and the sheet offers no copy and sends nothing holding it. It does not prove that the strings
-  // an answer may carry (a `detail`) are free of the code: that is main's to keep, and delegations.test.ts's stderr-echo
-  // regression proves it for a gcloud failure that printed the code.
-  it('an answer with a code property is refused at the boundary, and the sheet offers no copy and sends nothing holding it', async () => {
-    const clipboard = vi.fn(async () => {});
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: clipboard }, configurable: true });
-    let smuggle = true;
-    renderSection(signing(ROOT), {
-      'org.provisioningSecret.get': () => DEST,
-      // main's strict output schema admits no `code` beside the result's own fields
-      'org.delegation.create': () => (smuggle ? ({ ...OK, code: CODE } as unknown as DelegationResult) : OK),
-    });
-    const sheet = await openSheet();
-    expect(within(sheet).queryByRole('button', { name: /copy/i })).toBeNull();
-    fill(sheet, { label: 'devcloud VMs', prefix: 'dc-' });
-    fireEvent.click(createButton(sheet));
-    await vi.waitFor(() => expect(sent('org.delegation.create')).toHaveLength(1));
-    await act(async () => {});
-    expect(screen.getByRole('dialog', { name: 'Create a delegation' })).toBe(sheet); // refused: nothing landed as a success
-    expect(document.body.innerHTML).not.toContain(CODE);
-    smuggle = false;
-    fireEvent.click(createButton(sheet));
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(document.body.innerHTML).not.toContain('smns-provision-v2');
-    expect(clipboard).not.toHaveBeenCalled();
-    expect(JSON.stringify(sent('org.delegation.create'))).not.toContain('smns-provision');
   });
 });

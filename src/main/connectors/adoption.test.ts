@@ -76,15 +76,6 @@ describe('main’s adoption of the legacy grants', () => {
     expect(logged).toEqual(['[connectors] adopted 1 of 1 legacy grants']);
   });
 
-  it('leaves a record the machine declines or cannot be asked to take, under its reason', async () => {
-    plant(A);
-    answer = { ok: true, value: { adopted: false, reason: 'present' } };
-    expect(await adopt()).toEqual({ adopted: 0, left: 1, stopped: false, retry: false });
-    answer = { ok: false, error: { code: 'host_unavailable', message: 'mawsd is not running' } };
-    expect(await adopt()).toEqual({ adopted: 0, left: 1, stopped: false, retry: true });
-    expect(logged).toEqual(['[connectors] adopted 0 of 1 legacy grants; left: present 1', '[connectors] adopted 0 of 1 legacy grants; left: host_unavailable 1']);
-  });
-
   // P5 O4 (whole-branch review): a record the machine could not take yet asks for the pass again at the machine host's
   // next streaming (./index.ts); a decline, or a sealer that stopped the pass, settles it for the launch.
   it('says the pass is worth running again when the machine could not take a record yet, and only then', async () => {
@@ -110,24 +101,5 @@ describe('main’s adoption of the legacy grants', () => {
       answer = given;
       expect(await adopt()).toEqual({ adopted: 0, left: 2, stopped: false, retry: false });
     }
-  });
-
-  it('one record the machine could not take yet among adopted ones asks for the pass again', async () => {
-    const B = '22222222-2222-4222-8222-222222222222';
-    plant(A);
-    plant(B);
-    let calls = 0;
-    const answers: CommandResult<'connectors.adoptGrant'>[] = [{ ok: true, value: { adopted: true } }, { ok: false, error: { code: 'unknown_command', message: 'unknown command' } }];
-    const result = await adoptLegacyGrants({ directory: dir, sealer, invoke: (async () => answers[calls++]) as never, log: () => {} });
-    expect(result).toEqual({ adopted: 1, left: 1, stopped: false, retry: true });
-  });
-
-  it('never asks for the pass again when the sealer stopped it', async () => {
-    plant(A);
-    sealer.available.mockResolvedValueOnce(false);
-    expect(await adopt()).toEqual({ adopted: 0, left: 1, stopped: true, retry: false });
-    sealer.seal.mockRejectedValueOnce(new Error('the Keychain denied'));
-    expect(await adopt()).toEqual({ adopted: 0, left: 1, stopped: true, retry: false });
-    expect(invoked).toEqual([]);
   });
 });

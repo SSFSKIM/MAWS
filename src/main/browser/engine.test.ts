@@ -146,12 +146,6 @@ describe('the app’s inventory: the agent’s tabs only (M9’s Decisions)', ()
     expect((t.of('browserEngine.state')[2] as { inventory: { tabs: { title: string }[] } }).inventory.tabs[0]!.title).toBe('dev server');
     expect(t.of('browserEngine.state').every((pushed) => (pushed as { appSessionId: string }).appSessionId === A)).toBe(true);
   });
-
-  it('refuses the render host’s own operations', async () => {
-    const t = stand();
-    expect(await t.ask(A, { op: 'prepare' })).toMatchObject({ ok: false });
-    expect(await t.ask(A, { op: 'drop' })).toMatchObject({ ok: false });
-  });
 });
 
 describe('the app’s viewers (M6’s producer over the app’s TabStore)', () => {

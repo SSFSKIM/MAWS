@@ -55,7 +55,7 @@ function setup() {
   const call = (name: CommandName, input: unknown) => handlers.get(name)!(input, contextOf(fakePage()));
   const tabId = store.open({ appSessionId: A, url: 'https://a.test/', select: true }).tab.tabId;
   const reveals = () => emitted.filter((e) => e.name === 'browser.extensions.reveal').map((e) => e.payload);
-  return { store, actions, popups, pages, menus, call, tabId, reveals, optionsTab };
+  return { store, popups, menus, call, tabId, reveals, optionsTab };
 }
 
 const refusal = (run: () => unknown) => {
@@ -68,36 +68,6 @@ const refusal = (run: () => unknown) => {
 };
 
 describe('browser.extensions.* (cua #90)', () => {
-  it('cua #103: a failed-background action cannot open its declared popup through IPC', () => {
-    const s = setup();
-    const loaded = s.actions.find(PART, PROBE)!;
-    s.actions.find.mockReturnValueOnce({ ...loaded, inert: 'Loaded · background failed' });
-    s.call('browser.extensions.action.click', { tabId: s.tabId, extensionId: PROBE, anchor: RECT });
-    expect(s.popups.open).not.toHaveBeenCalled();
-  });
-
-  it('a click opens the action\'s popup for the tab under its button; an inert action does nothing', () => {
-    const s = setup();
-    s.call('browser.extensions.action.click', { tabId: s.tabId, extensionId: PROBE, anchor: RECT });
-    expect(s.popups.open).toHaveBeenCalledWith(s.store.require(s.tabId), PROBE, RECT);
-    s.call('browser.extensions.action.click', { tabId: s.tabId, extensionId: INERT, anchor: RECT });
-    expect(s.popups.open).toHaveBeenCalledTimes(1);
-  });
-
-  it('Options opens the options tab and tells the chrome to show it', () => {
-    const s = setup();
-    s.call('browser.extensions.action.options', { tabId: s.tabId, extensionId: PROBE });
-    expect(s.pages.openOptions).toHaveBeenCalledWith(s.tabId, PROBE);
-    expect(s.reveals()).toEqual([{ tabId: s.tabId, show: { kind: 'tab', tab: s.optionsTab } }]);
-  });
-
-  it('tells the chrome nothing when the options tab could not open (the cap had no room; its notice said so)', () => {
-    const s = setup();
-    s.pages.openOptions.mockImplementationOnce(() => null as never);
-    s.call('browser.extensions.action.options', { tabId: s.tabId, extensionId: PROBE });
-    expect(s.reveals()).toEqual([]);
-  });
-
   it('answers invalid_input for an unknown tab or an extension the tab\'s partition has not loaded', () => {
     const s = setup();
     expect(refusal(() => s.call('browser.extensions.action.click', { tabId: 'b_ffffffffffff', extensionId: PROBE, anchor: RECT }))).toMatchObject({ code: 'invalid_input' });

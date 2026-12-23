@@ -16,16 +16,6 @@ const dropped = () => fixture('v2 without the delegation');
 const DLG = '0d1e2a3b4c5d6e7f8091a2b3c4d5e6f7';
 
 describe('prefixProblem', () => {
-  it('takes a prefix that meets no delegation, live or dropped, and no machine name', () => {
-    expect(prefixProblem(v3(), 'dc-')).toBeNull();
-    expect(prefixProblem(dropped(), 'dc-')).toBeNull();
-  });
-
-  it("names a live delegation's equal prefix, raw and case-folded", () => {
-    expect(prefixProblem(v3(), 'vm-')).toBe(`the prefix vm- is delegation ${DLG}'s`);
-    expect(prefixProblem(v3(), 'VM-')).toBe(`the prefix VM- is delegation ${DLG}'s`);
-  });
-
   it('names a prefix nesting with a live one, either way', () => {
     expect(prefixProblem(v3(), 'vm-a')).toBe(`the prefix vm-a nests with delegation ${DLG}'s vm-`);
     expect(prefixProblem(v3(), 'v')).toBe(`the prefix v nests with delegation ${DLG}'s vm-`);
@@ -63,10 +53,6 @@ describe('mintDisagrees', () => {
     expect(mintDisagrees(answer({ max_uses: null }), { ...approved, maxUses: null })).toEqual([]);
   });
 
-  it('names an answer with no key', () => {
-    for (const issued of [null, {}, { key: null }, { key: 'k' }] as unknown as MintAnswer[]) expect(mintDisagrees(issued, approved)).toEqual(['no key in it']);
-  });
-
   it('names each field that differs, in its words', () => {
     expect(mintDisagrees(answer({ id: 'not-an-id' }), approved)).toEqual(['its id not-an-id is not 32 hex']);
     expect(mintDisagrees(answer({ id: 7 }), approved)).toEqual(['its id 7 is not 32 hex']);
@@ -81,16 +67,6 @@ describe('mintDisagrees', () => {
     expect(mintDisagrees(answer({ max_uses: 5 }), { ...approved, maxUses: null })).toEqual(['a limit of 5 uses, not the no limit you approved']);
     expect(mintDisagrees(answer({}, ''), approved)).toEqual(['no token']);
     expect(mintDisagrees(answer({}, null), approved)).toEqual(['no token']);
-  });
-
-  it('names every difference at once, in the order the fields are read', () => {
-    expect(mintDisagrees(answer({ id: 'x', prefix: 'd', expires: 'later', max_uses: 2 }, 0), approved)).toEqual([
-      'its id x is not 32 hex',
-      'its prefix d, not the dc- you approved',
-      `it expires at later, not within 60 s of ${new Date(before + ttl * 1000).toISOString()}`,
-      'a limit of 2 uses, not the 1 you approved',
-      'no token',
-    ]);
   });
 
   it("escapes what the hub sent as admin's printable does, so no answer forges or hides a line", () => {

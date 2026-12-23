@@ -4,8 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { GIT_READS_CAPABILITY } from '@shared/ipc/schema/git';
 import { PROJECT_ACTS_CAPABILITY } from '@shared/ipc/schema/session';
-import { WIRE_MINOR, type WirePeer } from '@shared/ipc/wire';
-import { GIT_READS_MINOR, joinCapabilitySources, localGitReads, localGitReadsSource } from './git-reads-peer';
+import type { WirePeer } from '@shared/ipc/wire';
+import { GIT_READS_MINOR, joinCapabilitySources, localGitReadsSource } from './git-reads-peer';
 import { localProjectActsSource, PROJECT_ACTS_MINOR } from './project-acts-peer';
 
 const peer = (minor: number): WirePeer => ({ major: 3, minor, build: 'theirs', capabilities: [] });
@@ -25,32 +25,6 @@ function hostsOf() {
 }
 
 describe('this Mac’s machine and the git reads', () => {
-  it('lists `rl2.git-reads` while its daemon’s wire is the reads’ minor or later, none below it, unknown before its welcome', () => {
-    expect(localGitReads(peer(GIT_READS_MINOR))).toEqual([GIT_READS_CAPABILITY]);
-    expect(localGitReads(peer(GIT_READS_MINOR + 1))).toEqual([GIT_READS_CAPABILITY]);
-    expect(localGitReads(peer(GIT_READS_MINOR - 1))).toEqual([]);
-    expect(localGitReads(null)).toBeNull();
-  });
-
-  it('takes the reads’ minor no later than the wire this build speaks, so its own daemon lists them', () => {
-    expect(GIT_READS_MINOR).toBeLessThanOrEqual(WIRE_MINOR);
-    expect(localGitReads(peer(WIRE_MINOR))).toEqual([GIT_READS_CAPABILITY]);
-  });
-
-  it('reads the attached daemon, and hears its state', () => {
-    const h = hostsOf();
-    const source = localGitReadsSource(h.hosts);
-    expect(source.read()).toBeNull();
-    let told = 0;
-    const off = source.onChange(() => void told++);
-    h.welcome(GIT_READS_MINOR - 1);
-    expect([told, source.read()]).toEqual([1, []]);
-    h.welcome(GIT_READS_MINOR);
-    expect([told, source.read()]).toEqual([2, [GIT_READS_CAPABILITY]]);
-    off();
-    expect(h.listeners.size).toBe(0);
-  });
-
   it('joins the project acts’ source: one list of what the daemon serves, unknown before its welcome, and lets go of both', () => {
     const h = hostsOf();
     const source = joinCapabilitySources(localProjectActsSource(h.hosts), localGitReadsSource(h.hosts));

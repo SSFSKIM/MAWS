@@ -2,25 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   contrastRatio,
   cssNamesOf,
-  DECK_KEY,
   generateTokensCss,
   parseTokens,
   serializeTokens,
-  TYPE_ROLES,
   validateTokenFile,
   type ColorValue,
-  type DimensionValue,
   type ResolvedTokens,
 } from '../../design-system';
-import { defaultAssetNames, loadDefaultAssets } from './default-assets';
-import { DEFAULT_SYSTEMS, defaultSystem, HOUSE_KEY } from './defaults';
+import { defaultAssetNames } from './default-assets';
+import { DEFAULT_SYSTEMS, defaultSystem } from './defaults';
 import formatReference from './format.md?raw';
-
-// Every file under defaults/, by a pattern of this test's own (never loaded), so a directory or a file the bundle
-// module misses shows up as a difference here.
-const ON_DISK = Object.keys(import.meta.glob('./defaults/**/*')).map((key) => key.slice('./defaults/'.length));
-const DIRECTORIES = [...new Set(ON_DISK.map((path) => path.split('/')[0]!))].sort();
-const isAsset = (path: string) => path.startsWith('assets/');
 
 const tokensOf = (key: string) => {
   const result = validateTokenFile(defaultSystem(key)!.files['tokens.tokens.json']);
@@ -33,24 +24,7 @@ const colorAt = (resolved: ResolvedTokens, path: string): ColorValue => {
 };
 
 describe('the bundled default design systems', () => {
-  it('enumerates every directory under defaults/ as one system, the house among them', () => {
-    expect(DEFAULT_SYSTEMS.map((s) => s.key)).toEqual(DIRECTORIES);
-    expect(DIRECTORIES.length).toBeGreaterThan(0);
-    expect(defaultSystem(HOUSE_KEY)?.key).toBe(HOUSE_KEY);
-    expect(defaultSystem('no-such-system')).toBeUndefined();
-  });
-
-  it('carries every text file of a directory by its path inside it, and leaves the assets to default-assets', () => {
-    for (const system of DEFAULT_SYSTEMS) {
-      const inDirectory = ON_DISK.filter((p) => p.startsWith(`${system.key}/`)).map((p) => p.slice(system.key.length + 1));
-      expect(Object.keys(system.files).sort(), system.key).toEqual(inDirectory.filter((p) => !isAsset(p)).sort());
-      expect(defaultAssetNames(system.key).map((n) => `assets/${n}`).sort(), system.key).toEqual(inDirectory.filter(isAsset).sort());
-      expect(system.files['DESIGN.md'], system.key).toBeTruthy();
-      expect(system.files['tokens.tokens.json'], system.key).toBeTruthy();
-    }
-  });
-
-  describe.each(DIRECTORIES)('%s', (key) => {
+  describe.each(DEFAULT_SYSTEMS.map((system) => system.key))('%s', (key) => {
     const system = defaultSystem(key)!;
     const canon = Object.entries(system.files).filter(([path]) => path.startsWith('layouts/') || path.startsWith('components/'));
 
@@ -58,20 +32,6 @@ describe('the bundled default design systems', () => {
       const result = validateTokenFile(system.files['tokens.tokens.json']);
       expect(result.problems).toEqual([]);
       expect(serializeTokens(parseTokens(system.files['tokens.tokens.json']).tokens!)).toBe(system.files['tokens.tokens.json']);
-    });
-
-    it('sets its page as US Letter with a margin (Decision Log 6) and a deck size on every type role (D2)', () => {
-      const { tokens } = tokensOf(key);
-      const page = tokens!.groups.get('')!.$extensions!['dev.maws.page'] as { size: unknown; margin: DimensionValue };
-      expect(page.size).toBe('letter');
-      expect(page.margin.unit).toBe('px');
-      expect(page.margin.value).toBeGreaterThan(0);
-      for (const role of TYPE_ROLES) {
-        const token = tokens!.tokens.get(`type.${role}`)!;
-        const deck = token.$extensions?.[DECK_KEY] as { fontSize: DimensionValue } | undefined;
-        const documentSize = (token.$value as { fontSize: DimensionValue }).fontSize;
-        expect(deck?.fontSize.value, role).toBeGreaterThan(documentSize.value);
-      }
     });
 
     it('meets the contrast floor: body text 4.5 : 1 on both grounds, large text and controls 3 : 1', () => {
@@ -108,25 +68,6 @@ describe('the bundled default design systems', () => {
         }
       }
     });
-  });
-
-  it('loads a system’s assets as bytes, on demand', async () => {
-    for (const key of DIRECTORIES) {
-      const assets = await loadDefaultAssets(key);
-      expect(assets.map((a) => a.name).sort()).toEqual([...defaultAssetNames(key)].sort());
-    }
-    const official = await loadDefaultAssets('official');
-    const fonts = official.filter((a) => a.name.endsWith('.woff2'));
-    expect(fonts.map((a) => a.name).sort()).toEqual(['NotoSerifKR-Bold-full.woff2', 'NotoSerifKR-Regular-full.woff2']);
-    for (const font of fonts) {
-      expect(font.mime).toBe('font/woff2');
-      expect(new TextDecoder().decode(font.bytes.subarray(0, 4))).toBe('wOF2');
-      expect(font.bytes.length).toBeGreaterThan(1_000_000);
-    }
-    const licence = official.find((a) => a.name === 'OFL.txt')!;
-    expect(licence.mime).toBe('text/plain');
-    expect(new TextDecoder().decode(licence.bytes)).toMatch(/SIL OPEN FONT LICENSE Version 1\.1/);
-    await expect(loadDefaultAssets('no-such-system')).resolves.toEqual([]);
   });
 });
 

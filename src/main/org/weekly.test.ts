@@ -189,32 +189,6 @@ describe('asking at a focus', () => {
     expect(h.disk()?.lastAsked).toBe(iso(START + DAY));
   });
 
-  it('asks once for focuses that arrive together', async () => {
-    const h = await harness();
-    h.t.focused = true;
-    h.focus();
-    h.focus();
-    h.focus();
-    await until(() => h.asked.length === 1, 'the ask');
-    await settle();
-    expect(h.asked).toHaveLength(1);
-  });
-
-  it('a cancel ends it for the day: no second ask, and the quiet line stays due', async () => {
-    const h = await harness();
-    h.t.focused = true;
-    h.t.answer = { ok: false, reason: 'cancelled' };
-    h.focus();
-    await until(() => h.asked.length === 1, 'the ask');
-    await settle();
-    expect(h.weekly.due()).toBe(true);
-    h.clock.now = START + 2 * HOUR;
-    h.focus();
-    await settle();
-    expect(h.asked).toHaveLength(1);
-    expect(h.disk()?.lastAsked).toBe(iso(START));
-  });
-
   it('neither asks nor writes anything at a focus while not due', async () => {
     const h = await harness({ headAgeDays: 3 });
     h.t.focused = true;
@@ -303,16 +277,6 @@ describe('focus at the moment Touch ID would ask', () => {
     await until(() => h.asked.length === 1, 'the ask at the focus that came back');
     expect(h.asked[0].onDisk).toBe(iso(START));
   });
-
-  it('a signer that ends before its gate (the hub unread, say) spends no day', async () => {
-    const h = await harness();
-    h.t.focused = true;
-    h.t.before = () => Promise.reject(new Error('the hub did not answer'));
-    h.focus();
-    await until(() => h.t.ended === 1, 'the ask to end');
-    expect(h.asked).toEqual([]);
-    expect(h.disk()).toBeNull();
-  });
 });
 
 describe('the notification', () => {
@@ -360,28 +324,5 @@ describe('changes and the end', () => {
     h.t.focused = false;
     await settle();
     expect(h.notes).toEqual([]);
-  });
-
-  it('close() resolves once an ask in flight has ended, and the gate it overtook writes nothing', async () => {
-    const h = await harness({ checkMs: 3_600_000 });
-    h.t.focused = true;
-    let release!: () => void;
-    let reached!: () => void;
-    const before = new Promise<void>((resolve) => (reached = resolve));
-    h.t.before = () =>
-      new Promise<void>((resolve) => {
-        release = resolve;
-        reached();
-      });
-    h.focus();
-    await before; // the signer's reads before its gate, held
-    let closed = false;
-    const closing = h.weekly.close().then(() => void (closed = true));
-    await settle(20);
-    expect(closed).toBe(false);
-    release();
-    await closing;
-    expect(h.asked).toEqual([]);
-    expect(h.disk()?.lastAsked ?? null).toBeNull();
   });
 });

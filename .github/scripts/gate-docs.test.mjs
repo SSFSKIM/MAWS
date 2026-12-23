@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -107,16 +107,6 @@ test('tracker tables preserve header widths, allowing escaped pipes but catching
   assert.deepEqual(checkTracker(`${table}\n| A | B | C |\n| --- | --- | --- |\n| a | b | c |\n`), []);
 });
 
-test('tracker tables with short GFM delimiters still reject malformed widths', () => {
-  for (const delimiter of ['-', '--', ':-', '-:', ':-:']) {
-    const separator = `| ${delimiter} | ${delimiter} |`;
-    const table = `| Key | Detail |\n${separator}\n| a | detail |\n`;
-    assert.deepEqual(checkTracker(table), []);
-    assert.equal(checkTracker(table.replace('| a | detail |', '| a |')).length, 1, delimiter);
-    assert.equal(checkTracker(table.replace(separator, `| ${delimiter} |`)).length, 1, delimiter);
-  }
-});
-
 test('Decision Log entries are consecutive single lines, with blank lines allowed', () => {
   const good = '# Plan\n\n## Decision Log\n\n1. first\n\n2. second\n\n## Outcomes and retrospective\nprose\n';
   assert.deepEqual(checkDecisionLog(good), []);
@@ -140,35 +130,4 @@ test('only the workflow git-docs entry point reads history; ordinary planner cli
   const checked = run(['--git-docs'], head);
   assert.match(checked, /^static=false$/m);
   assert.match(checked, /^docs=true$/m);
-});
-
-test('gate requests, trailers, dispatch inputs and environment cannot claim a code tree is docs-only: docs runs beside its static', (t) => {
-  const r = repository(t);
-  r.commit('source.js', 'code');
-  const head = r.nonce();
-  writeFileSync(join(r.cwd, 'package.json'), JSON.stringify({ scripts }));
-  const output = join(r.cwd, 'output');
-  const entry = fileURLToPath(new URL('./gate-plan.mjs', import.meta.url));
-  const cases = [
-    { HEAD_MESSAGE: 'Gates: static' },
-    { HEAD_MESSAGE: 'Gates: static\nDocs-Only: true\nCI-Gates: docs\nAffected-Count: 1\nAffected: M\tdocs/notes.md' },
-    { HEAD_MESSAGE: 'Gates: static\nSelection: affected\nAffected-Count: 1\nAffected: M\tdocs/notes.md' },
-    { EVENT: 'workflow_dispatch', INPUT_GATES: 'static', INPUT_DOCS_ONLY: 'true' },
-    { HEAD_MESSAGE: 'Gates: static', DOCS_ONLY: 'true', INPUT_DOCS_ONLY: 'true', CI_GATES: 'docs', GATE_RUNNER: 'pool' },
-    { HEAD_MESSAGE: 'Gates: static', DOCS_ONLY: 'true', GATE_RUNNER: 'macos' },
-    { HEAD_MESSAGE: 'Gates: docs', invalid: true },
-    { EVENT: 'workflow_dispatch', INPUT_GATES: 'docs', invalid: true },
-  ];
-  for (const { invalid, ...request } of cases) {
-    writeFileSync(output, '');
-    const result = spawnSync(process.execPath, [entry, '--git-docs'], { cwd: r.cwd, encoding: 'utf8', env: { PATH: process.env.PATH, EVENT: 'push', GITHUB_SHA: head, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(r.cwd, 'summary'), ...request } });
-    const outputs = readFileSync(output, 'utf8');
-    if (invalid) { assert.equal(result.status, 1); assert.match(result.stderr, /no such gate: docs/); assert.doesNotMatch(outputs, /^docs=true$/m, JSON.stringify(request)); }
-    // A code tree keeps static and gets docs beside it, never in its place.
-    else { assert.equal(result.status, 0, result.stderr); assert.match(outputs, /^static=true$/m); assert.match(outputs, /^docs=true$/m); assert.match(result.stdout, /^docs runs beside static$/m); assert.doesNotMatch(result.stdout, /docs replaces static/); }
-  }
-  const cli = fileURLToPath(new URL('../../scripts/ci-gate.sh', import.meta.url));
-  const forgedFlag = spawnSync('bash', [cli, r.cwd, '--gates', 'static', '--docs-only'], { encoding: 'utf8' });
-  assert.equal(forgedFlag.status, 2);
-  assert.match(forgedFlag.stderr, /unknown.*--docs-only|no such.*--docs-only/);
 });

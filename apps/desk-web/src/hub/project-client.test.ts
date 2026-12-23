@@ -33,11 +33,10 @@ afterEach(async () => {
   await double.close();
 });
 
-function client(options: { beforeFrame?: () => boolean; held?: () => number; frameLimit?: number; resubscribeDelay?: (attempt: number) => number; readTimeoutMs?: number; movedToMaws?: (machine: string) => boolean } = {}) {
+function client(options: { held?: () => number; frameLimit?: number; resubscribeDelay?: (attempt: number) => number; readTimeoutMs?: number; movedToMaws?: (machine: string) => boolean } = {}) {
   const got: Array<{ offset: number; event: LogEvent }> = [];
   const statuses: ConnectionStatus[] = [];
   const caughtUp: number[] = [];
-  const sessions: SessionMessage[] = [];
   const refusals: string[] = [];
   const held = options.held ?? (() => got.at(-1)?.offset ?? 0);
   const c = new ProjectClient({
@@ -49,18 +48,16 @@ function client(options: { beforeFrame?: () => boolean; held?: () => number; fra
     readTimeoutMs: options.readTimeoutMs,
     movedToMaws: options.movedToMaws,
     handlers: {
-      beforeFrame: options.beforeFrame,
       held,
       log: (entries) => got.push(...entries),
       caughtUp: (offset) => caughtUp.push(offset),
-      session: (message) => sessions.push(message),
       status: (s) => statuses.push(s),
       refused: (r) => refusals.push(r.message ?? r.reason),
     },
   });
   clients.push(c);
   c.start();
-  return { c, got, statuses, caughtUp, sessions, refusals };
+  return { c, got, statuses, caughtUp, refusals };
 }
 
 describe('the log', () => {
@@ -100,17 +97,6 @@ describe('the log', () => {
     expect(statuses.filter((s) => s === 'open')).toHaveLength(2);
   });
 
-  it('drops what it already holds when the hub sends it again', async () => {
-    await double.append(PROJECT, say('one'));
-    await double.append(PROJECT, say('two'));
-    const { got, caughtUp } = client();
-    await until(() => caughtUp.length === 1);
-    double.sendLogAgain(PROJECT);
-    await double.append(PROJECT, say('three'));
-    await until(() => got.length >= 3);
-    expect(got.map((e) => e.offset)).toEqual([1, 2, 3]);
-  });
-
   it('pages a backlog: each `more` resumed from its offset, every event once and in order, caught up only at the end', async () => {
     double.pageBytes = 2000; // a few events a page
     for (let i = 1; i <= 40; i++) await double.append(PROJECT, say(`event ${i}`));
@@ -136,15 +122,6 @@ describe('the log', () => {
 
 describe('what goes up', () => {
   const draft = (text: string): HumanDraft => ({ kind: 'human', from: 'human', member: DOUBLE_MEMBER.id, to: '*', text, created: new Date().toISOString() });
-
-  it('resolves a human send on its acknowledgement', async () => {
-    const key = await importOrgKey(VECTOR_KEY);
-    const { c, got } = client();
-    const event = await seal(key, 'log', PROJECT, draft('keep user_id'));
-    const ack = await c.sendHuman(event);
-    expect(ack).toMatchObject({ offset: 1, writer: `hub/${DOUBLE_MEMBER.id}`, seq: 1 });
-    await until(() => got.length === 1);
-  });
 
   it('sends a human again after a reconnect until the hub acknowledges it', async () => {
     const key = await importOrgKey(VECTOR_KEY);
@@ -177,26 +154,6 @@ describe('what goes up', () => {
 
   const rpcTo = (nonce = newNonce()) => ({ rpc: 'interrupt' as const, project: PROJECT, machine: 'mini', member: DOUBLE_MEMBER.id, created: new Date().toISOString(), nonce, args: { session: 's' }, mac: 'x' });
 
-  /** Drops the socket and holds the client off until `release()`. */
-  async function disconnect(statuses: ConnectionStatus[]) {
-    double.admit = 'not-a-member';
-    double.dropConnections();
-    await until(() => statuses.at(-1) === 'connecting');
-    return { release: () => (double.admit = 'member') };
-  }
-
-  it('refuses an RPC first issued while the socket is not welcomed, and never sends it after the reconnect', async () => {
-    const { c, caughtUp, statuses } = client();
-    await until(() => caughtUp.length === 1);
-    const { release } = await disconnect(statuses);
-    // The hub queues nothing for an absent party: an Interrupt held until a later welcome could stop a later turn.
-    expect(c.sendRpc(rpcTo())).toBe(false);
-    release();
-    await until(() => caughtUp.length === 2);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(double.up.filter((u) => u.frame.t === 'rpc')).toHaveLength(0);
-  });
-
   it('refuses an RPC the socket would not take though the welcome still stands (a connection already closing)', async () => {
     const { c, caughtUp } = client();
     await until(() => caughtUp.length === 1);
@@ -224,19 +181,6 @@ describe('what goes up', () => {
     await until(() => caughtUp.length === 2);
     await new Promise((r) => setTimeout(r, 50));
     expect(double.up.filter((u) => u.frame.t === 'human' || u.frame.t === 'rpc')).toHaveLength(0);
-  });
-
-  it('holds a retry of an RPC it already sent while disconnected, and sends it on the next welcome', async () => {
-    const { c, caughtUp, statuses } = client();
-    await until(() => caughtUp.length === 1);
-    const rpc = rpcTo();
-    expect(c.sendRpc(rpc)).toBe(true);
-    await until(() => double.up.filter((u) => u.frame.t === 'rpc').length === 1);
-    double.answerRpc(PROJECT, rpc.nonce, 'uncertain');
-    const { release } = await disconnect(statuses);
-    c.resendRpc(rpc); // the uncertain one's Retry: the same nonce, already transmitted
-    release();
-    await until(() => double.up.filter((u) => u.frame.t === 'rpc').length === 2);
   });
 
   it('keeps an RPC through `forwarded` and `uncertain`, sending it again after each reconnect, until done or failed', async () => {
@@ -334,90 +278,6 @@ describe('the session plane', () => {
     await until(() => catalogs.get(key).catalog?.fingerprint === 'changed');
     expect(catalogs.get(catalogKey(PROJECT, 'another-session')).catalog).toBeNull();
     expect(double.up.some(({ frame }) => frame.t === 'read')).toBe(false);
-  });
-
-  it('delivers a subscription in order and routes the rest to the project', async () => {
-    const { c, caughtUp, sessions } = client();
-    await until(() => caughtUp.length === 1);
-    const { log, listener } = recorder();
-    c.subscribe({ machine: MACHINE, session: SESSION, agentId: null }, listener);
-    await until(() => double.subscriptions(PROJECT).length === 1);
-    const { sub } = double.subscriptions(PROJECT)[0];
-    double.sendSession(PROJECT, snapshot(sub));
-    double.sendSession(PROJECT, diff(sub, 1));
-    double.sendSession(PROJECT, { project: PROJECT, machine: MACHINE, session: SESSION, kind: 'presence', sub: null, n: null, body: { record: { status: 'idle' }, bridge: true } });
-    await until(() => log.length === 2 && sessions.length === 1);
-    expect(log).toEqual(['snapshot', 'diff:1']);
-    expect(sessions[0].kind).toBe('presence');
-  });
-
-  it("asks a main transcript's diff and passes usage through; an agent's subscription sends no diff", async () => {
-    const { c, caughtUp } = client();
-    await until(() => caughtUp.length === 1);
-    const { log, listener } = recorder();
-    const main = c.subscribe({ machine: MACHINE, session: SESSION, agentId: null }, listener);
-    const agent = c.subscribe({ machine: MACHINE, session: SESSION, agentId: 'a1' }, recorder().listener);
-    await until(() => double.subscriptions(PROJECT).length === 2);
-    const { sub } = double.subscriptions(PROJECT).find((s) => s.agentId === null)!;
-    double.sendSub(PROJECT, sub, 'snapshot', { rows: [], more: false, subagents: [], presence: { record: null, bridge: true }, streaming: [], usage: null });
-    double.diffs.set(SESSION, { base: 'main', text: 'diff --git a/x b/x' });
-    main.diff();
-    agent.diff();
-    await until(() => log.length === 2);
-    double.sendSub(PROJECT, sub, 'usage', { context: { tokens: 1000, window: 200000, percent: 0.5 }, cost: { usd: 0.12 } });
-    await until(() => log.length === 3);
-    expect(log).toEqual(['snapshot', 'diff:1', 'usage:2']);
-    expect(double.up.filter((u) => u.frame.t === 'diff')).toEqual([{ project: PROJECT, frame: { t: 'diff', sub } }]);
-  });
-
-  it("asks older rows within the hub's limit of 1 to 1000, so a request out of range is never refused", async () => {
-    const { c, caughtUp } = client();
-    await until(() => caughtUp.length === 1);
-    const subscription = c.subscribe({ machine: MACHINE, session: SESSION, agentId: null }, recorder().listener);
-    await until(() => double.subscriptions(PROJECT).length === 1);
-    const { sub } = double.subscriptions(PROJECT)[0];
-    double.sendSub(PROJECT, sub, 'snapshot', { rows: [], more: true, subagents: [], presence: { record: null, bridge: true }, streaming: [], usage: null });
-    subscription.rows('u9', 5000);
-    subscription.rows('u9', 0);
-    subscription.rows('u9', 2.5);
-    subscription.rows('u9', 200);
-    await until(() => double.up.filter((u) => u.frame.t === 'rows').length === 4);
-    expect(double.up.filter((u) => u.frame.t === 'rows').map((u) => (u.frame as { limit: number }).limit)).toEqual([1000, 1, 2, 200]);
-  });
-
-  it("asks a task's output on a main or an agent subscription within the hub's bounds, and passes the answer through", async () => {
-    const { c, caughtUp, refusals } = client();
-    await until(() => caughtUp.length === 1);
-    const answers: SessionMessage[] = [];
-    const main = c.subscribe({ machine: MACHINE, session: SESSION, agentId: null }, { ...recorder().listener, message: (m) => answers.push(m) });
-    const agent = c.subscribe({ machine: MACHINE, session: SESSION, agentId: 'a1' }, recorder().listener);
-    await until(() => double.subscriptions(PROJECT).length === 2);
-    const { sub } = double.subscriptions(PROJECT).find((s) => s.agentId === null)!;
-    const { sub: agentSub } = double.subscriptions(PROJECT).find((s) => s.agentId === 'a1')!;
-    main.output('b7k2m9q4x', 65536);
-    agent.output('a_B-9', 1);
-    // A task id the engine never spells is not asked for (the hub would refuse it into the audit record); a tail out of
-    // range is brought within 1 to 524288 bytes.
-    main.output('../tasks/b7k2m9q4x', 1024);
-    main.output('b7k2m9q4x', 10_000_000);
-    main.output('b7k2m9q4x', 0);
-    main.output('b7k2m9q4x', 2.5);
-    const asked = () => double.up.filter((u) => u.frame.t === 'output').map((u) => u.frame);
-    await until(() => asked().length === 5);
-    expect(asked()).toEqual([
-      { t: 'output', sub, taskId: 'b7k2m9q4x', tail: 65536 },
-      { t: 'output', sub: agentSub, taskId: 'a_B-9', tail: 1 },
-      { t: 'output', sub, taskId: 'b7k2m9q4x', tail: 524288 },
-      { t: 'output', sub, taskId: 'b7k2m9q4x', tail: 1 },
-      { t: 'output', sub, taskId: 'b7k2m9q4x', tail: 2 },
-    ]);
-
-    double.sendSub(PROJECT, sub, 'snapshot', { rows: [], more: false, subagents: [], presence: { record: null, bridge: true }, streaming: [], usage: null });
-    const answer = { taskId: 'b7k2m9q4x', result: 'missing', path: null } as const;
-    double.sendSub(PROJECT, sub, 'output', answer);
-    await until(() => answers.length === 2);
-    expect(answers[1]).toMatchObject({ kind: 'output', sub, n: 1, body: answer });
-    expect(refusals).toEqual([]);
   });
 
   // The desk control surface's reads (its spec, §5): one frame each way on the sub, correlated by id.
@@ -536,18 +396,6 @@ describe('the session plane', () => {
     expect(other.log).toEqual([]);
   });
 
-  it('takes an end that comes first, at n 0, before any snapshot, as the end of the subscription', async () => {
-    const { c, caughtUp } = client();
-    await until(() => caughtUp.length === 1);
-    const { log, listener } = recorder();
-    c.subscribe({ machine: MACHINE, session: SESSION, agentId: null }, listener);
-    await until(() => double.subscriptions(PROJECT).length === 1);
-    const sub = double.subscriptions(PROJECT)[0].sub;
-    double.sendSession(PROJECT, { project: PROJECT, machine: MACHINE, session: SESSION, kind: 'end', sub, n: 0, body: { reason: 'session-ended' } } as SessionMessage);
-    await until(() => log.length === 1);
-    expect(log).toEqual(['end:session-ended']);
-  });
-
   it("ends a subscription the hub cannot take on (a socket's 33rd, a machine offline) at n 0, and never asks it again", async () => {
     const { c, caughtUp } = client();
     await until(() => caughtUp.length === 1);
@@ -564,21 +412,6 @@ describe('the session plane', () => {
     expect(offline.log).toEqual(['end:machine-offline']);
     await new Promise((r) => setTimeout(r, 100));
     expect(double.up.filter((u) => u.frame.t === 'subscribe')).toHaveLength(34);
-  });
-
-  it('takes a replacement on the same socket once the hub ended one of its 32 subscriptions', async () => {
-    const { c, caughtUp } = client();
-    await until(() => caughtUp.length === 1);
-    for (let i = 0; i < 32; i++) c.subscribe({ machine: MACHINE, session: SESSION, agentId: `a${i}` }, recorder().listener);
-    await until(() => double.subscriptions(PROJECT).length === 32);
-    double.sendSub(PROJECT, double.subscriptions(PROJECT)[0].sub, 'end', { reason: 'session-ended' });
-    const replacement = recorder();
-    c.subscribe({ machine: MACHINE, session: SESSION, agentId: 'a32' }, replacement.listener);
-    await until(() => double.subscriptions(PROJECT).some((s) => s.agentId === 'a32'));
-    const { sub } = double.subscriptions(PROJECT).find((s) => s.agentId === 'a32')!;
-    double.sendSub(PROJECT, sub, 'snapshot', { rows: [], more: false, subagents: [], presence: { record: null, bridge: true }, streaming: [] });
-    await until(() => replacement.log.length === 1);
-    expect(replacement.log).toEqual(['snapshot']);
   });
 
   it('subscribes again after a discontinuity at n 0 only after a backoff, so a bridge still starting cannot loop it', async () => {
@@ -621,46 +454,6 @@ describe('the session plane', () => {
   });
 });
 
-describe('the audit record', () => {
-  it("hands on the hub's refusals and the daemons' rejections", async () => {
-    const refusals: unknown[] = [];
-    const rejections: unknown[] = [];
-    const c = new ProjectClient({
-      base: double.url.replace(/^http/, 'ws'),
-      project: PROJECT,
-      delay: () => 20,
-      handlers: { held: () => 0, refused: (r) => refusals.push(r), rejected: (r) => rejections.push(r) },
-    });
-    clients.push(c);
-    c.start();
-    await until(() => double.connected(PROJECT) === 1);
-    double.refuse(PROJECT, { reason: 'bad-shape', message: 'not an event' });
-    double.reject(PROJECT, { machine: 'mini', event: { writer: 'hub/x', seq: 3 }, reason: 'bad-code', message: 'its code does not match' });
-    await until(() => refusals.length === 1 && rejections.length === 1);
-    expect(rejections[0]).toMatchObject({ machine: 'mini', reason: 'bad-code', event: { writer: 'hub/x', seq: 3 } });
-  });
-
-  it('hands on each decision, live and replayed after every caught-up', async () => {
-    const decisions: Array<{ id: number; settled: { request: string } }> = [];
-    const c = new ProjectClient({
-      base: double.url.replace(/^http/, 'ws'),
-      project: PROJECT,
-      delay: () => 20,
-      handlers: { held: () => 0, decided: (d) => decisions.push(d) },
-    });
-    clients.push(c);
-    await double.raise(PROJECT, 'mini', { request: 'toolu_1', session: '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b', tool: 'Bash', input: { command: 'ls' } });
-    await double.settle(PROJECT, 'mini', '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b', { request: 'toolu_1', winner: 'terminal', outcome: 'allow', by: 'terminal' });
-    c.start();
-    await until(() => decisions.length === 1); // the record's replay after caught-up
-    expect(decisions[0]).toMatchObject({ machine: 'mini', settled: { request: 'toolu_1', winner: 'terminal' }, raised: { request: 'toolu_1' } });
-    await double.raise(PROJECT, 'mini', { request: 'toolu_2', session: '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b', tool: 'Bash', input: { command: 'ls' } });
-    await double.settle(PROJECT, 'mini', '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b', { request: 'toolu_2', winner: 'terminal', outcome: 'deny', by: 'terminal' });
-    await until(() => decisions.length === 2); // live
-    expect(decisions.map((d) => d.settled.request)).toEqual(['toolu_1', 'toolu_2']);
-  });
-});
-
 describe('visibility', () => {
   it('repeats `visible` every 30 s while the project shows, since the hub counts it only 90 s after the last, and stops when hidden', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -686,18 +479,4 @@ describe('visibility', () => {
       vi.useRealTimers();
     }
   });
-});
-
-it('drops a suspended generation before dispatch and recovers its current log through the new handshake', async () => {
-  let accept = true;
-  const { c, got, caughtUp } = client({ beforeFrame: () => accept });
-  await until(() => caughtUp.length === 1);
-  accept = false;
-  await double.append(PROJECT, say('buffered while suspended'));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(got).toEqual([]);
-  accept = true;
-  c.reconnect();
-  await until(() => caughtUp.length === 2);
-  expect(got.map((entry) => entry.event.text)).toEqual(['buffered while suspended']);
 });

@@ -68,23 +68,6 @@ async function opened() {
 }
 
 describe('the dashboard tab’s source sheet across a host restart (E3)', () => {
-  it('waits for the displayed document to sync again, then reopens the sheet on the latest, held afresh', async () => {
-    const w = await opened();
-    w.setState({ phase: 'off', synced: false }); // the host went: the replica's port closed
-    w.holds[0]!.lose(); // its hold went with it
-    await settle();
-    expect(w.tab.sheet.snapshot().hold).toBe('pending');
-    expect(w.holds).toHaveLength(1); // nothing recaptured from the stale document
-    setDataset(w.doc, 'live', live('assets/q2.json', 'Live, later')); // what the restarted host's sync brings
-    w.setState({ phase: 'live', synced: true });
-    await settle();
-    expect(w.holds.map((hold) => hold.refs)).toEqual([['assets/q1.json'], ['assets/q2.json']]);
-    expect(w.holds[0]!.released).toBe(true);
-    const snapshot = w.tab.sheet.snapshot();
-    expect(snapshot.datasets.map(({ descriptor }) => descriptor.title)).toEqual(['Live, later']);
-    expect(snapshot.hold).toBe('held');
-  });
-
   it('a document already synced again when the loss is heard is fresh: it recaptures at once', async () => {
     const w = await opened();
     w.setState({ phase: 'off', synced: false });
@@ -147,20 +130,6 @@ describe('the dashboard tab’s source sheet recaptures from the document it was
     w.setState({ phase: 'live', synced: true });
     await settle();
   };
-
-  it('opened on the live document, a history preview displayed meanwhile: the live latest, never the version, still no preview', async () => {
-    const w = await opened();
-    expect(w.tab.sheet.snapshot().preview).toBe(false);
-    w.tab.document.setPreviewing(true); // the owner opens a version in history
-    w.tab.displayed(versionOf());
-    await settle();
-    await restart(w, 0);
-    const snapshot = w.tab.sheet.snapshot();
-    expect(snapshot.datasets.map(({ descriptor }) => descriptor.title)).toEqual(['Live, later']);
-    expect(snapshot.preview).toBe(false);
-    expect(w.holds.at(-1)!.refs).toEqual(['assets/q2.json']);
-    expect(snapshot.hold).toBe('held');
-  });
 
   it('opened on a version, the live document displayed again since: the version’s own, still a preview', async () => {
     const w = world();

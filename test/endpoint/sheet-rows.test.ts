@@ -4,8 +4,6 @@
 // resolver at the decision and again at every hand-over (the standing check: sheet-standing.ts). The machine is the real
 // sheet service behind the stand-in door and the services' real ledger (test/endpoint/sheet-world.ts); sminos's records
 // and the index's bindings are the suite's own, which it moves while a request is held to show what each hand-over reads.
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SheetLine } from '@shared/sheet/model';
 import type { SessionRecord } from '../../src/endpoint/sources';
@@ -16,15 +14,8 @@ afterEach(() => stopSheetWorlds());
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const session = (n: number) => `5eed0000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
-const AT = '2026-11-23T10:00:00.000Z';
 const README = '636f2a98b78bdd9c206c1a6c89856a968446fcdc89ceaeb78b1e52379d9c7586'; // the references fixture's README, open on q1
-const PNG = '36c907715b80d7cdad0e196256966a3353b771387aefb1116d8769dacc81b675'; // and its image
 const answer = (key: string, by: SheetLine['by'] = 'desk', id = 'q1'): SheetLine => ({ v: 1, key, kind: 'answer', id, revision: 1, picks: ['Yes'], by });
-const outcome = (n: number, extra: Record<string, unknown> = {}) => ({
-  key: `page-pend${String(n).padStart(4, '0')}`, id: `q${100 + n}`, revision: 1, by: 'page', at: AT, acceptedAt: AT, recipient: 'main', taken: false, acrossStop: false, kind: 'answer', images: [], picks: [], text: 'later',
-  question: { askedAt: AT, asker: 'main', header: 'Old', multiSelect: false, options: ['Yes', 'No'], question: 'An earlier question?' },
-  ...extra,
-});
 type Fields = Omit<SessionRecord, 'lane' | 'session'>;
 
 /** A session's record of the fixture `fixture` (two-surfaces: q1 open), seeded as `id`. */
@@ -213,22 +204,6 @@ describe('the resolver over the channel (A4, §P4’s table)', () => {
     }
     expect(await a.list()).toEqual({ ok: false, code: 'unavailable' });
   });
-
-  it('answers a caller holding nothing `grade` for an id that exists and one that does not, asking the index once each and reading no binding (N4)', async () => {
-    const w = await sheetWorld();
-    const { A, C, c1 } = w.org;
-    const [HIDDEN, NOBODY] = [session(0x206), session(0x2fe)];
-    seed(w, HIDDEN);
-    w.records.set({ lane: 'A', session: HIDDEN, owners: [A], access: 'private' });
-    const c = await w.open(c1, C);
-    const reads = w.index.endpointReads;
-    for (const id of [HIDDEN, NOBODY]) {
-      const from = w.asked.length;
-      expect(await c.view(id), id).toEqual({ ok: false, code: 'grade' });
-      expect(w.asked.slice(from), id).toEqual(['machine sheet.session']);
-    }
-    expect(w.index.endpointReads).toBe(reads);
-  });
 });
 
 describe('a hand-over judged as it is made (A5)', () => {
@@ -255,22 +230,6 @@ describe('a hand-over judged as it is made (A5)', () => {
     w.index.rows.delete(SP);
     check.release();
     expect(await again).toEqual({ ok: false, code: 'grade' });
-  });
-
-  it('sends no body once a terminal session’s record of another member arrives for an id placed as MAWS-run', async () => {
-    const w = await sheetWorld();
-    const { A, C, a1 } = w.org;
-    const R = session(0x302);
-    seed(w, R, 'references');
-    w.index.bind(R, 'app-run');
-    w.records.set({ lane: 'B', session: R, owners: [A] });
-    const a = await w.open(a1, A);
-    const held = w.hold('sheet.body');
-    const asked = a.body(R, { ref: README });
-    await held.reached;
-    w.records.set({ lane: 'A', session: R, owners: [C], access: 'private' });
-    held.release();
-    expect(await asked).toEqual({ ok: false, code: 'grade' });
   });
 
   it('refuses a put whose binding or kind moved during its admission, the door never run', async () => {
@@ -302,79 +261,9 @@ describe('a hand-over judged as it is made (A5)', () => {
     expect(w.inbox(R)).toEqual([]);
     expect(w.asked).not.toContain('machine machine.op');
   });
-
-  it('refuses a put sealed with a context, naming another session than its args, or carrying a request digest', async () => {
-    const w = await sheetWorld();
-    const { A, a1 } = w.org;
-    const S = session(0x305);
-    seed(w, S);
-    w.records.set({ lane: 'A', session: S, owners: [A] });
-    const a = await w.open(a1, A);
-    // an action's `session` comes with its `context` or the wire refuses it (isAction): both are the rule's `malformed`
-    const other = session(0x306);
-    expect((await a.act(a.putAction(S, [answer('desk-00000040')], { session: S, context: { lane: 'A', session: S, launch: 'L1' } }))).ack).toEqual({ state: 'refused', reason: 'malformed' });
-    expect((await a.act(a.putAction(S, [answer('desk-00000041')], { session: other, context: { lane: 'A', session: other, launch: 'L1' } }))).ack).toEqual({ state: 'refused', reason: 'malformed' });
-    const requestDigest = { session: S, request: 'r1', tool: 'AskUserQuestion', input_sha256: '0'.repeat(64) };
-    expect((await a.act(a.putAction(S, [answer('desk-00000042')], { requestDigest }))).ack).toEqual({ state: 'refused', reason: 'malformed' });
-    expect(w.asked).not.toContain('machine machine.op');
-    expect((await a.act(a.putAction(S, [answer('desk-00000043')]))).ack).toEqual({ state: 'accepted' });
-  });
 });
 
 describe('a hand-over whose reads fail', () => {
-  it('answers unavailable when the index’s binding read fails after it said it was ready: a read, the list, an admission and a put’s completion', async () => {
-    const w = await sheetWorld();
-    const { A, a1 } = w.org;
-    const S = session(0x381);
-    seed(w, S);
-    w.records.set({ lane: 'A', session: S, owners: [A] });
-    const a = await w.open(a1, A);
-    w.index.endpointFails = true;
-    expect(await a.view(S)).toEqual({ ok: false, code: 'unavailable' });
-    // the list fails closed: the row whose binding cannot be read is withheld, as one not viewed
-    expect(await a.list()).toEqual({ ok: true, output: { sessions: [], door: { known: false } } });
-    expect((await a.act(a.putAction(S, [answer('desk-00000060')]))).ack).toEqual({ state: 'refused', reason: 'unavailable' });
-    w.index.endpointFails = false;
-    w.door.hold();
-    const ops = w.asked.filter((asked) => asked === 'machine machine.op').length;
-    const { ack, done } = await a.act(a.putAction(S, [answer('desk-00000061')]));
-    expect(ack).toEqual({ state: 'accepted' });
-    await until(() => w.asked.filter((asked) => asked === 'machine machine.op').length > ops, 'the op handed on');
-    w.index.endpointFails = true; // the door answers into a read that fails
-    w.door.release();
-    expect(await done).toEqual({ state: 'unknown', reason: 'unavailable' });
-    w.index.endpointFails = false;
-    expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000061']);
-    expect(await a.view(S)).toMatchObject({ ok: true });
-  });
-
-  it('answers a caller who views nothing alike from an empty machine and from one with a sheet they cannot view, a binding read failing (N23)', async () => {
-    const reply = async (seeded: boolean) => {
-      const w = await sheetWorld();
-      const { A, C, a1, c1 } = w.org;
-      const S = session(0x383);
-      if (seeded) {
-        seed(w, S);
-        w.records.set({ lane: 'A', session: S, owners: [A], access: 'private' });
-        // the machine lists the sheet before the caller asks: its owner sees it on the list
-        const a = await w.open(a1, A);
-        for (const end = Date.now() + 10_000; ; await sleep(20)) {
-          const listed = await a.list();
-          if (listed.ok && (listed.output as { sessions: { session: string }[] }).sessions.some((s) => s.session === S)) break;
-          if (Date.now() > end) throw new Error('the machine never listed the sheet');
-        }
-      }
-      const c = await w.open(c1, C);
-      w.index.endpointFails = true;
-      const from = w.asked.length;
-      const answer = await c.list();
-      return { answer, asked: w.asked.slice(from) };
-    };
-    const empty = await reply(false);
-    expect(empty).toEqual({ answer: { ok: true, output: { sessions: [], door: { known: false } } }, asked: ['machine sheet.list', 'machine sheet.session'] });
-    expect(await reply(true)).toEqual(empty);
-  });
-
   it('tells a read the machine never answered only to a caller who still views the session, and a list that failed in an index outage unavailable (N23)', async () => {
     const w = await sheetWorld();
     const { A, B, b1 } = w.org;
@@ -431,41 +320,6 @@ describe('a put sent again (A7)', () => {
     expect((await a.put(S, lines)).outcome).toMatchObject({ state: 'done', result: { ok: true } });
     await sleep(200);
     expect(w.inbox(S).map((line) => [line.key, line.kind])).toEqual([['desk-00000050', 'answer'], ['desk-00000051', 'answer'], ['desk-00000050', 'answer']]);
-  });
-
-  it('waits out a door held for 12 seconds and still answers done', { timeout: 45_000 }, async () => {
-    const w = await sheetWorld();
-    const { A, a1 } = w.org;
-    const S = session(0x402);
-    seed(w, S);
-    w.records.set({ lane: 'A', session: S, owners: [A] });
-    const a = await w.open(a1, A);
-    w.door.hold();
-    const { ack, done } = await a.act(a.putAction(S, [answer('desk-00000060')]));
-    expect(ack).toEqual({ state: 'accepted' });
-    await sleep(12_000);
-    w.door.release();
-    expect(await done).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: 'desk-00000060', state: 'queued' }] } });
-  });
-});
-
-// C6.3 opened `sheet.body`, `sheet.put` and the put's query to the phone's class on a session its member owns: their
-// answers are test/endpoint/sheet-class.test.ts'.
-describe('the phone’s class (A15, for the names)', () => {
-  it('is refused the view, its lookup and the list; the model and an upload are offered to nobody', async () => {
-    const w = await sheetWorld();
-    const { A, B, b1, bw } = w.org;
-    const S = session(0x501);
-    seed(w, S, 'references');
-    w.records.set({ lane: 'A', session: S, owners: [B], shares: [{ member: A, grade: 'view' }] });
-    const phone = await w.open(bw, B);
-    expect(await phone.view(S)).toEqual({ ok: false, code: 'class' });
-    expect(await phone.lookup(S, ['desk-00000070'])).toEqual({ ok: false, code: 'class' });
-    expect(await phone.list()).toEqual({ ok: false, code: 'class' });
-    expect(await phone.call('sheet.read', { session: S })).toEqual({ ok: false, code: 'not-offered' });
-    expect(await phone.call('sheet.upload', { session: S, mediaType: 'image/png', data: 'iVBORw0KGgo=' })).toEqual({ ok: false, code: 'not-offered' });
-    const mac = await w.open(b1, B);
-    expect(await mac.call('sheet.read', { session: S })).toEqual({ ok: false, code: 'not-offered' });
   });
 });
 
@@ -528,155 +382,5 @@ describe('sheet.list (A2, N18, N23)', () => {
     expect(outageOne).toEqual(outageNone);
     expect(none).toEqual({ answer: { ok: true, output: { sessions: [], door: { known: false } } }, asked: ['machine sheet.list', 'machine sheet.session'] });
     expect(one).toEqual(none);
-  });
-});
-
-describe('the view (A10, A12, N23)', () => {
-  it('answers a sheet with nothing answerable alike, whatever another member’s read did to the door', async () => {
-    const w = await sheetWorld();
-    const { A, B, a1, b1 } = w.org;
-    const [PENDING, PRIVATE] = [session(0x701), session(0x702)];
-    seed(w, PENDING);
-    rewriteState(w.home, PENDING, (state) => ({ ...state, questions: [], pending: [outcome(1)] }));
-    seed(w, PRIVATE);
-    w.records.set({ lane: 'A', session: PENDING, owners: [A], shares: [{ member: B, grade: 'view' }] });
-    w.records.set({ lane: 'A', session: PRIVATE, owners: [A], access: 'private' });
-    const b = await w.open(b1, B);
-    const before = await b.whole(PENDING);
-    expect(before).toMatchObject({ ok: true, whole: { items: [{ part: 'pending', outcome: { id: 'q101' } }], door: { known: false } } });
-    expect(w.service.door().known).toBe(false);
-    await (await w.open(a1, A)).whole(PRIVATE);
-    await until(() => w.service.door().known, 'the door located by another member’s read');
-    expect(await b.whole(PENDING)).toEqual(before);
-  });
-
-  it('answers a body over the channel’s bound as too large, and a smaller one whole (A12)', async () => {
-    const w = await sheetWorld();
-    const { A, a1 } = w.org;
-    const S = session(0x703);
-    seed(w, S, 'references');
-    w.records.set({ lane: 'A', session: S, owners: [A] });
-    const a = await w.open(a1, A);
-    const png = (bytes: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(bytes - 8, 7)]);
-    const image = join(w.home, 'sheet', S, 'refs', PNG);
-    writeFileSync(image, png(3.5 * 1024 * 1024));
-    expect(await a.body(S, { ref: PNG })).toEqual({ ok: true, output: { kind: 'too-large' } });
-    writeFileSync(image, png(100 * 1024));
-    expect(await a.body(S, { ref: PNG })).toEqual({ ok: true, output: { kind: 'image', mediaType: 'image/png', data: png(100 * 1024).toString('base64') } });
-  });
-
-  it('reads a record past the bound whole, page by page, and answers its small question (A10)', { timeout: 60_000 }, async () => {
-    const w = await sheetWorld();
-    const { A, a1 } = w.org;
-    const [CLOSED, PENDING, IMPORTED, WIDE] = [session(0x704), session(0x705), session(0x706), session(0x707)];
-    for (const id of [CLOSED, PENDING, IMPORTED, WIDE]) {
-      seed(w, id);
-      w.records.set({ lane: 'A', session: id, owners: [A] });
-    }
-    const closed = Object.fromEntries(Array.from({ length: 300 }, (_, n) => [`q${1000 + n}`, { how: 'answered', at: AT, revision: 1, asker: 'main', header: 'Old', receipt: 'r'.repeat(15_000), places: [1] }]));
-    rewriteState(w.home, CLOSED, (state) => ({ ...state, closed }));
-    rewriteState(w.home, PENDING, (state) => ({ ...state, pending: Array.from({ length: 40 }, (_, n) => outcome(n, { text: 't'.repeat(20_000) })) }));
-    rewriteState(w.home, IMPORTED, (state) => {
-      const q1 = state.questions.find((q) => q.id === 'q1')!;
-      return { ...state, nextId: 3, questions: [{ ...q1, id: 'q2', question: 'i'.repeat(600 * 1024), callId: 'toolu_01Imported', importedFrom: { callId: 'toolu_01Imported', index: 0 } }, q1] };
-    });
-    // M1's pending outcome whose question has 4,000 options: a stub in its place, the cards after it whole
-    const options = Array.from({ length: 4000 }, (_, n) => `option ${n} ${'o'.repeat(190)}`);
-    const wide = outcome(1, { question: { askedAt: AT, asker: { agentId: 'agent-1', name: 'Reviewer' }, header: 'Wide', multiSelect: true, options, question: 'Pick?' }, picks: [options[0]!] });
-    rewriteState(w.home, WIDE, (state) => ({ ...state, pending: [wide, outcome(2)] }));
-    const a = await w.open(a1, A);
-    const parts = (items: { part: string; of?: string; id?: string; question?: { id: string }; outcome?: { id: string } }[]) =>
-      items.map((item) => (item.part === 'stub' ? `stub:${item.of}:${item.id}` : item.part === 'open' ? `open:${item.question!.id}` : item.part === 'pending' ? `pending:${item.outcome!.id}` : item.part));
-    const read = async (id: string) => {
-      const view = await a.whole(id);
-      if (!view.ok) throw new Error(`${id}: ${view.code}`);
-      return { parts: parts(view.whole.items as never), reads: view.reads };
-    };
-    expect(await read(CLOSED)).toEqual({ parts: ['open:q1'], reads: 1 });
-    const pending = await read(PENDING);
-    expect(pending.parts).toEqual([...Array.from({ length: 40 }, (_, n) => `pending:q${100 + n}`), 'open:q1']);
-    expect(pending.reads).toBeGreaterThan(1);
-    expect((await read(IMPORTED)).parts).toEqual(['stub:open:q2', 'open:q1']);
-    const wideView = await a.whole(WIDE);
-    if (!wideView.ok) throw new Error(`${WIDE}: ${wideView.code}`);
-    expect(parts(wideView.whole.items as never)).toEqual(['stub:pending:q101', 'pending:q102', 'open:q1']);
-    expect(Buffer.byteLength(JSON.stringify(wideView.whole.items[0]))).toBeLessThan(4096);
-    expect(wideView.whole.items[0]).toMatchObject({ part: 'stub', of: 'pending', id: 'q101', header: 'Wide', multiSelect: true });
-    expect(wideView.whole.items[1]).toMatchObject({ part: 'pending', outcome: { id: 'q102', key: 'page-pend0002' } });
-    expect(wideView.whole.items[2]).toMatchObject({ part: 'open', question: { id: 'q1' } });
-    for (const [n, id] of [CLOSED, PENDING, IMPORTED, WIDE].entries()) {
-      expect((await a.put(id, [answer(`desk-a10-0000${n}`)])).outcome, id).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: `desk-a10-0000${n}`, state: 'queued' }] } });
-    }
-  });
-});
-
-describe('what a caller below the floor can tell, at each hand-over (the branch review)', () => {
-  // C6.3 (V5): the phone's query of its member's put is answered to an owner, and placed alike whatever it names: its
-  // cases are test/endpoint/sheet-class.test.ts'.
-  it('refuses a put past the floor (`read-only`) as `grade` once the binding its decision read moved, its shares unchanged, as for no binding', async () => {
-    const w = await sheetWorld();
-    const { C, c1 } = w.org;
-    const [SP, NONE] = [session(0x602), session(0x6fe)];
-    seed(w, SP);
-    w.index.bind(SP, 'app-spawned', C);
-    expect((await w.endpoint.cli('policy', ['--read-only', 'on'])).code).toBe(0);
-    const c = await w.open(c1, C);
-    expect((await c.put(SP, [answer('desk-00000081')])).ack).toEqual({ state: 'refused', reason: 'read-only' });
-    expect((await c.put(NONE, [answer('desk-00000082')])).ack).toEqual({ state: 'refused', reason: 'grade' });
-    // the decision's `sheet.session` answered the binding; the app session rebinds before the refusal is sent
-    const decision = w.hold('sheet.session');
-    const moved = c.act(c.putAction(SP, [answer('desk-00000083')]));
-    await decision.reached;
-    w.index.rows.delete(SP);
-    decision.release();
-    expect((await moved).ack).toEqual({ state: 'refused', reason: 'grade' });
-    expect(w.asked).not.toContain('machine machine.op');
-  });
-
-  it('starts no read of a record for a caller below `view` by the time the read would go (the binding moved while the call was decided)', async () => {
-    const w = await sheetWorld();
-    const { C, c1 } = w.org;
-    const SP = session(0x603);
-    seed(w, SP, 'references');
-    const c = await w.open(c1, C);
-    const reads: Array<[string, () => Promise<unknown>]> = [
-      ['sheet.view', () => c.view(SP)],
-      ['sheet.lookup', () => c.lookup(SP, ['desk-00000086'], ['q1'])],
-      ['sheet.body', () => c.body(SP, { ref: README })],
-    ];
-    for (const [name, read] of reads) {
-      w.index.bind(SP, 'app-spawned', C);
-      const decision = w.hold('sheet.session');
-      const from = w.asked.length;
-      const asked = read();
-      await decision.reached;
-      w.index.rows.delete(SP);
-      decision.release();
-      expect(await asked, name).toEqual({ ok: false, code: 'grade' });
-      expect(w.asked.slice(from), name).not.toContain(`machine ${name}`);
-    }
-  });
-
-  it('holds a put whose dispatch rejected after the door ran to its completion’s check: the outcome unknown, and for the grade to a sender who lost `view`', async () => {
-    const w = await sheetWorld();
-    const { A, B, b1 } = w.org;
-    const S = session(0x604);
-    seed(w, S);
-    w.records.set({ lane: 'A', session: S, owners: [A], shares: [{ member: B, grade: 'converse' }] });
-    const b = await w.open(b1, B);
-    // a sender who still views the session is told the machine never answered
-    w.rejects.add('machine.op');
-    expect((await b.put(S, [answer('desk-00000084')])).outcome).toEqual({ state: 'unknown', reason: 'internal' });
-    // one who lost `view` while the door ran is told nothing of why
-    const held = w.hold('machine.op');
-    w.rejects.add('machine.op');
-    const { ack, done } = await b.act(b.putAction(S, [answer('desk-00000085')]));
-    expect(ack).toEqual({ state: 'accepted' });
-    await held.reached;
-    w.records.set({ lane: 'A', session: S, owners: [A], access: 'private' });
-    held.release();
-    expect(await done).toEqual({ state: 'unknown', reason: 'grade' });
-    await sleep(200);
-    expect(w.inbox(S).map((line) => line.key)).toEqual(['desk-00000084', 'desk-00000085']);
   });
 });

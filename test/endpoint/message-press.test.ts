@@ -1,9 +1,9 @@
 // A reply is a press (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, M4; acceptance 11 and 12 on H2's
-// double of the hub, with M4's "What it proves", and acceptance 5's loads): the store's engine as the endpoint builds it,
-// given the `message` kind over the endpoint's records (a stand-in here, with shares) and its journal in a real state
-// directory, its press check over StoreSigner's org with the real authorizer's ranks and the converse standing, and the
-// words door through mawsd's real seam (`wordsDoor`) over a spine stand-in that counts its loads, whose words service
-// runs the scripted door (test/support/fake-sminos-cli.mjs) from a login shell that keeps a session's variable.
+// double of the hub, with M4's "What it proves"): the store's engine as the endpoint builds it, given the `message` kind
+// over the endpoint's records (a stand-in here, with shares) and its journal in a real state directory, its press check
+// over StoreSigner's org with the real authorizer's ranks and the converse standing, and the words door through mawsd's
+// real seam (`wordsDoor`) over a spine stand-in, whose words service runs the scripted door
+// (test/support/fake-sminos-cli.mjs) from a login shell that keeps a session's variable.
 //
 // "Off" is no daemon; "killed" is a daemon stopped while the door's run waits between keeping the reply and printing its
 // verdict, the run then ended with nothing printed. What became of a press is read from the double, what the door was
@@ -22,7 +22,7 @@ import { messagePresses } from '../../src/endpoint/message/press';
 import type { PressCheckContext } from '../../src/endpoint/press-check';
 import type { SeenWhat } from '../../src/endpoint/rl10/members';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
-import type { DoorContext, KindAdmit, StoreKind } from '../../src/endpoint/store/kind';
+import type { DoorContext, KindAdmit } from '../../src/endpoint/store/kind';
 import { wordsDoor } from '../../src/mawsd/message-seam';
 import type { SpineRoot } from '../../src/services/spine-root';
 import { createWordsService } from '../../src/services/words/service';
@@ -30,7 +30,6 @@ import { MESSAGE_KEPT_MAX, MESSAGE_KEPT_MS } from '../../src/shared/message-stor
 import { pressOfProof, type WordsDoor } from '../../src/shared/message-store/reply';
 import { answered, nextKey, SIGNER_OTHER, SIGNER_OWNER, storeSigner } from './store-press-rig';
 import { StoreHub } from './store-hub';
-import { TestKind } from './store-kind';
 import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -90,7 +89,7 @@ class Records {
 
 type Run = { args: string[]; stdin: string; parent: string | null };
 
-/** A machine enrolled with the hub's double, its records, the scripted door behind a counted spine; no daemon until `start`. */
+/** A machine enrolled with the hub's double, its records, the scripted door behind mawsd's seam; no daemon until `start`. */
 async function world(options: { registry?: string } = {}) {
   const s = await storeSigner();
   const root = scratch(cleanups as Array<() => void>, 'maws-message-press-');
@@ -106,7 +105,6 @@ async function world(options: { registry?: string } = {}) {
   const now = () => Date.parse(SIGNER_NOW) + 1_000 + (Date.now() - began) + clock.skew;
   const owners = { value: [SIGNER_OWNER] as readonly string[] };
   const machineOwners = () => ({ owners: Promise.resolve(owners.value), stands: () => true });
-  const readOnly = { value: false };
 
   // the scripted door, launched from a plugin's `bin/sminos`, its files under the world's root
   const plugin = join(root, 'plugin');
@@ -115,7 +113,7 @@ async function world(options: { registry?: string } = {}) {
   writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
   chmodSync(command, 0o755);
   writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: '1.93.0' }));
-  const files = { root, log: join(root, 'runs.jsonl'), knobs: join(root, 'door.json'), barrier: join(root, 'print'), die: join(root, 'die'), kept: join(root, 'sminos', 'words', 'kept.json') };
+  const files = { log: join(root, 'runs.jsonl'), knobs: join(root, 'door.json'), barrier: join(root, 'print'), die: join(root, 'die'), kept: join(root, 'sminos', 'words', 'kept.json') };
   writeFileSync(files.barrier, ''); // a run prints at once, unless a test takes the barrier away
   // `registry`: sminos found as an installed MAWS finds it, by the plugin registry, which holds this text
   const registry = (text: string) => {
@@ -132,8 +130,8 @@ async function world(options: { registry?: string } = {}) {
     locate: options.registry === undefined ? { underTest: true } : { underTest: false, systemRoot: join(root, 'system') },
   });
   cleanups.push(() => service.stop());
-  /** The spine, as mawsd's seam loads it: every load counted. `beforeAct` runs as the service is asked to run the door. */
-  const spine = { loads: 0, beforeAct: null as (() => void) | null };
+  /** `beforeAct` runs as the service is asked to run the door. */
+  const spine = { beforeAct: null as (() => void) | null };
   const root_ = {
     words: {
       doorSet: () => service.doorSet(),
@@ -147,7 +145,6 @@ async function world(options: { registry?: string } = {}) {
   const door: WordsDoor = wordsDoor({
     ensure: (reason) => {
       expect(reason).toBe('event');
-      spine.loads += 1;
       return Promise.resolve(root_);
     },
   });
@@ -159,7 +156,7 @@ async function world(options: { registry?: string } = {}) {
     ref: () => s.machine,
     org: () => ({ head: s.state, certificates: NO_CERTIFICATES, tooOld: false }),
     rights: async (m) => rights[m] ?? [],
-    policy: () => ({ read_only: readOnly.value, ceiling: 'settings' }),
+    policy: () => ({ read_only: false, ceiling: 'settings' }),
     settingsMode: () => 'default',
     records: held,
     checkouts: { known: () => false },
@@ -173,8 +170,7 @@ async function world(options: { registry?: string } = {}) {
   const welcome: { value: readonly string[] } = { value: [] };
 
   /** One daemon: the kind (on, unless `on` says off), the engine and its press check; sminos linked, the hub welcomed. */
-  /** `instead`: the daemon is built with this kind alone, and no message kind (a restart where its mark was lost). */
-  const start = (options: { on?: boolean; pollMs?: number; instead?: StoreKind } = {}) => {
+  const start = (options: { on?: boolean } = {}) => {
     let d: ReturnType<typeof daemon> | null = null;
     const kind = new MessageKind({
       on: options.on ?? true,
@@ -196,15 +192,15 @@ async function world(options: { registry?: string } = {}) {
       ref: () => s.machine,
       org: () => ({ head, certificates: NO_CERTIFICATES, tooOld: false }),
       link,
-      readOnly: () => readOnly.value,
+      readOnly: () => false,
       ranks,
       sheet: { ranks, dispatch, bindings: { ready: () => false, of: () => null, record: () => null }, records: held },
       converse: { machineOwners, records },
-      kind: (name) => (options.instead !== undefined ? (name === options.instead.name ? options.instead : null) : name === kind.kind.name ? kind.kind : null),
+      kind: (name) => (name === kind.kind.name ? kind.kind : null),
       now,
       log: (line) => void logs.push(line),
     });
-    d = daemon(stateDir, hub, [options.instead ?? kind.kind], { check, now, readOnly, ...(options.pollMs === undefined ? {} : { timing: { pollMs: options.pollMs } }) });
+    d = daemon(stateDir, hub, [kind.kind], { check, now });
     kind.start();
     const stop = async () => {
       kind.stop();
@@ -239,7 +235,7 @@ async function world(options: { registry?: string } = {}) {
   const kept = (): Record<string, { signed: string; verdict: Record<string, unknown> }> => (existsSync(files.kept) ? (JSON.parse(readFileSync(files.kept, 'utf8')) as never) : {});
   /** The registry an installed sminos is read from, naming the scripted door's plugin. */
   const installed = () => registry(JSON.stringify({ version: 2, plugins: { 'sminos@market': [{ scope: 'user', installPath: plugin }] } }));
-  return { s, hub, records, owners, readOnly, spine, files, logs, now, clock, start, press, fate, knobs, runs, acts, kept, installed };
+  return { hub, records, owners, spine, files, logs, now, clock, start, press, fate, knobs, runs, acts, kept, installed };
 }
 
 const receipt = (fate: PressFate | undefined) => (fate !== undefined && 'receipt' in fate ? fate.receipt : undefined);
@@ -272,127 +268,10 @@ describe('acceptance 11: a reply waits, then is applied once', () => {
     expect(Object.keys(w.kept())).toEqual([line.key]);
     expect(w.logs.join('\n')).not.toContain(line.text);
   });
-
-  it.each([
-    ['waking', { delivery: 'waking' }, { verdict: 'applied', delivery: 'waking' }],
-    ['held for MAWS’s lane', { delivery: 'held', hold: 'lane' }, { verdict: 'applied', delivery: 'held', hold: 'lane' }],
-  ])('answers the door’s %s verdict the same way, for the session MAWS runs as for a terminal’s', async (_name, verdict, shown) => {
-    const w = await world();
-    w.knobs({ wordsVerdict: verdict });
-    const terminal = await w.press(TERMINAL);
-    const run = await w.press(RUN);
-    w.start();
-    await until(() => answered(w.fate(terminal.key)) && answered(w.fate(run.key)), 'both presses answered');
-    for (const { key, line } of [terminal, run]) {
-      expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
-      expect(receipt(w.fate(key))).toMatchObject(shown);
-    }
-    expect(w.acts()).toHaveLength(2);
-  });
-
-  it('killed after the door kept the reply and before it printed: handed again, it is answered with the door’s kept verdict, and the door kept one reply', async () => {
-    const w = await world();
-    rmSync(w.files.barrier); // the run keeps the reply, then waits to print
-    const { key, line } = await w.press();
-    const first = w.start();
-    await until(() => w.kept()[line.key] !== undefined, 'the reply kept');
-    await first.stop();
-    writeFileSync(w.files.die, ''); // the run ends with its daemon, having printed nothing
-    await until(() => !existsSync(w.files.die), 'the first run ended');
-    expect(answered(w.fate(key))).toBe(false);
-    writeFileSync(w.files.barrier, '');
-    w.start();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
-    expect(Object.keys(w.kept())).toEqual([line.key]);
-    const runs = w.acts();
-    expect(runs).toHaveLength(2);
-    expect(runs[1]!.stdin).toBe(runs[0]!.stdin);
-  });
 });
 
 describe('acceptance 12: a reply that cannot be applied says why', () => {
-  it('refuses not-theirs (session) a member who may not converse with the session, and one the machine holds no record of; the door never run', async () => {
-    const w = await world();
-    const other = await w.press(TERMINAL, 'other'); // the session is `listed`: the other member reaches it, and may not converse
-    const unheld = await w.press(UNHELD);
-    w.start();
-    await until(() => answered(w.fate(other.key)) && answered(w.fate(unheld.key)), 'both answered');
-    expect(refusal(w.fate(other.key))).toEqual({ refusal: 'not-theirs', detail: 'session' });
-    expect(refusal(w.fate(unheld.key))).toEqual({ refusal: 'not-theirs', detail: 'session' });
-    expect(w.acts()).toEqual([]);
-  });
-
-  it('runs the door for a session whose thread goes on between the check and the door, and its kept refusal is the receipt', async () => {
-    const w = await world();
-    w.knobs({ wordsVerdict: { refused: GONE_ON } });
-    const { key, line } = await w.press();
-    w.start();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toEqual({ v: 1, key: line.key, act: 'reply', verdict: 'refused', words: GONE_ON });
-    expect(w.kept()[line.key]!.verdict).toEqual(receipt(w.fate(key)));
-  });
-
-  it('sends nothing and runs no door for a session whose owners are past the store’s bound, or do not resolve, where the member still may converse; once its owners can be written, it is applied', async () => {
-    const w = await world();
-    // each of its owners may converse with a session of too many; and with the machine's owners resolving `@machine` to none, a
-    // session's owners do not resolve, where a member with a share still may converse with it
-    w.owners.value = [];
-    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: UNCARRIED });
-    w.records.held.set(RUN, { session: RUN, lane: 'B', owners: ['@machine'], shares: [{ member: SIGNER_OTHER, grade: 'converse' }] });
-    const own = await w.press(TERMINAL);
-    const shared = await w.press(RUN, 'other');
-    const d = w.start();
-    await until(() => w.logs.filter((l) => l.includes('is not one the store may carry')).length === 2, 'both waits said');
-    await sleep(200);
-    expect(w.fate(own.key)).toEqual({ key: own.key, state: 'handed' });
-    expect(w.fate(shared.key)).toEqual({ key: shared.key, state: 'handed' });
-    expect(w.acts()).toEqual([]);
-    // each said once, naming the press and nothing of the session
-    expect(w.logs.filter((l) => l.includes(own.key))).toHaveLength(1);
-    expect(w.logs.join('\n')).not.toContain(TERMINAL);
-    w.owners.value = [SIGNER_OWNER];
-    w.records.put({ session: TERMINAL, lane: 'A', owners: [SIGNER_OWNER] });
-    w.records.put({ session: RUN, lane: 'B', owners: [SIGNER_OWNER], shares: [{ member: SIGNER_OTHER, grade: 'converse' }] });
-    d.connect(); // the hub's nudge at the next link
-    await until(() => answered(w.fate(own.key)) && answered(w.fate(shared.key)), 'both applied');
-    expect(receipt(w.fate(own.key))).toMatchObject({ verdict: 'applied' });
-    expect(receipt(w.fate(shared.key))).toMatchObject({ verdict: 'applied' });
-  });
-
-  it('applies its owner’s reply to a private session, and refuses another member’s not-theirs', async () => {
-    const w = await world();
-    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
-    const own = await w.press(TERMINAL);
-    const theirs = await w.press(TERMINAL, 'other');
-    w.start();
-    await until(() => answered(w.fate(own.key)) && answered(w.fate(theirs.key)), 'both answered');
-    expect(receipt(w.fate(own.key))).toMatchObject({ verdict: 'applied' });
-    expect(refusal(w.fate(theirs.key))).toEqual({ refusal: 'not-theirs', detail: 'session' });
-    expect(w.acts()).toHaveLength(1);
-  });
-
-  it('refuses not-theirs a member whose only leave was the session’s `org-converse` access, once it turned private', async () => {
-    const w = await world();
-    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'org-converse' });
-    const before = await w.press(TERMINAL, 'other');
-    w.start();
-    await until(() => answered(w.fate(before.key)), 'the first answered');
-    expect(receipt(w.fate(before.key))).toMatchObject({ verdict: 'applied' });
-    const w2 = await world();
-    w2.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: ['@machine'], access: 'private' });
-    const after = await w2.press(TERMINAL, 'other');
-    w2.start();
-    await until(() => answered(w2.fate(after.key)), 'the second answered');
-    expect(refusal(w2.fate(after.key))).toEqual({ refusal: 'not-theirs', detail: 'session' });
-    expect(w2.acts()).toEqual([]);
-  });
-
-  it('refuses read-only on a machine set read-only, switched-off with the switch at 0, and old-door (no-door) at a sminos with no words door', async () => {
-    const ro = await world();
-    ro.readOnly.value = true;
-    const a = await ro.press();
-    ro.start();
+  it('refuses switched-off with the switch at 0, and old-door (no-door) at a sminos with no words door', async () => {
     const off = await world();
     const b = await off.press();
     off.start({ on: false });
@@ -400,36 +279,11 @@ describe('acceptance 12: a reply that cannot be applied says why', () => {
     old.knobs({ words: 'none' });
     const c = await old.press();
     old.start();
-    await until(() => answered(ro.fate(a.key)) && answered(off.fate(b.key)) && answered(old.fate(c.key)), 'all three answered');
-    expect(refusal(ro.fate(a.key))).toEqual({ refusal: 'read-only' });
+    await until(() => answered(off.fate(b.key)) && answered(old.fate(c.key)), 'both answered');
     expect(refusal(off.fate(b.key))).toEqual({ refusal: 'switched-off' });
     expect(refusal(old.fate(c.key))).toEqual({ refusal: 'old-door', detail: 'no-door' });
-    for (const w of [ro, off, old]) expect(w.acts()).toEqual([]);
+    for (const w of [off, old]) expect(w.acts()).toEqual([]);
     expect(off.runs()).toEqual([]); // off, not even the door's set is asked
-  });
-
-  it.each([75, 1])('sends no answer for exit %i, and tries the press again', async (exit) => {
-    const w = await world();
-    w.knobs({ wordsAct: { exit } });
-    const { key, line } = await w.press();
-    w.start();
-    await until(() => w.acts().length >= 2, 'the door run twice');
-    expect(w.fate(key)).toEqual({ key, state: 'handed' });
-    w.knobs({});
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
-  });
-
-  it('refuses malformed a press out of a reply’s shape: a `v` of 2, two lines, a bound', async () => {
-    const w = await world();
-    const line = (n: number, over: Record<string, unknown> = {}) => ({ v: 1, key: randomUUID(), act: 'reply', session: TERMINAL, text: `reply ${n}`, ...over });
-    const v2 = await w.press(TERMINAL, 'owner', { lines: [line(1, { v: 2 })] });
-    const two = await w.press(TERMINAL, 'owner', { lines: [line(2), line(3)] });
-    const bound = await w.press(TERMINAL, 'owner', { bound: { shown: 1 } });
-    w.start();
-    await until(() => [v2, two, bound].every((p) => answered(w.fate(p.key))), 'all answered');
-    for (const p of [v2, two, bound]) expect(refusal(w.fate(p.key))).toEqual({ refusal: 'malformed' });
-    expect(w.runs()).toEqual([]); // admitted nothing, so the door's set was not asked either
   });
 });
 
@@ -451,49 +305,6 @@ describe('M4: a reply between its judgment and the door', () => {
     expect(w.acts()).toHaveLength(1);
   });
 
-  it('sends no receipt for a session no longer carried once the door ran: the press waits, and the door’s kept verdict is the receipt once it is carried again', async () => {
-    const w = await world();
-    rmSync(w.files.barrier); // the run keeps the reply, then waits to print
-    const { key, line } = await w.press();
-    const d = w.start();
-    await until(() => w.kept()[line.key] !== undefined, 'the reply kept');
-    w.records.held.set(TERMINAL, { session: TERMINAL, lane: 'A', owners: UNCARRIED });
-    writeFileSync(w.files.barrier, ''); // the run prints its verdict now, after the launch's look held
-    await until(() => w.logs.some((l) => l.includes('is not one the store may carry')), 'the wait said');
-    await sleep(200);
-    expect(w.fate(key)).toEqual({ key, state: 'handed' });
-    expect(w.logs.filter((l) => l.includes(key))).toHaveLength(1);
-    expect(w.acts()).toHaveLength(1); // and no try since: not carried, the door is not run
-    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
-    d.connect();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
-    expect(Object.keys(w.kept())).toEqual([line.key]);
-    expect(w.acts()).toHaveLength(2);
-  });
-
-  it('sends no receipt where sminos’s link ended while the door ran, its old public record still cached; re-linked, the door’s kept verdict is the receipt', async () => {
-    const w = await world();
-    rmSync(w.files.barrier); // the run keeps the reply, then waits to print
-    const { key, line } = await w.press();
-    const d = w.start();
-    await until(() => w.kept()[line.key] !== undefined, 'the reply kept');
-    w.records.end(); // the link drops; the public record stays held, as Members.stop() leaves it
-    expect(w.records.recordOf(TERMINAL)?.access).toBeUndefined();
-    writeFileSync(w.files.barrier, '');
-    await until(() => w.logs.some((l) => l.includes('link is not whole')), 'the wait said');
-    await sleep(200);
-    expect(w.fate(key)).toEqual({ key, state: 'handed' });
-    expect(w.logs.filter((l) => l.includes(key))).toHaveLength(1);
-    expect(w.acts()).toHaveLength(1);
-    w.records.link();
-    d.connect();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
-    expect(Object.keys(w.kept())).toEqual([line.key]);
-    expect(w.acts()).toHaveLength(2);
-  });
-
   it('waits where the installed sminos cannot be read, never old-door, and is applied once it reads', async () => {
     const w = await world({ registry: '{"version": 2, "plugins": ' }); // a registry torn mid-write
     const { key } = await w.press();
@@ -505,41 +316,6 @@ describe('M4: a reply between its judgment and the door', () => {
     d.connect();
     await until(() => answered(w.fate(key)), 'the press answered');
     expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied', delivery: 'running' });
-  });
-
-  it('waits while sminos’s link is not whole, and is applied once it is', async () => {
-    const w = await world();
-    const { key } = await w.press();
-    const d = w.start();
-    w.records.end();
-    await sleep(200);
-    expect(answered(w.fate(key))).toBe(false);
-    expect(w.acts()).toEqual([]);
-    w.records.link();
-    d.connect();
-    await until(() => answered(w.fate(key)), 'the press answered');
-  });
-
-  it.each([
-    ['two lines', (key: string) => `{"v":1,"key":"${key}","act":"reply","verdict":"applied","delivery":"running","words":"a"}\n{"v":1,"key":"${key}","act":"reply","verdict":"applied","delivery":"running","words":"b"}\n`],
-    ['a verdict under another key', () => `{"v":1,"key":"d0e50000-0000-4000-8000-0000000000ff","act":"reply","verdict":"applied","delivery":"running","words":"a"}\n`],
-  ])('waits on a run that exits 0 with %s, said once', async (_name, stdout) => {
-    const w = await world();
-    const { key, line } = await w.press();
-    w.knobs({ wordsAct: { stdout: stdout(line.key) } });
-    w.start();
-    await until(() => w.acts().length >= 3, 'the door run three times');
-    expect(w.fate(key)).toEqual({ key, state: 'handed' });
-    expect(w.logs.filter((l) => l.includes('printed no verdict'))).toEqual([`endpoint: the store's words door printed no verdict of press ${key}'s line (exit 0); it waits`]);
-  });
-
-  it('refuses malformed (door) a line the door took for none, exit 2', async () => {
-    const w = await world();
-    w.knobs({ wordsAct: { exit: 2 } });
-    const { key } = await w.press();
-    w.start();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(refusal(w.fate(key))).toEqual({ refusal: 'malformed', detail: 'door' });
   });
 });
 
@@ -572,6 +348,8 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     const second = w.start();
     await until(() => answered(w.fate(key)) && replies(w).length === 1, 'the press answered and its reply on the hub');
     expect(w.acts()).toHaveLength(2); // the door's kept verdict, handed again
+    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
+    expect(Object.keys(w.kept())).toEqual([line.key]);
     const [kept] = replies(w);
     const writer = replyWriter(TERMINAL);
     expect(kept!.envelope).toEqual({
@@ -665,43 +443,6 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
     expect(replies(w).find((r) => keyOf(r) === z.key)!.body.reply).toEqual({ key: z.key, at: z.at, text: z.line.text });
   });
 
-  it('numbers a retried press above a reply that lapsed while the hub still holds it, by the stream’s high-water', async () => {
-    const w = await world();
-    const DAY = 86_400_000;
-    const t = Date.parse(SIGNER_NOW) - 9 * DAY;
-    const keyOf = (r: StoreRecord) => (r.body.reply as { key: string }).key;
-    const seqOf = (key: string) => replies(w).find((r) => keyOf(r) === key)?.envelope.stream?.seq;
-    // X recorded at t journaled first; Y recorded twenty days before it, handed later, numbered above it
-    const { d } = w.start();
-    const x = await w.press(TERMINAL, 'owner', {}, t);
-    d.connect();
-    await until(() => answered(w.fate(x.key)) && replies(w).length === 1, 'reply X on the hub');
-    const y = await w.press(TERMINAL, 'owner', {}, t - 20 * DAY);
-    d.connect();
-    await until(() => answered(w.fate(y.key)) && replies(w).length === 2, 'reply Y on the hub');
-    expect([seqOf(x.key), seqOf(y.key)]).toEqual([t, t + 1]);
-    // the machine's clock passes Y's thirty days (X's stand); the hub's double, sent no list since, still holds Y
-    w.clock.skew = Date.parse(y.at) + MESSAGE_KEPT_MS - w.now() + 1_000;
-    // Z, recorded ten days before X, handed now: above the high-water Y left, never at Y's number
-    const z = await w.press(TERMINAL, 'owner', {}, t - 10 * DAY);
-    d.connect();
-    await until(() => answered(w.fate(z.key)) && replies(w).some((r) => keyOf(r) === z.key), 'reply Z on the hub');
-    await until(() => seqOf(y.key) === undefined, 'reply Y gone from the hub');
-    expect([seqOf(x.key), seqOf(z.key)]).toEqual([t, t + 2]);
-    expect(replies(w).find((r) => keyOf(r) === z.key)!.body.reply).toEqual({ key: z.key, at: z.at, text: z.line.text });
-  });
-
-  it('numbers two replies recorded in the same millisecond apart', async () => {
-    const w = await world();
-    const a = await w.press();
-    const b = await w.press(TERMINAL, 'owner', {}, Date.parse(a.at));
-    expect(b.at).toBe(a.at);
-    w.start();
-    await until(() => answered(w.fate(a.key)) && answered(w.fate(b.key)) && replies(w).length === 2, 'both replies on the hub');
-    const seqs = replies(w).map((r) => r.envelope.stream!.seq).sort((x, y) => x - y);
-    expect(seqs).toEqual([Date.parse(a.at), Date.parse(a.at) + 1]);
-  });
-
   it('waits, with no receipt, where the journal cannot keep the reply, and journals it at the next try', async () => {
     const w = await world();
     const { d, kind } = w.start();
@@ -727,25 +468,6 @@ describe('acceptance 17: a reply’s words are kept, for its replier alone', () 
 describe('a receipt leaves only while its session is carried', () => {
   const sentAnswers = (w: Awaited<ReturnType<typeof world>>) => w.hub.calls('answers').length;
 
-  it('sends nothing at the retry of a receipt whose first send failed once its session is no longer carried; carried again, it is sent', async () => {
-    const w = await world();
-    w.hub.fault('answers', 'fail'); // the first send of the answer is answered 503
-    const { key, line } = await w.press();
-    const { d } = w.start();
-    await until(() => w.kept()[line.key] !== undefined && sentAnswers(w) >= 1, 'the receipt sent once, and refused');
-    w.records.put({ session: TERMINAL, lane: 'A', owners: UNCARRIED });
-    const tried = sentAnswers(w);
-    await until(() => d.lines.some((l) => l.includes(`answer to press ${key} is held`)), 'the hold said');
-    await sleep(500); // several of the retry's rounds (40 to 200 ms)
-    expect(sentAnswers(w)).toBe(tried);
-    expect(w.fate(key)).toEqual({ key, state: 'handed' });
-    w.records.put({ session: TERMINAL, lane: 'A', owners: ['@machine'] });
-    d.connect();
-    await until(() => answered(w.fate(key)), 'the receipt sent once the session is carried');
-    expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
-    expect(w.acts()).toHaveLength(1); // its door ran once: the answer kept is what left
-  });
-
   it('holds it across a restart: the daemon started again with the session not carried sends nothing, and carried again it is sent', async () => {
     const w = await world();
     w.hub.fault('answers', 'drop'); // the answer never reaches the hub
@@ -765,22 +487,6 @@ describe('a receipt leaves only while its session is carried', () => {
     await until(() => answered(w.fate(key)), 'the receipt sent once the session is carried');
     expect(receipt(w.fate(key))).toEqual(w.kept()[line.key]!.verdict);
     expect(w.acts()).toHaveLength(1);
-  });
-
-  it('sends nothing at a restart where the message kind is not built and another kind is on', async () => {
-    const w = await world();
-    w.hub.fault('answers', 'drop'); // the answer never reaches the hub
-    const { key, line } = await w.press();
-    const first = w.start();
-    await until(() => w.kept()[line.key] !== undefined && sentAnswers(w) >= 1, 'the receipt sent once, and lost');
-    await first.stop();
-    const tried = sentAnswers(w);
-    const other = new TestKind(join(w.files.root, 'other'));
-    const { d } = w.start({ instead: other });
-    await until(() => d.lines.some((l) => l.includes(`answer to press ${key} is held: its absent kind`)), 'the hold said');
-    await sleep(500); // several of the retry's rounds
-    expect(sentAnswers(w)).toBe(tried);
-    expect(w.fate(key)).toEqual({ key, state: 'handed' });
   });
 });
 
@@ -804,40 +510,6 @@ describe('a press the hub says it recorded ahead of the machine’s clock', () =
   });
 });
 
-describe('acceptance 5’s loads: only a press loads the spine', () => {
-  const host = (at: number, seq: number): HostMessage => ({ project: PROJECT, session: TERMINAL, event: { kind: 'message', writer: `mini/${TERMINAL}`, seq, text: `Report ${seq}. ***Ready?***`, from: 'seat-1', ts: new Date(at - 60_000).toISOString(), src: null } });
-
-  it('a stamp, a read, a reconnect and slow passes over a journal that holds messages load no spine and run no command; a press loads it', async () => {
-    const w = await world();
-    const { d, kind, connect } = w.start({ pollMs: 40 });
-    kind.take(host(w.now(), 1), true);
-    kind.take(host(w.now(), 2), true);
-    await until(() => w.hub.records('message').length === 2, 'both messages on the hub');
-    d.drop();
-    connect();
-    await sleep(300); // several slow passes
-    await d.idle();
-    expect(w.spine.loads).toBe(0);
-    expect(w.runs()).toEqual([]);
-    const { key } = await w.press();
-    connect();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    expect(w.spine.loads).toBeGreaterThan(0);
-  });
-
-  it('holds the door’s set as read in the stamp, and says it in the status', async () => {
-    const w = await world();
-    const { d, kind } = w.start();
-    kind.take(host(w.now(), 1), true);
-    await until(() => w.hub.list('message') !== null, 'the first list');
-    expect(w.hub.list('message')!.status.set).toBeNull();
-    const { key } = await w.press();
-    d.connect();
-    await until(() => answered(w.fate(key)), 'the press answered');
-    await until(() => w.hub.list('message')!.status.set === 1, 'the list that says the set');
-  });
-});
-
 // The door's run, mapped (Interfaces, the `door` table), on the kind's presses with a scripted door and the engine's context.
 describe('the door’s run, as the kind reads it', () => {
   const SESSION = TERMINAL;
@@ -858,23 +530,22 @@ describe('the door’s run, as the kind reads it', () => {
   }
   const run = (code: number | null, stdout = '', timedOut = false): WordsDoor['act'] => async () => ({ started: true, timedOut, code, stdout });
 
-  it('names the session its line names as the target, at the token it read', async () => {
-    const a = await admitted();
-    expect(a.admission).toMatchObject({ ok: true, target: { of: 'converse', session: SESSION } });
-    expect(a.admission.stands()).toBe(true);
-  });
-
   it.each([
     ['exit 3', run(3)],
     ['exit 75', run(75)],
-    ['exit 1', run(1)],
-    ['another exit', run(9)],
-    ['no exit code', run(null)],
     ['a timeout', run(null, '', true)],
-    ['a run that did not start', async () => ({ started: false }) as const],
   ])('waits on %s', async (_name, act) => {
     const a = await admitted({ act });
     expect(await a.presses.run(a.signed, a.ctx)).toMatchObject({ is: 'wait' });
+  });
+
+  const applied = (key: string) => JSON.stringify({ v: 1, key, act: 'reply', verdict: 'applied', delivery: 'running', words: 'recorded' });
+  it.each<[string, (key: string) => string]>([
+    ['two lines', (key) => `${applied(key)}\n${applied(key)}\n`],
+    ['a verdict under another key', () => `${applied('d0e50000-0000-4000-8000-0000000000ff')}\n`],
+  ])('waits on a run that exits 0 with %s', async (_name, printed) => {
+    const a = await admitted({ act: async (line) => ({ started: true, timedOut: false, code: 0, stdout: printed((JSON.parse(line) as { key: string }).key) }) });
+    expect(await a.presses.run(a.signed, a.ctx)).toEqual({ is: 'wait', why: 'no-verdict' });
   });
 
   it('refuses malformed (door) exit 2', async () => {

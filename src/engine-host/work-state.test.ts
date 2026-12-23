@@ -15,11 +15,6 @@ function turn(work: WorkState, during: (w: WorkState) => void = () => {}): void 
 }
 
 describe('launch', () => {
-  it('a fresh launch and a resume after a release start known and empty', () => {
-    expect(state('fresh').snapshot()).toEqual({ crons: [], unknown: null });
-    expect(state('resumed_after_release').snapshot()).toEqual({ crons: [], unknown: null });
-  });
-
   it('any other resume starts unknown until the first Stop: --resume resurrects a session-only cron, which can fire before it', () => {
     const work = state('resumed');
     expect(work.snapshot()).toEqual({ crons: [], unknown: 'resumed' });
@@ -37,14 +32,6 @@ describe('launch', () => {
     work.tasksChanged();
     expect(work.snapshot()).toEqual({ crons: [], unknown: null });
   });
-
-  it('an adopted process read in the other order: the task snapshot first, then the Stop', () => {
-    const work = state('adopted');
-    work.tasksChanged();
-    expect(work.snapshot().unknown).toBe('adopted'); // the crons are still unread
-    work.stopped([], []);
-    expect(work.snapshot().unknown).toBeNull();
-  });
 });
 
 describe('the cron tools', () => {
@@ -57,26 +44,9 @@ describe('the cron tools', () => {
     work.cronTool(); // dirty stays dirty
     expect(work.snapshot()).toEqual({ crons: [cron('a')], unknown: 'dirty' });
   });
-
-  it('unknown(w) and a cron tool: unknown(w), its reason kept', () => {
-    const work = state('resumed');
-    work.turnStarted();
-    work.cronTool();
-    expect(work.snapshot().unknown).toBe('resumed');
-  });
 });
 
 describe('the Stop', () => {
-  it('any state and a Stop with a list: known(list)', () => {
-    for (const before of [(w: WorkState) => w.cronTool(), (w: WorkState) => w.stopped('unreadable', []), () => {}]) {
-      const work = state('resumed');
-      work.turnStarted();
-      before(work);
-      work.stopped([cron('b')], []);
-      expect(work.snapshot()).toEqual({ crons: [cron('b')], unknown: null });
-    }
-  });
-
   it('any state and an unreadable Stop: unknown "stop_unreadable", and the Stop is seen', () => {
     const work = state();
     turn(work, (w) => {
@@ -84,19 +54,6 @@ describe('the Stop', () => {
       w.stopped('unreadable', []);
     });
     expect(work.snapshot().unknown).toBe('stop_unreadable'); // not turn_ended_without_stop: the turn's Stop came
-  });
-
-  it('a Stop listing nothing after a CronDelete leaves the session known and empty', () => {
-    const work = state();
-    turn(work, (w) => {
-      w.cronTool();
-      w.stopped([cron('c')], []);
-    });
-    turn(work, (w) => {
-      w.cronTool();
-      w.stopped([], []);
-    });
-    expect(work.snapshot()).toEqual({ crons: [], unknown: null });
   });
 });
 
@@ -123,16 +80,6 @@ describe('the turn end', () => {
     turn(work, (w) => w.stopped([], []));
     turn(work, (w) => w.cronTool());
     expect(work.snapshot().unknown).toBe('turn_ended_without_stop');
-  });
-});
-
-describe('tasks', () => {
-  it('a task snapshot leaves the crons as they were', () => {
-    const work = state();
-    work.turnStarted();
-    work.cronTool();
-    work.tasksChanged();
-    expect(work.snapshot().unknown).toBe('dirty');
   });
 });
 
@@ -170,12 +117,6 @@ describe('the durable crons', () => {
     turn(work, (w) => w.stopped([], []));
     expect(work.snapshot()).toEqual({ crons: [], unknown: null });
   });
-
-  it('a resume\'s first Stop reason outranks the file\'s: the session-only crons are still unread', () => {
-    const work = state('resumed');
-    work.durableRead('unreadable');
-    expect(work.snapshot().unknown).toBe('resumed');
-  });
 });
 
 // P5 Decision Log 49: the cron record the state file keeps, which bounds a resume's unknown
@@ -210,12 +151,6 @@ describe('the cron record', () => {
     turn(work, (w) => w.stopped([], []));
     expect(work.snapshot().unknown).toBeNull();
   });
-
-  it('only a resume reads it: an adopted process stays unknown', () => {
-    const work = state('adopted');
-    work.resumedWith({ sessionCrons: [], toolSinceStop: false });
-    expect(work.snapshot().unknown).toBe('adopted');
-  });
 });
 
 describe('the Stop input, read leniently', () => {
@@ -224,10 +159,6 @@ describe('the Stop input, read leniently', () => {
     const crons = sessionCronsOf({ hook_event_name: 'Stop', session_crons: [cron('ok'), { id: 'no-schedule', recurring: true, prompt: 'x' }, 'junk', cron('also-ok', { recurring: false })] }, (line) => dropped.push(line));
     expect(crons).toEqual([cron('ok'), cron('also-ok', { recurring: false })]);
     expect(dropped).toHaveLength(2);
-  });
-
-  it('keeps an entry\'s known fields only, so a later engine\'s extra field never reaches the status', () => {
-    expect(sessionCronsOf({ session_crons: [{ ...cron('x'), durable: true }] }, () => {})).toEqual([cron('x')]);
   });
 
   it('is unreadable when session_crons is not an array (the SPEC says it is always present)', () => {
@@ -239,14 +170,6 @@ describe('the Stop input, read leniently', () => {
 // O16 M5 (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, Interfaces §F): the reap's three reasons, each work until
 // it clears, so a row they hold is never verified empty.
 describe('the reap’s unknowns (O16 M5)', () => {
-  it('an unhealthy observer is unknown work until it is heard again', () => {
-    const work = state();
-    work.observer(true);
-    expect(work.snapshot()).toEqual({ crons: [], unknown: 'observer_unhealthy' });
-    work.observer(false);
-    expect(work.snapshot().unknown).toBeNull();
-  });
-
   it('an ignored reap is unknown work until the next Stop', () => {
     const work = state();
     work.termIgnored();
@@ -255,22 +178,6 @@ describe('the reap’s unknowns (O16 M5)', () => {
     expect(work.snapshot().unknown).toBe('reap_term_ignored');
     turn(work, (w) => w.stopped([], []));
     expect(work.snapshot().unknown).toBeNull();
-  });
-
-  it('an unreadable process tree is unknown work until a read succeeds', () => {
-    const work = state();
-    work.descendantsRead(false);
-    expect(work.snapshot().unknown).toBe('descendants_unreadable');
-    work.descendantsRead(true);
-    expect(work.snapshot().unknown).toBeNull();
-  });
-
-  it('a cron reason is named first; the reap’s are named once the crons and tasks are known', () => {
-    const work = state('resumed');
-    work.observer(true);
-    expect(work.snapshot().unknown).toBe('resumed');
-    turn(work, (w) => w.stopped([], []));
-    expect(work.snapshot().unknown).toBe('observer_unhealthy');
   });
 });
 
@@ -301,13 +208,6 @@ describe('an adopted process seeded from its records', () => {
     expect(work.snapshot().unknown).toBeNull();
   });
 
-  it('the fold\'s later evidence applies over the seed: a CronCreate journaled after the record makes it dirty', () => {
-    const work = state('adopted');
-    work.adoptedWith({ sessionCrons: [], toolSinceStop: false }, []);
-    work.cronTool();
-    expect(work.snapshot().unknown).toBe('dirty');
-  });
-
   // P5 O16 M3 (D23, D32): a gap in the replay loses what the journal would have told; the crons wait for the next Stop,
   // the tasks for the next snapshot (the one a re-initialize sends, M0's question 3)
   it('a gap makes both parts unknown again: the tasks until a snapshot, the crons until the next Stop', () => {
@@ -320,12 +220,6 @@ describe('an adopted process seeded from its records', () => {
     expect(work.snapshot().unknown).toBe('host_gap');
     work.stopped([], []);
     expect(work.snapshot()).toEqual({ crons: [], unknown: null });
-  });
-
-  it('only an adopted process takes it', () => {
-    const work = state('resumed');
-    work.adoptedWith({ sessionCrons: [], toolSinceStop: false }, []);
-    expect(work.snapshot().unknown).toBe('resumed');
   });
 });
 

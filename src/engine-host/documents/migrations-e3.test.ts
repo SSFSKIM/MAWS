@@ -1,8 +1,7 @@
 // E3 M1 (docs/doperpowers/plans/2026-10-16-p3-e3-live-datasets.md R1; E's Decision Log 48 (1)): schema 3 of the host's
 // artifact store, the query-snapshot retention. `artifact_assets` gains `querySnapshot` (0 or 1, 0 for every existing
 // row) and `retiredAt` (null: active); `artifact_query_snapshots` is the bounded per-query membership, its rows tied to
-// their asset by a composite foreign key that cascades. H's schema-2 cases stay in migrations.test.ts (bound to V2);
-// these run the schema-3 list they were written for (P4-B4's schema 4 is migrations-search.test.ts's).
+// their asset by a composite foreign key that cascades. The case runs the schema-3 list it was written for.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

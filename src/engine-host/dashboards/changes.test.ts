@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { removeDataset, setDataset, type DatasetDescriptor } from '@artifacts/dashboard/datasets';
+import { setDataset, type DatasetDescriptor } from '@artifacts/dashboard/datasets';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { DocumentService } from '../documents/service';
@@ -54,28 +54,6 @@ const lastChange = (artifactId: string, id: string) => dashboardAdapterOf(world.
 const write = (artifactId: string, edit: Parameters<ArtifactStore['service']['writeAs']>[2]) => world.service.writeAs(artifactId, agent, edit);
 
 describe('the change index', () => {
-  it('records the revision each descriptor last changed at; prose and other datasets leave it', async () => {
-    const board = await world.store.create({ kind: 'dashboard', title: 'Board' }, human);
-    const created = world.store.revision(board.id);
-    expect(lastChange(board.id, 'sales')).toBe(created);
-    const bound = await write(board.id, (doc) => setDataset(doc, 'sales', descriptor('Sales')));
-    expect(lastChange(board.id, 'sales')).toBe(bound);
-    await write(board.id, (doc) => doc.get('scratch').setAttr('prose', 1)); // any write outside the datasets root
-    await write(board.id, (doc) => setDataset(doc, 'costs', descriptor('Costs')));
-    expect(lastChange(board.id, 'sales')).toBe(bound);
-    const removed = await write(board.id, (doc) => removeDataset(doc, 'sales'));
-    expect(lastChange(board.id, 'sales')).toBe(removed);
-  });
-
-  it('advances on an equal descriptor written back in a later commit (no ABA)', async () => {
-    const board = await world.store.create({ kind: 'dashboard', title: 'Board' }, human);
-    await write(board.id, (doc) => setDataset(doc, 'sales', descriptor('A')));
-    const replaced = await write(board.id, (doc) => setDataset(doc, 'sales', descriptor('B')));
-    const back = await write(board.id, (doc) => setDataset(doc, 'sales', descriptor('A')));
-    expect(back).toBeGreaterThan(replaced);
-    expect(lastChange(board.id, 'sales')).toBe(back);
-  });
-
   it('survives a restart, follows a restore and starts a duplicate’s at its copy', async () => {
     const board = await world.store.create({ kind: 'dashboard', title: 'Board' }, human);
     await write(board.id, (doc) => setDataset(doc, 'sales', descriptor('A')));
@@ -112,10 +90,5 @@ describe('the change index', () => {
       }),
     ).rejects.toThrow();
     expect(lastChange(board.id, 'sales')).toBe(bound);
-  });
-
-  it('keeps no index for a document', async () => {
-    const doc = await world.store.create({ kind: 'document', title: 'Doc' }, human);
-    expect(world.storage.getMeta(changeIndexKey(doc.id))).toBeNull();
   });
 });

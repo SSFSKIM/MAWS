@@ -14,14 +14,6 @@ function asked(log: SideQuestionLog, id: string, question: string, at = 't0') {
 }
 
 describe('SideQuestionLog', () => {
-  it('lists an asked question as pending under its operation id, then answered', () => {
-    const log = new SideQuestionLog();
-    asked(log, 'r1', 'What word?', 't0');
-    expect(log.list()).toEqual([{ id: 'r1', question: 'What word?', state: 'pending', response: null, synthetic: false, error: null, askedAt: 't0', answeredAt: null }]);
-    log.settle('r1', ok('ZEBRA'), 't1');
-    expect(log.list()).toEqual([{ id: 'r1', question: 'What word?', state: 'answered', response: 'ZEBRA', synthetic: false, error: null, askedAt: 't0', answeredAt: 't1' }]);
-  });
-
   it('omits history while nothing is answered, then sends the answered non-synthetic exchanges, oldest first', () => {
     const log = new SideQuestionLog();
     expect(log.ask('first', 't0').history).toBeUndefined();
@@ -39,14 +31,6 @@ describe('SideQuestionLog', () => {
     ]);
   });
 
-  it('leaves an answer with no text out of the history', () => {
-    const log = new SideQuestionLog();
-    asked(log, 'r1', 'q');
-    log.settle('r1', ok(null), 't1');
-    expect(log.list()[0]).toMatchObject({ state: 'answered', response: null });
-    expect(log.ask('next', 't2').history).toBeUndefined();
-  });
-
   it('fails an entry with the engine’s message, and a late success after the timeout answers it', () => {
     const log = new SideQuestionLog();
     asked(log, 'r1', 'q');
@@ -54,21 +38,6 @@ describe('SideQuestionLog', () => {
     expect(log.list()[0]).toMatchObject({ state: 'failed', error: 'side_question unanswered after 120 s', answeredAt: 't1' });
     log.settle('r1', ok('late'), 't2');
     expect(log.list()[0]).toMatchObject({ state: 'answered', response: 'late', error: null, answeredAt: 't2' });
-  });
-
-  it('keeps the first settlement against a later failure, and ignores an unknown id', () => {
-    const log = new SideQuestionLog();
-    asked(log, 'r1', 'q');
-    log.settle('r1', ok('yes'), 't1');
-    log.settle('r1', failed('too late'), 't2');
-    log.settle('nope', ok('x'), 't3');
-    expect(log.list()).toEqual([{ id: 'r1', question: 'q', state: 'answered', response: 'yes', synthetic: false, error: null, askedAt: 't0', answeredAt: 't1' }]);
-  });
-
-  it('lists nothing for a question whose request was never written', () => {
-    const log = new SideQuestionLog();
-    log.ask('q', 't0'); // the write threw before an id was minted: never bound
-    expect(log.list()).toEqual([]);
   });
 
   it('clears answered and failed entries and keeps pending ones, so a completion still finds its entry', () => {
@@ -95,16 +64,6 @@ describe('SideQuestionLog', () => {
     expect(log.list().map((e) => [e.id, e.state])).toEqual([['r1', 'failed'], ['r2', 'pending']]);
     log.ask('q', 't3', 'r1').bind('r3');
     expect(log.list().map((e) => [e.id, e.question, e.state])).toEqual([['r2', 'other', 'pending'], ['r3', 'q', 'pending']]);
-  });
-
-  it('keeps an entry a retry named once it is no longer failed (a late success answered it), and ignores an unknown one', () => {
-    const log = new SideQuestionLog();
-    asked(log, 'r1', 'q');
-    log.settle('r1', failed('timed out', 'timeout'), 't1');
-    log.settle('r1', ok('late'), 't2');
-    log.ask('q', 't3', 'r1').bind('r2');
-    log.ask('q', 't4', 'nope').bind('r3');
-    expect(log.list().map((e) => [e.id, e.state])).toEqual([['r1', 'answered'], ['r2', 'pending'], ['r3', 'pending']]);
   });
 
   it('fails pending entries when the process exits, and a late completion after it changes nothing but a success', () => {

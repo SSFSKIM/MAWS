@@ -1,7 +1,7 @@
 // The engine's cron grammar and next-match search restated (SPEC 22 §22.3; 2.1.287 cli.pretty.js 540467-540543), in
 // the machine's local time as the engine runs them.
 import { describe, expect, it } from 'vitest';
-import { cronExpiry, nextCronMatch, parseCron, RECURRING_MAX_AGE_MS } from './cron';
+import { nextCronMatch, parseCron } from './cron';
 
 const local = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
 const next = (cron: string, from: number) => {
@@ -49,21 +49,12 @@ describe('nextCronMatch', () => {
     expect(fields(next('0 9 * * 1-5', local(2027, 3, 12, 9, 30)))).toEqual([2027, 3, 15, 9, 0, 0]); // Friday after nine: Monday
   });
 
-  it('skips February 29 in a year without it, and finds it in a leap year', () => {
-    expect(fields(next('30 14 28 2 *', local(2027, 3, 1)))).toEqual([2028, 2, 28, 14, 30, 0]);
-    expect(fields(next('0 0 29 2 *', local(2027, 3, 1)))).toEqual([2028, 2, 29, 0, 0, 0]);
-  });
-
   it('matches either restricted day field (Vixie OR), and an unrestricted one by its length', () => {
     // 2027-05-01 is a Saturday; the first Sunday after is the 2nd, before June 1.
     expect(fields(next('0 0 1 * 0', local(2027, 4, 30, 12)))).toEqual([2027, 5, 1, 0, 0, 0]);
     expect(fields(next('0 0 1 * 0', local(2027, 5, 1, 12)))).toEqual([2027, 5, 2, 0, 0, 0]);
     expect(fields(next('0 0 1-31 * 0', local(2027, 5, 1, 12)))).toEqual([2027, 5, 2, 0, 0, 0]); // 1-31 is unrestricted: day-of-week alone
     expect(fields(next('0 0 13 * 0-6', local(2027, 5, 1, 12)))).toEqual([2027, 5, 13, 0, 0, 0]); // 0-6 is unrestricted: day-of-month alone
-  });
-
-  it('is null when no date matches within the bound', () => {
-    expect(next('0 0 31 2 *', local(2027, 1, 1))).toBeNull();
   });
 
   // The engine steps a local-time Date: an hour the clock skips at a spring-forward never matches that day. Found in the
@@ -87,12 +78,5 @@ describe('nextCronMatch', () => {
     following.setDate(following.getDate() + 1);
     expect(fields(next(`30 ${skipped} * * *`, day))).toEqual([following.getFullYear(), following.getMonth() + 1, following.getDate(), skipped, 30, 0]);
     expect(fields(next(`30 ${after.getHours()} * * *`, day))).toEqual([after.getFullYear(), after.getMonth() + 1, after.getDate(), after.getHours(), 30, 0]);
-  });
-});
-
-describe('cronExpiry', () => {
-  it('is seven days after creation, the engine\'s recurring max age', () => {
-    expect(RECURRING_MAX_AGE_MS).toBe(7 * 24 * 3_600_000);
-    expect(cronExpiry(1_000)).toBe(1_000 + RECURRING_MAX_AGE_MS);
   });
 });

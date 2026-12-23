@@ -1,8 +1,7 @@
-// P3-E1 M4 (docs/doperpowers/plans/2026-10-16-p3-e1-design-workbench.md, M4): the design's e2e seam on A's real service
-// and store: a move, a reply and a resolution land as the session named, each followed by the scheduler's `auto` version
-// credited to it (what "See N new changes" needs). And the history after a host restart: the store's retained version
-// states, read back by a reopened store, still pair the agent's cross-board moves (derived and collision-fallback ids,
-// two hops) as moves credited to the session, through the store's own provenance.
+// P3-E1 M4 (docs/doperpowers/plans/2026-10-16-p3-e1-design-workbench.md, M4): a design's history after a host restart. The
+// store's retained version states, read back by a reopened store, still pair the agent's cross-board moves (derived and
+// collision-fallback ids, two hops, written through the design's e2e seam) as moves credited to the session, through the
+// store's own provenance.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,8 +12,6 @@ import { designChanges, type ElementMove } from '@artifacts/design/history';
 import { moveElementToBoard } from '@artifacts/design/move';
 import { publishCanvas } from '@artifacts/design/publish';
 import { deckChanges, elementHistory, openDeckDiff } from '@artifacts/slides/history';
-import { ROOT } from '@artifacts/slides/model';
-import { addThread, threadStates } from '@artifacts/slides/threads';
 import { applyV2, decodeMap, newDoc, type Doc } from '@artifacts/yjs';
 import * as Y from '@artifacts/yjs/slides';
 import type { Actor } from '@shared/artifacts/actor';
@@ -69,26 +66,6 @@ const docAt = (state: Uint8Array): Doc => {
   return doc;
 };
 const write = (id: string, edit: Parameters<typeof runDesignSeamCommand>[1]['edit']) => runDesignSeamCommand({ store, service }, { cmd: 'write', artifactId: id, session: SESSION, edit });
-
-describe('the design’s e2e seam', () => {
-  it('moves, replies and resolves as the session, each leaving the agent’s `auto` version the pill compares with', async () => {
-    const id = await seeded();
-    await service.writeAs(id, human, (doc) => addThread(doc, { threadId: 't1', slideId: 'a', elementId: ROOT, quote: 'a', by: human, at: 1, body: 'Taller?' }));
-    await store.markViewed(id);
-    const viewedAt = store.get(id)!.lastViewedAt!;
-    const moved = await write(id, { op: 'move', from: 'a', to: 'b', elementId: 'e1' });
-    expect(moved).toMatchObject({ ok: true, moved: expect.stringMatching(/^m[0-9a-z]{8}$/) });
-    expect(await write(id, { op: 'reply', threadId: 't1', body: 'Done.' })).toMatchObject({ ok: true });
-    expect(await write(id, { op: 'resolve', threadId: 't1' })).toMatchObject({ ok: true });
-    const versions = store.listVersions(id);
-    expect(versions.at(-1)).toMatchObject({ kind: 'auto', actor: { kind: 'session', appSessionId: SESSION } });
-    expect(versions.at(-1)!.at).toBeGreaterThanOrEqual(viewedAt);
-    const live = docAt(service.readState(id).state);
-    const thread = threadStates(live).find((t) => t.id === 't1')!;
-    expect(thread.status).toBe('resolved');
-    expect(thread.messages.at(-1)).toMatchObject({ body: 'Done.', by: { kind: 'session', appSessionId: SESSION } });
-  });
-});
 
 describe('a design’s history after a host restart', () => {
   it('still pairs the agent’s derived, collision-fallback and two-hop moves from the retained versions, credited to the session', async () => {

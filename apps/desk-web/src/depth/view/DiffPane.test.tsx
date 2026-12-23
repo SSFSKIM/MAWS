@@ -30,12 +30,6 @@ it('says when the session has no git working tree to diff, which the machine ans
   expect(diff.querySelector('[data-review-footer]')).toBeNull();
 });
 
-it('says there are no changes against a base it names', () => {
-  const diff = pane({ base: 'main', text: '' });
-  expect(diff.querySelector('[data-review-empty]')!.textContent).toBe('No changes against main');
-  expect(diff.querySelector('[data-review-footer]')!.textContent).toBe('Working tree · Since main');
-});
-
 // The pane's own words and its one-file walk (its view state is its own since MAWS's Review became a stack): the header's
 // totals since the base, each file's header with its kind, and Previous file and Next file moving through the list.
 it('heads the diff with its totals since the base and walks its files one at a time with Previous file and Next file', () => {

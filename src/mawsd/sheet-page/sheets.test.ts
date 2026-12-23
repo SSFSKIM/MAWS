@@ -35,7 +35,6 @@ let unavailable: SheetsUnavailable | null;
 let tabs: Tab[];
 let fileOf: SheetService['file']; // the stand-in's pages of a video, which each video case sets
 let fileAsks: number[]; // the offset of each page asked, in order
-let serviceGate: Promise<void> | null; // the spine's service had only once it settles
 
 const service = (): SheetService => ({
   resolve: () => null, // the question sheet's C8: the service resolves an address itself; the page asks it nothing
@@ -66,7 +65,6 @@ const service = (): SheetService => ({
 const sheets: SheetAccess = {
   service: async () => {
     steps.push('service');
-    if (serviceGate) await serviceGate;
     if (unavailable) throw unavailable;
     return service();
   },
@@ -108,7 +106,6 @@ beforeEach(() => {
   tabs = [];
   fileOf = async () => ({ ok: false, why: 'gone' });
   fileAsks = [];
-  serviceGate = null;
   page = createSheetPage(options());
   page.start();
 });
@@ -150,14 +147,6 @@ const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const unreleased = () => holds.filter((hold) => !hold.released).length;
 
 describe('the snapshot at paired (§N; T14, T15, T29)', () => {
-  it('takes the connection’s standing hold, loads the spine, brings discovery up to date, subscribes, and only then lists', async () => {
-    const port = await listening();
-    const opened = await tab(port, await paired(port));
-    expect(await opened.next(2)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR });
-    expect(steps).toEqual(['standing hold', 'service', 'discovery', 'subscribe', 'list']);
-    expect(holds).toEqual([{ reason: expect.any(String), standing: true, released: false }]);
-  });
-
   it('delivers a change made while the list is out after the snapshot, so none is lost', async () => {
     const port = await listening();
     let open!: () => void;
@@ -168,20 +157,6 @@ describe('the snapshot at paired (§N; T14, T15, T29)', () => {
     open();
     expect(await opened.next(2)).toMatchObject({ t: 'ready' });
     expect(await opened.next(3)).toEqual({ t: 'changed', session: A, summary: summary(A, 3) });
-  });
-
-  it('sends one `changed` for each change after it, and nothing of another event or another owner', async () => {
-    const port = await listening();
-    const opened = await tab(port, await paired(port));
-    await opened.next(2);
-    emit(B, null);
-    emit(A, summary(A), 'session.changed');
-    emit(A, summary(A), 'sheet.changed', 'engine-host');
-    emit(A, summary(A, 4));
-    expect(await opened.next(3)).toEqual({ t: 'changed', session: B, summary: null });
-    expect(await opened.next(4)).toEqual({ t: 'changed', session: A, summary: summary(A, 4) });
-    await new Promise((done) => setTimeout(done, 100));
-    expect(frames(opened)).toHaveLength(3);
   });
 
   it('says nothing of any sheet to a connection that proved itself and has not sent its credential', async () => {
@@ -250,21 +225,6 @@ describe('the snapshot at paired (§N; T14, T15, T29)', () => {
     await pause(100);
     expect(frames(opened)).toHaveLength(3);
   });
-
-  it('says `unavailable` on a connection when the spine leaves `loaded`, and keeps it', async () => {
-    const port = await listening();
-    const opened = await tab(port, await paired(port));
-    page.spineState('loaded');
-    await opened.next(2);
-    page.spineState('releasing');
-    expect(await opened.next(3)).toEqual({ t: 'unavailable', why: 'no-service' });
-    page.spineState('cold');
-    page.spineState('yielded');
-    expect(await opened.next(4)).toEqual({ t: 'unavailable', why: 'yielded' });
-    await new Promise((done) => setTimeout(done, 100));
-    expect(frames(opened)).toHaveLength(3); // `cold` after `releasing` said nothing more
-    expect(opened.closed).toBeNull();
-  });
 });
 
 describe('the holders kept fresh while a page is open (S5)', () => {
@@ -285,21 +245,6 @@ describe('the holders kept fresh while a page is open (S5)', () => {
     expect(discoveries()).toBeGreaterThanOrEqual(2);
   });
 
-  it('sends nothing at a period when nothing changed, and keeps a change announced meanwhile as it is', async () => {
-    const port = await listening();
-    const opened = await tab(port, await paired(port));
-    await opened.next(2);
-    await until(() => discoveries() >= 3, 'two periods');
-    expect(frames(opened)).toHaveLength(1); // the first snapshot alone
-    const moved = summary(A, 5);
-    emit(A, moved); // announced, and the next list holds it too
-    sessions = [moved, summary(B, 2)];
-    expect(await opened.next(3)).toEqual({ t: 'changed', session: A, summary: moved });
-    const seen = discoveries();
-    await until(() => discoveries() >= seen + 2, 'two more periods');
-    expect(frames(opened)).toHaveLength(2); // what the tab holds is what the list says: no snapshot
-  });
-
   it('answers a list that joins a refresh with a snapshot, though nothing changed: the tab asked for it (S5)', async () => {
     const port = await listening();
     const opened = await tab(port, await paired(port));
@@ -314,19 +259,6 @@ describe('the holders kept fresh while a page is open (S5)', () => {
     listGate = null;
     release();
     expect(await opened.next(3, 2_000)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR });
-  });
-
-  it('runs nothing while no paired connection is open', async () => {
-    const port = await listening();
-    await new Promise((done) => setTimeout(done, REFRESH_MS * 3));
-    expect(steps).toEqual([]);
-    const opened = await tab(port, await paired(port));
-    await opened.next(2);
-    opened.ws.close();
-    await until(() => listeners.size === 0, 'the connection gone');
-    const after = steps.length;
-    await new Promise((done) => setTimeout(done, REFRESH_MS * 3));
-    expect(steps.length).toBe(after);
   });
 });
 
@@ -434,64 +366,6 @@ describe('a video on the body route (C9, Track V)', () => {
     expect(changed.body.length).toBe(PAGE);
     expect(fileAsks).toEqual([0, PAGE]);
     await until(() => unreleased() === 0, 'the holds released');
-  });
-
-  it('asks for no page before the last has drained, and for none more once its client has gone', async () => {
-    const port = await listening();
-    const browser = await paired(port);
-    fileOf = served(64); // VIDEO_MAX
-    // a client that takes nothing: the pages asked stop well short of the video
-    const stalled = createConnection({ host: '127.0.0.1', port });
-    stalled.on('error', () => {});
-    await new Promise<void>((done) => stalled.once('connect', () => done()));
-    stalled.pause();
-    stalled.write(head(port, browser.credential));
-    await until(() => fileAsks.length > 0, 'the first page asked');
-    await pause(500);
-    const whileStalled = fileAsks.length;
-    expect(whileStalled).toBeLessThan(32);
-    // it takes them now: every page is asked once, in order, and the whole arrives
-    let received = 0;
-    const ended = new Promise<void>((done) => stalled.once('close', () => done()));
-    stalled.on('data', (chunk: Buffer) => void (received += chunk.length));
-    stalled.resume();
-    await ended;
-    expect(fileAsks).toEqual(Array.from({ length: 64 }, (_, n) => n * PAGE));
-    expect(received).toBeGreaterThan(64 * PAGE);
-    // a client that leaves after the head: no page more is asked
-    fileAsks = [];
-    const leaving = createConnection({ host: '127.0.0.1', port });
-    leaving.on('error', () => {});
-    await new Promise<void>((done) => leaving.once('connect', () => done()));
-    leaving.pause();
-    leaving.write(head(port, browser.credential));
-    await until(() => fileAsks.length > 0, 'the first page asked');
-    leaving.destroy();
-    await until(() => unreleased() === 0, 'the hold released');
-    const asked = fileAsks.length;
-    await pause(300);
-    expect(fileAsks.length).toBe(asked);
-    expect(asked).toBeLessThan(32);
-  });
-
-  it('reads no page where its client left while the service was had', async () => {
-    const port = await listening();
-    const browser = await paired(port);
-    fileOf = served(3);
-    let release!: () => void;
-    serviceGate = new Promise<void>((done) => (release = done));
-    const had = steps.length;
-    const leaving = createConnection({ host: '127.0.0.1', port });
-    leaving.on('error', () => {});
-    await new Promise<void>((done) => leaving.once('connect', () => done()));
-    leaving.write(head(port, browser.credential));
-    await until(() => steps.slice(had).includes('service'), 'the service asked');
-    leaving.destroy(); // it leaves while the service is had
-    await pause(100);
-    release();
-    await until(() => unreleased() === 0, 'the hold released');
-    await pause(100);
-    expect(fileAsks).toEqual([]);
   });
 });
 

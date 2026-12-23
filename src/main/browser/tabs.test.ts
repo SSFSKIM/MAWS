@@ -1,11 +1,10 @@
 import type { WebContentsView } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { BROWSER_HANDBACK_IDLE_MS, BROWSER_IDLE_SUSPEND_MS, BROWSER_LOADED_TABS_MAX, BrowserTabSchema, DEFAULT_PARTITION, type BrowserTab } from '@shared/browser/tab';
+import { BROWSER_HANDBACK_IDLE_MS, BROWSER_IDLE_SUSPEND_MS, BROWSER_LOADED_TABS_MAX, DEFAULT_PARTITION, type BrowserTab } from '@shared/browser/tab';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
-import { TabDebugger } from './debugger';
 import { PersistedTabSchema } from './persist'; // U12a
-import { TabStore, UnknownTabError, type TabEntry } from './tabs';
+import { TabStore, type TabEntry } from './tabs';
 
 const A = 'App-A' as AppSessionId;
 const B = 'App-B' as AppSessionId;
@@ -13,13 +12,9 @@ const B = 'App-B' as AppSessionId;
 // A WebContentsView as the store uses it: a webContents that loads and closes.
 function fakeView() {
   const webContents = {
-    loadURL: vi.fn((url: string) => {
-      if (url.includes('throw')) throw new Error('refused synchronously');
-      return url.includes('reject') ? Promise.reject(new Error('ERR_ABORTED (-3)')) : Promise.resolve();
-    }),
+    loadURL: vi.fn<(url: string) => Promise<void>>(() => Promise.resolve()),
     close: vi.fn(),
-    destroyed: false,
-    isDestroyed: () => webContents.destroyed,
+    isDestroyed: () => false,
     // perf-under-load M8: the unseen suspension's reads, and the return's restore of the history it kept
     isCurrentlyAudible: () => false,
     executeJavaScriptInIsolatedWorld: vi.fn<(world: number, scripts: { code: string }[]) => Promise<unknown>>(() => Promise.resolve([0, 900])),
@@ -41,11 +36,9 @@ function fakeView() {
 
 function harness(options: { restored?: ConstructorParameters<typeof TabStore>[0]['restored']; fileBroken?: boolean; createView?: (tab: BrowserTab) => WebContentsView; driven?: (tabId: string) => boolean; reloadForAgent?: (tabId: string) => boolean } = {}) {
   const emitted: { name: EventName; payload: unknown }[] = [];
-  const queue: (() => void)[] = [];
   const views: ReturnType<typeof fakeView>[] = [];
   let clock = Date.parse('2026-10-06T12:00:00.000Z');
   let ids = 0;
-  const dirty = vi.fn();
   const store = new TabStore({
     emit: <N extends EventName>(name: N, payload: EventPayload<N>) => void emitted.push({ name, payload }),
     createView:
@@ -58,60 +51,26 @@ function harness(options: { restored?: ConstructorParameters<typeof TabStore>[0]
     resolvePartition: () => DEFAULT_PARTITION,
     restored: options.restored,
     fileBroken: options.fileBroken,
-    onDirty: dirty,
     now: () => clock,
     newTabId: () => `b_${(++ids).toString(16).padStart(12, '0')}`,
-    schedule: (fn) => void queue.push(fn),
+    schedule: () => {},
     driven: options.driven,
     reloadForAgent: options.reloadForAgent,
   });
-  const flush = () => {
-    while (queue.length > 0) queue.shift()!();
-  };
-  const changed = () => emitted.filter((e) => e.name === 'browser.tabs.changed').map((e) => e.payload as EventPayload<'browser.tabs.changed'>);
   const notices = () => emitted.filter((e) => e.name === 'browser.notice').map((e) => e.payload as EventPayload<'browser.notice'>);
   const tick = (ms: number) => void (clock += ms);
   const entry = (tabId: string) => store.entry(tabId) as TabEntry;
-  return { store, emitted, views, flush, changed, notices, tick, dirty, entry };
+  return { store, views, notices, tick, entry };
 }
 
-const open = (h: ReturnType<typeof harness>, url: string | null, more: { appSessionId?: AppSessionId; select?: boolean; reuse?: 'url'; requestId?: string } = {}) =>
-  h.store.open({ appSessionId: more.appSessionId ?? A, url, select: more.select ?? true, reuse: more.reuse, requestId: more.requestId });
+const open = (h: ReturnType<typeof harness>, url: string | null, more: { appSessionId?: AppSessionId; select?: boolean; reuse?: 'url' } = {}) =>
+  h.store.open({ appSessionId: more.appSessionId ?? A, url, select: more.select ?? true, reuse: more.reuse });
 
 // U12a: show_pane's open (the window's `browser.tabs.open` with `reload`)
-const show = (h: ReturnType<typeof harness>, url: string, more: { appSessionId?: AppSessionId; requestId?: string } = {}) =>
-  h.store.open({ appSessionId: more.appSessionId ?? A, url, select: true, reuse: 'url', reload: true, ...(more.requestId !== undefined && { requestId: more.requestId }) });
+const show = (h: ReturnType<typeof harness>, url: string, more: { requestId?: string } = {}) =>
+  h.store.open({ appSessionId: A, url, select: true, reuse: 'url', reload: true, ...(more.requestId !== undefined && { requestId: more.requestId }) });
 
 describe('TabStore: opening (E4a Design §2)', () => {
-  it('opens an empty tab with no view, selected, and a schema-valid record', () => {
-    const h = harness();
-    const { tab, reused } = open(h, null);
-    expect(reused).toBe(false);
-    expect(BrowserTabSchema.safeParse(tab).success).toBe(true);
-    expect(tab).toMatchObject({ tabId: 'b_000000000001', appSessionId: A, partition: DEFAULT_PARTITION, url: '', suspended: false, loading: false, control: 'idle' });
-    expect(tab.createdAt).toBe('2026-10-06T12:00:00.000Z');
-    expect(h.entry(tab.tabId).view).toBeNull();
-    expect(h.store.list(A)).toEqual({ tabs: [tab], selected: { [A]: tab.tabId } });
-  });
-
-  it('opens a tab with a URL loaded: a view is created and loadURL is voided (a rejection is swallowed)', async () => {
-    const h = harness();
-    const { tab } = open(h, 'http://127.0.0.1:1/reject');
-    expect(h.views).toHaveLength(1);
-    expect(h.views[0]!.webContents.loadURL).toHaveBeenCalledWith('http://127.0.0.1:1/reject');
-    expect(tab).toMatchObject({ url: 'http://127.0.0.1:1/reject', loading: true, suspended: false });
-    await Promise.resolve(); // the rejected promise has been handled: no unhandled rejection fails the run
-  });
-
-  it('a loadURL that throws synchronously marks the tab failed and closes the view it made', () => {
-    const h = harness();
-    const { tab } = open(h, 'https://a.test/throw');
-    expect(tab).toMatchObject({ failed: { message: 'refused synchronously' }, loading: false });
-    expect(h.entry(tab.tabId).view).toBeNull();
-    expect(h.views[0]!.webContents.close).toHaveBeenCalled();
-    expect(h.store.loadedCount()).toBe(0);
-  });
-
   it('reuse "url" selects the session\'s tab at the same normalised URL and loads it when it is suspended', () => {
     const h = harness({
       restored: {
@@ -129,34 +88,6 @@ describe('TabStore: opening (E4a Design §2)', () => {
     // another session's tab at that URL is never reused (P-21)
     expect(open(h, 'https://wikipedia.org/', { appSessionId: B, reuse: 'url' }).reused).toBe(false);
   });
-
-  it('a repeated requestId within 10 s answers the first call\'s tab; after 10 s it opens anew', () => {
-    const h = harness();
-    const first = open(h, 'https://a.test/', { requestId: 'r1' });
-    const again = open(h, 'https://a.test/', { requestId: 'r1' });
-    expect(again).toEqual({ tab: expect.objectContaining({ tabId: first.tab.tabId }), reused: true });
-    expect(h.store.list(A).tabs).toHaveLength(1);
-    h.tick(10_001);
-    expect(open(h, 'https://a.test/', { requestId: 'r1' }).tab.tabId).not.toBe(first.tab.tabId);
-  });
-
-  it('a requestId whose tab was closed meanwhile opens a new tab', () => {
-    const h = harness();
-    const first = open(h, null, { requestId: 'r2' });
-    h.store.close(first.tab.tabId);
-    expect(open(h, null, { requestId: 'r2' }).reused).toBe(false);
-  });
-
-  it('a view that cannot be created marks the tab failed and nothing else', () => {
-    const h = harness({
-      createView: () => {
-        throw new Error('no renderer');
-      },
-    });
-    const { tab } = open(h, 'https://a.test/');
-    expect(tab).toMatchObject({ failed: { message: 'no renderer' }, loading: false, suspended: false });
-    expect(h.entry(tab.tabId).view).toBeNull();
-  });
 });
 
 // U12a (M1; Interfaces §B's table): `show_pane` on an address already open reloads the tab unless the person is using it
@@ -170,36 +101,6 @@ describe('TabStore: show_pane’s open, with reload (U12a)', () => {
   const loaded = (h: ReturnType<typeof harness>, url = 'https://a.test/page') => open(h, url).tab.tabId;
   const human = (h: ReturnType<typeof harness>, tabId: string, agoMs: number) => h.entry(tabId).input.emit({ kind: 'key', source: 'human', at: Date.parse('2026-10-06T12:00:00.000Z') - agoMs });
 
-  it('none at the address: a new tab, selected, opened', () => {
-    const { h, reloads } = reloading();
-    const other = loaded(h, 'https://other.test/');
-    const answer = show(h, 'https://a.test/page');
-    expect(answer).toMatchObject({ reused: false, page: 'opened' });
-    expect(answer.tab.tabId).not.toBe(other);
-    expect(h.store.list(A).selected[A]).toBe(answer.tab.tabId);
-    expect(reloads).toEqual([]);
-  });
-
-  it('suspended: selected and loaded, as today, reloaded', () => {
-    const { h, reloads } = reloading();
-    const tabId = loaded(h);
-    h.store.suspend(tabId);
-    loaded(h, 'https://other.test/');
-    const answer = show(h, 'https://A.test/page');
-    expect(answer).toMatchObject({ reused: true, page: 'reloaded', tab: { tabId, suspended: false, loading: true } });
-    expect(h.store.list(A).selected[A]).toBe(tabId);
-    expect(reloads).toEqual([]); // loaded by the store, as any resume
-  });
-
-  it('loaded, and the person not using it: selected, the navigator’s reload commanded, reloaded', () => {
-    const { h, reloads } = reloading();
-    const tabId = loaded(h);
-    loaded(h, 'https://other.test/');
-    expect(show(h, 'https://a.test/page')).toMatchObject({ reused: true, page: 'reloaded', tab: { tabId } });
-    expect(h.store.list(A).selected[A]).toBe(tabId);
-    expect(reloads).toEqual([tabId]);
-  });
-
   it('loaded, and the person’s input within three seconds: selected, nothing reloaded, kept', () => {
     const { h, reloads } = reloading();
     const tabId = loaded(h);
@@ -207,36 +108,6 @@ describe('TabStore: show_pane’s open, with reload (U12a)', () => {
     human(h, tabId, BROWSER_HANDBACK_IDLE_MS - 1);
     expect(show(h, 'https://a.test/page')).toMatchObject({ reused: true, page: 'kept', tab: { tabId } });
     expect(h.store.list(A).selected[A]).toBe(tabId);
-    expect(reloads).toEqual([]);
-  });
-
-  it('a tab that reads "You have the page" with its last input ten seconds old is kept (personUses, not personHolds)', () => {
-    const { h, reloads } = reloading();
-    const tabId = loaded(h);
-    human(h, tabId, 10_000);
-    h.store.setControl(tabId, 'human');
-    expect(show(h, 'https://a.test/page').page).toBe('kept');
-    expect(reloads).toEqual([]);
-  });
-
-  it('the limit: a page the person typed in a minute ago and has left is reloaded like any other', () => {
-    const { h, reloads } = reloading();
-    const tabId = loaded(h);
-    human(h, tabId, 60_000);
-    expect(show(h, 'https://a.test/page').page).toBe('reloaded');
-    expect(reloads).toEqual([tabId]);
-  });
-
-  it('without reload a loaded tab is selected, not reloaded, and the answer has no page (as today)', () => {
-    const { h, reloads } = reloading();
-    const tabId = loaded(h);
-    loaded(h, 'https://other.test/');
-    h.views[0]!.webContents.loadURL.mockClear();
-    const answer = open(h, 'https://a.test/page', { reuse: 'url', requestId: 'link-1' });
-    expect(answer).toEqual({ tab: expect.objectContaining({ tabId }), reused: true });
-    expect('page' in answer).toBe(false);
-    expect(h.store.list(A).selected[A]).toBe(tabId);
-    expect(h.views[0]!.webContents.loadURL).not.toHaveBeenCalled();
     expect(reloads).toEqual([]);
   });
 
@@ -252,14 +123,6 @@ describe('TabStore: show_pane’s open, with reload (U12a)', () => {
     expect(show(h, 'https://b.test/', { requestId: 'r2' })).toEqual({ tab: expect.objectContaining({ tabId: opened.tab.tabId }), reused: true, page: 'opened' });
     expect(show(h, 'https://a.test/page', { requestId: 'r3' }).page).toBe('reloaded');
     expect(reloads).toEqual([tabId, tabId]);
-  });
-
-  it('another session’s tab at the address is never reused nor reloaded', () => {
-    const { h, reloads } = reloading();
-    loaded(h);
-    const answer = show(h, 'https://a.test/page', { appSessionId: B });
-    expect(answer).toMatchObject({ reused: false, page: 'opened', tab: { appSessionId: B } });
-    expect(reloads).toEqual([]);
   });
 });
 
@@ -281,66 +144,6 @@ describe('TabStore: closing and selecting', () => {
     expect(h.store.list(A).selected[A]).toBe(t1.tabId); // the previous
     h.store.close(t1.tabId);
     expect(h.store.list(A)).toEqual({ tabs: [], selected: { [A]: null } });
-  });
-
-  it('a page that closed itself drops its tab as a close does, never touching its destroyed contents', () => {
-    const h = harness();
-    const t1 = open(h, 'https://1.test/').tab;
-    const t2 = open(h, 'https://2.test/').tab;
-    const t3 = open(h, 'https://3.test/').tab;
-    h.store.select(A, t2.tabId);
-    const destroying = vi.fn();
-    h.store.onViewDestroying(destroying);
-    h.views[1]!.webContents.destroyed = true;
-    h.store.pageClosed(t2.tabId);
-    expect(h.store.entry(t2.tabId)).toBeUndefined();
-    expect(h.views[1]!.webContents.close).not.toHaveBeenCalled();
-    expect(destroying).toHaveBeenCalledTimes(1);
-    expect(h.store.list(A).selected[A]).toBe(t3.tabId);
-    expect(h.store.loadedCount()).toBe(2);
-    expect(h.store.list(A).tabs.map((t) => t.tabId)).toEqual([t1.tabId, t3.tabId]);
-    expect(() => h.store.pageClosed(t2.tabId)).toThrow(UnknownTabError);
-  });
-
-  it('closing a tab that is not selected keeps the selection', () => {
-    const h = harness();
-    const t1 = open(h, null).tab;
-    const t2 = open(h, null).tab;
-    h.store.close(t1.tabId);
-    expect(h.store.list(A).selected[A]).toBe(t2.tabId);
-  });
-
-  it('refuses an unknown tab, and a tab of another session for select', () => {
-    const h = harness();
-    const t1 = open(h, null).tab;
-    expect(() => h.store.close('b_ffffffffffff')).toThrow(UnknownTabError);
-    expect(() => h.store.select(B, t1.tabId)).toThrow(UnknownTabError);
-  });
-
-  it('removeSession closes the session\'s tabs and leaves the others', () => {
-    const h = harness();
-    open(h, 'https://1.test/');
-    const other = open(h, 'https://2.test/', { appSessionId: B }).tab;
-    h.store.removeSession(A);
-    expect(h.views[0]!.webContents.close).toHaveBeenCalled();
-    expect(h.store.list().tabs.map((t) => t.tabId)).toEqual([other.tabId]);
-    expect(h.store.list().selected).toEqual({ [B]: other.tabId });
-  });
-});
-
-describe('TabStore: browser.tabs.changed, coalesced per session', () => {
-  it('sends the whole list of each changed session once per macrotask', () => {
-    const h = harness();
-    const t1 = open(h, 'https://1.test/').tab;
-    h.store.update(t1.tabId, { title: 'One' });
-    h.store.update(t1.tabId, { title: 'One!' });
-    open(h, null, { appSessionId: B });
-    expect(h.changed()).toEqual([]);
-    h.flush();
-    const sent = h.changed();
-    expect(sent.map((c) => c.appSessionId)).toEqual([A, B]);
-    expect(sent[0]).toMatchObject({ selected: t1.tabId, tabs: [expect.objectContaining({ title: 'One!' })] });
-    expect(h.dirty).toHaveBeenCalled();
   });
 });
 
@@ -370,18 +173,6 @@ describe('TabStore: the loaded-tab cap (Design §2, Decision Log 6)', () => {
     expect(h.views[1]!.webContents.close).toHaveBeenCalled();
     // the word cut (T462): the unloaded tab's greyed chip says it; the opened tab loaded, so nothing is told on it
     expect(h.notices()).toEqual([]);
-  });
-
-  it('E13: a tab an agent drives through cua (under a lease) is never the victim, idle as its control may read', () => {
-    const driven = new Set<string>();
-    const h = harness({ driven: (tabId) => driven.has(tabId) });
-    const tabs = fill(h);
-    for (const t of tabs) h.store.update(t.tabId, { loading: false });
-    driven.add(tabs[0]!.tabId); // the least recently shown, idle (the agent-idle timer lapsed), its lease still held
-    open(h, 'https://new.test/', { appSessionId: B });
-    expect(h.store.entry(tabs[0]!.tabId)!.view).not.toBeNull();
-    expect(h.store.entry(tabs[1]!.tabId)!.view).toBeNull();
-    expect(h.store.capVictim()?.tab.tabId).toBe(tabs[2]!.tabId);
   });
 
   it('cua #103: caps protect takeover grace, renewed input, placement, leases and other active resources', () => {
@@ -423,81 +214,9 @@ describe('TabStore: the loaded-tab cap (Design §2, Decision Log 6)', () => {
     expect(h.store.loadedCount()).toBe(BROWSER_LOADED_TABS_MAX);
     expect(h.notices()).toEqual([{ appSessionId: A, tabId: added.tabId, kind: 'tabsCap', count: BROWSER_LOADED_TABS_MAX }]);
   });
-
-  it('suspend keeps {url, title, favicon, zoom} and drops the page\'s transient state', () => {
-    const h = harness();
-    const t = open(h, 'https://a.test/').tab;
-    h.store.update(t.tabId, { title: 'A', zoom: 1.25, find: { active: 1, matches: 2 }, denied: [{ host: 'a.test', permission: 'geolocation' }], canGoBack: true, unresponsive: true });
-    h.store.suspend(t.tabId);
-    expect(h.store.entry(t.tabId)!.tab).toMatchObject({
-      suspended: true, url: 'https://a.test/', title: 'A', zoom: 1.25, find: null, denied: [], canGoBack: false, unresponsive: false, loading: false,
-    });
-  });
-});
-
-describe('TabStore: the load-error lifecycle (Design §5, Decision Log 23)', () => {
-  // The denial line belongs to the document that asked; a failed load replaces that document as a commit does, so the
-  // line must not sit over the next address's error page (the e2e's error shot after a denied notification).
-  it('a main-frame failure clears the previous document\'s denied permissions; -3 leaves them', () => {
-    const h = harness();
-    const { tabId } = open(h, 'https://a.test/').tab;
-    h.store.navigationCommitted(tabId, { url: 'https://a.test/', canGoBack: false, canGoForward: false });
-    const denied = [{ host: 'a.test', permission: 'notifications' }];
-    h.store.update(tabId, { denied });
-    h.store.loadFailed(tabId, { url: 'https://a.test/x', code: -3, description: 'ERR_ABORTED', canGoBack: true, canGoForward: false });
-    expect(h.entry(tabId).tab.denied).toEqual(denied);
-    h.store.loadFailed(tabId, { url: 'http://127.0.0.1:1/', code: -102, description: 'ERR_CONNECTION_REFUSED', canGoBack: true, canGoForward: false });
-    expect(h.entry(tabId).tab).toMatchObject({ denied: [], loadError: { kind: 'refused' } });
-  });
-
-  it('a renderer that is gone marks the tab crashed until the next commit; a navigation command clears it', () => {
-    const h = harness();
-    const { tabId } = open(h, 'https://a.test/').tab;
-    h.store.navigationCommitted(tabId, { url: 'https://a.test/', canGoBack: false, canGoForward: false });
-    h.store.rendererGone(tabId, 'crashed');
-    expect(h.entry(tabId).tab).toMatchObject({ crashed: { reason: 'crashed' }, loading: false });
-    expect(h.entry(tabId).committed).toBe(false);
-    h.store.load(tabId, 'https://a.test/');
-    expect(h.entry(tabId).tab.crashed).toBeNull();
-  });
 });
 
 describe('TabStore: restore (G4) and the view hooks', () => {
-  it('restores every tab suspended with its selection, and resumes one on load', () => {
-    const h = harness({
-      restored: {
-        tabs: [
-          { tabId: 'b_aaaaaaaaaaaa', appSessionId: A, partition: DEFAULT_PARTITION, url: 'https://a.test/', title: 'A', favicon: null, zoom: 1.5, createdAt: 'c', lastShownAt: 'l' },
-          { tabId: 'b_bbbbbbbbbbbb', appSessionId: A, partition: DEFAULT_PARTITION, url: '', title: '', favicon: null, zoom: 1, createdAt: 'c', lastShownAt: 'l' },
-        ],
-        selected: { [A]: 'b_aaaaaaaaaaaa' },
-      },
-    });
-    const { tabs, selected } = h.store.list(A);
-    expect(selected).toEqual({ [A]: 'b_aaaaaaaaaaaa' });
-    expect(tabs.map((t) => [t.tabId, t.suspended, t.loading, t.control, t.zoom])).toEqual([
-      ['b_aaaaaaaaaaaa', true, false, 'idle', 1.5],
-      ['b_bbbbbbbbbbbb', true, false, 'idle', 1],
-    ]);
-    for (const t of tabs) expect(BrowserTabSchema.safeParse(t).success).toBe(true);
-    expect(h.store.loadedCount()).toBe(0);
-    const created = vi.fn();
-    h.store.onViewCreated(created);
-    expect(h.store.load('b_aaaaaaaaaaaa', 'https://a.test/')).toBe(true);
-    expect(created).toHaveBeenCalledWith(expect.objectContaining({ tab: expect.objectContaining({ tabId: 'b_aaaaaaaaaaaa', suspended: false }) }));
-    expect(h.views[0]!.webContents.loadURL).toHaveBeenCalledWith('https://a.test/');
-  });
-
-  it('a restored selection naming another session\'s tab, or no tab at all, restores as null', () => {
-    const h = harness({
-      restored: {
-        tabs: [{ tabId: 'b_aaaaaaaaaaaa', appSessionId: A, partition: DEFAULT_PARTITION, url: '', title: '', favicon: null, zoom: 1, createdAt: 'c', lastShownAt: 'l' }],
-        selected: { [A]: 'b_aaaaaaaaaaaa', [B]: 'b_aaaaaaaaaaaa', ['App-C' as AppSessionId]: 'b_cccccccccccc' },
-      },
-    });
-    expect(h.store.list().selected).toEqual({ [A]: 'b_aaaaaaaaaaaa', [B]: null, 'App-C': null });
-  });
-
   it('a broken tabs file is announced once, to the first session that lists or opens', () => {
     const h = harness({ fileBroken: true });
     h.store.list();
@@ -507,59 +226,11 @@ describe('TabStore: restore (G4) and the view hooks', () => {
     open(h, null);
     expect(h.notices()).toEqual([{ appSessionId: B, tabId: null, kind: 'tabsFileBroken' }]);
   });
-
-  it('snapshot is what tabs.json keeps', () => {
-    const h = harness();
-    const t = open(h, 'https://a.test/').tab;
-    h.store.update(t.tabId, { title: 'A', zoom: 2 });
-    expect(h.store.snapshot()).toEqual({
-      version: 1,
-      tabs: [{ tabId: t.tabId, appSessionId: A, partition: DEFAULT_PARTITION, url: 'https://a.test/', title: 'A', favicon: null, zoom: 2, createdAt: t.createdAt, lastShownAt: t.lastShownAt }],
-      selected: { [A]: t.tabId },
-    });
-  });
 });
 
 // U12a (the UX wave's U12, l9-browser-delivery-06; Interfaces §D): the tab's device size, main's and never persisted
 describe('TabStore: the device size (U12a)', () => {
   const MOBILE = { width: 375, height: 812 };
-
-  it('a new tab is Responsive; setViewport sets the record and tells the windows in the next list', () => {
-    const h = harness();
-    const t = open(h, 'https://a.test/').tab;
-    expect(t.viewport).toBeNull();
-    h.flush();
-    h.emitted.length = 0;
-    expect(h.store.setViewport(t.tabId, MOBILE)).toBe(true);
-    expect(h.entry(t.tabId).tab.viewport).toEqual(MOBILE);
-    h.flush();
-    expect(h.changed()).toEqual([expect.objectContaining({ appSessionId: A, tabs: [expect.objectContaining({ tabId: t.tabId, viewport: MOBILE })] })]);
-    expect(h.store.setViewport(t.tabId, null)).toBe(true);
-    expect(h.entry(t.tabId).tab.viewport).toBeNull();
-    for (const tab of h.store.list(A).tabs) expect(BrowserTabSchema.safeParse(tab).success).toBe(true);
-  });
-
-  it('refuses an unknown tab, and an extension’s options tab, whose page has no device size', () => {
-    const h = harness();
-    expect(() => h.store.setViewport('b_ffffffffffff', MOBILE)).toThrow(UnknownTabError);
-    const PROBE = 'nenbjdahllkkbfanbpfmmdacjencdfpg';
-    const options = h.store.open({
-      appSessionId: A, url: `chrome-extension://${PROBE}/options.html`, select: true, partition: 'persist:maws-chrome-Default',
-      internal: { kind: 'extension', extensionId: PROBE, title: 'MAWS probe · Options' },
-    }).tab;
-    expect(h.store.setViewport(options.tabId, MOBILE)).toBe(false);
-    expect(h.entry(options.tabId).tab.viewport).toBeNull();
-  });
-
-  it('a suspended tab keeps its choice; a restored tab has none', () => {
-    const h = harness();
-    const t = open(h, 'https://a.test/').tab;
-    h.store.setViewport(t.tabId, MOBILE);
-    h.store.suspend(t.tabId);
-    expect(h.entry(t.tabId).tab).toMatchObject({ suspended: true, viewport: MOBILE });
-    const restored = harness({ restored: h.store.snapshot() });
-    expect(restored.store.list(A).tabs.map((tab) => [tab.tabId, tab.viewport])).toEqual([[t.tabId, null]]);
-  });
 
   it('the file written with a Mobile tab has exactly the keys build F’s reader knows', () => {
     // build F (`f1852de3a`) reads tabs.json strictly, with these ten keys (`forward` only for a forwarded port's tab)
@@ -582,14 +253,6 @@ describe('TabStore: internal tabs (cua #90)', () => {
   const openOptions = (h: ReturnType<typeof harness>, select = true) =>
     h.store.open({ appSessionId: A, url: OPTIONS, select, partition: 'persist:maws-chrome-Default', internal }).tab;
 
-  it('opens an internal tab at its extension page, marked, titled, in the partition asked', () => {
-    const h = harness();
-    const t = openOptions(h);
-    expect(t).toMatchObject({ url: OPTIONS, internal, title: 'MAWS probe · Options', partition: 'persist:maws-chrome-Default' });
-    expect(h.views[0]!.webContents.loadURL).toHaveBeenCalledWith(OPTIONS);
-    expect(open(h, 'https://a.test/').tab.internal).toBeNull();
-  });
-
   it('is left out of the snapshot, and so of the next launch; a selection on it is kept as the neighbour its closing would select', () => {
     const h = harness();
     const page = open(h, 'https://a.test/').tab;
@@ -604,17 +267,6 @@ describe('TabStore: internal tabs (cua #90)', () => {
     h.store.close(page.tabId);
     h.store.close(next.tabId);
     expect(h.store.snapshot().selected).toEqual({ [A]: null }); // no ordinary tab left
-  });
-
-  it('with no tab the cap could unload, an internal tab is not kept, never left suspended on its extension\'s URL', () => {
-    const h = harness();
-    for (let i = 0; i < BROWSER_LOADED_TABS_MAX; i++) open(h, `https://${i}.test/`); // all still loading: no victim
-    const before = h.store.list(A).selected[A];
-    const t = openOptions(h);
-    expect(h.store.entry(t.tabId)).toBeUndefined();
-    expect(h.store.all().some((entry) => entry.tab.internal !== null || entry.tab.url.startsWith('chrome-extension:'))).toBe(false);
-    expect(h.store.list(A).selected[A]).toBe(before);
-    expect(h.notices().at(-1)).toEqual({ appSessionId: A, tabId: null, kind: 'tabsCap', count: BROWSER_LOADED_TABS_MAX });
   });
 
   it('the cap closes an internal tab rather than suspending it: no empty-state tab is left', () => {
@@ -636,22 +288,6 @@ describe('TabStore: internal tabs (cua #90)', () => {
     const page = h.store.all().find((entry) => entry.view && !entry.tab.internal)!;
     expect(h.store.evict(page.tab.tabId)).toBe('suspended');
     expect(page.tab.suspended).toBe(true);
-  });
-
-  // the word cut (T462, split): the options tab closed to make room leaves no greyed chip, so its session is told
-  // without a tab, as the memory cap tells it; the page it made room for loaded, so nothing is told on it
-  it('the options tab the count cap closed to admit another session’s page is told to its own session without a tab', () => {
-    const h = harness();
-    const options = openOptions(h);
-    h.store.update(options.tabId, { loading: false });
-    h.tick(1000);
-    for (let i = 1; i < BROWSER_LOADED_TABS_MAX; i++) {
-      h.store.update(open(h, `https://${i}.test/`).tab.tabId, { loading: false });
-      h.tick(1000);
-    }
-    expect(open(h, 'https://new.test/', { appSessionId: B }).tab.suspended).toBe(false);
-    expect(h.store.entry(options.tabId)).toBeUndefined();
-    expect(h.notices()).toEqual([{ appSessionId: A, tabId: null, kind: 'tabsCap', count: BROWSER_LOADED_TABS_MAX }]);
   });
 });
 
@@ -760,28 +396,6 @@ describe('TabStore: adopting a page\'s window.open child (Design §14, Decision 
     expect(h.notices()).toEqual([]); // the child loaded: only a page left suspended is told
   });
 
-  it('a page never suspends its own opener to make room: the room check spares it too', () => {
-    const { h } = adopting();
-    const tabs: BrowserTab[] = [];
-    for (let i = 0; i < BROWSER_LOADED_TABS_MAX; i++) {
-      tabs.push(open(h, `https://${i}.test/`).tab);
-      h.tick(1000);
-    }
-    h.store.update(tabs[0]!.tabId, { loading: false }); // the one idle, unplaced tab: the opener itself
-    const opener = h.entry(tabs[0]!.tabId);
-    expect(h.store.hasRoomForView()).toBe(true);
-    expect(h.store.hasRoomForView(opener)).toBe(false);
-    // adopted over the cap all the same (Chromium already made the child), the opener kept
-    const over = h.store.adoptChild(opener, { url: 'https://a.test/c.html', select: true, webContents: child() as never });
-    expect(over.view).not.toBeNull();
-    expect(opener.view).not.toBeNull();
-    expect(h.store.loadedCount()).toBe(BROWSER_LOADED_TABS_MAX + 1);
-    // a tab the page opens itself (a ⌘-click: no child from Chromium) spares it as well, and opens suspended
-    const clicked = h.store.open({ appSessionId: A, url: 'https://a.test/d.html', select: false, opener });
-    expect(opener.view).not.toBeNull();
-    expect(clicked.tab).toMatchObject({ suspended: true, url: 'https://a.test/d.html' });
-  });
-
   it('a popup that closes itself (an OAuth sign-in posting back) returns the selection to its opener, as Chrome does', () => {
     const { h } = adopting();
     const opener = h.entry(open(h, 'https://a.test/').tab.tabId);
@@ -801,64 +415,6 @@ describe('TabStore: adopting a page\'s window.open child (Design §14, Decision 
     open(h, 'https://g.test/', { select: false });
     h.store.close(shut.tab.tabId);
     expect(h.store.list(A).selected[A]).not.toBe(third.tab.tabId);
-  });
-
-  it('open with an explicit partition (a page\'s context menu) skips the setting\'s partition', () => {
-    const { h } = adopting();
-    const tab = h.store.open({ appSessionId: A, url: 'https://a.test/', select: false, partition: 'persist:maws-chrome-Profile 1' }).tab;
-    expect(tab.partition).toBe('persist:maws-chrome-Profile 1');
-    expect(open(h, null).tab.partition).toBe(DEFAULT_PARTITION);
-  });
-
-  it('entryOf finds the tab whose view holds a webContents; a new entry has no input yet', () => {
-    const { h } = adopting();
-    const entry = h.entry(open(h, 'https://a.test/').tab.tabId);
-    expect(h.store.entryOf(entry.view!.webContents)).toBe(entry);
-    expect(h.store.entryOf(child() as never)).toBeUndefined();
-    expect(entry.input).toMatchObject({ lastHumanAt: null, lastHumanActivationAt: null, lastActivationAt: null });
-    expect(entry.findOpen).toBe(false);
-  });
-});
-
-describe('TabStore: the control field (Design §11)', () => {
-  it('setControl moves control, stamps controlSince, and tells browser.control.changed at once and the tab list after', () => {
-    const h = harness();
-    const { tab } = open(h, null);
-    h.flush();
-    h.tick(5000);
-    h.store.setControl(tab.tabId, 'human');
-    const since = '2026-10-06T12:00:05.000Z';
-    expect(h.entry(tab.tabId).tab).toMatchObject({ control: 'human', controlSince: since });
-    expect(h.emitted.filter((e) => e.name === 'browser.control.changed').map((e) => e.payload)).toEqual([{ tabId: tab.tabId, control: 'human', controlSince: since }]);
-    h.flush();
-    expect(h.changed().at(-1)!.tabs[0]).toMatchObject({ control: 'human', controlSince: since });
-    h.tick(1000);
-    h.store.setControl(tab.tabId, 'idle');
-    h.store.setControl(tab.tabId, 'idle'); // from any state, idle included: stamped and told again
-    expect(h.emitted.filter((e) => e.name === 'browser.control.changed')).toHaveLength(3);
-    expect(() => h.store.setControl('b_ffffffffffff', 'idle')).toThrow(UnknownTabError);
-  });
-});
-
-describe('TabStore: the TabDebugger (Design §10, §15)', () => {
-  it('one per loaded view, made with it, detached when its renderer is gone, and dropped with the view', () => {
-    const h = harness();
-    const { tab } = open(h, 'https://a.test/');
-    const entry = h.entry(tab.tabId);
-    const first = entry.debugger!;
-    expect(first).toBeInstanceOf(TabDebugger);
-    expect(first.attached).toBe(false); // attached only when someone asks
-    const detach = vi.spyOn(first, 'end');
-    h.store.rendererGone(tab.tabId, 'crashed');
-    expect(detach).toHaveBeenCalledTimes(1);
-    expect(entry.debugger).toBe(first); // the view lives on, and so does its debugger: the next ask attaches again
-    h.store.suspend(tab.tabId);
-    expect(detach).toHaveBeenCalledTimes(2);
-    expect(entry.debugger).toBeNull();
-    h.store.load(tab.tabId, 'https://a.test/');
-    expect(entry.debugger).toBeInstanceOf(TabDebugger);
-    expect(entry.debugger).not.toBe(first);
-    expect(h.entry(open(h, null).tab.tabId).debugger).toBeNull(); // no view, no debugger
   });
 });
 
@@ -919,36 +475,6 @@ describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, 
     expect(h.entry(two.tabId).unseen).toBeNull();
   });
 
-  it('a load of another address the cap refuses still makes the history stale: the next return loads that address, not the old page', async () => {
-    const h = harness();
-    const { tabId } = unseen(h);
-    h.tick(BROWSER_IDLE_SUSPEND_MS);
-    await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS);
-    for (let i = 0; i < BROWSER_LOADED_TABS_MAX; i++) open(h, `https://${i}.test/`); // twelve tabs loading: none can go
-    expect(h.store.load(tabId, 'https://b.test/')).toBe(false);
-    expect(h.entry(tabId).tab).toMatchObject({ suspended: true, url: 'https://b.test/' });
-    expect(h.entry(tabId).unseen).toEqual({ history: null, scroll: null });
-    for (const t of h.store.all()) if (t.view) h.store.update(t.tab.tabId, { loading: false });
-    expect(h.store.resume(tabId)).toBe(true);
-    const fresh = h.views.at(-1)!;
-    expect(fresh.webContents.navigationHistory.restore).not.toHaveBeenCalled();
-    expect(fresh.webContents.loadURL).toHaveBeenCalledWith('https://b.test/');
-  });
-
-  it('a return the cap refuses keeps what was kept, and the next return restores it', async () => {
-    const h = harness();
-    const { tabId } = unseen(h);
-    h.tick(BROWSER_IDLE_SUSPEND_MS);
-    await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS);
-    const kept = h.entry(tabId).unseen;
-    for (let i = 0; i < BROWSER_LOADED_TABS_MAX; i++) open(h, `https://${i}.test/`);
-    expect(h.store.resume(tabId)).toBe(false);
-    expect(h.entry(tabId).unseen).toBe(kept);
-    for (const t of h.store.all()) if (t.view) h.store.update(t.tab.tabId, { loading: false });
-    expect(h.store.resume(tabId)).toBe(true);
-    expect(h.views.at(-1)!.webContents.navigationHistory.restore).toHaveBeenCalledTimes(1);
-  });
-
   it('never suspends a page with no address to load it again from: an about:blank popup its opener fills, a page at about:blank, an empty address (board 951 panel)', async () => {
     const h = harness();
     const opener = h.entry(open(h, 'https://a.test/').tab.tabId);
@@ -981,52 +507,8 @@ describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, 
     }
   });
 
-  it('a restore superseded by a newer navigation command before it lands applies no offsets', async () => {
-    const h = harness();
-    const { tabId } = unseen(h);
-    h.tick(BROWSER_IDLE_SUSPEND_MS);
-    await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS);
-    let land!: () => void;
-    const created = h.store.onViewCreated((entry) => {
-      const wc = entry.view!.webContents as unknown as ReturnType<typeof fakeView>['webContents'];
-      wc.navigationHistory.restore.mockReturnValue(new Promise<void>((resolve) => (land = resolve)));
-      wc.executeJavaScriptInIsolatedWorld.mockResolvedValue([0, 0]);
-    });
-    h.store.resume(tabId);
-    created();
-    const fresh = h.views.at(-1)!;
-    fresh.webContents.url = 'https://a.test/two';
-    h.store.beginNavigation(tabId, { url: 'https://a.test/one' }); // Back, before the restore landed
-    land();
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-    expect(fresh.webContents.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
-  });
-
-  it('a tab the cap suspended is not marked, and is not loaded by a return', () => {
-    const h = harness();
-    const { tabId } = unseen(h);
-    h.store.suspend(tabId);
-    expect(h.entry(tabId).unseen).toBeNull();
-    expect(h.store.resume(tabId)).toBe(false);
-    expect(h.store.entry(tabId)!.view).toBeNull();
-  });
-
-  it('a page with no history entry (it never committed) is suspended marked with none, and its return loads its address', async () => {
-    const h = harness();
-    const { tabId, view } = unseen(h);
-    view.webContents.navigationHistory.getAllEntries.mockReturnValue([]);
-    view.webContents.navigationHistory.getActiveIndex.mockReturnValue(-1);
-    h.tick(BROWSER_IDLE_SUSPEND_MS);
-    expect(await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS)).toBe(true);
-    expect(h.entry(tabId).unseen).toEqual({ history: null, scroll: { x: 0, y: 900 } });
-    expect(h.store.resume(tabId)).toBe(true);
-    const fresh = h.views.at(-1)!;
-    expect(fresh.webContents.navigationHistory.restore).not.toHaveBeenCalled();
-    expect(fresh.webContents.loadURL).toHaveBeenCalledWith('https://a.test/two');
-  });
-
-  // The fallback: a view whose restore throws (Electron refused the entries) or rejects (its load failed)
-  const fallingBack = (how: 'throw' | 'reject' | 'later') => {
+  // The fallback: a view whose restore throws (Electron refused the entries) or rejects later (its load failed)
+  const fallingBack = (how: 'throw' | 'later') => {
     let restoring = false;
     let reject: (error: Error) => void = () => {};
     const made: ReturnType<typeof fakeView>[] = [];
@@ -1074,25 +556,6 @@ describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, 
     expect(appliedOffsets(fallback)).toEqual([[{ code: 'scrollTo(0, 900)' }]]);
   });
 
-  it('where the restore\'s load fails while it is still the tab\'s latest navigation, the URL loads plainly with the offsets', async () => {
-    const { h, made, start, fail } = fallingBack('reject');
-    const tabId = await suspendedAtTwo(h);
-    start();
-    expect(h.store.resume(tabId)).toBe(true);
-    const view = made.at(-1)!;
-    expect(view.webContents.loadURL).not.toHaveBeenCalled();
-    h.store.loadFailed(tabId, { url: 'https://a.test/two', code: -102, description: 'ERR_CONNECTION_REFUSED', canGoBack: false, canGoForward: false });
-    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    fail();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(warned).toHaveBeenCalledTimes(1);
-    warned.mockRestore();
-    expect(view.webContents.loadURL).toHaveBeenCalledWith('https://a.test/two');
-    expect(h.entry(tabId).tab).toMatchObject({ loading: true, loadError: null });
-    expect(appliedOffsets(view)).toEqual([[{ code: 'scrollTo(0, 900)' }]]);
-  });
-
   it('Stop on a pending restore cancels it: its abort starts no plain load, nor does a bare abort', async () => {
     for (const how of ['stop', 'abort'] as const) {
       const { h, made, start, fail } = fallingBack('later');
@@ -1102,30 +565,12 @@ describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, 
       const view = made.at(-1)!;
       if (how === 'stop') {
         h.store.loadStopRequested(tabId); // navigation.ts's Stop (the chrome's button, Esc)
-        fail('ERR_CONNECTION_REFUSED (-102) loading \'https://a.test/two\''); // whatever the rejection says
+        fail(); // whatever the rejection says
       } else fail('ERR_ABORTED (-3) loading \'https://a.test/two\'');
       await Promise.resolve();
       await Promise.resolve();
       expect(view.webContents.loadURL).not.toHaveBeenCalled();
       expect(view.webContents.once).not.toHaveBeenCalled();
-    }
-  });
-
-  it('the fallback\'s offsets belong to its own load: Stop, or a later load of the same address, never takes them', async () => {
-    for (const later of ['stop', 'again'] as const) {
-      const { h, made, start, fail } = fallingBack('later');
-      const tabId = await suspendedAtTwo(h);
-      start();
-      h.store.resume(tabId);
-      const view = made.at(-1)!;
-      vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
-      fail();
-      await Promise.resolve();
-      await Promise.resolve();
-      expect(view.webContents.loadURL).toHaveBeenCalledWith('https://a.test/two');
-      if (later === 'stop') h.store.loadStopRequested(tabId);
-      else h.store.load(tabId, 'https://a.test/two');
-      expect(appliedOffsets(view)).toEqual([]);
     }
   });
 

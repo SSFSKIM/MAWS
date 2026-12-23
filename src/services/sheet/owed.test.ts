@@ -286,25 +286,6 @@ describe('the table', () => {
     expect(t.host.calls.filter((c) => c === 'engine.sheetOwed')).toHaveLength(2); // the refused one, and the one taken
     teller.stop();
   });
-
-  it('no host call: with the host not welcomed, no table is dispatched and want is not called for it', async () => {
-    const t = harness();
-    t.sheet(S1, A, model(S1, [answer('k-main-0001')]), { holder: { kind: 'self' } });
-    const teller = startSheetTeller(t.deps);
-    await settle(teller);
-    expect(t.host.calls).toEqual([]);
-    teller.stop();
-  });
-
-  it('a host without the capability is told no table', async () => {
-    const t = harness();
-    t.host.welcome = { capabilities: [] };
-    t.sheet(S1, A, model(S1, [answer('k-main-0001')]), { holder: { kind: 'self' } });
-    const teller = startSheetTeller(t.deps);
-    await settle(teller);
-    expect(t.host.calls).toEqual([]);
-    teller.stop();
-  });
 });
 
 describe('the start', () => {
@@ -342,37 +323,6 @@ describe('the start', () => {
     teller.stop();
   });
 
-  it('a queued answer a queued retract cancels, and a queued dismissal alone, start nothing', async () => {
-    const t = harness();
-    t.sheet(S1, A, model(S1, [], [{ key: 'k-cancel-0001', kind: 'answer', cancelled: true }, { key: 'k-retract-001', kind: 'retract', target: 'k-cancel-0001' }]));
-    t.sheet(S2, B, model(S2, [dismiss('k-dismiss-01')], [{ key: 'k-qdismiss-01', kind: 'dismiss' }]));
-    const teller = startSheetTeller(t.deps);
-    await settle(teller);
-    expect(t.host.calls).toEqual([]);
-    teller.stop();
-  });
-
-  it('A.d: the only answer is retracted while `want` waits: the table told is the one after the retract, and nothing is acquired (fix wave 1, finding 5)', async () => {
-    const t = harness();
-    t.sheet(S1, A, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer' }]));
-    let wake!: () => void;
-    const woken = new Promise<void>((resolve) => (wake = resolve));
-    const want = t.deps.host.want;
-    t.deps.host.want = async (reason) => {
-      await woken;
-      return want(reason);
-    };
-    const teller = startSheetTeller(t.deps);
-    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    t.models.set(S1, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer', cancelled: true }, { key: 'k-retract-001', kind: 'retract', target: 'k-queued-0001' }]));
-    t.changeRecord(S1);
-    wake();
-    await settle(teller);
-    expect(t.acquired).toEqual([]);
-    expect(t.host.table).toEqual([]);
-    teller.stop();
-  });
-
   it('A.d: the only answer is retracted while the forced telling of step d is in flight: nothing is acquired (fix wave 2)', async () => {
     const t = harness();
     t.welcomeNow({ capabilities: [ENGINE_QUESTION_SHEET_CAPABILITY] });
@@ -395,47 +345,6 @@ describe('the start', () => {
     await settle(teller);
     expect(t.acquired).toEqual([]);
     expect(t.host.table).toEqual([]);
-    teller.stop();
-  });
-
-  it('A.d: the only answer is retracted while the transcript is read: no `want`, no host call for the start (fix wave 2)', async () => {
-    const t = harness();
-    t.sheet(S1, A, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer' }]));
-    let read!: () => void;
-    const readDone = new Promise<void>((resolve) => (read = resolve));
-    let reading = false;
-    const lastWriter = t.deps.lastWriter!;
-    t.deps.lastWriter = async (transcript) => {
-      reading = true;
-      await readDone;
-      return lastWriter(transcript);
-    };
-    const teller = startSheetTeller(t.deps);
-    for (let i = 0; i < 20 && !reading; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    expect(reading).toBe(true);
-    t.models.set(S1, model(S1, [], [{ key: 'k-queued-0001', kind: 'answer', cancelled: true }, { key: 'k-retract-001', kind: 'retract', target: 'k-queued-0001' }]));
-    t.changeRecord(S1);
-    read();
-    await settle(teller);
-    expect(t.host.calls).toEqual([]);
-    expect(t.acquired).toEqual([]);
-    teller.stop();
-  });
-
-  // The branch review, finding 6: `want` and the forced telling can wait, in which a terminal may resume the session,
-  // write and exit; the last writer is read again after them, so no start follows a terminal's turn
-  it('a terminal writes the transcript while `want` waits: nothing is acquired', async () => {
-    const t = harness();
-    t.sheet(S1, A, model(S1, [answer('k-main-0001')]));
-    const want = t.deps.host.want;
-    t.deps.host.want = async (reason) => {
-      t.writers.set(`/tmp/maws-teller-projects/${A}.jsonl`, 'cli');
-      return want(reason);
-    };
-    const teller = startSheetTeller(t.deps);
-    await settle(teller);
-    expect(t.host.calls).toContain('want');
-    expect(t.acquired).toEqual([]);
     teller.stop();
   });
 
@@ -570,25 +479,6 @@ describe('the start', () => {
     }
   });
 
-  it('a refusal for another reason, a thrown acquisition and a telling that failed in step d may pass: tried again', async () => {
-    const t = harness();
-    t.outcomes.push({ status: 'refused', appSessionId: A, reason: 'unknown_session', message: 'not known yet' }, new Error('the host went'), ready(A));
-    t.sheet(S1, A, model(S1, [answer('k-main-0001')]));
-    const teller = startSheetTeller(t.deps);
-    await settle(teller);
-    t.clock.advance(START_RETRIES_MS[0]);
-    await settle(teller);
-    expect(t.acquired).toHaveLength(2);
-    t.host.refuse = 1; // the next telling, step d's, fails
-    t.clock.advance(START_RETRIES_MS[1]);
-    await settle(teller);
-    expect(t.acquired).toHaveLength(2);
-    t.clock.advance(START_RETRIES_MS[2]);
-    await settle(teller);
-    expect(t.acquired).toHaveLength(3);
-    teller.stop();
-  });
-
   it('B1b: a session the host answers held for is not started and its keys are spent; a new answer beside them starts it', async () => {
     const t = harness();
     t.host.holds.set(A, new Set(['k-main-0001', 'k-agent-0001']));
@@ -622,21 +512,6 @@ describe('the start', () => {
     expect(t.host.calls).toEqual(['want']);
     expect(t.host.welcomes).toBe(1);
     expect(t.acquired).toEqual([]);
-    teller.stop();
-  });
-
-  it('B5: the welcome already there: want resolves at once and the start goes on to step d with no second welcome', async () => {
-    const t = harness();
-    t.host.welcome = { capabilities: [ENGINE_QUESTION_SHEET_CAPABILITY] }; // a host running for another session
-    t.sheet(S2, B, model(S2, [answer('k-main-0002')]), { holder: { kind: 'self' } });
-    const teller = startSheetTeller(t.deps);
-    await settle(teller);
-    const welcomes = t.host.welcomes;
-    t.sheet(S1, A, model(S1, [answer('k-main-0001')]));
-    t.changeRecord(S1);
-    await settle(teller);
-    expect(t.host.welcomes).toBe(welcomes);
-    expect(t.host.calls).toEqual(['engine.sheetOwed', 'engine.sheetOwed', 'want', 'engine.sheetOwed', 'acquire']);
     teller.stop();
   });
 

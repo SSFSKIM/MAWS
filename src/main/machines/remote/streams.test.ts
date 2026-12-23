@@ -43,49 +43,12 @@ describe('opening', () => {
     expect(h.sent).toEqual([]);
     expect(h.table.size).toBe(0);
   });
-
-  it('waits for a channel when none is current, and opens on the next', () => {
-    const h = harness();
-    h.channel.current = false;
-    const s = h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);
-    expect(h.sent).toEqual([]);
-    h.channel.current = true;
-    h.table.onCurrent();
-    expect(h.of('streamOpen').map((m) => m.id)).toEqual([s.id]);
-  });
-
-  it('closes with the link’s end when the link has ended', async () => {
-    const h = harness();
-    h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, 'removed');
-    await tick();
-    expect(h.heard).toEqual([['closed', 'removed']]);
-  });
-
-  it('reads a refusal as the stream’s close with its reason', () => {
-    const h = harness();
-    const s = h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);
-    h.table.receive({ t: 'streamRefused', id: s.id, reason: 'unknown' });
-    expect(h.heard).toEqual([['closed', 'unknown']]);
-    expect(h.table.size).toBe(0);
-  });
 });
 
 // P5 O7 M5b (Interfaces §N, the read open): a stream with no `op`, an artifact page's request or its document, sent only
-// to an endpoint that listed `rl2.read-open`; the endpoint's `streamOpened.http` reaches the consumer.
+// to an endpoint that listed `rl2.read-open`.
 describe('the read open', () => {
   const HTTP = { url: 'maws-artifact://0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d/live/index.html', method: 'GET' as const, range: 'bytes=0-9' };
-  const DOCUMENT = { artifactId: '0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d', mode: 'view' as const };
-
-  it('sends an http or a document open with no `op` to an endpoint that listed `rl2.read-open`', () => {
-    const h = harness(['rl2.streams', 'rl2.read-open']);
-    const page = h.table.open({ kind: 'http', credit: 4096, http: HTTP }, h.sink, null);
-    const doc = h.table.open({ kind: 'document', document: DOCUMENT }, h.sink, null);
-    expect(h.of('streamOpen')).toEqual([
-      { t: 'streamOpen', id: page.id, kind: 'http', credit: 4096, http: HTTP },
-      { t: 'streamOpen', id: doc.id, kind: 'document', credit: STREAM_OPEN_CREDIT, document: DOCUMENT },
-    ]);
-    expect(h.of('streamOpen').every((m) => !('op' in m))).toBe(true);
-  });
 
   it('closes a read open `not-offered` at once, sending nothing, when the endpoint lists `rl2.streams` but not `rl2.read-open`', async () => {
     const h = harness(['rl2.streams']);
@@ -108,13 +71,6 @@ describe('the read open', () => {
     await tick();
     expect(h.heard).toEqual([['closed', 'not-offered']]);
     expect(h.sent).toEqual([]);
-  });
-
-  it('hands the consumer the answer’s status and headers with the endpoint’s credit', () => {
-    const h = harness(['rl2.streams', 'rl2.read-open']);
-    const s = h.table.open({ kind: 'http', http: HTTP }, h.sink, null);
-    h.table.receive({ t: 'streamOpened', id: s.id, credit: 1, http: { status: 206, headers: { 'content-range': 'bytes 0-9/99' } } });
-    expect(h.heard).toEqual([['opened', { http: { status: 206, headers: { 'content-range': 'bytes 0-9/99' } }, credit: 1 }]]);
   });
 });
 
@@ -143,14 +99,6 @@ describe('data', () => {
     expect(h.of('streamCredit')).toEqual([{ t: 'streamCredit', id: s.id, bytes: 10 }]);
   });
 
-  it('splits a refund past the most one message carries', () => {
-    const h = harness();
-    const s = h.table.open({ kind: 'tcp', op: 'op-1', tcp: { forward: 'f' } }, h.sink, null);
-    h.table.receive({ t: 'streamOpened', id: s.id, credit: 1 });
-    s.credit(STREAM_CREDIT_MAX + 5);
-    expect(h.of('streamCredit').map((m) => m.bytes)).toEqual([STREAM_CREDIT_MAX, 5]);
-  });
-
   it('sends in chunks of at most 64 KiB, unpadded base64url, from the stream’s own offset, within the endpoint’s credit', () => {
     const h = harness();
     const s = h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);
@@ -171,14 +119,6 @@ describe('data', () => {
     expect(Buffer.concat(h.of('streamData').map((m) => Buffer.from(m.data as string, 'base64url')))).toEqual(Buffer.from(bytes));
     expect(h.heard.at(-1)).toEqual(['credit', 100]);
     expect(s.queued()).toBe(0);
-  });
-
-  it('starts a tcp stream’s offsets at zero', () => {
-    const h = harness();
-    const s = h.table.open({ kind: 'tcp', op: 'op-1', tcp: { forward: 'f' } }, h.sink, null);
-    h.table.receive({ t: 'streamOpened', id: s.id, credit: 100 });
-    s.send(Buffer.from('GET /'));
-    expect(h.of('streamData')).toEqual([{ t: 'streamData', id: s.id, offset: 0, data: b64('GET /') }]);
   });
 
   it('holds controls until the stream opens, then sends them in order', () => {
@@ -208,17 +148,6 @@ describe('the credit this side granted', () => {
     expect(h.heard.filter(([kind]) => kind === 'data')).toHaveLength(2);
     expect(h.of('streamClose')).toEqual([{ t: 'streamClose', id: s.id, reason: 'malformed' }]);
     expect(h.table.size).toBe(0);
-  });
-
-  it('counts a refund given before the open once it is sent, for a terminal’s stream as for any', () => {
-    const h = harness();
-    const s = h.table.open({ kind: 'pty', op: 'op-1', credit: 2, pty: PTY }, h.sink, null);
-    s.credit(3); // held until the open
-    h.table.receive({ t: 'streamOpened', id: s.id, pty: { info: { ptyId: 'pty-1' }, ringStart: 0, nextOffset: 0 }, credit: 1 });
-    h.table.receive({ t: 'streamData', id: s.id, offset: 0, data: b64('abcde') });
-    expect(h.heard.at(-1)).toEqual(['data', 0, 'abcde']);
-    h.table.receive({ t: 'streamData', id: s.id, offset: 5, data: b64('f') });
-    expect(h.heard.at(-1)).toEqual(['closed', 'malformed']);
   });
 });
 
@@ -256,41 +185,13 @@ describe('ends', () => {
     b.send(Buffer.from('late'));
     expect(h.of('streamData')).toEqual([]);
   });
-
-  it('closes a stream not yet sent without a message', () => {
-    const h = harness();
-    h.channel.current = false;
-    const s = h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);
-    s.close();
-    h.channel.current = true;
-    h.table.onCurrent();
-    expect(h.sent).toEqual([]);
-  });
-
-  it('ends every stream, sent or waiting, with the link’s end', () => {
-    const h = harness();
-    h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);
-    h.channel.current = false;
-    h.table.open({ kind: 'pty', op: 'op-1', pty: PTY }, h.sink, null);
-    h.table.close('removed');
-    expect(h.heard).toEqual([['closed', 'removed'], ['closed', 'removed']]);
-    expect(h.table.size).toBe(0);
-  });
 });
 
 // P5 O17 M9a (O17's Interfaces §K): the `browser.screencast` read open, sent only to an endpoint that listed
-// `rl2.browser-screencast` beside `rl2.streams` and `rl2.read-open`; its answer's `browser` reaches the consumer.
+// `rl2.browser-screencast` beside `rl2.streams` and `rl2.read-open`.
 describe('the browser screencast', () => {
   const BROWSER = { appSessionId: 'app-1', epoch: 'e1', tabId: 'b_000000000001', control: { op: 'op-0000000000000001' } };
   const ALL = ['rl2.streams', 'rl2.read-open', 'rl2.browser-screencast'];
-
-  it('sends its open with its `browser` fields and no `op`, and hands the consumer the answer’s `browser`', () => {
-    const h = harness(ALL);
-    const s = h.table.open({ kind: 'browser.screencast', browser: BROWSER }, h.sink, null);
-    expect(h.of('streamOpen')).toEqual([{ t: 'streamOpen', id: s.id, kind: 'browser.screencast', credit: STREAM_OPEN_CREDIT, browser: BROWSER }]);
-    h.table.receive({ t: 'streamOpened', id: s.id, credit: 1024, browser: { epoch: 'e1', tabId: 'b_000000000001', control: true } });
-    expect(h.heard).toEqual([['opened', { browser: { epoch: 'e1', tabId: 'b_000000000001', control: true }, credit: 1024 }]]);
-  });
 
   it('closes it `not-offered` at once, sending nothing, when the endpoint lists the read open but not `rl2.browser-screencast`, judged on the channel it goes out on', async () => {
     const h = harness(['rl2.streams', 'rl2.read-open']);

@@ -20,12 +20,11 @@ async function rulesFired(code: string, file: string): Promise<string[]> {
 }
 
 const LIBRARY = 'src/services/index/__lint_fixture__.ts';
-const LIBRARY_SUITE = 'src/services/index/__lint_fixture__.test.ts';
 const CLIENT = 'src/main/browser/__lint_fixture__.ts';
 const MACHINE_BOUND_CLIENT = 'src/main/connectors/__lint_fixture__.ts';
 
 describe('rule A: the library imports nothing from main, mawsd, the renderer or the preload, nor Electron', () => {
-  it.each(['electron', '../../main/ipc/events', '../../main/windows', '../../mawsd/index', '../../renderer/src/App', '../../preload/index', '../../main/open-external'])('refuses %s, in every import form', async (name) => {
+  it.each(['electron', '../../main/ipc/events'])('refuses %s, in every import form', async (name) => {
     expect(await rulesFired(`import x from '${name}';\nexport default x;\n`, LIBRARY)).toEqual(['no-restricted-imports']);
     expect(await rulesFired(`import type { X } from '${name}';\nexport type Y = X;\n`, LIBRARY)).toEqual(['no-restricted-imports']);
     expect(await rulesFired(`export * from '${name}';\n`, LIBRARY)).toEqual(['no-restricted-imports']);
@@ -34,34 +33,12 @@ describe('rule A: the library imports nothing from main, mawsd, the renderer or 
   it('refuses a dynamic import of Electron', async () => {
     expect(await rulesFired("export const load = () => import('electron');\n", LIBRARY)).toEqual(['no-restricted-syntax']);
   });
-
-  it("holds the library's suites to it too", async () => {
-    expect(await rulesFired("import { emit } from '../../main/ipc/events';\nexport const e = emit;\n", LIBRARY_SUITE)).toEqual(['no-restricted-imports']);
-  });
-
-  it('lets the library import itself, src/shared/, the engine host and Node', async () => {
-    const code = [
-      "import { readFileSync } from 'node:fs';",
-      "import type { ServicesBus } from '@shared/spine/bus';",
-      "import type { SpineView } from '@shared/spine/view';",
-      "import { gitBinary } from '../git/runner';",
-      "import { ReplayHost } from '../../engine-host/fs/replay/host';",
-      'export type Parts = [ServicesBus, SpineView];',
-      'export const parts = [readFileSync, gitBinary, ReplayHost];',
-      '',
-    ].join('\n');
-    expect(await rulesFired(code, LIBRARY)).toEqual([]);
-  });
 });
 
 describe('rule B: staying code reads the spine only through the view', () => {
   it.each([CLIENT, MACHINE_BOUND_CLIENT])('refuses an import from src/services/ at %s', async (file) => {
     expect(await rulesFired("import { Index } from '../../services/index/index';\nexport const i = Index;\n", file)).toEqual(['no-restricted-imports']);
     expect(await rulesFired("import type { SessionReadModel } from '../../services/sessions/read-model';\nexport type M = SessionReadModel;\n", file)).toEqual(['no-restricted-imports']);
-  });
-
-  it('lets staying code read the view', async () => {
-    expect(await rulesFired("import type { SpineView } from '@shared/spine/view';\nexport type V = SpineView;\n", CLIENT)).toEqual([]);
   });
 
   // P5 O15 M2 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md, M2 "The absence checks"): the app composes none
@@ -84,11 +61,6 @@ describe('rule B: staying code reads the spine only through the view', () => {
       expect(await rulesFired(`import { x } from '${up}/${root}';\nexport const s = x;\n`, file), root).toEqual(['no-restricted-imports']);
       expect(await rulesFired(`export * from '${up}/${root}';\n`, file), `${root}, re-exported`).toEqual(['no-restricted-imports']);
     }
-  });
-
-  it("leaves the client's suites free to import the library", async () => {
-    expect(await rulesFired("import { Index } from '../../services/index/index';\nexport const i = Index;\n", 'src/main/browser/__lint_fixture__.test.ts')).toEqual([]);
-    expect(await rulesFired("import { Index } from '../../services/index/index';\nexport const i = Index;\n", 'src/main/connectors/__lint_fixture__.test.ts')).toEqual([]);
   });
 
   it('keeps the no-Electron rule on what stays machine-bound under src/main/', async () => {

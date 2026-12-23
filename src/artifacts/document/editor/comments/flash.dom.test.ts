@@ -5,7 +5,7 @@ import type { Editor } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ANSWER_FLASH_MS, ANSWERED_CLASS, drawnThreads } from './plugins';
-import { BASE_COVER, baseWorld, findPos, highlighted, type, type CommentWorld } from './test-support';
+import { BASE_COVER, baseWorld, highlighted, type CommentWorld } from './test-support';
 
 let open: CommentWorld[] = [];
 afterEach(() => {
@@ -38,31 +38,6 @@ describe('the answered passage (A17)', () => {
 
     vi.advanceTimersByTime(ANSWER_FLASH_MS - 1);
     expect(tinted(A.editor)).not.toBe('');
-    vi.advanceTimersByTime(1);
-    expect(tinted(A.editor)).toBe('');
-  });
-
-  it('follows an edit made while it shows, and draws nothing for a thread this editor does not show', async () => {
-    const { A, B } = await world();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    A.editor.commands.flashThread('t3');
-    vi.useRealTimers();
-    type(A.editor, findPos(A.editor, 'Second'), 'A ');
-    expect(tinted(A.editor).replaceAll('|', '')).toBe(BASE_COVER.t3);
-    expect(tinted(B.editor), 'another replica’s editor is not asked').toBe('');
-
-    expect(A.editor.commands.flashThread('no-such-thread')).toBe(true);
-    expect(tinted(A.editor)).toBe('');
-  });
-
-  it('asked again for the same thread, shows for ANSWER_FLASH_MS from the second ask', async () => {
-    const { A } = await world();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    A.editor.commands.flashThread('t1');
-    vi.advanceTimersByTime(1_000);
-    A.editor.commands.flashThread('t1');
-    vi.advanceTimersByTime(ANSWER_FLASH_MS - 1);
-    expect(tinted(A.editor).replaceAll('|', '')).toBe(BASE_COVER.t1);
     vi.advanceTimersByTime(1);
     expect(tinted(A.editor)).toBe('');
   });

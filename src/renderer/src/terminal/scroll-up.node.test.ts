@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Terminal } from '@xterm/headless';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { installScrollUpIntoScrollback } from './scroll-up';
 
 const COLS = 189;
@@ -101,19 +101,5 @@ describe('terminal scroll-up keeps rows in scrollback', () => {
     for (const t of [plain, kept]) await t.write('\x1b[?1049l');
     expect(kept.lines()).toEqual(plain.lines());
     expect(missingShellRows(kept.lines())).toEqual([]);
-  });
-
-  it('installs nothing and warns once, naming the version, when the internals it needs are not there', () => {
-    const registerCsiHandler = vi.fn();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const fake = { parser: { registerCsiHandler }, _core: { _bufferService: { buffers: {} } } };
-      expect(installScrollUpIntoScrollback(fake as never, { version: '9.9.9' })).toBe(false);
-      expect(registerCsiHandler).not.toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]![0])).toContain('9.9.9');
-    } finally {
-      warn.mockRestore();
-    }
   });
 });

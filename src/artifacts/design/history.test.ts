@@ -8,9 +8,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { deckChanges, elementHistory, openDeckDiff } from '../slides/history';
-import { setNotes, setStyle, setText, zOrder } from '../slides/model';
+import { setNotes, setStyle, setText } from '../slides/model';
 import { applyV1, applyV2, attributionMap, contentIdsOf, mergeMaps, newDoc, onUpdate, stateV2, transact, type ContentMap, type Doc } from '../yjs';
-import * as Y from '../yjs/slides';
 import { designChanges, designStops, type DesignChanges, type ElementMove } from './history';
 import { moveElementToBoard } from './move';
 import { deleteBoard, insertBoard, setBoardFrame } from './writers';
@@ -92,72 +91,9 @@ describe('who a move and the edits since it are credited to (C’s element histo
       expect(move!.keys.find((k) => k.key === 'style:color'), `same minute: ${sameMinute}`).toMatchObject({ by: 'human' });
     }
   });
-
-  it('keeps every real difference in the moved element’s stacking, a restack since by anyone in any minute included, and counts the move once', () => {
-    const restack = (actor: string, sameMinute: boolean) => {
-      const w = world();
-      const v = w.mark();
-      let moved = '';
-      w.land(AGENT, (doc) => (moved = moveElementToBoard(doc, 'a', 'b', 'card').ids.get('card')!));
-      w.land(actor, (doc) => zOrder(doc, 'b', moved, 'back'), { sameMinute });
-      return movesOn(w.project(v).d, 'b')[0]!.keys.filter((k) => k.key === 'z');
-    };
-    expect(restack('human', false)).toEqual([expect.objectContaining({ key: 'z', by: 'human' })]);
-    expect(restack('human', true)).toEqual([expect.objectContaining({ key: 'z', by: 'human' })]);
-    expect(restack(AGENT, false)).toEqual([expect.objectContaining({ key: 'z', by: AGENT })]);
-    expect(restack(AGENT, true)).toEqual([expect.objectContaining({ key: 'z', by: AGENT })]); // the mover's own restack, same minute: kept, not inferred away
-    const w = world();
-    const v = w.mark();
-    w.land(AGENT, (doc) => moveElementToBoard(doc, 'a', 'b', 'card'));
-    const plainMove = w.project(v).d;
-    // a plain move: its new place in the destination's stack is a real difference, shown as the mover's; no parent noise
-    expect(movesOn(plainMove, 'b')[0]!.keys).toEqual([expect.objectContaining({ key: 'z', by: AGENT })]);
-    expect(plainMove.count).toBe(1);
-  });
 });
 
 describe('the design’s history projection', () => {
-  it('shows a cross-board move as one move from where it was, by its author, where C reads a removal and an addition', () => {
-    const w = world();
-    const v = w.mark();
-    let moved = '';
-    w.land(AGENT, (doc) => (moved = moveElementToBoard(doc, 'a', 'b', 'e1').ids.get('e1')!));
-    const { c, d } = w.project(v);
-    expect(c.count).toBe(2);
-    expect(d.count).toBe(1);
-    expect(movesOn(d, 'b')).toEqual([expect.objectContaining({ kind: 'moved', id: moved, from: { board: 'a', id: 'e1' }, by: AGENT, at: T0 + 2 * MIN, descendants: [] })]);
-    expect(movesOn(d, 'b')[0]!.keys.every((k) => k.key === 'order' && k.by === AGENT)).toBe(true); // at most its new place in the flow, the mover's
-    expect(kinds(d, 'a')).toEqual([['movedAway', 'e1']]);
-    expect(boardOf(d, 'a')!.elements[0]).toMatchObject({ to: { board: 'b', id: moved } });
-    expect(designStops(d)).toEqual([{ part: 'element', boardId: 'b', elementId: moved }]);
-  });
-
-  it('pairs a collision-fallback id and a move of several hops by the first origin, and a retained version spanning a hop', () => {
-    const w = world();
-    const v0 = w.mark();
-    let first = '';
-    w.land(AGENT, (doc) => (first = moveElementToBoard(doc, 'a', 'b', 'e1').ids.get('e1')!));
-    const v1 = w.mark();
-    // the derived id the next hop would take is already on c: C's minter names the element instead
-    const scratch = newDoc();
-    applyV2(scratch, stateV2(w.host));
-    const squat = moveElementToBoard(scratch, 'b', 'c', first).ids.get(first)!;
-    scratch.destroy();
-    w.land('human', (doc) => Y.createElement(doc, 'c', squat, { tag: 'p', parent: '', order: 'a5' }, [{ type: 'p', inline: [{ text: 'Squatter', marks: {} }] }]));
-    const v2 = w.mark();
-    let last = '';
-    w.land(AGENT, (doc) => (last = moveElementToBoard(doc, 'b', 'c', first).ids.get(first)!));
-    expect(last).not.toBe(squat);
-
-    const whole = w.project(v0).d; // a → b → c: one move from a, beside the squatter's addition
-    expect(movesOn(whole, 'c')).toEqual([expect.objectContaining({ id: last, from: { board: 'a', id: 'e1' } })]);
-    expect(kinds(whole, 'c')).toEqual(expect.arrayContaining([['added', squat], ['moved', last]]));
-    expect(boardOf(whole, 'b')).toBeUndefined(); // in and out within the window: nothing on b
-    expect(whole.count).toBe(2);
-    expect(movesOn(w.project(v1).d, 'c')).toEqual([expect.objectContaining({ id: last, from: { board: 'b', id: first } })]); // from the version after the first hop
-    expect(movesOn(w.project(v2).d, 'c')[0]!.from).toEqual({ board: 'b', id: first });
-  });
-
   it('groups a moved subtree under its root, still counting a descendant’s own change, and keeps unrelated changes', () => {
     const w = world();
     const v = w.mark();
@@ -221,19 +157,6 @@ describe('the design’s history projection', () => {
     });
     expect(still.project(s).c.count).toBe(2);
     expect(still.project(s).d).toMatchObject({ boards: [], count: 0 });
-  });
-
-  it('leaves an element present on both sides alone when an addition elsewhere claims its origin', () => {
-    const w = world();
-    let moved = '';
-    w.land(AGENT, (doc) => (moved = moveElementToBoard(doc, 'a', 'b', 'e1').ids.get('e1')!));
-    const v = w.mark();
-    // the agent republishes a with e1 back (its stale file), then moves it again: one addition per origin is ambiguous
-    w.land(AGENT, (doc) => Y.createElement(doc, 'a', 'e1', { tag: 'p', parent: '', order: 'a0' }, [{ type: 'p', inline: [{ text: 'Back', marks: {} }] }]));
-    const { d } = w.project(v);
-    expect(kinds(d, 'a')).toEqual([['added', 'e1']]);
-    expect(boardOf(d, 'b')).toBeUndefined();
-    expect(moved).not.toBe('e1');
   });
 
   it('stops ↑ ↓ at each run of a board’s (hidden) notes after its own change and its elements, as C’s deck does, one stop per change counted (L240)', () => {

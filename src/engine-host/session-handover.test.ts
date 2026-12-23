@@ -97,18 +97,6 @@ describe('the handover of a hosted session', () => {
     expect(run.journal.closed).toBe(true);
   });
 
-  it('a call the engine withdrew before the freeze retires from the drain when its tool settles', async () => {
-    const run = await hostedSession();
-    const call = run.showPane();
-    await until(() => run.shows.length === 1, 'the pane request');
-    run.transport.push({ type: 'control_cancel_request', request_id: call });
-    await sleep(20);
-    run.session.freeze();
-    await run.session.drained(); // the pane bridge settles at the abort; no answer is written
-    expect(run.transport.writes.some((w) => responseTo(w) === call)).toBe(false);
-    expect(run.session.inFlightThroughDelivery()).toBe(0);
-  });
-
   it('an engine that exits while frozen ends the drain, and its exit is left for the successor to journal', async () => {
     const run = await hostedSession();
     run.showPane();

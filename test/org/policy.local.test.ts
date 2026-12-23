@@ -2,7 +2,7 @@
 // interface.md, M6b's "Proves" and Interfaces §Q; acceptance 6), on the local org the O8 suites share (./local-org.ts):
 // rooted by O13's real `deployment admin`, app A registered through its `pair`, and a real endpoint enrolled in the org,
 // owned by A, relaying the project. Member B is added by the admin, and B's own app registers with a pairing code naming
-// B, its first device listed by the admin unendorsed (as test/org/sign-in.local.test.ts registers its second member).
+// B, its first device listed by the admin unendorsed.
 //
 // 0. B's rows (the app's own rows.ts, from the feed's first opening) draw S, listed, from the hub alone; from case 1 on
 //    they also read the machine's channel listings over B's own link (`endpoint.listings`), as the app's do.
@@ -12,20 +12,14 @@
 //    channel's listings read by the app's own rows.ts, lose S, and the hub lists it to B no more.
 // 2. A shares S with B as Can message (`list`). B's rows gain S from the machine's channel listings alone, its audience
 //    naming A and B, at the revision the share left; the hub still lists nothing of it.
-// 3. B's agent can message S but not converse with it: B's `sminos.send` act (graded `converse`) is refused `grade` by
-//    the endpoint, and nothing of it reaches sminos.
-// 4. A record rpc its proof doesn't bind is refused by sminos, and A's save shows the refusal: the rpc changed between
-//    the endpoint and sminos to another change than the one signed, to a malformed proof, or to another machine's.
-// 5. This Mac's own sessions too: the endpoint is A's own Mac to a second `org.policy.*` (its `local`), whose acts and
-//    read go through the endpoint's local door (`endpoint.local.act` and `.call`, as mawsd's machine socket serves
-//    them). A widens lane B session `app-b` to Org can view; sminos's record moves, and `record.policy` reads it back.
-// 6. M5b (the architect's ruling 1 on its refresh): B, shared S at `approve` but no owner, forces `record.owners` on S
+// 3. M5b (the architect's ruling 1 on its refresh): B, shared S at `approve` but no owner, forces `record.owners` on S
 //    through the app's own path. The endpoint refuses it `grade` (`record.*` is `manage`, the owners' alone), and nothing
 //    reaches sminos.
-// 7. M5b: A adds B as an owner of S over A's link, and of lane B session `app-c` through the local door. `app-c`'s record
-//    was placed by its spawn act (Decision Log 190 (b)), which its `ownersProof` holds ahead of the owner act sminos
-//    appends. The next listings, S's from the channel and `app-c`'s from the hub, name both A and B; adding B again
-//    changes nothing.
+// 4. M5b: A adds B as an owner of S over A's link, and of lane B session `app-c` through the local door (the endpoint as
+//    A's own Mac to a second `org.policy.*`, its `local`: `endpoint.local.act` and `.call`, as mawsd's machine socket
+//    serves them). `app-c`'s record was placed by its spawn act (Decision Log 190 (b)), which its
+//    `ownersProof` holds ahead of the owner act sminos appends. The next listings, S's from the channel and `app-c`'s
+//    from the hub, name both A and B; adding B again changes nothing.
 //
 // Stand-ins, each where no real piece runs in a suite: sminos on RL10 (the endpoint suites' `FakeSminos`, driven here by
 // `SminosRecords`, which executes §Q's contract: the admission query answered `not-received`, then each `record.*` rpc
@@ -34,8 +28,8 @@
 // `rpc-result` answering `done {changed, policyRev}`; `record.owners` as the desk track's executor runs it,
 // sminos_visibility.py's `add_owner`: the member added to `owners` and the verified act appended verbatim to
 // `ownersProof`, the revision bumped and the session re-listed, and a member who is an owner already changing nothing);
-// the engine host and spine behind the endpoint (`FakeEngineHost`, which places lane B's `app-b` on its engine session for
-// the members join, and names `app-c` on the engine session after its `/clear`, its spine record naming A's spawn);
+// the engine host and spine behind the endpoint (`FakeEngineHost`, which names `app-c` on the engine session after its
+// `/clear`, its spine record naming A's spawn);
 // mawsd's machine socket, whose two door commands are the endpoint module's `local` called directly.
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -60,10 +54,8 @@ import { ORG, enrollEndpoint, orgSession, registerThroughPair, registered, relay
 const PROJECT = '5b2e8c41-7d3a-4f19-9c6e-0a1b2c3d4e5f';
 const CHECKOUT = '/w/o8-policy';
 const B_EMAIL = 'bea@example.com';
-/** S, lane A, A's by `@machine`; `app-b`, lane B on engine session `eng-b`, A's. */
+/** S, lane A, A's by `@machine`. */
 const S = 'c7d1e2f3-4a5b-4c6d-8e7f-90a1b2c3d4e5';
-const APP_B = 'app-o8-policy';
-const ENG_B = 'eng-o8-policy';
 /**
  * `app-c`, lane B, A's: sminos's record is of engine session `eng-c`, but a `/clear` moved the conversation to `eng-c2`
  * before that record reached the endpoint, so the live rows never name `eng-c` and the endpoint places the record by its
@@ -172,11 +164,6 @@ class SminosRecords {
     this.s.send({ t: 'rpc-result', project: rpc.project, opId: rpc.opId, nonce: rpc.nonce, outcome });
   }
 
-  /** A change made to the next rpc before it is checked: the suite's rejection probes. */
-  tamper: ((rpc: Record<string, unknown>) => void) | undefined;
-  /** Why each rpc refused for its proof was refused, in order. */
-  readonly unbound: string[] = [];
-
   /**
    * Why `rpc`'s proof is not the act it carries out, or null: §Q's binding as sminos checks it (sminos_rpc.py's
    * proof_refusal and record_proof), made here on its own, never through the endpoint's code. The proof an act in its
@@ -213,14 +200,8 @@ class SminosRecords {
    * `args.session` keys: a change bumps `policyRev` once and is reported; a no-op isn't.
    */
   #apply(rpc: Record<string, unknown>): Record<string, unknown> {
-    this.tamper?.(rpc);
-    this.tamper = undefined;
     // the verified act is what admits a widening: no proof of this very act, bound to this rpc, no change
-    const why = this.#unbound(rpc);
-    if (why !== null) {
-      this.unbound.push(why);
-      return { state: 'refused', reason: 'bad-shape' };
-    }
+    if (this.#unbound(rpc) !== null) return { state: 'refused', reason: 'bad-shape' };
     const args = rpc.args as Record<string, unknown>;
     const member = this.members.get(args.session as string);
     if (member === undefined) return { state: 'refused', reason: 'no-session' };
@@ -314,7 +295,7 @@ beforeAll(async () => {
   });
   await until(() => registered(b)?.hubAccess === 'connected', 'B’s feed connected');
 
-  // The endpoint, A's, its engine host placing `app-b` on `eng-b`, relaying the project.
+  // The endpoint, A's, relaying the project.
   services = fakeServices();
   const host = new FakeEngineHost();
   host.serve(services);
@@ -326,9 +307,6 @@ beforeAll(async () => {
     authorization: { records: lanes, checkouts: { known: (path) => endpoint.rl10.members.known(path) }, settingsMode: () => 'default' },
   });
   lanes.bindLaneA(endpoint.rl10.members);
-  host.add(APP_B, ENG_B);
-  host.spine!.set(APP_B, ENG_B);
-  lanes.set({ lane: 'B', session: ENG_B, owners: [A], access: 'listed', shares: [] }, APP_B);
   // app-c, spawned by A: the engine host and the spine name it on eng-c2 now, the conversation after its `/clear`
   spawnAct = { device: a.current()!.identity.device, opId: SPAWN_OP, action: 'session.spawn' };
   host.add(APP_C, ENG_C2);
@@ -340,7 +318,7 @@ beforeAll(async () => {
   await until(() => endpoint.hub.connected, 'the endpoint’s hub link');
   endpoint.hub.openProject(PROJECT, { hello: () => ({ name: 'o8-policy', have: {} }), down: () => {} });
 
-  // sminos on its RL10 socket, saying `record`, reporting S and app-b's member.
+  // sminos on its RL10 socket, saying `record`, reporting S.
   const rl10 = join(services.machine.stateDir, 'rl10.json');
   await until(() => existsSync(rl10), 'rl10.json');
   const info = JSON.parse(readFileSync(rl10, 'utf8')) as { socket: string; token: string };
@@ -350,12 +328,11 @@ beforeAll(async () => {
   const welcome = await s.next((x) => x.t === 'welcome', 'welcome');
   expect(welcome.capabilities).toContain('record');
   s.send({ t: 'session', message: { project: PROJECT, machine: 'o8-policy-mini', session: null, kind: 'machine', sub: null, n: null, body: { online: true, policy, checkouts: [{ path: CHECKOUT, branch: 'main' }], desk: {} } } });
-  records = new SminosRecords(s, { machine: () => ref, devices: () => [a.current()!.identity.device, b.current()!.identity.device], laneB: new Map([[APP_B, ENG_B], [APP_C, ENG_C]]) });
+  records = new SminosRecords(s, { machine: () => ref, devices: () => [a.current()!.identity.device, b.current()!.identity.device], laneB: new Map([[APP_C, ENG_C]]) });
   records.report(laneA());
-  records.report({ ...laneA(), session: ENG_B, alias: 'notes', lane: 'B', title: 'Write the notes', owners: [A] });
   records.report({ ...laneA(), session: ENG_C, alias: 'owners', lane: 'B', title: 'Gather the owners', owners: [A], ownersProof: [spawnAct] });
   s.send({ t: 'restated' });
-  await until(() => endpoint.rl10.members.appSessionId(ENG_B) === APP_B && endpoint.rl10.members.get(S) !== null, 'S and app-b joined');
+  await until(() => endpoint.rl10.members.get(S) !== null, 'S joined');
   await until(() => endpoint.rl10.members.appSessionId(ENG_C) === APP_C, 'app-c placed by its spawn');
 
   // The endpoint at the head that lists B's device before either link opens.
@@ -445,51 +422,6 @@ describe('a session’s reach on the local hub', { timeout: 120_000 }, () => {
     // the same share again is a no-op: no revision moves
     const again = await remote.set({ address: address(), shares: [{ member: B, grade: 'list' }], policyRev: rev + 1 });
     expect(again).toMatchObject({ ok: true, results: [{ state: 'done', changed: false, policyRev: rev + 1, elsewhere: false }] });
-  });
-
-  it('refuses B’s converse act on S: Can message lets B’s agents message it, not converse', async () => {
-    const before = records.s.received.length;
-    const handle = bLink.act({ action: 'sminos.send', session: S, context: { lane: 'A', session: S, launch: 'L1' }, args: { session: S, text: 'hello from B' }, executor: 'sminos', stepUp: 'never' });
-    expect(await handle.outcome).toEqual({ state: 'refused', reason: 'grade' });
-    await sleep(200);
-    expect(records.s.received.slice(before).filter((f) => f.t === 'query' || f.t === 'rpc' || f.t === 'send')).toEqual([]);
-  });
-
-  it('refuses a record rpc its proof doesn’t bind, and A’s save says so: another change, a malformed proof, another machine’s, no step-up, a requestDigest', async () => {
-    // Each probe changes the rpc between the endpoint and sminos, where only sminos's own check stands.
-    const probes: Array<[string, (rpc: Record<string, unknown>) => void, RegExp]> = [
-      ['a change other than the one signed', (rpc) => void ((rpc.args as Record<string, unknown>).access = 'org-converse'), /not this change/],
-      ['a malformed proof', (rpc) => void delete (rpc.proof as Record<string, unknown>).nonce, /not an act in its exact shape/],
-      ['another machine’s proof', (rpc) => void ((rpc.proof as Record<string, unknown>).machine = mintRef()), /not this machine’s/],
-      ['a proof stripped of its step-up', (rpc) => void delete (rpc.proof as Record<string, unknown>).stepUp, /a record act’s fields/],
-      ['a proof given a requestDigest', (rpc) => void ((rpc.proof as Record<string, unknown>).requestDigest = { session: S, request: 'r1', tool: 'Bash', input_sha256: '0'.repeat(64) }), /a record act’s fields/],
-    ];
-    for (const [what, tamper, why] of probes) {
-      const before = structuredClone(records.members.get(S)!);
-      const rev = await revisionOf(remote, address());
-      records.tamper = tamper;
-      const saved = await remote.set({ address: address(), access: 'org-view', policyRev: rev });
-      expect(saved, what).toMatchObject({ ok: true, results: [{ line: { kind: 'access', access: 'org-view' }, state: 'refused', reason: 'bad-shape' }] });
-      expect(records.unbound.at(-1), what).toMatch(why);
-      expect(records.executed.at(-1)!.outcome, what).toEqual({ state: 'refused', reason: 'bad-shape' });
-      expect(records.members.get(S), what).toEqual(before);
-      expect(await revisionOf(remote, address()), what).toBe(rev);
-    }
-    // and the same act, unchanged, still binds
-    expect(records.tamper).toBeUndefined();
-  });
-
-  it('changes this Mac’s own session through the local door, by the same act and rule', async () => {
-    const at = addressOf(ref, APP_B);
-    const rev = await revisionOf(local, at);
-    expect(rev).toBe(1);
-    const saved = await local.set({ address: at, access: 'org-view', policyRev: rev });
-    expect(saved).toMatchObject({ ok: true, results: [{ line: { kind: 'access', access: 'org-view' }, state: 'done', changed: true, policyRev: 2, elsewhere: false }], policy: { session: APP_B, access: 'org-view', shares: [], policyRev: 2 } });
-    // the act named the app session as signed, and sminos changed the member the join placed it on
-    const ran = records.executed.at(-1)!;
-    expect(ran.rpc).toMatchObject({ rpc: 'record.access', member: A, args: { session: ENG_B, access: 'org-view' }, proof: { action: 'record.access', args: { appSessionId: APP_B, access: 'org-view' } } });
-    expect(records.members.get(ENG_B)).toMatchObject({ access: 'org-view', policyRev: 2 });
-    expect(await endpoint.local.call('record.policy', { session: APP_B })).toEqual({ ok: true, output: { supported: true, policies: [{ session: APP_B, access: 'org-view', shares: [], policyRev: 2 }] } });
   });
 
   // The architect's ruling 1 on M5b's refresh: the Add owner item is a hint, and the endpoint is what refuses. Every

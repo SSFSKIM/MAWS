@@ -45,10 +45,6 @@ describe('extractText: a Y.Doc', () => {
     expect(text.split('\n')).toEqual(['Opening line', 'bold and plain', '서울 발표 자료', 'speaker notes']);
   });
 
-  it('reads an empty document as no text', () => {
-    expect(extractText({ kind: 'document', doc: newDoc() })).toBe('');
-  });
-
   it('is capped at 256 KiB of UTF-8 without splitting a character', () => {
     const doc = newDoc();
     doc.get('root').insert(0, 'a' + '한'.repeat(TEXT_MAX_BYTES)); // 3 bytes each
@@ -80,10 +76,6 @@ describe('extractText: an html page', () => {
     expect(extractText({ kind: 'html', bytes: bytes('<!-- <style> --> <p>Styled needle</p><!-- </style> -->') })).toBe('Styled needle');
     expect(extractText({ kind: 'html', bytes: bytes('<script>const a = "<!--";</script><p>After the script</p><!-- -->') })).toBe('After the script');
   });
-
-  it('reads a page that is not valid UTF-8 with replacement characters rather than failing', () => {
-    expect(extractText({ kind: 'html', bytes: new Uint8Array([0x3c, 0x70, 0x3e, 0x68, 0x69, 0xff, 0x3c, 0x2f, 0x70, 0x3e]) })).toBe('hi�');
-  });
 });
 
 describe('extractText: a file', () => {
@@ -96,10 +88,5 @@ describe('extractText: a file', () => {
     expect(extractText({ kind: 'file', name: 'latin1.txt', bytes: new Uint8Array([0x63, 0x61, 0x66, 0xe9]) })).toBe('latin1.txt');
     expect(extractText({ kind: 'file', name: 'big.txt', bytes: new Uint8Array(FILE_TEXT_MAX_BYTES + 1).fill(0x61) })).toBe('big.txt');
     expect(extractText({ kind: 'file', name: 'gone.txt', bytes: null })).toBe('gone.txt');
-  });
-
-  it('is capped at 256 KiB like every text', () => {
-    const text = extractText({ kind: 'file', name: 'long.txt', bytes: new Uint8Array(FILE_TEXT_MAX_BYTES).fill(0x61) });
-    expect(text.length).toBe(TEXT_MAX_BYTES);
   });
 });

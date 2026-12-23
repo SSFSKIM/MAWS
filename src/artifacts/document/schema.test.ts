@@ -1,6 +1,6 @@
-// The schema module (D2 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md) in Node: its node and mark set, the
-// frozen comment mark, ids on every block, S1's parity check (a document with every stored node and mark goes
-// through `pmnodeToDelta` → a Y.Doc → `ynodeToPmnode` unchanged), and what the document-repairing plugins answer.
+// The schema module (D2 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md) in Node: S1's parity check (a document
+// with every stored node and mark goes through `pmnodeToDelta` → a Y.Doc → `ynodeToPmnode` unchanged), and what the
+// document-repairing plugins answer. The nodes, marks and attributes themselves are fingerprint.test.ts's.
 import { Editor, type JSONContent } from '@tiptap/core';
 import { EditorState, NodeSelection, Plugin, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { CellSelection } from '@tiptap/pm/tables';
@@ -9,76 +9,9 @@ import { newDoc, stateV2, applyV2 } from '../yjs';
 import { pmnodeToDelta, ynodeToPmnode } from '../yjs/prosemirror';
 import { everyKindJSON } from './fixtures';
 import { coreExtensionOptions } from './ids';
-import { ATTRIBUTION_MARKS, BLOCK_TYPES, attributedNodes, extensions, schemaFor } from './schema';
+import { extensions, schemaFor } from './schema';
 
 const schema = schemaFor();
-
-describe('the schema module', () => {
-  it('holds D2’s nodes, the four --attributed variants and nothing else', () => {
-    expect(Object.keys(schema.nodes).sort()).toEqual(
-      [
-        'doc', 'paragraph', 'text', 'hardBreak', 'heading', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem',
-        'blockquote', 'codeBlock', 'table', 'tableRow', 'tableCell', 'tableHeader', 'image', 'horizontalRule', 'callout',
-        'math', 'mathBlock', 'diagram', 'chart', 'pending', 'date', 'mention', 'dropdown',
-        'blockquote--attributed', 'listItem--attributed', 'taskItem--attributed', 'callout--attributed',
-      ].sort(),
-    );
-  });
-
-  it('holds D2’s marks and nothing else', () => {
-    expect(Object.keys(schema.marks).sort()).toEqual(
-      ['bold', 'italic', 'underline', 'strike', 'code', 'link', 'highlight', 'comment', ...ATTRIBUTION_MARKS].sort(),
-    );
-  });
-
-  it('freezes the comment mark at one attribute, overlapping and non-inclusive', () => {
-    const comment = schema.marks.comment;
-    expect(Object.keys(comment.spec.attrs ?? {})).toEqual(['threadId']);
-    expect(comment.excludes(comment)).toBe(false);
-    expect(comment.spec.inclusive).toBe(false);
-  });
-
-  it('allows a comment on a code block (S5 pitfall 5) and the attribution marks on every container', () => {
-    expect(schema.nodes.codeBlock.allowsMarkType(schema.marks.comment)).toBe(true);
-    for (const name of ['doc', 'blockquote', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem', 'codeBlock', 'table', 'tableRow', 'tableCell', 'tableHeader', 'callout']) {
-      for (const mark of ATTRIBUTION_MARKS) expect(schema.nodes[name].allowsMarkType(schema.marks[mark]), `${mark} on ${name}`).toBe(true);
-    }
-  });
-
-  it('leaves `code` excluding as Tiptap ships it (S1 pitfall 4: excludes changes the storage key)', () => {
-    expect(schema.marks.code.excludes(schema.marks.bold)).toBe(true);
-    expect(schema.marks.code.excludes(schema.marks.code)).toBe(true);
-  });
-
-  it('gives every block type and its --attributed variant an id, and keeps the D2 attributes', () => {
-    for (const name of BLOCK_TYPES) expect(schema.nodes[name].spec.attrs, name).toHaveProperty('id');
-    for (const name of ['blockquote', 'listItem', 'taskItem', 'callout']) expect(schema.nodes[`${name}--attributed`].spec.attrs).toHaveProperty('id');
-    expect(schema.nodes.image.spec.attrs).not.toHaveProperty('id');
-    const attrs = (name: string) => Object.keys(schema.nodes[name].spec.attrs ?? {}).filter((key) => key !== 'id').sort();
-    expect(attrs('heading')).toEqual(['level']);
-    expect(attrs('callout')).toEqual(['tone']);
-    expect(attrs('image')).toEqual(['alt', 'assetId', 'src']);
-    expect(attrs('math')).toEqual(['latex']);
-    expect(attrs('mathBlock')).toEqual(['latex']);
-    expect(attrs('diagram')).toEqual(['source']);
-    expect(attrs('chart')).toEqual(['source', 'spec']);
-    expect(attrs('pending')).toEqual(['intent']);
-    expect(attrs('date')).toEqual(['iso']);
-    expect(attrs('mention')).toEqual(['kind', 'label', 'ref']);
-    expect(attrs('dropdown')).toEqual(['options', 'value']);
-    expect(attrs('taskItem')).toEqual(['checked']);
-    expect(Object.keys(schema.marks.link.spec.attrs ?? {}).sort()).toEqual(['href', 'title']);
-    expect(Object.keys(schema.marks.highlight.spec.attrs ?? {})).toEqual(['color']);
-    expect(schema.nodes.heading.create({ level: 1 }).attrs.level).toBe(1);
-    expect(schema.nodes.math.isInline && schema.nodes.mathBlock.isBlock).toBe(true);
-  });
-
-  it('renders a strict container holding a deletion as its --attributed variant', () => {
-    expect(attributedNodes('callout', { delete: true })).toBe(true);
-    expect(attributedNodes('callout', { insert: true })).toBe(false);
-    expect(attributedNodes('paragraph', { delete: true })).toBe(false);
-  });
-});
 
 describe('S1’s parity check', () => {
   it('has a fixture holding every node and mark the binding stores', () => {
@@ -161,12 +94,6 @@ describe('the document-repairing plugins', () => {
     expect([redraw.appended, shape(redraw.state)]).toEqual([0, ['paragraph:Quarterly sales.', 'chart:']]);
     const caret = apply(state, state.tr.setSelection(TextSelection.create(state.doc, 3)));
     expect([caret.appended, shape(caret.state)]).toEqual([0, ['paragraph:Quarterly sales.', 'chart:']]);
-  });
-
-  it('append the trailing paragraph to a change of the person’s elsewhere, in the same batch', () => {
-    const state = stateOf(para('p1', 'Quarterly sales.'), chart('c1'));
-    const typed = apply(state, state.tr.insertText('y', endOf(state, 'p1')));
-    expect(shape(typed.state)).toEqual(['paragraph:Quarterly sales.y', 'chart:', 'paragraph:']);
   });
 
   it('hold the trailing paragraph through a composition and append it to the next change outside one', () => {

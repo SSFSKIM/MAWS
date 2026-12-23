@@ -10,40 +10,32 @@
 //          other browser or registration; the record is ciphertext, 0600 in a 0700 directory; an open HTTP server beside
 //          it is read through D with no bearer, and neither server is ever presented the other's.
 //   oauth relaunch: after an ordinary quit and relaunch nothing reaches the fixture until an open-phase engine has
-//          observed it again; then D reads on the sealed grant with no browser. Disconnect revokes and forgets, the
-//          revocation endpoint up or down, and leaves D blocked; a Connect's listener pending at shutdown closes with its
-//          owner, nothing exchanged or saved.
-//   oauth trust binding (P3-HD Decision Log 45 and 46): a query-bearing request URL whose protected-resource metadata
-//          names another query's resource, and an authorization server whose discovery would leave its origin (a `//`
-//          path, its own candidates answering 404, another loopback origin serving a document naming that issuer), each
-//          end the owner's Connect before any listener, registration, consent or browser; the other origin is never
-//          asked anything and nothing is minted or sealed.
+//          observed it again; then D reads on the sealed grant with no browser. Disconnect revokes and forgets, and
+//          leaves D blocked. (A revocation endpoint that is down, a Reconnect after a Disconnect and a Connect never
+//          called back, its listener closed at the flow's deadline, are oauth-provider.test.ts's and
+//          connect-outlives-asker.test.ts's.)
+// The trust bindings of MAWS's own sign-in (P3-HD Decision Log 45 and 46) are src/services/connectors/oauth-flow.test.ts's.
 // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, acceptance 1 and 2, Interfaces §B, D10, D26): on the
 // daemon shape the connectors and MAWS's own OAuth run in the profile's `mawsd`, so the callback listener is `mawsd`'s
 // (the browser is still opened by the app, whose open log the fake browser follows), this build's grants are sealed
 // under the machine's key (format 2), and an app's quit no longer ends the connectors' state: a scene that relaunches
-// for a fresh owner ends the profile's machine after the quit (connector-scene.ts `endMachine`). Two cases are U7's:
+// for a fresh owner ends the profile's machine after the quit (connector-scene.ts `endMachine`). One case is U7's:
 //   oauth adoption: a grant in the format a pre-O4 build kept it, the record's JSON sealed by the app's own safeStorage
 //          under the mock keychain (format 1), is adopted at the next launch: main opens it, `mawsd` re-seals the same
-//          record under the machine's key in place (format 2), the sheet lists it as MAWS's saved connection, and D
-//          reads on it after a fresh observation with no consent, registration or code exchange.
-//   oauth adoption refused: a format 1 file no safeStorage sealed is left at the launch's adoption and stays an
-//          unreadable row; it fails closed (the server's row says a saved connection can't be read, no bearer, no call,
-//          no browser) until Forget removes it, and the next Connect makes a new grant, read through D.
-import { randomUUID } from 'node:crypto';
+//          record under the machine's key in place (format 2), and the sheet lists it as MAWS's saved connection, no
+//          unreadable row beside it. That D reads on a sealed grant after a relaunch is the case above's; a format 1 file
+//          no safeStorage sealed is left and forgettable: legacy-custody.test.ts and oauth-provider.test.ts.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, type Locator, type TestInfo } from '@playwright/test';
-import { CONNECT_CALLBACK_TIMEOUT_MS } from '../src/services/connectors/deadlines';
 import { CONNECTORS_COPY as C, SERVERS_COPY as S } from '../src/renderer/src/tools/artifacts/viewers/connectors/copy';
 import { PAGE_HTML, PAGE_TITLE, SERVER, TOOL, TOOL_NAME, wait, WATCH_MS, withScene, type ConnectorScene } from './support/connector-scene';
 import { createPageIn, expectQuietJournals, Refreshes, serverConnected, serverRow, sessionJournals } from './support/connector-direct-scene';
-import { addedListeners, bearerCrossings, openMachineSealed, pageVariant, plaintextHits, scanScratchTree } from './support/connector-direct-checks';
+import { bearerCrossings, openMachineSealed, pageVariant, plaintextHits, scanScratchTree } from './support/connector-direct-checks';
 import { allow, evidence, stopEngine } from './support/connector-direct-acceptance';
-import { tcpListeners } from './support/processes';
-import { browserOpens, cleanShot, connectionWords, connectorsPid, connectThroughBrowser, documentTexts, expectScratchCustody, httpEntry, listenersOnPort, MainOutput, mcpRequestsSince, openLogOf, sealedRecords, toolCallAttempts } from './support/connector-direct-oauth';
+import { browserOpens, cleanShot, connectionWords, connectThroughBrowser, documentTexts, expectScratchCustody, httpEntry, listenersOnPort, MainOutput, mcpRequestsSince, openLogOf, sealedRecords, toolCallAttempts } from './support/connector-direct-oauth';
 import {
-  assertOpenPhase, enterOAuthPhase, enterOpenPhase, readOAuthLog, scanForSecrets, sealWithAppSafeStorage, startOAuthFixture, summarizeOAuthLog, unopenableLegacy, updateOAuthControl, writeLegacySealed,
+  assertOpenPhase, enterOAuthPhase, enterOpenPhase, readOAuthLog, scanForSecrets, sealWithAppSafeStorage, startOAuthFixture, summarizeOAuthLog, writeLegacySealed,
   type OAuthFixture, type OAuthFixturePaths,
 } from './support/connector-oauth';
 
@@ -89,8 +81,8 @@ async function expectDisconnected(sheet: Locator, row: Locator): Promise<void> {
 // Disconnect forgets locally first and revokes asynchronously (oauth-provider.ts), so the withdrawn row does not yet
 // show the server's revocation or the record's removal: wait, within the provider's 30 s revoke budget, for the fixture's
 // own counter to pass its value from before the click and for the sealed store to be empty, then assert both.
-async function expectRevocationSettled(scene: ConnectorScene, fixture: OAuthFixture, counter: 'revocations' | 'revocationsUnavailable', baseline: number): Promise<void> {
-  await expect.poll(() => summaryOf(fixture).oauth[counter], { timeout: 30_000, message: `the fixture counted the ${counter === 'revocations' ? 'revocation' : 'unavailable revocation'}` }).toBeGreaterThan(baseline);
+async function expectRevocationSettled(scene: ConnectorScene, fixture: OAuthFixture, baseline: number): Promise<void> {
+  await expect.poll(() => summaryOf(fixture).oauth.revocations, { timeout: 30_000, message: 'the fixture counted the revocation' }).toBeGreaterThan(baseline);
   await expect.poll(() => sealedRecords(scene).records.length, { timeout: 10_000, message: 'the sealed record was removed' }).toBe(0);
   expectSealed(scene, fixture, 0);
 }
@@ -187,8 +179,8 @@ test('oauth connect: a refusal parks D, the owner’s Connect signs MAWS in on 1
         expect(refused, 'refused, and nothing asked of the authorization server').toMatchObject({ toolCallAttempts: 0, authRoutes: 0, registrations: 0 });
         expect(refused.unauthorized, 'the resource refused MAWS without a grant').toBeGreaterThan(0);
         expect(browserOpens(openLog), 'no browser opened by a refresh').toBe(0);
-        let sheet = await scene.openSheet(run.page);
-        let row = serverRow(sheet, SERVER, 'source');
+        const sheet = await scene.openSheet(run.page);
+        const row = serverRow(sheet, SERVER, 'source');
         await expect(row.locator('[data-connector-server-state]')).toContainText(connectionWords('needsConnect'));
         await expect(row).toContainText(S.transport('http'));
         await cleanShot(info, 'oauth-needs-connect.png', sheet.locator('[data-connectors-servers]'), run.page, fixtures);
@@ -229,16 +221,6 @@ test('oauth connect: a refusal parks D, the owner’s Connect signs MAWS in on 1
         expect(presented(other), 'the open server was never presented a bearer').toEqual([]);
         expect(existsSync(other.secrets), 'the open server minted nothing').toBe(false);
 
-        // the window at its narrowest: the row's controls stay reachable
-        ({ frame } = await scene.openPage(run.page, page1.artifactId));
-        await run.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(960, 900));
-        sheet = await scene.openSheet(run.page);
-        row = serverRow(sheet, SERVER, 'source');
-        for (const name of [S.reconnectLabel(SERVER), S.disconnectLabel(SERVER)]) await expect(row.getByRole('button', { name }), `${name} is reachable`).toBeInViewport();
-        await cleanShot(info, 'oauth-connected-narrow.png', sheet, run.page, fixtures);
-        await scene.closeSheet(run.page);
-        await run.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1440, 900));
-
         const documents = await documentTexts(run.page);
         retained.push(
           await retain(info, 'oauth-connect', {
@@ -260,7 +242,7 @@ test('oauth connect: a refusal parks D, the owner’s Connect signs MAWS in on 1
   );
 });
 
-test('oauth relaunch: after a quit nothing reaches the server until an open-phase engine observes it again, then D reads on the sealed grant; Disconnect forgets, revoked or not; a pending listener closes with the app', async () => {
+test('oauth relaunch: after a quit nothing reaches the server until an open-phase engine observes it again, then D reads on the sealed grant; Disconnect revokes and forgets it', async () => {
   test.setTimeout(900_000);
   const info = test.info();
   let series: OAuthFixture | undefined;
@@ -321,7 +303,6 @@ test('oauth relaunch: after a quit nothing reaches the server until an open-phas
         await expect(serverRow(sheet, SERVER, 'source'), 'and is no verified source').toHaveCount(0);
         await cleanShot(info, 'oauth-relaunched-saved.png', sheet.locator('[data-connectors-servers]'), run.page, fixtures);
         await scene.closeSheet(run.page);
-        await wait(WATCH_MS + 5_000);
         expect(mcpRequestsSince(series, quitAt), 'nothing reached the server before a fresh observation').toEqual([]);
         await refreshes.mark(); // the relaunched page's own refreshes so far (it may have been restored, not reopened)
 
@@ -341,68 +322,27 @@ test('oauth relaunch: after a quit nothing reaches the server until an open-phas
         expect(relaunched, 'no other registration, consent or code exchange').toMatchObject({ registrations: 1, authorizations: 1, codeExchanges: 1 });
         expect(browserOpens(openLog), 'no browser after the relaunch').toBe(1);
 
-        // Disconnect with revocation available: revoked, forgotten, and D blocked without a request
+        // Disconnect: revoked, forgotten, and D blocked without a request
         sheet = await scene.openSheet(run.page);
         row = serverRow(sheet, SERVER, 'source');
         const revokedBefore = summaryOf(series).oauth.revocations;
         await row.getByRole('button', { name: S.disconnectLabel(SERVER) }).click();
         await expectDisconnected(sheet, row);
         await scene.closeSheet(run.page);
-        let disconnectedAt = Date.now(); // the host has retired the connection: nothing reaches the server from here on
-        await expectRevocationSettled(scene, series, 'revocations', revokedBefore);
+        const disconnectedAt = Date.now(); // the host has retired the connection: nothing reaches the server from here on
+        await expectRevocationSettled(scene, series, revokedBefore);
         const blocked = await refreshes.next(WATCH_MS + 30_000);
         expect(blocked.last).not.toMatch(/^ok/);
         expect(mcpRequestsSince(series, disconnectedAt), 'D sent nothing after the Disconnect').toEqual([]);
         expect(browserOpens(openLog), 'and opened no browser').toBe(1);
 
-        // Connect again: a new registration and grant, read through D
-        sheet = await scene.openSheet(run.page);
-        row = serverRow(sheet, SERVER, 'source');
-        await connectThroughBrowser({ run, row, server: SERVER, openLog, origin: series.origin });
-        await expect(row.locator('[data-connector-server-state]')).toContainText(connectionWords('connected'), { timeout: 20_000 });
-        await scene.closeSheet(run.page);
-        expect(summaryOf(series).oauth, 'a second registration and code exchange').toMatchObject({ registrations: 2, codeExchanges: 2 });
-        await refreshes.until('direct', WATCH_MS + 30_000);
-        expect(answeredTokens(series).at(-1)!.startsWith('2.'), 'read on the new grant').toBe(true);
-
-        // Disconnect with the revocation endpoint down: forgotten all the same, D blocked
-        updateOAuthControl(series, { revocation: 'unavailable' });
-        sheet = await scene.openSheet(run.page);
-        row = serverRow(sheet, SERVER, 'source');
-        const unavailableBefore = summaryOf(series).oauth.revocationsUnavailable;
-        await row.getByRole('button', { name: S.disconnectLabel(SERVER) }).click();
-        await expectDisconnected(sheet, row);
-        await scene.closeSheet(run.page);
-        disconnectedAt = Date.now();
-        await expectRevocationSettled(scene, series, 'revocationsUnavailable', unavailableBefore);
-        const blockedAgain = await refreshes.next(WATCH_MS + 30_000);
-        expect(blockedAgain.last).not.toMatch(/^ok/);
-        expect(mcpRequestsSince(series, disconnectedAt), 'D sent nothing after the Disconnect').toEqual([]);
-
-        // a Connect waiting in the browser when the app quits: its listener closes with its owner, nothing is saved. The
-        // owner is main on the embedded shape, which closes it with the app; on the daemon shape (P5 O4 M2) it is `mawsd`,
-        // which outlives the app, and the flow is bounded by its own callback deadline (oauth-flow.ts), so it closes by then
-        sheet = await scene.openSheet(run.page);
-        row = serverRow(sheet, SERVER, 'source');
-        const pending = await connectThroughBrowser({ run, row, server: SERVER, openLog, origin: series.origin, follow: false });
-        const machineOwned = pending.pid !== run.child.pid;
-        const exchanges = summaryOf(series).oauth.codeExchanges;
         const documents = await documentTexts(run.page);
         await scene.quit(run);
-        const pendingQuitAt = Date.now();
-        if (machineOwned) {
-          await expect.poll(() => listenersOnPort(pending.port), { timeout: CONNECT_CALLBACK_TIMEOUT_MS + 15_000, intervals: [1_000], message: 'the pending listener closed by its flow’s deadline' }).toEqual([]);
-          test.info().annotations.push({ type: 'pending listener', description: `mawsd's, closed ${Date.now() - pendingQuitAt} ms after the app's quit` });
-        }
-        expect(listenersOnPort(pending.port), 'the pending listener closed').toEqual([]);
-        expect(summaryOf(series).oauth.codeExchanges, 'no code was exchanged for it').toBe(exchanges);
-        expectSealed(scene, series, 0);
-
         retained.push(
           await retain(info, 'oauth-relaunch', {
             series: phasesOf(series),
-            binds: [firstBind, pending].map((bound) => ({ exact: bound.address === `127.0.0.1:${bound.port}`, followed: bound.followed ?? null })),
-            beforeQuit, afterRelaunch, reused, blocked, blockedAgain, sealedBefore, hostRestarted: relaunchedSupervisor !== supervisor, opens: browserOpens(openLog), refreshes: refreshes.seen,
+            bind: { exact: firstBind.address === `127.0.0.1:${firstBind.port}`, followed: firstBind.followed ?? null },
+            beforeQuit, afterRelaunch, reused, blocked, sealedBefore, hostRestarted: relaunchedSupervisor !== supervisor, opens: browserOpens(openLog), refreshes: refreshes.seen,
           }, fixtures),
         );
         const journals = sessionJournals(scene);
@@ -416,103 +356,14 @@ test('oauth relaunch: after a quit nothing reaches the server until an open-phas
   );
 });
 
-// P3-HD panel correction (Decision Log 45 and 46): the trust bindings of MAWS's own sign-in, on the built app.
-const PEER = 'peer';
-const PEER_TITLE = 'Signups, peer';
-const PEER_TOOL_NAME = C.toolName(PEER, TOOL);
-
-test('oauth trust binding: another query’s resource and discovery off the issuer’s origin each end Connect before any registration, consent or browser', async () => {
-  test.setTimeout(600_000);
-  const info = test.info();
-  let tenant: OAuthFixture | undefined;
-  let peer: OAuthFixture | undefined;
-  let elsewhere: OAuthFixture | undefined;
-  await withScene(
-    'oauthtrust',
-    info,
-    async (scene) => {
-      try {
-        elsewhere = await startOAuthFixture({ root: scene.root, id: 'elsewhere' }); // configured nowhere
-        tenant = await startOAuthFixture({ root: scene.root, id: 'tenant' });
-        peer = await startOAuthFixture({ root: scene.root, id: PEER });
-        const fixtures = [tenant, peer, elsewhere];
-        const openLog = openLogOf(scene);
-        const output = new MainOutput();
-        const run = await output.launch(scene);
-        await expectScratchCustody(run, scene);
-        const page1 = await createPageIn(run.page, scene, { html: PAGE_HTML, title: PAGE_TITLE });
-        const page2 = await createPageIn(run.page, scene, { html: pageVariant(PAGE_HTML, { server: PEER, title: PEER_TITLE }), title: PEER_TITLE, spaceId: page1.spaceId });
-
-        // the engine observes both configured servers in their open phase and reads each once
-        let { frame } = await scene.openPage(run.page, page1.artifactId);
-        await expect(frame.locator('#last')).toHaveText('paused:noRoute', { timeout: 20_000 });
-        for (const fixture of fixtures) assertOpenPhase(fixture);
-        const engine = await scene.ownerStart(run.page);
-        await expect(frame.locator('#last')).toHaveText('revoked:notGranted', { timeout: WATCH_MS + 15_000 });
-        await allow(scene, run.page, TOOL_NAME);
-        await expect(frame.locator('#last')).toHaveText(/^ok n=\d+ via=engine$/, { timeout: 20_000 });
-        await serverConnected(run.page, engine.appSessionId, PEER);
-        const frame2 = (await scene.openPage(run.page, page2.artifactId, PEER_TITLE)).frame;
-        await expect(frame2.locator('#last')).toHaveText('revoked:notGranted', { timeout: WATCH_MS + 15_000 });
-        await allow(scene, run.page, PEER_TOOL_NAME);
-        await expect(frame2.locator('#last')).toHaveText(/^ok n=\d+ via=engine$/, { timeout: 20_000 });
-
-        // the engine stopped and confirmed dead; only then do the servers advertise, to MAWS alone
-        await stopEngine(scene, run, engine);
-        const issuer = `${peer.origin}//${new URL(elsewhere.origin).host}`; // its last OpenID candidate is the other origin
-        enterOAuthPhase(tenant, { enginePids: [engine.pid] }, { advertise: { resource: `${tenant.resourceUrl}?tenant=beta` } });
-        enterOAuthPhase(peer, { enginePids: [engine.pid] }, { advertise: { authorizationServer: issuer } });
-        enterOAuthPhase(elsewhere, { enginePids: [engine.pid] }, { advertise: { issuer } });
-
-        const pid = await connectorsPid(run); // P5 O4: the connectors' process, `mawsd` on the daemon shape
-        const ended: Record<string, unknown> = {};
-        for (const [artifactId, title, server, why] of [[page1.artifactId, PAGE_TITLE, SERVER, 'resource'], [page2.artifactId, PEER_TITLE, PEER, 'issuer']] as const) {
-          ({ frame } = await scene.openPage(run.page, artifactId, title));
-          const sheet = await scene.openSheet(run.page);
-          const row = serverRow(sheet, server, 'source');
-          const before = tcpListeners(pid);
-          await row.getByRole('button', { name: S.connectLabel(server) }).click();
-          await expect(row.locator('[data-connector-server-last]')).toHaveText(` · ${S.last({ action: 'connect', ok: false, why })}`, { timeout: 30_000 });
-          expect(addedListeners(before, tcpListeners(pid)), `${server}: no callback listener was bound`).toEqual([]);
-          await cleanShot(info, `oauth-trust-${why}.png`, sheet.locator('[data-connectors-servers]'), run.page, fixtures);
-          await scene.closeSheet(run.page);
-          ended[server] = why;
-        }
-
-        const tenantAsked = summaryOf(tenant).oauth;
-        expect(tenantAsked.byRoute.resourceMetadata ?? 0, 'the tenant’s resource metadata was read').toBeGreaterThan(0);
-        expect(tenantAsked.byRoute.serverMetadata ?? 0, 'and no authorization server was asked after it').toBe(0);
-        const ownCandidates = readOAuthLog(peer).filter((entry) => entry.phase === 'oauth' && entry.route === 'other' && entry.path.startsWith('/.well-known/'));
-        expect(ownCandidates.length, 'the issuer origin’s own discovery candidates were asked').toBeGreaterThan(0);
-        expect(readOAuthLog(elsewhere), 'the other origin was asked nothing').toEqual([]);
-        for (const fixture of fixtures) {
-          expect(summaryOf(fixture).oauth, `${fixture.id}: nothing registered, consented or exchanged`).toMatchObject({ registrations: 0, authorizations: 0, codeExchanges: 0, refreshes: 0 });
-          expect(existsSync(fixture.secrets), `${fixture.id} minted nothing`).toBe(false);
-        }
-        expect(browserOpens(openLog), 'no browser opened').toBe(0);
-        expect(sealedRecords(scene).records, 'nothing sealed').toEqual([]);
-        await evidence(info, 'oauth-trust', { ended, tenant: phasesOf(tenant), peer: phasesOf(peer), elsewhere: phasesOf(elsewhere), ownCandidates: ownCandidates.map((entry) => entry.status), opens: browserOpens(openLog) });
-        await scene.quit(run);
-        expectQuietJournals(sessionJournals(scene));
-      } finally {
-        await tenant?.close();
-        await peer?.close();
-        await elsewhere?.close();
-      }
-    },
-    { server: () => httpEntry(`${tenant!.resourceUrl}?tenant=alpha`), servers: () => ({ [PEER]: httpEntry(peer!.resourceUrl) }), env: (scene) => ({ MAWS_E2E_OPEN_LOG: openLogOf(scene) }) },
-  );
-});
-
 // ---- P5 O4 M2: U7's adoption (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, acceptance 2, Interfaces §B, D26) ----
 
 const oauthDir = (scene: ConnectorScene) => join(scene.userData, 'connectors', 'oauth');
 // The two records' facts compared in memory: a boolean, so no token is ever printed by a failed expectation
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const ADOPTED = /\[connectors\] adopted 1 of 1 legacy grants\n/;
-const LEFT = /\[connectors\] adopted 0 of 1 legacy grants; left: (unopened|invalid) 1\n/;
 
-test('oauth adoption: a grant the app’s own safeStorage sealed (format 1) is adopted at the next launch, re-sealed under the machine’s key, and read through D with no consent', async () => {
+test('oauth adoption: a grant the app’s own safeStorage sealed (format 1) is adopted at the next launch, re-sealed under the machine’s key and listed as MAWS’s saved connection', async () => {
   test.setTimeout(900_000);
   const info = test.info();
   let series: OAuthFixture | undefined;
@@ -547,8 +398,6 @@ test('oauth adoption: a grant the app’s own safeStorage sealed (format 1) is a
         await expect(serverRow(sheet, SERVER, 'source').locator('[data-connector-server-state]')).toContainText(connectionWords('connected'), { timeout: 20_000 });
         await scene.closeSheet(run.page);
         await refreshes.until('direct', WATCH_MS + 30_000);
-        const beforeQuit = answeredTokens(series).filter((token) => token.startsWith('1.'));
-        expect(beforeQuit.length, 'read on the grant before the adoption').toBeGreaterThan(0);
         expectSealed(scene, series, 1);
 
         // the page's tab closed, so nothing refreshes the grant's tokens from here; then the record as a pre-O4 build kept
@@ -581,117 +430,22 @@ test('oauth adoption: a grant the app’s own safeStorage sealed (format 1) is a
         expect(adopted.connectionId === original.connectionId && sameJson(adopted.identity, original.identity) && sameJson(adopted.tokens, original.tokens), 'the same record, re-sealed under the machine’s key').toBe(true);
         const sealed = expectSealed(scene, series, 1);
 
-        // listed as MAWS's saved connection (readable, not an unreadable row); after a fresh observation D reads on it
+        // listed as MAWS's saved connection: readable, not an unreadable row
         ({ frame } = await scene.openPage(run.page, artifactId));
-        refreshes.remounted(frame, toolCallAttempts(series));
         await expect(frame.locator('#last')).toHaveText('paused:noRoute', { timeout: 20_000 });
         sheet = await scene.openSheet(run.page);
         await expect(serverRow(sheet, SERVER, 'saved'), 'the adopted connection is listed as MAWS’s').toContainText(S.savedRow);
         await expect(sheet.locator('[data-connector-server][data-kind="unreadable"]'), 'no unreadable row').toHaveCount(0);
         await cleanShot(info, 'oauth-adopted-saved.png', sheet.locator('[data-connectors-servers]'), run.page, fixtures);
         await scene.closeSheet(run.page);
-        await refreshes.mark();
-        assertOpenPhase(series);
-        const second = await scene.ownerStart(run.page);
-        await refreshes.until('engine', WATCH_MS + 30_000);
-        await stopEngine(scene, run, second);
-        enterOAuthPhase(series, { enginePids: [first.pid, second.pid] }, { accessTtlSeconds: OAUTH_TTL_SECONDS });
-        const reused = await refreshes.until('direct', WATCH_MS + 30_000);
-        const afterAdoption = answeredTokens(series).filter((token) => token !== 'none');
-        const last = afterAdoption.at(-1)!.split('.').map(Number);
-        expect(last[0], 'the same grant').toBe(1);
-        expect(last[1], 'on a token rotated past every one used before the adoption').toBeGreaterThan(Math.max(...beforeQuit.map((token) => Number(token.split('.')[1]))));
-        const summary = summaryOf(series).oauth;
-        expect(summary.refusals, 'the adopted refresh token was the latest: no replay').toEqual({});
-        expect(summary, 'no other registration, consent or code exchange').toMatchObject({ registrations: 1, authorizations: 1, codeExchanges: 1 });
+        expect(summaryOf(series).oauth, 'no other registration, consent or code exchange').toMatchObject({ registrations: 1, authorizations: 1, codeExchanges: 1 });
         expect(browserOpens(openLog), 'no browser after the adoption').toBe(1);
-        sheet = await scene.openSheet(run.page);
-        await expect(serverRow(sheet, SERVER, 'source').locator('[data-connector-server-state]')).toContainText(connectionWords('connected'), { timeout: 20_000 });
-        await scene.closeSheet(run.page);
 
         const documents = await documentTexts(run.page);
-        retained.push(await retain(info, 'oauth-adoption', { series: phasesOf(series), beforeQuit, afterAdoption, reused, sealed, opens: browserOpens(openLog), refreshes: refreshes.seen }, fixtures));
+        retained.push(await retain(info, 'oauth-adoption', { series: phasesOf(series), sealed, opens: browserOpens(openLog), refreshes: refreshes.seen }, fixtures));
         await scene.quit(run);
         expectQuietJournals(sessionJournals(scene));
         await expectNothingRetained(info, 'oauth-adoption', scene, fixtures, [output.text(), ...documents, ...retained]);
-      } finally {
-        await series?.close();
-      }
-    },
-    { server: () => httpEntry(series!.resourceUrl), env: (scene) => ({ MAWS_E2E_OPEN_LOG: openLogOf(scene) }) },
-  );
-});
-
-test('oauth adoption refused: an unopenable format 1 file stays an unreadable row that fails closed until Forget removes it; the next Connect makes a new grant', async () => {
-  test.setTimeout(900_000);
-  const info = test.info();
-  let series: OAuthFixture | undefined;
-  await withScene(
-    'oauthunreadable',
-    info,
-    async (scene) => {
-      const retained: string[] = [];
-      try {
-        series = await startOAuthFixture({ root: scene.root, id: 'series' });
-        const fixtures = [series];
-        const openLog = openLogOf(scene);
-        // planted before the profile's first launch: a format 1 header over bytes no safeStorage sealed
-        const planted = randomUUID();
-        writeLegacySealed(oauthDir(scene), planted, unopenableLegacy());
-        const output = new MainOutput();
-        const run = await output.launch(scene);
-        await expectScratchCustody(run, scene);
-        await expect.poll(() => output.text(), { timeout: 30_000, message: 'main said the adoption left it' }).toMatch(LEFT);
-        expect(sealedRecords(scene).records.map(({ connectionId, format }) => ({ connectionId, format })), 'left in place, format 1').toEqual([{ connectionId: planted, format: 1 }]);
-
-        const { artifactId } = await createPageIn(run.page, scene, { html: PAGE_HTML, title: PAGE_TITLE });
-        const { frame } = await scene.openPage(run.page, artifactId);
-        await expect(frame.locator('#last')).toHaveText('paused:noRoute', { timeout: 20_000 });
-        assertOpenPhase(series);
-        const engine = await scene.ownerStart(run.page);
-        await expect(frame.locator('#last')).toHaveText('revoked:notGranted', { timeout: WATCH_MS + 15_000 });
-        await allow(scene, run.page, TOOL_NAME);
-        await expect(frame.locator('#last')).toHaveText(/^ok n=\d+ via=engine$/, { timeout: 20_000 });
-        const refreshes = new Refreshes(frame, () => toolCallAttempts(series!));
-        await stopEngine(scene, run, engine);
-        enterOAuthPhase(series, { enginePids: [engine.pid] }, { accessTtlSeconds: OAUTH_TTL_SECONDS });
-        await refreshes.mark();
-
-        // fails closed: the server's row says a saved connection can't be read; no bearer, no call, no browser
-        let parked = await refreshes.next(WATCH_MS + 30_000);
-        if (/^ok .* via=engine$/.test(parked.last)) parked = await refreshes.next(WATCH_MS + 30_000); // a read the stopped engine had begun
-        expect(parked.last, 'not read').not.toMatch(/^ok/);
-        expect(parked.submitted, 'no tools/call was sent').toBe(0);
-        expect(summaryOf(series).oauth, 'no bearer and no call reached the server').toMatchObject({ toolCallAttempts: 0, authorizationHeaders: 0, registrations: 0 });
-        expect(browserOpens(openLog), 'no browser').toBe(0);
-        const sheet = await scene.openSheet(run.page);
-        const row = serverRow(sheet, SERVER, 'source');
-        await expect(row.locator('[data-connector-server-state]')).toContainText(connectionWords('unavailable', 'unknown'), { timeout: 20_000 });
-        const unreadable = serverRow(sheet, S.unreadableRow, 'unreadable');
-        await expect(unreadable).toContainText(S.unreadableNote);
-        await cleanShot(info, 'oauth-unreadable.png', sheet.locator('[data-connectors-servers]'), run.page, fixtures);
-
-        // Forget removes it (one gesture)
-        await unreadable.getByRole('button', { name: S.forgetLabel }).click();
-        await expect(sheet.locator('[data-connector-server][data-kind="unreadable"]'), 'the unreadable row is gone').toHaveCount(0, { timeout: 20_000 });
-        await expect.poll(() => sealedRecords(scene).records.length, { timeout: 10_000, message: 'its file removed' }).toBe(0);
-
-        // the next Connect makes a fresh grant (one consent), sealed under the machine's key, read through D
-        await connectThroughBrowser({ run, row, server: SERVER, openLog, origin: series.origin });
-        await expect(row.locator('[data-connector-server-state]')).toContainText(connectionWords('connected'), { timeout: 20_000 });
-        await scene.closeSheet(run.page);
-        expect(summaryOf(series).oauth, 'one registration, consent and code exchange').toMatchObject({ registrations: 1, authorizations: 1, codeExchanges: 1 });
-        const sealed = expectSealed(scene, series, 1);
-        expect(sealedRecords(scene).records[0]!.connectionId, 'a new record, not the forgotten one').not.toBe(planted);
-        const read = await refreshes.until('direct', WATCH_MS + 30_000);
-        expect(answeredTokens(series).at(-1)!.startsWith('1.'), 'read on the new grant').toBe(true);
-        expect(browserOpens(openLog), 'the Connect’s one browser').toBe(1);
-
-        const documents = await documentTexts(run.page);
-        retained.push(await retain(info, 'oauth-adoption-refused', { series: phasesOf(series), parked, read, sealed, opens: browserOpens(openLog), refreshes: refreshes.seen }, fixtures));
-        await scene.quit(run);
-        expectQuietJournals(sessionJournals(scene));
-        await expectNothingRetained(info, 'oauth-adoption-refused', scene, fixtures, [output.text(), ...documents, ...retained]);
       } finally {
         await series?.close();
       }

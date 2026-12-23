@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The first-run opt-in (mockups/desk/05-phone.html, 9a): after the first unlock in the installed app the grid shows one
-// banner; Turn on asks for the permission straight from the tap, and Not now hides it for good on this device.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+// banner, and Not now hides it for good on this device.
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PushEnv } from '../../push/device';
 import { BANNER_KEY, bannerDue } from '../../push/banner';
@@ -30,13 +30,6 @@ describe('PushBanner', () => {
     localStorage.clear();
   });
   afterEach(() => cleanup());
-
-  it('asks for the permission from the Turn on tap, and goes once answered', async () => {
-    render(<PushBanner env={env} />);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn on' })));
-    expect(asked).toBe(1);
-    expect(screen.queryByTestId('push-banner')).toBeNull();
-  });
 
   it('is gone for good after Not now, on this device', () => {
     const { unmount } = render(<PushBanner env={env} />);

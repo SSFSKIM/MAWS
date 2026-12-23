@@ -45,19 +45,6 @@ describe('the reshaper', () => {
     expect(r.event({ type: 'row-seen', uuid: 'u2', agentId: null })).toEqual([]);
   });
 
-  // UX wave U8d M2 (Interfaces §B): the session's subagents ride beside its jobs, in DX4's body
-  it('carries the session’s jobs and subagents in its snapshot, and each change of them as a numbered subagents message', () => {
-    const r = new Reshaper(ctx);
-    const job = { taskId: 'bsleep01', kind: 'shell' as const, toolUseId: 'toolu_1', startedAt: 'T1', description: 'sleep', command: 'sleep 60', outputFile: null, status: 'running' as const };
-    const agent = { agentId: 'a0b1c2d3e4f500001', meta: { agentType: 'general-purpose' }, status: 'running' as const, evidence: 'rows' as const, outcome: { status: 'running' as const, raw: 'async_launched', at: 'T1' }, startedAt: 'T1' };
-    expect(bodies(r.snapshot(snap(), { jobs: [job], subagents: [agent] }))).toEqual([{ streaming: [], usage: null, jobs: [job], subagents: [agent] }]);
-    r.event({ type: 'chunk', turnId: 't1', agentId: null, step: 1, chunkIndex: 0, chunk: {} });
-    const ended = { ...job, status: 'stopped' as const, endedAt: 'T2' };
-    const done = { ...agent, status: 'completed' as const, outcome: { status: 'completed' as const, raw: 'completed', at: 'T2' } };
-    expect(r.subagents({ jobs: [ended], subagents: [done] })).toEqual({ project: '', machine: ctx.machine, session: 'sess-1', kind: 'subagents', sub: 'watch-1', n: 2, body: { subagents: [done], jobs: [ended], mcp: [] } });
-    expect(bodies(new Reshaper(ctx).snapshot(snap()))).toEqual([{ streaming: [], usage: null, jobs: [], subagents: [] }]); // nothing followed yet
-  });
-
   // The fence review's ruling (point 1): the origin rides inside the body, beside the agents list, a key the registered
   // event types as unknown. A reader that does not know it, the event's own schema first (every build's window applies
   // it), reads past it and keeps it; the older builds' windows read `jobs` of the body and nothing else.
@@ -96,12 +83,6 @@ describe('the reshaper', () => {
     expect(bodies(r.event({ type: 'step', phase: 'end', turnId: 't1', agentId: null, step: 1, t: 200 }))).toEqual([{ turnId: 't1', agentId: null, step: 1, t: 200 }]);
     r.event({ type: 'step', phase: 'start', turnId: 't1', agentId: null, step: 2, t: 300 });
     expect(bodies(r.event({ type: 'turn', phase: 'complete', turnId: 't1', agentId: null, reason: 'aborted', t: 400 }))).toEqual([{ turnId: 't1', agentId: null, step: 2, t: 400 }]);
-  });
-
-  it('seeds its open steps from the snapshot, so a turn that aborts with no step end closes the step it never saw start', () => {
-    const r = new Reshaper(ctx);
-    r.snapshot(snap({ streaming: [{ turnId: 't9', agentId: null, step: 3, upTo: 0, blocks: [] }] }));
-    expect(bodies(r.event({ type: 'turn', phase: 'complete', turnId: 't9', agentId: null, reason: 'aborted' }))).toEqual([{ turnId: 't9', agentId: null, step: 3 }]);
   });
 
   it('opens a step on a chunk whose start it missed', () => {

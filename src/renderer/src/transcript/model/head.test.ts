@@ -10,7 +10,7 @@ import { FIXTURE_PASSES, listEventFixtures, listJournals, listSyntheticJournals,
 import { journalToEvents } from '../dev/journal';
 import { expandedTurnRows } from './derive';
 import { headRole, type HeadRole } from './head';
-import { applyEvents, createState, type TranscriptState } from './reduce';
+import { applyEvents, createState, type TranscriptState, type TurnState } from './reduce';
 import type { Row } from './rows';
 
 // The work kinds that draw a row only where their context gives one (derive.ts), so may draw none: a block with no text
@@ -27,13 +27,16 @@ const isWork = (row: Row) =>
 function misreadings(events: SessionEvent[]): string[] {
   const wrong: string[] = [];
   let state: TranscriptState = createState(null, null);
+  // each turn's rows as last derived; a turn an event did not touch is the same object, so its rows are not derived again
+  const derived = new Map<TurnState['id'], { turn: TurnState; rows: Row[] }>();
   for (const event of events) {
-    const rowsBefore = new Map([...state.turns.keys()].map((id) => [id, drawn(expandedTurnRows(state, id))]));
     state = applyEvents(state, [event]);
     const turn = [...state.turns.values()].find((candidate) => candidate.events.some((held) => held.id === event.id));
+    const known = turn && derived.get(turn.id);
+    for (const [id, each] of state.turns) if (derived.get(id)?.turn !== each) derived.set(id, { turn: each, rows: drawn(expandedTurnRows(state, id)) });
     if (turn === undefined) continue;
-    const before = rowsBefore.get(turn.id) ?? [];
-    const after = drawn(expandedTurnRows(state, turn.id));
+    const before = known?.rows ?? [];
+    const after = derived.get(turn.id)!.rows;
     const role: HeadRole = headRole(event, turn.id);
     const workBefore = before.some(isWork);
     const workAfter = after.some(isWork);

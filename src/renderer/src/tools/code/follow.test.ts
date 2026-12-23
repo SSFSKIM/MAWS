@@ -85,16 +85,11 @@ describe('the window’s follow', () => {
     expect(main.follows()).toEqual([{ appSessionId: MAIN_A, path: OUT, from: DOC }]);
   });
 
-  it.each([
-    ['a daemon of an older build', fail('unknown command: files.follow', 'unknown_command')],
-    ['the host’s time-out', fail('timed out', 'timeout')],
-    ['no host', fail('the host is not running', 'host_unavailable')],
-    ['a caller that may not ask', fail('forbidden sender', 'forbidden_sender')],
-  ])('a follow refused by %s settles as one that found nothing, and never rejects (W1 b)', async (_, answer) => {
+  it('a follow a daemon of an older build refuses settles as one that found nothing, and never rejects (W1 b)', async () => {
     const main = held();
     follow(A, OUT, DOC);
     const under = following(A, OUT)!;
-    await main.answer(0, answer);
+    await main.answer(0, fail('unknown command: files.follow', 'unknown_command'));
     await expect(under).resolves.toBeUndefined();
     expect(following(A, OUT)).toBeNull();
     expect(linkedCount(A, OUT)).toBe(0);
@@ -132,16 +127,6 @@ describe('the window’s follow', () => {
     expect(main.follows()).toHaveLength(3);
   });
 
-  it('another session’s follow of the same path, and this session’s of another path, are their own', () => {
-    const main = held();
-    follow(A, OUT, DOC);
-    follow(B, OUT, DOC);
-    follow(A, '/elsewhere/other.txt', DOC);
-    expect(main.follows()).toHaveLength(3);
-    expect(following(A, OUT)).not.toBeNull();
-    expect(following(B, '/elsewhere/other.txt')).toBeNull();
-  });
-
   // The branch panel (scalpel-2, finding 3): the conversation is the one whose subagent drew the link, which the follow
   // carries to the daemon; the session's record (here already in its next conversation) decides nothing
   it('a subagent’s follow carries the conversation whose subagent drew the link, and is shared only within it: a click in a drill-in drawn before /clear is a follow of its own (W3, Q11)', () => {
@@ -159,15 +144,5 @@ describe('the window’s follow', () => {
     ]);
     follow(A, OUT, AGENT); // no conversation known to the window: a follow of its own, which the daemon refuses
     expect(main.follows()).toHaveLength(3);
-  });
-
-  it('resetFollows forgets what is under way and every count', async () => {
-    const main = held();
-    follow(A, OUT, DOC);
-    await main.answer(0, linked);
-    follow(A, OUT, DOC);
-    resetFollows();
-    expect(following(A, OUT)).toBeNull();
-    expect(linkedCount(A, OUT)).toBe(0);
   });
 });

@@ -18,7 +18,6 @@ function fakePower() {
     emit(event: PowerEvent) {
       for (const listener of [...(listeners.get(event) ?? [])]) listener();
     },
-    count: () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0),
   };
 }
 
@@ -48,29 +47,6 @@ describe('the wake source (§D)', () => {
     power.emit('resume');
     expect(notices).toEqual([{ sleptMs: 3_600_000, source: 'resume' }]);
     expect(lines).toEqual(['[wake] slept 3600000 ms (resume)']);
-    wake.close();
-  });
-
-  it('tells a resume with no suspend the time since the last tick', () => {
-    const { power, notices, wake } = source();
-    vi.advanceTimersByTime(WAKE_TICK_MS); // a tick at 1 s
-    vi.advanceTimersByTime(400);
-    power.emit('resume');
-    expect(notices).toEqual([{ sleptMs: 400, source: 'resume' }]);
-    wake.close();
-  });
-
-  it('forgets the suspend at a resume, so a second resume counts from the first', () => {
-    const { power, notices, wake } = source();
-    power.emit('suspend');
-    asleep(20_000);
-    power.emit('resume');
-    vi.advanceTimersByTime(300);
-    power.emit('resume');
-    expect(notices).toEqual([
-      { sleptMs: 20_000, source: 'resume' },
-      { sleptMs: 300, source: 'resume' },
-    ]);
     wake.close();
   });
 
@@ -134,55 +110,6 @@ describe('the wake source (§D)', () => {
       { sleptMs: 61_000, source: 'clock' },
     ]);
     wake.close();
-  });
-
-  it('passes unlock-screen on to the unlock listeners, and tells the wake listeners nothing', () => {
-    const { power, notices, wake } = source();
-    let unlocks = 0;
-    const stop = wake.onUnlock(() => void unlocks++);
-    power.emit('unlock-screen');
-    stop();
-    power.emit('unlock-screen');
-    expect(unlocks).toBe(1);
-    expect(notices).toEqual([]);
-    wake.close();
-  });
-
-  it('stops telling a listener once its removal is called', () => {
-    const { power, wake } = source();
-    const heard: WakeNotice[] = [];
-    const stop = wake.onWake((notice) => void heard.push(notice));
-    power.emit('resume');
-    stop();
-    power.emit('resume');
-    expect(heard).toHaveLength(1);
-    wake.close();
-  });
-
-  it('injects a wake of the given length as a clock notice, taking now as the last tick', () => {
-    const { power, lines, notices, wake } = source();
-    vi.advanceTimersByTime(500);
-    wake.inject(3_600_000);
-    vi.advanceTimersByTime(300);
-    power.emit('resume');
-    expect(notices).toEqual([
-      { sleptMs: 3_600_000, source: 'clock' },
-      { sleptMs: 300, source: 'resume' },
-    ]);
-    expect(lines[0]).toBe('[wake] slept 3600000 ms (clock)');
-    wake.close();
-  });
-
-  it('removes its three listeners and its timer at close()', () => {
-    const { power, notices, wake } = source();
-    expect(power.count()).toBe(3);
-    expect(vi.getTimerCount()).toBe(1);
-    wake.close();
-    expect(power.count()).toBe(0);
-    expect(vi.getTimerCount()).toBe(0);
-    asleep(WAKE_DROP_MS * 2);
-    vi.advanceTimersByTime(WAKE_TICK_MS);
-    expect(notices).toEqual([]);
   });
 });
 

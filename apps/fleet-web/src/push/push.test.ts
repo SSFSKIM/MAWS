@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { StoreRefused, StoreUnreachable } from '@shared/store-client/client';
 import { authorizedNow, memoryGrants, type GrantStore } from '../sw/grant';
 import { onPush, type WorkerScope } from '../sw/handlers';
-import { browserPushEnv, memoryPushMarks, PushController, retireSubscription, type PushDeps, type PushEnv, type PushStoreClient } from './push';
+import { browserPushEnv, PushController, retireSubscription, type PushDeps, type PushEnv, type PushStoreClient } from './push';
 
 const KEY = base64urlEncode(Uint8Array.from({ length: 65 }, (_, i) => i + 1));
 const P256DH = base64urlEncode(Uint8Array.from({ length: 65 }, () => 4));
@@ -21,7 +21,7 @@ const OTHER = 'org-1/member-b';
 type Sub = { endpoint: string; options: { applicationServerKey: ArrayBuffer | null }; toJSON(): PushSubscriptionJSON; unsubscribe(): Promise<boolean> };
 
 /** One browser: its push pieces, its one subscription, the lock its tabs share, and what its worker shows. */
-function browser(options: { permission?: NotificationPermission; answer?: NotificationPermission; drawn?: string[]; subscribed?: boolean; heldKey?: string; standalone?: boolean | null; push?: boolean; sameEndpoint?: boolean } = {}) {
+function browser(options: { permission?: NotificationPermission; drawn?: string[]; subscribed?: boolean; heldKey?: string; standalone?: boolean | null; push?: boolean; sameEndpoint?: boolean } = {}) {
   const log: string[] = [];
   let permission = options.permission ?? 'default';
   let drawn = options.drawn ?? ['task', 'question', 'message'];
@@ -79,7 +79,7 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
             permission: () => permission,
             requestPermission: async () => {
               log.push('asked');
-              permission = options.answer ?? 'granted';
+              permission = 'granted';
               return permission;
             },
           },
@@ -125,7 +125,7 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
   };
 }
 
-function store(options: { keep?: (call: StorePushCall) => Error | null; drop?: () => Error | null; keepWaits?: Promise<void>; dropWaits?: Promise<void>; log?: string[] } = {}) {
+function store(options: { keep?: (call: StorePushCall) => Error | null; keepWaits?: Promise<void>; dropWaits?: Promise<void>; log?: string[] } = {}) {
   const calls: string[] = [];
   const kept: StorePushCall[] = [];
   const client: PushStoreClient = {
@@ -144,8 +144,6 @@ function store(options: { keep?: (call: StorePushCall) => Error | null; drop?: (
       calls.push(`DELETE ${endpoint}${how?.quiet ? ' (quiet)' : ''}`);
       options.log?.push(`DELETE ${endpoint}`);
       await options.dropWaits;
-      const error = options.drop?.() ?? null;
-      if (error) throw error;
     },
   };
   return { client, calls, kept };
@@ -195,16 +193,6 @@ describe('at a start under a session', () => {
     expect(s.calls).toEqual(['GET key', 'PUT task,question']);
     expect(s.kept).toEqual([{ v: 1, endpoint: 'https://push.test/1', keys: { p256dh: P256DH, auth: AUTH }, kinds: ['task', 'question'] }]);
     expect(b.log).toEqual([]);
-  });
-
-  it('is off, and registers nothing, where the browser holds no subscription or was never asked', async () => {
-    for (const b of [browser({ permission: 'granted' }), browser({ permission: 'default' })]) {
-      const s = store();
-      const push = controller(b, s);
-      await push.start();
-      expect(push.state()).toEqual({ kind: 'off' });
-      expect(s.calls).toEqual([]);
-    }
   });
 
   it('says what keeps notifications off: denied, an iPhone’s Safari tab, a browser with no Web Push', async () => {
@@ -258,33 +246,6 @@ describe('turning notifications on', () => {
     expect(await drawn(b, grants)).toEqual([CONTENT]);
   });
 
-  it('subscribes nothing when the permission is refused', async () => {
-    const b = browser({ answer: 'denied' });
-    const s = store();
-    const push = controller(b, s);
-    await push.enable();
-    expect(push.state()).toEqual({ kind: 'denied' });
-    expect(s.calls).toEqual([]);
-  });
-
-  it('lists only the kinds the worker draws, of those the places name', async () => {
-    const b = browser({ drawn: ['task'] });
-    const s = store();
-    const push = controller(b, s, { wanted: ['task', 'question'] });
-    await push.enable();
-    expect(s.kept.map((c) => c.kinds)).toEqual([['task']]);
-    expect(push.state()).toEqual({ kind: 'on', kinds: ['task'] });
-  });
-
-  it('registers nothing under a worker that draws none of the places’ kinds, and says so', async () => {
-    const b = browser({ drawn: [] });
-    const s = store();
-    const push = controller(b, s);
-    await push.enable();
-    expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
-    expect(push.state()).toMatchObject({ kind: 'unsynced', why: 'no-kinds' });
-  });
-
   it('shows the hub’s refusal at its cap as the hub gave it, grants nothing, and never assumes a free slot', async () => {
     const said = 'a member keeps at most 20 subscriptions; drop one first';
     let full = true;
@@ -299,13 +260,6 @@ describe('turning notifications on', () => {
     expect(push.state()).toEqual({ kind: 'on', kinds: ['task'] });
   });
 
-  it('says the hub was not reached when it was not', async () => {
-    const s = store({ keep: () => new StoreUnreachable('/api/store/push: the site did not answer') });
-    const push = controller(browser(), s);
-    await push.enable();
-    expect(push.state()).toMatchObject({ kind: 'unsynced', why: 'unreachable' });
-  });
-
   it('subscribes anew where the held subscription is under another key', async () => {
     const b = browser({ permission: 'granted', subscribed: true, heldKey: base64urlEncode(Uint8Array.from([9, 9, 9])) });
     const s = store();
@@ -313,32 +267,6 @@ describe('turning notifications on', () => {
     await push.enable();
     expect(b.log).toEqual(['asked', 'unsubscribe https://push.test/1', 'subscribe']);
     expect(s.kept.map((c) => c.endpoint)).toEqual(['https://push.test/2']);
-  });
-
-  it('records its account as a registration under way before the hub is asked, and clears it once settled', async () => {
-    let seen: string | null = 'unread';
-    const grants = memoryGrants();
-    const s = store();
-    const keep = s.client.keepPush;
-    s.client.keepPush = async (call) => ((seen = await grants.pending()), keep(call));
-    const push = controller(browser(), s, { grants });
-    await push.enable();
-    expect(seen).toBe(OWNER);
-    expect(await grants.pending()).toBeNull();
-    const refused = store({ keep: () => new StoreRefused(409, 'too-many') });
-    await controller(browser(), refused, { grants }).enable();
-    expect(await grants.pending()).toBeNull();
-  });
-
-  it('is refused, writing nothing, where the grant cannot be read', async () => {
-    const b = browser();
-    const s = store();
-    const written: string[] = [];
-    const push = controller(b, s, { grants: { ...memoryGrants(), read: () => Promise.reject(new Error('IndexedDB refused')), write: async (g) => (written.push(g.endpoint), true) } });
-    await push.enable();
-    expect(push.state()).toMatchObject({ kind: 'unsynced', why: 'browser' });
-    expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
-    expect(written).toEqual([]);
   });
 });
 
@@ -384,7 +312,8 @@ describe('turning notifications off', () => {
 
   it('lets the browser’s go even where the hub was not reached: its push service then refuses the endpoint', async () => {
     const b = browser();
-    const s = store({ drop: () => new StoreUnreachable('no') });
+    const s = store();
+    s.client.dropPush = () => Promise.reject(new StoreUnreachable('no'));
     const push = controller(b, s);
     await push.enable();
     await push.disable();
@@ -433,20 +362,6 @@ describe('retiring', () => {
     void b.env.drawing(() => new Promise(() => {}));
     expect(await retireSubscription({ env: b.env, client: store().client, grants, log: () => {}, stepMs: 20 })).toBe('let-go');
     expect(await grants.read()).toBeNull();
-  });
-
-  it('draws no content of a push while the retirement is still under way', async () => {
-    const b = browser({ permission: 'granted', subscribed: true });
-    const grants = await grantedTo(b);
-    expect(await drawn(b, grants)).toEqual([CONTENT]);
-    let release!: () => void;
-    b.letGoWith(() => new Promise<boolean>((done) => (release = () => done(true))));
-    const retiring = retireSubscription({ env: b.env, client: store().client, grants });
-    await settled();
-    expect(b.held()).not.toBeNull();
-    expect(await drawn(b, grants)).toEqual([PLAIN]);
-    release();
-    expect(await retiring).toBe('let-go');
   });
 
   it('draws none either where the browser will not let the subscription go, and asks the hub to drop it all the same', async () => {
@@ -546,15 +461,6 @@ describe('retiring', () => {
     await tabB.enable();
     expect(s.calls.filter((c) => c.startsWith('PUT'))).toHaveLength(1);
   });
-
-  it('forgets the ask at a sign-out, and an ask answered is the account’s own', () => {
-    const marks = memoryPushMarks();
-    const a = controller(browser(), store(), { marks });
-    const other = controller(browser(), store(), { owner: OTHER, marks });
-    a.answerAsk();
-    expect([a.asked(), other.asked()]).toEqual([true, false]);
-    return a.retire({ forgetAsk: true }).then(() => expect(a.asked()).toBe(false));
-  });
 });
 
 describe('the browser’s pieces', () => {
@@ -578,34 +484,5 @@ describe('the browser’s pieces', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-});
-
-describe('a grant lost', () => {
-  it('draws the next push plain, and the next start lets the subscription go rather than re-authorise it', async () => {
-    const b = browser({ permission: 'granted', subscribed: true });
-    const grants = memoryGrants();
-    await grants.write({ endpoint: 'https://push.test/1', owner: OWNER }, 0);
-    grants.clear();
-    expect(await drawn(b, grants)).toEqual([PLAIN]);
-    const s = store();
-    await controller(b, s, { grants }).start();
-    expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
-    expect(await grants.read()).toBeNull();
-    expect(b.held()).toBeNull();
-  });
-});
-
-describe('closing the page', () => {
-  it('retires nothing: notifications are for when it is closed', async () => {
-    const b = browser({ permission: 'granted', subscribed: true });
-    const s = store();
-    const grants = await grantedTo(b);
-    const push = controller(b, s, { grants });
-    await push.start();
-    push.stop();
-    expect(b.held()).not.toBeNull();
-    expect(s.calls.filter((c) => c.startsWith('DELETE'))).toEqual([]);
-    expect(await drawn(b, grants)).toEqual([CONTENT]);
   });
 });

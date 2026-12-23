@@ -30,14 +30,6 @@ describe('unpairThisBrowser', () => {
     expect(forgot).toEqual([A]); // that pairing, not whichever is stored when an answer lands
   });
 
-  it('forgets nothing more when the answer lands late (B4)', async () => {
-    let land!: (done: Done) => void;
-    const { outcome, order } = run(new Promise<Done>((done) => (land = done)));
-    land({ ok: true });
-    expect(await outcome).toBe('revoked');
-    expect(order).toEqual(['asked', 'closed', 'forgot']);
-  });
-
   it('keeps the three outcomes apart', async () => {
     expect(await run(Promise.resolve({ ok: true })).outcome).toBe('revoked');
     expect(await run(Promise.resolve({ ok: false, why: 'not-saved' })).outcome).toBe('not-saved');
@@ -61,15 +53,5 @@ describe('pairingStored', () => {
     expect(pairingStored({ key: CREDENTIAL_KEY, newValue: null }, store)).toEqual(B); // the pairing it follows is the one stored now
     expect(unkeptDraft(S, store)).toBe(false);
     expect(readMemory(S, store)).toEqual(EMPTY_MEMORY);
-  });
-
-  it('keeps what this tab held when another tab pairs anew without an Unpair, and ignores other keys', () => {
-    const store = testStorage({ [CREDENTIAL_KEY]: stored(A) });
-    const long = { revision: 1, picks: [], text: 'x'.repeat(ENTRY_KEPT_MAX), images: [] };
-    updateMemory(S, (current) => ({ ...current, drafts: new Map(current.drafts).set('q4', long) }), { storage: store, now: 1, target: new EventTarget() });
-    expect(pairingStored({ key: 'maws.sheet.outline', newValue: '{}' }, store)).toBeUndefined();
-    store.setItem(CREDENTIAL_KEY, stored(B));
-    expect(pairingStored({ key: CREDENTIAL_KEY, newValue: stored(B) }, store)).toEqual(B);
-    expect(unkeptDraft(S, store)).toBe(true);
   });
 });

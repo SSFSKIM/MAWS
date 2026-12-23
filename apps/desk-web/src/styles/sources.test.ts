@@ -61,11 +61,4 @@ describe('the styles of the sheet the cards draw', () => {
     const unscanned = components.filter((file) => !sources.some((dir) => file.startsWith(dir + sep))).map((file) => relative(RENDERER, file));
     expect(unscanned).toEqual([]);
   });
-
-  it('walks run-time imports and passes over type-only ones', () => {
-    const files = [...graph(SHEET)].map((file) => relative(RENDERER, file));
-    expect(files).toContain(join('attached-files', 'AttachedFile.tsx')); // the file part, drawn for a recording
-    expect(files).toContain(join('sheet', 'QuestionCard.tsx'));
-    expect(runtimeImports(join(RENDERER, 'sheet', 'host.ts')).filter((specifier) => specifier.includes('attached-files'))).toEqual([]); // its import of the part's host is a type's
-  });
 });

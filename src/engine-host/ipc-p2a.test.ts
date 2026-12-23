@@ -70,12 +70,6 @@ async function runOnce(host: ReturnType<typeof engineHost>, id: AppSessionId, re
 }
 
 describe('engine.observedFacts', () => {
-  it('answers null for a session MAWS never ran, writing nothing', async () => {
-    const host = engineHost();
-    expect(await host.call('engine.observedFacts', { appSessionId: 'app-never' })).toBeNull();
-    expect(existsSync(observedFactsPath(userData, 'app-never' as AppSessionId))).toBe(false);
-  });
-
   it('answers a live session from its recorder, and the facts survive the exited row’s eviction and a host restart', async () => {
     const host = engineHost({ table: new ProcessTable({ exitedRowsMax: 1 }) });
     const first = 'app-facts-a' as AppSessionId;

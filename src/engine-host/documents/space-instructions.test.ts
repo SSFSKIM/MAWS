@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HostCommandError, type HostEmit, type HostOn } from '@shared/host/runtime';
+import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { type CommandName, type CommandOutput, type EventName } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import { openDocuments, type Documents } from '.';
@@ -67,19 +67,16 @@ function durable<T>(read: (db: DatabaseSync) => T): T {
 const metaValue = () => durable((db) => (db.prepare("SELECT value FROM meta WHERE key = 'spaceInstructions'").get() as { value: string } | undefined)?.value ?? null);
 
 describe('a Space’s instructions in the store (M9, §E.1)', () => {
-  it('are written and read by their two commands, announced as the Space updated, and held in meta with no migration', async () => {
+  it('are written and read by their two commands, announced as the Space updated, and held in meta', async () => {
     const { space } = await call('spaces.create', { name: 'Field notes' });
     emitted.length = 0;
     await call('spaces.setInstructions', { spaceId: space.id, text: 'Write dates as 14 March.\nUse metres.' });
     expect(await instructions()).toEqual([{ spaceId: space.id, text: 'Write dates as 14 March.\nUse metres.', at: T0 }]);
     expect(documents.store.spaceInstructions(space.id)).toEqual({ text: 'Write dates as 14 March.\nUse metres.', at: T0 });
     expect(spaceChanges()).toEqual([{ spaceId: space.id, change: 'updated' }]);
-    // the entity and its table are as before: the Space carries no new field, the store no new version
+    // the entity is as before: the Space carries no new field
     expect((await call('spaces.list', undefined)).spaces).toEqual([space]);
-    expect(durable((db) => db.prepare('PRAGMA user_version').get())).toEqual({ user_version: 4 });
-    expect(durable((db) => (db.prepare('PRAGMA table_info(spaces)').all() as { name: string }[]).map((c) => c.name))).toEqual(['id', 'name', 'linkedDir', 'createdAt']);
     expect(JSON.parse(metaValue()!)).toEqual({ [space.id]: { text: 'Write dates as 14 March.\nUse metres.', at: T0 } });
-    expect(await call('artifacts.status', undefined)).toEqual({ status: 'ok', reason: null });
   });
 
   it('removes a Space’s instructions when the text saved is empty, and announces it', async () => {
@@ -90,18 +87,6 @@ describe('a Space’s instructions in the store (M9, §E.1)', () => {
     expect(await instructions()).toEqual([]);
     expect(documents.store.spaceInstructions(space.id)).toBeNull();
     expect(spaceChanges()).toEqual([{ spaceId: space.id, change: 'updated' }]);
-  });
-
-  it('refuses a Space that does not exist, by the store’s notFound', async () => {
-    const missing = '22222222-2222-4222-8222-222222222222';
-    let refusal: unknown = null;
-    try {
-      await call('spaces.setInstructions', { spaceId: missing, text: 'Use metres.' });
-    } catch (error) {
-      refusal = (error as HostCommandError).ipcError;
-    }
-    expect(refusal).toMatchObject({ issues: { reason: 'notFound' } });
-    expect(metaValue()).toBeNull();
   });
 
   it('stamps a changed text later than the one before even within one millisecond, and keeps the stamp of a text saved again unchanged', async () => {

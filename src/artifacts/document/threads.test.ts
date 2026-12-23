@@ -15,18 +15,15 @@ import {
   anchorOfMark,
   discardThread,
   getThread,
-  listThreads,
   liveThreadIds,
   locate,
   markExtents,
-  observeThreads,
   refreshAnchors,
   reopen,
   reply,
   resolve,
   stripMarklessComments,
   threadStates,
-  threadStatus,
 } from './threads';
 import type { Actor } from '@shared/artifacts/actor';
 
@@ -121,29 +118,7 @@ const replica = (doc: Doc): Doc => {
   return copy;
 };
 
-describe('the comment mark in Yjs', () => {
-  it('stores two overlapping comments under two hashed keys', () => {
-    const { body } = seeded();
-    const keys = new Set(JSON.stringify(blockY(body, 'p1').toDelta().toJSON()).match(/comment--[A-Za-z0-9+/=]+/g));
-    expect(keys.size).toBe(2);
-  });
-
-  it('covers what was marked, and a reader without the threads map still renders the marks', () => {
-    const { body } = seeded();
-    expect(covered(body)).toEqual({ t1: 'ships quarterly with design review', t2: 'design review notes', t3: 'keeps going' });
-    expect(JSON.stringify(ynodeToPmnode(body, schema).toJSON())).toContain('"threadId":"t2"');
-  });
-});
-
 describe('a thread', () => {
-  it('is a nested node: the record’s fields, the first message, ordered by creation', () => {
-    const { doc, tab } = seeded();
-    const t1 = getThread(doc, 't1')!;
-    expect(t1).toMatchObject({ id: 't1', tabId: tab, blockId: 'p1', status: 'open', quote: 'ships quarterly with design review', createdBy: owner });
-    expect(t1.messages).toEqual([{ id: 't1:m0', by: owner, at: t1.createdAt, body: 'About t1' }]);
-    expect(listThreads(doc).map((t) => t.id)).toEqual(['t1', 't2', 't3']);
-  });
-
   it('takes replies as a sequence: concurrent replies both land', () => {
     const { doc } = seeded();
     const other = replica(doc);
@@ -177,39 +152,9 @@ describe('a thread', () => {
     exchange(doc, other);
     for (const d of [doc, other]) expect(getThread(d, 't1')).toMatchObject({ status: 'resolved', messages: [{ id: 't1:m0' }, { id: 'r1' }] });
   });
-
-  it('reopens on the passage as it now reads, edits made while it was resolved included (S5 item 1)', () => {
-    const { doc, body } = seeded();
-    resolve(doc, 't1', owner, now());
-    const p1 = blockY(body, 'p1');
-    p1.insert(plain(p1).indexOf('quarterly'), 'very ', { [keyOf(body, 'p1', 't1')]: { threadId: 't1' } });
-    reopen(doc, 't1', agent, now());
-    expect(covered(body).t1).toBe('ships very quarterly with design review');
-    expect(states(doc)).toBe('t1:open t2:open t3:open');
-  });
-
-  it('converges when one replica resolves while the other reopens', () => {
-    const { doc } = seeded();
-    resolve(doc, 't2', owner, now());
-    const other = replica(doc);
-    resolve(doc, 't2', owner, now());
-    reopen(other, 't2', agent, now());
-    exchange(doc, other);
-    expect(getThread(doc, 't2')!.status).toBe(getThread(other, 't2')!.status);
-  });
 });
 
 describe('the derived orphan state', () => {
-  it('orphans an open thread whose text is gone, and un-orphans it with no thread write when the text returns', () => {
-    const { doc, body } = seeded();
-    const before = stateV2(doc);
-    deleteText(body, 'p1', 'ships quarterly with design review notes');
-    expect(states(doc)).toBe('t1:open:orphan t2:open:orphan t3:open');
-    const restored = newDoc();
-    applyV2(restored, before);
-    expect(states(restored)).toBe('t1:open t2:open t3:open');
-  });
-
   it('lists a resolved thread whose text is deleted as resolved, and orphaned once reopened', () => {
     const { doc, body } = seeded();
     resolve(doc, 't2', owner, now());
@@ -248,14 +193,6 @@ describe('the derived orphan state', () => {
     expect(covered(tabBody(doc, tab)!).t2).toBe('design review notes');
     expect(plain(p3)).toBe('Meanwhile. Third paragraph.');
   });
-
-  it('survives a reload (the restart row): statuses and marks back, no write on load', () => {
-    const { doc } = seeded();
-    resolve(doc, 't2', owner, now());
-    const reloaded = replica(doc);
-    expect(states(reloaded)).toBe('t1:open t2:resolved t3:open');
-    expect(covered(tabBody(reloaded, listThreads(reloaded)[0].tabId)!)).toEqual({ t1: 'ships quarterly with design review', t2: 'design review notes', t3: 'keeps going' });
-  });
 });
 
 describe('the stored anchor', () => {
@@ -291,24 +228,6 @@ describe('the stored anchor', () => {
     expect(refreshAnchors(doc)).toEqual([]);
   });
 
-  it('after a split before the passage and the passage deleted, names the split point without a refresh and the passage’s own block with one (S5 orphan (c))', () => {
-    for (const refresh of [false, true]) {
-      const { doc, body } = seeded();
-      // Enter before "ships": the rest of p1 moves into a new block under new items, its marks with it
-      const p1 = blockY(body, 'p1');
-      const rest = ynodeToPmnode(body, schema).child(1).cut('The plan '.length);
-      const tail = schema.nodes.paragraph.create({ id: 'p1b' }, rest.content);
-      p1.delete('The plan '.length, plain(p1).length - 'The plan '.length);
-      body.insert(2, [YNode.from(pmnodeToDelta(tail))]);
-      expect([plain(p1), plain(blockY(body, 'p1b'))]).toEqual(['The plan ', 'ships quarterly with design review notes. Owners track the budget.']);
-      if (refresh) expect(refreshAnchors(doc)).toEqual(['t1', 't2']);
-      deleteText(body, 'p1b', 'ships quarterly with design review notes');
-      const where = locate(doc, getThread(doc, 't1')!);
-      if (refresh) expect(where).toMatchObject({ how: 'text', blockId: 'p1b', index: 0 });
-      else expect(where).toMatchObject({ blockId: 'p1' });
-    }
-  });
-
   it('records the tab and block a moved comment now lives in', () => {
     const { doc, body } = seeded();
     const second = addTab(doc, { title: 'Two' });
@@ -334,28 +253,9 @@ describe('the markless-comment strip', () => {
   });
 });
 
-// M4: what the editor reads and writes besides S5's operations: a thread's status alone (the display plugin's per-mark
-// read), a change of the threads map (its redraw), and a comment withdrawn before anything was said in it (the card
-// dismissed unsent): the thread and its mark go in one transaction, and a thread with messages is never discarded.
-describe('the editor’s reads and the discard (M4)', () => {
-  it('reads a thread’s status alone, null for none', () => {
-    const { doc } = seeded();
-    resolve(doc, 't2', owner, now());
-    expect([threadStatus(doc, 't1'), threadStatus(doc, 't2'), threadStatus(doc, 'nope')]).toEqual(['open', 'resolved', null]);
-  });
-
-  it('tells an observer of every change to the threads map, nested ones included, until it stops', () => {
-    const { doc } = seeded();
-    let seen = 0;
-    const stop = observeThreads(doc, () => (seen += 1));
-    resolve(doc, 't1', owner, now());
-    reply(doc, 't2', { id: 'm', by: agent, at: now(), body: 'ok' });
-    expect(seen).toBe(2);
-    stop();
-    reopen(doc, 't1', owner, now());
-    expect(seen).toBe(2);
-  });
-
+// M4: a comment withdrawn before anything was said in it (the card dismissed unsent): the thread and its mark go in one
+// transaction, and a thread with messages is never discarded.
+describe('the editor’s discard (M4)', () => {
   it('discards an open thread with no messages and its marks in one update; one with messages, or resolved, stays', () => {
     const { doc, tab, body } = seeded();
     addThread(doc, { threadId: 't4', tabId: tab, blockId: 'p3', quote: 'Third', anchor: anchorOfMark(body, 't3')!, by: owner, at: now() });

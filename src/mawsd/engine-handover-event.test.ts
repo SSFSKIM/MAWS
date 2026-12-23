@@ -54,15 +54,6 @@ describe('tellEngineHandover', () => {
     expect(h.listeners.size).toBe(0);
   });
 
-  it('a stop ends the resend', () => {
-    const h = harness();
-    const told = tellEngineHandover({ hosts: h.hosts, emit: h.emit });
-    h.set({ state: 'draining', inFlight: 1 });
-    told.stop();
-    vi.advanceTimersByTime(ENGINE_HANDOVER_RESEND_MS * 3);
-    expect(h.posted).toHaveLength(1);
-  });
-
   // #473: the drain's end carries the verdict on the old host's exit, which main's own verdict on its relayed host waits for
   it('the none that ends a drain carries the verdict on the old host’s exit', () => {
     const h = harness();

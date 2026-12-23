@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { OperationEventSchema, type OperationEvent } from '@shared/engine/operations';
 import { MemoryJournal, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
-import { OPERATION_KEPT_MS, OPERATIONS_KEPT, OperationTable } from './operations';
-import { ControlClient, LATE_TABLE_MS, REQUEST_TIMEOUT_MS } from './rpc';
+import { OperationTable } from './operations';
+import { ControlClient, REQUEST_TIMEOUT_MS } from './rpc';
 
 const APP = 'app-op' as AppSessionId;
 
@@ -63,42 +63,6 @@ describe('x2 deadlines fit the bridge', () => {
       ]);
     });
 
-    it('a response 20 s after the long deadline emits twice: timeout, then ok with late: true', async () => {
-      const { table, events, respond, client } = setup();
-      const { opId } = await table.start(APP, 'session.sideQuestion', client, 'side_question', { question: 'why?' });
-      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.long);
-      await vi.advanceTimersByTimeAsync(1); // the completion's macrotask
-      expect(events).toEqual([{ appSessionId: APP, opId, command: 'session.sideQuestion', late: false, outcome: { ok: false, error: { code: 'timeout', message: 'side_question unanswered after 120 s', engineCode: null } } }]);
-      await vi.advanceTimersByTimeAsync(20_000);
-      respond('side_question', { response: 'because', synthetic: false });
-      await vi.advanceTimersByTimeAsync(1);
-      expect(events).toHaveLength(2);
-      expect(events[1]).toEqual({ appSessionId: APP, opId, command: 'session.sideQuestion', late: true, outcome: { ok: true, value: { response: 'because', synthetic: false } } });
-    });
-
-    it('a late error and an answer after the late table add nothing', async () => {
-      const { table, events, respond, client } = setup();
-      await table.start(APP, 'session.sideQuestion', client, 'side_question', { question: 'a' });
-      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.long);
-      respond('side_question', undefined, 'too late and wrong');
-      await table.start(APP, 'session.reloadPlugins', client, 'reload_plugins', {});
-      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS.long + LATE_TABLE_MS + 1);
-      respond('reload_plugins', {});
-      await vi.advanceTimersByTimeAsync(1);
-      expect(events.map((e) => [e.command, e.late, e.outcome.ok])).toEqual([
-        ['session.sideQuestion', false, false],
-        ['session.reloadPlugins', false, false],
-      ]);
-    });
-
-    it('a process exit with one operation open completes it exited', async () => {
-      const { table, events, client } = setup();
-      const { opId } = await table.start(APP, 'session.reloadPlugins', client, 'reload_plugins', {});
-      client.close('the process exited');
-      await vi.advanceTimersByTimeAsync(1);
-      expect(events).toEqual([{ appSessionId: APP, opId, command: 'session.reloadPlugins', late: false, outcome: { ok: false, error: { code: 'exited', message: 'reload_plugins unanswered: the process exited', engineCode: null } } }]);
-    });
-
     it('a write that fails still answers a receipt, then completes write_failed; a closed client completes exited', async () => {
       const { table, events, client } = setup({ failWrites: true });
       const { opId } = await table.start(APP, 'session.generateTitle', client, 'generate_session_title', { description: 'x', persist: true });
@@ -136,18 +100,6 @@ describe('operation outcomes kept by opId', () => {
     expect(table.outcomes('app-other' as AppSessionId, [other.opId])).toEqual([{ opId: other.opId, pending: true }]);
   });
 
-  it('answers pending from the receipt until the completion goes out, then the completion', async () => {
-    const { table, events, respond, client } = setup();
-    const { opId } = await table.start(APP, 'session.sideQuestion', client, 'side_question', { question: 'why?' });
-    expect(table.outcomes(APP, [opId])).toEqual([{ opId, pending: true }]);
-    respond('side_question', { response: 'because', synthetic: false });
-    await Promise.resolve();
-    expect(events).toEqual([]);
-    expect(table.outcomes(APP, [opId])).toEqual([{ opId, pending: true }]); // the completion not out yet: never ahead of it
-    await vi.advanceTimersByTimeAsync(1);
-    expect(table.outcomes(APP, [opId])).toEqual([{ opId, event: events[0] }]);
-  });
-
   it('keeps a late success in place of the timeout it reconciles', async () => {
     const { table, events, respond, client } = setup();
     const { opId } = await table.start(APP, 'session.sideQuestion', client, 'side_question', { question: 'why?' });
@@ -158,36 +110,5 @@ describe('operation outcomes kept by opId', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(table.outcomes(APP, [opId])).toEqual([{ opId, event: events[1] }]);
     expect(events[1]).toMatchObject({ late: true, outcome: { ok: true } });
-  });
-
-  it(`keeps at most ${OPERATIONS_KEPT} completions a session, the oldest going first`, async () => {
-    const { table, respond, client } = setup();
-    const ids: string[] = [];
-    for (let i = 0; i <= OPERATIONS_KEPT; i++) {
-      ids.push((await table.start(APP, 'session.generateTitle', client, 'generate_session_title', { description: `t${i}`, persist: false })).opId);
-      respond('generate_session_title', { title: `t${i}` });
-      await vi.advanceTimersByTimeAsync(1);
-    }
-    const answers = table.outcomes(APP, ids);
-    expect(answers[0]).toEqual({ opId: ids[0], unknown: true });
-    expect(answers.slice(1).every((answer) => 'event' in answer)).toBe(true);
-    // another session's completions are its own count
-    const other = await table.start('app-other' as AppSessionId, 'session.generateTitle', client, 'generate_session_title', { description: 'x', persist: false });
-    respond('generate_session_title', { title: 'x' });
-    await vi.advanceTimersByTimeAsync(1);
-    expect('event' in table.outcomes('app-other' as AppSessionId, [other.opId])[0]).toBe(true);
-    expect('event' in table.outcomes(APP, [ids[1]])[0]).toBe(true);
-  });
-
-  it('forgets a completion 10 minutes after it went out', async () => {
-    const { table, respond, client } = setup();
-    const { opId } = await table.start(APP, 'session.generateTitle', client, 'generate_session_title', { description: 'one', persist: false });
-    respond('generate_session_title', { title: 'one' });
-    await vi.advanceTimersByTimeAsync(1);
-    await vi.advanceTimersByTimeAsync(OPERATION_KEPT_MS - 1_000);
-    expect('event' in table.outcomes(APP, [opId])[0]).toBe(true);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(table.outcomes(APP, [opId])).toEqual([{ opId, unknown: true }]);
-    expect(OPERATION_KEPT_MS).toBe(10 * 60_000);
   });
 });

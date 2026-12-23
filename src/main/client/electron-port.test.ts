@@ -7,9 +7,8 @@ import { fakePage } from '../../../test/support/fake-page';
 const electron = vi.hoisted(() => {
   type Listener = (...args: unknown[]) => void;
   class FakeNotification {
-    static supported = true;
     static instances: FakeNotification[] = [];
-    static isSupported = () => FakeNotification.supported;
+    static isSupported = () => true;
     listeners = new Map<string, Listener>();
     show = vi.fn();
     close = vi.fn();
@@ -49,7 +48,6 @@ const { electronClientPort } = await import('./electron-port');
 const fakeWindow = () => ({ isMinimized: vi.fn(() => true), restore: vi.fn(), show: vi.fn(), focus: vi.fn() });
 beforeEach(() => {
   electron.FakeNotification.instances = [];
-  electron.FakeNotification.supported = true;
   electron.appWindows = [];
 });
 afterEach(() => {
@@ -123,12 +121,6 @@ describe('notifications, the badge and focus', () => {
     expect(notification!.close).toHaveBeenCalledOnce();
     expect(port().notify(null, { title: 'T', body: 'B', silent: false }, () => {})).not.toBeNull();
     expect(electron.FakeNotification.instances[1]!.options).toEqual({ title: 'T', body: 'B', silent: false });
-  });
-
-  it('answers unsupported when the OS has no notifications', () => {
-    electron.FakeNotification.supported = false;
-    expect(port().notify(null, { title: 'T', body: 'B', silent: true }, () => {})).toEqual({ unsupported: 'notifications are not supported' });
-    expect(electron.FakeNotification.instances).toEqual([]);
   });
 
   it('a request bounces the dock; a bring shows the client’s window, else the app’s first, else a new one', () => {

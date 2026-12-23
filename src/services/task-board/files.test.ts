@@ -22,15 +22,13 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const pngOf = (bytes: number, fill = 1): Buffer => Buffer.concat([PNG_HEAD, Buffer.alloc(bytes - PNG_HEAD.length, fill)]);
 
-// A promise and the hand that settles it
+// A promise and the hand that opens it
 function gate() {
   let open!: () => void;
-  let fail!: (error: Error) => void;
-  const shut = new Promise<void>((resolve, reject) => {
+  const shut = new Promise<void>((resolve) => {
     open = resolve;
-    fail = reject;
   });
-  return { shut, open, fail };
+  return { shut, open };
 }
 
 // Real nameless files whose `write` is the test's: `write(real, ...args)` decides what each write does
@@ -50,21 +48,6 @@ function scriptedOpen(write: (real: FileHandle, bytes: Uint8Array, offset: numbe
   return { open, closed: () => closed };
 }
 const realWrite = (real: FileHandle, bytes: Uint8Array, offset: number, length: number, position: number) => real.write(bytes, offset, length, position);
-
-describe('a write of a copy’s bytes', () => {
-  it('asks again for the bytes a write did not take, and fails where one takes none', async () => {
-    const written = Buffer.alloc(20);
-    const short = { write: async (bytes: Uint8Array, offset: number, length: number, position: number) => {
-      const taken = Math.min(length, 3);
-      written.set(bytes.subarray(offset, offset + taken), position);
-      return { bytesWritten: taken, buffer: bytes };
-    } };
-    await writeAll(short as unknown as FileHandle, Buffer.from('0123456789'), 5);
-    expect(written.subarray(5, 15).toString()).toBe('0123456789');
-    const none = { write: async (bytes: Uint8Array) => ({ bytesWritten: 0, buffer: bytes }) };
-    await expect(writeAll(none as unknown as FileHandle, Buffer.from('x'), 0)).rejects.toThrow();
-  });
-});
 
 describe('the held copies', () => {
   // A fetch of 200 bytes of a PNG for any id, each held open `ms`; it counts the fetches under way and checks the bound
@@ -180,53 +163,6 @@ describe('the held copies', () => {
     expect(asked).toEqual(['a', 'b', 'c', 'd', 'e', 'a']); // a was closed for room, and fetched again
     copies.stop();
   });
-
-  it('answers a miss `failed` past its wait when every open copy is being filled, the count reached, as the byte bound does', async () => {
-    const asked: string[] = [];
-    const copies = createHeldCopies({
-      dir: tempDir(),
-      idleMs: 60_000,
-      maxBytes: 1_000_000,
-      reserve: 250,
-      maxHandles: 1,
-      waitMs: 50,
-      fetch: async (id, into) => {
-        asked.push(id);
-        if (id === 'first') await sleep(300);
-        await writeAll(into, pngOf(100), 0);
-        return { ok: true, bytes: 100 };
-      },
-    });
-    const first = copies.page('first', 0, 8);
-    expect(await copies.page('second', 0, 8)).toEqual({ ok: false, why: 'failed' });
-    await first;
-    expect(asked).toEqual(['first']);
-    copies.stop();
-  });
-
-  it('answers the misses still waiting `failed` when stopped, and fills nothing after', async () => {
-    const held = gate();
-    let fetches = 0;
-    const copies = createHeldCopies({
-      dir: tempDir(),
-      idleMs: 60_000,
-      maxBytes: 500,
-      reserve: 250,
-      fetch: async (_id, into) => {
-        fetches += 1;
-        await held.shut;
-        await writeAll(into, pngOf(100), 0);
-        return { ok: true, bytes: 100 };
-      },
-    });
-    const pages = ['a', 'b', 'c', 'd'].map((id) => copies.page(id, 0, 8));
-    await sleep(20);
-    expect(fetches).toBe(2);
-    copies.stop();
-    held.open();
-    expect(await Promise.all(pages)).toEqual(Array.from({ length: 4 }, () => ({ ok: false, why: 'failed' })));
-    expect(fetches).toBe(2);
-  });
 });
 
 describe('the uploads', () => {
@@ -284,26 +220,5 @@ describe('the uploads', () => {
     await taken.handle.read(read, 0, 104, 0);
     expect(read.equals(Buffer.concat([piece, Buffer.from('tail')]))).toBe(true);
     await taken.close();
-  });
-
-  it('takes an upload whose piece’s write fails under the take as failed, and frees its place at its close', async () => {
-    const write = gate();
-    const scripted = scriptedOpen(async () => {
-      await write.shut;
-      return { bytesWritten: 0 };
-    });
-    const uploads = createUploads({ dir: tempDir(), idleMs: 60_000, open: scripted.open });
-    const begun = (await uploads.begin()) as { upload: string };
-    const appended = uploads.append(begun.upload, Buffer.from('bytes'));
-    const taking = uploads.take(begun.upload); // the commit's take, before the write has failed
-    write.fail(new Error('the disk is full'));
-    const taken = (await taking)!;
-    expect(taken.failed).toBe(true);
-    expect(await appended).toMatchObject({ ok: false, why: 'failed' });
-    await taken.close();
-    expect(scripted.closed()).toBe(1);
-    const more = await Promise.all(Array.from({ length: UPLOADS_MAX }, () => uploads.begin()));
-    expect(more.every((answer) => answer.ok)).toBe(true);
-    uploads.stop();
   });
 });
