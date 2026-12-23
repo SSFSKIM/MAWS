@@ -5945,7 +5945,7 @@ async function startCommentParent(page: Page, repo: string): Promise<AppSessionI
   const id = value(await invoke(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId;
   value(await invoke(page, 'session.intent.patch', { appSessionId: id, patch: { gateway: 'direct' } }));
   value(await invoke(page, 'session.start', { appSessionId: id, message: { content: U5B_FIRST_PROMPT, display: U5B_FIRST_PROMPT }, options: {} }));
-  await expect(page.locator('[data-region="main"]').getByText(U5B_FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-region="main"] [data-transcript-scroller]').getByText(U5B_FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
   await expect.poll(async () => (await statusOf(page, id)).turn, { timeout: 20_000 }).toBeNull();
   return id;
 }

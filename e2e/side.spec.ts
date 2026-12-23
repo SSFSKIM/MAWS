@@ -186,7 +186,7 @@ async function startParent(page: Page, repo: ScratchRepo): Promise<string> {
   const id = value(await invoke(page, 'session.intent.list', undefined)).intents.at(-1)!.appSessionId;
   value(await invoke(page, 'session.intent.patch', { appSessionId: id, patch: { gateway: 'direct' } }));
   value(await invoke(page, 'session.start', { appSessionId: id, message: { content: FIRST_PROMPT, display: FIRST_PROMPT }, options: {} }));
-  await expect(mainRegion(page).getByText(FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
+  await expect(mainRegion(page).locator('[data-transcript-scroller]').getByText(FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
   await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).turn, { timeout: 10_000 }).toBeNull();
   return id;
 }
@@ -548,7 +548,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await thread.getByRole('button', { name: 'Open as tab' }).click();
     const tab = mainTabById(page, `session:${await addressed(page, child)}`);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
-    await expect(mainRegion(page).getByText(CHILD_REPLY)).toBeVisible();
+    await expect(mainRegion(page).locator('[data-transcript-scroller]').getByText(CHILD_REPLY)).toBeVisible();
     await expect(mainTabById(page, `session:${await addressed(page, parent)}`), 'the parent’s chat in the same row').toHaveAttribute('aria-selected', 'false');
     // the word cut (P424): the pane draws Go to tab alone, the sentence its tooltip and description
     await expect(thread.getByRole('button', { name: 'Go to tab' })).toBeVisible();
@@ -613,7 +613,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     expect(sent.priority, 'a send, not a steer').toBeUndefined();
     expect(sent.message!.content).toEqual([{ type: 'text', text: anchoredMessage({ anchor: fileAnchor(repo, 3), text: COMMENT, destination: 'main', screenshot: false }) }]);
     await showSession(page, parent);
-    await expect(main.getByText(replies.sheet)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(replies.sheet)).toBeVisible({ timeout: 20_000 });
     const bubble = (text: string) => main.locator('[data-bubble]').filter({ hasText: text });
     await expect(bubble(COMMENT).locator('[data-chip="anchor"]')).toHaveText('app.ts:3');
     await expect(main.getByText('Comment on "app.ts:3"', { exact: false }), 'the lead line is not drawn').toHaveCount(0);
@@ -623,7 +623,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     // sent, with the image first
     const idleComment = 'The total in the header looks stale.';
     expect(value(await invoke(page, 'side.sendToMain', { appSessionId: parent as never, anchor: fileAnchor(repo, 5), text: idleComment, screenshot }))).toMatchObject({ disposition: 'sent' });
-    await expect(main.getByText(replies.idle)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(replies.idle)).toBeVisible({ timeout: 20_000 });
     await expect(bubble(idleComment).locator('[data-chip="anchor"]')).toHaveText('app.ts:5');
     await expect(bubble(idleComment).locator('img.transcript-attachment-image')).toBeVisible();
     expect((writtenUsers(maws, parent)[2]!.frame.message!.content as { type: string }[]).map((b) => b.type)).toEqual(['image', 'text']);
@@ -646,7 +646,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     expect(steer.priority).toBe('next');
     expect(steer.message!.content).toEqual([{ type: 'text', text: anchoredMessage({ anchor: fileAnchor(repo, 7), text: steerComment, destination: 'main', screenshot: false }) }]);
     await showSession(page, parent);
-    await expect(main.getByText(replies.steered)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(replies.steered)).toBeVisible({ timeout: 20_000 });
     await expect(bubble(steerComment).locator('[data-chip="anchor"]')).toHaveText('app.ts:7');
     // drawn at its delivery position: after the slow prompt's tool call, before the turn's reply
     const order = await main.evaluate((root, texts) => {
@@ -979,7 +979,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await expect(sheet).toHaveCount(0);
     await showSession(page, parent);
     const main = mainRegion(page);
-    await expect(main.getByText('Read it: the total is recomputed on every call, by design.')).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText('Read it: the total is recomputed on every call, by design.')).toBeVisible({ timeout: 20_000 });
     await expect(main.locator(`[data-side-thread="${await addressed(page, child)}"]`)).toHaveAttribute('data-state', 'finished');
     // and a side question, answered
     await main.getByRole('textbox', { name: 'Message' }).click();
@@ -1386,7 +1386,7 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     expect(quotedComment(removed, OLD_TOTAL_LINE, COMMENT_REMOVED, tag)).toBe(`Before the change:\n\n\n<pasted_content id="${tag}">\n\`${OLD_TOTAL_LINE}\`\n</pasted_content id="${tag}">\n\n${COMMENT_REMOVED}`);
     // the transcript: one message, two chips, the two quoted lines as code, the removed one under its caption
     const main = mainRegion(page);
-    await expect(main.getByText(REVIEW_REPLY)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(REVIEW_REPLY)).toBeVisible({ timeout: 20_000 });
     const bubble = main.locator('[data-bubble]').filter({ hasText: COMMENT_REMOVED });
     await expect(bubble, 'one message').toHaveCount(1);
     await expect(bubble).toContainText(COMMENT_ADDED);

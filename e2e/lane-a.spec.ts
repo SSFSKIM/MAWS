@@ -717,7 +717,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const row = randomUUID();
     bridge.emit({ type: 'block-row', ...step, uuid: row, index: 0 });
     await c.store.appendLines(c.transcript, [JSON.stringify(assistantRecord(c.sid, c.repo.root, row, randomUUID(), 'Once upon a time, the end.', '2026-10-28T10:01:00.000Z'))]);
-    await expect(main(page).getByText('Once upon a time, the end.')).toBeVisible({ timeout: 10_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('Once upon a time, the end.')).toBeVisible({ timeout: 10_000 });
     await expect(main(page).getByText('Once upon a time', { exact: true }), 'the streamed text left with its row').toHaveCount(0);
     bridge.emit({ type: 'step', phase: 'end', ...step });
     bridge.emit({ type: 'turn', phase: 'complete', turnId: 'turn-s' });
@@ -765,7 +765,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     await drive(c);
     const row = main(page).locator('.transcript-subagent', { hasText: 'Sleep a while' });
-    await expect(main(page).getByText('It is working in the background.')).toBeVisible({ timeout: 15_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('It is working in the background.')).toBeVisible({ timeout: 15_000 });
     await expect(row, 'the turn ended while its agent works: the call stays in view').toBeVisible();
     // the word cut (T86): a working agent's line is the running ring, named Working, and the description its parent gave
     await expect(row.getByRole('img', { name: 'Working', exact: true })).toBeVisible();
@@ -5433,7 +5433,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       userRecord(move.y, c.repo.root, prompt, leaf, 'Where is the harbourmaster?', '2026-10-28T10:01:00.000Z'),
       assistantRecord(move.y, c.repo.root, reply, prompt, 'The harbourmaster is on the breakwater.', '2026-10-28T10:01:02.000Z'),
     ]));
-    await expect(main(page).getByText('The harbourmaster is on the breakwater.'), 'the successor’s reply').toBeVisible({ timeout: 20_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('The harbourmaster is on the breakwater.'), 'the successor’s reply').toBeVisible({ timeout: 20_000 });
     await expect(rows.filter({ hasText: 'Where is the harbourmaster?' }), 'its prompt').toHaveCount(1);
     await expect(rows.filter({ hasText: 'Tell me a story.' }), 'no row from before drawn twice').toHaveCount(1);
     await expect(rows.filter({ hasText: 'Keep going while it charts.' })).toHaveCount(1);
