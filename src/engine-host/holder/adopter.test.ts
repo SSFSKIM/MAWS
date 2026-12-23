@@ -185,7 +185,7 @@ describe('the launcher’s adoption', () => {
       expect(served).toEqual(CHOSEN);
     });
 
-    // The question sheet's C7, the flip: the spine serves no new launch `ask`, and the engine host is unchanged, so a launch
+    // The question sheet's C7: whatever the spine serves a new launch (under the flip, held 2026-12-23, no `ask`), a launch
     // that started with it, its row recording the full set as this build writes it, is adopted listing `ask` still
     it('C7: adopts a launch whose row records the full set with ask listed, whatever a new launch is served', async () => {
       const { names, served, plan } = await adoptedList((meta) => ({ ...meta, mawsTools: FULL_MAWS_TOOL_SET }));

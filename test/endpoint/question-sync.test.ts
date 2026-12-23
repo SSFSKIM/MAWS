@@ -10,10 +10,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { isStoreNotice, type StoreRecord } from 'org-protocol';
 import { questionDigest } from '@shared/sheet/bind';
-import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
+import { SheetModelSchema, waitingQuestions, type SheetModel } from '@shared/sheet/model';
 import { QUESTION_PROJECTION, type QuestionBody } from '@shared/sheet/store';
 import { Notifier } from '../../src/endpoint/notify';
 import { QuestionKind } from '../../src/endpoint/question/kind';
+import type { SheetSessions } from '../../src/endpoint/state/store';
 import { readRecord } from '../../src/services/sheet/reader';
 import { asked, closedAnswered, fixtureSession, revised, rewriteState, seedRecord, type StoredState } from '../support/sheet-records';
 import { OTHER, OWNER, type FakeMember } from './fleet-support';
@@ -53,6 +54,8 @@ async function machine() {
   /** H5 (MS14): whether the hub on the present link reads `waits`; a suite that moves it calls `kind.hubMoved()`. */
   const hubReads = { waits: false };
   const lines: string[] = [];
+  /** H8: `sheet-sessions.json`, which outlives a daemon. */
+  const kept: { sheets: SheetSessions | null } = { sheets: null };
   const start = (on = true, projection?: number) => {
     const kind = new QuestionKind({
       source,
@@ -67,6 +70,7 @@ async function machine() {
       bindings: { ready: () => false, record: () => null },
       deviceClass: () => null,
       hubReads: () => hubReads.waits,
+      kept: { read: () => kept.sheets, write: (sheets) => void (kept.sheets = sheets) },
       log: (line) => void lines.push(line),
       ...(projection === undefined ? {} : { projection }),
     });
@@ -617,6 +621,142 @@ describe('M3: what a record holds', () => {
     await raised.d.idle();
     expect(m.source.reads).toBeGreaterThan(reads);
     expect(questions(m.hub)).toEqual(model.open.map((q) => q.question));
+  });
+});
+
+// The hosted store's H8, Q1 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6)
+describe('H8: what a body says beside its questions', () => {
+  const NONCE = 'c'.repeat(32);
+  const APP = 'app-session-1';
+  const mint = (home: string, session: string) => fs.writeFileSync(join(home, 'sheet', session, '.incarnation'), `${NONCE}\n`);
+  const append = (home: string, session: string, file: 'inbox.jsonl' | 'press.jsonl', line: Record<string, unknown>) => fs.appendFileSync(join(home, 'sheet', session, file), `${JSON.stringify({ v: 1, at: AT, ...line })}\n`);
+  const answered = (key: string) => ({ key, kind: 'answer', id: 'q1', revision: 1, text: 'yes', by: 'maws' });
+  const size = (home: string, session: string) => ['inbox.jsonl', 'press.jsonl'].reduce((sum, file) => sum + (fs.statSync(join(home, 'sheet', session, file), { throwIfNoEntry: false })?.size ?? 0), 0);
+  const openIn = (body: Extract<QuestionBody, { items: unknown }>) => waitingQuestions({ open: body.items.flatMap((item) => (item.part === 'open' ? [item.question] : [])) }).map((q) => q.id);
+
+  it('says the read’s mark, which a line put to a stopped session moves by bytes alone; none before the record has a nonce', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S));
+    const { d } = await synced(m);
+    await until(() => heldOf(m.hub, S) !== undefined, 'the record');
+    expect(bodyOf(heldOf(m.hub, S))).not.toHaveProperty('mark');
+    mint(m.home, S);
+    m.source.changed();
+    await until(() => bodyOf(heldOf(m.hub, S)).mark !== undefined, 'the mark');
+    const first = bodyOf(heldOf(m.hub, S));
+    expect(first.mark).toEqual({ nonce: NONCE, seq: first.seq, bytes: size(m.home, S) });
+    expect(openIn(first)).toEqual(['q1', 'q2']);
+    append(m.home, S, 'inbox.jsonl', answered('maws-00000001'));
+    m.source.changed();
+    await until(() => openIn(bodyOf(heldOf(m.hub, S))).length === 1, 'the answer queued');
+    const queued = bodyOf(heldOf(m.hub, S));
+    append(m.home, S, 'inbox.jsonl', { key: 'maws-00000002', kind: 'retract', target: 'maws-00000001', by: 'maws' });
+    m.source.changed();
+    await until(() => openIn(bodyOf(heldOf(m.hub, S))).length === 2, 'the answer taken back');
+    const back = bodyOf(heldOf(m.hub, S));
+    // open, answered and open again under one seq: the bytes alone tell the three apart, in their order
+    expect([first, queued, back].map((body) => body.mark!.seq)).toEqual([first.seq, first.seq, first.seq]);
+    expect(queued.mark!.bytes).toBeGreaterThan(first.mark!.bytes);
+    expect(back.mark).toEqual({ nonce: NONCE, seq: first.seq, bytes: size(m.home, S) });
+    expect(back.mark!.bytes).toBeGreaterThan(queued.mark!.bytes);
+    await d.idle();
+  });
+
+  it('never pairs a mark with questions of another read: a line put while a read is held is in neither or in both', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    mint(m.home, S);
+    m.records.put(keeper(S));
+    let open = () => {};
+    m.source.gate = new Promise<void>((resolve) => (open = resolve));
+    const gated = new Promise<void>((resolve) => (m.source.onGated = resolve));
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await gated;
+    const before = size(m.home, S);
+    append(m.home, S, 'inbox.jsonl', answered('maws-00000001'));
+    m.source.gate = null;
+    open();
+    m.source.changed();
+    await until(() => heldOf(m.hub, S) !== undefined && openIn(bodyOf(heldOf(m.hub, S))).length === 1, 'the answer queued');
+    await d.idle();
+    for (const call of m.hub.calls('records')) {
+      for (const { body } of (call.body as { records: StoreRecord[] }).records) {
+        const sent = body as Extract<QuestionBody, { items: unknown }>;
+        expect(sent.mark!.bytes).toBe(openIn(sent).length === 2 ? before : size(m.home, S));
+      }
+    }
+  });
+
+  it('names the MAWS session its keeper runs as, once joined and when joined anew, and none for a terminal session', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    seedRecord(m.home, 'answer-applied');
+    m.records.put(keeper(S, { lane: 'B' }));
+    m.records.put(keeper(A));
+    const { d } = await synced(m);
+    await until(() => held(m.hub).length === 2, 'both records');
+    expect(bodyOf(heldOf(m.hub, S))).not.toHaveProperty('appSessionId');
+    m.records.join(S, APP);
+    await until(() => bodyOf(heldOf(m.hub, S)).appSessionId === APP, 'the join');
+    m.records.join(S, 'app-session-2');
+    await until(() => bodyOf(heldOf(m.hub, S)).appSessionId === 'app-session-2', 'the join moved');
+    expect(bodyOf(heldOf(m.hub, A))).not.toHaveProperty('appSessionId');
+    await d.idle();
+  });
+
+  it('says a sheet’s session is archived as the index holds it, a terminal session’s too, and follows the index’s word', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    seedRecord(m.home, 'answer-applied', 'before', undefined, keptBy(K));
+    m.records.put(keeper(S));
+    m.records.put(keeper(K));
+    m.source.index = new Map([[S, { session: S, archived: true }]]);
+    const { d, kind } = await synced(m);
+    await until(() => held(m.hub).length === 2, 'both records');
+    expect(held(m.hub).map((r) => [r.envelope.id, bodyOf(r).archived])).toEqual(expect.arrayContaining([[S, true], [A, undefined]]));
+    // the first read found the word its stamp did not carry, so it was made again; nothing was sent of it
+    expect(m.hub.calls('records').flatMap((c) => (c.body as { records: StoreRecord[] }).records.map((r) => [r.envelope.id, bodyOf(r).archived])).filter(([id]) => id === S)).toEqual([[S, true]]);
+    m.source.index.set(S, { session: S, archived: false });
+    kind.sessionChanged({ appId: APP, engineSessionId: S, archived: false });
+    await until(() => bodyOf(heldOf(m.hub, S)).archived === undefined, 'unarchived');
+    m.source.index.set(K, { session: K, archived: true });
+    kind.sessionChanged({ appId: 'app-k', engineSessionId: K, archived: true });
+    await until(() => bodyOf(heldOf(m.hub, A)).archived === true, 'the keeper’s session archived');
+    await d.idle();
+    const reads = m.source.reads;
+    kind.sessionChanged({ appId: 'app-k', engineSessionId: K, archived: true }); // a record that changed otherwise
+    kind.sessionChanged({ appId: 'app-z', engineSessionId: P, archived: true }); // a session with no sheet
+    await sleep(200);
+    await d.idle();
+    expect(m.source.reads).toBe(reads);
+  });
+
+  it('reads nothing at a restart for an archived session’s sheet, and keeps the word while the index cannot be read', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S));
+    m.source.index = new Map([[S, { session: S, archived: true }]]);
+    const first = await synced(m);
+    await until(() => bodyOf(heldOf(m.hub, S))?.archived === true, 'archived');
+    await first.d.idle();
+    await first.stop();
+    const reads = m.source.reads;
+    const before = lists(m.hub);
+    const second = m.start();
+    m.records.link();
+    second.d.connect();
+    await until(() => lists(m.hub) > before, 'the list on the new link');
+    await second.d.idle();
+    expect(m.source.reads).toBe(reads);
+    m.source.index = null;
+    rewriteState(m.home, S, asked('A third?', AT, 'call-3'));
+    m.source.changed();
+    await until(() => bodyOf(heldOf(m.hub, S)).items.length === 3, 'the new ask');
+    expect(bodyOf(heldOf(m.hub, S)).archived).toBe(true);
+    await second.d.idle();
   });
 });
 

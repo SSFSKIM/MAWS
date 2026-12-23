@@ -157,7 +157,7 @@ export function loadEndpointModule(build: string, extras: EndpointExtras = {}, r
  * hub (store-seam.ts; none, and the store's engine does not exist), (Fleet View, FV2) the source of its two kinds,
  * where `MAWS_FLEET_STORE` asks for them (fleet-seam.ts), (H3) the board kind's source, where `MAWS_STORE_TASKS`
  * asks for it or asked for it once (task-store-seam.ts), (H4) the `question` kind's source, where
- * `MAWS_QUESTION_STORE` asks for it (question-seam.ts), and (H5) the `message` kind's switch, where
+ * `MAWS_QUESTION_STORE` asks for it or asked for it once (question-seam.ts), and (H5) the `message` kind's switch, where
  * `MAWS_MESSAGE_STORE` asks for it or asked for it once (message-seam.ts).
  */
 export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource; sheetBindings?: SheetBindingSource; sheets?: SheetWaitingSource; sheetReach?: SheetReachSink; store?: { kinds: readonly StoreKind[] }; fleet?: FleetOptions; tasks?: TaskStoreOptions; question?: QuestionOptions; message?: MessageOptions };

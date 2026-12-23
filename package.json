@@ -224,7 +224,7 @@
     "d3-shape": "3.2.0",
     "desk-hub": "workspace:*",
     "docx": "9.10.0",
-    "electron": "44.4.5",
+    "electron": "44.13.3",
     "electron-builder": "26.15.3",
     "electron-vite": "^5.0.0",
     "esbuild": "0.28.2",

@@ -1,16 +1,16 @@
 {
   "meta": {
     "scenario": "input2",
-    "electron": "44.4.5",
-    "chrome": "152.0.7977.130",
-    "node": "24.21.0",
+    "electron": "44.13.3",
+    "chrome": "152.0.7977.169",
+    "node": "24.24.0",
     "playwrightCore": "1.63.0",
-    "platform": "darwin arm64 25.6.0",
-    "startedAt": "2026-10-06T17:23:51.858Z",
+    "platform": "darwin arm64 xx.x.x",
+    "startedAt": "2026-12-22T06:50:00.805Z",
     "loadavg": [
-      9,
-      8.4,
-      8.8
+      68.1,
+      39,
+      16.4
     ],
     "userData": "/tmp/maws-e4-0/userData",
     "origins": {
@@ -26,15 +26,15 @@
     "points": {
       "top": {
         "x": 63,
-        "y": 87
+        "y": 86
       },
       "frameBtn": {
         "x": 84,
-        "y": 182
+        "y": 180
       },
       "frameField": {
-        "x": 185,
-        "y": 217
+        "x": 188,
+        "y": 215
       },
       "heading": {
         "x": 276,
@@ -70,23 +70,23 @@
         "attributedEvents": [
           {
             "type": "mouseMove",
-            "at": 14.44,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 16.75,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           },
           {
             "type": "mouseDown",
-            "at": 14.56,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 16.9,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           },
           {
             "type": "mouseUp",
-            "at": 14.61,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 16.97,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           }
         ],
@@ -97,78 +97,78 @@
         ],
         "inputEvents": [
           {
-            "at": 14.48,
+            "at": 16.79,
             "type": "mouseMove",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 14.57,
+            "at": 16.91,
             "type": "mouseDown",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 14.61,
+            "at": 16.98,
             "type": "mouseUp",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           }
         ],
         "beforeMouseEvents": [
           {
-            "at": 14.44,
+            "at": 16.75,
             "type": "mouseMove",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 14.56,
+            "at": 16.9,
             "type": "mouseDown",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 14.61,
+            "at": 16.97,
             "type": "mouseUp",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           }
         ],
         "beforeInputEvents": [],
         "commands": [
           {
             "type": "mouseMoved",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 14.31,
-            "replyRel": 15.15
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 16.56,
+            "replyRel": 17.97
           },
           {
             "type": "mousePressed",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 14.52,
-            "replyRel": 15.75
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 16.85,
+            "replyRel": 18.56
           },
           {
             "type": "mouseReleased",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 14.58,
-            "replyRel": 15.95
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 16.94,
+            "replyRel": 19.09
           }
         ],
         "attributed": {
@@ -185,23 +185,23 @@
         "attributedEvents": [
           {
             "type": "mouseMove",
-            "at": 0.09,
+            "at": 0.21,
             "x": 63,
-            "y": 87,
+            "y": 86,
             "attributed": "human"
           },
           {
             "type": "mouseDown",
-            "at": 0.13,
+            "at": 0.32,
             "x": 63,
-            "y": 87,
+            "y": 86,
             "attributed": "human"
           },
           {
             "type": "mouseUp",
-            "at": 0.16,
+            "at": 0.56,
             "x": 63,
-            "y": 87,
+            "y": 86,
             "attributed": "human"
           }
         ],
@@ -212,54 +212,54 @@
         ],
         "inputEvents": [
           {
-            "at": 0.1,
+            "at": 0.24,
             "type": "mouseMove",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           },
           {
-            "at": 0.14,
+            "at": 0.33,
             "type": "mouseDown",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           },
           {
-            "at": 0.17,
+            "at": 0.59,
             "type": "mouseUp",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           }
         ],
         "beforeMouseEvents": [
           {
-            "at": 0.09,
+            "at": 0.21,
             "type": "mouseMove",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           },
           {
-            "at": 0.13,
+            "at": 0.32,
             "type": "mouseDown",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           },
           {
-            "at": 0.16,
+            "at": 0.56,
             "type": "mouseUp",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           }
         ],
         "beforeInputEvents": [],
@@ -278,23 +278,23 @@
         "attributedEvents": [
           {
             "type": "mouseMove",
-            "at": 23.72,
+            "at": 56.68,
             "x": 57.63999938964844,
-            "y": 68.36000061035156,
+            "y": 67.08999633789062,
             "attributed": "agent"
           },
           {
             "type": "mouseDown",
-            "at": 23.77,
+            "at": 56.8,
             "x": 57.63999938964844,
-            "y": 68.36000061035156,
+            "y": 67.08999633789062,
             "attributed": "agent"
           },
           {
             "type": "mouseUp",
-            "at": 23.82,
+            "at": 56.88,
             "x": 57.63999938964844,
-            "y": 68.36000061035156,
+            "y": 67.08999633789062,
             "attributed": "agent"
           }
         ],
@@ -302,28 +302,28 @@
         "inputEvents": [],
         "beforeMouseEvents": [
           {
-            "at": 23.72,
+            "at": 56.68,
             "type": "mouseMove",
             "x": 57.63999938964844,
-            "y": 68.36000061035156,
-            "globalX": 888.6400146484375,
-            "globalY": 259.3599853515625
+            "y": 67.08999633789062,
+            "globalX": 1092.6400146484375,
+            "globalY": 301.0899963378906
           },
           {
-            "at": 23.77,
+            "at": 56.8,
             "type": "mouseDown",
             "x": 57.63999938964844,
-            "y": 68.36000061035156,
-            "globalX": 888.6400146484375,
-            "globalY": 259.3599853515625
+            "y": 67.08999633789062,
+            "globalX": 1092.6400146484375,
+            "globalY": 301.0899963378906
           },
           {
-            "at": 23.82,
+            "at": 56.88,
             "type": "mouseUp",
             "x": 57.63999938964844,
-            "y": 68.36000061035156,
-            "globalX": 888.6400146484375,
-            "globalY": 259.3599853515625
+            "y": 67.08999633789062,
+            "globalX": 1092.6400146484375,
+            "globalY": 301.0899963378906
           }
         ],
         "beforeInputEvents": [],
@@ -331,23 +331,23 @@
           {
             "type": "mouseMoved",
             "x": 83.64,
-            "y": 181.86,
-            "sendRel": 23.65,
-            "replyRel": 24.24
+            "y": 180.09,
+            "sendRel": 56.52,
+            "replyRel": 57.83
           },
           {
             "type": "mousePressed",
             "x": 83.64,
-            "y": 181.86,
-            "sendRel": 23.75,
-            "replyRel": 24.59
+            "y": 180.09,
+            "sendRel": 56.75,
+            "replyRel": 58.72
           },
           {
             "type": "mouseReleased",
             "x": 83.64,
-            "y": 181.86,
-            "sendRel": 23.79,
-            "replyRel": 24.79
+            "y": 180.09,
+            "sendRel": 56.84,
+            "replyRel": 59.85
           }
         ],
         "attributed": {
@@ -364,23 +364,23 @@
         "attributedEvents": [
           {
             "type": "mouseMove",
-            "at": 0.05,
+            "at": 0.18,
             "x": 84,
-            "y": 182,
+            "y": 180,
             "attributed": "human"
           },
           {
             "type": "mouseDown",
-            "at": 0.1,
+            "at": 0.32,
             "x": 84,
-            "y": 182,
+            "y": 180,
             "attributed": "human"
           },
           {
             "type": "mouseUp",
-            "at": 0.12,
+            "at": 0.49,
             "x": 84,
-            "y": 182,
+            "y": 180,
             "attributed": "human"
           }
         ],
@@ -391,54 +391,54 @@
         ],
         "inputEvents": [
           {
-            "at": 0.07,
+            "at": 0.22,
             "type": "mouseMove",
             "x": 84,
-            "y": 182,
-            "globalX": 889,
-            "globalY": 260
+            "y": 180,
+            "globalX": 1093,
+            "globalY": 301
           },
           {
-            "at": 0.1,
+            "at": 0.35,
             "type": "mouseDown",
             "x": 84,
-            "y": 182,
-            "globalX": 889,
-            "globalY": 260
+            "y": 180,
+            "globalX": 1093,
+            "globalY": 301
           },
           {
-            "at": 0.12,
+            "at": 0.51,
             "type": "mouseUp",
             "x": 84,
-            "y": 182,
-            "globalX": 889,
-            "globalY": 260
+            "y": 180,
+            "globalX": 1093,
+            "globalY": 301
           }
         ],
         "beforeMouseEvents": [
           {
-            "at": 0.05,
+            "at": 0.18,
             "type": "mouseMove",
             "x": 84,
-            "y": 182,
-            "globalX": 889,
-            "globalY": 260
+            "y": 180,
+            "globalX": 1093,
+            "globalY": 301
           },
           {
-            "at": 0.1,
+            "at": 0.32,
             "type": "mouseDown",
             "x": 84,
-            "y": 182,
-            "globalX": 889,
-            "globalY": 260
+            "y": 180,
+            "globalX": 1093,
+            "globalY": 301
           },
           {
-            "at": 0.12,
+            "at": 0.49,
             "type": "mouseUp",
             "x": 84,
-            "y": 182,
-            "globalX": 889,
-            "globalY": 260
+            "y": 180,
+            "globalX": 1093,
+            "globalY": 301
           }
         ],
         "beforeInputEvents": [],
@@ -457,40 +457,40 @@
         "attributedEvents": [
           {
             "type": "mouseMove",
-            "at": 0.08,
-            "x": 185,
-            "y": 217,
+            "at": 0.23,
+            "x": 188,
+            "y": 215,
             "attributed": "human"
           },
           {
             "type": "mouseDown",
-            "at": 0.12,
-            "x": 185,
-            "y": 217,
+            "at": 0.36,
+            "x": 188,
+            "y": 215,
             "attributed": "human"
           },
           {
             "type": "mouseUp",
-            "at": 0.14,
-            "x": 185,
-            "y": 217,
+            "at": 0.5,
+            "x": 188,
+            "y": 215,
             "attributed": "human"
           },
           {
             "type": "rawKeyDown",
-            "at": 152.28,
+            "at": 157.56,
             "_modifiers": 0,
             "attributed": "human"
           },
           {
             "type": "char",
-            "at": 152.32,
+            "at": 157.76,
             "_modifiers": 0,
             "attributed": "human"
           },
           {
             "type": "keyUp",
-            "at": 152.34,
+            "at": 157.91,
             "_modifiers": 0,
             "attributed": "human"
           }
@@ -505,79 +505,79 @@
         ],
         "inputEvents": [
           {
-            "at": 0.09,
+            "at": 0.26,
             "type": "mouseMove",
-            "x": 185,
-            "y": 217,
-            "globalX": 990,
-            "globalY": 295
+            "x": 188,
+            "y": 215,
+            "globalX": 1197,
+            "globalY": 336
           },
           {
-            "at": 0.12,
+            "at": 0.37,
             "type": "mouseDown",
-            "x": 185,
-            "y": 217,
-            "globalX": 990,
-            "globalY": 295
+            "x": 188,
+            "y": 215,
+            "globalX": 1197,
+            "globalY": 336
           },
           {
-            "at": 0.14,
+            "at": 0.53,
             "type": "mouseUp",
-            "x": 185,
-            "y": 217,
-            "globalX": 990,
-            "globalY": 295
+            "x": 188,
+            "y": 215,
+            "globalX": 1197,
+            "globalY": 336
           },
           {
-            "at": 152.28,
+            "at": 157.56,
             "type": "rawKeyDown",
             "_modifiers": 0
           },
           {
-            "at": 152.32,
+            "at": 157.76,
             "type": "char",
             "_modifiers": 0
           },
           {
-            "at": 152.34,
+            "at": 157.91,
             "type": "keyUp",
             "_modifiers": 0
           }
         ],
         "beforeMouseEvents": [
           {
-            "at": 0.08,
+            "at": 0.23,
             "type": "mouseMove",
-            "x": 185,
-            "y": 217,
-            "globalX": 990,
-            "globalY": 295
+            "x": 188,
+            "y": 215,
+            "globalX": 1197,
+            "globalY": 336
           },
           {
-            "at": 0.12,
+            "at": 0.36,
             "type": "mouseDown",
-            "x": 185,
-            "y": 217,
-            "globalX": 990,
-            "globalY": 295
+            "x": 188,
+            "y": 215,
+            "globalX": 1197,
+            "globalY": 336
           },
           {
-            "at": 0.14,
+            "at": 0.5,
             "type": "mouseUp",
-            "x": 185,
-            "y": 217,
-            "globalX": 990,
-            "globalY": 295
+            "x": 188,
+            "y": 215,
+            "globalX": 1197,
+            "globalY": 336
           }
         ],
         "beforeInputEvents": [
           {
-            "at": 152.27,
+            "at": 157.44,
             "type": "keyDown",
             "key": "x"
           },
           {
-            "at": 152.34,
+            "at": 157.88,
             "type": "keyUp",
             "key": "x"
           }
@@ -597,58 +597,58 @@
         "attributedEvents": [
           {
             "type": "mouseMove",
-            "at": 16.71,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 30.58,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           },
           {
             "type": "mouseDown",
-            "at": 16.77,
+            "at": 30.75,
             "x": 276,
             "y": 41,
             "attributed": "agent"
           },
           {
             "type": "mouseUp",
-            "at": 16.79,
+            "at": 30.78,
             "x": 276,
             "y": 41,
-            "attributed": "agent"
+            "attributed": "human"
           },
           {
             "type": "mouseDown",
-            "at": 16.82,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 30.82,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "human"
           },
           {
             "type": "mouseUp",
-            "at": 16.85,
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "attributed": "human"
+            "at": 30.88,
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "attributed": "agent"
           },
           {
             "type": "mouseMove",
-            "at": 32.97,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 65.45,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           },
           {
             "type": "mouseDown",
-            "at": 33.02,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 65.54,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           },
           {
             "type": "mouseUp",
-            "at": 33.06,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 65.62,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           }
         ],
@@ -664,179 +664,179 @@
         ],
         "inputEvents": [
           {
-            "at": 16.71,
+            "at": 30.61,
             "type": "mouseMove",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 16.78,
+            "at": 30.76,
             "type": "mouseDown",
             "x": 276,
             "y": 41,
-            "globalX": 1081,
-            "globalY": 119
+            "globalX": 1285,
+            "globalY": 162
           },
           {
-            "at": 16.79,
+            "at": 30.78,
             "type": "mouseUp",
             "x": 276,
             "y": 41,
-            "globalX": 1081,
-            "globalY": 119
+            "globalX": 1285,
+            "globalY": 162
           },
           {
-            "at": 16.82,
+            "at": 30.83,
             "type": "mouseDown",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 16.85,
+            "at": 30.89,
             "type": "mouseUp",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 32.98,
+            "at": 65.46,
             "type": "mouseMove",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 33.03,
+            "at": 65.54,
             "type": "mouseDown",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 33.06,
+            "at": 65.62,
             "type": "mouseUp",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           }
         ],
         "beforeMouseEvents": [
           {
-            "at": 16.71,
+            "at": 30.58,
             "type": "mouseMove",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 16.77,
+            "at": 30.75,
             "type": "mouseDown",
             "x": 276,
             "y": 41,
-            "globalX": 1081,
-            "globalY": 119
+            "globalX": 1285,
+            "globalY": 162
           },
           {
-            "at": 16.79,
+            "at": 30.78,
             "type": "mouseUp",
             "x": 276,
             "y": 41,
-            "globalX": 1081,
-            "globalY": 119
+            "globalX": 1285,
+            "globalY": 162
           },
           {
-            "at": 16.82,
+            "at": 30.82,
             "type": "mouseDown",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 16.85,
+            "at": 30.88,
             "type": "mouseUp",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 32.97,
+            "at": 65.45,
             "type": "mouseMove",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 33.02,
+            "at": 65.54,
             "type": "mouseDown",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 33.06,
+            "at": 65.62,
             "type": "mouseUp",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           }
         ],
         "beforeInputEvents": [],
         "commands": [
           {
             "type": "mouseMoved",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 16.65,
-            "replyRel": 17.03
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 30.42,
+            "replyRel": 31.6
           },
           {
             "type": "mousePressed",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 16.74,
-            "replyRel": 17.31
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 30.66,
+            "replyRel": 32.28
           },
           {
             "type": "mouseReleased",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 16.83,
-            "replyRel": 17.37
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 30.86,
+            "replyRel": 32.37
           },
           {
             "type": "mouseMoved",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 32.91,
-            "replyRel": 33.14
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 65.33,
+            "replyRel": 66.11
           },
           {
             "type": "mousePressed",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 33,
-            "replyRel": 33.32
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 65.5,
+            "replyRel": 67.08
           },
           {
             "type": "mouseReleased",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 33.04,
-            "replyRel": 33.54
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 65.57,
+            "replyRel": 67.28
           }
         ],
         "attributed": {
@@ -853,37 +853,37 @@
         "attributedEvents": [
           {
             "type": "mouseMove",
-            "at": 13.1,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 39.06,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           },
           {
             "type": "mouseDown",
-            "at": 13.17,
+            "at": 39.2,
             "x": 63,
-            "y": 87,
+            "y": 86,
             "attributed": "agent"
           },
           {
             "type": "mouseUp",
-            "at": 13.19,
+            "at": 39.23,
             "x": 63,
-            "y": 87,
+            "y": 86,
             "attributed": "human"
           },
           {
             "type": "mouseDown",
-            "at": 13.23,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 39.29,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "human"
           },
           {
             "type": "mouseUp",
-            "at": 13.27,
-            "x": 63.119998931884766,
-            "y": 86.5,
+            "at": 39.37,
+            "x": 63.130001068115234,
+            "y": 86.25,
             "attributed": "agent"
           }
         ],
@@ -896,110 +896,110 @@
         ],
         "inputEvents": [
           {
-            "at": 13.11,
+            "at": 39.07,
             "type": "mouseMove",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 13.18,
+            "at": 39.2,
             "type": "mouseDown",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           },
           {
-            "at": 13.2,
+            "at": 39.24,
             "type": "mouseUp",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           },
           {
-            "at": 13.23,
+            "at": 39.3,
             "type": "mouseDown",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 13.27,
+            "at": 39.38,
             "type": "mouseUp",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           }
         ],
         "beforeMouseEvents": [
           {
-            "at": 13.1,
+            "at": 39.06,
             "type": "mouseMove",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 13.17,
+            "at": 39.2,
             "type": "mouseDown",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           },
           {
-            "at": 13.19,
+            "at": 39.23,
             "type": "mouseUp",
             "x": 63,
-            "y": 87,
-            "globalX": 868,
-            "globalY": 165
+            "y": 86,
+            "globalX": 1072,
+            "globalY": 207
           },
           {
-            "at": 13.23,
+            "at": 39.29,
             "type": "mouseDown",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           },
           {
-            "at": 13.27,
+            "at": 39.37,
             "type": "mouseUp",
-            "x": 63.119998931884766,
-            "y": 86.5,
-            "globalX": 868.1199951171875,
-            "globalY": 164.5
+            "x": 63.130001068115234,
+            "y": 86.25,
+            "globalX": 1072.1300048828125,
+            "globalY": 207.25
           }
         ],
         "beforeInputEvents": [],
         "commands": [
           {
             "type": "mouseMoved",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 13.02,
-            "replyRel": 13.42
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 38.92,
+            "replyRel": 39.7
           },
           {
             "type": "mousePressed",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 13.14,
-            "replyRel": 13.83
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 39.12,
+            "replyRel": 40.71
           },
           {
             "type": "mouseReleased",
-            "x": 63.12,
-            "y": 86.5,
-            "sendRel": 13.24,
-            "replyRel": 13.93
+            "x": 63.13,
+            "y": 86.25,
+            "sendRel": 39.33,
+            "replyRel": 40.89
           }
         ],
         "attributed": {
@@ -1016,23 +1016,23 @@
         "attributedEvents": [
           {
             "type": "mouseMove",
-            "at": 12.94,
-            "x": 78.9124984741211,
-            "y": 108.1875,
+            "at": 17.67,
+            "x": 78.4000015258789,
+            "y": 107.6875,
             "attributed": "agent"
           },
           {
             "type": "mouseDown",
-            "at": 13.07,
-            "x": 78.9124984741211,
-            "y": 108.1875,
+            "at": 17.79,
+            "x": 78.4000015258789,
+            "y": 107.6875,
             "attributed": "agent"
           },
           {
             "type": "mouseUp",
-            "at": 13.14,
-            "x": 78.9124984741211,
-            "y": 108.1875,
+            "at": 17.84,
+            "x": 78.4000015258789,
+            "y": 107.6875,
             "attributed": "agent"
           }
         ],
@@ -1043,78 +1043,78 @@
         ],
         "inputEvents": [
           {
-            "at": 12.96,
+            "at": 17.71,
             "type": "mouseMove",
-            "x": 78.9124984741211,
-            "y": 108.1875,
-            "globalX": 883.9124755859375,
-            "globalY": 186.1875
+            "x": 78.4000015258789,
+            "y": 107.6875,
+            "globalX": 1087.4000244140625,
+            "globalY": 228.6875
           },
           {
-            "at": 13.07,
+            "at": 17.8,
             "type": "mouseDown",
-            "x": 78.9124984741211,
-            "y": 108.1875,
-            "globalX": 883.9124755859375,
-            "globalY": 186.1875
+            "x": 78.4000015258789,
+            "y": 107.6875,
+            "globalX": 1087.4000244140625,
+            "globalY": 228.6875
           },
           {
-            "at": 13.14,
+            "at": 17.84,
             "type": "mouseUp",
-            "x": 78.9124984741211,
-            "y": 108.1875,
-            "globalX": 883.9124755859375,
-            "globalY": 186.1875
+            "x": 78.4000015258789,
+            "y": 107.6875,
+            "globalX": 1087.4000244140625,
+            "globalY": 228.6875
           }
         ],
         "beforeMouseEvents": [
           {
-            "at": 12.94,
+            "at": 17.67,
             "type": "mouseMove",
-            "x": 78.9124984741211,
-            "y": 108.1875,
-            "globalX": 883.9124755859375,
-            "globalY": 186.1875
+            "x": 78.4000015258789,
+            "y": 107.6875,
+            "globalX": 1087.4000244140625,
+            "globalY": 228.6875
           },
           {
-            "at": 13.07,
+            "at": 17.79,
             "type": "mouseDown",
-            "x": 78.9124984741211,
-            "y": 108.1875,
-            "globalX": 883.9124755859375,
-            "globalY": 186.1875
+            "x": 78.4000015258789,
+            "y": 107.6875,
+            "globalX": 1087.4000244140625,
+            "globalY": 228.6875
           },
           {
-            "at": 13.14,
+            "at": 17.84,
             "type": "mouseUp",
-            "x": 78.9124984741211,
-            "y": 108.1875,
-            "globalX": 883.9124755859375,
-            "globalY": 186.1875
+            "x": 78.4000015258789,
+            "y": 107.6875,
+            "globalX": 1087.4000244140625,
+            "globalY": 228.6875
           }
         ],
         "beforeInputEvents": [],
         "commands": [
           {
             "type": "mouseMoved",
-            "x": 63.13,
-            "y": 86.55,
-            "sendRel": 12.85,
-            "replyRel": 13.31
+            "x": 62.72,
+            "y": 86.15,
+            "sendRel": 17.51,
+            "replyRel": 18.59
           },
           {
             "type": "mousePressed",
-            "x": 63.13,
-            "y": 86.55,
-            "sendRel": 13.01,
-            "replyRel": 13.57
+            "x": 62.72,
+            "y": 86.15,
+            "sendRel": 17.75,
+            "replyRel": 21.24
           },
           {
             "type": "mouseReleased",
-            "x": 63.13,
-            "y": 86.55,
-            "sendRel": 13.1,
-            "replyRel": 13.97
+            "x": 62.72,
+            "y": 86.15,
+            "sendRel": 17.81,
+            "replyRel": 21.4
           }
         ],
         "attributed": {
@@ -1124,7 +1124,7 @@
         },
         "pointAtZoom": {
           "x": 63,
-          "y": 87
+          "y": 86
         }
       }
     ],
@@ -1224,6 +1224,6 @@
         "counts": {}
       }
     ],
-    "totalMs": 3503.6
+    "totalMs": 3749.1
   }
 }
