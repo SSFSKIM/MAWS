@@ -8,10 +8,10 @@
 import { Popover } from 'radix-ui';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { FRESHNESS, useRestingContext } from '../../sessions/observed'; // P2-A
+import { FRESHNESS, useDrivenContext, useRestingContext } from '../../sessions/observed'; // P2-A
 import { ContextPopoverBody } from '../../statusline/ContextPopover';
 import { tokens } from '../../statusline/format';
-import { useLaneAContext } from '../../stores/lane-a'; // P5 O9 M5
+import { useTerminalRecords } from '../../lane-a/terminal-records';
 import { useSessions } from '../../stores/sessions';
 import { Tip } from '../../ui/tip';
 import { CHIP, focusPopoverItself } from './chip-style';
@@ -38,7 +38,9 @@ export function contextRingOf(context: Context | null, used: number | null = nul
 }
 
 export function ContextRing({ appSessionId }: { appSessionId: AppSessionId }) {
-  const record = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId) ?? null);
+  const own = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId) ?? null);
+  const theirs = useTerminalRecords((s) => s.sessions.get(appSessionId)?.record ?? null); // a terminal's on another machine
+  const record = own ?? theirs;
   return record ? <Ring record={record} /> : null;
 }
 
@@ -50,7 +52,7 @@ function Ring({ record }: { record: SessionRecord }) {
   // writes every sample the digest folds), which carries no time; the digest's stands only when the host kept none.
   const resting = useRestingContext(appSessionId, { enabled: !live, sampled });
   const [open, setOpen] = useOpenWhileShown();
-  const driven = useLaneAContext(appSessionId); // P5 O9 M5
+  const driven = useDrivenContext(appSessionId); // P5 O9 M5
   const shown = live ? null : (driven ?? resting);
   const ring = shown ? contextRingOf(shown.window, shown.totalTokens) : contextRingOf(live ? sampled : null);
   const at = live || driven ? null : (resting?.at ?? null);

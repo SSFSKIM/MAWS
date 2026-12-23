@@ -13,8 +13,7 @@ import { PAUSED_COPY } from '../composer/queue/QueueList';
 import { useSessionQueue } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
 import { compactSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
-import { useLaneAContext } from '../stores/lane-a'; // P5 O9 M5
-import { FRESHNESS } from '../sessions/observed'; // P5 O9 M5
+import { FRESHNESS, useDrivenContext } from '../sessions/observed'; // P5 O9 M5
 import { CONTEXT_POPOVER } from '../statusline/copy';
 import { present as presentContext } from './ContextWidget';
 import { COMPACT, CONTEXT, FRAME, WIDGET_TITLE } from './copy';
@@ -28,7 +27,7 @@ export function CompactWidget({ appSessionId, args, close }: { appSessionId: App
   // usage, and its compact control's reason is what blocks it (the bridge keeps no MAWS queue)
   const controls = useSessionControls(appSessionId);
   const driven = controls !== null && controls.turn() !== null ? controls.capability('compact') : null;
-  const drivenContext = useLaneAContext(appSessionId);
+  const drivenContext = useDrivenContext(appSessionId);
   const drivenWindow = drivenContext?.window ?? null;
   const read = useEngineRead('session.getContextUsage', { appSessionId, detail: 'summary' }, { enabled: driven === null });
   const status = useSessions((s) => s.engine.get(appSessionId) ?? null);

@@ -1,7 +1,6 @@
 import type { AppSessionId } from '@shared/graph/ids';
-import { FRESHNESS, useRestingContext } from '../../sessions/observed';
+import { FRESHNESS, useDrivenContext, useRestingContext } from '../../sessions/observed';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
-import { useLaneAContext } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 import { CONTEXT_POPOVER } from '../../statusline/copy';
@@ -28,7 +27,7 @@ export function Context({ appSessionId, directory, fold }: { appSessionId: AppSe
   const resting = useRestingContext(appSessionId, { enabled: !live, sampled });
   // a terminal session's is what its engine says through the bridge, as the composer's ring draws it (ContextRing.tsx); its
   // tokens alone while the window in force is not known
-  const bridged = useLaneAContext(appSessionId);
+  const bridged = useDrivenContext(appSessionId);
   const driven = live ? null : bridged;
   const said = driven ?? resting;
   const figures = said ? (said.window ? { totalTokens: said.totalTokens, ...said.window } : null) : live ? sampled : null;

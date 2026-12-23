@@ -14,6 +14,7 @@ import { EffortSchema, type Effort } from '@shared/engine/launch-spec';
 import { PermissionModeSchema, type PermissionMode } from '@shared/graph/enums';
 import type { OpenFile } from '@shared/fs/read-tail';
 import { bareModel } from '@shared/sessions/model-label';
+import type { ContextWindow } from '../../engine-host/context-window';
 import { scanBack } from './scan-back';
 
 export const TRANSCRIPT_FACTS_BYTES = 4 * 1024 * 1024;
@@ -151,15 +152,15 @@ export class TranscriptFactsReader {
 }
 
 /** The facts as the observed ones, `window` being where the session's context ends for its model, null while not known. */
-export function observedOf(facts: TranscriptFacts, window: number | null): Pick<ObservedFacts, 'engineVersion' | 'model' | 'effort' | 'mode' | 'contextUsage'> {
+export function observedOf(facts: TranscriptFacts, window: ContextWindow | null): Pick<ObservedFacts, 'engineVersion' | 'model' | 'effort' | 'mode' | 'contextUsage'> {
   const fact = <T>(known: At<T> | null): Fact<T> => known && { ...known, launchId: TRANSCRIPT_LAUNCH };
   const tokens = facts.context?.value.tokens ?? null;
-  const maxTokens = window !== null && tokens !== null && tokens <= window ? window : 0; // more than it holds: not this session's
+  const { maxTokens, autoCompactThreshold } = window !== null && tokens !== null && tokens <= window.maxTokens ? window : { maxTokens: 0, autoCompactThreshold: null }; // more than it holds: not this session's
   return {
     engineVersion: fact(facts.version),
     model: fact(facts.model),
     effort: fact(facts.effort),
     mode: fact(facts.mode),
-    contextUsage: tokens === null ? null : fact({ value: { percent: maxTokens === 0 ? 0 : (tokens / maxTokens) * 100, totalTokens: tokens, maxTokens, autoCompactThreshold: null }, at: facts.context!.at }),
+    contextUsage: tokens === null ? null : fact({ value: { percent: maxTokens === 0 ? 0 : (tokens / maxTokens) * 100, totalTokens: tokens, maxTokens, autoCompactThreshold }, at: facts.context!.at }),
   };
 }

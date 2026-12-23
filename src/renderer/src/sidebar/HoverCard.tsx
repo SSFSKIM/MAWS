@@ -56,7 +56,8 @@ import { displayTitle } from '../sessions/title';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { useCompactingSince } from '../stores/compacting'; // UX wave U3b (M4)
 import { COMPACTING_SESSION } from '../transcript/model/copy'; // UX wave U3b (M4)
-import { useLaneAContext, useLaneAState } from '../stores/lane-a'; // P5 O9 M5
+import { useDrivenContext } from '../sessions/observed';
+import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { SidebarInteractionContext } from './interaction';
 import { CARD } from './copy';
 import { requestWords } from '../triage/copy';
@@ -307,7 +308,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   const machine = useMachineMark(appSessionId);
   const controlled = useSessionControls(appSessionId) !== null; // P5 O9 M4: a session held elsewhere takes no reply
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
-  const terminalContext = useLaneAContext(appSessionId);
+  const terminalContext = useDrivenContext(appSessionId);
   const compacting = useCompactingSince(appSessionId) !== null; // UX wave U3b (M4)
   const atRest = useContext(OpenedByKeyboard);
   const placed = useListing(appSessionId);

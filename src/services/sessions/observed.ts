@@ -7,12 +7,13 @@ import { emptyObservedFacts, mergeObservedFacts, type ObservedFactsAnswer } from
 import type { AppSessionId } from '@shared/graph/ids';
 import type { HostDispatch } from '@shared/host/host-supervisor';
 import type { ServicesBus } from '@shared/spine/bus';
+import type { ContextWindow } from '../../engine-host/context-window';
 import { hostCall } from './context';
 import { observedOf, TranscriptFactsReader } from './transcript-facts';
 
 export interface TranscriptSource {
   pathOf(appSessionId: AppSessionId): Promise<string | null>;
-  windowOf(appSessionId: AppSessionId, model: string): Promise<number | null>; // where a context of `model` ends there, by the machine's settings
+  windowOf(appSessionId: AppSessionId, model: string): Promise<ContextWindow | null>; // where a context of `model` ends there, by the machine's settings
   cost(appSessionId: AppSessionId, totalUsd: number): void; // the facts' wire shape holds no cost: the session's digest does
 }
 

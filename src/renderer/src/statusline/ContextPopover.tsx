@@ -10,9 +10,8 @@
 import type { SessionRecord } from '@shared/graph/session';
 import type { GetContextUsageResponse } from '@shared/wire/control';
 import { compactSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
-import { useLaneAContext } from '../stores/lane-a'; // P5 O9 M5
 import { useCommand } from '../ipc/query';
-import { FRESHNESS, useRestingContext } from '../sessions/observed'; // P2-A
+import { FRESHNESS, useDrivenContext, useRestingContext } from '../sessions/observed'; // P2-A
 import { useSessionCatalog } from '../stores/catalog';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
@@ -67,6 +66,7 @@ function Breakdown({ usage }: { usage: GetContextUsageResponse }) {
 export function ContextPopoverBody({ record, close }: { record: SessionRecord; close: () => void }) {
   const id = record.appId;
   const live = useSessions((s) => s.engine.get(id)?.process === 'ready');
+  const held = useSessions((s) => s.records.has(id)); // not a terminal's on another machine, which nothing here starts
   const digest = useSessions((s) => s.digests.get(id)?.context ?? null);
   const usage = useCommand('session.getContextUsage', { appSessionId: id, detail: 'full' }, { enabled: live, staleTime: 10_000 });
   const resting = useRestingContext(id, { enabled: !live, sampled: digest }); // P2-A
@@ -74,7 +74,7 @@ export function ContextPopoverBody({ record, close }: { record: SessionRecord; c
   // P5 O9 M5: a terminal session driven through its bridge: the bridge's latest usage, and its compact control
   const controls = useSessionControls(id);
   const driven = controls !== null && controls.turn() !== null;
-  const drivenContext = useLaneAContext(id);
+  const drivenContext = useDrivenContext(id);
   const drivenReading = drivenContext?.answer ?? null; // the engine's own breakdown, through the bridge
   const compactable = driven ? controls.capability('compact').available : live && catalog.commands.some((c) => c.name === 'compact') && !catalog.terminalOnly.includes('compact');
 
@@ -87,7 +87,7 @@ export function ContextPopoverBody({ record, close }: { record: SessionRecord; c
   const reading = (context: { percent: number; maxTokens: number }) => `${Math.round(context.percent)}% of ${tokens(context.maxTokens)} used`;
   let body;
   if (driven && drivenReading) body = <Breakdown usage={drivenReading} />; // P5 O9 M5
-  else if (driven && drivenContext) body = <p className="text-fg-muted">{CONTEXT_POPOVER.used(tokens(drivenContext.totalTokens))}</p>;
+  else if (driven && drivenContext) body = <p className="text-fg-muted">{drivenContext.window ? reading(drivenContext.window) : CONTEXT_POPOVER.used(tokens(drivenContext.totalTokens))}</p>;
   else if (live && usage.data) body = <Breakdown usage={usage.data} />; // P2-A: a cached full read is a live view; dormant, the dated reading below
   else if (!live && resting)
     body = (
@@ -105,7 +105,7 @@ export function ContextPopoverBody({ record, close }: { record: SessionRecord; c
       {body}
       {live && usage.isError && digest === null && <p className="text-ui-sm text-fg-muted">{usage.error.message}</p>}
       {/* P2-A M3: not live, the owner's Refresh starts the session; the host samples the context at ready and the full read follows */}
-      {!live && !driven && <DormantGesture appSessionId={id} label={FRAME.refresh} />}{/* P2-A */}
+      {!live && !driven && held && <DormantGesture appSessionId={id} label={FRAME.refresh} />}{/* P2-A */}
       {compactable && (
         <button type="button" onClick={() => void compact()} className="self-start rounded-sm border border-border-strong px-2 py-0.5 outline-accent hover:bg-bg-hover focus-visible:outline-2">
           {CONTEXT_POPOVER.compact}

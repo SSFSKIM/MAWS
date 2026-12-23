@@ -3,7 +3,7 @@
 // catalogue lists it headless). The popover's reads and Compact were the status line's ctx field's, ported here.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge, SessionDigest } from '@shared/ipc/schema';
 import { REGISTRY } from '@shared/ipc/registry';
@@ -11,6 +11,9 @@ import { addressingOf } from '@shared/machine/address';
 import { digest, record, status } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
+import { applyRemoteTerminal, resetTerminalRecords } from '../../lane-a/terminal-records';
+import { laneAState } from '../../lane-a/test-support/lane-a-state';
+import { applyLaneAState, noteLaneAUsage, resetLaneAStore } from '../../stores/lane-a';
 import { resetCatalogStore } from '../../stores/catalog';
 import { useSessions } from '../../stores/sessions';
 import { resetShellStores } from '../../test-support/shell-stores';
@@ -225,6 +228,38 @@ describe('the context ring of a session with no live process', () => {
     mountWith('exited', { 'session.observedFacts': observed({ value: { ...twelve, percent: 14 }, at: twoHoursAgo, launchId: 'L1' }) });
     await settle();
     expect(ring().getAttribute('aria-label')).toBe(`Context window 14% full of 200k · Last reading, ${REL.ago(2, 'hour')}`);
+  });
+
+  // A terminal's bridge pushes the tokens and the most the model can hold, never the window its settings give it: until the
+  // engine's reading is in, or where the bridge serves none, that is worked out by the session's machine
+  it('a terminal session driven through its bridge takes the window its machine works out, for the model it runs now', async () => {
+    const said = (model: string) => ({ ...observed({ value: { percent: 40, totalTokens: 220_000, maxTokens: 550_000, autoCompactThreshold: 517_000 }, at: new Date().toISOString(), launchId: 'transcript' }), launches: [], model: { value: model, at: new Date().toISOString(), launchId: 'transcript' } });
+    const drive = async (model: string) => {
+      mountExited(said(model));
+      act(() => {
+        useSessions.setState({ engine: new Map() });
+        applyLaneAState(A, laneAState(A, { model: 'claude-opus-5-6' }));
+        noteLaneAUsage(A, { context: { tokens: 275_000, percent: 28, window: 1_000_000 }, cost: null });
+      });
+      await settle();
+    };
+    onTestFinished(() => resetLaneAStore());
+    await drive('claude-opus-5-6[1m]');
+    expect(ring().getAttribute('aria-label')).toBe('Context window 50% full of 550k');
+    cleanup();
+    await drive('claude-haiku-5-5'); // what it ran before a /model: another model's window
+    expect(ring().getAttribute('aria-label')).toBe('Context window · 275k tokens used');
+  });
+
+  it('a session a terminal holds on another machine has a ring too', async () => {
+    mountExited(observed({ value: { ...twelve }, at: new Date().toISOString(), launchId: 'transcript' }));
+    act(() => useSessions.setState({ records: new Map(), engine: new Map(), digests: new Map() }));
+    await settle();
+    expect(screen.queryByRole('button', { name: /^Context window/ })).toBeNull();
+    act(() => applyRemoteTerminal({ appSessionId: A, standing: 'held', record: pageRecord() }));
+    onTestFinished(() => resetTerminalRecords());
+    await settle();
+    expect(ring().getAttribute('data-context-ring')).toBe('12');
   });
 
   it('an exited ring whose host kept no reading keeps the digest’s sample; a live one reads no facts', async () => {

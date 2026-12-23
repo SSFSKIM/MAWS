@@ -1,0 +1,27 @@
+The context window an engine gives a model (2026-12-24, engine 2.1.357, macOS; Opus 5.6 also asked on 2.1.348)
+
+Question. For a session no MAWS process runs, MAWS knows the model and the machine's settings and has nobody to ask for
+the window. By what rule does the engine work it out, so that src/engine-host/context-window.ts can say the same?
+
+Method. One launch per model (`-p --input-format stream-json --output-format stream-json --model <id>`), an empty
+profile whose settings.json holds only the case's keys, ANTHROPIC_BASE_URL at a closed port, then `initialize` and
+`get_context_usage`, whose `maxTokens`, `autoCompactThreshold` and `isAutoCompactEnabled` are below. No request reaches
+a model. (`set_model` cannot be used for this: it checks the model over the network and is refused.)
+
+Opus 5.6 (claude-opus-5-6), by what is set:
+  nothing                                      1,000,000   compacts at 967,000
+  autoCompactWindow 550000                       550,000   517,000
+  autoCompactWindow 150000                       150,000   117,000
+  the first, CLAUDE_CODE_MAX_OUTPUT_TOKENS 8000  550,000   529,000   (window - min(output limit, 20,000) - 13,000)
+  the first, CLAUDE_CODE_DISABLE_1M_CONTEXT 1    200,000   167,000
+  the first, autoCompactEnabled false          1,000,000   none; the same for DISABLE_AUTO_COMPACT and DISABLE_COMPACT
+  the first, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE     550,000   517,000   (no effect)
+
+By model, with autoCompactWindow far above it, so that the figure is the model's own window:
+  1,000,000  opus-5-6, 5-5, 5-1, 5, 4-8, 4-7; sonnet-5-6, 5-5, 5; haiku-5-5; fable-5-2, 5-1, 5; any id with [1m]
+    200,000  opus-4-6, opus-4-5-20251101, sonnet-4-6, sonnet-4-5-20250929, sonnet-4-20250514, haiku-4-5-20251001,
+             3-7-sonnet
+  1,000,000  an id the engine does not know (claude-opus-9, claude/neon), and CLAUDE_CODE_MAX_CONTEXT_TOKENS where that
+             is set, which changes nothing for the models it knows
+
+So the tag no longer decides: since 2.1.354 transcripts name the model asked for without it.

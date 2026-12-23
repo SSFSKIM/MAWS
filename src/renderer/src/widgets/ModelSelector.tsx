@@ -17,14 +17,14 @@ import { aliasOf, DEFAULT_ROW, EFFORT_WORDS, modelAsk, rowFor, titleOf } from '@
 import { useSetupIntent, type ModelListOrigin } from '../composer/setup-intent';
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { availabilityRefusal, useAvailability } from '../sessions/availability'; // P2-A
-import { FRESHNESS, useObservedFacts } from '../sessions/observed'; // P2-A
+import { FRESHNESS, useDrivenContext, useObservedFacts } from '../sessions/observed'; // P2-A
 import { NOT_YET } from '../composer/submit/submit-state'; // P2-A
 import { routeOf, useModelCatalogue } from '../composer/list-models'; // P2-A
 import { isStarting, listedModelsOf, rememberListedModels, setChipView, useComposerStore } from '../stores/composer';
 import { digitOf } from '../statusline/ModeMenu'; // UX wave U4a M5: the menus' one digit rule
 import { useSessions } from '../stores/sessions';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
-import { readMachineModels, useLaneAContext, useLaneAState } from '../stores/lane-a'; // P5 O9 M5
+import { readMachineModels, useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M5
 import { rowRunning } from '../session/controls/lane-a';
 import { tokens } from '../statusline/format';
@@ -417,10 +417,10 @@ function LastKnownList({ at }: { at: string | null }) {
 
 // The context window in force in a running session, as its engine last said it; null for one that runs nothing. Both
 // belong to the model that runs: the engine host samples again as the model changes, and a terminal's reading of another
-// model says no window (`laneAContextOf`).
+// model says no window (`useDrivenContext`).
 function useWindowInForce(appSessionId: AppSessionId): number | null {
   const live = useSessions((s) => (s.engine.get(appSessionId)?.process === 'ready' ? (s.digests.get(appSessionId)?.context?.maxTokens ?? null) : null));
-  const terminal = useLaneAContext(appSessionId)?.window?.maxTokens ?? null;
+  const terminal = useDrivenContext(appSessionId)?.window?.maxTokens ?? null;
   return live ?? terminal;
 }
 

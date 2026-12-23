@@ -86,13 +86,14 @@ describe('TranscriptFactsReader', () => {
 });
 
 describe('observedOf', () => {
+  const WINDOW = { maxTokens: 550_000, autoCompactThreshold: 517_000 };
   const facts = async (tokens: number) => {
     writeFileSync(path, lines(assistant(1, tokens)));
     return (await new TranscriptFactsReader().read(path))!;
   };
   it('gives the share of the window in force, and the tokens alone where it is not known or cannot be the session’s', async () => {
-    expect(observedOf(await facts(55_000), 550_000).contextUsage).toEqual({ value: { percent: 10, totalTokens: 55_000, maxTokens: 550_000, autoCompactThreshold: null }, at: at(1), launchId: 'transcript' });
+    expect(observedOf(await facts(55_000), WINDOW).contextUsage).toEqual({ value: { percent: 10, totalTokens: 55_000, ...WINDOW }, at: at(1), launchId: 'transcript' });
     expect(observedOf(await facts(55_000), null).contextUsage?.value).toMatchObject({ percent: 0, totalTokens: 55_000, maxTokens: 0 });
-    expect(observedOf(await facts(700_000), 550_000).contextUsage?.value).toMatchObject({ maxTokens: 0 });
+    expect(observedOf(await facts(700_000), WINDOW).contextUsage?.value).toMatchObject({ maxTokens: 0 });
   });
 });

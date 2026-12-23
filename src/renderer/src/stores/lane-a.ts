@@ -310,14 +310,15 @@ const runningModel = (state: LaneAState | undefined, catalog: LaneACatalog | und
   return (catalog?.models as Catalog['models'] | undefined)?.aliases[set] ?? set;
 };
 // An id without its context tag and date, which one report of a model has and another leaves off.
-const plainModel = (id: string): string => bareModel(id).replace(/-\d{8}$/, '');
+export const plainModel = (id: string): string => bareModel(id).replace(/-\d{8}$/, '');
 export const laneARunningModel = (s: Pick<LaneAStore, 'states' | 'catalogs'>, appSessionId: AppSessionId): string | null => runningModel(s.states.get(appSessionId), s.catalogs.get(appSessionId));
 
 // How full a terminal session's context is: the tokens in it, and the window in force with where it compacts, once the
 // engine's reading gave them. The one rule for every place that shows either: what is said belongs to the session while its
 // terminal's bridge drives it, to the conversation as it stands (a compaction or another holder forgets both,
 // `forgetLaneAContext`) and to the model it runs now. So the window, and the engine's answer it came with, are null while
-// no reading of that model is in, and on a bridge that serves none: the pushed `window` and `percent` are of the most the
+// no reading of that model is in, and on a bridge that serves none (a surface then has it worked out by the session's
+// machine: `useDrivenContext`, ../sessions/observed.ts): the pushed `window` and `percent` are of the most the
 // model can hold, which is not where the session's context ends.
 export interface LaneAContext {
   totalTokens: number;

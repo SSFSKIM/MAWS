@@ -110,8 +110,7 @@ import { registerObservedFacts } from './sessions/observed';
 import { readRecentTurns } from './sessions/recent-turns';
 import { ReplaySeam } from './sessions/replay-seam';
 import { readRestoredCost } from './sessions/restored-cost';
-import { withEffectiveWindows } from '../engine-host/context-window';
-import { effectiveWindowOf } from '@shared/sessions/models';
+import { contextWindowOf } from '../engine-host/context-window';
 import { SessionService } from './sessions/service';
 import { prestartSwitchedOn } from './sessions/prestart'; // ticket 851, M3
 import { engineHostSettled, registerSessionServiceHandlers } from './sessions/service-register';
@@ -877,8 +876,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     pathOf: async (appSessionId) => (index.unavailable === null ? transcriptOfRecord(index.sessions, appSessionId, await engineEnv) : null),
     windowOf: async (appSessionId, model) => {
       const cwd = index.sessions.get(appSessionId)?.directory || null;
-      const [row] = await withEffectiveWindows([{ value: model }], { env: await engineEnv, cwd, systemRoot: data.systemRoot });
-      return effectiveWindowOf(row!);
+      return contextWindowOf(model, { env: await engineEnv, cwd, systemRoot: data.systemRoot });
     },
     cost: (appSessionId, totalUsd) => sessions.model.recordedCost(appSessionId, totalUsd),
   });

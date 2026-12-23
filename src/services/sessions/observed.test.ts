@@ -41,10 +41,10 @@ describe('session.observedFacts in main', () => {
     const dispatch: HostDispatch = async () => ({ ok: true, value: host }) as CommandResult<CommandName>;
     const said = { model: { value: 'claude-opus-5-6[1m]', at: late }, effort: null, version: { value: '2.1.357', at: late }, mode: null, context: { value: { tokens: 55_000 as number | null, model: 'claude-opus-5-6[1m]' }, at: late }, costUsd: 4 };
     const costs: unknown[] = [];
-    const source = { pathOf: async () => '/t.jsonl', windowOf: async (_: AppSessionId, model: string) => (model === 'claude-opus-5-6[1m]' ? 550_000 : null), cost: (...args: unknown[]) => void costs.push(args), reader: { read: async () => said } as unknown as TranscriptFactsReader };
+    const source = { pathOf: async () => '/t.jsonl', windowOf: async (_: AppSessionId, model: string) => (model === 'claude-opus-5-6[1m]' ? { maxTokens: 550_000, autoCompactThreshold: 517_000 } : null), cost: (...args: unknown[]) => void costs.push(args), reader: { read: async () => said } as unknown as TranscriptFactsReader };
     expect(await observedFactsOf(dispatch, ID, () => {}, source)).toMatchObject({
       launches: ['L1'], complete: true, engineVersion: { value: '2.1.357' }, model: { value: 'claude-opus-5-6[1m]', at: late, launchId: 'transcript' }, outputStyle: { value: 'Explanatory' },
-      contextUsage: { value: { percent: 10, totalTokens: 55_000, maxTokens: 550_000 }, at: late },
+      contextUsage: { value: { percent: 10, totalTokens: 55_000, maxTokens: 550_000, autoCompactThreshold: 517_000 }, at: late },
     });
     expect(costs).toEqual([[ID, 4]]);
     said.context.value.tokens = null; // compacted in the terminal: the host's older sample is of a conversation that is gone

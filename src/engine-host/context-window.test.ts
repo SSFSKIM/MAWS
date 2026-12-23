@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { effectiveWindowOf } from '@shared/sessions/models';
-import { withEffectiveWindows } from './context-window';
+import { contextWindowOf, withEffectiveWindows } from './context-window';
 import { catalogueKey, effectiveBaseUrl } from './models-cache';
 import { managedSettingsDir } from './session-start-hooks';
 
@@ -36,9 +36,9 @@ const MAPPED = { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6[1m]' };
 const windows = async (env: Record<string, string> = {}) =>
   Object.fromEntries((await withEffectiveWindows(MODELS, { env: { HOME: home, ...env }, cwd: project, systemRoot: root })).map((m) => [m.value, effectiveWindowOf(m)]));
 
-it('gives a model asked for with the 1M context the configured window, and says nothing of one whose own window is not known', async () => {
+it('gives a Claude model the configured window, asked for with the 1M context or not, and says nothing of a gateway’s whose own window is not known', async () => {
   await settings(home, { autoCompactWindow: 550_000, env: { ...MAPPED, CLAUDE_CODE_MAX_CONTEXT_TOKENS: '500000' } });
-  expect(await windows()).toEqual({ default: 550_000, opus: 550_000, sonnet: 550_000, haiku: null, 'claude/vendor/long[1m]': 550_000, 'claude/plain': null });
+  expect(await windows()).toEqual({ default: 550_000, opus: 550_000, sonnet: 550_000, haiku: 550_000, 'claude/vendor/long[1m]': 550_000, 'claude/plain': null });
 });
 
 it('says nothing where no window is configured: the engine then chooses its own', async () => {
@@ -63,13 +63,29 @@ it('takes the environment’s window over every setting, as the engine reads it,
   }
 });
 
-it('gives the model’s own window with auto-compact off, and nothing where the 1M context or compaction is turned off', async () => {
+it('gives the model’s own window with auto-compact off, and 200,000 where the 1M context is turned off', async () => {
   await settings(home, { autoCompactWindow: 550_000, autoCompactEnabled: false });
-  expect(await windows()).toMatchObject({ sonnet: 1_000_000, haiku: null });
+  expect(await windows()).toMatchObject({ sonnet: 1_000_000, haiku: 1_000_000, 'claude/plain': null });
   await settings(home, { autoCompactWindow: 550_000 });
-  expect((await windows({ CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' })).sonnet).toBeNull();
-  expect((await windows({ DISABLE_COMPACT: '1' })).sonnet).toBeNull();
+  expect(await windows({ CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' })).toMatchObject({ sonnet: 200_000, 'claude/vendor/long[1m]': null });
+  expect((await windows({ DISABLE_COMPACT: '1' })).sonnet).toBe(1_000_000);
   expect((await windows({ CLAUDE_CODE_DISABLE_1M_CONTEXT: '0' })).sonnet).toBe(550_000);
+});
+
+// what the installed engine answers for the same settings (spikes/protocol-probe/findings-context-window.txt)
+it('says where a session’s context ends and compacts, as the engine answers it', async () => {
+  await settings(home, { autoCompactWindow: 550_000 });
+  const of = (model: string, env: Record<string, string> = {}) => contextWindowOf(model, { env: { HOME: home, ...env }, cwd: project, systemRoot: root });
+  expect(await of('claude-opus-5-6')).toEqual({ maxTokens: 550_000, autoCompactThreshold: 517_000 });
+  expect(await of('claude-opus-5-6', { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8000' })).toEqual({ maxTokens: 550_000, autoCompactThreshold: 529_000 });
+  expect(await of('claude-opus-5-6', { DISABLE_AUTO_COMPACT: '1' })).toEqual({ maxTokens: 1_000_000, autoCompactThreshold: null });
+  for (const short of ['claude-opus-4-6', 'claude-opus-4-5-20251101', 'claude-sonnet-4-20250514', 'claude-haiku-4-5-20251001', 'claude-3-7-sonnet-20250219']) {
+    expect(await of(short), short).toEqual({ maxTokens: 200_000, autoCompactThreshold: 167_000 });
+  }
+  expect((await of('claude-sonnet-4-6[1m]'))?.maxTokens).toBe(550_000);
+  expect(await of('claude-sonnet-4-6', { ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-6[1m]' })).toBeNull(); // either
+  expect((await of('claude-opus-9'))?.maxTokens).toBe(550_000);
+  expect(await of('claude-opus-9', { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '300000' })).toBeNull();
 });
 
 it('takes the managed settings’ environment over the launch’s and every other source’s', async () => {
