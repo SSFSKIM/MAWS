@@ -2,8 +2,8 @@
 // default set of MAWS's tools for a new session, after the launch profile's two rows. A new session's intent starts from
 // it (on this machine, the composer's and `session.spawn`'s alike); a session keeps its own. One row: the four groups,
 // each a switch beside its word, whose fact is its tooltip and description (the word cut's rule 5). The question tool is
-// no choice here since the question sheet's C7 (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): every
-// launch is served the engine's, and a write carries the stored question tool as it was. Documents and Dashboards need
+// no choice here since the question sheet's C7 (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): a
+// new session is served the engine's, and a write carries the stored question tool as it was. Documents and Dashboards need
 // Artifacts: turning Artifacts off turns them off and greys them, their word saying so, and turning it on turns both on
 // (`withArtifacts`). The set is this machine's spine's (`machineSettings.*`, read again whenever the settings change); a
 // spine whose answer carries none predates the choice, and the row is not drawn. An edit is made over the newest choice,
