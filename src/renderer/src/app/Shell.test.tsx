@@ -81,6 +81,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetLibrary(); // a read refused in one test is no other's
   resetSlots();
   offs.splice(0).forEach((off) => off());
 });
