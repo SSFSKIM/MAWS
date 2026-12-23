@@ -51,13 +51,14 @@ function nameTabs(appSessionId: AppSessionId): void {
   const panes = usePaneRosters.getState().rosters.get(appSessionId)?.panes ?? [];
   const named = paneTabs(appSessionId).flatMap(({ id }) => {
     const kept = paneOf(id);
-    const pane = panes.find((entry) => entry.id === kept?.id) ?? kept;
-    return pane === null ? [] : [{ id, pane, title: pane.title || pane.id }];
+    const open = panes.find((entry) => entry.id === kept?.id);
+    const pane = open ?? kept;
+    return pane === null ? [] : [{ id, pane, title: pane.title || pane.id, dialog: open?.closeOnEscape ?? heldBy(id)?.dialog === true }];
   });
   const short = shortNames(named.map(({ title }) => title));
-  named.forEach(({ id, pane, title }, index) => {
+  named.forEach(({ id, pane, title, dialog }, index) => {
     setName(id, { title, by: pane.plugin, short: short[index]! });
-    if (keptTitle(id) !== title) useLayout.getState().setPanelParams(id, { pane: { plugin: pane.plugin, id: pane.id, title } });
+    if (keptTitle(id) !== title || (heldBy(id)?.dialog === true) !== dialog) useLayout.getState().setPanelParams(id, { pane: { plugin: pane.plugin, id: pane.id, title, ...(dialog && { dialog }) } });
   });
 }
 const nameAll = () => spaceKeys(useLayout.getState()).forEach((key) => { const session = sessionOfSpace(key); if (session !== null) nameTabs(session); });

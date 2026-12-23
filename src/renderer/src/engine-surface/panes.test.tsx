@@ -554,6 +554,17 @@ describe('a pane’s tab while its session rests', () => {
     await waitFor(() => expect(mainIds()).not.toContain(one));
   }, 15_000);
 
+  it('goes where it was a question of its command’s, which Escape closes, though its mod would draw it', async () => {
+    const [, two] = await inBothPlaces();
+    push(fake, roster([pane('one', 'One'), { ...pane('two', 'Two'), closeOnEscape: true }]), 5);
+    await quiet();
+    stop();
+    held = roster([pane('one', 'One')]);
+    attach();
+    await act(() => new Promise((resolve) => setTimeout(resolve, PANES_BACK_MS + 500)));
+    expect(paneTabs().map((tab) => tab.id)).not.toContain(two);
+  }, 15_000);
+
   it('goes where the woken engine neither has nor draws its pane, and a pane opened after all takes its spot and its front', async () => {
     const [one, two] = await inBothPlaces();
     stop();

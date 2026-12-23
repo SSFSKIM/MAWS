@@ -1,11 +1,14 @@
 // The panes MAWS keeps though no mod has opened them (mod client repair, 2026-12-23): a pane only a command opens is not
 // opened again by the mod of a session that wakes, yet the engine draws a pane for whoever asks, open or not, its elements
 // act, and it says when that drawing is stale (seen on 2.1.357). So the tab of a pane that rested is asked for, and stays
-// where its mod still draws it, until the person closes it; the engine knows of no such pane, so nothing else is told it
-// (its scroll, its focus: "no such site"). One its mod draws nothing in without its command is gone, as before.
+// where its mod still draws it, until the person closes it. One that Escape closes is a question its command was asking,
+// which went with the engine (cua's `/secret` would draw a field that stores nothing), so it is not kept. The engine knows of no such
+// pane, so nothing else is told it (its scroll, its focus: "no such site"). One its mod draws nothing in without its command is gone, as before.
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
+import { useLayout } from '../stores/layout';
+import { toolRefs } from '../stores/spaces';
 import { askUnmounted, retainSite, siteKey, useSurfaceAnswers, type SiteAddress } from './registry';
 import { drawsEngine } from './tree';
 
@@ -54,10 +57,18 @@ export const unopenedProps = (title: string): Record<string, unknown> => ({ titl
 
 export const heldPane = (address: SiteAddress): Held | undefined => useHeldPanes.getState().get(siteKey(address));
 
+const isDialog = ({ appSessionId, instanceId }: SiteAddress): boolean => {
+  const layout = useLayout.getState();
+  return toolRefs(layout, appSessionId).some(({ id }) => {
+    const pane = (layout.panelParams[id] as { pane?: { id?: string; dialog?: boolean } } | undefined)?.pane;
+    return pane?.id === instanceId && pane.dialog === true;
+  });
+};
+
 /** Asks the session's engine, attached, for a pane no mod has opened there; once for each start of the session. */
 export function holdPane(client: MawsBridge, address: SiteAddress, title: string): void {
   const key = siteKey(address);
-  if (useHeldPanes.getState().has(key)) return;
+  if (useHeldPanes.getState().has(key) || isDialog(address)) return;
   trials.set(key, {
     address,
     release: retainSite(client, address),

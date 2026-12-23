@@ -28,9 +28,9 @@ import { closeRestingPane, SurfaceSite } from './SurfaceSite';
 export const PLUGIN_PANE_TOOL = 'plugin-pane';
 
 // What a tab's params hold is `pane`, the one key an older build reads as a tab that names no pane; `title`, what its tab
-// is called while no engine says.
+// is called while no engine says; `dialog`, that Escape closes it, so it asks something in the middle of its command.
 export interface PluginPaneParams {
-  pane: PaneName & { title?: string };
+  pane: PaneName & { title?: string; dialog?: boolean };
 }
 
 export interface PluginPaneState {
