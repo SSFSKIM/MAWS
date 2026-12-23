@@ -8,9 +8,10 @@
 // hover or focus (always where nothing points, T75), and keeps it while the composer it opens is open (E7).
 // The root keeps the class `transcript-peer` and, for a message between sessions, its `data-peer`, which the live e2e
 // specs and the agents harness select by.
+import { useMemo } from 'react';
 import { peerLabel } from '@shared/engine/peer-envelope';
 import { MESSAGE, messageArrowWords, peerMessageCopy } from '../../model/copy';
-import { deliveryOf, partiesOf, whoOf, withoutAddress } from '../../model/message';
+import { deliveryOf, partiesOf, previewOf, whoOf, withoutAddress } from '../../model/message';
 import { askedAt, newestNaming } from '../../model/newest';
 import { messageWhole, type Row } from '../../model/rows';
 import { useSessions } from '../../../stores/sessions';
@@ -50,7 +51,9 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
   const parties = partiesOf(row);
   const delivery = deliveryOf(row);
   const words = messageWhole(row);
-  const drawn = open ? words : withoutAddress(words); // closed, its line has already said whom it went to
+  // closed, its line has already said whom it went to, and Markdown's marks would stand raw
+  const preview = useMemo(() => (open ? null : previewOf(withoutAddress(words))), [open, words]);
+  const whole = preview === null || preview.map((piece) => piece.text).join('') === words;
   const more = hasMore(words) || (delivery !== null && parties.length > 1);
   const later = asked === null ? 0 : Date.parse(row.at) - Date.parse(asked);
   const reply = peer !== null && peer.replyTo !== null && acts === undefined ? peer.replyTo : null; // Peers M3: a mount that withholds the session's acts draws no Reply
@@ -91,7 +94,9 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
       {delivery?.tone === 'bad' && lone && delivery.why !== null && <p className="transcript-peer-error">{delivery.why}</p>}
       {/* UX wave U3b, landing 2 (decision 27): the one searched part of a message, its words, where it draws them whole
           (find opens the row on its way to a match) */}
-      <p className="transcript-peer-body" onClick={more ? press : undefined} data-find-part={searched && drawn === words ? 'body' : undefined}>{drawn}</p>
+      <p className="transcript-peer-body" onClick={more ? press : undefined} data-find-part={searched && whole ? 'body' : undefined}>
+        {preview === null ? words : preview.map((piece, i) => (piece.code ? <code key={i}>{piece.text}</code> : piece.text))}
+      </p>
       {open && delivery !== null && parties.length > 1 && (
         <ul className="transcript-peer-parties" aria-label="Who got it">
           {parties.map((party, i) => (

@@ -2,6 +2,7 @@
 // and its words without what wraps them. The row, its copy and find read it from here. A message is a SendMessage, one of
 // the sminos plugin's MessageAgent, the brief a SpawnThread started a session with, and every message that arrived.
 import { peerLabel } from '@shared/engine/peer-envelope';
+import { plainPieces, type PlainPiece } from '@shared/owner/plain-line';
 import { MESSAGE } from './copy';
 import type { MessageParty, Row } from './rows';
 import type { Address } from './sminos';
@@ -100,3 +101,27 @@ export function unwrapped(text: string): string {
 const ADDRESSED = /^\s*(?:@[\w./-]+[,:]?\s+)+(?=\S)/;
 /** Its words for the closed row, whose line has already said whom it went to. */
 export const withoutAddress = (text: string): string => text.replace(ADDRESSED, '');
+
+const PREVIEWED = 2000; // characters read for their marks: many times what two lines show
+const FENCE = /^\s*(?:```|~~~)/;
+/** A message's words as its closed row draws them: without the marks Markdown draws with, code told apart as code. */
+export function previewOf(text: string): PlainPiece[] {
+  const cut = text.length <= PREVIEWED ? -1 : text.indexOf('\n', PREVIEWED);
+  const head = cut === -1 ? text.slice(0, text.length <= PREVIEWED ? undefined : PREVIEWED) : text.slice(0, cut);
+  if (!/[`*#[>~_-]|^\s*\d+[.)]/m.test(head)) return [{ text, code: false }];
+  const pieces: PlainPiece[] = [];
+  let fenced = false;
+  let first = true;
+  for (const line of head.split('\n')) {
+    if (FENCE.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (!first) pieces.push({ text: '\n', code: false });
+    first = false;
+    if (fenced) pieces.push({ text: line, code: true });
+    else pieces.push(...plainPieces(line));
+  }
+  const rest = text.slice(head.length);
+  return rest === '' ? pieces : [...pieces, { text: rest, code: false }];
+}

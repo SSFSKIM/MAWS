@@ -265,6 +265,15 @@ describe('the message’s words', () => {
     expect(drawn(container).body).toBe(text);
   });
 
+  it('draws its two lines without Markdown’s marks, what is code as code, and the opened message as it was written', () => {
+    const text = `**Queued**: the \`edited.py\` half, see [the plan](/r/plan.md)\n\`\`\`\nrun --all\n\`\`\`\n${LONG}`;
+    const { container } = renderRow(inbound(text), { storeKey: A });
+    expect(drawn(container).body).toBe(`Queued: the edited.py half, see the plan\nrun --all\n${LONG}`);
+    expect([...container.querySelectorAll('.transcript-peer-body code')].map((code) => code.textContent)).toEqual(['edited.py', 'run --all']);
+    fireEvent.click(opens()!);
+    expect(drawn(container).body).toBe(text);
+  });
+
   it('offers the whole of one line longer than two lines of a narrow column hold, a Korean letter as wide as two', () => {
     for (const [text, offered] of [['a'.repeat(80), false], ['a'.repeat(81), true], ['가'.repeat(40), false], ['가'.repeat(41), true]] as const) {
       renderRow(inbound(text), { storeKey: A });

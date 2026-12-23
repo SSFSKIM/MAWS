@@ -1028,6 +1028,8 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-standing { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; color: var(--fg-faint); font-size: var(--text-ui-sm); }
 .transcript-standing-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .transcript-standing[data-on-pointing] { opacity: 0; }
+/* its room is kept, so nothing moves under the pointer; at a message's end, where it is no hole before the chevron */
+.transcript-peer-line-of > .transcript-standing[data-on-pointing] { order: 1; }
 .transcript-peer:hover .transcript-standing, .transcript-peer:focus-within .transcript-standing, .transcript-cell-line:hover .transcript-standing, .transcript-cell-line:focus-visible .transcript-standing { opacity: 1; }
 /* The name of what a line's call left (a pull request, a task) is a press of its own; its button shows only to the keyboard */
 .transcript-name[data-opens]:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fg-faint); cursor: pointer; }
@@ -1046,6 +1048,7 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-peer-error { margin: 0 0 2px; color: var(--danger); font-size: var(--text-ui-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
 /* The message: its first two lines, pressed for the whole of it */
 .transcript-peer > .transcript-peer-body { display: -webkit-box; max-width: 700px; margin: 1px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.55; overflow-wrap: anywhere; white-space: pre-line; }
+.transcript-peer > .transcript-peer-body > code { font-family: var(--font-mono); font-size: 0.92em; }
 .transcript-peer[data-open] > .transcript-peer-body { display: block; color: var(--fg); white-space: pre-wrap; }
 .transcript-peer-parties { margin: 6px 0 2px; padding: 0; list-style: none; color: var(--fg-muted); font-size: var(--text-ui-sm); }
 .transcript-peer-parties > li { display: flex; align-items: baseline; gap: 8px; min-height: 22px; }
