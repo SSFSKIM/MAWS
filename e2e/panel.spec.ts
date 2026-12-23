@@ -24,8 +24,8 @@ import type { AppSessionId } from '@shared/graph/ids'; // P4-B3
 import { closeScene, launchScene, scratchProject, show, type Scene } from './support/maws-tools'; // P4-B3: the split's float
 import { seedTranscript, transcript } from './support/side-replay'; // P4-B3
 import {
-  closeSideTab, hideSurface, mainTabs, moveSideTab, openSurface, sessionCards, showSessionCards, sideColumn, sideGroup, sideTab, sideTabNames, surface, surfaceRow,
-  unfoldSessionCard,
+  cardFold, cardHeading, cardsLine, cardsOver, cardTitles, closeSideTab, hideSurface, mainTabs, moveSideTab, openSurface, sessionCard, sessionCards, showSessionCards,
+  sideColumn, sideGroup, sideTab, sideTabNames, surface, surfaceRow, unfoldSessionCard, type CardName,
 } from './support/shell';
 
 const DIR_A = '/tmp/maws-harness/a'; // session A's directory in the harness scenario
@@ -105,6 +105,8 @@ interface PanelSession {
   tabs: { id: string; toolId: string; pinned: boolean }[];
   activeTabId: string | null;
 }
+// What A's or B's digest says of its context, which no session of this page reported by itself: with it, a Context card.
+const CONTEXT = { percent: 41, totalTokens: 82_000, maxTokens: 200_000, autoCompactThreshold: null };
 
 // The `#panel` page driven through `window.__maws_harness.panel`, and the profile's layout.json through `layout.get`.
 class PanelPage {
@@ -160,17 +162,19 @@ class PanelPage {
   get summary() {
     return sessionCards(this.page);
   }
-  // UX2: push state lives inside Environment; Sources is embedded in Context rather than a separate panel section. UX wave
-  // U8b (M4): the three folding cards, and no Artifacts card; Context draws its Sources part only while it has a source.
-  section = (name: 'Environment' | 'Context' | 'Connectors' | 'Sources') => name === 'Sources'
-    ? this.summary.locator('[aria-label="Sources"]')
-    : this.summary.getByRole('region', { name, exact: true });
-  // A folding card's toggle, whose `aria-expanded` is its fold (`cards.open`).
-  fold = (name: 'Environment' | 'Context' | 'Connectors') => this.section(name).getByRole('button').first();
+  // UX2: push state lives inside Environment; Sources is embedded in Context rather than a separate panel section, and
+  // drawn only while there is a source.
+  section = (name: CardName | 'Sources') => (name === 'Sources' ? this.summary.locator('[aria-label="Sources"]') : sessionCard(this.page, name));
+  // A quiet card's toggle, whose `aria-expanded` is its fold (`cards.open`).
+  fold = (name: 'Environment' | 'Context') => cardFold(this.section(name));
   // The cards of the column by their titles, top to bottom.
-  cards = (): Promise<string[]> =>
-    this.summary.locator('[aria-label="Session cards"] > section').evaluateAll((sections) => sections.map((section) => section.getAttribute('aria-label') ?? ''));
-  async unfold(...names: ('Environment' | 'Context' | 'Connectors')[]): Promise<void> {
+  cards = (): Promise<string[]> => cardTitles(this.summary);
+  // The window's own size, for a scene about what there is room for.
+  async size(width: number, height: number): Promise<void> {
+    await this.maws.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows().find((window) => !window.isDestroyed())!.setContentSize(w, h), [width, height] as const);
+    await expect.poll(() => this.page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([width, height]);
+  }
+  async unfold(...names: ('Environment' | 'Context')[]): Promise<void> {
     for (const name of names) await unfoldSessionCard(this.page, name);
   }
   get changeLine() {
@@ -586,18 +590,62 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
     panel.expectQuietConsole();
   });
 
-  // UX wave U8b (M2, decision 3): no home glyph. Session cards hide the column and close nothing; the tool's own entry
-  // brings its tab back as it was left, and the icon of the tool in view hides the column again.
-  test('Session cards hide the column with its tabs kept, the tool’s entry brings its tab back with its scroll intact, and its icon hides it again', async ({ maws }) => {
+  // The right sidebar's design (2026-12-23), Binding 1: a tab that opens does not take the cards away. With room for a chat
+  // of its own width they stand beside the tab, and the Session cards icon moves them between their column and the line over
+  // it; with none, the line stands and the icon opens the cards over the tab. The tab stays all the while. UX wave U8b (M2,
+  // decision 3): the icon of the tool in view hides the column, and its entry brings the tab back as it was left.
+  test('the cards stay with a tool in view, in their column or behind the line over it; the tool’s icon hides the column with its tabs kept, and its entry brings its tab back with its scroll intact', async ({ maws }) => {
     const panel = await PanelPage.open(maws);
+    await panel.size(1440, 860);
     const stub = await panel.call('addTool', 'harness-stub');
     const scroller = panel.region.getByTestId('stub-scroller');
     await scroller.evaluate((el) => el.scrollTo({ top: 400 }));
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(400);
 
-    await showSessionCards(panel.page); // UX2: resting cards are selected by the chrome control, not a Home tab.
-    await expect(panel.summary).toBeVisible();
-    await expect(sideColumn(panel.page), 'the side column is hidden').toHaveCount(0);
+    const cardsIcon = surfaceRow(panel.page).getByRole('button', { name: 'Session cards', exact: true });
+    const icon = surfaceRow(panel.page).getByRole('button', { name: 'Stub', exact: true });
+    const line = cardsLine(panel.page);
+    const over = cardsOver(panel.page);
+    const scrolled = async () => Math.abs((await scroller.evaluate((el) => el.scrollTop)) - 400);
+
+    await test.step('with room for a chat of its own width, the icon moves the cards between their column and the line', async () => {
+      await expect(panel.summary, 'the cards beside the tool').toBeVisible();
+      await expect(line).toHaveCount(0);
+      await expect(cardsIcon).toHaveAttribute('aria-pressed', 'true');
+      await cardsIcon.click();
+      await expect(line, 'one line over the tool').toBeVisible();
+      await expect(panel.summary).toHaveCount(0);
+      await expect(cardsIcon).toHaveAttribute('aria-pressed', 'false');
+      expect(await scrolled(), 'the tool stays as it was').toBeLessThanOrEqual(1);
+      await cardsIcon.click();
+      await expect(panel.summary).toBeVisible();
+      await expect(line).toHaveCount(0);
+    });
+
+    await test.step('with no such room the line stands, and it and the icon open the same cards over the tool', async () => {
+      await panel.size(1280, 820);
+      await expect(line).toBeVisible();
+      await expect(panel.summary).toHaveCount(0);
+      await line.click();
+      await expect(over).toBeVisible();
+      expect(await cardTitles(over)).toEqual(['Now', 'Background', 'Environment']);
+      await panel.page.keyboard.press('Escape');
+      await expect(over).toHaveCount(0);
+      await expect(line, 'Escape gives the keyboard back').toBeFocused();
+      await cardsIcon.click();
+      await expect(over).toBeVisible();
+      await expect(cardsIcon).toHaveAttribute('aria-pressed', 'true');
+      await cardsIcon.click();
+      await expect(over).toHaveCount(0);
+      expect(await scrolled(), 'the tool stays as it was').toBeLessThanOrEqual(1);
+      expect(await panel.ids()).toEqual([stub]);
+    });
+
+    // A tool in view has its icon in the row (pressed); a click on it hides the column.
+    await expect(icon).toHaveAttribute('aria-pressed', 'true');
+    await icon.click();
+    await expect(sideColumn(panel.page), 'the icon of the tool in view hides the column').toHaveCount(0);
+    await expect(panel.summary, 'the cards have the place').toBeVisible();
     await expect(scroller, 'the tool is unmounted').toHaveCount(0);
     expect(await panel.ids(), 'the tabs are kept').toEqual([stub]);
     expect(await panel.active(), 'the tab it showed is remembered while the column is hidden').toBe(stub);
@@ -607,27 +655,24 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
     await expect(scroller).toBeVisible();
     const top = await scroller.evaluate((el) => el.scrollTop);
     expect(Math.abs(top - 400), `scrollTop ${top}`).toBeLessThanOrEqual(1);
-
-    // A tool in view has its icon in the row (pressed); a click on it hides the column.
-    const icon = surfaceRow(panel.page).getByRole('button', { name: 'Stub', exact: true });
-    await expect(icon).toHaveAttribute('aria-pressed', 'true');
-    await icon.click();
-    await expect(sideColumn(panel.page), 'the icon of the tool in view hides the column').toHaveCount(0);
-    expect(await panel.ids(), 'and closes no tab').toEqual([stub]);
+    expect(await panel.ids(), 'the one tab of it').toEqual([stub]);
     expect(await panel.stub('harness-stub', 'instances')).toEqual([stub]);
     panel.expectQuietConsole();
   });
 
-  test('the summary shows when the last tab closes', async ({ maws }) => {
+  test('the summary has its place when the last tab closes', async ({ maws }) => {
     const panel = await PanelPage.open(maws);
+    await panel.size(1280, 820); // no room for a chat, the cards and a tab: with one in view, the line over it
     const first = await panel.call('addTool', 'harness-stub');
     const second = await panel.call('addTool', 'harness-stub');
     await panel.tab(second).getByRole('button', { name: 'Close Stub' }).click();
     await expect.poll(() => panel.active(), 'closing the active tab selects the survivor').toBe(first);
     await expect(panel.summary).toHaveCount(0);
+    await expect(cardsLine(panel.page)).toHaveCount(1);
     await panel.tab(first).getByRole('button', { name: 'Close Stub' }).click();
     await expect.poll(() => panel.ids()).toEqual([]);
     await expect(panel.summary).toBeVisible();
+    await expect(cardsLine(panel.page)).toHaveCount(0);
     await expect(panel.section('Environment')).toBeVisible();
     panel.expectQuietConsole();
   });
@@ -653,6 +698,10 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
     await withRepository(async (repo) => {
       const panel = await PanelPage.open(maws);
       await panel.call('setSession', 'A', { directory: repo.dir });
+      await expect(panel.section('Context'), 'nothing reported its context: no card').toHaveCount(0);
+      await panel.call('setDigest', 'A', { context: CONTEXT });
+      await expect(cardHeading(panel.section('Environment')), 'folded, where it works').toHaveText('This Mac · main');
+      await expect(cardHeading(panel.section('Context')), 'folded, how full it is').toHaveText('41% of 200k');
       await panel.unfold('Environment', 'Context');
 
       await test.step('git, the status and the digest', async () => {
@@ -674,7 +723,8 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
         const context = panel.section('Context');
         await expect(context.getByRole('button', { name: 'Details…', exact: true })).toBeVisible();
         for (const name of ['Compact…', 'Agents', 'Subagents', 'Background work', 'Background']) await expect(context.getByRole('button', { name, exact: true }), name).toHaveCount(0);
-        // With no source to list (this page has not opened A's transcript), Context draws no Sources part and none of its notes.
+        await expect(context).toContainText('82,000 of 200,000 tokens');
+        // With no source to list (A's transcript is empty until one is loaded), Context draws no Sources part and none of its notes.
         await expect(panel.section('Sources')).toHaveCount(0);
         await expect(context).not.toContainText('Open the session to list its sources');
       });
@@ -730,6 +780,7 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
 
   test('Context’s Sources do not change with transcript disclosure', async ({ maws }) => {
     const panel = await PanelPage.open(maws);
+    await panel.call('setDigest', 'A', { context: CONTEXT });
     await panel.unfold('Context');
     const read = () => panel.sources();
     const disclose = (how: 'collapseAll' | 'expandAll') =>
@@ -775,7 +826,7 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
     await withRepository(async (repo) => {
       const panel = await PanelPage.open(maws);
       await panel.call('setSession', 'A', { directory: repo.dir });
-      await panel.unfold('Environment', 'Context');
+      await panel.unfold('Environment');
       await expect(panel.changeLine).toHaveText('+1 −0 · 2 files'); // the word cut (P36)
       // Two more writes to the same dirty tracked file: its status is unchanged, so only the watcher's size and mtime
       // comparison (the Ask of C4) makes each one a git.changed.
@@ -817,11 +868,12 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
     panel.expectQuietConsole();
   });
 
-  // UX wave U8b, A1 (O-05, UC-9): the column of a session with a record holds Environment (open), Context and Connectors
-  // (folded) in that order and no Artifacts card; a fold is the device's (`cards.open`), the same in every session and
-  // after a relaunch. The cards for running work come after the three and only while something runs (A's status lists a
-  // running shell and workflow; B, disk-only, has nothing running). The old key `summary.sections` is left as it was.
-  test('the card column holds Environment open, Context and Connectors folded and no Artifacts card; a fold is remembered across sessions and a relaunch', async () => {
+  // UX wave U8b, A1 (O-05, UC-9), as the right sidebar's design of 2026-12-23 has it (Binding 2): the outcome first, what runs,
+  // then the quiet cards, Environment and Context, both folded at first; a card with nothing in it is not drawn (A's status
+  // lists a running shell and workflow; B, disk-only, has nothing running; neither has a broken connector, a pull request
+  // or a thing made). A fold is the device's (`cards.open`), the same in every session and after a relaunch. The old key
+  // `summary.sections` is left as it was.
+  test('the cards stand in their order, one with nothing in it not drawn, Environment and Context folded; a fold is remembered across sessions and a relaunch', async () => {
     await withProfile(async (launch) => {
       let panel = await launch();
       const legacy = { version: 1, collapsed: ['sources'] };
@@ -830,40 +882,45 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
       const folds = async (at: PanelPage) => ({
         environment: await at.fold('Environment').getAttribute('aria-expanded'),
         context: await at.fold('Context').getAttribute('aria-expanded'),
-        connectors: await at.fold('Connectors').getAttribute('aria-expanded'),
       });
+      const reportContext = async (at: PanelPage) => {
+        for (const session of ['A', 'B'] as const) await at.call('setDigest', session, { context: CONTEXT });
+      };
 
-      await test.step('a first launch: the three cards in order, Environment open', async () => {
-        await expect(panel.section('Environment')).toBeVisible();
-        expect((await panel.cards()).slice(0, 3)).toEqual(['Environment', 'Context', 'Connectors']);
-        expect(await panel.cards()).not.toContain('Artifacts');
-        expect(await folds(panel)).toEqual({ environment: 'true', context: 'false', connectors: 'false' });
+      await test.step('a first launch: a card for what there is, in order, the quiet ones folded', async () => {
+        await expect.poll(() => panel.cards(), 'no context reported yet').toEqual(['Now', 'Background', 'Environment']);
+        await reportContext(panel);
+        await expect.poll(() => panel.cards()).toEqual(['Now', 'Background', 'Environment', 'Context']);
+        await expect(cardHeading(panel.section('Background'))).toHaveText('2 running');
+        expect(await folds(panel)).toEqual({ environment: 'false', context: 'false' });
         await panel.call('switchSession', 'B');
-        await expect.poll(() => panel.cards(), 'B runs nothing: the three cards alone').toEqual(['Environment', 'Context', 'Connectors']);
+        await expect.poll(() => panel.cards(), 'B runs nothing').toEqual(['Now', 'Environment', 'Context']);
         await panel.call('switchSession', 'A');
       });
 
-      await test.step('folding Environment in A, opening Context in B: both hold in the other session', async () => {
+      await test.step('opening Environment in A, then Context in B and Environment folded there: each holds in the other session', async () => {
         await panel.fold('Environment').click();
-        await expect(panel.fold('Environment')).toHaveAttribute('aria-expanded', 'false');
-        await expect.poll(() => panel.layout('cards.open')).toEqual({ version: 1, open: [] });
+        await expect(panel.fold('Environment')).toHaveAttribute('aria-expanded', 'true');
+        await expect.poll(() => panel.layout('cards.open')).toEqual({ version: 1, open: ['environment'] });
         await panel.call('switchSession', 'B');
-        await expect(panel.fold('Environment'), 'folded in B too').toHaveAttribute('aria-expanded', 'false');
+        await expect(panel.fold('Environment'), 'open in B too').toHaveAttribute('aria-expanded', 'true');
         await panel.fold('Context').click();
         await expect(panel.fold('Context')).toHaveAttribute('aria-expanded', 'true');
+        await panel.fold('Environment').click();
         await expect.poll(() => panel.layout('cards.open')).toEqual({ version: 1, open: ['context'] });
         await panel.call('switchSession', 'A');
         await expect(panel.fold('Context'), 'open in A too').toHaveAttribute('aria-expanded', 'true');
-        expect(await folds(panel)).toEqual({ environment: 'false', context: 'true', connectors: 'false' });
+        expect(await folds(panel)).toEqual({ environment: 'false', context: 'true' });
         panel.expectQuietConsole();
       });
 
       await test.step('a relaunch keeps both', async () => {
         panel = await launch();
+        await reportContext(panel);
         for (const session of ['A', 'B'] as const) {
           await panel.call('switchSession', session);
           await expect(panel.fold('Environment')).toHaveAttribute('aria-expanded', 'false');
-          expect(await folds(panel), session).toEqual({ environment: 'false', context: 'true', connectors: 'false' });
+          expect(await folds(panel), session).toEqual({ environment: 'false', context: 'true' });
         }
         expect(await panel.layout('summary.sections'), 'the old key is not written').toEqual(legacy);
         panel.expectQuietConsole();
@@ -958,6 +1015,7 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
       await page.reload();
       const panel = await PanelPage.open(maws);
       await panel.call('setSession', 'A', { directory: repo.dir });
+      await panel.call('setDigest', 'A', { context: CONTEXT });
       await panel.unfold('Environment', 'Context');
       await panel.call('loadTranscript', 'A', 'transcript/exploration-and-web');
       const pin = await panel.call('addTool', 'harness-stub', { pin: true });
@@ -1143,11 +1201,22 @@ async function withScenario(body: (maws: MawsLaunch, panel: Locator, repo: strin
 const tabNamed = (title: string) => new RegExp(`^${title.replace(/[+]/g, '\\+')}`);
 
 test.describe('the product host over a scenario derived from C5’s records', () => {
-  // Session tabs, Binding 2 and 4: the cards are the shown session's, a tool of its space, while its own chat is in view;
-  // another session's conversation shown beside it brings none, and has its own in its own space.
-  test('the cards are the shown session’s while its chat is in view: a guest’s conversation brings none, and a non-session tab alone earns neither cards nor a reserved column', async () => {
+  // Session tabs, Binding 2 and 4, and the right sidebar's design (2026-12-23), Binding 1: the cards are the shown session's,
+  // whatever tab of its space is in front; another session's conversation in front in its place has none beside it, and has
+  // its own in its own space. A tab of no session earns neither cards nor a reserved column.
+  test('the cards are the shown session’s, whatever tab of its space is in front: a guest’s conversation alone brings none, and a tab of no session earns neither cards nor a reserved column', async () => {
     await withScenario(async (maws, panel) => {
       const { page, app } = maws;
+      const cardsIcon = surfaceRow(page).getByRole('button', { name: 'Session cards', exact: true });
+      // UX2: a tab where no session is open earns neither cards nor an empty right column.
+      await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
+      await menu(app, 'diagnostics.open');
+      await expect(mainTabs(page).getByRole('tab', { name: /^Diagnostics/ })).toHaveAttribute('aria-selected', 'true');
+      await expect(sessionCards(page)).toHaveCount(0);
+      await expect.poll(async () => (await panel.boundingBox())?.width ?? 0).toBe(0);
+      await expect(cardsIcon).toBeDisabled();
+      await menu(app, 'tab.close');
+
       await (await sidebarRow(page, CHARTER)).click();
       const environment = await unfoldSessionCard(page, 'Environment');
       await expect(environment).toContainText('⎇ main');
@@ -1158,17 +1227,23 @@ test.describe('the product host over a scenario derived from C5’s records', ()
       await expect(openScm).toHaveAccessibleDescription('Open Source control');
       await expect(environment).toContainText('Trust this folder to see PR state');
 
-      // UX2: a non-session tab alone earns neither cards nor an empty right column, but keeps remembered tool context.
+      // A tab opened in the session's space takes the chat's place, and the cards stay, still of that session.
       await menu(app, 'diagnostics.open');
-      await expect(sessionCards(page)).toHaveCount(0);
+      await expect(mainTabs(page).getByRole('tab', { name: /^Diagnostics/ })).toHaveAttribute('aria-selected', 'true');
+      await expect(sessionCards(page)).toBeVisible();
+      await expect(environment).toContainText('⎇ main');
       await expect.poll(async () => (await panel.boundingBox())?.width ?? 0).toBe(0);
-      await expect(surfaceRow(page).getByRole('button', { name: 'Session cards', exact: true })).toBeDisabled();
+      await expect(cardsIcon).toBeEnabled();
       await expect(surfaceRow(page).getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
       await menu(app, 'tab.close');
       await expect(sessionCards(page)).toBeVisible();
 
-      // the other session as a guest, in the other half of a split, the keyboard's place: the cards stay the shown one's
+      // the other session as a guest, in front in the chat's place: beside it the cards would read as that session's
       await (await sidebarRow(page, SIDEBAR_DRAG)).click({ modifiers: ['Meta'] });
+      await expect(mainTabs(page).getByRole('tab', { name: tabNamed(SIDEBAR_DRAG) })).toHaveAttribute('aria-selected', 'true');
+      await expect(sessionCards(page), 'a guest’s conversation alone brings no cards').toHaveCount(0);
+      await expect(cardsIcon).toBeDisabled();
+      // and in the other half of a split, the keyboard's place: the cards are the shown one's again
       await menu(app, 'pane.split');
       const guest = mainTabs(page).getByRole('tablist', { name: 'Right pane tabs' }).getByRole('tab', { name: tabNamed(SIDEBAR_DRAG) });
       await expect(guest).toBeVisible();
@@ -1178,7 +1253,7 @@ test.describe('the product host over a scenario derived from C5’s records', ()
 
       await (await sidebarRow(page, SIDEBAR_DRAG)).click(); // its own space, its own cards
       await unfoldSessionCard(page, 'Environment');
-      await expect(environment).toContainText(/Not a git repository|Git unavailable/);
+      await expect(environment).toContainText(/Not a git repository|Git could not be read/); // its recorded folder, wherever this runs
       await expect(environment).not.toContainText('⎇');
       await expect(environment.getByRole('button', { name: '1 ahead of origin/main', exact: true })).toHaveCount(0);
 
@@ -1191,7 +1266,7 @@ test.describe('the product host over a scenario derived from C5’s records', ()
       // #692: the other pane still shows the chat, so the column stays beside it and speaks of it, not of the focused tab.
       await expect(sessionCards(page)).toBeVisible();
       await expect(environment).toContainText('⎇ main');
-      await expect(surfaceRow(page).getByRole('button', { name: 'Session cards', exact: true })).toBeEnabled();
+      await expect(cardsIcon).toBeEnabled();
       await expect.poll(async () => (await panel.boundingBox())?.width ?? 0).toBe(0);
       await expect(surfaceRow(page).getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
@@ -1954,10 +2029,7 @@ test.describe('the chat over an artifact (UX wave U10b, O-43)', () => {
     const rightTab = mainTabs(page).getByRole('tablist', { name: 'Right pane tabs' }).getByRole('tab', { name: /^Spring programme/ });
     await expect(rightTab).toBeVisible();
     await mainTabs(page).getByRole('tablist', { name: 'Left pane tabs' }).getByRole('tab', { name: /^Harness A/ }).click();
-    // The document's pane takes the focus before Expand is pressed. With the session's pane focused, the session's card
-    // column is placed beside main (no surface is open), and the press that focuses the document's pane takes it away and
-    // widens the pane, so Expand moves out from under the pointer before the click (a finding of its own, outside U10b).
-    await rightTab.click();
+    await rightTab.click(); // the document's pane takes the focus before Expand is pressed
     const header = body.locator('xpath=ancestor::*[@role="tabpanel"][1]');
     const card = main.getByRole('region', { name: 'Session card' });
     const bar = main.getByRole('region', { name: 'Chat' });
