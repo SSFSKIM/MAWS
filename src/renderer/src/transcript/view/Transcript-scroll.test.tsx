@@ -1231,6 +1231,19 @@ describe('the rows a list mounts as it opens', () => {
     expect(mounted()).toContain(0);
   });
 
+  it('a jump, or the reader’s own move, in the first frame is not taken back to the end', () => {
+    layout({ pane: 1200, row: () => 500 });
+    const handle = createRef<TranscriptListHandle>();
+    const estimate = () => 140;
+    const { draw } = open(rows, { handle, estimate });
+    act(() => handle.current!.scrollToIndex(20, 'start'));
+    const at = handle.current!.scrollElement!.scrollTop;
+    expect(at).toBeLessThan(20 * 500);
+    draw([...rows]);
+    expect(handle.current!.scrollElement!.scrollTop).toBe(at);
+    expect(handle.current!.following).toBe(false);
+  });
+
   it('keeps no height of a row measured while the list is not displayed', () => {
     layout({ row: () => 0 });
     const leave = vi.fn<(scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void>();

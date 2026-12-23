@@ -190,11 +190,18 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     hold.current?.stop();
     hold.current = null;
   }, []);
+  // Ticket 1046: whether the list is still being placed at the end it opens at (the layout effect below): `empty`, no row
+  // drawn yet; `placed`, once a frame or the browser's first scroll event has come, or anything else moves the list
+  const opening = useRef<'empty' | 'placing' | 'placed'>('empty');
+  const endOpening = useCallback(() => {
+    if (opening.current === 'placing') opening.current = 'placed';
+  }, []);
   const dropAnchor = useCallback(() => {
+    endOpening();
     anchor.current?.();
     anchor.current = null;
     dropHold();
-  }, [dropHold]);
+  }, [dropHold, endOpening]);
   useEffect(() => dropAnchor, [dropAnchor]);
   const changeFollow = useCallback((next: boolean) => {
     if (followingRef.current === next) return;
@@ -346,6 +353,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     if (!element) return;
     remember();
     const scrolled = () => {
+      endOpening();
       // a key's scroll the list saw: the virtualiser's own scrolls (`scrollToFn`) leave the offset remembered
       if (movementWitness.current && element.scrollTop !== known.current.offset) moved();
       readScroll(virtualizer.getTotalSize());
@@ -448,7 +456,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       window.removeEventListener('keydown', key, true);
       element.removeEventListener('focusin', focusIn, true);
     };
-  }, [dropAnchor, dropHold, moved, readScroll, releaseFollow, remember, virtualizer]);
+  }, [dropAnchor, dropHold, endOpening, moved, readScroll, releaseFollow, remember, virtualizer]);
 
   // Follow the committed DOM end with an absolute offset, not an index target that can chase later measurements.
   // This command accounts for current sizes, retiring any anchor compensation it already absorbed. Releasing follow
@@ -521,10 +529,10 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
 
   // Ticket 1046: the end a list opens at is first placed on its rows' guesses, and the rows mounted there then measure:
   // each commit moves the end, and the virtualiser's own correction covers the rows above its old offset alone. So until
-  // its first frames are painted, every commit of a list that follows puts both the scroller and the virtualiser's
-  // offset at the end as measured so far; a measurement that moved it has already asked for the next render, which
-  // mounts the rows of the new end before the browser paints, until no row is left to measure.
-  const opening = useRef<'empty' | 'placing' | 'painted'>('empty');
+  // the first frame, every commit of a list that follows puts both the scroller and the virtualiser's offset at the end
+  // as measured so far; a measurement that moved it has already asked for the next render, which mounts the rows of the
+  // new end before the browser paints, until no row is left to measure. From the first scroll event on (reported at that
+  // frame's start), or a move of the reader's or of the handle's, the list keeps its place as it always does.
   useLayoutEffect(() => {
     if (rows.length === 0) {
       opening.current = 'empty';
@@ -532,10 +540,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     }
     if (opening.current === 'empty') {
       opening.current = 'placing';
-      const painted = () => {
-        if (opening.current === 'placing') opening.current = 'painted';
-      };
-      requestAnimationFrame(() => requestAnimationFrame(painted));
+      requestAnimationFrame(() => requestAnimationFrame(endOpening)); // a list that fits its pane reports no scroll
     }
     if (opening.current !== 'placing' || virtualizer.scrollRect === null) return;
     readScroll(virtualizer.getTotalSize()); // a reader's own move in these frames comes first
