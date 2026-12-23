@@ -44,8 +44,13 @@ describe('worktree service over scratch repositories', () => {
       expect(info).toEqual({ repoRoot: repo.root, path: managed('feat+login'), branch: 'worktree-feat+login', head, isMain: false, locked: false, prunable: false, managed: true });
       expect(await repo.worktreePaths()).toContain(managed('feat+login'));
       expect(await repo.head('refs/heads/worktree-feat+login')).toBe(head);
-      // --no-track: a new branch never takes the base as its upstream
-      await expect(runGit(repo.root, ['config', '--get', 'branch.worktree-feat+login.merge'])).rejects.toThrow();
+    });
+
+    it('a new branch from a remote one never takes it as its upstream', async () => {
+      await runGit(repo.root, ['remote', 'add', 'origin', repo.root]);
+      await runGit(repo.root, ['fetch', '-q', 'origin']);
+      await service.add({ repoRoot: repo.root, name: 'one', branch: newBranch('worktree-one', 'origin/main') });
+      expect((await repo.git('for-each-ref', '--format=%(upstream)', 'refs/heads/worktree-one')).trim()).toBe('');
     });
 
     it('refuses, before anything is created: a taken path, an existing branch, a bad base, a bad name, an invalid branch name', async () => {

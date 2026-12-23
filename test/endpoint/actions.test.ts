@@ -633,6 +633,18 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     await s.next((x) => x.t === 'tombstone' && x.opId === raced.opId, 'the tombstone');
     answer({ t: 'tombstoned', opId: raced.opId, ok: false, state: 'in-progress', member: A, device: 'a1', fingerprint: 'fp', target: { kind: 'session', session: 'la-1' } });
     expect(await asked).toEqual({ state: 'in-progress' });
+    // Claimed and finished between them: asked again, since the failed tombstone carries no outcome.
+    const finished = laneA(f, a, 'steer', { text: 'finished' });
+    const claim = { state: 'done', member: A, device: 'a1', fingerprint: 'fp', target: { kind: 'session', session: 'la-1' } };
+    const queries = () => s.received.filter((x) => x.t === 'query' && x.opId === finished.opId).length;
+    asked = query(a, finished.opId, finished.opCreated, 'sminos');
+    await until(() => queries() === 1, 'the query');
+    answer({ t: 'queried', opId: finished.opId, state: 'not-received' });
+    await s.next((x) => x.t === 'tombstone' && x.opId === finished.opId, 'the tombstone');
+    answer({ t: 'tombstoned', opId: finished.opId, ok: false, ...claim });
+    await until(() => queries() === 2, 'the second query');
+    answer({ t: 'queried', opId: finished.opId, ...claim, outcome: { state: 'done', result: { steered: true } } });
+    expect(await asked).toEqual({ state: 'done', outcome: { state: 'done', result: { steered: true } } });
     // Another member asking about A's operation: nothing said.
     asked = query(b, raced.opId, raced.opCreated, 'sminos');
     await s.next((x) => x.t === 'query' && x.opId === raced.opId, 'B’s query');

@@ -14,12 +14,16 @@ const line = (key: string) => ({ v: 1, key, act: 'done', task: 't1' });
 
 /** A hub whose index the test sets, and which answers a press read by its key from `views`. */
 function stand() {
-  const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdLines: Promise.resolve() as Promise<unknown> };
+  const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdIndex: Promise.resolve() as Promise<unknown>, holdLines: Promise.resolve() as Promise<unknown> };
   const index = (): StoreIndex => ({ v: 1, machine: M, heard: AT, silent: false, kinds: [], presses: state.presses });
   const quiet: FeedSocket = { send: () => {}, close: () => {}, listen: () => {} };
   const client = {
     machines: async () => ({ v: 1, machines: [{ ref: M, name: 'studio', store: true }] }),
-    index: async () => index(),
+    index: async () => {
+      const answer = index();
+      await state.holdIndex;
+      return answer;
+    },
     fate: async (_ref: string, key: string) => (state.asked.push(key), state.views.get(key)!),
     pressLines: async (_ref: string, key: string) => {
       state.linesAsked.push(key);
@@ -70,6 +74,20 @@ describe('a part’s presses', () => {
     await copy.refresh();
     expect(copy.presses(M, 'task')).toEqual([{ key: 'press-0003', record: 't1', recorded: AT, lines: [line('line-0003')], standing: { state: 'handed' } }]);
     expect(state.linesAsked).toEqual([]); // its lines are this page's own
+    copy.stop();
+  });
+
+  it('keep one sent while an index from before it was being read', async () => {
+    const { state, copy } = stand();
+    copy.start();
+    await copy.refresh();
+    let release!: () => void;
+    state.holdIndex = new Promise<void>((resolve) => (release = resolve));
+    const reading = copy.readMachine(M);
+    copy.noteFate(M, view({ key: 'press-0012', state: 'waiting' }));
+    release();
+    await reading;
+    expect(copy.presses(M, 'task')).toMatchObject([{ key: 'press-0012', standing: { state: 'waiting' } }]);
     copy.stop();
   });
 

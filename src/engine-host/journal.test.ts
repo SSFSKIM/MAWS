@@ -103,7 +103,7 @@ describe('transport frames and journals', () => {
       const dir = join(root, 'app-1');
       const first = new JournalWriter(dir, 'L', { maxBytes: 200 });
       first.row('meta', { event: 'spawn', pad: 'x'.repeat(120) });
-      first.row('in', { type: 'system', pad: 'x'.repeat(120) });
+      first.row('in', { type: 'system', pad: '가'.repeat(40) }); // three bytes a character: the cut is in bytes
       await first.close();
       writeFileSync(join(dir, 'L.1.jsonl'), readFileSync(join(dir, 'L.1.jsonl'), 'utf8') + '{"seq":3,"dire'); // a crash mid-row
       const resumed = JournalWriter.resume(dir, 'L', { maxBytes: 200 });
