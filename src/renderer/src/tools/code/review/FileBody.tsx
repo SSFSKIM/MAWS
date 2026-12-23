@@ -20,6 +20,7 @@ import { getDiffViewHighlighter } from '@git-diff-view/shiki';
 import { Component, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { PassComment } from '../../../side/card/store';
 import { REVIEW_COPY } from '../copy';
+import { ChatLineAction } from './ChatLineAction';
 import type { LinePlace, LineSide } from './comment-place';
 import { CommentRow, UnsentRows, useLineCommentsContext, type PlacedComment } from './LineComments';
 import type { ReviewMode } from './view-state';
@@ -97,23 +98,26 @@ export default function FileBody({ path, data, mode, wrap }: FileBodyProps) {
       {data.map((block, index) => (
         <div key={index} data-review-block={index} onMouseDownCapture={keepKeyboard} className={index > 0 ? 'border-t border-border' : undefined}>
           <BlockBoundary block={block}>
-            <DiffView<readonly PassComment[]>
-              data={block}
-              diffViewMode={mode === 'split' ? DiffModeEnum.Split : DiffModeEnum.Unified}
-              diffViewWrap={wrap}
-              diffViewTheme={theme}
-              diffViewFontSize={12}
-              diffViewHighlight={shiki !== null}
-              registerHighlighter={shiki ?? undefined}
-              {...(comments && {
-                diffViewAddWidget: comments.addable(path),
-                onAddWidgetClick: blocks[index].onAdd,
-                renderWidgetLine: blocks[index].renderWidget,
-                onCreateUseWidgetHook: blocks[index].onWidgetHook,
-                extendData: extend[index],
-                renderExtendLine: renderUnsent,
-              })}
-            />
+            {/* A block is one diff string. Retire a pointed or keyboard-selected line with the rows it came from. */}
+            <ChatLineAction key={block.hunks[0]} add={comments ? (side, line) => comments.addToChat(path, index, side, line) : undefined}>
+              <DiffView<readonly PassComment[]>
+                data={block}
+                diffViewMode={mode === 'split' ? DiffModeEnum.Split : DiffModeEnum.Unified}
+                diffViewWrap={wrap}
+                diffViewTheme={theme}
+                diffViewFontSize={12}
+                diffViewHighlight={shiki !== null}
+                registerHighlighter={shiki ?? undefined}
+                {...(comments && {
+                  diffViewAddWidget: comments.addable(path),
+                  onAddWidgetClick: blocks[index].onAdd,
+                  renderWidgetLine: blocks[index].renderWidget,
+                  onCreateUseWidgetHook: blocks[index].onWidgetHook,
+                  extendData: extend[index],
+                  renderExtendLine: renderUnsent,
+                })}
+              />
+            </ChatLineAction>
           </BlockBoundary>
         </div>
       ))}

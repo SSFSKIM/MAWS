@@ -73,7 +73,7 @@ describe('where a thought goes, and the run’s id', () => {
     expect(shape(drawn(b.events))).toEqual(['call t1', 'thought One more look.', 'assistant_text']);
   });
 
-  it('a textless thought with a recorded duration travels into its run, and where it leaves the machine as a row it has none (W1)', () => {
+  it('a textless thought with a recorded duration travels into its run, and where it leaves the machine as a row it keeps its time, unless that is under a second', () => {
     const inRun = builder();
     inRun.turn('u1');
     command(inRun, 't1');
@@ -87,13 +87,21 @@ describe('where a thought goes, and the run’s id', () => {
     thought(single, 'm2', 0, '', 12_000);
     single.text('m2', 1, 'Done.');
     single.end(['u1']);
-    expect(shape(drawn(single.events))).toEqual(['call t1', 'assistant_text']);
+    expect(shape(drawn(single.events))).toEqual(['call t1', 'thought ', 'assistant_text']);
+    const brief = builder();
+    brief.turn('u1');
+    thought(brief, 'm1', 0, '', 999);
+    brief.text('m1', 1, 'Hello.');
+    brief.end(['u1']);
+    expect(shape(drawn(brief.events))).toEqual(['assistant_text']);
     const alone = builder();
     alone.turn('u1');
     thought(alone, 'm1', 0, '', 12_000);
     alone.text('m1', 1, 'Hello.');
     alone.end(['u1']);
-    expect(shape(drawn(alone.events))).toEqual(['assistant_text']);
+    expect(shape(drawn(alone.events))).toEqual(['thought ', 'assistant_text']);
+    const rows = rowsOf(applyEvents(createState(null, null), alone.events)); // as the closed turn draws, nothing opened by the reader
+    expect(rows.map((row) => row.kind), 'it stays in view, and the turn gets no line to fold it behind').toEqual(['time', 'user', 'thinking', 'assistant_text']);
     const unrecorded = builder();
     unrecorded.turn('u1');
     command(unrecorded, 't1');

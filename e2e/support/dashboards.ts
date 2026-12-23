@@ -2,12 +2,12 @@
 // build, MAWS_HARNESS=0): the app over a fresh profile with the panel scenario's stub sessions, A's IPC from the page,
 // a CSV bound as `artifact_dataset` binds it (the snapshot uploaded as an asset, its descriptor written through the
 // host's MAWS_E2E test writer as the owner or as a session), the owner's editor writing blocks, and the surfaces a
-// dashboard opens in (the panel's pinned Artifacts tool beside session A, where comments are offered; a main tab from
-// the library). M3's `dashboard.spec.ts` keeps its own copies of the first few; M6 may fold them here.
+// dashboard opens in (a tab of the right sidebar beside session A, where comments are offered; a main tab from the
+// library). M3's `dashboard.spec.ts` keeps its own copies of the first few; M6 may fold them here.
 // M6: the agent's half through the host's acceptance seam (src/engine-host/dashboards/e2e-seam.ts, MAWS_E2E=1 and
 // MAWS_DASHBOARD_E2E=1, which every app of these groups starts with): the `maws` server's real tools as a named session,
 // with a real scratch working directory the spec writes the agent's files into.
-import { openArtifactInPanel, openArtifactReplicaInPanel, pinSurfaceForSessions } from './shell';
+import { openArtifactInPanel, openArtifactReplicaInPanel } from './shell';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -118,15 +118,10 @@ export async function selectPanelSession(page: Page): Promise<void> {
   await (await sidebarRow(page, 'Harness A')).click();
 }
 
-/** The artifact in the pinned Artifacts tool's record view. */
+/** The artifact in the right sidebar beside the shown session's chat: its own tab moved there, or with `retainMain` a
+ * second replica in the Artifacts tool, the main tab kept. A session has to be shown (support/shell.ts). */
 export async function openInPanel(page: Page, artifactId: string, retainMain = false): Promise<Locator> {
-  const panel = page.locator('[data-region="panel"]');
-  if (retainMain) await openArtifactReplicaInPanel(page, artifactId);
-  else {
-    await openArtifactInPanel(page, artifactId);
-    await pinSurfaceForSessions(page, 'Artifacts');
-  }
-  const record = panel.locator(`[data-artifact-record="${artifactId}"]`);
+  const record = retainMain ? await openArtifactReplicaInPanel(page, artifactId) : await openArtifactInPanel(page, artifactId);
   await expect(record.locator('.ds-doc .ProseMirror').first()).toBeVisible({ timeout: 15_000 });
   return record;
 }

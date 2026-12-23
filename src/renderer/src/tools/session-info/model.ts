@@ -22,7 +22,7 @@ import { paceLine, type DirectLogin, type RoutingFacts } from '../../gateway/rou
 import { present as presentMcp } from '../../widgets/McpWidget';
 import { MODEL } from '../../widgets/copy';
 import type { ModelRow } from '../../widgets/model';
-import { DEFAULT_ROW, modelAsk, modelName, type HeldAsk } from '@shared/sessions/model-label';
+import { DEFAULT_ROW, EFFORT_WORDS, modelAsk, modelName, type HeldAsk } from '@shared/sessions/model-label';
 import { INFO, LANE } from './copy';
 import { contestLine, holderLine } from '../../attention/derive'; // W7
 import type { Lane } from './lane';
@@ -135,9 +135,9 @@ function observedRow<T>(label: string, observed: NonNullable<SessionInfoInput['o
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, A4 and §H): the set of MAWS's tools a session MAWS
 // is running is served. The question sheet's C7 (the flip; docs/doperpowers/specs/2026-11-23-question-sheet-design.md):
-// the launch's own, as its engine host says it, since a launch since the flip is served the engine's question tool while
-// the record keeps the set the session started with (D1), and a launch from before it (still running, or adopted across
-// a handover) keeps `ask`. An older host's status says none, and the record's stands in, absent meaning the full set.
+// the launch's own, as its engine host says it, since a resume whose sheet holds questions, and under the flip (held,
+// 2026-12-23) every launch, is served the engine's question tool while the record keeps the set the session started with
+// (D1). An older host's status says none, and the record's stands in, absent meaning the full set.
 // With no engine status the session may be one MAWS never launched, whose record holds no set and which has no `maws`
 // tools; no row guesses for it.
 export function mawsToolsRows(record: SessionRecord, status: EngineSessionStatus | null): InfoRow[] {
@@ -202,14 +202,28 @@ function modelSection(input: SessionInfoInput): InfoSection {
 const subagentsRow = (status: EngineSessionStatus | null): InfoRow =>
   status?.subagentModel ? { label: INFO.subagents, value: status.subagentModel, tip: INFO.subagentChosen } : { label: INFO.subagents, value: status ? INFO.subagentsInherit : NONE };
 
+const effortWords = (effort: string): string => (EFFORT_WORDS as Record<string, string>)[effort] ?? effort;
+
+// A session driven through its terminal's bridge: the model and effort its chip names, never an earlier MAWS run's.
+function drivenModelRows(driven: Pick<SessionControls, 'bindings'>): InfoRow[] {
+  const { name } = driven.bindings().model;
+  return [
+    { label: INFO.main, value: name?.name ?? NONE },
+    { label: INFO.effort, value: name?.effort ?? NONE },
+  ];
+}
+
 // P2-A (X17): with no live process, the model, the effort and the output style the engine last reported, each with its
 // own age (they are reported at different moments)
-function observedModelSection({ status, now }: SessionInfoInput, observed: NonNullable<SessionInfoInput['observed']>): InfoSection {
+function observedModelSection({ status, now, driven, models, modelNames }: SessionInfoInput, observed: NonNullable<SessionInfoInput['observed']>): InfoSection {
+  const id = observed.facts?.model?.value ?? null;
+  const named = modelName(id, models && models.length > 0 ? models : (modelNames ?? []));
+  const row = observedRow(INFO.main, observed, (f) => f.model, (model) => named?.name ?? model, now);
+  const main = id === null ? row : { ...row, tip: `${id} · ${row.tip}` };
   return {
     title: INFO.sections.model,
     rows: [
-      observedRow(INFO.main, observed, (f) => f.model, (model) => model, now),
-      observedRow(INFO.effort, observed, (f) => f.effort, (effort) => effort, now),
+      ...(driven ? drivenModelRows(driven) : [main, observedRow(INFO.effort, observed, (f) => f.effort, effortWords, now)]),
       subagentsRow(status),
       observedRow(INFO.outputStyle, observed, (f) => f.outputStyle, (style) => style, now),
     ],
@@ -237,7 +251,7 @@ function gatewaySection({ status, facts, directLogin, reads }: SessionInfoInput)
     if (named?.organization) rows.push({ label: INFO.organization, value: named.organization });
     if (named?.email) rows.push({ label: INFO.email, value: named.email });
   } else {
-    rows.push({ label: INFO.account, value: facts.account?.email ?? INFO.noAccount, note: facts.account ? (facts.account.why === 'pinned' ? INFO.pinnedHere : INFO.routingNow) : undefined });
+    rows.push({ label: INFO.account, value: facts.account?.email ?? (status ? INFO.noAccount : NONE), note: facts.account ? (facts.account.why === 'pinned' ? INFO.pinnedHere : INFO.routingNow) : undefined });
   }
   // MAWS sets ENABLE_TOOL_SEARCH only on the routes it injects; on the machine's own, the machine's settings decide
   const toolSearch = facts.machine ? MACHINE_ROUTE.toolSearch : direct ? INFO.toolSearchOff : INFO.toolSearchOn;
@@ -274,7 +288,7 @@ function permissionsSection(input: SessionInfoInput): InfoSection {
     rows: [
       modeRow(input),
       { label: INFO.lane, value: laneValue, ...(lane !== null && lane.short !== lane.sentence && { tip: lane.sentence }), note: lane?.reviews ? LANE.reviews(lane.reviews.evaluated, lane.reviews.flagged) : undefined },
-      { label: INFO.rules, value: rules ? INFO.ruleCounts(count('allow'), count('ask'), count('deny'), grants) : INFO.grantsOnly(grants), action: 'permissions' },
+      { label: INFO.rules, value: rules ? INFO.ruleCounts(count('allow'), count('ask'), count('deny'), grants) : status ? INFO.grantsOnly(grants) : NONE, action: 'permissions' },
     ],
   };
 }
@@ -306,7 +320,7 @@ function hooksSection({ status, reads }: SessionInfoInput): InfoSection {
     mcp = [INFO.mcpConnected(connected.length) + (named.length ? ` · ${named.join(', ')}` : ''), ...failed.map((s) => INFO.failed(s.name, s.error))].join(' · ');
   } else if (status && status.mcpServers.length > 0) {
     mcp = INFO.mcpConnected(status.mcpServers.filter((s) => s.status === 'connected').length);
-  } else mcp = status ? INFO.mcpConnected(0) : NONE;
+  } else mcp = NONE; // an empty list may be one not reported yet
   return {
     title: INFO.sections.hooks,
     rows: [

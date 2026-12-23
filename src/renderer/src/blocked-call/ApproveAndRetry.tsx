@@ -13,6 +13,7 @@ import { useRowSession } from '../transcript/view/context';
 import type { AppSessionId } from '@shared/graph/ids';
 import { approve, useGrant } from './grants';
 import { UnavailableButton } from '../ui/tip';
+import { OwnPart } from '../ui/own-look'; // mod client repair, U6
 
 export function ApproveAndRetry(props: BlockedCallProps) {
   const appSessionId = useRowSession();
@@ -21,10 +22,10 @@ export function ApproveAndRetry(props: BlockedCallProps) {
 
 function Control({ appSessionId, cell, call, again, grant, onLine }: BlockedCallProps & { appSessionId: AppSessionId }) {
   return (
-    <div className="transcript-blocked">
+    <OwnPart className="transcript-blocked">
       {!onLine && <pre className="transcript-blocked-subject">{call.subject}</pre>}
       <GrantControl appSessionId={appSessionId} cell={cell} call={call} again={again} grant={grant} buttonClass="transcript-button" lineClass="transcript-blocked-line" />
-    </div>
+    </OwnPart>
   );
 }
 

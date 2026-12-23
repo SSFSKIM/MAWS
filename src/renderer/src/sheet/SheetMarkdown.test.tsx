@@ -98,6 +98,14 @@ describe('SheetMarkdown', () => {
     expect(onReference).toHaveBeenCalledWith(percent); // `%2525` decoded once names the file `100%25.md`
   });
 
+  it('tells the host when ⌘ was held on a web link, which then leaves the app', () => {
+    const openLink = vi.fn();
+    render(<SheetMarkdown markdown="[atlas](https://github.com/harbor/atlas/pull/7)" references={[]} host={{ ...fixtureHost(), openLink }} onReference={() => {}} />);
+    fireEvent.click(screen.getByRole('link', { name: 'atlas' }));
+    fireEvent.click(screen.getByRole('link', { name: 'atlas' }), { metaKey: true });
+    expect(openLink.mock.calls).toEqual([['https://github.com/harbor/atlas/pull/7'], ['https://github.com/harbor/atlas/pull/7', { external: true }]]);
+  });
+
   it('draws the Markdown without raw HTML', () => {
     const { container } = render(<SheetMarkdown markdown={'<b>bold</b> and **strong**'} references={[]} host={fixtureHost()} onReference={() => {}} />);
     expect(container.querySelector('b')).toBeNull();

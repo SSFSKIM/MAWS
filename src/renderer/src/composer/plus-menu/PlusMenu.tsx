@@ -8,16 +8,15 @@
 // Add directory…'s wait is a spinner beside the "+" whose words are the "+"'s tooltip (C20). Board ticket 421
 // (docs/doperpowers/plans/2026-11-23-tool-choice.md, D11 and §H): after them, a chat not yet started offers Tools, the set
 // of MAWS's tools it will start with: the four groups as checkbox items (a choice keeps the menu open; Documents and
-// Dashboards refused, saying they need Artifacts, while it is off), each item's fact its row note; given the frame's
-// binding, which is null wherever the choice would not be honoured. The question tool is no choice here since the
-// question sheet's C7 (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): every launch is served the
-// engine's, and a choice writes the whole set, its stored question tool as it was.
+// Dashboards refused, saying they need Artifacts, while it is off), then the question tool as a radio group, each item's
+// fact its row note; given the frame's binding, which is null wherever the choice would not be honoured.
 import { DropdownMenu } from 'radix-ui';
-import { useRef, useState, type RefObject } from 'react';
+import { useId, useRef, useState, type RefObject } from 'react';
 import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
 import { ipc } from '../../ipc/client';
 import type { EditorHandle } from '../editor/controller';
 import { ADD_DIRECTORY, useAddDirectory } from '../frame/add-directory';
+import { HiddenBandItems } from '../frame/BandMenu'; // the mod client repair's U4
 import type { ChipBinding } from '../frame/bindings';
 import { useOpenWhileShown } from '../frame/draft-shown';
 import { UNAVAILABLE_HINT } from '../mentions/items';
@@ -32,12 +31,16 @@ import { PLUS_MENU, TOOLS_MENU } from '../copy';
 import { Tip } from '../../ui/tip';
 import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { RowNote, useRowNote } from '../../ui/row-note';
-import { Icon } from '../../app/IconButton';
+import { CheckIcon, ChevronLeftIcon, FolderIcon, PlusIcon } from '../../ui/icons';
+import { AttachIcon, ConnectorIcon, PhotoIcon, PluginIcon, SlashIcon, ToolsIcon } from './MenuIcons';
 import { MAWS_TOOLS } from '../../settings-tab/copy'; // the group words and facts Settings › Sessions shows
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
-const ITEM = 'flex cursor-default flex-col rounded-sm px-2 py-1 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
+const ROW = 'flex min-h-(--row-h) cursor-default rounded-sm px-2 py-1.25 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
+const ITEM = `${ROW} flex-col justify-center`;
+const ACTION = `${ROW} items-center gap-2.5`;
+const SubmenuArrow = () => <ChevronLeftIcon className="ml-auto size-4 rotate-180 text-fg-muted" />;
 const NO_DIRECTORIES: ChipBinding<string[]> = { value: [], options: [], disabled: 'No session to add a directory to', set: async () => ({ ok: false, error: 'No session to add a directory to' }) };
 
 export interface PlusMenuProps {
@@ -66,9 +69,13 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
     const rows: { name: string; detail?: string }[] = name === 'mcp' ? connectors.rows : !ready ? [] : status.plugins.map((plugin) => ({ name: plugin.name }));
     const empty = name === 'mcp' ? connectors.empty : ready ? PLUS_MENU.noPlugins : null;
     return <DropdownMenu.Sub>
-      <DropdownMenu.SubTrigger className={`${ITEM} flex-row items-center justify-between gap-3`}><span>{label}</span><span aria-hidden>›</span></DropdownMenu.SubTrigger>
+      <DropdownMenu.SubTrigger className={ACTION}>
+        {name === 'mcp' ? <ConnectorIcon /> : <PluginIcon />}
+        <span>{label}</span>
+        <SubmenuArrow />
+      </DropdownMenu.SubTrigger>
       <DropdownMenu.Portal><DropdownMenu.SubContent sideOffset={4} className="z-50 max-h-[60vh] min-w-56 max-w-80 overflow-y-auto rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float">
-        {rows.map((row, index) => <DropdownMenu.Item key={`${row.name}:${index}`} onSelect={() => editor.current?.openWidget(name)} disabled={!widgets.has(name)} className={`${ITEM} flex-row items-center justify-between gap-3`}><span className="min-w-0 truncate">{row.name}</span>{row.detail !== undefined && <span className="shrink-0 text-ui-sm text-fg-muted">{row.detail}</span>}</DropdownMenu.Item>)}
+        {rows.map((row, index) => <DropdownMenu.Item key={`${row.name}:${index}`} onSelect={() => editor.current?.openWidget(name)} disabled={!widgets.has(name)} className={`${ROW} items-center justify-between gap-3`}><span className="min-w-0 truncate">{row.name}</span>{row.detail !== undefined && <span className="shrink-0 text-ui-sm text-fg-muted">{row.detail}</span>}</DropdownMenu.Item>)}
         {rows.length === 0 && empty !== null && <DropdownMenu.Label className="max-w-64 px-2 py-2 text-ui-sm text-fg-muted">{empty}</DropdownMenu.Label>}
         <DropdownMenu.Item disabled={!widgets.has(name)} onSelect={() => editor.current?.openWidget(name)} className={ITEM}>
           <span>{PLUS_MENU.inThisChat}</span>
@@ -82,32 +89,39 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
   return (
     <>
       <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
-        <Tip content={addDirectory.wait} description={addDirectory.wait}>
-          <DropdownMenu.Trigger aria-label="Add files, photos or commands" className="inline-flex size-7 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2">
-            +
+        <Tip content={addDirectory.wait ?? 'Add files, photos or commands'} description={addDirectory.wait}>
+          <DropdownMenu.Trigger aria-label="Add files, photos or commands" className="inline-flex size-7.5 shrink-0 items-center justify-center rounded-full border border-border text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 data-[state=open]:bg-bg-active">
+            <PlusIcon />
           </DropdownMenu.Trigger>
         </Tip>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content align="start" sideOffset={4} className="z-50 min-w-56 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg">
-            <DropdownMenu.Item onSelect={() => void pick('files')} className={ITEM}>
+          <DropdownMenu.Content align="start" side="top" sideOffset={8} collisionPadding={8} className="z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-56 overflow-y-auto rounded-lg border border-border bg-bg-overlay p-1.5 text-ui text-fg shadow-float">
+            <DropdownMenu.Item onSelect={() => void pick('files')} className={ACTION}>
+              <AttachIcon />
               Files and folders…
             </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => void pick('photos')} className={ITEM}>
+            <DropdownMenu.Item onSelect={() => void pick('photos')} className={ACTION}>
+              <PhotoIcon />
               Photos…
             </DropdownMenu.Item>
             {directories && (
-              <DropdownMenu.Item disabled={addDirectory.disabled !== null || addDirectory.busy} onSelect={() => void addDirectory.add()} className={ITEM}>
-                <span>{ADD_DIRECTORY}</span>
-                {addDirectory.disabled !== null && <span className="text-ui-sm">{addDirectory.disabled}</span>}
+              <DropdownMenu.Item disabled={addDirectory.disabled !== null || addDirectory.busy} onSelect={() => void addDirectory.add()} className={ACTION}>
+                <FolderIcon className="size-4" />
+                <span className="flex min-w-0 flex-col">
+                  <span>{ADD_DIRECTORY}</span>
+                  {addDirectory.disabled !== null && <span className="text-ui-sm">{addDirectory.disabled}</span>}
+                </span>
               </DropdownMenu.Item>
             )}
-            <DropdownMenu.Item onSelect={() => editor.current?.openSlash()} className={ITEM}>
+            <DropdownMenu.Item onSelect={() => editor.current?.openSlash()} className={ACTION}>
+              <SlashIcon />
               Slash commands
             </DropdownMenu.Item>
             <DropdownMenu.Separator className="my-1 h-px bg-border" />
             {widgetItem('Connectors', 'mcp')}
             {widgetItem('Plugins', 'plugins')}
             {tools !== null && <ToolsSubmenu tools={tools} edits={toolEdits} />}
+            <HiddenBandItems />
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
@@ -127,21 +141,17 @@ export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null 
 type Group = keyof typeof MAWS_TOOLS.groups;
 const GROUPS = Object.keys(MAWS_TOOLS.groups) as Group[];
 const NEEDS_ARTIFACTS: readonly Group[] = ['documents', 'dashboards'];
+const QUESTION_TOOLS = ['engine', 'maws'] as const satisfies readonly MawsToolSet['question'][];
 const SUBMENU = 'z-50 min-w-56 max-w-80 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
-const CHOICE = `${ITEM} relative flex-row items-center gap-2 aria-disabled:text-fg-faint`;
+const CHOICE = `${ROW} relative items-center gap-2 aria-disabled:text-fg-faint`;
 
-const CheckIcon = () => (
-  <Icon className="size-3.5">
-    <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-  </Icon>
-);
 // The check's room, its mark drawn while the item is checked (panel/PanelHeader.tsx's indicator); a refused row keeps
 // the room with no mark, so every label starts at one edge.
 const Check = ({ mark = true }: { mark?: boolean }) => (
   <span aria-hidden data-menu-check className="inline-flex size-3.5 shrink-0 items-center justify-center text-accent">
     {mark && (
       <DropdownMenu.ItemIndicator>
-        <CheckIcon />
+        <CheckIcon className="size-3.5" />
       </DropdownMenu.ItemIndicator>
     )}
   </span>
@@ -177,13 +187,18 @@ function useToolEdits(tools: ChipBinding<MawsToolSet> | null): ToolEdits {
 }
 
 function ToolsSubmenu({ tools, edits }: { tools: ChipBinding<MawsToolSet>; edits: ToolEdits }) {
+  const questionLabel = useId();
   // the frame's one reason while the first send starts or its message is held: the whole submenu greyed with it
-  if (tools.disabled !== null) return <RefusedMenuItem kit={DropdownMenu} label={TOOLS_MENU.label} reason={tools.disabled} className={CHOICE} />;
+  if (tools.disabled !== null) return <RefusedMenuItem kit={DropdownMenu} label={TOOLS_MENU.label} reason={tools.disabled} lead={<ToolsIcon />} className={`${ACTION} aria-disabled:text-fg-faint`} />;
   const set = edits.shown(tools);
   const choose = (edit: (set: MawsToolSet) => MawsToolSet) => edits.choose(tools, edit);
   return (
     <DropdownMenu.Sub>
-      <DropdownMenu.SubTrigger className={`${ITEM} flex-row items-center justify-between gap-3`}><span>{TOOLS_MENU.label}</span><span aria-hidden>›</span></DropdownMenu.SubTrigger>
+      <DropdownMenu.SubTrigger className={ACTION}>
+        <ToolsIcon />
+        <span>{TOOLS_MENU.label}</span>
+        <SubmenuArrow />
+      </DropdownMenu.SubTrigger>
       <DropdownMenu.Portal>
         <DropdownMenu.SubContent sideOffset={4} className={SUBMENU}>
           {GROUPS.map((group) => {
@@ -191,6 +206,11 @@ function ToolsSubmenu({ tools, edits }: { tools: ChipBinding<MawsToolSet>; edits
             if (NEEDS_ARTIFACTS.includes(group) && !set.artifacts) return <RefusedMenuItem key={group} kit={DropdownMenu} label={word} reason={MAWS_TOOLS.needsArtifacts} lead={<Check mark={false} />} className={CHOICE} />;
             return <GroupItem key={group} word={word} fact={fact} checked={set[group]} onChecked={(on) => choose((base) => (group === 'artifacts' ? withArtifacts(base, on) : { ...base, [group]: on }))} />;
           })}
+          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          <DropdownMenu.Label id={questionLabel} className="px-2 py-1 text-ui-sm text-fg-muted">{TOOLS_MENU.question}</DropdownMenu.Label>
+          <DropdownMenu.RadioGroup aria-labelledby={questionLabel} value={set.question} onValueChange={(question) => choose((base) => ({ ...base, question: question as MawsToolSet['question'] }))}>
+            {QUESTION_TOOLS.map((question) => <QuestionItem key={question} value={question} word={MAWS_TOOLS.questionTools[question]} fact={TOOLS_MENU.questionFacts[question]} />)}
+          </DropdownMenu.RadioGroup>
         </DropdownMenu.SubContent>
       </DropdownMenu.Portal>
     </DropdownMenu.Sub>
@@ -206,5 +226,17 @@ function GroupItem({ word, fact, checked, onChecked }: { word: string; fact: str
       {word}
       <RowNote note={note}>{fact}</RowNote>
     </DropdownMenu.CheckboxItem>
+  );
+}
+
+// A question tool's radio item: as a group's, a choice keeps the menu open over the submenu's other choices.
+function QuestionItem({ value, word, fact }: { value: MawsToolSet['question']; word: string; fact: string }) {
+  const note = useRowNote();
+  return (
+    <DropdownMenu.RadioItem value={value} onSelect={(event) => event.preventDefault()} aria-label={word} textValue={word} {...note.rowProps} className={CHOICE}>
+      <Check />
+      {word}
+      <RowNote note={note}>{fact}</RowNote>
+    </DropdownMenu.RadioItem>
   );
 }

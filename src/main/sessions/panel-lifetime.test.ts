@@ -62,6 +62,21 @@ describe('a session’s chat panels', () => {
     expect(store.list().sort()).toEqual([panelOf(A), panelOf('app-new')].sort());
   });
 
+  // The renderer's first write can come before main has read the session list from the daemon: a first start after an update
+  // writes the tabs of every session then, and one refused is told to nobody.
+  it('writes every session’s keys while the view is not read yet, and refuses an unknown one’s once it is', () => {
+    const store = new LayoutFileStore(file);
+    registerChatPanels(store, view, LOCAL);
+    const space = `space.${addressOf(LOCAL, A)}` as const;
+    const commit = (value: unknown) => handlers.get('layout.commit')!({ entries: [{ key: space, value }] });
+    view.setUnavailable('the machine daemon is starting');
+    commit(1);
+    expect(JSON.parse(readFileSync(file, 'utf8'))[space]).toBe(1);
+    view.setUnavailable(null);
+    commit(2);
+    expect(store.get(space)).toBe(1);
+  });
+
   it('a removed record’s keys leave layout.json once the renderer has heard it, and only that session’s', () => {
     const store = new LayoutFileStore(file);
     registerChatPanels(store, view, LOCAL);

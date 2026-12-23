@@ -57,9 +57,9 @@ import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import type { LoadPages } from './load-pages';
 import { median, p95 } from './load-page';
 import { collectionPass } from './load-collect';
-import { buildLoad, engineIdOf, launchScene, type Scene, type SceneSession } from './load-scene';
+import { buildLoad, engineIdOf, launchScene, wayTo, type Scene, type SceneSession } from './load-scene';
 import { probeLines, stubStarts } from './load-scratch';
-import { backToTabs, mainTabById, openSurface, sideColumn } from './shell';
+import { backToTabs, openSurface, sideColumn } from './shell';
 
 const SEC = 1_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -163,12 +163,12 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
         await sleep(SEC - (Date.now() - at));
       }
     })();
-  // a tab switch: timed click to paint in the measured scene, a plain click in the counted one
+  // a session switch: timed click to paint in the measured scene, a plain click in the counted one
   const switchTo = async (target: SceneSession): Promise<number | null> => {
-    const tab = mainTabById(page, `session:${target.address}`);
+    const way = await wayTo(page, target);
     const done = `[data-region="main"] [data-composer="${target.address}"]`;
-    if (scene.measured) return scene.reader.clickToPaint(tab, done);
-    await tab.click();
+    if (scene.measured) return scene.reader.clickToPaint(way, done);
+    await way.click();
     await expect(page.locator(done)).toBeVisible({ timeout: 10 * SEC });
     return null;
   };

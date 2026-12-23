@@ -435,6 +435,17 @@ export class TerminalRegistry {
     return result.value;
   }
 
+  // Whether the shell is all that runs in the terminal. Rejects when the host cannot answer, one of an earlier build
+  // among them.
+  async idle(id: TerminalId): Promise<boolean> {
+    const entry = this.entries.get(id);
+    const ptyId = entry?.info.ptyId;
+    if (!ptyId || entry.info.status !== 'running') return true;
+    const result = await this.deps.ipc.invoke('pty.idle', { ptyId });
+    if (!result.ok) throw new Error(`pty.idle failed: ${result.error.message}`);
+    return result.value.idle;
+  }
+
   // Test hook (harness `terminals.setCheckpoints`): off stops both the quiescence and the pagehide checkpoints.
   setCheckpoints(enabled: boolean): void {
     this.checkpoints = enabled;
@@ -527,7 +538,7 @@ export class TerminalRegistry {
     renderer.setKeyFilter((ev) => {
       const verdict = terminalKeyFilter(ev, useSettings.getState().state?.settings.keymap ?? {});
       if (verdict === 'pty') return true;
-      if (verdict !== 'app' && ev.type === 'keydown') this.deps.runAction(verdict);
+      if (verdict !== 'app' && ev.type === 'keydown' && !ev.defaultPrevented) this.deps.runAction(verdict);
       return false;
     });
     // ⌘-click opens (Residue *Copy, paste and links*). xterm activates links on any click, and under Playwright's

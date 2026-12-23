@@ -38,6 +38,7 @@ import { shellGeometryOf } from '../../app/shell-view';
 import { COLUMN_PAGE_MIN, useColumnWidth, useFloatingCard } from '../../shell/floating';
 import { CommentCardHost, type CardFrame } from '../../side/card/CardHost';
 import type { OpenCard } from '../../side/card/store';
+import { useEditorHostScope } from '../../panel/editor-host';
 import { useLayout } from '../../stores/layout';
 import { place } from './actions';
 import { BROWSER_COPY } from './copy';
@@ -50,6 +51,7 @@ import { ErrorPage } from './pages/ErrorPage';
 import { ShownElsewhere } from './pages/ShownElsewhere';
 import { paneRect, Placement, type PlacementMode } from './placement';
 import type { PaneRect } from './cover';
+import { regionOf, useRegion } from '../../panel/region';
 import { onShowRequest, useBrowser } from './store';
 import { pageBox, type Room } from './viewport'; // U12a
 import { useZoom } from '../../stores/zoom'; // UX wave U6b-5b: the device size in the window's CSS pixels
@@ -110,6 +112,8 @@ function PlacedPane({ tab, surface, onOwns, onRoom }: { tab: BrowserTab; surface
   const placement = useRef<Placement | null>(null);
   const [mode, setMode] = useState<PlacementMode>('claiming');
   const { tabId, appSessionId } = tab;
+  const host = useEditorHostScope()?.tabId ?? null; // the tab this pane is drawn in
+  const region = useRegion(surface); // and the area that tab stands in now
   const owner = tab.placedIn?.paneId ?? null;
   const [ownerAtMount] = useState(owner);
   // UX wave U6b-5b (decision 35): the page's element as last sent to main and the display's scale, which the chip's
@@ -127,10 +131,11 @@ function PlacedPane({ tab, surface, onOwns, onRoom }: { tab: BrowserTab; surface
       surface,
       owner: ownerAtMount,
       measure: () => {
-        const geometry = shellGeometryOf(useLayout.getState(), window.innerWidth);
+        const state = useLayout.getState();
+        const geometry = shellGeometryOf(state, window.innerWidth);
         // A sheet occludes main, not its own Browser surface. Release only main's native view rather than
         // freezing every view in the window, which would also make the opened Browser sheet unusable.
-        if (surface === 'main' && (geometry.sheet || geometry.mainHidden)) return null;
+        if (regionOf(state, host, surface) === 'main' && (geometry.sheet || geometry.mainHidden)) return null;
         const rect = paneRect(pane.getBoundingClientRect());
         if (rect) {
           const column = pane.closest('[data-browser-column]')?.getBoundingClientRect();
@@ -174,7 +179,7 @@ function PlacedPane({ tab, surface, onOwns, onRoom }: { tab: BrowserTab; surface
       cover.release();
       placement.current = null;
     };
-  }, [tabId, appSessionId, surface, ownerAtMount]);
+  }, [tabId, appSessionId, surface, ownerAtMount, host]);
 
   useEffect(() => placement.current?.observe(owner), [owner]);
   // the overflow menu's "Open in tab" or "Show in panel" naming this pane's tab and surface: as "Show here"
@@ -240,7 +245,7 @@ function PlacedPane({ tab, surface, onOwns, onRoom }: { tab: BrowserTab; surface
 
   // P3-G: the floating card's column, while this pane shows the page under the card of its region (another pane holding
   // the view leaves a DOM page here, which the card floats over as it does over any tool)
-  const width = useColumnWidth(surface);
+  const width = useColumnWidth(region);
   const column = mode !== 'elsewhere' ? width : null;
   const reserving = column !== null && mode === 'owner';
   const spacer = useRef<HTMLDivElement>(null);
@@ -254,7 +259,7 @@ function PlacedPane({ tab, surface, onOwns, onRoom }: { tab: BrowserTab; surface
             {mode === 'elsewhere' ? <ShownElsewhere onShowHere={() => placement.current?.showHere()} /> : <TabPage tab={tab} />}
           </div>
         </div>
-        {mode !== 'elsewhere' && <CommentCardHost hostId={hostId} host="browser" mode={surface === 'main' ? 'tab' : 'panel'} layout="docked" accepts={accepts} frame={frame} visible={mode === 'owner'} restoreFocus={restoreFocus} subject={tabId} /* UX wave U5a: the tab's pass */ />}
+        {mode !== 'elsewhere' && <CommentCardHost hostId={hostId} host="browser" mode={region === 'main' ? 'tab' : 'panel'} layout="docked" accepts={accepts} frame={frame} visible={mode === 'owner'} restoreFocus={restoreFocus} subject={tabId} /* UX wave U5a: the tab's pass */ />}
       </div>
       {column !== null && (
         <div ref={spacer} aria-hidden data-browser-reserved-column="" className="shrink-0" style={{ width: column, maxWidth: `calc(100% - ${COLUMN_PAGE_MIN}px)` }} />

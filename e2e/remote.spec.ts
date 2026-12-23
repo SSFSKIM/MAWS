@@ -40,10 +40,10 @@
 //      menu: one with its text as the brief, opening in A's pane with its reply and recording A's member as its
 //      requester; one in a new worktree with a dropped file, which goes up under the worktree's desk-uploads before the
 //      one message that names it; then (M6) B starts a session of its own that A has no tab of and whose first turn asks
-//      a permission: it shows in A's Needs you under its listed row and counts in the dock badge (`app.dock` read in
+//      a permission: its listed row is under A's Needs attention and it counts in the dock badge (`app.dock` read in
 //      main), ⌘⇧J (its menu item) opens it in A's pane, and the answer there clears both; conversation search finds a
 //      word of B's transcript under B; its second turn asks again with its tab closed, and B's daemon stopped greys that
-//      item in Needs you and takes it out of the badge.
+//      item under Needs attention and takes it out of the badge.
 //      M5c (before M4's "+ Session"): O4's surfaces on B from A. B's observer is a real engine (the installed Claude
 //      Code, the replay list's `live` entry), started with no message as connector-scene.ts's owner Start starts one: it
 //      reports three fixture servers of B's user settings (the dashboard-live-data rows server, a Notion-shaped one and
@@ -102,7 +102,8 @@ import { unfoldInfoGroup } from './support/session-info';
 import { activeMainTab, backToTabs, hideSurface, mainTabById, mainTabs, moveSideTab, openSurface, sessionCard, showSessionCards, sideColumn, sideGroup, sideTab, surface } from './support/shell';
 import { backgroundAgentRecords, backgroundBashRecords, turnEndRecords, userRecord } from './support/lane-a'; // UX wave U8b M9
 import { seedTranscript, SIDE_QUESTION, SideJournal, slugOf, transcript } from './support/side-replay';
-import { newChatIn, openProject, projectLine, projectRow, showProjectList, sidebarOf } from './support/sidebar';
+import { listHeading, newChatIn, openFolds, openProject, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
+import { calmMark } from './support/sheet-look';
 import { clickRevealed } from './support/hover'; // P5 O7 M8
 import { REMOTE_UNAVAILABLE, SHEET_CAPABILITY } from '../src/shared/ipc/remote-unavailable'; // P5 O7 M8; the question sheet's C6.2: its capability
 import type { AttentionItem } from '../src/shared/graph/attention'; // the question sheet's C6.2
@@ -290,8 +291,18 @@ async function expandSidebarRow(page: Page, row: ReturnType<typeof machineRow>):
     if ((await row.getAttribute('aria-expanded')) !== 'true') await row.locator('[data-project-line]').click();
     await expect(row).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
   }).toPass({ timeout: 30_000 });
+  await openFolds(page, row);
 }
 const expandMachine = (page: Page, ref: MachineRef) => expandSidebarRow(page, machineRow(page, ref));
+// The row of a session that comes after its machine's row was opened, in whichever of its lists: a replayed session's last
+// turn is weeks old, which makes it Quiet unless it runs or is in front. The pointer is off the list, which lists nothing
+// new under it.
+async function arrivedRow(page: Page, ref: MachineRef, address: string): Promise<void> {
+  await expect(async () => {
+    await openFolds(page, machineRow(page, ref));
+    await expect(machineRow(page, ref).locator(`[role="treeitem"][data-tree-id="s:${address}"]`)).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+}
 async function expandRegistryProject(page: Page, id: string): Promise<void> {
   const keyOf = async () => (await invoke<{ keys: Record<string, string> }>(page, 'org.projects', undefined)).keys[id] ?? null; // never changes once given
   await expect.poll(keyOf, { timeout: 60_000, message: `project ${id} has a row key in A's main\n${mainSaid(page)}` }).not.toBeNull();
@@ -399,10 +410,13 @@ async function quoting<T>(wait: Promise<T>, said: () => Promise<string> | string
     throw new Error(`${error instanceof Error ? error.message : String(error)}\n${await said()}`);
   });
 }
-// M6: a session's row in A's Needs you (by its address), the heading that counts the live rows, and the dock badge main
-// sets ('' at none)
-const needsYouRow = (page: Page, address: string) => sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`button[data-needs-you="${address}"]`);
-const needsYouCount = (page: Page, count: number) => sidebarOf(page).getByRole('heading', { name: `Needs you · ${count}` });
+// M6: a session's row under A's Needs attention while something in it waits (by its address, the Attention view shown),
+// the heading that counts them, and the dock badge main sets ('' at none)
+async function waitingRowOnA(page: Page, address: string, asks?: string): Promise<Locator> {
+  await showView(page, 'Attention');
+  return waitingRow(page, address, asks);
+}
+const needsAttentionCounts = (page: Page, count: number, message?: string) => expect(listHeading(page, 'Needs attention'), message).toHaveAccessibleName(`Needs attention, ${count}`);
 const dockBadge = (app: ElectronApplication) => app.evaluate(({ app }) => app.dock?.getBadge() ?? '');
 // The files a session's desk-uploads holds on B (its parts' `.staging` directory left out).
 const uploadedFiles = (cwd: string, app: string) => readdirSync(join(cwd, '.claude', 'desk-uploads', app)).filter((name) => !name.startsWith('.'));
@@ -654,71 +668,65 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect(row, `B's row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
     await hoverMachineLine(page, row, B_NAME); // W70: the name alone; the relay carrier is machines.list's, read above
     // UX wave U7a (O-38 with #559, O-16; docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md,
-    // M4; A2, A3): the row, only listed here, opens as a local row does. Its menu begins Open, Open in new tab, Hide (then
-    // Share and Add owner where the row has them); ⌘-click opens it through lane B's opener in a tab of its own, which
-    // comes to the front as a local row's ⌘-click does; Hide puts it under its project's "Hidden · 1" and the tab stays.
-    // Unhide brings the row back for the steps below.
-    await test.step('UX wave U7: the listed row’s menu, ⌘-click to a tab of its own, Hide and Unhide', async () => {
+    // M4; A2, A3), as session tabs left it (2026-12-22, Binding 5): the row, only listed here, opens as a local row does.
+    // Its menu begins with its two opens and Open in, then the person's own acts, Snooze and Complete
+    // (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md), which need no record of A's and ask B nothing;
+    // ⌘-click opens it through lane B's opener as a tab of the space shown, the home space here, which keeps every tab it
+    // had; Complete puts it under its project's Completed and the tab stays. Reopen brings the row back for the steps
+    // below, and a plain click goes to a space of its own.
+    await test.step('UX wave U7: the listed row’s menu, ⌘-click to a tab of the space shown, Complete and Reopen', async () => {
       await expect(row, 'only listed: A holds no record of it yet').toHaveAttribute('data-kind', 'listed');
-      // its project's key, from the project row that holds it (`has` is matched inside each project row, so it names the
-      // row by its tree id alone)
-      const projectKey = (await sidebarOf(page).locator('[data-kind="project"]', { has: page.locator(`[data-tree-id="s:${address}"]`) }).getAttribute('data-tree-id'))!.slice('p:'.length);
-      const hidden = sidebarOf(page).locator(`[data-tree-id="hidden:${projectKey}"]`);
+      const completed = sidebarOf(page).locator('[data-kind="project"][aria-expanded="true"] [data-tree-id="fold:completed"]');
       await row.click({ button: 'right' });
       await expect(page.getByRole('menu')).toBeVisible();
       const items = await page.getByRole('menuitem').allTextContents();
       // UX wave U6b-4a: "Open in" with the opens, disabled, its label saying the folder is on B
       const elsewhere = `Open in (the folder is on ${B_NAME})`;
-      expect(items.slice(0, 4), 'a listed row’s menu: its two opens, Open in, then Hide').toEqual(['Open', 'Open in new tab', elsewhere, 'Hide']);
-      // after Hide, U9's acts over the link for a lane B listing that is yours, in their order, then Share and Add owner
-      const acts = remoteSessionActions({ lane: 'B', record: false, mine: true, remoteReading: true }).map((id) => SESSION_ACTIONS[id]);
-      expect(items.slice(4).filter((item) => item !== 'Share…' && item !== 'Add owner…'), 'after Hide, the acts over the link (U9) and nothing else but Share and Add owner').toEqual(acts);
+      // U9's acts over the link for a lane B listing that is yours: Archive with the person's own acts, their keys beside
+      // them, then the rest in their order, then Share and Add owner
+      const acts = remoteSessionActions({ lane: 'B', record: false, mine: true, remoteReading: true });
+      expect(acts, 'Archive is one of them').toContain('archive');
+      expect(items.slice(0, 6), 'a listed row’s menu: its two opens, Open in, then what the person does with it').toEqual(['Go to session', 'Open here, in the main space', elsewhere, 'Snooze…⌃S', 'Complete⌃X', 'Archive⌃X ⌃X']);
+      expect(items.slice(6).filter((item) => item !== 'Share…' && item !== 'Add owner…'), 'then the other acts over the link (U9) and nothing else but Share and Add owner').toEqual(acts.filter((id) => id !== 'archive').map((id) => SESSION_ACTIONS[id]));
       await expect(page.getByRole('menuitem', { name: elsewhere, exact: true }), 'drawn disabled').toHaveAttribute('aria-disabled', 'true');
       await page.keyboard.press('Escape');
       await expect(page.getByRole('menu')).toHaveCount(0);
 
-      // First a tab a plain open would replace: Diagnostics, unpinned and in front of the one strip (U13a). A plain open
-      // (`replaceActive`) would give its place to the session; only a tab of its own keeps both. On this fresh profile the
-      // strip is otherwise empty, where the two opens could not be told apart.
-      type StoredMain = { current: string; sets: Record<string, { panes: { tabs: { id: string }[] }[] }> };
-      const storedTabs = async () => {
-        const stored = (await invoke<{ value: StoredMain | null }>(page, 'layout.get', { key: 'main.tabs' })).value;
-        return Object.values(stored?.sets ?? {}).flatMap((set) => set.panes.flatMap((pane) => pane.tabs.map((tab) => tab.id))).sort();
-      };
+      // First a tab for the session to stand beside: Diagnostics, in the home space of this fresh profile
       await menu(applicationOf(page), 'diagnostics.open');
-      await expect(activeMainTab(page), 'a replaceable tab in front: Diagnostics').toHaveAttribute('data-tab-id', 'diagnostics');
-      await expect(mainTabById(page, 'diagnostics').getByRole('img', { name: 'Pinned' }), 'unpinned').toHaveCount(0);
-      await expect.poll(storedTabs, { message: 'Diagnostics stored in the strip' }).toContain('diagnostics');
+      await expect(activeMainTab(page), 'Diagnostics in front, no session shown').toHaveAttribute('data-tab-id', 'diagnostics');
       await expect(row, 'still only listed').toHaveAttribute('data-kind', 'listed');
 
       const tabIds = () => mainTabs(page).locator('[role="tab"]').evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')));
       const before = await tabIds();
       await row.click({ modifiers: ['Meta'] });
       const added = async () => (await tabIds()).filter((id) => !before.includes(id));
-      await expect.poll(added, { timeout: 60_000, message: `⌘-click adds a tab of its own\n${mainSaid(page)}` }).toEqual([`session:${address}`]);
+      await expect.poll(added, { timeout: 60_000, message: `⌘-click adds a tab here\n${mainSaid(page)}` }).toEqual([`session:${address}`]);
       expect(await tabIds(), 'and keeps every tab it found, Diagnostics among them').toEqual(expect.arrayContaining(before));
-      const opened = await tabIds();
       await expect(activeMainTab(page), 'the new tab is in front').toHaveAttribute('data-tab-id', `session:${address}`);
-      await expect.poll(storedTabs, { message: 'both tabs stored in the strip' }).toEqual(expect.arrayContaining(['diagnostics', `session:${address}`]));
+      await expect(main(page).locator(`[data-guest-header="${address}"]`), 'a guest: its header names it').toBeVisible();
       await expect(main(page).getByText(FIRST_REPLY).first(), `B's history in the new tab\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
 
+      const opened = await tabIds();
       await row.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
-      await expect(row, 'hidden: out of its project’s list').toHaveCount(0);
-      await expect(hidden).toHaveText('Hidden · 1');
-      await expect(hidden).toHaveAttribute('aria-expanded', 'false');
+      await page.getByRole('menuitem', { name: 'Complete', exact: true }).click();
+      await expect(row, 'completed: out of its project’s open sessions').toHaveCount(0);
+      await expect(completed).toHaveAccessibleName('Completed, 1');
+      await expect(completed).toHaveAttribute('aria-expanded', 'false');
       await expect(mainTabById(page, `session:${address}`), 'its tab stays, in front').toHaveAttribute('aria-selected', 'true');
       expect(await tabIds(), 'no tab closed or opened').toEqual(opened);
 
-      await hidden.click();
-      await expect(row, 'under the Hidden row, indented').toHaveAttribute('data-indented', 'true');
+      await completed.click();
+      await expect(row, 'under Completed').toHaveAttribute('data-place', 'completed');
       await row.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Unhide', exact: true }).click();
-      await expect(hidden).toHaveCount(0);
+      await page.getByRole('menuitem', { name: 'Reopen', exact: true }).click();
+      await expect(completed).toHaveCount(0);
       await expect(row).toBeVisible();
-      await expect(row).not.toHaveAttribute('data-indented', 'true');
-      await mainTabById(page, 'diagnostics').click({ button: 'middle' }); // the steps below meet the strip as before: B's session alone
-      await expect(mainTabById(page, 'diagnostics')).toHaveCount(0);
+      await expect(row).not.toHaveAttribute('data-place', 'completed');
+      // the steps below are in the session's own space, which holds its chat alone
+      await row.click();
+      await expect.poll(tabIds, { message: 'a plain click goes to its own space' }).toEqual([`session:${address}`]);
+      await expect(main(page).locator('[data-guest-header]')).toHaveCount(0);
     });
     await row.click();
     await expect(main(page).getByText(FIRST_REPLY).first(), `B's history in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
@@ -735,7 +743,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     // row reads B's listing. sminos's observer restates the session busy at its turn's start; the scene plays that.
     const listing = { engine: B_SESSION, app, owners: [scene.member], project: PROJECT, title: TITLE, cwd: checkout };
     await scene.sminos.list({ ...listing, state: 'busy' });
-    await expect(row.getByRole('img', { name: 'Working', exact: true }), `B's row reads Working mid-turn, from its listing\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByRole('img', { name: 'Running', exact: true }), `B's row says that it runs mid-turn, from its listing\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
     await b.request('session.getContextUsage', { appSessionId: app, detail: 'summary' }); // lets B's engine go on
     await expect(main(page).getByText(SECOND_REPLY).first(), 'the whole reply in A’s pane').toBeVisible({ timeout: 60_000 });
     const onA = await batchedEvents(page, b.ref, app);
@@ -746,7 +754,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     expect(deltas.map((e) => e.textDelta), `the reply streamed to A as its deltas\n${said()}`).toEqual(SECOND_DELTAS);
     await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
     await scene.sminos.list({ ...listing, state: 'idle' }); // the turn over, restated idle
-    await expect(row.getByRole('img', { name: 'Idle', exact: true }), `B's row reads Idle once its listing does\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByRole('img', { name: 'Open, nothing running', exact: true }), `B's row says nothing runs once its listing does\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
 
     // A permission B's engine asks for, answered in A's pane: the replay goes on only on the `allow` it holds at.
     await composerOf(page).click();
@@ -847,7 +855,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       // the lower group's, and Files, the tab it left, is in view above it
       await moveSideTab(page, 'Source control', 'below');
       await expect(sideGroup(page, 'lower')).toHaveAttribute('aria-label', 'Source control');
-      await expect(sideGroup(page, 'upper')).toHaveAttribute('aria-label', 'Files');
+      await expect(sideGroup(page, 'upper'), 'the Files tab, named by the file beside its tree').toHaveAttribute('aria-label', NOTES);
       await expect(scm.locator('[data-scm-where-branch]'), `B's repository in A's Source control page\n${mainSaid(page)}`).toHaveText('⎇ main', { timeout: 60_000 });
       await expect(scm.locator('[data-scm-where]'), 'the page names B').toContainText(B_NAME);
       await expect(uncommittedCount, 'the saved file is a change in B’s status').toHaveText('1', { timeout: 60_000 });
@@ -973,9 +981,9 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
         });
 
       // A reload of A's window: the tab comes back from the layout and re-attaches to the shell under its label.
-      type Panel = { tabs: { id: string; toolId: string }[] } | null;
+      type Space = { side: { tabs: { id: string; toolId: string }[] } } | null;
       await expect
-        .poll(async () => ((await invoke<{ value: Panel }>(page, 'layout.get', { key: `panel.${address}` })).value?.tabs ?? []).map((tab) => [tab.id, tab.toolId]), {
+        .poll(async () => ((await invoke<{ value: Space }>(page, 'layout.get', { key: `space.${address}` })).value?.side.tabs ?? []).map((tab) => [tab.id, tab.toolId]), {
           timeout: 30_000,
           message: 'the Terminal tab reaches the layout under the shell’s label',
         })
@@ -1212,8 +1220,8 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
         aArtifactFiles: existsSync(join(aUserData, 'artifacts')) ? readdirSync(join(aUserData, 'artifacts'), { recursive: true }).map(String).sort() : [],
       });
       const createdBefore = await createdNow();
-      // UX wave U7b (O-40): Open library opened the library as a page beside the sidebar; its Back shows the session's tab
-      // again (the strip is inert under a page, so the tab is not clicked)
+      // UX wave U7b (O-40): Open library opened the library as a page beside the sidebar; its Back shows the session's space
+      // again (its tabs are inert under a page, so the tab is not clicked)
       await backToTabs(again);
       await expect(sessionTab).toHaveAttribute('aria-selected', 'true');
       await openSurface(again, 'Files');
@@ -1676,14 +1684,15 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     });
 
     // M6: B's own session, started on B as B's owner starts one (its journal the last on B's replay list), which A has
-    // no tab of and no record of; sminos lists it, sharing it with A's member, and the endpoint's attention feed then
+    // never shown and has no record of; sminos lists it, sharing it with A's member, and the endpoint's attention feed then
     // says what waits on it.
     let waitingApp = '';
     let waitingAddress = '';
     const waitingTurnOver = async () => (await b.request<{ turn: unknown }>('session.status', { appSessionId: waitingApp })).turn === null;
     const waitingComposer = () => main(again).locator(`[data-composer="${waitingAddress}"]`);
-    await test.step('M6: a permission B’s session asks with no tab of it on A shows in Needs you under its listed row and in the dock badge; ⌘⇧J opens it in A’s pane, and the answer there clears both', async () => {
-      await showProjectList(again);
+    await test.step('M6: a permission B’s session asks with no tab of it on A shows under Needs attention as its listed row and in the dock badge; ⌘⇧J opens it in A’s pane, and the answer there clears both', async () => {
+      await showView(again, 'Attention');
+      await again.mouse.move(700, 400); // off the list, which holds still under the pointer
       await expect.poll(() => dockBadge(againApp), { timeout: 30_000, message: 'nothing waits before B asks' }).toBe('');
       waitingApp = (await b.request<{ appSessionId: string }>('session.create', { projectId: project.id, location: null })).appSessionId;
       waitingAddress = addressOf(b.ref, waitingApp);
@@ -1691,10 +1700,12 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       const begun = await b.request<{ status: string }>('session.start', { appSessionId: waitingApp, message: { content: WAITING_ASK, display: WAITING_ASK }, options: {} });
       expect(begun.status, `B's session starts: ${JSON.stringify(begun)}`).not.toBe('needs_trust');
       await scene!.sminos.list({ engine: WAITING_SESSION, app: waitingApp, owners: [scene!.member], project: PROJECT, title: WAITING_TITLE, cwd: checkout });
-      // With no record of A's the listed row stands in: the row reads B's name for its project and the listing's title.
-      const row = needsYouRow(again, waitingAddress);
-      await quoting(expect(row, 'B’s permission in A’s Needs you').toHaveAccessibleName(`${B_NAME} · ${WAITING_TITLE} · Approval needed`, { timeout: 60_000 }), async () => `${mainSaid(again)}\n${await bSaid()}`);
-      await expect(needsYouCount(again, 1)).toBeVisible();
+      // With no record of A's the listed row stands in: the listing's title, and B's name beside it
+      const row = await waitingRowOnA(again, waitingAddress, 'Needs approval');
+      await quoting(expect(row, 'B’s permission under A’s Needs attention').toHaveAccessibleName(WAITING_TITLE, { timeout: 60_000 }), async () => `${mainSaid(again)}\n${await bSaid()}`);
+      await expect(row, 'only listed: A holds no record of it').toHaveAttribute('data-kind', 'listed');
+      await expect(row.locator('[data-machine-chip]')).toHaveText(`@${B_NAME}`);
+      await needsAttentionCounts(again, 1);
       await expect.poll(() => dockBadge(againApp), { timeout: 30_000, message: 'the dock badge counts it' }).toBe('1');
       // ⌘⇧J is the menu item's chord; the item is clicked in main, since a menu accelerator never reaches the menu
       // through Playwright's keys (support/menu.ts)
@@ -1707,13 +1718,14 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await card.getByRole('button', { name: 'Allow once', exact: true }).click();
       await expect(card).toBeHidden({ timeout: 30_000 });
       await quoting(expect(main(again).getByText(WAITING_REPLY).first(), 'the turn goes on on B').toBeVisible({ timeout: 60_000 }), () => b.log().slice(-3000));
-      await expect(row, 'answered: gone from Needs you').toHaveCount(0, { timeout: 30_000 });
+      await expect(row, 'answered: nothing in it waits any more').toHaveCount(0, { timeout: 30_000 });
       await expect.poll(() => dockBadge(againApp), { timeout: 30_000, message: 'answered: gone from the dock badge' }).toBe('');
       await expect.poll(waitingTurnOver, { timeout: 30_000 }).toBe(true);
-      // its tab closed again, for its second ask
+      // left again, for its second ask: ⌘W on its own chat, which never closes, goes back to the session shown before
+      // (session tabs, Binding 3)
       await menu(againApp, 'tab.close');
-      await expect(waitingComposer(), 'B’s session’s tab closed').toHaveCount(0, { timeout: 30_000 });
-      console.log(`[e2e:remote] M6: B's permission (${waitingAddress}) in Needs you and the badge, opened by ⌘⇧J, answered in A's pane, both cleared`);
+      await expect(waitingComposer(), 'B’s session left').toHaveCount(0, { timeout: 30_000 });
+      console.log(`[e2e:remote] M6: B's permission (${waitingAddress}) under Needs attention and in the badge, opened by ⌘⇧J, answered in A's pane, both cleared`);
     });
 
     await test.step('M6: conversation search finds a word of B’s transcript, its hit under B', async () => {
@@ -1746,30 +1758,33 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await field.fill('');
     });
 
-    await test.step('M6: B’s daemon stopped keeps what its session asks with its tab closed counted while B reconnects, then greys it and the dock badge drops', async () => {
+    await test.step('M6: B’s daemon stopped keeps what its session, not shown, asks counted while B reconnects, then greys it and the dock badge drops', async () => {
       await b.request('session.send', { appSessionId: waitingApp, content: WAITING_AGAIN });
-      const row = needsYouRow(again, waitingAddress);
-      await quoting(expect(row, 'the second ask in A’s Needs you').toHaveAccessibleName(/ · Approval needed$/, { timeout: 60_000 }), async () => `${mainSaid(again)}\n${await bSaid()}`);
-      await expect(needsYouCount(again, 1)).toBeVisible();
+      const row = await waitingRowOnA(again, waitingAddress, 'Needs approval');
+      await again.mouse.move(700, 400);
+      await quoting(expect(row, 'the second ask under A’s Needs attention').toBeVisible({ timeout: 60_000 }), async () => `${mainSaid(again)}\n${await bSaid()}`);
+      await needsAttentionCounts(again, 1);
       await expect.poll(() => dockBadge(againApp), { timeout: 30_000, message: 'the second ask counts in the dock badge' }).toBe('1');
       const stoppedAt = Date.now();
       await b.stop();
       // The UX wave, U9 (the architect's ruling of 2026-11-13): main greys a machine's items by its phase, the window's
-      // one rule (src/shared/machine/link-phase.ts): for the minute B's link reconnects the item stays live, in the count
-      // and the dock badge, its row saying so (sidebar/NeedsYou.tsx); past it, greyed, after the live rows, out of both
-      await quoting(expect(row, 'while B reconnects').toHaveAccessibleName(/ · Approval needed, reconnecting$/, { timeout: 60_000 }), async () => `B on A: ${JSON.stringify(await machineOf(again, b.ref))}\n${mainSaid(again)}`);
-      await expect(row, 'not greyed while B reconnects').not.toHaveAttribute('data-greyed', 'true');
-      await expect(needsYouCount(again, 1), 'counted while B reconnects').toBeVisible();
+      // one rule (src/shared/machine/link-phase.ts): for the minute B's link reconnects the item stays live, in the
+      // dock badge; past it, greyed and out of the badge. The heading counts the rows it lists, a greyed one too
+      await expect.poll(async () => (await machineOf(again, b.ref))?.state, { timeout: 60_000, message: `B's link is down\n${mainSaid(again)}` }).toBe('down');
+      await expect(row, 'not greyed while B reconnects: its name says nothing of it').toHaveAccessibleName(/^[^,]+$/);
+      await expect(row).not.toHaveAttribute('data-offline', 'true');
+      await needsAttentionCounts(again, 1, 'counted while B reconnects');
       expect(await dockBadge(againApp), 'in the dock badge while B reconnects').toBe('1');
       const down = await machineOf(again, b.ref);
       const offlineAt = Date.parse(down?.since ?? new Date(stoppedAt).toISOString()) + REMOTE_ACT_PENDING_MS;
       expect(Date.now(), 'the reconnecting reads were made inside the minute').toBeLessThan(offlineAt);
-      await quoting(expect(row, 'past the minute, greyed').toHaveAttribute('data-greyed', 'true', { timeout: Math.max(0, offlineAt - Date.now()) + 15_000 }), async () => `B on A: ${JSON.stringify(await machineOf(again, b.ref))}`);
-      await expect(row, 'past the minute, offline').toHaveAccessibleName(/ · Approval needed, machine offline$/);
+      await quoting(expect(row, 'past the minute, greyed').toHaveAttribute('data-offline', 'true', { timeout: Math.max(0, offlineAt - Date.now()) + 15_000 }), async () => `B on A: ${JSON.stringify(await machineOf(again, b.ref))}`);
+      await expect(row, 'past the minute, offline').toHaveAccessibleName(/, machine offline$/);
       await expect.poll(() => dockBadge(againApp), { timeout: 30_000, message: 'a greyed item leaves the dock badge' }).toBe('');
       console.log(`[e2e:remote] M6: B's item counted while B reconnected, greyed and out of the badge ${Date.now() - stoppedAt} ms after B's daemon was told to stop`);
-      await expect(needsYouCount(again, 0), 'still out of the count').toBeVisible();
-      expect(await dockBadge(againApp), 'and of the badge').toBe('');
+      await expect(row, 'greyed, it is still listed under Needs attention').toBeVisible();
+      await needsAttentionCounts(again, 1, 'and counted by the heading, which counts the rows it lists');
+      expect(await dockBadge(againApp), 'still out of the badge').toBe('');
     });
   } finally {
     await a?.cleanup();
@@ -2051,16 +2066,14 @@ test('O17 M10: the agent’s tab on B, which runs no app, seen and driven from A
 // failures, on e2e:remote's scene over the relay (A's way to the hub is then its only carrier to B, so the scene's cut drops
 // the link). Two apps of the member's are attached to B at once: A, whose own checkout of the org project holds nine
 // idle local sessions (seeded transcripts its engine host indexes, unpinned and marked unread, each last active on
-// 2026-11-01, before anything the run does), more than the group's cap of eight; and A2, a second device with a checkout
+// 2026-11-01, before anything the run does), and two of today, in work; and A2, a second device with a checkout
 // of its own. Then, in order:
-//   - "+ Session" on B from A, in that project: its row leads A's group's visible rows (with no Show more) while its
-//     first turn runs, from A's spawn mark; the turn ends on screen, as the owner watched it at M10's sitting, so the
-//     session is read (lane-b/read-marks.ts marks only a turn ending off screen); its tab closes, and past the stream's
-//     linger the row stays first within the visible rows, above the nine stale unread ones (P5 O7 M10's follow-up, the
-//     owner's "Fresh unread first": an unread session ranks ahead only within 24 h of the turn that made it unread, and
-//     the nine's turns are days old. Live, the read row fell behind eight or more stale unread rows; A's fix before it
-//     covered a turn ending off screen, which the unit tests keep, sidebar/derive.test.ts); and Resume… in the project
-//     opens it again;
+//   - "+ Session" on B from A, in that project: its row leads A's group's rows while its first turn runs, above two of
+//     A's own sessions in work; the turn ends on screen, as the owner watched it at M10's sitting, so the session is read
+//     (lane-b/read-marks.ts marks only a turn ending off screen) and needs nobody; the person leaves it (⌘W), and past the
+//     stream's linger the row stays first, by its activity, above the two and the nine stale unread ones, which are quiet (an
+//     unread message three days old needs nobody: docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md. Live, the
+//     read row had fallen behind eight or more stale unread rows); and Resume… in the project opens it again;
 //   - A2, which has no mark, has it as a listed row and opens it through Resume…, the row naming `@B`;
 //   - the composer's `!` on it, a command declared not offered on another machine, greys Run with its declared reason and
 //     Enter sends nothing;
@@ -2090,8 +2103,8 @@ const M8_QUESTION = 'Go on with the plan on B?';
 const M8_ASK = { questions: [{ id: 'q1', question: M8_QUESTION, modality: 'choice', options: [{ label: 'Yes' }, { label: 'No' }] }], blocking: true };
 const M8_ASK_REPLY = 'Going on, as A answered.';
 const M8_SIDE_ANSWER = 'ZEBRA'; // p1-side-question-session seq 92's
-const M8_IDLE = 9; // past the cap: SESSIONS_CAP (8) in src/renderer/src/sidebar/derive.ts
-const M8_FIRST_SHOWN = 5; // SESSIONS_FIRST: a group's rows before its Show more
+const M8_IDLE = 9; // more than the eight a group once drew
+const M8_IN_WORK = 2; // A's own sessions of today, open with nothing running and nothing said that waits
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // A's renderer's `session.operation` events as the raw bridge hears them (window.__operations), kept from now on
 type HeardOperation = { opId: string; command: string; late: boolean; outcome: { ok: boolean; value?: unknown } };
@@ -2145,8 +2158,7 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
         // B's profile under a realpathed root of its own: the replay writes the session's transcript (which B's index
         // lists, and its agents' directory with it) only into a config home that is its own real path
         root: '/tmp',
-        // the question sheet's C7: B's spine serves the spawn MAWS's ask under the e2e seam alone (served-set.ts)
-        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', MAWS_E2E_SERVE_ASK: '1' },
+        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1' },
         prepare: ({ claudeConfigDir }) => {
           writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
           writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
@@ -2158,19 +2170,22 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
     await b.request('session.projects.add', { directory: checkout }); // B's checkout of the org project, which "+ Session" offers
 
     // A's nine idle local sessions of the org project, in A's own checkout: transcripts its engine host indexes at its
-    // start, each last active on 2026-11-01, older than anything the run does
+    // start, each last active on 2026-11-01, older than anything the run does; and two more, last active two hours ago
     const idleIds = Array.from({ length: M8_IDLE }, (_, i) => `a0c0d0e0-0000-4000-8000-0000000000${String(i + 10)}`);
+    const inWorkIds = Array.from({ length: M8_IN_WORK }, (_, i) => `a0c0d0e0-0000-4000-8000-0000000000${String(i + 30)}`);
     a = await launchMaws({
       userData: aUserData,
       env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A', MAWS_E2E_STEP_UP: 'accept' }, // the step-up a spawn always asks, accepted
       prepare: ({ claudeConfigDir }) => {
-        idleIds.forEach((sessionId, i) => {
-          const t = transcript({ sessionId, cwd: aCheckout, start: Date.UTC(2026, 10, 1, 9, i, 0) });
-          t.user(`a1c0d0e0-0000-4000-8000-0000000000${String(i + 10)}`, `Local idle session ${i + 1}`);
-          t.text(`a2c0d0e0-0000-4000-8000-0000000000${String(i + 10)}`, `Answered on A, ${i + 1}.`);
-          t.turnEnd(`a3c0d0e0-0000-4000-8000-0000000000${String(i + 10)}`);
+        const seed = (sessionId: string, i: number, title: string, start: number) => {
+          const t = transcript({ sessionId, cwd: aCheckout, start });
+          t.user(`a1c0d0e0-0000-4000-8000-0000000000${String(i)}`, title);
+          t.text(`a2c0d0e0-0000-4000-8000-0000000000${String(i)}`, `Answered on A, ${i}.`);
+          t.turnEnd(`a3c0d0e0-0000-4000-8000-0000000000${String(i)}`);
           seedTranscript(claudeConfigDir, aCheckout, sessionId, t.records);
-        });
+        };
+        idleIds.forEach((sessionId, i) => seed(sessionId, i + 10, `Local idle session ${i + 1}`, Date.UTC(2026, 10, 1, 9, i, 0)));
+        inWorkIds.forEach((sessionId, i) => seed(sessionId, i + 30, `Local session in work ${i + 1}`, Date.now() - (120 + i) * 60_000));
       },
     });
     keepMainLines(a);
@@ -2193,24 +2208,26 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
     const project = await attach(page, aCheckout);
     await attach(page2, a2Checkout);
     type Records = { sessions: { appId: string; engineSessionId: string | null; projectId: string | null }[] };
+    const indexedOf = async (ids: readonly string[]) => (await invoke<Records>(page, 'session.list', { includeArchived: true })).sessions.filter((r) => r.engineSessionId !== null && ids.includes(r.engineSessionId) && r.projectId === project).map((r) => r.appId);
     let idle: string[] = [];
+    let inWork: string[] = [];
     await expect
-      .poll(async () => (idle = (await invoke<Records>(page, 'session.list', { includeArchived: true })).sessions.filter((r) => r.engineSessionId !== null && idleIds.includes(r.engineSessionId) && r.projectId === project).map((r) => r.appId)).length, {
-        timeout: 60_000,
-        message: 'A indexes its nine local sessions in its checkout',
-      })
-      .toBe(M8_IDLE);
+      .poll(async () => (idle = await indexedOf(idleIds)).length + (inWork = await indexedOf(inWorkIds)).length, { timeout: 60_000, message: 'A indexes its eleven local sessions in its checkout' })
+      .toBe(M8_IDLE + M8_IN_WORK);
     // unread, as the owner's group held them live (P5 O7 M10), their dots stale: last active days before any run
     for (const id of idle) await invoke(page, 'session.update', { appSessionId: id, patch: { unread: true } });
+    // the two of today moved to Working, as the person does with a message that asks nothing
+    for (const id of inWork) await invoke(page, 'triage.act', { session: id, state: 'open', until: null, covers: { waits: [], addressedAt: new Date().toISOString(), errorAt: null } });
 
-    // Each app's group of the org project, its drawn rows (a record's or a listing's) and its Show more (never pressed)
+    // Each app's group of the org project, and its drawn rows (a record's or a listing's), its folded lists opened on A
     const groupOf = (on: Page) => projectRow(on, A_PROJECT);
     const shownRowsOf = (on: Page) => groupOf(on).locator('[data-kind="session"], [data-kind="listed"]');
-    const showMoreOf = async (on: Page) => groupOf(on).locator(`[data-tree-id="more:${(await groupOf(on).getAttribute('data-tree-id'))!.slice('p:'.length)}"]`);
+    const inPlace = (on: Page, place: 'working' | 'snoozed') => shownRowsOf(on).and(on.locator(`[data-place="${place}"]`));
     await openProject(page, A_PROJECT);
-    await expect(shownRowsOf(page), 'A’s group draws five of its nine idle sessions').toHaveCount(M8_FIRST_SHOWN, { timeout: 30_000 });
-    await expect(shownRowsOf(page).getByRole('img', { name: 'Unread', exact: true }), 'each unread').toHaveCount(M8_FIRST_SHOWN);
-    await expect(await showMoreOf(page), 'and holds the rest behind Show more').toHaveCount(1);
+    await openFolds(page, groupOf(page));
+    await expect(inPlace(page, 'working'), 'A’s group draws the two in work').toHaveCount(M8_IN_WORK, { timeout: 30_000 });
+    await expect(inPlace(page, 'snoozed').getByRole('img', { name: 'Quiet', exact: true }), 'and its nine idle sessions as quiet, unread as they are').toHaveCount(M8_IDLE);
+    await expect(shownRowsOf(page)).toHaveCount(M8_IN_WORK + M8_IDLE);
 
     // B's own lines about the spawn, for a failure
     const bSaid = async () => {
@@ -2240,7 +2257,7 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       await expect(main(on).getByText(M8_REPLY).first(), 'with its history').toBeVisible({ timeout: 60_000 });
     };
 
-    await test.step('acceptance 4: the session spawned on B leads the full group’s visible rows while its first turn runs, stays first within them after it ends on screen, above the stale unread rows, and comes back through Resume…', async () => {
+    await test.step('acceptance 4: the session spawned on B leads the group’s rows while its first turn runs, stays first after it ends on screen, above the rows in work and the stale unread ones, and comes back through Resume…', async () => {
       await newChat(page, A_PROJECT);
       await chooseMachine(page, B_NAME);
       await composerOf(page).click();
@@ -2265,12 +2282,12 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       expect(bareOf(await movedTo(page, b.ref, null, bSaid)), 'the New chat tab moved to the session B started').toBe(spawnedApp);
       await expect(main(page).getByText(M8_PARTIAL).first(), `its first turn runs in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
       await expect(main(page).getByText(M8_REPLY), 'held mid-reply: the turn still runs').toHaveCount(0);
-      await quoting(expect(spawnedRowOf(page), 'the spawned session within the group’s visible rows, Show more not pressed').toBeVisible({ timeout: 60_000 }), async () => `the group's rows: ${(await shownRowsOf(page).allTextContents()).join(' | ')}\n${mainSaid(page)}`);
+      await quoting(expect(spawnedRowOf(page), 'the spawned session among the group’s rows').toBeVisible({ timeout: 60_000 }), async () => `the group's rows: ${(await shownRowsOf(page).allTextContents()).join(' | ')}\n${mainSaid(page)}`);
       const shownAfter = Date.now() - ranAt;
       await expect(shownRowsOf(page).first(), 'the spawned row leads the group').toHaveAttribute('data-tree-id', `s:${address}`);
-      await expect(shownRowsOf(page), 'within the five drawn: the lead takes no extra row when it is inside the cut').toHaveCount(M8_FIRST_SHOWN);
-      await expect(await showMoreOf(page), 'the idle rest behind Show more').toHaveCount(1);
-      console.log(`[e2e:remote] M8: the spawned row (${address}) within the visible rows ${shownAfter} ms after B's engine host ran it`);
+      await expect(spawnedRowOf(page), 'in work').toHaveAttribute('data-place', 'working');
+      await expect(shownRowsOf(page), 'above the two in work and the nine quiet').toHaveCount(1 + M8_IN_WORK + M8_IDLE);
+      console.log(`[e2e:remote] M8: the spawned row (${address}) among the group's rows ${shownAfter} ms after B's engine host ran it`);
 
       // the first turn ends on screen, the session's tab selected and the pointer off the sidebar (so its ranks aren't
       // held), as the owner watched it end: the session is read, and with the lead over the row ranks by its activity
@@ -2279,26 +2296,25 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
       await expect(main(page).getByText(M8_REPLY).first(), 'the turn’s end on screen').toBeVisible({ timeout: 60_000 });
       // A's own status has the turn over (the reply's text arrives before it): the composer's Stop, which reads the status
-      // the read marks watch (lane-b/read-marks.ts), is Send again, so no turn end can reach A after the tab closes
+      // the read marks watch (lane-b/read-marks.ts), is Send again, so no turn end can reach A once the session is left
       await expect(main(page).locator('[data-submit-state]'), 'A has the turn over, on screen').toHaveAttribute('data-submit-state', 'send', { timeout: 30_000 });
       await expect(mainTabById(page, `session:${address}`), 'the session’s tab selected').toHaveAttribute('aria-selected', 'true');
-      await expect(spawnedRowOf(page).getByRole('img', { name: 'Unread', exact: true }), 'read: its turn ended on screen').toHaveCount(0);
-      // its tab closed, which reads nothing more
+      await expect(spawnedRowOf(page), 'read: its turn ended on screen, so it needs nobody').toHaveAttribute('data-place', 'working');
+      // left, which reads nothing more: ⌘W on its own chat, with no session shown before it, goes to the home space (session
+      // tabs, Binding 3)
       await menu(aApp, 'tab.close');
-      await expect(mainTabById(page, `session:${address}`), 'the session’s tab closed').toHaveCount(0, { timeout: 30_000 });
+      await expect(mainTabById(page, `session:${address}`), 'the session left').toHaveCount(0, { timeout: 30_000 });
       await page.mouse.move(700, 400);
-      // past the stream's linger (REMOTE_LANE_B_TIMING.unsubscribeLingerMs, 10 s, src/main/lane-b/remote.ts) main has let
-      // the session go, which it tells the page nothing of: A's record of it stays as last received, and its listing and
-      // the turns A saw on its stream stand for its activity from then on
+      // the wait a stream lingers past its last reader (REMOTE_LANE_B_TIMING.unsubscribeLingerMs, 10 s,
+      // src/main/lane-b/remote.ts). The session is one of the eight shown last, which main goes on following (Binding 9)
       await page.waitForTimeout(12_000);
-      await quoting(expect(spawnedRowOf(page), 'its first turn over and its tab closed, the row still within the visible rows, Show more not pressed').toBeVisible({ timeout: 30_000 }), async () => `the group's rows: ${(await shownRowsOf(page).allTextContents()).join(' | ')}\n${mainSaid(page)}`);
-      await expect(spawnedRowOf(page).getByRole('img', { name: 'Unread', exact: true }), 'still read').toHaveCount(0);
-      await expect(shownRowsOf(page).first(), 'first: the group’s latest activity, the stale unread rows behind it').toHaveAttribute('data-tree-id', `s:${address}`);
-      await expect(shownRowsOf(page).getByRole('img', { name: 'Unread', exact: true }), 'the four stale rows drawn under it keep their dots').toHaveCount(M8_FIRST_SHOWN - 1);
-      await expect(shownRowsOf(page), 'five drawn').toHaveCount(M8_FIRST_SHOWN);
-      await expect(await showMoreOf(page), 'the idle rest behind Show more').toHaveCount(1);
-      // A still holds the record main read for the tab, which Resume… lists in the listing's place, by the record's title:
-      // B's owner's, or the brief's if the rename hadn't reached the record when the tab let it go
+      await quoting(expect(spawnedRowOf(page), 'its first turn over and the session left, the row still among the group’s rows').toBeVisible({ timeout: 30_000 }), async () => `the group's rows: ${(await shownRowsOf(page).allTextContents()).join(' | ')}\n${mainSaid(page)}`);
+      await expect(spawnedRowOf(page), 'still read').toHaveAttribute('data-place', 'working');
+      await expect(shownRowsOf(page).first(), 'first: the group’s latest activity, the rows in work and the stale unread ones behind it').toHaveAttribute('data-tree-id', `s:${address}`);
+      await expect(inPlace(page, 'snoozed'), 'the nine stale ones quiet still').toHaveCount(M8_IDLE);
+      await expect(shownRowsOf(page)).toHaveCount(1 + M8_IN_WORK + M8_IDLE);
+      // A still holds the record main read as it was shown, which Resume… lists in the listing's place, by the record's
+      // title: B's owner's, or the brief's if the rename hadn't reached the record
       await resumeOn(page, new RegExp(`${escaped(M8_TITLE)}|${escaped(M8_BRIEF)}`), 'its record’s row naming its machine');
     });
 
@@ -2853,9 +2869,10 @@ test('machine first: a New chat tab with no project starts on B, in a folder wit
       return `the sidebar's project rows: ${projects.join('; ') || 'none'}\nits session rows: ${sessions.join('; ') || 'none'}\n${mainSaid(page)}`;
     };
     const underB = async (address: string, what: string) => {
+      await showProjectList(page);
       await quoting(expect(machineRow(page, b.ref), 'B’s machine row in A’s sidebar').toBeVisible({ timeout: 60_000 }), sidebarSaid);
       await expandMachine(page, b.ref);
-      await quoting(expect(machineRow(page, b.ref).locator(`[role="treeitem"][data-tree-id="s:${address}"]`), what).toBeVisible({ timeout: 60_000 }), sidebarSaid);
+      await quoting(arrivedRow(page, b.ref, address), async () => `${what}\n${await sidebarSaid()}`);
     };
 
     await test.step('a New chat tab with no project: its machine chip is enabled and opens, and B is chosen; on B no place is chosen yet', async () => {
@@ -3301,16 +3318,20 @@ const lastRowInView = (page: Page) =>
 
 /**
  * What a reader does in the kept pane while its link is down (A4): scrolls, and the first row in view moves; selects a
- * paragraph of that row and copies it, and the Mac's pasteboard reads it back (webContents' own copy, as Edit ▸ Copy);
+ * visible reply paragraph and copies it, and the Mac's pasteboard reads it back (webContents' own copy, as Edit ▸ Copy);
  * and sees no error text. MAWS's session pane has no find of its own (⌘F there is unbound: find is the Browser tool's
  * and the document editor's), so a find and its count are not read here. Answers the place left once done.
  */
 async function readWhileDown(page: Page, electron: ElectronApplication, before: { id: string }): Promise<{ id: string; offset: number; scrollHeight: number }> {
   const moved = await scrollUp(page);
   expect(moved.id, 'the reader scrolls the kept pane: another first row in view').not.toBe(before.id);
-  const copied = await scrollerOf(page).evaluate((scroller, id) => {
-    const row = scroller.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`);
-    const paragraph = Array.from(row?.querySelectorAll<HTMLElement>('p') ?? []).find((p) => (p.textContent ?? '').trim() !== '');
+  const copied = await scrollerOf(page).evaluate((scroller) => {
+    // The first row still anchors the reconnect check, but it can be a time separator.
+    const view = scroller.getBoundingClientRect();
+    const paragraph = Array.from(scroller.querySelectorAll('[data-row-id] p')).find((p) => {
+      const box = p.getBoundingClientRect();
+      return box.height > 0 && box.top >= view.top && box.bottom <= view.bottom && p.textContent?.startsWith('B’s reply ');
+    });
     if (paragraph === undefined) return null;
     const range = document.createRange();
     range.selectNodeContents(paragraph);
@@ -3318,8 +3339,8 @@ async function readWhileDown(page: Page, electron: ElectronApplication, before: 
     selection.removeAllRanges();
     selection.addRange(range);
     return selection.toString();
-  }, moved.id);
-  expect(copied, `a paragraph of the row in view (${moved.id}) is selected`).toBeTruthy();
+  });
+  expect(copied, 'a reply paragraph in view is selected').toMatch(/^B’s reply \d+, paragraph \d+\.$/);
   await withNativeClipboard(electron, [copied!], async () => {
     await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())!.webContents.copy());
     await expect.poll(() => electron.evaluate(({ clipboard }) => clipboard.readText()), { message: 'the copy reads back from the pasteboard' }).toBe(copied);
@@ -3608,9 +3629,9 @@ test('U9 A11, a Stop pressed once the line says B reconnects: it reads “Stoppi
 
 // The UX wave, U9 (docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, M4; A8, A9, A10): the session acts on
 // B's session from A's window, over RL2, under the harness's accepting confirmation. Rename… on its listed row (A holds no
-// record of it) renames it on B and the row says the new title; Fork from its row's menu, its tab open, opens the fork in
-// a new tab on B's address, a session B's index holds as the source's fork; Archive from its menu closes its tab and its
-// row leaves A's sidebar; "Archived sessions…" on B's machine row lists it, and Unarchive brings its row back; archived
+// record of it) renames it on B and the row says the new title; Fork from its row's menu, the session shown, goes to the
+// fork's own space on B's address, a session B's index holds as the source's fork; Archive from the source's menu leaves the
+// fork's space as it is and its row leaves A's sidebar; "Archived sessions…" on B's machine row lists it, and Unarchive brings its row back; archived
 // again, the sidebar footer's "Archived sessions…" lists it in B's section (M5, the architect's ruling (A)), and Unarchive
 // there brings it back too.
 const ACTS_SESSION = 'b0c0d0e0-0000-4000-8000-0000000000d7';
@@ -3619,12 +3640,12 @@ const ACTS_TITLE = 'B’s session to act on';
 const ACTS_REPLY = 'B is ready to be acted on.';
 const RENAMED_ON_A = 'Renamed from A';
 
-// The session tabs of A's strip, by address, as main last saved the layout (a renderer change reaches it a moment later).
-async function sessionTabsOf(page: Page): Promise<string[]> {
-  type Pane = { tabs: { kind: string; appSessionId?: string }[] };
-  const main = await invoke<{ value: { current: string; sets: Record<string, { panes: Pane[] }> } | null }>(page, 'layout.get', { key: 'main.tabs' });
-  const set = main.value === null ? undefined : main.value.sets[main.value.current];
-  return (set?.panes ?? []).flatMap((pane) => pane.tabs.flatMap((tab) => (tab.kind === 'session' && tab.appSessionId !== undefined ? [tab.appSessionId] : [])));
+// The session whose space A shows, by its address: the one chat of its main row that is no guest's (session tabs,
+// 2026-12-22, Binding 3: always there, once), or null with none shown.
+async function shownSessionOf(page: Page): Promise<string | null> {
+  const tabs = await mainTabs(page).locator('[role="tab"][data-tab-id^="session:"]').evaluateAll((all) => all.map((tab) => tab.getAttribute('data-tab-id')!));
+  expect(tabs.length, 'no guest is opened in this scene: one chat in the row at most').toBeLessThanOrEqual(1);
+  return tabs[0]?.slice('session:'.length) ?? null;
 }
 async function menuItemOfRow(page: Page, row: ReturnType<typeof sessionRow>, name: string) {
   await row.click({ button: 'right' });
@@ -3635,7 +3656,7 @@ async function menuItemOfRow(page: Page, row: ReturnType<typeof sessionRow>, nam
   return item;
 }
 
-test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; Fork from its row opens a fork there in a new tab; Archive closes its tab and row; Unarchive brings it back, from B’s machine row and from the footer', async () => {
+test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; Fork from its row goes to the fork’s own space there; Archive takes its row and leaves what is shown; Unarchive brings it back, from B’s machine row and from the footer', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-acts-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-acts-'));
   const held: TerminalHeld = { scene: null, a: null };
@@ -3643,6 +3664,7 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
     const journal = new SideJournal(ACTS_SESSION, join(root, 'b-checkout'));
     journal.turn(ACTS_REPLY);
     journal.rename(RENAMED_ON_A); // a live session is renamed through its engine (the host's `rename_session`)
+    journal.stoppedTurn(STOP_DELTAS); // a turn that runs on, for the sheet its Archive asks with
     const fork = new SideJournal(ACTS_FORK, join(root, 'b-checkout')); // the fork's engine: its prelude, no turn
     const { scene, b, page, app, bProject } = await laneBOpened({ root, aUserData, journal, first: 'Get ready to be acted on.', firstReply: ACTS_REPLY, title: ACTS_TITLE, open: false, launches: [fork] }, held);
     const address = addressOf(b.ref, app);
@@ -3664,34 +3686,39 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
       await quoting(expect(row, 'A’s row says the new title').toHaveAttribute('aria-label', RENAMED_ON_A, { timeout: 10_000 }), () => mainSaid(page));
     });
 
-    await test.step('Fork from the row’s menu, its tab open: the fork opens in a new tab on B’s address, a fork of the session on B', async () => {
+    await test.step('Fork from the row’s menu, the session shown: A goes to the fork’s own space, on B’s address, a fork of the session on B', async () => {
       await row.click();
       await quoting(expect(main(page).getByText(ACTS_REPLY).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
-      const before = await sessionTabsOf(page);
+      expect(await shownSessionOf(page)).toBe(address);
       await (await menuItemOfRow(page, row, 'Fork')).click();
-      let forked: string | undefined;
-      await quoting(
-        expect.poll(async () => (forked = (await sessionTabsOf(page)).find((id) => !before.includes(id))), { timeout: 60_000, message: 'a new session tab opens' }).toBeDefined(),
-        () => mainSaid(page),
-      );
-      expect(forked!.startsWith(`${b.ref}/`), `the fork's tab is on B's address (${forked})`).toBe(true);
+      await quoting(expect.poll(async () => ![null, address].includes(await shownSessionOf(page)), { timeout: 60_000, message: 'another session’s space is shown' }).toBe(true), () => mainSaid(page));
+      const forked = await shownSessionOf(page);
+      expect(forked!.startsWith(`${b.ref}/`), `the fork is on B's address (${forked})`).toBe(true);
       const bare = bareOf(forked!);
       await expect.poll(async () => (await onB(bare))?.lineage?.parentAppSessionId ?? null, { timeout: 30_000, message: 'B holds the fork, of the session' }).toBe(app);
-      expect(await sessionTabsOf(page), 'the source’s tab stays').toContain(address);
+      // the source's space is as it was, and the fork's is come back to for the archive below
+      await row.click();
+      await expect.poll(() => shownSessionOf(page)).toBe(address);
+      await quoting(expect(main(page).getByText(ACTS_REPLY).first(), 'the source’s history again').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
       // sminos lists the fork as it lists every session of B's: B's machine row keeps a row once the source is archived
       await scene.sminos.list({ engine: ACTS_FORK, app: bare, owners: [scene.member], project: bProject, title: 'B’s fork', cwd: join(root, 'b-checkout') });
-      await quoting(expect(sessionRow(page, forked!), 'the fork’s row in A’s sidebar').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+      await quoting(arrivedRow(page, b.ref, forked!), () => `the fork’s row in A’s sidebar\n${mainSaid(page)}`);
+      await sessionRow(page, forked!).click();
+      await expect.poll(() => shownSessionOf(page)).toBe(forked);
     });
 
-    await test.step('Archive from the row’s menu: its tab closes, its row leaves A’s sidebar, and B’s record is archived', async () => {
+    await test.step('Archive from the row’s menu while its turn runs: the sheet asks; its row leaves A’s sidebar, what is shown stays, and B’s record is archived', async () => {
+      const shown = await shownSessionOf(page);
+      await b.request('session.send', { appSessionId: app, content: 'Count slowly.' });
+      await expect.poll(async () => (await b.request<{ turn: unknown }>('session.status', { appSessionId: app })).turn !== null, { timeout: 30_000, message: 'B’s turn runs' }).toBe(true);
       await (await menuItemOfRow(page, row, 'Archive')).click();
-      // its tab open, A holds B's record, whose title the sheet says (B's own: the replay above keeps its first one)
+      // shown before, A holds B's record, whose title the sheet says (B's own: the replay above keeps its first one)
       const sheet = page.getByRole('dialog', { name: `Archive “${(await onB(app))!.title.text}”?` });
       await expect(sheet, 'W146: what archiving does, on the machine that stops it').toContainText(`Stops it on ${B_NAME} and hides it. Find it again under Archived sessions.`);
       await sheet.getByRole('button', { name: 'Archive' }).click();
       await expect(sheet).toBeHidden({ timeout: 60_000 });
       await expect(row, 'the row leaves at once').toHaveCount(0, { timeout: 5_000 });
-      await expect.poll(() => sessionTabsOf(page), { timeout: 10_000, message: 'the session’s tab is closed (the layout as main last saved it)' }).not.toContain(address);
+      expect(await shownSessionOf(page), 'the fork’s space, shown, stays').toBe(shown);
       await expect.poll(async () => (await onB(app))?.archived ?? null, { timeout: 30_000, message: 'B’s record is archived' }).toBe(true);
       // the hub's listing withdrawn as main holds the org's rows: the row stays gone once the hub has said so
       await expect.poll(async () => (await rowsOf(page)).some((r) => r.machine === b.ref && r.session === app), { timeout: 30_000, message: 'the hub withdrew the session’s listing' }).toBe(false);
@@ -3712,12 +3739,12 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
     });
 
     await test.step('Archived again, the footer’s “Archived sessions…” lists it under B’s name, and Unarchive there brings its row back', async () => {
+      // the first Archive ended its process, so nothing of it is live: archived with no question, and a word with Undo
       await (await menuItemOfRow(page, row, 'Archive')).click();
-      const sheet = page.getByRole('dialog', { name: /^Archive “.*”\?$/ });
-      await sheet.getByRole('button', { name: 'Archive' }).click();
-      await expect(sheet).toBeHidden({ timeout: 60_000 });
-      await expect(row, 'the row leaves at once').toHaveCount(0, { timeout: 5_000 });
+      await expect(row, 'the row leaves').toHaveCount(0, { timeout: 30_000 });
       await expect.poll(async () => (await onB(app))?.archived ?? null, { timeout: 30_000, message: 'B’s record is archived again' }).toBe(true);
+      await expect(page.getByRole('dialog', { name: /^Archive “/ }), 'nothing was asked').toHaveCount(0);
+      await expect(page.locator('[data-toast-viewport] li').filter({ hasText: /” archived/ }).getByRole('button', { name: 'Undo' }), 'it says so, with Undo').toBeVisible();
       await page.getByRole('button', { name: 'Archived sessions…', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Archived sessions', exact: true });
       const listed = dialog.getByRole('region', { name: B_NAME }).getByRole('listitem', { name: (await onB(app))!.title.text });
@@ -4347,7 +4374,7 @@ async function runningOnB(opts: { root: string; aUserData: string; journals: (di
   for (const s of sessions) await scene.sminos.list({ engine: s.engine, app: s.app, owners: [scene.member], project: bProject, title: s.title, cwd: checkout });
   for (const s of sessions) await expect.poll(async () => (await rowsOf(page)).some((row) => row.machine === b.ref && row.session === s.app), { timeout: 60_000, message: `B's session ${s.title} is a row of A's\n${mainSaid(page)}` }).toBe(true);
   await expandMachine(page, b.ref);
-  /** The session's row clicked in A: its tab in front, its first prompt drawn, its turn running there (the composer offers Stop). */
+  /** The session's row clicked in A: its space shown, its first prompt drawn, its turn running there (the composer offers Stop). */
   const openOnA = async (s: (typeof sessions)[number]) => {
     const row = sessionRow(page, addressOf(b.ref, s.app));
     await expect(row, `B's row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
@@ -4360,7 +4387,7 @@ async function runningOnB(opts: { root: string; aUserData: string; journals: (di
 }
 
 const stackOnA = (page: Page) => main(page).getByRole('region', { name: 'Queued messages' });
-// The composer's round button in the tab in front (the other sessions' tabs keep their panes mounted, hidden).
+// The composer's round button in the tab in front (a tab behind it draws nothing).
 const shownPrimary = (page: Page) => main(page).locator('[data-submit-state]:visible');
 const stackNoticeOnA = (page: Page) => main(page).getByRole('status', { name: 'Stack notice' });
 /** A types `text` into the session's empty box while B's turn runs and presses Enter: a "Next step" row, written on B. */
@@ -4474,20 +4501,21 @@ test('U4b, Send now, a take-back and a Delete on B: each acts on B’s engine th
       await expect(composerOf(page), 'a Delete loads nothing into the box').toHaveText('');
     });
 
-    await test.step('once the first session is idle on B, /fork picked in A’s palette opens the fork’s tab on B', async () => {
+    await test.step('once the first session is idle on B, /fork picked in A’s palette goes to the fork’s space, on B', async () => {
       await expect.poll(async () => { const s = await status(now.app); return s === null ? 'unavailable' : s.turn; }, { timeout: 60_000, message: 'B’s first session ends its turns' }).toBeNull();
       const row = sessionRow(page, addressOf(b.ref, now.app));
       await row.click();
       await expect(shownPrimary(page), 'A reads the session idle').not.toHaveText(/^Stop/, { timeout: 30_000 });
-      const before = await sessionTabsOf(page);
+      const source = addressOf(b.ref, now.app);
+      expect(await shownSessionOf(page)).toBe(source);
       await composerOf(page).click();
       await page.keyboard.type('/fork');
       const fork = page.getByRole('listbox', { name: 'Commands' }).getByRole('option').filter({ hasText: '/fork' });
       await expect(fork).not.toHaveAttribute('aria-disabled', 'true');
       await fork.click();
-      let forked: string | undefined;
-      await quoting(expect.poll(async () => (forked = (await sessionTabsOf(page)).find((id) => !before.includes(id))), { timeout: 60_000, message: 'the fork’s tab opens' }).toBeDefined(), () => mainSaid(page));
-      expect(forked!.startsWith(`${b.ref}/`), `the fork's tab is on B's address (${forked})`).toBe(true);
+      await quoting(expect.poll(async () => ![null, source].includes(await shownSessionOf(page)), { timeout: 60_000, message: 'the fork’s space is shown' }).toBe(true), () => mainSaid(page));
+      const forked = await shownSessionOf(page);
+      expect(forked!.startsWith(`${b.ref}/`), `the fork is on B's address (${forked})`).toBe(true);
       type Lineage = { lineage: { parentAppSessionId: string } | null } | null;
       await expect.poll(async () => (await b.request<Lineage>('session.get', { appSessionId: bareOf(forked!) }).catch(() => null))?.lineage?.parentAppSessionId ?? null, { timeout: 30_000, message: 'B holds the fork, of the session' }).toBe(now.app);
     });
@@ -5089,7 +5117,7 @@ const focusedOf = (app: ElectronApplication) => app.evaluate(({ BrowserWindow })
 async function openRowOnA(page: Page, machine: MachineRef, address: string): Promise<void> {
   await expandMachine(page, machine);
   const row = sessionRow(page, address);
-  const more = sidebarOf(page).locator(`[data-tree-id="more:machine:${machine}"]`);
+  const more = machineRow(page, machine).locator('[data-tree-id="more:top"]');
   if (!(await row.isVisible()) && (await more.isVisible())) await more.click();
   await expect(row, `${address}'s row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
   await row.click();
@@ -5248,13 +5276,13 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
       });
 
-      test(`case 1 (B1, B2), ${which}: its row in Needs you is calm and counts three; it opens the side sheet at its question, the waiting card lists the three, one Send of two answers and a typed one reaches B’s record by MAWS, and a take-back reaches it too`, async () => {
+      test(`case 1 (B1, B2), ${which}: its row under Needs attention is calm and counts three; it opens the side sheet at its question, the waiting card lists the three, one Send of two answers and a typed one reaches B’s record by MAWS, and a take-back reaches it too`, async () => {
         const { page, b } = s;
         const address = s.address(one);
         await quoting(expect.poll(() => waitingOnA(page, address, one.engine), { timeout: 60_000, message: 'A counts the three on the session’s row' }).toEqual(['q1', 'q2', 'q3']), s.said);
         if (kind === 'terminal') expect((await rowsOf(page)).find((r) => r.machine === b.ref && r.session === one.engine), 'the row is the terminal session’s own, listed').toMatchObject({ lane: 'A' });
-        const needs = needsYouRow(page, address);
-        await quoting(expect(needs.locator('[data-tone]'), 'the calm mark').toHaveAttribute('data-tone', 'calm', { timeout: 30_000 }), s.said);
+        const needs = await waitingRowOnA(page, address, 'Question waiting');
+        await quoting(calmMark(needs.getByRole('img', { name: 'Question waiting', exact: true }), 'the calm mark'), s.said);
 
         await needs.click();
         const sheet = sheetToolOf(page);
@@ -5311,7 +5339,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
 
       test(`case 3 (B3, a lost done), ${which}: a Send held at B’s door while A’s way to B is cut reads queued once the way is back, with one run of the door and no second press`, async () => {
         const { page, b, door, scene } = s;
-        const needs = needsYouRow(page, s.address(lost));
+        const needs = await waitingRowOnA(page, s.address(lost));
         await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
         await needs.click();
         const sheet = sheetToolOf(page);
@@ -5350,7 +5378,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
       if (kind === 'terminal') {
         test(`case 4 (B3, the person’s resend), ${which}: a Send whose answer the cut way loses past the pending bound is offered again with its lines; sent again once the way is back, it carries the same key`, async () => {
           const { page, b, door, scene } = s;
-          const needs = needsYouRow(page, s.address(resend));
+          const needs = await waitingRowOnA(page, s.address(resend));
           await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
           await needs.click();
           const sheet = sheetToolOf(page);
@@ -5387,7 +5415,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
             return { ...state, nextId: 3, questions: [{ ...q1, id: 'q2', question: 'i'.repeat(600 * 1024), callId: 'toolu_01C62Large', importedFrom: { callId: 'toolu_01C62Large', index: 0 } }, q1] };
           });
           await sheetOnB(b, large.engine, ['q1', 'q2']);
-          const needs = needsYouRow(page, s.address(large));
+          const needs = await waitingRowOnA(page, s.address(large));
           await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
           await needs.click();
           const sheet = sheetToolOf(page);
@@ -5413,7 +5441,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         // runs only where A minted it. Picking the other option makes its frame anew under a new token; the answer is B's.
         test(`case 8 (C9: an HTML preview of B’s), ${which}: an option’s mockup from B’s view runs in A’s own frame under the options, its script run; picking the other makes its frame anew; a Send of it reaches B’s door`, async () => {
           const { page, b } = s;
-          const needs = needsYouRow(page, s.address(framed));
+          const needs = await waitingRowOnA(page, s.address(framed));
           await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
           await needs.click();
           const sheet = sheetToolOf(page);
@@ -5452,7 +5480,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
           const { page, b } = s;
           seedRecord(b.sminosHome, 'two-surfaces', 'before', recorded.engine, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
           await sheetOnB(b, recorded.engine, ['q1']);
-          const needs = needsYouRow(page, s.address(recorded));
+          const needs = await waitingRowOnA(page, s.address(recorded));
           await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
           await needs.click();
           const sheet = sheetToolOf(page);
@@ -5484,7 +5512,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
     });
   }
 
-  test('case 5 (B5): B’s endpoint without rl2.sheet: a MAWS-run session’s question is in Needs you as today and opens no sheet, a terminal session’s is on no row, the link held; then B serving under an open sheet with a draft, restarted without it and serving again', async () => {
+  test('case 5 (B5): B’s endpoint without rl2.sheet: a MAWS-run session’s question is under Needs attention as today and opens no sheet, a terminal session’s is on no row, the link held; then B serving under an open sheet with a draft, restarted without it and serving again', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-sheet-b5-')));
     const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-sheet-b5-'));
     const held: TerminalHeld = { scene: null, a: null };
@@ -5513,13 +5541,14 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
       };
 
       await test.step('without the name: the MAWS-run session’s question opens its session and no sheet; the terminal session’s is on no row', async () => {
-        const runRow = needsYouRow(page, s.address(run));
-        await quoting(expect(runRow, 'the MAWS-run session’s question in Needs you').toBeVisible({ timeout: 60_000 }), s.said);
+        const runRow = await waitingRowOnA(page, s.address(run));
+        await quoting(expect(runRow, 'the MAWS-run session’s question under Needs attention').toBeVisible({ timeout: 60_000 }), s.said);
         await runRow.click();
         await quoting(expect(main(page).getByText(run.reply).first(), 'its session opens').toBeVisible({ timeout: 60_000 }), s.said);
+        await page.mouse.move(700, 20); // off the list, which under the pointer lists no new call
         await page.waitForTimeout(2_000); // what the sheet would have opened by
         await expect(sheetToolOf(page), 'no side sheet').toHaveCount(0);
-        await expect(needsYouRow(page, s.address(terminal)), 'no row for the terminal session').toHaveCount(0);
+        await expect(await waitingRowOnA(page, s.address(terminal)), 'no row for the terminal session').toHaveCount(0);
         expect(await waitingAnywhere(page, terminal.engine), 'its question on no row').toEqual([]);
         await page.waitForTimeout(10_000);
         const now = (await machineOf(page, b.ref))!;
@@ -5531,7 +5560,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         await b.restart({ env: SERVING });
         await onB();
         await quoting(expect.poll(() => sheetServing(page, b.ref), { timeout: 120_000, message: 'B back, serving the sheet' }).toBe(true), s.said);
-        const tRow = needsYouRow(page, s.address(terminal));
+        const tRow = await waitingRowOnA(page, s.address(terminal));
         await quoting(expect(tRow, 'the terminal session’s question on its row').toBeVisible({ timeout: 60_000 }), s.said);
         await tRow.click();
         const card = sheet.locator('[data-sheet-question="q1"]');
@@ -5540,7 +5569,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         await expect(sheet.getByRole('button', { name: SHEET_WORDS.send(1), exact: true })).toBeEnabled();
       });
 
-      await test.step('B restarted without the name: no sheet and no Send under the open tab; the MAWS-run session’s question stays in Needs you', async () => {
+      await test.step('B restarted without the name: no sheet and no Send under the open tab; the MAWS-run session’s question stays under Needs attention', async () => {
         await b.restart();
         await onB();
         await quoting(expect.poll(() => sheetServing(page, b.ref), { timeout: 120_000, message: 'B back, without the sheet' }).toBe(false), s.said);
@@ -5549,7 +5578,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         await quoting(expect(sheet, 'the side sheet’s tab still open, not reopened').toBeVisible({ timeout: 60_000 }), s.said);
         await quoting(expect(sheet.locator('[data-sheet-question]'), 'no sheet drawn').toHaveCount(0, { timeout: 60_000 }), s.said);
         await expect(sheet.getByRole('button', { name: /^Send/ }), 'no Send').toHaveCount(0);
-        await quoting(expect(needsYouRow(page, s.address(run)), 'the MAWS-run session’s question, as today').toBeVisible({ timeout: 60_000 }), s.said);
+        await quoting(expect(await waitingRowOnA(page, s.address(run)), 'the MAWS-run session’s question, as today').toBeVisible({ timeout: 60_000 }), s.said);
       });
 
       await test.step('B serving again: the sheet lists its questions again', async () => {

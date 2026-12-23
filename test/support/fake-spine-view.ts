@@ -2,6 +2,7 @@
 // records, both project sets, digests, attention, engine statuses, intents and the visible set a test puts in it, with a
 // setter per member that fires the view's own event as the in-process backing would. `acquire` and `fileLinkedPaths`
 // answer what the test sets (`acquireWith`, `linked`), and `acquired` lists what was asked.
+import type { Triage } from '../../src/shared/triage/state';
 import type { AttentionItem } from '../../src/shared/graph/attention';
 import type { AppSessionId, AttentionId, ProjectId } from '../../src/shared/graph/ids';
 import type { SessionRecord } from '../../src/shared/graph/session';
@@ -15,6 +16,7 @@ import { midTurnCountOf } from '../../src/shared/engine/mid-turn';
 
 export interface FakeSpineView extends SpineView {
   setUnavailable(reason: string | null): void; // fires `availability`
+  putTriage(id: AppSessionId, value: Triage): void;
   putRecord(record: SessionRecord): void; // fires `record`
   removeRecord(appSessionId: AppSessionId): void; // fires `record` with null
   // Both sets at once unless `rows` is given (every row the index holds); fires `projects`
@@ -63,6 +65,7 @@ export function fakeSpineView(seed: FakeSpineViewSeed = {}): FakeSpineView {
   let answer: (appSessionId: AppSessionId, reason: AcquireReason) => Promise<AcquireOutcome> = async () => ({ status: 'ready' }) as AcquireOutcome;
   const acquired: [AppSessionId, AcquireReason][] = [];
   const linked = new Map<AppSessionId, string[]>();
+  const triage = new Map<AppSessionId, Triage>();
 
   return {
     unavailable: () => unavailable,
@@ -77,6 +80,7 @@ export function fakeSpineView(seed: FakeSpineViewSeed = {}): FakeSpineView {
     allAttention: () => attention,
     engineStatuses: () => [...statuses.values()],
     midTurnCount: () => midTurnCountOf(statuses.values()),
+    triage: (id) => triage.get(id) ?? null,
     intent: (id) => intents.get(id) ?? null,
     intents: () => [...intents.values()],
     known: (id) => records.has(id) || intents.has(id),
@@ -97,6 +101,7 @@ export function fakeSpineView(seed: FakeSpineViewSeed = {}): FakeSpineView {
       unavailable = reason;
       fire('availability', reason);
     },
+    putTriage: (id, value) => void triage.set(id, value),
     putRecord(record) {
       records.set(record.appId, record);
       fire('record', record.appId, record);

@@ -7,6 +7,7 @@
 // here; else the graph's workflows with the jobs a terminal's transcript gives, merged by the panel's one rule.
 import { useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { readable, useWhileShown } from '../../app/shown';
 import { useDrivenJobs } from '../../lane-a/jobs/lane-jobs';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { useSessions } from '../../stores/sessions';
@@ -21,12 +22,15 @@ import { CARD_ROWS, coarseElapsed, RunningCard, useCardClock } from './RunningCa
 
 const EMPTY_GRAPH = emptyGraph();
 const NO_STOPS: ReadonlySet<string> = new Set();
+const graphStore = readable(useTaskGraph);
+const sessionsStore = readable(useSessions);
 
 // The graph the Background tasks panel lists (`BackgroundTool.tsx`'s list): a session a terminal drives through its
 // bridge is not live here, whatever engine status MAWS kept from an earlier run of it; its jobs come from its watch.
-function useBackgroundGraph(appSessionId: AppSessionId): TaskGraph {
-  const graph = useTaskGraph((s) => s.entries.get(appSessionId)?.graph ?? EMPTY_GRAPH);
-  const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
+// The markers under the composer (`composer/frame/RunningMarkers.tsx`) count and open through this file too.
+export function useBackgroundGraph(appSessionId: AppSessionId): TaskGraph {
+  const graph = useWhileShown(graphStore, (s) => s.entries.get(appSessionId)?.graph ?? EMPTY_GRAPH);
+  const status = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId) ?? null);
   const controls = useSessionControls(appSessionId);
   const driven = controls !== null && controls.turn() !== null;
   const live = !driven && status !== null;
@@ -34,8 +38,11 @@ function useBackgroundGraph(appSessionId: AppSessionId): TaskGraph {
   return useMemo(() => (live ? graph : withJobs(graph, jobs ?? [], NO_STOPS)), [live, graph, jobs]);
 }
 
-const openPanel = (appSessionId: AppSessionId, params: Omit<BackgroundParams, 'appSessionId'> = {}) =>
+export const openBackground = (appSessionId: AppSessionId, params: Omit<BackgroundParams, 'appSessionId'> = {}) =>
   panelHost.addTool(AGENT_TOOL_IDS.background, { appSessionId, params: { ...params, appSessionId } });
+
+// The panel at one task: a workflow at its run.
+export const openBackgroundTask = (appSessionId: AppSessionId, node: TaskNode) => openBackground(appSessionId, node.kind === 'workflow' ? { taskId: node.taskId, view: 'run' } : { taskId: node.taskId });
 
 export function BackgroundTasksCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const source = useBackgroundGraph(appSessionId);
@@ -49,11 +56,11 @@ export function BackgroundTasksCard({ appSessionId }: { appSessionId: AppSession
       running={running.length}
       more={running.length - shown.length}
       finished={backgroundDone(source).length}
-      onOpen={() => openPanel(appSessionId)}
-      onFinished={() => openPanel(appSessionId, { section: 'done' })}
+      onOpen={() => openBackground(appSessionId)}
+      onFinished={() => openBackground(appSessionId, { section: 'done' })}
     >
       {shown.map((node) => (
-        <TaskRow key={node.taskId} node={node} now={now} onOpen={() => openPanel(appSessionId, node.kind === 'workflow' ? { taskId: node.taskId, view: 'run' } : { taskId: node.taskId })} />
+        <TaskRow key={node.taskId} node={node} now={now} onOpen={() => openBackgroundTask(appSessionId, node)} />
       ))}
     </RunningCard>
   );

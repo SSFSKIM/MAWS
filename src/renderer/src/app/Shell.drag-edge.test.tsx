@@ -11,6 +11,7 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { registerSidePane } from '../side/register';
 import { openBtwCard, resetSideQuestions } from '../side/store';
 import { resetSlots } from './slots';
+import { showing } from '../test-support/spaces';
 
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -46,11 +47,11 @@ afterEach(() => {
 
 describe('the main split drop edge beside session cards', () => {
   it('yields the outer main edge during an accepted tab drag and restores the same cards on cancel or drop', () => {
-    useLayout.setState({ main: mainShowing(A, B) });
+    useLayout.setState({ ...showing(mainShowing(A, B)) });
     renderShell();
     const cards = screen.getByRole('complementary', { name: 'Session cards' });
     const regions = useLayout.getState().regions;
-    expect(content().style.paddingRight).toBe('304px');
+    expect(content().style.paddingRight).toBe('296px');
     const payload = transfer();
     drag('dragStart', sessionTab(), payload);
     expect(screen.getByTestId('drop-edge')).toBeTruthy();
@@ -60,7 +61,7 @@ describe('the main split drop edge beside session cards', () => {
     act(() => void window.dispatchEvent(new Event('dragend')));
     expect(screen.getByRole('complementary', { name: 'Session cards' })).toBe(cards);
     expect(cards.hidden).toBe(false);
-    expect(content().style.paddingRight).toBe('304px');
+    expect(content().style.paddingRight).toBe('296px');
     expect(currentSet(useLayout.getState().main).panes).toHaveLength(1);
 
     drag('dragStart', sessionTab(), payload);
@@ -70,18 +71,18 @@ describe('the main split drop edge beside session cards', () => {
     expect(currentSet(useLayout.getState().main).panes.map((pane) => pane.tabs.map((tab) => tab.id))).toEqual([[`session:${B}`], [`session:${A}`]]);
     expect(screen.queryByTestId('drop-edge')).toBeNull();
     expect(screen.getByRole('complementary', { name: 'Session cards' })).toBe(cards);
-    expect(content().style.paddingRight).toBe('304px');
+    expect(content().style.paddingRight).toBe('296px');
     expect(useLayout.getState().regions).toBe(regions);
   });
 
   it('does not yield cards for a lone tab that cannot open a split', () => {
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...showing(mainShowing(A)) });
     renderShell();
     const cards = screen.getByRole('complementary', { name: 'Session cards' });
     drag('dragStart', sessionTab(), transfer());
     expect(screen.queryByTestId('drop-edge')).toBeNull();
     expect(cards.hidden).toBe(false);
-    expect(content().style.paddingRight).toBe('304px');
+    expect(content().style.paddingRight).toBe('296px');
   });
 });
 
@@ -102,7 +103,7 @@ describe('the /btw card at the column’s foot during an edge drag', () => {
   });
 
   it('is hidden with the column and drawn nowhere else while an accepted drag lasts, and is the same element at the foot when it is cancelled or dropped', () => {
-    useLayout.setState({ main: mainShowing(A, B) }); // B in front: the column speaks of B
+    useLayout.setState({ ...showing(mainShowing(A, B)) }); // B in front: the column speaks of B
     renderShell();
     act(() => openBtwCard(B));
     const cards = screen.getByRole('complementary', { name: 'Session cards' });

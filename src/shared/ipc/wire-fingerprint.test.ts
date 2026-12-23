@@ -35,6 +35,7 @@ describe('HOST_EVENTS', () => {
         'fs.tasksChanged',
         'fs.foreignWrite',
         'fs.continued', // board 940: the registry's word that a session continues in its successor
+        'fs.heldChanged', // the attention sidebar
         'plugins.operation',
         'plugins.changed',
         'maws.pane.show',
@@ -49,6 +50,7 @@ describe('HOST_EVENTS', () => {
         'connectors.directOperation', // P3-HD M2: a direct operation's end, its id alone
         'host.browserIdle', // P5 O17 M3: to mawsd's permanent link alone
         'engine.prestart', // ticket 851, M2: a prestart's hidden row, committed or ended; the endpoint's
+        'session.ui.placed', 'session.ui.notified', 'session.ui.notifyCancelled', 'session.ui.asked', // the mod client repair's U2
         // E4c's `maws.browser.request` and `maws.browser.cancel` left with the browser tools (P1 A-54)
       ].sort(),
     );

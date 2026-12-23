@@ -46,7 +46,7 @@ export function Row({ children, action }: { children: ReactNode; action?: ReactN
 }
 
 export const actionClass =
-  'shrink-0 rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:border-transparent disabled:text-fg-faint disabled:hover:bg-transparent';
+  'shrink-0 rounded-sm bg-bg-hover px-2 py-1 text-ui-sm text-fg outline-focus hover:bg-bg-active focus-visible:outline-2 disabled:bg-transparent disabled:text-fg-faint';
 
 // Opens `toolId` in the session through the host (`addTool`, no params: the tool picks its own default).
 export function ToolButton({ toolId, label, appSessionId }: { toolId: string; label: string; appSessionId: AppSessionId }) {

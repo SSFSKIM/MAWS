@@ -1,8 +1,13 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { SandboxedPreview, setPreviewPolicy } from './SandboxedPreview';
 
 const root = document.documentElement;
+// the card keeps MAWS's own colours under a mod's look (tokens.css, `data-own-look`)
+const sheet = document.createElement('style');
+sheet.textContent = '[data-own-look]{--fg:light-ink}[data-theme="dark"] [data-own-look]{--fg:dark-ink}';
+beforeAll(() => document.head.append(sheet));
+afterAll(() => sheet.remove());
 afterEach(() => {
   cleanup();
   root.style.removeProperty('--fg');
@@ -12,7 +17,7 @@ afterEach(() => {
 describe('sandboxed preview', () => {
   it('isolates the preview and follows a theme switch', async () => {
     root.dataset.theme = 'light';
-    root.style.setProperty('--fg', 'light-ink');
+    root.style.setProperty('--fg', 'mod-ink');
     render(<SandboxedPreview preview="<b>Red</b>" title="Preview of Red" />);
     const frame = screen.getByTitle('Preview of Red');
     expect(frame.getAttribute('sandbox')).toBe('');
@@ -20,7 +25,6 @@ describe('sandboxed preview', () => {
     expect(frame.getAttribute('srcdoc')).toContain('<b>Red</b>');
 
     await act(async () => {
-      root.style.setProperty('--fg', 'dark-ink');
       root.dataset.theme = 'dark'; // what App does when the resolved theme changes
       await new Promise((resolve) => setTimeout(resolve, 0)); // the attribute observer's callback
     });

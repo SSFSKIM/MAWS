@@ -135,6 +135,7 @@ export interface SessionHold {
   engineSessionId: string | null;
   holder: SessionRecord['holder'];
   continuedFrom?: readonly string[]; // board 940: the record's superseded engine ids, oldest first (X1)
+  held?: SessionRecord['held']; // what the engine's own record of the process says of it
 }
 
 // What main's own consumers of a bridged session read (P5 O9 M6: its attention items and its digest): its state, whether
@@ -187,6 +188,8 @@ interface Watch {
 interface Session {
   appId: AppSessionId;
   engine: string;
+  idle: boolean; // the engine's record of the holder says that nothing runs in the session
+  idleAt: string | null; // since when it says so, or last did
   holder: string; // the holder, as an origin (`holderOrigin`): a new process holding the same session is probed again
   child: { holder: string; launch: string | null } | null; // U8d: whose agents are held: their stream's probe (the header)
   launches: Map<string, string>; // U8d: the holder each launch of the session is, tied one to one (the header)
@@ -207,6 +210,7 @@ interface Session {
   movedProbe: NodeJS.Timeout | null; // board 940: the probe at the end of a moved bridge's grace, once it went away
   watches: Map<string, Watch>;
   modelChain: Promise<unknown>;
+  modelRead: EventStream | null; // the state stream whose session's model was asked for (`readModel`)
   agents: BridgeAgents; // the bridge's, from the state stream: kept while it reconnects, none once the bridge goes
   follow: SessionFollow | null; // while it has a watch
   gone: boolean;
@@ -440,6 +444,21 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     if (s.bridge?.bridge !== 'live' || s.stream === null || !s.snapshotted || s.fold.moved() !== null) return;
     s.lane.openGate();
     s.moving = false;
+    if (s.watches.size > 0) void readModel(s);
+  }
+
+  // A `/model` typed in the terminal has no event, so until the session's next request the fold knows only the model its
+  // bridge read when it loaded, hours ago for a session attached late. The engine is asked at each watch, and once per
+  // state stream while one is open (its snapshot says the loaded model again): a session nobody watches is asked nothing.
+  async function readModel(s: Session): Promise<void> {
+    if (!s.fold.modelIsLoads || notLive(s) !== null || s.modelRead === s.stream) return;
+    if (!strings(record(s.status?.capabilities)?.reads).includes('status')) return;
+    s.modelRead = s.stream;
+    const fold = s.fold;
+    const read = await post(s, { op: 'read', what: 'status' }, launchOf(s), s.engine);
+    const result = read.kind === 'answer' && read.status === 200 && read.body?.ok === true ? record(read.body.result) : null;
+    if (s.gone || s.fold !== fold || typeof result?.model !== 'string') return;
+    if (fold.modelNow(result.model)) changed(s);
   }
 
   function unbridge(s: Session, reason: string): void {
@@ -717,6 +736,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       locate: locate(s),
       bridge: s.agents,
       origin: () => originOf(s),
+      idle: () => s.idle,
+      idleAt: () => s.idleAt,
       ...(listing !== undefined && { listing: () => listing(s.appId) }),
       pollMs: timing.jobsPollMs,
       backoff: () => new Backoff(timing.backoff),
@@ -812,10 +833,18 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
   }
 
   // ---- sessions -------------------------------------------------------------------------------------------------------
+  // Since when the engine's record has the session idle, or last had it: the record's own time, else when this first saw it.
+  function idleSince(hold: SessionHold, before: Pick<Session, 'idle' | 'idleAt'> | null): string | null {
+    if (hold.held?.state !== 'idle') return before?.idleAt ?? null;
+    return hold.held.since ?? (before?.idle === true ? before.idleAt : new Date().toISOString());
+  }
+
   function create(hold: SessionHold & { engineSessionId: string }, holder: string): Session {
     const s: Session = {
       appId: hold.appId,
       engine: hold.engineSessionId,
+      idle: hold.held?.state === 'idle',
+      idleAt: idleSince(hold, null),
       holder,
       child: null,
       launches: new Map(),
@@ -836,6 +865,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       movedProbe: null,
       watches: new Map(),
       modelChain: Promise.resolve(),
+      modelRead: null,
       agents: new BridgeAgents(),
       follow: null,
       gone: false,
@@ -1075,6 +1105,13 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
         if (s) drop(s);
         return;
       }
+      const idle = hold.held?.state === 'idle';
+      const idleAt = idleSince(hold, s ?? null);
+      if (s && (s.idle !== idle || s.idleAt !== idleAt)) {
+        s.idle = idle;
+        s.idleAt = idleAt;
+        s.follow?.heldChanged();
+      }
       if (s && s.engine === hold.engineSessionId) {
         if (holder !== s.holder) {
           s.holder = holder; // another process holds it now: its bridge is another child
@@ -1113,6 +1150,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       follow(s);
       w.offGone = client.onGone(() => endWatch(s, w, null));
       if (!w.ended) openWatch(s, w);
+      s.modelRead = null;
+      void readModel(s);
       return { watch: w.id };
     },
     unwatch(appId, watch) {

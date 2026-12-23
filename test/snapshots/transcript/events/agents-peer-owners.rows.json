@@ -139,6 +139,17 @@
     "turnId": "turn:ec2291cea-3cc9-4f6d-bdec-321a085cc0f7"
   },
   {
+    "at": "2026-10-06T10:54:27.169Z",
+    "durationMs": 1730,
+    "id": "think:msg_011Cfkrq71z6vA7CF7paX7bH:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "f122c92b-a392-480a-b223-7efa0a3e78ff",
+    "recordedMs": 1730,
+    "text": "",
+    "turnId": "turn:ec2291cea-3cc9-4f6d-bdec-321a085cc0f7"
+  },
+  {
     "agent": null,
     "at": "2026-10-06T10:54:27.507Z",
     "background": false,
@@ -185,6 +196,17 @@
     "status": "done",
     "toolName": "ToolSearch",
     "toolUseId": "toolu_012KymREdAbAQBqhzMBbRXdF",
+    "turnId": "turn:ec2291cea-3cc9-4f6d-bdec-321a085cc0f7"
+  },
+  {
+    "at": "2026-10-06T10:54:29.550Z",
+    "durationMs": 1411,
+    "id": "think:msg_011CfkrqJdyedkmRG1jPCwWp:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "dd165727-165a-471c-8529-e22df87602ec",
+    "recordedMs": 1411,
+    "text": "",
     "turnId": "turn:ec2291cea-3cc9-4f6d-bdec-321a085cc0f7"
   },
   {

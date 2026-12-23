@@ -1,8 +1,10 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { FRESHNESS, useObservedFacts } from '../../sessions/observed';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
+import { contextOfUsage, useLaneAUsage } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+import { tokens } from '../../statusline/format';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../ui/tip';
 import { num } from '../../widgets/parts';
 import { FloatingCard, type CardFold } from './FloatingCard';
@@ -24,11 +26,16 @@ export function Context({ appSessionId, directory, fold }: { appSessionId: AppSe
   const sampled = useWhileShown(sessionsStore, (s) => s.digests.get(appSessionId)?.context ?? null);
   const observed = useObservedFacts(appSessionId, { enabled: !live }).facts?.contextUsage ?? null;
   const usage = live ? sampled : (observed?.value ?? sampled);
+  // a terminal session's bridge reports the live fill, as the composer's ring draws it (ContextRing.tsx), with no token count
+  const bridged = contextOfUsage(useLaneAUsage(appSessionId));
+  const driven = live ? null : bridged;
   const hasComposer = useComposerStore((s) => !!s.focusTargets.get(appSessionId)?.openWidget);
   const detailsTip = hasComposer ? 'Context breakdown' : DETAILS_UNAVAILABLE;
   return (
-    <FloatingCard title="Context" summary={usage ? `${Math.round(usage.percent)}%${live ? '' : ' · last'}` : null} {...fold}>
-      {usage ? (
+    <FloatingCard title="Context" summary={driven ? `${Math.round(driven.percent)}%` : usage ? `${Math.round(usage.percent)}%${live ? '' : ' · last'}` : null} {...fold}>
+      {driven ? (
+        <p>{Math.round(driven.percent)}% of {tokens(driven.maxTokens)} used</p>
+      ) : usage ? (
         <>
           <p>{num(usage.totalTokens)} of {num(usage.maxTokens)} tokens</p>
           {usage.autoCompactThreshold !== null && <p className="text-ui-sm text-fg-muted">Autocompacts at {num(usage.autoCompactThreshold)} tokens</p>}

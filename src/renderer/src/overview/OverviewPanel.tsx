@@ -5,15 +5,15 @@
 // session behind it stays mounted and live. Opening moves focus to the panel itself, not to a card: a focused card
 // answers its request with Enter and declines it with Esc, and Esc must first mean "close" (ArrowDown or Tab then
 // reach the cards). Closing returns focus where it was; a layout change made from inside the panel (a card opening its
-// session or moving it into the split, its request's Open session) closes it and leaves focus with the focused pane.
-// The board inside is the Overview unchanged.
+// session or opening it here with ⌘, its request's Open session) closes it and leaves focus with the focused pane.
+// The list stays outside the request key scope. Only the selected detail owns a card’s answer shortcuts.
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import type { OverviewRect } from '@shared/ipc/schema/layout';
 import { focusPaneElement } from '../main/pane-dom';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
 import { Overview } from './Overview';
-import { HiddenHeading } from '../ui/hidden-heading';
+import { CloseIcon } from '../ui/icons';
 import { NamedGlyph } from '../ui/glyph';
 
 const MIN = { width: 360, height: 240 };
@@ -72,11 +72,12 @@ export function OverviewLayer() {
 type Gesture = { kind: 'move' | 'resize'; pointerX: number; pointerY: number; start: OverviewRect };
 
 // UX wave U6b-5a (the branch panel's fix wave, sweep#6 and scalpel-2#3): Back and Forward name the element the
-// Overview gives the keyboard back to when it closes, the tab of the place a step put under it (`keymap/visits.ts`).
-// Named while it is open, it replaces the opener; named before it opens, it is the opener of that opening.
+// Overview gives the keyboard back to when it closes; null: the tab in front of the space a step put under it
+// (`keymap/visits.ts`). Named while it is open, it replaces the opener; named before it opens, it is the opener of that
+// opening.
 let openerOfMounted: { current: Element | null } | null = null;
 let openerNamed: Element | null = null;
-export function returnOverviewFocusTo(element: Element): void {
+export function returnOverviewFocusTo(element: Element | null): void {
   if (openerOfMounted !== null) openerOfMounted.current = element;
   else openerNamed = element;
 }
@@ -123,19 +124,20 @@ function OverviewPanel({ bounds }: { bounds: { width: number; height: number } }
   };
 
   // Any layout change an action inside the panel causes closes it and hands focus to the focused pane: a card's click or
-  // Enter, a ⌘-click or ⌘Enter into the split, its request's Open session, the session already active included (that
-  // reactivates or moves a tab without changing which one is active). A page opened from inside (a task line's Open, the
+  // Enter, a ⌘-click or ⌘Enter opening the session here, its request's Open session. A card of the session already shown
+  // changes nothing there, and says so itself (`opened`). A page opened from inside (a task line's Open, the
   // Task Board's B3 N9) closes it too, and the page takes the keyboard (the cleanup above). A change caused elsewhere (a
   // sidebar click, ⌘⇧J, a notification, a background removal) leaves it open.
+  const opened = () => {
+    restoreFocus.current = false;
+    useLayout.getState().setOverviewOpen(false);
+    requestAnimationFrame(() => focusPaneElement(currentSet(useLayout.getState().main).focusedPane));
+  };
   useEffect(
     () =>
       useLayout.subscribe((state, previous) => {
         if (!acting.current || !state.overviewOpen) return;
-        if (state.main !== previous.main) {
-          restoreFocus.current = false;
-          state.setOverviewOpen(false);
-          requestAnimationFrame(() => focusPaneElement(currentSet(useLayout.getState().main).focusedPane));
-        } else if (state.destination !== null && state.destination !== previous.destination) state.setOverviewOpen(false);
+        if (state.main !== previous.main || state.shown !== previous.shown) opened(); else if (state.destination !== null && state.destination !== previous.destination) state.setOverviewOpen(false);
       }),
     [],
   );
@@ -202,7 +204,7 @@ function OverviewPanel({ bounds }: { bounds: { width: number; height: number } }
         // From the panel itself, ArrowDown enters the board at its tab stop.
         if (event.key === 'ArrowDown' && event.target === event.currentTarget) {
           event.preventDefault();
-          panel.current?.querySelector<HTMLElement>('[data-card][tabindex="0"]')?.focus();
+          panel.current?.querySelector<HTMLElement>('[data-overview-row][tabindex="0"]')?.focus();
           return;
         }
         // A card's request takes Esc first (its decline); only a key nobody handled closes the panel.
@@ -219,18 +221,15 @@ function OverviewPanel({ bounds }: { bounds: { width: number; height: number } }
         onPointerMove={move}
         onPointerUp={end}
         onPointerCancel={end}
-        className="flex h-9 shrink-0 cursor-grab items-center gap-2 border-b border-border bg-bg-raised pr-1.5 pl-4 select-none active:cursor-grabbing"
+        className="flex h-10 shrink-0 cursor-grab items-center gap-2 border-b border-border pr-2 pl-4 select-none active:cursor-grabbing"
       >
-        <HiddenHeading level={2}>Overview</HiddenHeading>{/* the word cut (W102): the strip is the layer's handle and its × */}
-        {/* board ticket 815: the named glyph, its tooltip `Close · Esc`, which keyboard focus opens */}
-        <NamedGlyph label="Close Overview" tip="Close" shortcut="Esc" onClick={close} className="ml-auto inline-flex size-6 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
-          <span aria-hidden className="text-ui leading-none">
-            ×
-          </span>
+        <h2 className="m-0 text-prose font-semibold text-fg">Overview</h2>
+        <NamedGlyph label="Close Overview" tip="Close" shortcut="Esc" onClick={close} className="ml-auto inline-flex size-7 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+          <CloseIcon className="size-4" />
         </NamedGlyph>
       </div>
       <div className="min-h-0 flex-1">
-        <Overview paneIndex={paneIndex} onSessionCreated={sessionCreated} />
+        <Overview paneIndex={paneIndex} onSessionCreated={sessionCreated} onUncover={opened} />
       </div>
       <div
         aria-hidden

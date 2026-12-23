@@ -5,8 +5,8 @@
 // opening a file that is already open reads it again when its last read failed or no watch keeps it current (`revisit`).
 //
 // UX wave U6b-1 (docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces §B; Decisions 5, 9, 10):
-// a file opens beside the chat, as a tab of Files in the session's side column, where `placeOpen` says; in the main
-// area with no session, on ⌘-click (`main`), and when a main tab already shows it. A tab opened or reused is the
+// a file opens beside the chat, as a tab of Files in its session's space, where `placeOpen` says; as a tab of its own in
+// the main area with no session, on ⌘-click (`main`), and when one already shows it. A tab opened or reused is the
 // session's preview tab unless the opener keeps it (`keep`). A person's open leaves an open page first; an agent's
 // (`asked`) leaves it and the Settings dialog open. An open made before the layout is read is kept, once, and made when
 // it is read, in call order, so it meets the restored tabs; `openFileWhenRead` answers when it is made (`show_pane`).
@@ -34,13 +34,12 @@ import { clickTarget, normalizeLexically, resolveRelative } from '@shared/files/
 import { workingFolder } from '@shared/sessions/working-folder';
 import { machineFor } from '../../ipc/machine';
 import { panelHost, shownSession } from '../../panel/host';
-import { surfaceSession } from '../../panel/surface-model';
-import { quietly, useLayout } from '../../stores/layout';
+import { landedIn, pageOpen, quietly, useLayout } from '../../stores/layout';
+import { HOME, placeOfTab } from '../../stores/spaces';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore, type TranscriptActions, type TurnId } from '../../transcript';
 import { follow, type LinkSource } from './follow'; // UX wave U6b-4c
-import { dropSideViews, holdSideViews } from '../../shell/transfer'; // M4: ⌘-click on a file beside the chat is a move to main
 import { fileKey, fileOfTab, FILES_TOOL_ID, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
 import { useViewer } from './viewer/viewer-store';
 
@@ -50,7 +49,7 @@ import { useViewer } from './viewer/viewer-store';
 export { normalizeLexically, resolveRelative };
 
 export interface OpenFileOptions {
-  main?: boolean; // ⌘-click: a main tab, every side tab of the file dropped (rule 3)
+  main?: boolean; // ⌘-click: in the main area, a tab of Files that holds the file moved there
   keep?: boolean; // the tab is kept, not the preview
   apart?: boolean; // kept, and never in the preview tab's place, which keeps its file (`placeOpen`'s `apart`)
   asked?: 'agent'; // not the person's act (UX wave U7b): no page closes, and what comes to the front comes behind it
@@ -84,12 +83,24 @@ let watching = false;
 
 // null: the layout is not read yet; the open is kept and made when it is.
 export function openFile(appSessionId: AppSessionId | null, path: string, line?: number | null, options: OpenFileOptions = {}): Opened | null {
-  const request: Request = { appSessionId, path: resolvedPath(appSessionId, path, options), line: line ?? null, options };
-  if (waiting()) {
-    keepForLayout(request);
-    return null;
-  }
-  return decide(request);
+  return prepareFileOpen(appSessionId, path, options).open(line ?? null);
+}
+
+// Review needs the exact viewer path before deciding whether the editor can take a line.
+// Resolve the original spelling once: normalizing first would turn a literal ./~/ into the home folder.
+export function prepareFileOpen(appSessionId: AppSessionId | null, original: string, options: OpenFileOptions = {}) {
+  const path = resolvedPath(appSessionId, original, options);
+  return {
+    path,
+    open(line: number | null): Opened | null {
+      const request: Request = { appSessionId, path, line, options };
+      if (waiting()) {
+        keepForLayout(request);
+        return null;
+      }
+      return decide(request);
+    },
+  };
 }
 
 // The same open, answered once it is made: at once after the layout is read; before it, when it is read, or with
@@ -155,24 +166,24 @@ function decide(request: Request): Opened {
 
 function place({ appSessionId, path, line, options }: Request): Opened {
   if (options.from !== undefined && options.asked !== 'agent') follow(appSessionId, path, options.from); // U6b-4c (W1)
+  // A person's open from a page (a task's link) leaves the page, and is followed to the session it lands in: what would
+  // show instead is a session the link says nothing of. One made over a session's space leaves that space shown (Binding 6)
+  if (options.asked !== 'agent' && appSessionId !== null && pageOpen(useLayout.getState())) useLayout.getState().goTo(appSessionId);
   const layout = useLayout.getState();
   const machine = machineFor(appSessionId);
   const key = fileKey(machine, path);
   const keeps = options.keep === true || options.apart === true; // the opener's own keep
   const placement = placeOpen(layout, { appSessionId, path, main: options.main ?? false, keep: keeps, apart: options.apart === true });
   const agent = options.asked === 'agent';
-  if (placement.to === 'main') {
-    holdSideViews(key);
+  if (placement.to === 'file') {
     layout.openTab({ kind: 'file', path, line, appSessionId, machine });
-    dropSideViews(key);
     // U6e (decision 19): the agent's show of a main tab of the file reads nothing new where it draws the tab again, and
     // where the view must read fresh bytes (no entry, or the tab now another session's) it reads them as the agent's
     if (!agent) useViewer.getState().revisit(key, appSessionId);
     else if (appSessionId !== null) useViewer.getState().agentShowed(key, appSessionId);
-    return { surface: 'main', tabId: key };
+    return { surface: surfaceOf(appSessionId, key), tabId: key };
   }
   const session = appSessionId!;
-  if (!agent) layout.closeDestination();
   const params = (preview: boolean, marked: boolean): FilesTabParams => ({ file: path, line, ...(preview ? { preview: true as const } : {}), ...(marked ? { agent: true as const } : {}) });
   // The branch review's fourth finding: a file whose one entry has unsaved edits or a save under way (made beside another
   // chat) opens kept, as its first edit keeps a preview: a preview of it could be replaced with no close question. U6e:
@@ -188,18 +199,20 @@ function place({ appSessionId, path, line, options }: Request): Opened {
     // tab takes the agent's mark with the agent's open; a selected one keeps the mark it has from the agent's show, and
     // loses it with a person's open or a keep
     const held = fileOfTab(layout.panelParams[placement.tabId]);
-    const preview = placement.how === 'reuse' ? !kept : held?.preview === true && !kept;
+    const preview = placement.how === 'reuse' ? !kept : held?.preview === true && !kept && placement.how !== 'move'; // a move keeps the tab
     mark = agent && !keeps && (placement.how === 'reuse' || held?.agent === true);
     layout.setPanelParams(placement.tabId, params(preview, mark));
     tabId = placement.tabId;
-    showTab(session, tabId, options.asked);
+    if (placement.how === 'move') layout.moveTo(tabId, { place: 'main' }, session);
+    panelHost.selectTab(tabId); // in its session's space, which is not brought forward (Binding 6)
     if (agent && placement.how === 'select') {
       useViewer.getState().agentShowed(key, session); // U6e: the tab the session has, read as it is; fresh bytes read as the agent's
-      return { surface: 'side', tabId };
+      return { surface: surfaceOf(session, tabId), tabId };
     }
   }
   useViewer.getState().revisit(key, appSessionId, mark);
-  return { surface: 'side', tabId };
+  landedIn(session);
+  return { surface: surfaceOf(session, tabId), tabId };
 }
 
 // U6e (decision 19): a person's act on a file's tab beside the chat (a click on it, its move into the other group) is the
@@ -213,16 +226,7 @@ export function personsOpenBeside(tabId: string): void {
   useViewer.getState().revisit(key, appSessionId);
 }
 
-// A tab already in the session's list brought into view, the session brought to the front first when it is not the one
-// the column shows (as the host's own activation does for an add).
-function showTab(appSessionId: AppSessionId, tabId: string, asked: 'agent' | undefined): void {
-  const layout = useLayout.getState();
-  if (surfaceSession(layout) !== appSessionId) {
-    if (asked === 'agent') quietly(() => layout.openSession(appSessionId));
-    else layout.openSession(appSessionId);
-  }
-  panelHost.selectTab(tabId);
-}
+const surfaceOf = (appSessionId: AppSessionId | null, tabId: string): Opened['surface'] => placeOfTab(useLayout.getState(), appSessionId ?? HOME, tabId) ?? 'main';
 
 // Tests: forget the opens kept for the layout, and their waits.
 export function resetKeptOpens(): void {
@@ -251,8 +255,10 @@ export function sessionOfTurn(turnId: TurnId): AppSessionId | null {
 // person opens from the transcript (a path link, a Read or Edit chip, a prompt's anchor chip) opens as a kept tab of its
 // own (`apart`), so the file in the preview tab stays beside the chat.
 export const codeTranscriptActions: Pick<TranscriptActions, 'reviewChanges' | 'openFile'> = {
-  reviewChanges(turnId, path) {
-    const appSessionId = shownSession() ?? sessionOfTurn(turnId);
+  reviewChanges(turnId, path, rowSession) {
+    // The focused pane may have changed since the summary opened. The turn alone is
+    // ambiguous across forks; prefer the session whose transcript supplied it.
+    const appSessionId = rowSession ?? shownSession() ?? sessionOfTurn(turnId);
     if (appSessionId === null) return;
     panelHost.addTool('review', { appSessionId, params: { scope: 'turn', turnId, ...(path ? { path } : {}) } });
   },

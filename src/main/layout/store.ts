@@ -7,6 +7,7 @@ import { atomicWriteFileSync } from '@shared/fs/atomic-write';
 import { dirname } from 'node:path';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { LayoutKey } from '@shared/ipc/schema/layout';
+import { HOME } from '@shared/layout/spaces';
 import { addressOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { registerMainHandler } from '../ipc/router';
@@ -15,6 +16,8 @@ export interface LayoutStore {
   get(key: LayoutKey): unknown | null;
   set(key: LayoutKey, value: unknown): void;
   delete(key: LayoutKey): void;
+  // Several renderer keys at once, in one write of the file (null: the key goes); every other key as `set` leaves it.
+  commit(entries: readonly { key: LayoutKey; value: unknown }[]): void;
   list(): string[];
   // UX wave U6b-5b (decision 34): the value (null: the key's removal) is in the map and in the file, or in neither: when
   // the write throws, the map holds what it held before the call, and the error is thrown on. `set` and `delete` keep
@@ -65,6 +68,18 @@ export class LayoutFileStore implements LayoutStore {
     this.write();
     this.cancelWindowWrite();
     this.fire(key);
+  }
+
+  commit(entries: readonly { key: LayoutKey; value: unknown }[]): void {
+    const changed = entries.filter(({ key, value }) => value !== null || this.values.has(key));
+    if (changed.length === 0) return;
+    for (const { key, value } of changed) {
+      if (value === null) this.values.delete(key);
+      else this.values.set(key, value);
+    }
+    this.write();
+    this.cancelWindowWrite(); // the whole file just went out, window key included
+    for (const { key } of changed) this.fire(key);
   }
 
   // UX wave U6b-5b (decision 34): written at once with the whole file, a pending window write with it; on a failed
@@ -140,13 +155,15 @@ function read(file: string): Map<string, unknown> {
   }
 }
 
-const SESSION_PANEL_KEY = /^panel\.([^.]+)$/;
+// The keys that hold one session's: its side tabs as the build before spaces keeps them, and its space.
+const SESSION_KEY = /^(?:panel|space)\.([^.]+)$/;
+const sessionOfKey = (key: LayoutKey): string | null => (key === 'panel.pinned' || key === `space.${HOME}` ? null : (SESSION_KEY.exec(key)?.[1] ?? null));
 // Past the session source's 16 ms coalescing tick, which is when the renderer first hears the removal.
 export const PANEL_DROP_DELAY_MS = 100;
 
 // P5 O6 M2 (OX2): the renderer keys a session's panel tabs by its address, `panel.<machine>/<id>`. The keys a removed local
-// session leaves: its address's, and the bare one a layout from before O6 held until the renderer migrated it.
-export const panelKeysOf = (local: MachineRef, appSessionId: AppSessionId): LayoutKey[] => [`panel.${addressOf(local, appSessionId)}`, `panel.${appSessionId}`];
+// session leaves: its address's, the bare one a layout from before O6 held until the renderer migrated it, and its space's.
+export const panelKeysOf = (local: MachineRef, appSessionId: AppSessionId): LayoutKey[] => [`panel.${addressOf(local, appSessionId)}`, `panel.${appSessionId}`, `space.${addressOf(local, appSessionId)}`];
 
 // Whether `layout.set` may write a session's panel key: another machine's unchecked (its machine reports its removal to
 // the renderer, M4), a local one's only while main knows the session. A bare key is the local machine's, so the renderer's
@@ -172,9 +189,17 @@ export function registerLayoutHandlers(store: LayoutStore, known: (appSessionId:
   registerMainHandler('layout.set', ({ key, value }) => {
     renderersOnly(key);
     if (value === null) return store.delete(key);
-    const session = key === 'panel.pinned' ? null : SESSION_PANEL_KEY.exec(key)?.[1];
-    if (session && !panelKeyAllowed(session, local, known)) throw new Error(`${key}: no such session`);
+    const session = sessionOfKey(key);
+    if (session !== null && !panelKeyAllowed(session, local, known)) throw new Error(`${key}: no such session`);
     store.set(key, value);
+  });
+  // One key of a session removed meanwhile is left out; the rest of the write stands.
+  registerMainHandler('layout.commit', ({ entries }) => {
+    for (const { key } of entries) renderersOnly(key);
+    store.commit(entries.filter(({ key, value }) => {
+      const session = sessionOfKey(key);
+      return value === null || session === null || panelKeyAllowed(session, local, known);
+    }));
   });
   registerMainHandler('layout.list', () => ({ keys: store.list() }));
 }

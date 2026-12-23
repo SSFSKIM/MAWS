@@ -66,6 +66,17 @@
     "turnId": "turn:2e710e0c-72e5-422b-aee8-6f723c51c143"
   },
   {
+    "at": "2026-10-09T07:04:57.554Z",
+    "durationMs": 1140,
+    "id": "think:msg_011CfrEkxRGY21zCmA9Ao8Am:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "8dacdb6e-80f5-4539-a69c-eaffda1ef26f",
+    "recordedMs": 1140,
+    "text": "",
+    "turnId": "turn:2e710e0c-72e5-422b-aee8-6f723c51c143"
+  },
+  {
     "at": "2026-10-09T07:04:58.696Z",
     "blockIndex": 1,
     "id": "text:msg_011CfrEkxRGY21zCmA9Ao8Am:1",

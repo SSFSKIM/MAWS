@@ -19,8 +19,8 @@ import type { JournalRow } from '@shared/wire/journal';
 import type { DeliverableRecord } from '../../src/shared/maws/deliverable';
 import { addressed } from './address';
 import { invoke, launchReady, value } from './c7-replay';
+import { showChat } from './chat';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './launch';
-import { sidebarRow } from './sidebar';
 import { openSurface } from './shell';
 
 export const PASS3 = 'spikes/protocol-probe/fixtures/pass3';
@@ -222,12 +222,11 @@ async function appConsoleErrors(page: Page): Promise<() => string[]> {
 
 // The product app over the scratch profile (MAWS_HARNESS=0 per launch), once its sessions are indexed. A relaunch names
 // the app ids its first launch found (`known`): a session a replay ran in is bound to the recording's engine session
-// from then on, so its seeded transcript no longer finds it. `env` adds to the launch's environment (the replay seam's
-// fixtures for a launch the spine makes, MAWS_E2E_REPLAY_FIXTURES).
-export async function launchScene(scratch: Scratch, known?: AppSessionId[], env: Record<string, string> = {}): Promise<Scene> {
+// from then on, so its seeded transcript no longer finds it.
+export async function launchScene(scratch: Scratch, known?: AppSessionId[]): Promise<Scene> {
   const maws = await launchMaws({
     userData: scratch.userData,
-    env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: scratch.config, MAWS_E2E_OPEN_LOG: scratch.openLog, ...env },
+    env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: scratch.config, MAWS_E2E_OPEN_LOG: scratch.openLog },
   });
   try {
     const { page } = maws;
@@ -286,9 +285,9 @@ export async function scene(opts: { titles: string[]; repo?: string; folders?: s
   }
 }
 
-// The session's row clicked (the main view shows it), the pointer moved off the sidebar so no hover card covers rows.
+// The session's chat in front in its own space, the pointer moved off the sidebar so no hover card covers rows.
 export async function show(s: Scene, id: string): Promise<void> {
-  await (await sidebarRow(s.page, { appSessionId: id })).click();
+  await showChat(s.page, id);
   await s.page.mouse.move(700, 20);
   await expect(s.pane.locator(`[data-composer="${await addressed(s.page, id)}"]`)).toBeVisible();
 }

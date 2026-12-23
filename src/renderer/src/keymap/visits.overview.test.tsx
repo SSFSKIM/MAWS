@@ -1,11 +1,11 @@
 // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, M3; decision 15; B7): a step and
-// the mounted Overview over a split. The Overview gives the keyboard back to the element that held it when it opened,
-// and a pane that takes the keyboard becomes the focused pane (as `main/Pane.tsx` does); a step's target must win over
-// that return, and the record must not be re-pointed by a focus move the step itself caused (M3's task review).
+// the mounted Overview. The Overview gives the keyboard back to the element that held it when it opened, and a pane that
+// takes the keyboard becomes the focused pane (as `main/Pane.tsx` does); a step's target must win over that return, and
+// the record must not change by a focus move the step itself caused (M3's task review). Since session tabs (2026-12-22)
+// the target is a space, shown as it was left: the keyboard goes to the pane it had it in.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { EMPTY_STRIP, type TabRef } from '@shared/ipc/schema/layout';
 import { at } from '../../../../test/support/machine';
 import { OverviewLayer } from '../overview/OverviewPanel';
 import { frontOf, useLayout } from '../stores/layout';
@@ -17,10 +17,15 @@ import { connectVisits, useVisits } from './visits';
 
 const S = (id: string) => at(id) as AppSessionId;
 const tabOf = (id: string) => `session:${S(id)}`;
-const T = (id: string): Under => ({ kind: 'tab', id: tabOf(id) });
+const T = (id: string): Under => ({ kind: 'space', key: S(id) });
 const over = (place: Under): Place => ({ kind: 'overview', over: place });
-const ref = (id: string): TabRef => ({ id: tabOf(id), kind: 'session', appSessionId: S(id), pinned: false });
 const layout = () => useLayout.getState();
+const go = (id: string) => layout().goTo(S(id));
+/** `guest`'s conversation in the shown space's other pane, the keyboard's pane `focused`. */
+const beside = (guest: string, focused: 0 | 1) => {
+  layout().openSession(S(guest), { here: { place: 'main', pane: 'other' } });
+  layout().focusPane(focused);
+};
 const record = () => useVisits.getState().record;
 const tab = (id: string) => screen.getByRole('tab', { name: tabOf(id) });
 // A whole turn: the reader's microtask, React's commit and the Overview's cleanup, and a frame for the step's own focus.
@@ -56,7 +61,7 @@ beforeEach(() => {
   for (const [name, value] of [['clientWidth', 1000], ['clientHeight', 700]] as const) {
     Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get(this: HTMLElement) { return this.hasAttribute('data-overview-area') ? value : 0; } });
   }
-  useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('a')], activeTabId: tabOf('a') }, { tabs: [ref('b')], activeTabId: tabOf('b') }], focusedPane: 0 } });
+  go('a');
   useVisits.setState({ record: EMPTY_RECORD, opened: [] });
   off = connectVisits();
 });
@@ -68,18 +73,18 @@ afterEach(() => {
   delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
 });
 
-describe('a step and the mounted Overview over a split', () => {
-  it('Back onto the Overview over A, then Back again, lands on A: the keyboard in A’s pane, A in front, the record at A', async () => {
+describe('a step and the mounted Overview', () => {
+  it('Back onto the Overview over A, then Back again, lands on A: the keyboard on A’s tab, A in front, the record at A', async () => {
     render(<Split />);
     act(() => tab('a').focus());
     await settle();
     act(() => layout().setOverviewOpen(true)); // opened with the keyboard on A
     await settle();
-    // B on the right chosen from inside the Overview: an act there closes it and gives B's pane the keyboard
+    // B chosen from inside the Overview: an act there closes it and gives B's tab the keyboard
     const panel = screen.getByRole('dialog', { name: 'Overview' });
     act(() => {
       fireEvent.click(panel);
-      layout().activateTab(tabOf('b'));
+      go('b');
     });
     await settle();
     expect(layout().overviewOpen).toBe(false);
@@ -92,7 +97,7 @@ describe('a step and the mounted Overview over a split', () => {
     expect(frontOf(layout())).toBe(tabOf('a'));
     expect(record()).toEqual({ entries: [T('a'), over(T('a')), T('b')], at: 1 });
 
-    act(() => runAction('go.back')); // closing it gives the keyboard back: to A's pane, not to B where it was before
+    act(() => runAction('go.back')); // closing it gives the keyboard back: to A, not to B where it was before
     await settle();
     expect(layout().overviewOpen).toBe(false);
     expect(document.activeElement).toBe(tab('a'));
@@ -106,28 +111,26 @@ describe('a step and the mounted Overview over a split', () => {
     expect(record().at).toBe(1);
   });
 
-  it('a step that closes an Overview opened from the other pane still lands on its target pane, and re-points nothing', async () => {
+  it('a step that closes an Overview still lands in the pane its space had the keyboard in, and records nothing', async () => {
+    beside('b', 1);
     render(<Split />);
-    act(() => tab('a').focus());
+    act(() => tab('b').focus()); // in A's space, the guest on the right has the keyboard
     await settle();
-    act(() => tab('b').focus()); // the keyboard to B's pane: the entry it is at becomes B
+    expect(record(), 'a pane taking the keyboard is no place').toEqual({ entries: [T('a')], at: 0 });
+    act(() => layout().setOverviewOpen(true));
     await settle();
-    expect(record()).toEqual({ entries: [T('b')], at: 0 });
-    act(() => layout().setOverviewOpen(true)); // over B, its opener in B's pane
+    act(() => go('c')); // C shown under the Overview by an act outside it
     await settle();
-    expect(record()).toEqual({ entries: [T('b'), over(T('b'))], at: 1 });
-    // A becomes the place under the open Overview by an act outside it (the strip's own reading: the focused pane), and
-    // the record steps from a record that stands there
-    act(() => layout().focusPane(0));
+    expect(record()).toEqual({ entries: [T('a'), over(T('a')), over(T('c'))], at: 2 });
+    act(() => runAction('go.back'));
     await settle();
-    expect(record()).toEqual({ entries: [T('b'), over(T('a'))], at: 1 });
-    useVisits.setState({ record: { entries: [T('a'), over(T('a'))], at: 1 } }); // the Overview over A, A before it
     act(() => runAction('go.back'));
     await settle();
     expect(layout().overviewOpen).toBe(false);
-    expect(frontOf(layout())).toBe(tabOf('a'));
-    expect(document.activeElement).toBe(tab('a'));
-    expect(record()).toEqual({ entries: [T('a'), over(T('a'))], at: 0 });
+    expect(layout().shown).toBe(S('a'));
+    expect(layout().main.focusedPane).toBe(1);
+    expect(document.activeElement).toBe(tab('b'));
+    expect(record()).toEqual({ entries: [T('a'), over(T('a')), over(T('c'))], at: 0 });
   });
 
   // Frames held until the test lets them run (the step's frame for the keyboard among them).
@@ -148,7 +151,7 @@ describe('a step and the mounted Overview over a split', () => {
   const turn = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
   it('a step superseded before its frame takes no keyboard: Back to B, Back again to the Overview over A, and the Overview keeps it', async () => {
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('a')], activeTabId: tabOf('a') }, { tabs: [ref('b'), ref('c')], activeTabId: tabOf('c') }], focusedPane: 1 } });
+    for (const id of ['b', 'c']) go(id);
     render(<Split />);
     act(() => tab('c').focus());
     await settle();
@@ -169,7 +172,7 @@ describe('a step and the mounted Overview over a split', () => {
   });
 
   it('a step’s frame takes no keyboard after the person pressed a key and moved it elsewhere; with no press, it does', async () => {
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('a')], activeTabId: tabOf('a') }, { tabs: [ref('b')], activeTabId: tabOf('b') }], focusedPane: 1 } });
+    go('b');
     render(<Split />);
     act(() => tab('b').focus());
     await settle();
@@ -185,7 +188,7 @@ describe('a step and the mounted Overview over a split', () => {
     await release();
     await turn();
     expect(document.activeElement).toBe(elsewhere);
-    // the control: the same step with no press between it and its frame gives A's pane the keyboard
+    // the control: the same step with no press between it and its frame gives A's tab the keyboard
     act(() => runAction('go.forward'));
     await turn();
     act(() => elsewhere.focus());
@@ -197,9 +200,7 @@ describe('a step and the mounted Overview over a split', () => {
     expect(document.activeElement).toBe(tab('a'));
   });
 
-  it('a step between two Overview entries keeps the Overview open and its keyboard; a step from a tab onto one opens it with the keyboard', async () => {
-    // A and C on the left, B on the right: C shown under the Overview changes the left pane's tab in front
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('a'), ref('c')], activeTabId: tabOf('a') }, { tabs: [ref('b')], activeTabId: tabOf('b') }], focusedPane: 0 } });
+  it('a step between two Overview entries keeps the Overview open and its keyboard; a step from a space onto one opens it with the keyboard', async () => {
     await settle();
     useVisits.setState({ record: { entries: [T('a')], at: 0 } });
     render(<Split />);
@@ -209,7 +210,7 @@ describe('a step and the mounted Overview over a split', () => {
     await settle();
     const panel = screen.getByRole('dialog', { name: 'Overview' });
     expect(document.activeElement).toBe(panel);
-    act(() => layout().activateTab(tabOf('c'))); // an act outside the Overview shows C under it, and leaves it open
+    act(() => go('c')); // an act outside the Overview shows C under it, and leaves it open
     await settle();
     expect(layout().overviewOpen).toBe(true);
     expect(record()).toEqual({ entries: [T('a'), over(T('a')), over(T('c'))], at: 2 });
@@ -220,7 +221,7 @@ describe('a step and the mounted Overview over a split', () => {
     expect(screen.getByRole('dialog', { name: 'Overview' })).toBe(panel); // the same panel, never closed between
     expect(document.activeElement).toBe(panel);
     expect(record()).toEqual({ entries: [T('a'), over(T('a')), over(T('c'))], at: 1 });
-    // the control: back to the tab A, then Forward from it opens the Overview over A, which takes the keyboard
+    // the control: back to A, then Forward from it opens the Overview over A, which takes the keyboard
     act(() => runAction('go.back'));
     await settle();
     expect(layout().overviewOpen).toBe(false);
@@ -235,8 +236,8 @@ describe('a step and the mounted Overview over a split', () => {
   // The branch panel's fix wave (group G4): where the Overview gives the keyboard back when it closes after a step.
   const escape = () => act(() => void fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' }));
 
-  it('Back onto the Overview over A, B in front of the same pane: dismissed, it gives the keyboard to A, not to B (sweep#6)', async () => {
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('a'), ref('b')], activeTabId: tabOf('b') }], focusedPane: 0 } });
+  it('Back onto the Overview over A from B: dismissed, it gives the keyboard to A, not to B (sweep#6)', async () => {
+    go('b');
     render(<Split />);
     act(() => tab('b').focus());
     await settle();
@@ -251,32 +252,33 @@ describe('a step and the mounted Overview over a split', () => {
     expect(document.activeElement).toBe(tab('a'));
   });
 
-  it('Back and Forward between two Overview entries over two panes: dismissed, it gives the keyboard to the pane Forward restored (scalpel-2#3)', async () => {
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('c'), ref('a')], activeTabId: tabOf('c') }, { tabs: [ref('b')], activeTabId: tabOf('b') }], focusedPane: 1 } });
+  it('Back and Forward between two Overview entries: dismissed, it gives the keyboard to the pane of the space Forward restored (scalpel-2#3)', async () => {
+    beside('g', 1); // A's space, the keyboard's pane its right one
+    go('b');
     render(<Split />);
     act(() => tab('b').focus());
     await settle();
     useVisits.setState({ record: { entries: [T('b')], at: 0 } });
     act(() => layout().setOverviewOpen(true)); // over B, its opener B's tab
     await settle();
-    act(() => layout().activateTab(tabOf('a'))); // A on the left, from outside the Overview
+    act(() => go('a')); // from outside the Overview
     await settle();
     expect(record()).toEqual({ entries: [T('b'), over(T('b')), over(T('a'))], at: 2 });
     act(() => runAction('go.back'));
     await settle();
     act(() => runAction('go.forward'));
     await settle();
-    expect(frontOf(layout())).toBe(tabOf('a'));
+    expect(layout().shown).toBe(S('a'));
     escape();
     await settle();
     expect(layout().overviewOpen).toBe(false);
-    expect(document.activeElement).toBe(tab('a'));
-    expect(frontOf(layout())).toBe(tabOf('a'));
-    expect(layout().main.focusedPane).toBe(0);
+    expect(document.activeElement).toBe(tab('g'));
+    expect(frontOf(layout())).toBe(tabOf('g'));
+    expect(layout().main.focusedPane).toBe(1);
   });
 
-  it('a step from the Overview to a tab of the other pane gives that tab the keyboard as the Overview closes', async () => {
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('a')], activeTabId: tabOf('a') }, { tabs: [ref('b')], activeTabId: tabOf('b') }], focusedPane: 1 } });
+  it('a step from the Overview over one space to another gives that one’s tab the keyboard as the Overview closes', async () => {
+    go('b');
     render(<Split />);
     act(() => tab('b').focus());
     await settle();

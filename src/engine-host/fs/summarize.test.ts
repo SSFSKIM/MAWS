@@ -195,6 +195,16 @@ describe('head and tail summary', () => {
     expect(summarize(windows.head, windows.tail, { size: whole.length, mtimeMs: 1, birthtimeMs: 0 }, '/p/S.jsonl', '-p').firstPrompt).toBe('yyyy…');
   });
 
+  it("takes no title from the engine's word for a message with no content, which its last-prompt can repeat", () => {
+    const empty = line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', message: { role: 'user', content: '(no content)' } }) + line({ type: 'last-prompt', lastPrompt: '(no content)', leafUuid: 'u1', sessionId: 'S' });
+    const read = (text: string) => {
+      const { head, tail } = headAndTail(Buffer.from(text, 'utf8'));
+      return summarize(head, tail, { size: text.length, mtimeMs: 1, birthtimeMs: 0 }, '/p/S.jsonl', '-p').firstPrompt;
+    };
+    expect(read(empty)).toBeNull();
+    expect(read(empty + line({ type: 'last-prompt', lastPrompt: 'Fix the drag handle', leafUuid: 'u2', sessionId: 'S' }))).toBe('Fix the drag handle');
+  });
+
   it('takes the custom title from the tail record, else the custom-title.json sidecar, else the head record (SPEC 35.14.3)', () => {
     const filler = line({ type: 'attachment', uuid: 'f1', parentUuid: 'u1', attachment: { type: 'x', text: 'y'.repeat(HEAD_TAIL_BYTES) } });
     const headOnly = Buffer.from(

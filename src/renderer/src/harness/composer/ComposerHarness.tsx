@@ -38,6 +38,7 @@ import { queryClient } from '../../ipc/query';
 import { connectKeys } from '../../keymap/dispatcher';
 import { useKeyChord } from '../../keymap/useKeyChord';
 import { connectRequestCard, RequestCard, renderSessionRequest } from '../../request-card';
+import { useSessions } from '../../stores/sessions';
 import { ComposerColumn, SessionPane } from '../../session/SessionPane';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useHosts } from '../../stores/hosts';
@@ -145,6 +146,8 @@ function mirrorLayout(panes: [HarnessPane, HarnessPane]) {
       ? { tabs: [{ id: `session:${pane.composer}`, kind: 'session' as const, appSessionId: pane.composer as AppSessionId, pinned: false }], activeTabId: `session:${pane.composer}` }
       : { tabs: [{ id: 'diagnostics' as const, kind: 'diagnostics' as const, pinned: false }], activeTabId: 'diagnostics' }; // W5: a tab of no session (the Overview is no tab)
   useLayout.setState((s) => ({ main: { ...s.main, panes: [tabsOf(panes[0]), tabsOf(panes[1])] } }));
+  // a replayed launch has no record and its intent is the stub's, so the real pane is told that it is an unstarted session
+  for (const pane of panes) if (pane !== null && 'composer' in pane && pane.shell) useSessions.getState().addUnstarted(pane.composer as AppSessionId, { projectId: null, createdAt: '2026-09-28T00:00:00.000Z' });
 }
 
 export function ComposerHarness() {

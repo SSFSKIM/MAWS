@@ -71,6 +71,8 @@ import * as laneA from './schema/lane-a'; // P5 O9 M2
 import * as sheet from './schema/sheet'; // the question sheet's C3 M2
 import * as taskBoard from './schema/task-board'; // the Task Board's B3 M1
 import * as peers from './schema/peers'; // the Peers spec's M1
+import * as triage from './schema/triage'; // the attention sidebar
+import * as pulls from './schema/pulls'; // pull requests
 import * as machineSettings from './schema/machine-settings'; // P5 O3-D
 import * as clientPort from './schema/client-port'; // P5 O3-D
 import * as render from './schema/render'; // P5 O5 M3
@@ -134,7 +136,11 @@ export { TRANSCRIPT_WIDTHS, TranscriptWidthSchema, type TranscriptWidth } from '
 // W6 route executor: ClaudeUsage's control API as main answers it
 export type { UsageAction, UsageActionResult, UsageControlReason, UsageControlsAnswer, UsageControlState } from './schema/settings';
 
-export const commands = {
+// Each registry's type is written as its modules' own, since a declaration file would otherwise repeat every schema in
+// full, which the compiler refuses past a size (TS7056). A module left out of the type is a name missing from
+// `CommandName` or `EventName`, which its first use says.
+type Commands = typeof session.commands & typeof engine.commands & typeof fs.commands & typeof git.commands & typeof pty.commands & typeof layout.commands & typeof attention.commands & typeof settings.commands & typeof files.commands & typeof plugins.commands & typeof marketplaces.commands & typeof voice.commands & typeof maws.commands & typeof scm.commands & typeof side.commands & typeof host.commands & typeof browser.commands & typeof mods.commands & typeof ownerChannel.commands & typeof artifacts.commands & typeof spaces.commands & typeof library.commands & typeof designSystems.commands & typeof presentations.commands & typeof connectors.commands & typeof delivery.commands & typeof customization.commands & typeof catalog.commands & typeof daemon.commands & typeof machine.commands & typeof machines.commands & typeof org.commands & typeof laneA.commands & typeof sheet.commands & typeof taskBoard.commands & typeof peers.commands & typeof triage.commands & typeof pulls.commands & typeof machineSettings.commands & typeof clientPort.commands & typeof render.commands & typeof remote.commands & typeof browserEngine.commands & typeof channel.commands & typeof endpoint.commands & typeof projects.commands & typeof ssh.commands;
+export const commands: Commands = {
   ...session.commands,
   ...engine.commands,
   ...fs.commands,
@@ -187,6 +193,8 @@ export const commands = {
   ...sheet.commands, // the question sheet's C3 M2
   ...taskBoard.commands, // the Task Board's B3 M1
   ...peers.commands, // the Peers spec's M1
+  ...triage.commands, // the attention sidebar
+  ...pulls.commands, // pull requests
   ...machineSettings.commands, // P5 O3-D
   ...clientPort.commands, // P5 O3-D
   ...render.commands, // P5 O5 M3
@@ -198,7 +206,8 @@ export const commands = {
   ...ssh.commands, // board ticket 934, Add machine over SSH
 } as const satisfies Record<`${Namespace}.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
-export const events = {
+type Events = typeof session.events & typeof engine.events & typeof fs.events & typeof git.events & typeof pty.events & typeof layout.events & typeof attention.events & typeof settings.events & typeof files.events & typeof plugins.events & typeof marketplaces.events & typeof voice.events & typeof maws.events & typeof scm.events & typeof side.events & typeof host.events & typeof browser.events & typeof mods.events & typeof ownerChannel.events & typeof artifacts.events & typeof spaces.events & typeof library.events & typeof designSystems.events & typeof presentations.events & typeof connectors.events & typeof delivery.events & typeof customization.events & typeof catalog.events & typeof daemon.events & typeof machine.events & typeof machines.events & typeof org.events & typeof laneA.events & typeof sheet.events & typeof taskBoard.events & typeof peers.events & typeof triage.events & typeof pulls.events & typeof machineSettings.events & typeof clientPort.events & typeof render.events & typeof remote.events & typeof browserEngine.events & typeof channel.events & typeof endpoint.events & typeof projects.events & typeof ssh.events;
+export const events: Events = {
   ...session.events,
   ...engine.events,
   ...fs.events,
@@ -251,6 +260,8 @@ export const events = {
   ...sheet.events, // the question sheet's C3 M2
   ...taskBoard.events, // the Task Board's B3 M1
   ...peers.events, // the Peers spec's M1
+  ...triage.events, // the attention sidebar
+  ...pulls.events, // pull requests
   ...machineSettings.events, // P5 O3-D
   ...clientPort.events, // P5 O3-D
   ...render.events, // P5 O5 M3
@@ -289,6 +300,7 @@ export const HOST_EVENTS = [
   'fs.tasksChanged',
   'fs.foreignWrite',
   'fs.continued', // board 940
+  'fs.heldChanged', // the attention sidebar: how a session a terminal or a job holds stands
   'plugins.operation',
   'plugins.changed',
   'maws.pane.show',
@@ -301,6 +313,7 @@ export const HOST_EVENTS = [
   'connectors.directOperation', // P3-HD: a direct operation's end, its id alone
   'host.browserIdle', // P5 O17 (D20): to mawsd's permanent link alone, which drops the session's headless tabs
   'engine.prestart', // ticket 851, M2 (R4-6): a prestart's hidden row, committed or ended; the endpoint's
+  'session.ui.placed', 'session.ui.notified', 'session.ui.notifyCancelled', 'session.ui.asked', // the mod client repair's U2: what a mod tells its surface
 ] as const satisfies readonly EventName[];
 // E10 end
 // P5 O2 M4 (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md): the events the pty host emits. Under the daemon shape
@@ -335,6 +348,7 @@ export const MACHINE_EVENTS = [
   'sheet.changed', // the question sheet's C3 M2: a record under the sminos home appeared, changed or went (the spine's sheet service)
   'taskBoard.changed', // the Task Board's B3 M1: the board's state moved (the spine's watch of the store's stamp)
   'peers.listingChanged', // the Peers spec's M1: a read of the machine's listing ended changed (the spine's listing service), main's alone
+  'triage.changed', // the attention sidebar: what the person did with a session last (the spine's triage service)
 ] as const satisfies readonly EventName[];
 export type CommandInput<N extends CommandName> = z.input<(typeof commands)[N]['input']>;
 export type CommandOutput<N extends CommandName> = z.output<(typeof commands)[N]['output']>;

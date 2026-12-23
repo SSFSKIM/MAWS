@@ -13,6 +13,7 @@ import type { DiagramPlugin } from 'streamdown';
 import type { Plugin } from 'unified';
 import type { Node } from 'unist';
 import { visit } from 'unist-util-visit';
+import { ownTokens } from '../../../look/own';
 import { createTranscriptCodePlugin } from './code-plugin';
 
 export const code = createTranscriptCodePlugin({ themes: ['github-light', 'github-dark'] });
@@ -67,18 +68,18 @@ export function openFenceOf(meta: string | undefined): { open: boolean; meta: st
 function mermaidThemeVariables(): Record<string, string> {
   const style = getComputedStyle(document.documentElement);
   const token = (name: string) => style.getPropertyValue(name).trim();
-  return {
-    background: token('--bg'),
-    primaryColor: token('--bg-raised'),
-    primaryTextColor: token('--fg'),
-    primaryBorderColor: token('--border-strong'),
-    secondaryColor: token('--accent-soft'),
-    tertiaryColor: token('--bg-hover'),
-    lineColor: token('--fg-muted'),
-    textColor: token('--fg'),
-    fontFamily: token('--font-ui'),
-  };
+  return { ...paletteOf(token), fontFamily: token('--font-ui') };
 }
+const paletteOf = (token: (name: string) => string) => ({
+  background: token('--bg'),
+  primaryColor: token('--bg-raised'),
+  primaryTextColor: token('--fg'),
+  primaryBorderColor: token('--border-strong'),
+  secondaryColor: token('--accent-soft'),
+  tertiaryColor: token('--bg-hover'),
+  lineColor: token('--fg-muted'),
+  textColor: token('--fg'),
+});
 
 function rebuildMermaid(): void {
   if (!mermaidModule) return;
@@ -108,6 +109,18 @@ const subscribe = (listener: () => void) => {
 export function useMermaidPlugin(): DiagramPlugin | null {
   return useSyncExternalStore(subscribe, () => mermaid);
 }
+
+// Mod client repair, U6: a diagram in a part that keeps MAWS's own colours (a plan) carries them in its own source, since
+// every plugin draws through the one Mermaid, whose palette is the window's. Put last: a frontmatter must come first.
+export function ownPaletteDirective(): string {
+  const root = document.documentElement;
+  if (!root.hasAttribute('data-look')) return '';
+  const own = ownTokens(root.dataset.theme === 'dark' ? 'dark' : 'light');
+  return `\n%%{init: ${JSON.stringify({ theme: 'base', themeVariables: paletteOf((name) => own[name.slice(2)] ?? '') })}}%%`;
+}
+const nothing = () => '';
+/** What a fence's source ends in where it is drawn: MAWS's palette in a part that keeps it, read again as the plugin is. */
+export const usePaletteDirective = (own: boolean): string => useSyncExternalStore(subscribe, own ? ownPaletteDirective : nothing);
 
 // Loads the mermaid module once a fence that has closed renders (MermaidFence), whether its block is live or not.
 export function useMermaidLoader(complete: boolean): void {

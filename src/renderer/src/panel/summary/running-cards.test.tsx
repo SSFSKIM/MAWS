@@ -39,6 +39,7 @@ import { subagentsTool, type SubagentsHandle, type SubagentsParams } from '../..
 import { backgroundTool } from '../../tools/agents/background/BackgroundTool';
 import type { PanelToolContext } from '../tool';
 import { panelHost } from '../host';
+import { RunningMarkers } from '../../composer/frame/RunningMarkers';
 import { Summary } from './Summary';
 
 const T = '2026-09-29T10:00:00.000Z';
@@ -409,6 +410,75 @@ describe('the Background tasks card', () => {
     act(() => noteLaneAJobs(REMOTE, [{ taskId: 'bremote1', kind: 'shell', toolUseId: 'toolu_bremote1', startedAt: T, description: 'run the suites', outputFile: null, status: 'running' }]));
     expect(cardNames()).toEqual(['Session', 'Agents', 'Background']);
     expect(taskRows()).toEqual(['bremote1']);
+  });
+});
+
+// The markers at the right end of the row under the composer: the cards' counts and openers, one marker per kind.
+describe('the running markers under the composer', () => {
+  const markers = () => screen.queryAllByRole('button', { name: /^\d+ \w+ running$/ }).filter((el) => el.closest('[data-running-markers]') !== null).map((el) => el.getAttribute('aria-label'));
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const both = (id: AppSessionId = A) => (
+    <>
+      {column(id)}
+      <RunningMarkers appSessionId={id} />
+    </>
+  );
+  // The markers alone, with no card column to hold the session's graph for them.
+  async function alone(events: SessionEvent[]) {
+    seed(live());
+    const view = render(<RunningMarkers appSessionId={A} />);
+    await act(async () => {
+      await fake.answer('events', { events, lastSeq: lastSeqOf(events), complete: true });
+      await fake.answer('subagents', []);
+      await fake.answer('workflows', []);
+    });
+    return view;
+  }
+
+  it('draws nothing while nothing runs, and a marker per kind while work runs, watching the session itself', async () => {
+    const { container } = await alone([]);
+    expect(container.innerHTML).toBe('');
+    push([started('p', 1), ...nested('p', 'c', 2), shellOf('b1', null, 4), shellOf('b2', null, 5), workflowOf('w1', 6)]);
+    expect(markers()).toEqual(['2 agents running', '2 shells running', '1 workflow running']);
+    push([finished('c', 7), finished('p', 8), taskEnds('b1', 9), taskEnds('w1', 10)]);
+    expect(markers()).toEqual(['1 shell running']);
+    push([taskEnds('b2', 11)]);
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('opens the Agents panel, the Background panel for several of a kind, and the one item when it is alone', async () => {
+    await alone([started('p', 1), shellOf('b1', null, 2), shellOf('b2', null, 3), workflowOf('w1', 4)]);
+    press('1 agent running');
+    expect(addTool).toHaveBeenLastCalledWith('subagents', { appSessionId: A, params: { appSessionId: A } });
+    press('2 shells running');
+    expect(addTool).toHaveBeenLastCalledWith('background', { appSessionId: A, params: { appSessionId: A } });
+    press('1 workflow running');
+    expect(addTool).toHaveBeenLastCalledWith('background', { appSessionId: A, params: { taskId: 'w1', view: 'run', appSessionId: A } });
+    push([taskEnds('b2', 5)]);
+    press('1 shell running');
+    expect(addTool).toHaveBeenLastCalledWith('background', { appSessionId: A, params: { taskId: 'b1', appSessionId: A } });
+  });
+
+  it('says its name in a tooltip the keyboard opens, and starts no clock', async () => {
+    const before = secondClockTimers();
+    await alone([shellOf('b1', null, 1)]);
+    const marker = screen.getByRole('button', { name: '1 shell running' });
+    act(() => marker.focus());
+    expect((await screen.findByRole('tooltip')).textContent).toContain('1 shell running');
+    expect(secondClockTimers()).toBe(before);
+  });
+
+  it('counts a terminal session’s work as the cards beside it do', async () => {
+    const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
+    useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: REMOTE }]]) });
+    applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', turn: { running: true, unknown: false } }));
+    offs.push(registerRemoteTaskFeed((id) => (id === REMOTE ? (onGraph) => (onGraph(applyTaskEvents(emptyGraph(), [started('r1', 1), ...nested('r1', 'r2', 2)])), () => {}) : null)));
+    render(both(REMOTE));
+    await act(async () => {});
+    const job = (taskId: string, kind: 'shell' | 'monitor') => ({ taskId, kind, toolUseId: `toolu_${taskId}`, startedAt: T, description: taskId, outputFile: null, status: 'running' }) as Job;
+    act(() => noteLaneAJobs(REMOTE, [job('b1', 'shell'), job('m1', 'monitor'), job('b2', 'shell')]));
+    expect(markers()).toEqual(['2 agents running', '2 shells running', '1 monitor running']);
+    expect([headingOf('Agents'), headingOf('Background')]).toEqual(['Agents 2', 'Background 3']);
   });
 });
 

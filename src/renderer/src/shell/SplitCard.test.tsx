@@ -35,6 +35,7 @@ import { builder } from '../transcript/model/test-events';
 import type { TranscriptSource } from '../transcript/source/types';
 import { Transcript } from '../transcript/view/Transcript';
 import { accessibleDescription } from '../test-support/accessible-text';
+import { showing } from '../test-support/spaces';
 
 // The region's controls as the side column's first strip draws them (UX wave U8b, M2), in a header row as before.
 const PanelControls = () => <div data-editor-header><RegionControls hide={() => {}} /></div>;
@@ -95,7 +96,7 @@ beforeEach(() => {
   resetShellStores();
   resetEditorHosts();
   useSessions.setState({ records: new Map([[A, { ...record(A), title: { text: 'Alpha session', source: 'user' } }], [B, record(B)]]) });
-  useLayout.setState({ main: splitOf() });
+  useLayout.setState({ ...showing(splitOf()) });
   useFloatingCard.setState({ closed: false, column: null, columnDrag: null, pillHost: null, rect: null, host: null });
   useComposerStore.setState({ focusTargets: new Map(), focusOnMount: new Set() });
   useAttention.setState({ bySession: new Map() });
@@ -175,7 +176,7 @@ describe('the armed drag’s outline of the card', () => {
   // pane while armed: no outline predicts a place it cannot show.
   it('draws none beside a Browser tab', () => {
     const page: TabRef = { id: tabId({ kind: 'browser', appSessionId: B, browserTabId: 'b_0123456789ab' }), kind: 'browser', appSessionId: B, browserTabId: 'b_0123456789ab', pinned: false };
-    useLayout.setState({ main: splitOf(page) });
+    useLayout.setState({ ...showing(splitOf(page)) });
     shell();
     press();
     at(150);
@@ -304,7 +305,7 @@ describe('the split’s floating card in the Shell', () => {
     expect(useLayout.getState().regions.floatingCard).toEqual({ [`main:${PREFS.id}`]: { w: 510, h: 328 } });
   });
 
-  it('A’s last tab closing shows S full width, the card gone; S’s session tab closing takes the card and the pill with it', () => {
+  it('A’s last tab closing shows S full width, the card gone; S’s tab closing (a guest’s: the space’s own chat has no close) takes the card and the pill with it', () => {
     shell();
     dragTo(150);
     act(() => useLayout.getState().closeTab(PREFS.id));
@@ -313,7 +314,7 @@ describe('the split’s floating card in the Shell', () => {
     expect(composers()).toEqual([A]);
     expect(mainRegion().querySelector('[data-pane="0"] [data-testid="composer"]')).not.toBeNull();
 
-    act(() => useLayout.setState({ main: splitOf() }));
+    act(() => useLayout.setState({ ...showing(splitOf(), B) }));
     dragTo(150);
     act(() => useFloatingCard.getState().setClosed(true));
     act(() => useLayout.getState().closeTab(S.id));
@@ -339,7 +340,7 @@ describe('the split’s floating card in the Shell', () => {
   it('relaunch: a stored floating split comes back with the card open', async () => {
     const values: Record<string, unknown> = { regions: LAYOUT_DEFAULTS.regions, 'main.tabs': storedMain({ ...splitOf(DIAGNOSTICS), floating: { sessionTabId: S.id } }) };
     const { client } = fakeClient({ 'layout.list': { keys: ['regions', 'main.tabs'] }, 'layout.get': (input: unknown) => ({ value: values[(input as { key: string }).key] ?? null }) });
-    useLayout.setState({ hydrated: false, main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ hydrated: false, ...showing(LAYOUT_DEFAULTS.main) });
     useFloatingCard.setState({ closed: true }); // a moment's choice of the last run, never restored
     shell();
     await act(() => useLayout.getState().hydrate(client, () => true));

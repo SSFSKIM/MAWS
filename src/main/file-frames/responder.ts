@@ -15,7 +15,8 @@
 //   A token released under a response errors the stream and tells nobody: nothing owns it any more.
 //
 // The headers are the store's (`createSchemeHandler`), with the type and the policy the token was issued with (none for a
-// PDF), and no `Access-Control-Allow-Origin`: nothing loads a file's frame across origins.
+// PDF), and no `Access-Control-Allow-Origin`: nothing loads a file's frame across origins. The one exception is a code
+// frame's scripts (the mod client repair's U5; `code`), modules its worker imports from an origin of its own.
 import { frameTokenOf } from '@shared/files/framed';
 import { rangeOf, type SchemeResponder } from '../../render/store-serving';
 import { FRAME_PAGE_BYTES, type Page } from './source';
@@ -28,21 +29,28 @@ export function fileFrameResponder(tokens: Pick<FrameTokens, 'get'>, failed: (to
     entered?.(request);
     if (request.method !== 'GET' && request.method !== 'HEAD') return plain(405, 'method not allowed');
     const held = tokens.get(token);
-    if (!held || !atItsName(request.url, token, held.name)) return notFound();
-    return answer(request, held, tokens, failed);
+    const file = held && fileAt(request.url, held);
+    if (!held || !file) return notFound();
+    return answer(request, held, file, tokens, failed);
   };
 }
 
-// The URL past its host is exactly `/<segment>`, with no query, and the segment decodes to `name`. A fragment never names
-// another resource, so it is set aside: Chromium sends none, and the PDF viewer's own (`#toolbar=0`) stays in the window.
-function atItsName(url: string, token: string, name: string): boolean {
-  const rest = url.slice(`maws-artifact://${token}`.length).replace(/#.*$/s, '');
+type Served = Pick<FrameToken, 'mime' | 'source'> & { script?: true };
+
+// The URL past its host is exactly `/<segment>`, with no query, and the segment decodes to the token's name, or to one of
+// a code frame's scripts. A fragment never names another resource, so it is set aside: Chromium sends none, and the PDF
+// viewer's own (`#toolbar=0`) stays in the window.
+function fileAt(url: string, held: FrameToken): Served | null {
+  const rest = url.slice(`maws-artifact://${held.token}`.length).replace(/#.*$/s, '');
   const segment = /^\/([^/?]*)$/.exec(rest)?.[1];
-  if (segment === undefined) return false;
+  if (segment === undefined) return null;
   try {
-    return decodeURIComponent(segment) === name;
+    const name = decodeURIComponent(segment);
+    if (name === held.name) return held;
+    const script = held.code?.get(name);
+    return script ? { ...script, script: true } : null;
   } catch {
-    return false; // a segment that does not decode
+    return null; // a segment that does not decode
   }
 }
 
@@ -58,7 +66,7 @@ function firstRead(header: string | null): { offset: number; length: number } {
   return { offset: start, length: end === null ? FRAME_PAGE_BYTES : Math.max(1, Math.min(FRAME_PAGE_BYTES, end - start + 1)) };
 }
 
-async function answer(request: Request, held: FrameToken, tokens: Pick<FrameTokens, 'get'>, failed: (token: FrameToken) => void): Promise<Response> {
+async function answer(request: Request, held: FrameToken, file: Served, tokens: Pick<FrameTokens, 'get'>, failed: (token: FrameToken) => void): Promise<Response> {
   const live = () => tokens.get(held.token) === held;
   let told = false;
   const tell = () => {
@@ -71,7 +79,7 @@ async function answer(request: Request, held: FrameToken, tokens: Pick<FrameToke
   const asked = request.method === 'HEAD' ? { offset: 0, length: 1 } : firstRead(header); // HEAD needs the size alone
   let first: Page;
   try {
-    first = await held.source.read(asked.offset, asked.length);
+    first = await file.source.read(asked.offset, asked.length);
   } catch {
     tell();
     return notFound();
@@ -80,13 +88,14 @@ async function answer(request: Request, held: FrameToken, tokens: Pick<FrameToke
   const { size, identity } = first;
 
   const headers = new Headers({
-    'Content-Type': held.mime,
+    'Content-Type': file.mime,
     'X-Content-Type-Options': 'nosniff',
     'Content-Disposition': 'inline',
     'Cache-Control': 'no-store',
     'Accept-Ranges': 'bytes',
   });
   if (held.csp !== null) headers.set('Content-Security-Policy', held.csp);
+  if (file.script) headers.set('Access-Control-Allow-Origin', '*');
   const range = rangeOf(header, size);
   if (range === 'unsatisfiable') {
     headers.set('Content-Range', `bytes */${size}`);
@@ -111,7 +120,7 @@ async function answer(request: Request, held: FrameToken, tokens: Pick<FrameToke
         if (bytes === null) {
           let page: Page;
           try {
-            page = await held.source.read(at, Math.min(FRAME_PAGE_BYTES, end + 1 - at));
+            page = await file.source.read(at, Math.min(FRAME_PAGE_BYTES, end + 1 - at));
           } catch (error) {
             tell();
             return controller.error(error);

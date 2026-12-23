@@ -74,7 +74,8 @@ const revealOf = (ui: ReviewUi, path: string): ReviewUi['reveal'] => ({ path, n:
 // UX wave U5b-2 (§E): `{ scope: 'commit', commit, path? }` lists that commit's chip and shows it; a request that names the
 // commit Review already shows changes nothing but the file it names, which is brought into view.
 export function applyRequest(ui: ReviewUi, params: ReviewParams): Partial<ReviewUi> {
-  const next: Partial<ReviewUi> = { request: null };
+  // An aggregate open also withdraws a prior, still-unresolved file request in this same scope.
+  const next: Partial<ReviewUi> = { request: null, reveal: null };
   if (params.scope === 'turn') {
     if (!params.turnId) return next;
     return { ...next, scope: 'turn', turnId: params.turnId, redecide: null, ...moved(ui, 'turn', params.turnId, params.path) };

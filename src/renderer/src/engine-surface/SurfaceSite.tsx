@@ -3,19 +3,23 @@
 // tree is past the bounds. A scrolling site (the band above the composer, a pane) also tells the engine where the
 // keyboard and the window are (`session.ui.focus`, `session.ui.scroll`, in rows of the line height), follows a plugin's
 // own moves of them (`plugin.focus`, `plugin.scroll`, from live batches), and presses a Button by its hotkey while the
-// site holds the keyboard.
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+// site holds the keyboard. Mod client repair, U3: a session at rest shows what its mods last drew (`RestingSite`), which
+// tells the engine nothing; acting on it wakes the session (wake.ts), said by a small line on the drawing meanwhile.
+import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { ScrollSite, SurfaceSite as SiteName, SurfaceViewport } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { scroll as sendScroll, type Site } from './actions';
+import { dropClients } from './client-instance';
 import { useSiteFocus } from './focus';
-import { setSiteGeometry, type SiteAnswer } from './registry';
+import { WAKE_COPY } from './copy';
+import { forgetResting, setSiteGeometry, siteKey, useSurfaceAnswers, type SiteAddress, type SiteAnswer } from './registry';
 import { useSurfaceSite } from './site';
 import { SurfaceBoundary } from './SurfaceBoundary';
 import { SurfaceTree } from './SurfaceTree';
-import { drawsEngine } from './tree';
+import { drawsEngine, type SurfaceNode } from './tree';
+import { dropWaiting, restTyped, useWaking } from './wake';
 
 export interface SurfaceSiteProps {
   appSessionId: AppSessionId | null;
@@ -24,10 +28,15 @@ export interface SurfaceSiteProps {
   props: Record<string, unknown>;
   viewport?: SurfaceViewport;
   enabled?: boolean;
+  // false while no engine has the place (a pane at rest, or not open yet in an engine just awake): it asks nothing and draws
+  // what its mod last drew there; the drawing and the fields in it stay the same ones as the engine goes and comes back
+  asking?: boolean;
   // MAWS's own drawing of the site, or how to draw it from the answer (a hook that rewrote the props and drew nothing)
   engine?: ReactNode | ((answer: SiteAnswer | null) => ReactNode);
   // what wraps a drawn tree (the band's frame, the chip's look); absent, the tree alone
   frame?: (tree: ReactNode, answer: SiteAnswer) => ReactNode;
+  // U4: what of the drawing the person keeps in sight, the whole absent; null draws nothing in the place
+  shown?: (answer: SiteAnswer) => SurfaceNode | null;
   client?: MawsBridge;
 }
 
@@ -38,15 +47,45 @@ export function drawnTree(answer: SiteAnswer | null): SiteAnswer | null {
   return answer && answer.hooked && !drawsEngine(answer.tree) ? answer : null;
 }
 
-export function SurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled = true, engine = null, frame, client = ipc }: SurfaceSiteProps) {
-  const answer = useSurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled, client });
-  const drawn = drawnTree(answer);
+export function SurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled = true, asking = true, engine = null, frame, shown, client = ipc }: SurfaceSiteProps) {
+  const asked = useSurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled: enabled && asking, client });
+  const rested = useSurfaceAnswers((s) => (enabled && !asking && appSessionId !== null ? s.resting.get(siteKey({ appSessionId, component, instanceId })) : undefined));
+  const answer = asked ?? rested ?? null;
   const own = typeof engine === 'function' ? engine(answer) : engine;
-  if (appSessionId === null || drawn === null) return <>{own}</>;
-  const site: Site = { appSessionId, component, instanceId, client };
-  const tree = <SurfaceTree tree={drawn.tree!} site={site} engine={own} />;
-  const body = isScrollSite(component) ? <ScrollingSite site={{ ...site, component }}>{tree}</ScrollingSite> : tree;
-  return <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn} name={`${component} ${instanceId}`} fallback={own}>{frame ? frame(body, drawn) : body}</SurfaceBoundary>;
+  if (appSessionId === null) return <>{own}</>;
+  return <DrawnSite address={{ appSessionId, component, instanceId }} answer={answer} own={own} frame={frame} shown={shown} client={client} />;
+}
+
+function DrawnSite({ address, answer, own, frame, shown, client }: { address: SiteAddress & { component: SiteName }; answer: SiteAnswer | null; own: ReactNode; frame: SurfaceSiteProps['frame']; shown?: SurfaceSiteProps['shown']; client: MawsBridge }) {
+  const { appSessionId, component, instanceId } = address;
+  const drawn = drawnTree(answer);
+  const resting = useSurfaceAnswers((s) => drawn !== null && s.resting.get(siteKey(address)) === drawn);
+  const kept = useMemo(() => (drawn !== null && shown ? shown(drawn) : (drawn?.tree ?? null)), [drawn, shown]);
+  if (drawn === null) return <>{own}</>;
+  if (kept === null) return null;
+  const site: Site = { ...address, client };
+  const tree = <SurfaceTree tree={kept} site={site} engine={own} />;
+  const body = isScrollSite(component) ? <ScrollingSite site={{ ...site, component }} resting={resting}>{tree}</ScrollingSite> : tree;
+  return <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn} name={`${component} ${instanceId}`} fallback={own}>
+    {frame ? frame(body, drawn) : body}
+    {resting && <Resting address={address} />}
+  </SurfaceBoundary>;
+}
+
+// Beside a resting drawing: the word that an act on it is starting the session. The words typed into the drawing's fields
+// stay in it when it goes off screen.
+export function Resting({ address: { appSessionId, component, instanceId } }: { address: SiteAddress }) {
+  const waking = useWaking((s) => s.has(siteKey({ appSessionId, component, instanceId })));
+  useEffect(() => () => restTyped({ appSessionId, component, instanceId }), [appSessionId, component, instanceId]);
+  return waking ? <span role="status" data-waking="" className="block px-3 py-0.5 text-ui-sm text-fg-muted">{WAKE_COPY.starting}</span> : null;
+}
+
+/** The person closed the pane: neither its drawing nor what waits on it is kept for another start. */
+export function closeRestingPane(appSessionId: AppSessionId, paneId: string): void {
+  const address = { appSessionId, component: 'Pane', instanceId: paneId } as const;
+  dropWaiting((other) => siteKey(other) === siteKey(address));
+  dropClients((other) => siteKey(other) === siteKey(address));
+  forgetResting(address);
 }
 
 const lineHeight = (element: HTMLElement): number => {
@@ -79,9 +118,9 @@ function moveTo(container: HTMLElement, top: number, placed: { current: number |
   placed.current = container.scrollTop; // as clamped
 }
 
-function ScrollingSite({ site, children }: { site: Site & { component: ScrollSite }; children: ReactNode }) {
+function ScrollingSite({ site, resting, children }: { site: Site & { component: ScrollSite }; resting: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSiteFocus(ref, site);
+  useSiteFocus(ref, site, resting);
   const content = useRef<HTMLDivElement>(null); // the drawn tree at its own height, so any growth of it resizes something
   const movement = useRef(0); // each move of the window (the person's, a layout change, a plugin's): an older reply is stale
   const lastOffset = useRef(0); // the window's first row as the engine last heard or set it
@@ -93,6 +132,11 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
   useLayoutEffect(() => { reportLayout.current?.(); });
   const siteRef = useRef(site);
   useLayoutEffect(() => void (siteRef.current = site));
+  const restingRef = useRef(resting);
+  useLayoutEffect(() => {
+    if (restingRef.current !== resting) reported.current = ''; // the next engine has heard no layout
+    restingRef.current = resting;
+  }, [resting]);
 
   const applyScroll = (container: HTMLElement, generation: number, answer: Awaited<ReturnType<typeof sendScroll>>) => {
     if (!answer || generation !== movement.current || ref.current !== container) return;
@@ -112,6 +156,7 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
     if (!container || !drawn || typeof ResizeObserver === 'undefined') return;
     const onResize = () => {
       if (following.current) moveTo(container, container.scrollHeight, placed);
+      if (restingRef.current) return;
       const { offset, bodyRows, contentRows, keyed } = geometry(container);
       setSiteGeometry(siteRef.current, { contentRows, keyed });
       const key = JSON.stringify([offset, bodyRows, contentRows, keyed]);
@@ -177,9 +222,9 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
   };
   // a Button's hotkey presses it while the site holds the keyboard, never from a field
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || !/^[0-9a-z]$/i.test(event.key)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing || !/^[!-~]$/.test(event.key)) return;
     if ((event.target as HTMLElement).closest('input, select, textarea')) return;
-    const button = ref.current?.querySelector<HTMLButtonElement>(`[data-hotkey="${event.key.toLowerCase()}"]`);
+    const button = hotkeyed(ref.current, event.key);
     if (!button) return;
     event.preventDefault();
     button.click();
@@ -191,4 +236,11 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
       </div>
     </div>
   );
+}
+
+// The Button a key names: of two a plugin gave one key, the later; where two plugins ask for it, neither (the engine's
+// own rule for a site).
+function hotkeyed(site: HTMLElement | null, key: string): HTMLButtonElement | null {
+  const asked = [...(site?.querySelectorAll<HTMLButtonElement>('button[data-hotkey]') ?? [])].filter((button) => button.dataset.hotkey!.toLowerCase() === key.toLowerCase());
+  return new Set(asked.map((button) => button.dataset.plugin)).size === 1 ? asked.at(-1)! : null;
 }

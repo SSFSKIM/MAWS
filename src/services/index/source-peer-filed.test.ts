@@ -141,11 +141,12 @@ describe('decision 7 (Decision Log 22): a record an older build filed last, at t
     expect(record).toMatchObject({ directory: w1, launchFolder: repo }); // the card's "moved from"
   });
 
-  it('text at its stamp: the scan is sent the filed stamp, nothing is summarised, and no fact appears', async () => {
-    const { appId, w1, peerStamp, scans, summarised, record } = await scene(true);
-    expect(scans[0]).toEqual([{ sessionId: sessionIdFor(0x4242), appSessionId: appId, ...peerStamp }]);
-    expect(summarised).toBe(0);
-    expect(record.directory).toBe(w1);
-    expect(record).not.toHaveProperty('launchFolder'); // as the older build filed it, until the session's next row
+  // The attention sidebar: the older build filed the transcript without the facts of the person, which are read with every
+  // other fact whatever the text's stamp says
+  it('text at its stamp: the transcript is summarised once all the same, for what the older build does not read', async () => {
+    const { appId, repo, w1, scans, summarised, record } = await scene(true);
+    expect(scans[0]).toEqual([{ sessionId: sessionIdFor(0x4242), appSessionId: appId, size: -1, mtimeMs: -1 }]);
+    expect(summarised).toBe(1);
+    expect(record).toMatchObject({ directory: w1, launchFolder: repo });
   });
 });

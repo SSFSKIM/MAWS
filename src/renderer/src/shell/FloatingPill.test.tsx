@@ -34,6 +34,7 @@ import { FloatingCardLayer, SplitCardLayer } from './FloatingCard';
 import { chatPresentation, hideChat, useFloatingCard } from './floating';
 import { drawsBesideTheBox } from './FloatingPill';
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
+import { showing } from '../test-support/spaces';
 
 // P5 O6 M2: the page holds addresses; the fake `window.maws` (main) is asked with, and keys its drafts by, the bare ids
 const BARE_A = 'app-a' as AppSessionId;
@@ -69,7 +70,7 @@ beforeEach(() => {
   // Keep the pinned terminal selected for both sessions so switching A/B tests the same live card boundary.
   const terminal = ref('terminal:shared00', true);
   useLayout.setState({
-    main: mainShowing(A),
+    ...showing(mainShowing(A)),
     panelPinned: [terminal],
     panelBySession: new Map([A, B].map((id) => [id, { tabs: [], activeTabId: terminal.id }])),
   });
@@ -113,18 +114,18 @@ it('follows panel selection with a separate editor, draft persistence and submis
   mount();
   await waitFor(() => expect(fake.invoked('session.drafts.get')).toHaveLength(1));
   act(() => void message().editor.commands.insertContent('Alpha private draft'));
-  act(() => useLayout.setState({ main: mainShowing(B) }));
+  act(() => useLayout.setState({ ...showing(mainShowing(B)) }));
   await waitFor(() => expect(message().editor.getText()).toBe('Beta draft'));
   expect(compact().querySelector('[data-composer]')?.getAttribute('data-composer')).toBe(B);
   fireEvent.click(within(compact()).getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(fake.invoked('session.send')).toEqual([{ appSessionId: BARE_B, content: 'Beta draft' }]));
-  act(() => useLayout.setState({ main: mainShowing(A) }));
+  act(() => useLayout.setState({ ...showing(mainShowing(A)) }));
   await waitFor(() => expect(message().editor.getText()).toBe('Alpha private draft'));
 });
 
-it.each(['pointer', 'keyboard'] as const)('routes compact %s interaction to its pane without expanding; tab/sidebar selection still targets normally', async (interaction) => {
+it.each(['pointer', 'keyboard'] as const)('routes compact %s interaction to its pane without expanding; a tab’s selection and a visit for the chat still target normally', async (interaction) => {
   const [a, b] = [tab(A), tab(B)];
-  useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [a], activeTabId: a.id }, { tabs: [b], activeTabId: b.id }], focusedPane: 1, splitRatio: 0.5, floating: { sessionTabId: a.id } } });
+  useLayout.setState({ ...showing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [a], activeTabId: a.id }, { tabs: [b], activeTabId: b.id }], focusedPane: 1, splitRatio: 0.5, floating: { sessionTabId: a.id } }, A) });
   useSessions.setState({ engine: new Map([[A, status(A, { engineState: 'running', turn: humanTurn })], [B, status(B, { engineState: 'running', turn: humanTurn })]]) });
   mount('split');
   await waitFor(() => expect(message()).toBeTruthy());
@@ -138,14 +139,22 @@ it.each(['pointer', 'keyboard'] as const)('routes compact %s interaction to its 
   await stop();
   expect(fake.invoked('session.interrupt').at(-1)).toMatchObject({ appSessionId: BARE_A });
 
-  // Tab selection may leave the DOM editor focused until its next input; the layout target must still win.
+  // The keyboard says which conversation a key acts on (session tabs, Binding 4), so B's tab chosen takes A's keys only once
+  // the keyboard has left A's editor.
   act(() => useLayout.getState().activateTab(b.id));
+  if (interaction === 'keyboard') {
+    expect(focusedSession()).toBe(A);
+    act(() => (document.activeElement as HTMLElement).blur());
+  }
   expect(focusedSession()).toBe(B);
   await stop();
   expect(fake.invoked('session.interrupt').at(-1)).toMatchObject({ appSessionId: BARE_B });
   expect(useFloatingCard.getState().closed).toBe(true);
-  // A sidebar selection of the floated session deliberately opens it, unlike typing in the compact surface.
+  // A plain visit shows the space as it was left (session tabs, Binding 5); one for the chat itself (a notification, Show
+  // waiting) deliberately opens it, unlike typing in the compact surface.
   act(() => useLayout.getState().openSession(A));
+  expect(useFloatingCard.getState().closed).toBe(true);
+  act(() => useLayout.getState().goToChat(A));
   expect(currentSet(useLayout.getState().main).focusedPane).toBe(0);
   expect(useFloatingCard.getState().closed).toBe(false);
   expect(await screen.findByRole('region', { name: 'Session card' })).toBeTruthy();
@@ -256,7 +265,7 @@ it('a session whose machine’s link is not up shows the link’s phase words ab
   act(() => useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: new Date().toISOString(), generation: 0 }, machine('connecting')]));
   registerSlot('composer', () => <div data-testid="composer" data-composer-box="" />); // the composer's place, as a probe: its box alone
   useSessions.setState({ records: new Map([[R, record(R)]]), engine: new Map() });
-  useLayout.setState({ main: mainShowing(R), panelBySession: new Map([[R, { tabs: [], activeTabId: useLayout.getState().panelPinned[0]!.id }]]) });
+  useLayout.setState({ ...showing(mainShowing(R)), panelBySession: new Map([[R, { tabs: [], activeTabId: useLayout.getState().panelPinned[0]!.id }]]) });
   mount();
   const bar = compact();
   const line = bar.querySelector<HTMLElement>('[data-link-phase]');

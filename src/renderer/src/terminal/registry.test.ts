@@ -896,6 +896,16 @@ describe('terminal registry lifecycle', () => {
     await expect(registry.foreground(id)).resolves.toEqual({ process: 'sleep', busy: true });
     expect(ipc.inputs('pty.foreground')).toEqual([{ ptyId }]);
   });
+
+  it('asks the host whether the shell is alone, and has no answer from a host of an earlier build', async () => {
+    const registry = makeRegistry();
+    const { id, ptyId } = await openRunning(registry);
+    ipc.handlers['pty.idle'] = () => ({ idle: false });
+    await expect(registry.idle(id)).resolves.toBe(false);
+    expect(ipc.inputs('pty.idle')).toEqual([{ ptyId }]);
+    ipc.handlers['pty.idle'] = () => fail('internal', 'unknown command pty.idle');
+    await expect(registry.idle(id)).rejects.toThrow('unknown command');
+  });
 });
 
 // P5 O2 M4 (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md): a socket-mode pty host whose link closed comes back as the

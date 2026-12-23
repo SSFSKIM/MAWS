@@ -37,7 +37,7 @@ import { loginShell } from '@shared/host/shell-env';
 import type { CommandInput, CommandOutput, PtyCheckpoint, PtyId, PtyInfo, PtyOpAttach } from '@shared/ipc/schema';
 import { FLUSH_BYTES, RING_BYTES } from '@shared/terminal/output-window';
 import { INITIAL_FLOW, stepFlow, type Flow, type FlowInput } from './flow';
-import { foregroundOf } from './foreground';
+import { foregroundOf, shellAlone } from './foreground';
 import { RingBuffer } from './ring';
 
 // The ring reaches back past the acknowledged offset by CHECKPOINT_LAG_BYTES, which is how far behind it the renderer
@@ -90,6 +90,7 @@ export interface PtyTable {
   replay(input: CommandInput<'pty.replay'>): CommandOutput<'pty.replay'>; // P5 O7 M3: never steps the flow
   attachMetadata(ptyId: string): PtyOpAttach; // P5 O7 M3: a remote attach's answer; never steps the flow
   foreground(input: CommandInput<'pty.foreground'>): Promise<CommandOutput<'pty.foreground'>>;
+  idle(input: CommandInput<'pty.idle'>): Promise<CommandOutput<'pty.idle'>>;
   shutdown(): Promise<void>; // P5 O2 M4: every live pty killed, each through its ladder; resolves once all have settled
   setEnvironment(next: Promise<Record<string, string>>): void; // P5 O2 M4: the spawns after it resolves start with it
   quiet(): boolean; // no live pty and no shutdown begun, as the table stands now (P5 Decision Log 124's quiet)
@@ -313,6 +314,11 @@ export function createPtyTable({ emit, environment: initial, onLive, onShutdown 
       const entry = get(ptyId);
       if (!entry.info.alive) return { process: null, busy: false };
       return foregroundOf({ pid: entry.info.pid, shell: entry.info.shell, process: entry.pty.process });
+    },
+
+    async idle({ ptyId }) {
+      const entry = get(ptyId);
+      return { idle: !entry.info.alive || (await shellAlone({ pid: entry.info.pid, shell: entry.info.shell, process: entry.pty.process })) };
     },
 
     async shutdown() {

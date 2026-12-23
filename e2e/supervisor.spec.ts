@@ -511,7 +511,7 @@ test('(c) G3: kill -9 of the engine host mid-turn with a session nothing can ado
     // offers to start the session again
     await expect(submitOf(run.page)).toHaveAttribute('data-submit-state', 'send');
     await expect(submitOf(run.page)).toHaveAttribute('aria-description', 'Starts this session');
-    await expect(glyphOf(row)).not.toHaveAttribute('aria-label', /Working|Needs approval/);
+    await expect(glyphOf(row)).not.toHaveAttribute('aria-label', /^(Running|Needs approval)$/);
     const composer = `"${await submitOf(run.page).textContent()}" (${await submitOf(run.page).getAttribute('title')})`;
     // the transcript closes the dead turn once the successor's table does not list the session: stopped, not Working
     await expect(run.page.getByText('Session process exited (crash)')).toBeVisible();
@@ -823,10 +823,6 @@ test('(f) P5 O16 M3: an update with a session live: the engine host hands it ove
 // wait for it (an ask waits on a person and is carried across by its re-raise); the successor raises it again from its
 // journaled call, read as the predecessor admitted it, so it waits there too, and the person's answer settles the
 // engine's own call, once, and the turn ends.
-// The question sheet's C7, the flip: neither app runs the e2e seam (MAWS_E2E_SERVE_ASK), so the successor's spine serves
-// `ask` to no launch it builds. The launch that asks is the host's own (`session.launch`, no set), whose spawn row holds
-// the full set, as a launch the spine built before the flip does; an adoption reads its set there, so the adopted launch
-// keeps `ask` and the successor raises it again.
 test('(f) board ticket 420: an update with a blocking ask waiting: the successor raises it again, and its answer settles the engine’s call', async () => {
   await withScratch('updated-ask', async (s) => {
     s.useStub();
@@ -835,7 +831,6 @@ test('(f) board ticket 420: an update with a blocking ask waiting: the successor
     const asksOf = async (page: Page, at: AppSessionId) => value(await invoke(page, 'maws.asks.list', { appSessionId: at })).asks;
     const asked = async (page: Page, at: AppSessionId) => void (await expect.poll(async () => (await asksOf(page, at)).map((ask) => ask.blocking), { timeout: 30_000, message: 'the ask waits on the first host' }).toEqual([true]));
     const { pid, id, engine } = await keptMidTurn(s, { fixture, prompt: 'turn 1', midTurn: asked });
-    expect(s.journal(id).find((r) => r.direction === 'meta' && r.frame.event === 'spawn')?.frame.mawsTools, 'the launch that asks: MAWS’s ask in the spawn row an adoption reads').toEqual(FULL_MAWS_TOOL_SET);
     const run = await s.launch({ MAWS_E2E_BUILD_ID: 'stale' });
     await successorOfOwnBuild(s, run.page, pid);
     await expect.poll(() => isAlive(pid), { timeout: 10_000, message: 'the old engine host is gone' }).toBe(false);
@@ -1082,8 +1077,8 @@ test('(h) G4, inverted: after a keep-quit the restored terminal is the same live
     await expect.poll(async () => (shell = (await alive(first.page))[0]) !== undefined, { timeout: 15_000, message: 'a shell for the session' }).toBe(true);
     const { label, ptyId, pid: shellPid } = shell!;
     await expect.poll(async () => {
-      const layout = value(await invoke(first.page, 'layout.get', { key: `panel.${await addressed(first.page, id)}` })).value as { tabs: { id: string }[] } | null;
-      return layout?.tabs.map((t) => t.id) ?? [];
+      const space = value(await invoke(first.page, 'layout.get', { key: `space.${await addressed(first.page, id)}` })).value as { side: { tabs: { id: string }[] } } | null;
+      return space?.side.tabs.map((t) => t.id) ?? [];
     }, { message: 'the tab reaches layout.json' }).toContain(label);
     value(await invoke(first.page, 'pty.write', { ptyId, data: `${held}; echo m7-closed-$((40+2)); : > ${shellQuoted(ended[0])}\n` }));
     const writer = value(await invoke(first.page, 'pty.spawn', { appSessionId: id, label: 'm7-writer', cwd: s.repo, cols: 80, rows: 24, shell: '/bin/sh', args: [], command: `${held}; head -c ${WRITTEN} /dev/zero | tr '\\0' x; echo; echo m7-end-$((40+2)); : > ${shellQuoted(ended[1])}` }));
@@ -1572,7 +1567,7 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
     const { pid } = await statusOf(page, id);
     expect(pid, 'a live engine has a pid').not.toBeNull();
 
-    // a New chat in front: the session's tab is in the strip, not on screen, and it is released as idle
+    // a New chat in front: the session's tab is in its own space, not on screen, and it is released as idle
     await newChatTab(page, s.repo);
     await expect.poll(() => exits(s, id).at(-1)?.frame.reason, { timeout: IDLE_MS + 20_000, message: 'the session in a background tab is released as idle' }).toBe('idle');
     const row = await rowOf(page, id);

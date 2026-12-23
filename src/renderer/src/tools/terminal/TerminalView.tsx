@@ -122,7 +122,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
       {confirm.lostAtQuit ? (
         // E10: the shell already respawned; the line only says what happened to the one before it
         <div role="status" aria-label={TERMINAL.lostAtQuitLabel} className={`${bar} text-fg-muted`}>
-          <span className="min-w-0 flex-1">{remoteName === null ? TERMINAL.lostAtQuit : TERMINAL.lostOnMachine(remoteName)}</span>
+          <span className="min-w-0 flex-1">{remoteName === null ? (confirm.rested ? TERMINAL.lostWhileArchived : TERMINAL.lostAtQuit) : TERMINAL.lostOnMachine(remoteName)}</span>
           <button
             type="button"
             aria-label={TERMINAL.dismiss}
@@ -262,11 +262,4 @@ function attachAtPress(appSessionId: AppSessionId, text: string): void {
   void import('./attach').then(({ attachText }) => attachText(appSessionId, text));
 }
 
-export function TerminalIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-      <path d="M4.5 6l2 2-2 2M8.5 10.5h3" />
-    </svg>
-  );
-}
+export { TerminalIcon } from '../../ui/workspace-icons';

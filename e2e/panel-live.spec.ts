@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { expect, type Locator } from '@playwright/test';
 import { addressed } from './support/address';
 import { launchMaws, REPO_ROOT, test } from './support/launch';
-import { sidebarOf, sidebarRow } from './support/sidebar';
+import { sidebarRow } from './support/sidebar';
 import { mainTabById, sessionCards, unfoldSessionCard } from './support/shell';
 
 test.skip(process.env.MAWS_PANEL_LIVE !== '1', 'the live check runs only under MAWS_PANEL_LIVE=1');
@@ -108,7 +108,7 @@ test('live: the summary over this repository matches git', async () => {
     const changeLine = environment.getByTestId('change-line');
     // W11: a session's row shows in its expanded project, expanded first, once the stub's records are in.
     const open = async (title: string) => {
-      await expect(sidebarOf(page).locator('[data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
       await (await sidebarRow(page, title)).click();
       const session = scenario.sessions.find((record) => record.title.text === title)!;
       const tab = mainTabById(page, `session:${await addressed(page, session.appId)}`);

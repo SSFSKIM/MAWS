@@ -56,7 +56,7 @@ describe('slash items union the catalogue, the widget catalogue and MAWS actions
     expect(byName(items, 'permissions')).toMatchObject({ origin: 'widget', action: { kind: 'unavailable', hint: 'Not available here' } }); // W2: no host registered the widget
     // every declared widget name the engine does not hide is an item, whether or not the engine lists it
     for (const w of WIDGET_COMMANDS.filter((w) => w.name !== 'agents')) expect(items.some((i) => i.name === w.name), w.name).toBe(true);
-    expect(items.filter((i) => i.origin === 'widget').map((i) => i.name).sort()).toEqual(['btw' /* E3 */, 'diff', 'export', 'fork' /* U4a */, 'hooks', 'memory', 'permissions', 'plugins', 'resume', 'rewind' /* W3 */, 'sandbox', 'skills', 'status']);
+    expect(items.filter((i) => i.origin === 'widget').map((i) => i.name).sort()).toEqual(['archive', 'btw' /* E3 */, 'complete' /* the attention sidebar */, 'diff', 'export', 'fork' /* U4a */, 'hooks', 'memory', 'permissions', 'plugins', 'resume', 'rewind' /* W3 */, 'sandbox', 'skills', 'snooze', 'status']);
     expect(items.some((i) => i.name.startsWith('__'))).toBe(false); // `__remote-workflow`
     expect(items.some((i) => i.name === 'agents')).toBe(false); // the engine's "(removed) …", and no panel registered
     expect(items.some((i) => i.name === 'split' || i.name === 'new-chat')).toBe(false); // ⌘K's
@@ -163,10 +163,10 @@ describe('the order with nothing typed', () => {
       expect(PANELS.indexOf('fork')).toBe(PANELS.indexOf('rewind') + 1);
       expect(names(items).filter((n) => n === 'agents')).toHaveLength(1);
       // then the engine's entries in its order, the panels and the hidden ones left out: its eighteen bundled skills
-      // come first, so the sixteen rows after the panels are those of them that can run here (`doctor` is terminal-only)
+      // come first, so the thirteen rows after the panels are those of them that can run here (`doctor` is terminal-only)
       const engine = catalog.commands.map((c) => c.name).filter((n) => !everyPanel.has(n) && !n.startsWith('__') && !catalog.terminalOnly.includes(n));
       expect(names(rows.slice(PANELS.length))).toEqual(engine.slice(0, ROW_LIMIT - PANELS.length));
-      expect(rows.at(-1)!.name).toBe('run-skill-generator');
+      expect(rows.at(-1)!.name).toBe('claude-api');
       expect(names(rows)).not.toContain('doctor');
     }
   });

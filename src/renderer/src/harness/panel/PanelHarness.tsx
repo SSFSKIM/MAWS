@@ -11,7 +11,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { EMPTY_STRIP } from '@shared/ipc/schema/layout';
 import { useWindowWidth } from '../../app/regions';
 import { useShellGeometry, useShellView } from '../../app/shell-view';
 import { SurfaceRow } from '../../panel/SurfaceRow';
@@ -22,11 +21,11 @@ import { registerSlot } from '../../app/slots';
 import { ipc } from '../../ipc/client';
 import { connectPanelEvents } from '../../ipc/events';
 import { queryClient } from '../../ipc/query';
-import { connectPanelHost, instanceIds, instanceOf, isRestoredLog, panelHost, pendingAdds, registerPanelTool, shownSession, togglePinned, usePanelHost } from '../../panel/host';
+import { connectPanelHost, instanceIds, instanceOf, panelHost, pendingAdds, registerPanelTool, shownSession, togglePinned, usePanelHost } from '../../panel/host';
 import { PanelHost } from '../../panel/PanelHost';
 import { PanelRegion } from '../../panel/PanelRegion';
 import { panelWidthClass, persistLayout, useLayout } from '../../stores/layout';
-import { activeTab, allTabs, sessionOfTab } from '../../stores/layout-model';
+import { activeTab, sessionOfTab } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
 import { useSettings } from '../../stores/settings';
 import { useHarnessTheme } from '../terminal/useHarnessTheme';
@@ -115,9 +114,8 @@ function bootstrap(): () => void {
     // C9: the host's ptys are re-adopted before the layout hydrates, so a restored Terminal tab finds its shell.
     const adopted = await adoptTerminals((appSessionId) => FAKE_RECORDS.has(appSessionId as AppSessionId));
     await useLayout.getState().hydrate(ipc, (id) => useSessions.getState().records.has(id));
-    // A first launch shows A; a relaunch shows what the profile's main.tabs held.
-    const layout = useLayout.getState();
-    if (!allTabs(layout.main).some((t) => t.kind === 'session')) layout.openSession(fakeId('A'));
+    // A first launch shows A; a relaunch shows the space the profile held.
+    if (useLayout.getState().shown === null) useLayout.getState().openSession(fakeId('A'));
     return adopted;
   })();
   return () => offs.reverse().forEach((off) => off());
@@ -134,12 +132,10 @@ function tabTitle(tabId: string, toolId: string): string {
 
 const api: PanelHarnessApi = {
   switchSession(id) {
-    if (id === null) {
-      // A strip of no session's tabs (U13a: the one strip, where the no-project set was one), unlike a
-      // document/Diagnostics tab beside a session, which correctly keeps that session’s surface context.
-      useLayout.setState((s) => ({ main: { ...EMPTY_STRIP, closedTabs: s.main.closedTabs } }));
-      useLayout.getState().openTab({ kind: 'diagnostics' });
-    } else useLayout.getState().openSession(fakeId(id));
+    useLayout.getState().goTo(id === null ? null : fakeId(id)); // null: the home space
+  },
+  showChat(id) {
+    useLayout.getState().goToChat(fakeId(id));
   },
   addTool(toolId, opts = {}) {
     const appSessionId = opts.appSessionId === undefined ? surfaceSession(useLayout.getState()) : opts.appSessionId === null ? null : fakeId(opts.appSessionId);
@@ -155,7 +151,6 @@ const api: PanelHarnessApi = {
     const active = shown ? (layout.panelBySession.get(shown)?.activeTabId ?? null) : layout.panelActiveNoSession;
     return layout
       .effectivePanelTabs(shown)
-      .filter((t) => !isRestoredLog(t.id))
       .map((t) => ({
         id: t.id,
         toolId: t.toolId,
@@ -252,7 +247,7 @@ export function PanelHarness() {
         <Controls />
         <DebugStrip hidden={geometry.sidebar === 0} />
         <main data-region="main" aria-label="Main" inert={geometry.mainHidden} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 overflow-hidden text-ui text-fg-muted">
-          <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center" style={cards && room >= 960 ? { paddingRight: 304 } : undefined}>
+          <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center" style={cards && room >= 960 ? { paddingRight: 296 } : undefined}>
             {/* C8c: real file/diff slots or the loaded transcript, else the harness session’s title. */}
             <CodeHarnessBlock fallback={<MainTitle />} />
           </div>
@@ -268,7 +263,7 @@ const buttonClass = 'rounded-sm border border-border px-2 py-0.5 text-ui hover:b
 
 function Controls() {
   const geometry = useShellGeometry();
-  const shown = useLayout((s) => shownSession(s.main));
+  const shown = useLayout((s) => shownSession(s));
   const collapsed = useLayout((s) => s.regions.panel.collapsed);
   const { resolvedTheme, setTheme } = useHarnessTheme();
   return (

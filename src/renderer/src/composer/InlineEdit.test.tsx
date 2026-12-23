@@ -26,6 +26,7 @@ import { Composer } from './Composer';
 import { resetDockedCards } from './docked/registry';
 import { BubbleEdit, BUSY_REASON } from './InlineEdit';
 import { editAndResubmitRow, editPromptRow, registerResubmitProvider } from './resubmit-seam';
+import { showing } from '../test-support/spaces';
 
 // P5 O6 M2: the stores and the page's seams hold `A`, an address, and the builders' values lifted; `fake`, installed as
 // `window.maws`, stands for main, asked and answering with the bare `A_ID`.
@@ -65,7 +66,7 @@ beforeEach(async () => {
   // the shell's pane 0 shows A's tab, focused: where a bubble's Edit is clicked
   const other = { tabs: [{ id: 'diagnostics' as const, kind: 'diagnostics' as const, pinned: false }], activeTabId: 'diagnostics' };
   const session = { tabs: [{ id: `session:${A}`, kind: 'session' as const, appSessionId: A, pinned: false }], activeTabId: `session:${A}` };
-  useLayout.setState((s) => ({ main: { ...s.main, panes: [session, other], focusedPane: 0, splitRatio: 0.5 } }));
+  useLayout.setState((s) => ({ ...showing({ ...s.main, panes: [session, other], focusedPane: 0, splitRatio: 0.5 }) }));
 });
 afterEach(() => {
   offEditor();

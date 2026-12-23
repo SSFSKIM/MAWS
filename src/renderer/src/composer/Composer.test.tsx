@@ -91,6 +91,7 @@ import { DictationKeys } from './dictation/DictationKeys'; // E9
 import { modelSelector } from '../widgets/ModelSelector'; // P2-F S chip (review)
 import { resetModelRequests } from '../widgets/model'; // P2-F S chip (review)
 import { resetDictationStore, useDictationStore } from './dictation/store'; // E9
+import { showing } from '../test-support/spaces';
 
 // Board ticket 741: the characters the one-writer rule's fold (shared/engine/grant.ts `neutraliseGrant`) goes over, the
 // function itself passed through unchanged
@@ -136,7 +137,7 @@ beforeEach(() => {
     'session.listModels': {
       models: [
         { value: 'default', resolvedModel: 'claude-sonnet', displayName: 'Default (recommended)', description: '' },
-        { value: 'sonnet', resolvedModel: 'claude-sonnet', displayName: 'Sonnet', description: 'fast' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet', displayName: 'Sonnet', description: 'fast', supportedEffortLevels: ['low', 'high'] },
         { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku', description: '' },
       ],
     },
@@ -483,7 +484,7 @@ describe("composer DOM under C5's dispatcher", () => {
   // composer neither reads the request nor says it is paused.
   it('stays free beside a waiting request: shown, takes text, ⌘Enter queues and Stop stands, ⌘L focuses it, nothing says paused', async () => {
     busy(A);
-    useLayout.setState((s) => ({ main: { ...s.main, panes: [{ tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` }], focusedPane: 0, splitRatio: 0.5 } }) as never);
+    useLayout.setState((s) => ({ ...showing({ ...s.main, panes: [{ tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` }], focusedPane: 0, splitRatio: 0.5 }) }) as never);
     mount([{ index: 0, id: A }], <ComposerAppKeys />);
     // one request read already (the dock took the oldest read one), one not read yet (the dock read it first)
     const read = permission({ requestId: 'req-a' as never, at: '2026-09-29T09:00:00.000Z' });
@@ -508,15 +509,15 @@ describe("composer DOM under C5's dispatcher", () => {
   // U1b: only a card another child docks takes it now (a trust card here).
   it('closes a toolbar menu open when a card docks, and leaves it closed when the card goes', async () => {
     live(A);
-    const offEffort = registerSlashWidget('effort', { title: 'Effort', placement: 'modelChip', component: () => <p>effort view</p> });
-    onTestFinished(offEffort);
+    const offModel = registerSlashWidget('model', { title: 'Model', placement: 'modelChip', component: () => <p>model list</p> });
+    onTestFinished(offModel);
     mount([{ index: 0, id: A }]);
     const user = userEvent.setup();
     const toolbar = within(composerOf(0)).getByRole('toolbar', { name: 'Composer tools' });
     const menus = [
       { open: () => user.click(within(toolbar).getByRole('button', { name: /^Permission mode/ })), shown: () => screen.queryByRole('menu', { name: 'Permission mode' }) },
       { open: () => user.click(within(toolbar).getByRole('button', { name: 'Add files, photos or commands' })), shown: () => screen.queryByRole('menuitem', { name: 'Slash commands' }) },
-      { open: () => user.click(within(toolbar).getByRole('button', { name: /^Model / })), shown: () => screen.queryByText('effort view') },
+      { open: () => user.click(within(toolbar).getByRole('button', { name: /^Model / })), shown: () => screen.queryByText('model list') },
     ];
     for (const menu of menus) {
       await menu.open();
@@ -660,10 +661,10 @@ describe("composer DOM under C5's dispatcher", () => {
     mount([{ index: 0, id: A }]);
     const chip = () => within(composerOf(0)).getByRole('button', { name: /^Model / });
     await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
-    expect(chip().textContent).toBe('Haikusetting…⌄');
+    expect(chip().textContent).toBe('Haikusetting…');
     live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the next turn's init frame
     await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
-    expect(chip().textContent).toBe('Haiku⌄');
+    expect(chip().textContent).toBe('Haiku');
   });
 
   // The review of S-chip: the chip and the selector hold one rule on every path, through the request the selector holds
@@ -748,9 +749,9 @@ describe("composer DOM under C5's dispatcher", () => {
       expect(accessibleDescription(chip())).toBe('Sonnet relay · sonnet-relay');
       expect(invoked('session.getSettings')).toEqual([{ appSessionId: A_ID }]); // once, at ready
       await userEvent.click(chip());
-      expect(await screen.findByText('effort view')).toBeTruthy(); // the chip opens on the effort view (Codex's)
+      expect(await screen.findByText('selector (none)')).toBeTruthy();
       await userEvent.keyboard('{Escape}');
-      await waitFor(() => expect(screen.queryByText('effort view')).toBeNull());
+      await waitFor(() => expect(screen.queryByText('selector (none)')).toBeNull());
       act(() => void useComposerStore.getState().focusTargets.get(A)!.openWidget!('model', 'opus'));
       expect(await screen.findByText('selector opus')).toBeTruthy(); // `/model opus` opens in the chip's menu, never in the box
       expect(within(composerOf(0)).queryByText('selector opus')).toBeNull();
@@ -854,15 +855,26 @@ describe("composer DOM under C5's dispatcher", () => {
     await waitFor(() => expect(composerOf(0).querySelector('[data-add-directory-phase]')).toBeNull());
   });
 
-  // W10 (C10): "model matters a bit more": the model chip toward the middle, the context ring at the outermost edge
-  it('orders the toolbar + · location · mode · mic … model · context ring, the ring last', async () => {
+  it('integrates message tools and submit in the writing surface and keeps the session target beside it', async () => {
     live(A);
     mount([{ index: 0, id: A }]);
     const toolbar = within(composerOf(0)).getByRole('toolbar', { name: 'Composer tools' });
     await waitFor(() => expect(within(toolbar).getByRole('button', { name: /^Context window/ })).toBeTruthy());
     const labels = within(toolbar).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? '');
-    // E9: the microphone after the permission mode (and a plugin's mode slot), before the spacer
-    expect(labels).toEqual(['Add files, photos or commands', expect.stringMatching(/^Location /), expect.stringMatching(/^Permission mode /), 'Dictate', expect.stringMatching(/^Model /), expect.stringMatching(/^Context window/)]);
+    const box = composerOf(0).querySelector('[data-composer-box]')!;
+    expect(box.contains(toolbar)).toBe(true);
+    expect(box.querySelector('[data-submit-state]')).not.toBeNull();
+    const scope = within(composerOf(0)).getByRole('group', { name: 'Session location' });
+    expect(within(scope).getByRole('button', { name: /^Location / })).toBeTruthy();
+    expect(labels).toEqual(['Add files, photos or commands', expect.stringMatching(/^Permission mode /), 'Dictate', expect.stringMatching(/^Model /), expect.stringMatching(/^Context window/)]);
+  });
+
+  it('offers a task prompt without inserting draft text before the first send', async () => {
+    stubIntent();
+    mount([{ index: 0, id: A }]);
+    const editor = await within(composerOf(0)).findByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(editor.querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toMatch(/task/i));
+    expect(editor.textContent).toBe('');
   });
 
   // W10 (C9): on an unstarted tab Add directory… patches the intent, and the project row lists the directories read-only
@@ -1105,7 +1117,7 @@ describe('sending from the box', () => {
 describe('one Stop handler for every pane', () => {
   const tabs = (focusedPane: 0 | 1) =>
     useLayout.setState((s) => ({
-      main: {
+      ...showing({
         ...s.main,
         panes: [
           { tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` },
@@ -1113,7 +1125,7 @@ describe('one Stop handler for every pane', () => {
         ],
         focusedPane,
         splitRatio: 0.5,
-      },
+      }, A),
     }));
 
   it('interrupts the focused pane’s session from its editor, whichever composer mounted last, and nothing for an idle one', async () => {
@@ -1186,7 +1198,7 @@ describe('one Stop handler for every pane', () => {
 describe('the three menu chords', () => {
   const tabs = (focusedPane: 0 | 1) =>
     useLayout.setState((s) => ({
-      main: {
+      ...showing({
         ...s.main,
         panes: [
           { tabs: [{ id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }], activeTabId: `session:${A}` },
@@ -1194,7 +1206,7 @@ describe('the three menu chords', () => {
         ],
         focusedPane,
         splitRatio: 0.5,
-      },
+      }, A),
     }));
   const chord = (code: string, keyName: string) => key((document.activeElement as HTMLElement | null) ?? document.body, { key: keyName, code, metaKey: true, shiftKey: true });
   const MODEL = ['KeyI', 'I'] as const;
@@ -1309,12 +1321,17 @@ describe('the three menu chords', () => {
     const chip = () => within(composerOf(0)).getByRole('button', { name: /^Model / });
 
     it('after a pointer goes to the model list, ⇧⌘E opens effort with the slider focused and ⇧⌘I closes the list', async () => {
-      live(A);
+      live(A, { status: { model: { requested: 'sonnet', resolved: 'claude-sonnet' } } });
       tabs(0);
       mount([{ index: 0, id: A }], <ComposerAppKeys />);
-      await userEvent.click(chip()); // the chip opens on the effort view
-      await waitFor(() => expect(shownView()).toBe('effort'));
-      await userEvent.click(screen.getByRole('button', { name: /· Select model$/ })); // into the model list by pointer
+      await userEvent.click(chip());
+      const selected = await screen.findByRole('menuitemradio', { checked: true });
+      await waitFor(() => expect(document.activeElement).toBe(selected));
+      expect(screen.getByRole('slider', { name: 'Effort' })).toBeTruthy();
+      await userEvent.keyboard('{ArrowDown}');
+      expect(document.activeElement?.getAttribute('role')).toBe('menuitemradio');
+      expect(document.activeElement).not.toBe(selected);
+      expect(invoked('session.setModel')).toEqual([]);
       await waitFor(() => expect(useComposerStore.getState().chipViews.get(A)).toBe('model'));
       await chord(...EFFORT);
       await waitFor(() => expect(shownView()).toBe('effort'));
@@ -1352,7 +1369,7 @@ describe('the three menu chords', () => {
 
   it('asks for nothing when the focused pane shows no session, or a card holds the composer’s place', async () => {
     live(A);
-    useLayout.setState((s) => ({ main: { ...s.main, panes: [{ tabs: [{ id: 'overview', kind: 'overview', pinned: false }], activeTabId: 'overview' }], focusedPane: 0, splitRatio: 0.5 } }) as never);
+    useLayout.setState((s) => ({ ...showing({ ...s.main, panes: [{ tabs: [{ id: 'diagnostics', kind: 'diagnostics', pinned: false }], activeTabId: 'diagnostics' }], focusedPane: 0, splitRatio: 0.5 }, A) }) as never);
     const view = mount([{ index: 0, id: A }], <ComposerAppKeys />);
     for (const pressed of [MODEL, EFFORT, MODE]) await key(document.body, { key: pressed[1], code: pressed[0], metaKey: true, shiftKey: true });
     expect(useComposerStore.getState().chipWidgets.size).toBe(0);
@@ -1917,7 +1934,7 @@ describe('unstarted send holds a starting state', () => {
     stubIntent({ location: { kind: 'directory', path: repo } });
     mount([{ index: 0, id: A }]);
     const chip = within(composerOf(0)).getByRole('button', { name: `Location ${repo}` });
-    expect(chip.textContent).toBe('repo⌄'); // the name; the path is the tooltip and the popover's first line; W9 (H2): no branch, no placeholder
+    expect(chip.textContent).toBe('repo'); // the name; the path is the tooltip and the popover's first line; W9 (H2): no branch, no placeholder
     expect([chip.getAttribute('aria-label'), accessibleDescription(chip)]).toEqual([`Location ${repo}`, `${repo} · Where this session will run`]);
     const user = userEvent.setup();
     await user.click(chip);
@@ -2377,6 +2394,22 @@ describe('a lane B session on another machine', () => {
   // UX wave U6b-5a (Decision Log 14 (v)): an attach to a spawned session's box waits for its first send, which goes as
   // handed; the block is never sent without a press. The box cannot send until the session's send is available.
   const docNow = () => (editorOf().editor as unknown as { getJSON(): ComposerDoc }).getJSON();
+  it('never adds a file reference to an automatic first send while waiting for capability', async () => {
+    rememberRemoteDraft(R, docOf([paragraph(textNode('handed draft'))], []));
+    queueFirstSend(R);
+    act(() => applyRemoteSession(remoteSessionState(R, { controls: { ...ALL_OPEN, send: { available: false, reason: 'not yet' } } })));
+    mount([{ index: 0, id: R }]);
+    await waitFor(() => expect(editorOf().editor.getText()).toBe('handed draft'));
+    const add = useComposerStore.getState().focusTargets.get(R)!.addReference!;
+    act(() => expect(add('a.ts:1', '/tmp/a.ts:1')).toBe(false));
+    act(() => applyRemoteSession(remoteSessionState(R)));
+    await waitFor(() => expect(remote.invoked('session.send')).toEqual([{ appSessionId: 'app-r', content: 'handed draft' }]));
+    await act(() => remote.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q-1' }));
+    await waitFor(() => expect(editorOf().editor.getText()).toBe(''));
+    act(() => expect(add('a.ts:1', '/tmp/a.ts:1')).toBe(true));
+    expect(remote.invoked('session.send')).toHaveLength(1);
+  });
+
   it('an attach to a spawned session waits for its first send, which goes without the block; the box takes the block after', async () => {
     rememberRemoteDraft(R, docOf([paragraph(textNode('read this'))], []));
     queueFirstSend(R);
@@ -2602,12 +2635,12 @@ describe('an oversized draft on a session the seam refuses by state', () => {
 describe('dictation into the focused pane’s composer', () => {
   const focusTabs = (focusedPane: 0 | 1, ids: AppSessionId[]) =>
     useLayout.setState((s) => ({
-      main: {
+      ...showing({
         ...s.main,
         panes: ids.map((id) => ({ tabs: [{ id: `session:${id}`, kind: 'session' as const, appSessionId: id, pinned: false }], activeTabId: `session:${id}` })) as TabSet['panes'], // one or two
         focusedPane,
         splitRatio: 0.5,
-      },
+      }),
     }));
   const altSpace = { code: 'Space', key: ' ', altKey: true };
   const keyUp = (init: KeyboardEventInit) => act(async () => void document.body.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, cancelable: true, ...init })));
@@ -2797,6 +2830,82 @@ describe('dictation into the focused pane’s composer', () => {
 });
 // E9 end
 
+// Add to chat (tools/code/add-line-to-chat.ts) puts a source quote at the end of the owning session's draft and gives it
+// the keyboard, so it reaches only a box the person can see and edit: never one under the open Overview (whose Enter
+// would send and Escape interrupt unseen), while a side conversation beside it stays in reach; and a New chat's box
+// before its first send, which the first send then carries.
+describe('Add to chat into the owning composer', () => {
+  const addTo = (id: AppSessionId, text = 'File "/repo/a.ts" line 1\nconst a = 1') => {
+    let added = false;
+    act(() => void (added = useComposerStore.getState().focusTargets.get(id)!.addReference!('a.ts:1', text)));
+    return added;
+  };
+  const chipIn = (index: 0 | 1) => within(composerOf(index)).queryByRole('button', { name: 'a.ts:1' });
+
+  it('adds nothing to, and never focuses, a main composer the open Overview covers; a side conversation in view takes it', async () => {
+    live(A);
+    live(B);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <section data-region="main" aria-label="Main">
+          <Pane index={0}>
+            <Composer appSessionId={A} paneIndex={0} />
+          </Pane>
+          <div data-overview-host>
+            <button type="button">Overview board</button>
+          </div>
+        </section>
+        <section data-region="panel" aria-label="Side column">
+          <Pane index={1}>
+            <Composer appSessionId={B} paneIndex={1} />
+          </Pane>
+        </section>
+      </QueryClientProvider>,
+    );
+    await type('draft in main', 0);
+    act(() => useLayout.setState({ overviewOpen: true }));
+    const board = screen.getByRole('button', { name: 'Overview board' });
+    act(() => board.focus());
+    await waitFor(() => expect(addTo(B)).toBe(true)); // the side conversation, beside the Overview, takes it
+    expect(chipIn(1)).not.toBeNull();
+    act(() => board.focus());
+    expect(addTo(A)).toBe(false);
+    expect(chipIn(0)).toBeNull();
+    expect(editorOf(0).editor.getText()).toBe('draft in main');
+    expect(document.activeElement).toBe(board); // the keyboard stays on the Overview
+    act(() => useLayout.setState({ overviewOpen: false }));
+    expect(addTo(A)).toBe(true); // in view again, the same box takes it at once
+    await waitFor(() => expect(chipIn(0)).not.toBeNull()); // its chip's view renders after the transaction
+    expect(composerOf(0).contains(document.activeElement)).toBe(true);
+  });
+
+  it('takes a quote into a New chat before its first send, which carries it; a card, a start or a held message refuses, and a plugin’s fill stays refused', async () => {
+    const stub = stubIntent();
+    mount([{ index: 0, id: A }]);
+    await type('check this');
+    await waitFor(() => expect(addTo(A)).toBe(true));
+    await waitFor(() => expect(chipIn(0)).not.toBeNull());
+    let filled = true;
+    act(() => void (filled = useComposerStore.getState().focusTargets.get(A)!.prompt!.fill('the plugin’s words', 'append')));
+    expect(filled).toBe(false); // the engine's prompt requests keep their rights: none into an unstarted tab
+    const undock = dockCard(A, { id: 'c10:trust', render: () => <DockedCardFrame appSessionId={A} title="Trust this folder?" onAccept={() => {}} onDecline={null}>Trust?</DockedCardFrame> });
+    await within(composerOf(0)).findByRole('group', { name: 'Trust this folder?' });
+    expect(addTo(A, 'under the card')).toBe(false);
+    act(() => undock());
+    await waitFor(() => expect(within(composerOf(0)).queryByRole('group', { name: 'Trust this folder?' })).toBeNull());
+    await key(editorOf(), { key: 'Enter' });
+    expect(stub.start).toHaveBeenCalledTimes(1);
+    expect(stub.start).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining('const a = 1') }));
+    expect(addTo(A, 'while starting')).toBe(false);
+    await stub.answer({ ok: false, error: 'missing_directory: /repo is gone' });
+    await waitFor(() => expect(isStarting(useComposerStore.getState(), A)).toBe(false));
+    act(() => stub.set({ message: { content: 'check this', display: 'check this' } }));
+    await waitFor(() => expect(editorOf().getAttribute('contenteditable')).toBe('false'));
+    expect(addTo(A, 'while held')).toBe(false);
+    expect(JSON.stringify(editorOf().editor.getJSON())).not.toMatch(/under the card|while starting|while held/);
+  });
+});
+
 // P3-G (§D4.3, the M4 review's rulings): Mark-up's composite reaches the session's draft additively. With no composer
 // mounted it waits in the composer store's queue, which the next composer of the session drains into its restored draft;
 // a composer that is busy (a send in flight) refuses it, and the mark-up session stays open with its drawing.
@@ -2862,7 +2971,7 @@ describe('P3-G: a mark-up attached to the session’s draft', () => {
 
   it('a composer with a send in flight refuses Add to chat: the session stays with its drawing and the toast says so; once the send settles it takes it', async () => {
     live(A);
-    useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
+    useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
     mount([{ index: 0, id: A }]);
     await waitFor(() => expect(editorOf().editor.getText()).toBe('keep this thought'));
     await key(editorOf(), { key: 'Enter' }); // the send stays in flight: the editor is busy
@@ -2926,7 +3035,7 @@ describe('P3-G: a mark-up attached to the session’s draft', () => {
     let decode: (() => void) | null = null;
     vi.stubGlobal('createImageBitmap', () => new Promise((resolve) => (decode = () => resolve({ width: 4, height: 4, close: () => {} }))));
     live(A);
-    useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
+    useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]) });
     mount([{ index: 0, id: A }], <MarkupLayer />);
     await waitFor(() => expect(editorOf().editor.getText()).toBe('keep this thought'));
 
@@ -2966,7 +3075,7 @@ describe('a Stop that fails says so (S-01)', () => {
   const notices = () => useNotices.getState().notices.map((n) => n.text);
   const focusOn = (id: AppSessionId) =>
     useLayout.setState((s) => ({
-      main: { ...s.main, panes: [{ tabs: [{ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false }], activeTabId: `session:${id}` }], focusedPane: 0, splitRatio: 0.5 }, // UX wave U13a: one strip
+      ...showing({ ...s.main, panes: [{ tabs: [{ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false }], activeTabId: `session:${id}` }], focusedPane: 0, splitRatio: 0.5 }), // UX wave U13a: one strip
     }));
   beforeEach(() => {
     resetStops();

@@ -27,6 +27,7 @@ import { ATTENTION_HEADINGS } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import type { Question } from '@shared/graph/events';
+import { AttentionSymbol } from '../../ui/AttentionSymbol';
 import { useAttention } from '../../stores/attention';
 import { normalizeQuestionSelections, questionAnswers, questionValue, toAnswer } from '../answers';
 import { CardButton, Controls, Muted, TONE_CLASS } from '../controls';
@@ -68,7 +69,6 @@ function OtherInput({ question, value, onChange, onEnter, disabled }: { question
       placeholder="Type your own answer"
       value={value}
       disabled={disabled}
-      autoFocus={!disabled}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       className="max-h-[calc(6lh+0.5rem)] w-full resize-none rounded-sm border border-border-strong bg-bg px-2 py-1 text-ui text-fg outline-accent field-sizing-content focus-visible:outline-2"
@@ -160,7 +160,7 @@ function FormHeader({ kind, count, from, note }: { kind: AttentionItem['kind']; 
   return (
     <div className="flex flex-col gap-1" data-form-header="">
       <div className={`flex items-center gap-1.5 ${TONE_CLASS[heading.tone]}`}>
-        <span aria-hidden>{heading.char}</span>
+        <AttentionSymbol char={heading.char} />
         <span>{heading.text}</span>
         {count > 1 && <span className="text-fg-muted">· {count} questions</span>}
         {from !== null && <span className="text-fg-muted">· from {from}</span>}
@@ -245,7 +245,18 @@ export function QuestionBody({ item, request, placement, busy, submit, bindKeys,
   };
   const onPick = (label: string) => save(pick(draft, question, label));
   const onToggle = (label: string, on: boolean) => save(toggle(draft, question, label, on));
-  const onOther = (text: string | null) => save(setOther(draft, question, text));
+  // Drafts follow the request across placements and remounts. Only the placement in which
+  // the user chose Other (by option or digit) should move focus into the new field.
+  const focusOther = useRef(false);
+  const onOther = (text: string | null) => {
+    focusOther.current = text !== null && questionValue(draft.other, question.question) === undefined;
+    save(setOther(draft, question, text));
+  };
+  useLayoutEffect(() => {
+    if (!focusOther.current) return;
+    focusOther.current = false;
+    if (!busy) bodyRef.current?.querySelector('textarea')?.focus();
+  });
   const show = (to: number) => saveStep(goTo(draft, to, count));
 
   useLayoutEffect(() => { // in the commit that draws the buttons

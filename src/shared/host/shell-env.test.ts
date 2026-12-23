@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { captureShellEnvironment, invalidateShellEnvironment, loginShell, parseNulSeparatedEnv, runShellCapture, SHELL_CAPTURE_TIMEOUT_MS } from './shell-env';
+import { captureShellEnvironment, invalidateShellEnvironment, loginShell, parseNulSeparatedEnv, runShellCapture, SHELL_CAPTURE_TIMEOUT_MS, SHELL_FAILED_KEPT_MS } from './shell-env';
 
 let dir: string;
 beforeEach(() => {
@@ -96,6 +96,45 @@ describe('login-shell environment capture (X6)', { timeout: 15_000 }, () => {
     expect(second).toBe(first);
     expect(first.MAWS_ONCE).toMatch(/^\d+$/);
     expect(SHELL_CAPTURE_TIMEOUT_MS).toBe(5_000);
+  });
+
+  // A Mac under load took 10 s to start a shell, and each launch of that host then ran without the owner's PATH
+  it('answers a later launch from the shell that was too slow for the first', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invalidateShellEnvironment();
+    const opts = { shell: fakeShell('sleep 1; printf "MAWS_LATE=yes\\0PATH=/x\\0"'), timeoutMs: 200, fallback: { PATH: '/fallback' } };
+    expect(await captureShellEnvironment(opts)).toEqual({ PATH: '/fallback' });
+    await vi.waitFor(async () => expect(await captureShellEnvironment(opts)).toEqual({ MAWS_LATE: 'yes', PATH: '/x' }), { timeout: 10_000, interval: 100 });
+    expect(warn.mock.calls[0]![0]).toMatch(/timed out after 200 ms/);
+  });
+
+  it('asks a shell that failed again after a minute, and not before', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invalidateShellEnvironment();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const capture = () => captureShellEnvironment({ shell: join(dir, 'shell.sh'), fallback: { PATH: '/fallback' } });
+      fakeShell('exit 3');
+      expect(await capture()).toEqual({ PATH: '/fallback' });
+      fakeShell('printf "PATH=/x\\0"');
+      vi.advanceTimersByTime(SHELL_FAILED_KEPT_MS - 1);
+      expect(await capture()).toEqual({ PATH: '/fallback' });
+      vi.advanceTimersByTime(1);
+      expect(await capture()).toEqual({ PATH: '/x' });
+    } finally {
+      vi.useRealTimers();
+      invalidateShellEnvironment();
+    }
+  });
+
+  it('keeps a capture begun after an invalidation over the late answer of the one before', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    invalidateShellEnvironment();
+    expect(await captureShellEnvironment({ shell: fakeShell('sleep 1; printf "PATH=/late\\0"'), timeoutMs: 200, fallback: { PATH: '/fallback' } })).toEqual({ PATH: '/fallback' });
+    invalidateShellEnvironment();
+    const fresh = await captureShellEnvironment({ shell: fakeShell('printf "PATH=/fresh\\0"'), timeoutMs: SHELL_CAPTURE_TIMEOUT_MS });
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(await captureShellEnvironment()).toBe(fresh);
   });
 
   // E10 (§Design 1 "Long-lived host hygiene"): a supervisor outlives the app, so a client's connect is when the owner is

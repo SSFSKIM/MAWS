@@ -2,7 +2,7 @@
 // `../schema/layout.ts`, pinned at compile time in `../schema.ts` and per namespace in `../schema.test.ts`: an entry
 // added there adds its name here.
 export const commands = [
-  'layout.get', 'layout.set', 'layout.list', 'layout.openExternal', 'layout.setEnabledActions', 'layout.pickFiles',
+  'layout.get', 'layout.set', 'layout.commit', 'layout.list', 'layout.openExternal', 'layout.setEnabledActions', 'layout.pickFiles',
   'layout.saveTextFile', 'layout.captureChords',
   'layout.quitWait', 'layout.quitWaitAnswer', // C12
   'layout.unsavedFiles', 'layout.saveAllDone', // E5
@@ -11,8 +11,10 @@ export const commands = [
   'layout.openFile', // UX wave U6e: Open File…
   'layout.frameFile', 'layout.releaseFrame', // UX wave U6b-2
   'layout.sealedFrame', // the Task Board's B7: a sealed frame
+  'layout.codeFrame', // the mod client repair's U5: a mod's live drawing
   'layout.openInApps', 'layout.openIn', // UX wave U6b-4a: Open in
   'layout.zoom', // UX wave U6b-5b
+  'layout.ground', // mod client repair, U6
 ] as const;
 
 export const events = [

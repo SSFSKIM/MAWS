@@ -97,12 +97,32 @@ function crossesArtifacts(url: string, shown: string | null | undefined): boolea
 // id, which this question leaves alone), null for a token nobody holds, else the owning web contents' id.
 export type StoreHostOwner = (host: string) => number | null | undefined;
 
+// The mod client repair's U5: whether an address is a script of a held code frame, which its worker imports (the file
+// frames' tokens' `codeScriptAt`).
+export type CodeScriptAt = (url: string) => boolean;
+
+// Whether a request is a script asked by a worker of an opaque origin. Electron names no web contents and no frame for a
+// worker's request, on the custom schemes too since 44.12.0 (electron#55825; before it such a request never reached the
+// filter), so its kind and its initiator are all there is to know it by. A frame that can no longer be read is no worker.
+function fromOpaqueWorker(details: { webContentsId?: number; frame?: FrameLike | null; resourceType?: string; initiatorOrigin?: string }): boolean {
+  if (details.webContentsId !== undefined || details.resourceType !== 'script' || details.initiatorOrigin !== 'null') return false;
+  try {
+    return details.frame == null;
+  } catch {
+    return false;
+  }
+}
+
 // A request for a token host, unless it comes from the web contents the token was issued to: from another one, from
-// none (a request the browser itself started), and for a token nobody holds, it is cancelled.
-export function shouldCancelForOwner(details: { url: string; webContentsId: number | undefined; ownerOf: StoreHostOwner }): boolean {
+// none (a request the browser itself started), and for a token nobody holds, it is cancelled. The one exception is a
+// code frame's script asked by a worker (`worker`, `fromOpaqueWorker`), whose window cannot be told: what keeps another
+// frame's worker from it is that worker's own policy, which names no address but its own, and the token, which only the
+// owner's page and the frame itself hold. The frame's document, a file's token and a sealed one stay the owner's alone.
+export function shouldCancelForOwner(details: { url: string; webContentsId: number | undefined; ownerOf: StoreHostOwner; worker?: boolean; codeScriptAt?: CodeScriptAt }): boolean {
   if (!isStoreUrl(details.url)) return false;
   const owner = details.ownerOf(artifactIdOf(details.url));
-  return owner !== undefined && owner !== details.webContentsId;
+  if (owner === undefined || owner === details.webContentsId) return false;
+  return !(details.worker === true && details.codeScriptAt?.(details.url) === true);
 }
 
 // The Task Board's B7: whether a host is a held sealed token (the file frames' tokens' `sealedOf`).
@@ -336,12 +356,13 @@ export function appOriginOf(appUrl: string): string {
 // MAWS_E2E=1 every request for a host `ownerOf` answers for writes `frame-decision <pass|cancel> <id|none> <method> <url>`,
 // the listener's whole answer, so the e2e can walk each one against the responder's entries. The Task Board's B7:
 // `sealedOf`, the same tokens' (main's two partitions), which gives a sealed token's frame its passage to the public web.
-export function installFramePolicies(session: Session, env: SeamEnv, appOrigin: string | null = null, ownerOf?: StoreHostOwner, sealedOf?: SealedHost): void {
+// `codeScriptAt`, the same tokens' (the window's session alone), which lets a code frame's worker import its scripts.
+export function installFramePolicies(session: Session, env: SeamEnv, appOrigin: string | null = null, ownerOf?: StoreHostOwner, sealedOf?: SealedHost, codeScriptAt?: CodeScriptAt): void {
   session.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
     const own = details.webContentsId === undefined ? undefined : ownFilters.get(details.webContentsId);
     const sealed = sealedOf === undefined ? undefined : sealedRead(() => details.frame, sealedOf);
     const cancel =
-      (ownerOf !== undefined && shouldCancelForOwner({ url: details.url, webContentsId: details.webContentsId, ownerOf })) ||
+      (ownerOf !== undefined && shouldCancelForOwner({ url: details.url, webContentsId: details.webContentsId, ownerOf, worker: fromOpaqueWorker(details), codeScriptAt })) ||
       (own ? own(details.url) : shouldCancelRequest({ url: details.url, beneath: beneathRead(() => details.frame), initiatorOrigin: details.initiatorOrigin, shown: shownRead(() => details.frame), appOrigin, ...(sealed !== undefined && { sealed }) }));
     if (cancel && !own && unknownFrameToLocal({ url: details.url, initiatorOrigin: details.initiatorOrigin, sealed })) console.warn(unknownFrameLine(details.url, details.resourceType));
     if (ownerOf && isStoreUrl(details.url) && ownerOf(artifactIdOf(details.url)) !== undefined) writeSeam(env, `frame-decision ${cancel ? 'cancel' : 'pass'} ${details.webContentsId ?? 'none'} ${details.method} ${details.url}`);

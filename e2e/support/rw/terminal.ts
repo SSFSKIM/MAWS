@@ -4,13 +4,15 @@ import { addressOf, machineOf } from '../../../src/shared/machine/address';
 import { newEntry, record, windowRows, reconciled, olderEnd } from '../../../test/support/rw/observation';
 import { observeWitness, WitnessFault, cutAfterEntry, waitForSnapshot, type Terminal } from '../../../test/support/rw/x2';
 import { addressed } from '../address';
+import { oneStrip } from '../chat';
 import { activeMainTab } from '../shell';
-import { sidebarOf } from '../sidebar';
+import { showView, sidebarOf, waitingRow } from '../sidebar';
 import { sessionRow } from './app-session';
 import { armWake, searchEarlier, wakeCoverage } from './app-view';
 import { linkOf } from '../remote-latency-page';
 import { armDisk } from '../../../test/support/rw/disk';
 import { painted, type Native } from './native';
+import { goAside, letGo, openWarm } from './warm';
 import { frameProof } from '../../../test/support/rw/paint';
 
 type Target = Terminal & { id:string; address:string; size:number };
@@ -95,7 +97,8 @@ export async function auditWindow(page:Page, ordinal:number, last:number) {
 export async function openTerminal(n:Native, background?:number) {
   const session = await n.producer.terminal(background ?? n.ordinal,'small');
   const s = await target(n,session,32);
-  await (await row(n,s)).click(background === undefined ? {} : {modifiers:['Meta']});
+  if (background === undefined) await (await row(n,s)).click();
+  else await openWarm(n,s,'A');
   await interactive(n.app.page,s);
   await tail(n.app.page,text(background ?? n.ordinal,31));
   return s.id;
@@ -303,7 +306,7 @@ export async function runTerminal(n:Native, hold=false) {
 import { deadline, streamMarkers } from '../../../test/support/rw/scenarios';
 import { CapabilityMissing } from './native';
 import { findBar, findField, pickTranscriptRow } from '../find';
-import { mainTabs, mainTabById, openSurface, surface } from '../shell';
+import { mainTabById, openSurface, surface } from '../shell';
 
 async function train(n:Native,s:Target) {
   const {page} = n.app;
@@ -384,7 +387,8 @@ function approval(page:Page,request:string) {
 async function supervise(n:Native,s:Target,kind:string) {
   const {observe:o,app:{page}} = n;
   const second = kind==='settle' && n.scene ? await n.second() : null;
-  const notice = sidebarOf(page).locator(`button[data-needs-you="${s.address}"]`);
+  await showView(page,'Attention');
+  const notice = waitingRow(page,s.address);
   if (await notice.count()) throw new Error('pre-watched request');
   const host = await n.producer.arm(n.barrier,s.engine,null);
   return observeWitness(o, host.finish, async () => {
@@ -590,7 +594,6 @@ async function view(n:Native,s:Target,kind:string) {
   let {page} = n.app;
   const prior=await pageReader(n,s);
   if (typeof prior!=='string') throw new Error('missing initial page reader');
-  const tab = mainTabById(page,'session:'+s.address);
   const launch = kind==='launch' || kind==='reopen';
   const detach = kind==='reattach' || !n.scene && kind.endsWith('-drop');
   const switching = kind==='switch';
@@ -598,13 +601,9 @@ async function view(n:Native,s:Target,kind:string) {
     await composer(page).click();
     await page.keyboard.insertText('Draft for return');
   } else if (switching) {
-    const other = mainTabs(page).locator('[role=tab][data-tab-id^="session:"][aria-selected=false]').first();
-    await other.click();
-    if (await mainTabs(page).locator('[role="tab"][data-tab-id^="session:"]').count()!==10)
-      throw new Error('switch lost the warm tab roster');
+    await goAside(n,s);
   } else if (detach) {
-    await tab.click({button:'middle'});
-    await tab.waitFor({state:'detached'});
+    await letGo(n,s);
     await expect.poll(()=>pageReader(n,s,null,true),within).toBe(true);
   }
   const loss = kind.endsWith('-drop') || ['upgrade','rollback'].includes(kind);
@@ -633,7 +632,8 @@ async function view(n:Native,s:Target,kind:string) {
   let pageRead:ReturnType<typeof armDisk>|undefined;
   return observeWitness(o, pageFinish(n,s,host,prior,undefined,()=>pageRead), async () => {
     const next = text(n.ordinal,s.size);
-    const select = detach ? await row(n,s) : switching ? tab : null;
+    const select = !detach && !switching ? null : switching && await oneStrip(page) ?
+      mainTabById(page,'session:'+s.address) : await row(n,s);
     if (launch) {
       page = (await n.restart(()=>o.start())).page;
       await painted(main(page));

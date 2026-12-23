@@ -357,11 +357,26 @@ describe('pty host foreground detection', () => {
     await expect(h.table.foreground({ ptyId })).resolves.toEqual({ process: 'sleep', busy: true });
   });
 
+  it.skipIf(process.platform !== 'darwin')('is idle at a bare prompt, and not with a job behind it, which is not in the foreground', async () => {
+    const h = harness();
+    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: [] }));
+    h.table.write({ ptyId, data: "printf 'MAWS_%s\\n' READY\r" });
+    await h.until(() => h.text(ptyId).includes('MAWS_READY'), WAIT_MS, 'the prompt');
+    await expect.poll(() => h.table.idle({ ptyId }), { timeout: WAIT_MS }).toEqual({ idle: true });
+    h.table.write({ ptyId, data: "sleep 1000 & printf 'MAWS_%s\\n' STARTED\r" });
+    await h.until(() => h.text(ptyId).includes('MAWS_STARTED'), WAIT_MS, 'the job');
+    await expect.poll(() => h.table.foreground({ ptyId }), { timeout: WAIT_MS }).toMatchObject({ busy: false });
+    await expect(h.table.idle({ ptyId })).resolves.toEqual({ idle: false });
+    h.table.write({ ptyId, data: 'kill %1; wait\r' });
+    await expect.poll(() => h.table.idle({ ptyId }), { timeout: WAIT_MS }).toEqual({ idle: true });
+  });
+
   it('reports nothing running for a dead pty', async () => {
     const h = harness();
     const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'exit 0'] }));
     await h.exited(ptyId);
     await expect(h.table.foreground({ ptyId })).resolves.toEqual({ process: null, busy: false });
+    await expect(h.table.idle({ ptyId })).resolves.toEqual({ idle: true });
   });
 });
 
@@ -626,6 +641,7 @@ describe('pty host lifecycle', () => {
     expect(() => h.table.ack({ ptyId, offset: 0 })).toThrow('unknown pty');
     expect(() => h.table.attach({ ptyId })).toThrow('unknown pty');
     await expect(h.table.foreground({ ptyId })).rejects.toThrow('unknown pty');
+    await expect(h.table.idle({ ptyId })).rejects.toThrow('unknown pty');
   });
 
   it('writes keystrokes to an interactive shell and streams its output back as bytes', async () => {
