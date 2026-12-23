@@ -10,6 +10,7 @@ import { digest, record } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { NOT_RUNNING } from '../statusline';
 import { useSessions } from '../stores/sessions';
+import { FRAME } from './copy';
 import { useReadLoads } from './read';
 import { WidgetFrame } from './WidgetFrame';
 import { REL } from '../test-support/relative-time';
@@ -127,11 +128,11 @@ describe('WidgetFrame', () => {
       setRecord();
       render(frame({ state: 'dormant', readAt: null }));
       expect(screen.queryByText('Not read yet.')).toBeNull();
-      expect(document.querySelector('[data-dormant-gesture]')!.textContent).toBe('Load now');
+      expect(document.querySelector('[data-dormant-gesture]')!.textContent).toBe('Start the session to read this' + FRAME.startNote); // its name says what it does; the rest is its description
       expect(screen.queryByText('the body')).toBeNull();
       expect(screen.queryByText(NOT_RUNNING)).toBeNull();
       expect(acquires()).toHaveLength(0);
-      fireEvent.click(screen.getByRole('button', { name: 'Load now' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Start the session to read this' }));
       await vi.waitFor(() => expect(acquires()).toEqual([['session.acquire', { appSessionId: BARE, reason: 'read' }, TEST_MACHINE]]));
     });
 
@@ -142,12 +143,12 @@ describe('WidgetFrame', () => {
       expect(screen.getByText('the body')).toBeTruthy();
       expect(screen.getByText(REL.ago(5, 'minute'))).toBeTruthy();
       expect(screen.queryByText(/^Read /)).toBeNull();
-      const refresh = screen.getByRole('button', { name: 'Refresh' });
+      const refresh = screen.getByRole('button', { name: 'Start the session to refresh this' });
       expect(refresh.textContent).toBe('');
       expect(refresh.querySelector('svg')).not.toBeNull();
       rerender(frame({ state: 'dormant' }));
       expect(screen.queryByText('the body')).toBeNull();
-      expect(screen.getByRole('button', { name: 'Load now' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Start the session to read this' })).toBeTruthy();
     });
 
     it('a cached answer’s age advances while the frame stays open, with nothing else changing (scale review D scalpel-2#2)', () => {
@@ -170,7 +171,7 @@ describe('WidgetFrame', () => {
       expect(await screen.findByRole('progressbar', { name: 'Starting…' })).toBeTruthy();
       expect(screen.queryByText('Starting…')).toBeNull();
       expect(screen.getByText('the body')).toBeTruthy();
-      expect(screen.queryByRole('button', { name: /Load now|Refresh/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Start the session/ })).toBeNull();
       rerender(frame({ state: 'starting' }));
       expect(screen.queryByText('the body')).toBeNull();
     });
@@ -181,7 +182,7 @@ describe('WidgetFrame', () => {
     it('starting: the wait holds the pressed button’s box from the first moment', () => {
       setRecord();
       const { rerender } = render(frame({ state: 'dormant', readAt: Date.now() }));
-      const glyphBox = screen.getByRole('button', { name: 'Refresh' }).className.split(' ').find((name) => name.startsWith('size-'));
+      const glyphBox = screen.getByRole('button', { name: 'Start the session to refresh this' }).className.split(' ').find((name) => name.startsWith('size-'));
       rerender(frame({ state: 'starting', readAt: Date.now() }));
       const wait = document.querySelector<HTMLElement>('[data-dormant-gesture] [data-gesture-wait]')!;
       expect(screen.queryByRole('progressbar')).toBeNull(); // the spinner's quiet
@@ -196,15 +197,15 @@ describe('WidgetFrame', () => {
       expect(screen.getByText('Held by terminal · 4711')).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Take over here' })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-      expect(screen.queryByRole('button', { name: /Load now|Refresh/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Start the session/ })).toBeNull();
       expect(screen.getByText('the body')).toBeTruthy(); // its facts, read-only
       act(() => setRecord({ archived: true }, 'archived'));
       rerender(frame({ state: 'unavailable', error: 'Archived · unarchive it to continue' }));
-      expect(screen.queryByRole('button', { name: /Load now|Take over/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Start the session|Take over/ })).toBeNull();
       act(() => setRecord());
       rerender(frame({ state: 'unavailable', error: 'Directory not found: /gone' }));
       expect(screen.getByText('Directory not found: /gone')).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Load now' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Start the session to read this' })).toBeTruthy();
     });
   });
 });

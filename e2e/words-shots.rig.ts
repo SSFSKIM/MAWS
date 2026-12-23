@@ -864,7 +864,7 @@ const M4_WORDS = {
   worktreesItem: 'Worktrees…', // sidebar/project-actions.ts, the project menu's item, both builds
   noSession: 'No session', // master's sessions/WorktreesDialog.tsx line on a worktree no session uses, which M4 removed (W155)
   sessionsLabel: 'Sessions', // sessions/WorktreesDialog.tsx, the label over a worktree's sessions, both builds
-  refresh: 'Refresh', // widgets/copy.ts FRAME.refresh, Session info's gesture, both builds
+  refresh: 'Start the session to refresh this', // widgets/copy.ts FRAME.refresh, Session info's gesture
   starting: 'Starting…', // sessions/acquire.ts STARTING_SESSION (FRAME.starting): master's status words, M4's spinner's name (P523)
   updated: (when: string) => `updated ${when}`, // widgets/copy.ts LIBRARY.updated, the date in a plugin row's note on M4 (G218)
   discoverPlugins: 'Discover plugins', // widgets/copy.ts LIBRARY.discoverPlugins, the Add menu's first row on M4 (P655)

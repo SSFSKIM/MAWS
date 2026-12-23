@@ -186,7 +186,7 @@ describe('the context ring of a session with no live process', () => {
     fireEvent.click(ring());
     await settle();
     expect(fake.invoked('session.acquire')).toEqual([]);
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Context window' })).getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Context window' })).getByRole('button', { name: 'Start the session to refresh this' }));
     await settle();
     expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: A_ID, reason: 'read' }]);
   });
@@ -202,7 +202,7 @@ describe('the context ring of a session with no live process', () => {
     expect(within(popover).getByText('Held by terminal · 4711')).toBeTruthy();
     expect(within(popover).getByRole('button', { name: 'Take over here' })).toBeTruthy();
     expect(within(popover).getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-    expect(within(popover).queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(within(popover).queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
     expect(fake.invoked('session.acquire')).toEqual([]);
   });
 

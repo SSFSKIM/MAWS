@@ -34,6 +34,7 @@ import { fakeStackLayout } from '../../../test-support/review-layout';
 import { accessibleDescription } from '../../../test-support/accessible-text';
 import { A, B, panelOf, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { useTranscriptStore, type Row, type TranscriptSource, type TurnActivity, type TurnId } from '../../../transcript';
+import { ipcSource } from '../../../transcript/source/ipc';
 import { journalToEvents } from '../../../transcript/dev/journal';
 import { DETACHED_KEPT } from '../../../stores/transcript'; // board 951, sweep#5
 import { api, builder, parent, task, tool, uuid } from '../../../transcript/model/test-events';
@@ -1244,7 +1245,7 @@ describe('review tool', () => {
     expect(chips()).toEqual([
       ['uncommitted', false, 'true', 'main · Working tree against HEAD'],
       ['branch', true, 'false', ''], // UX wave U5b-2: no roster here, so whether the machine serves the reads is not known
-      ['turn', true, 'false', 'No turn has changed files yet'],
+      ['turn', true, 'false', 'No files changed in the loaded part of this chat'] /* no chat is loaded here */,
       ['staged', false, 'false', ''],
     ]);
     expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']);
@@ -1298,6 +1299,24 @@ describe('review tool', () => {
     watch();
   });
 
+  // The right sidebar's design (2026-12-23): Last turn looks in what is loaded, so it offers the page before it, by a press
+  it('offers the page of earlier messages while the loaded part holds no changed files, and asks for none by itself', async () => {
+    const { older } = ipcSource(A);
+    const load = vi.spyOn(older!, 'loadOlder').mockImplementation(() => {});
+    await attachTranscript([]);
+    act(() => older!.state.setState({ more: true }));
+    openReview();
+    render(<TestHost />);
+    const earlier = await screen.findByRole('button', { name: 'Load earlier messages' });
+    expect(load).not.toHaveBeenCalled();
+    fireEvent.click(earlier);
+    expect(load).toHaveBeenCalledTimes(1);
+    act(() => older!.state.setState({ more: false })); // the whole chat is loaded, and holds none
+    expect(screen.queryByRole('button', { name: 'Load earlier messages' })).toBeNull();
+    expect(chips().find(([id]) => id === 'turn')?.[3]).toBe('No turn has changed files yet');
+    load.mockRestore();
+  });
+
   it('shows Staged only while the index differs, and leaves This branch unsettled, with no reason, where the window cannot tell whether the machine serves the reads', async () => {
     main().state.status = statusOf({ dirty: false, branch: null, head: 'fedcba9876543210' });
     main().state.uncommitted = { patch: '', files: [] };
@@ -1307,7 +1326,7 @@ describe('review tool', () => {
     expect(chips()).toEqual([
       ['uncommitted', false, 'true', 'detached at fedcba9 · Working tree against HEAD'],
       ['branch', true, 'false', ''],
-      ['turn', true, 'false', 'No turn has changed files yet'],
+      ['turn', true, 'false', 'No files changed in the loaded part of this chat'] /* no chat is loaded here */,
     ]);
     await waitFor(() => expect(document.querySelector('[data-review-empty]')?.textContent).toBe('No changes')); // the word cut (T362)
     expect(sections()).toEqual([]);

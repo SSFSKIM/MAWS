@@ -10,6 +10,9 @@ import { unavailable } from './copy';
 import { EditorHostScopeContext, type EditorHostScope } from './editor-host';
 import { instanceOf, panelHost, setTitle, usePanelHost } from './host';
 import type { PanelToolContext } from './tool';
+import { Standing } from '../ui/standing';
+
+const UNREGISTERED = 'What draws this tab is turned off, or this MAWS does not have it. The tab opens again when it is back.';
 
 export function ToolBody({ tab, appSessionId, visible }: { tab: PanelTabRef; appSessionId: AppSessionId | null; visible: boolean }) {
   // The instance map is module state; `version` makes these reads reactive. The declaration and the state are selected
@@ -24,7 +27,7 @@ export function ToolBody({ tab, appSessionId, visible }: { tab: PanelTabRef; app
 
   if (!tool) {
     // A registered tool's instance is created before paint (PanelHost's layout effect); a placeholder has none.
-    return registered ? null : <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{unavailable(tab.toolId)}</p>;
+    return registered ? null : <Standing state={{ kind: 'not-offered', title: unavailable(tab.toolId), why: UNREGISTERED }} />;
   }
   const scope: EditorHostScope = { surface: 'panel', tabId: tab.id }; // P3-G (X32): what an editor body registers under
   const ctx: PanelToolContext = {

@@ -37,7 +37,7 @@ export const FRESHNESS = {
 // The facts of one session. Keyed with its engine status's launch and process, so an exit (whose facts the host has
 // just written) or a new launch reads again; a complete answer stays fresh until then, while a null or partial one
 // (`complete: false`, a recovery its reading budget cut short) is read again at the surface's next open.
-export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: boolean } = {}): { facts: ObservedFactsAnswer | null; loading: boolean } {
+export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: boolean } = {}): { facts: ObservedFactsAnswer | null; loading: boolean; failed: boolean } {
   const launch = useSessions((s) => {
     const status = s.engine.get(appSessionId);
     return status ? `${status.launchId}|${status.process}` : 'none';
@@ -52,7 +52,7 @@ export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: b
     enabled: opts.enabled ?? true,
     staleTime: (q) => (q.state.data?.complete ? Infinity : 0),
   });
-  return { facts: query.data ?? null, loading: query.isLoading };
+  return { facts: query.data ?? null, loading: query.isLoading, failed: query.isError };
 }
 
 export interface LoadedPlugins {

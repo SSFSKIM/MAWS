@@ -88,7 +88,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function budgetRows(budget: BudgetState | null, digest: SessionDigest | null): InfoRow[] {
   const sessions = budget === null ? 0 : budget.blocked.length + budget.settling + budget.candidates;
   const line = (b: BudgetState) => (b.enabled ? BUDGET.budgetLine(b.totalKiB, b.limitKiB, sessions) : BUDGET.budgetOffLine(b.totalKiB, sessions));
-  const rows: InfoRow[] = [{ label: BUDGET.budgetLabel, value: budget === null ? NONE : line(budget) }];
+  const rows: InfoRow[] = [{ label: BUDGET.budgetLabel, value: budget === null ? NONE : line(budget), ...(budget !== null && { note: INFO.budgetScope }) }];
   if (digest?.released) rows.push({ label: BUDGET.releasedLabel, value: BUDGET.releasedLine(digest.released) });
   return rows;
 }

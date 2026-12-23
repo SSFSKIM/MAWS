@@ -1,5 +1,6 @@
 // Every sentence of the Question sheet (E1 execution document, M4; the request card's copy conventions).
 import type { AskCancelReason } from '@shared/maws/ask';
+import type { StandingWords } from '../../../panel/session-standing';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -20,7 +21,8 @@ const phrase = (text: string): string => clip(text.split(/\s+\(|:(?=\s|$)|;|\s[â
 export const SHEET = {
   title: 'Questions',
   rest: 'No open questions', // the word cut (T292): the resting state is these words alone
-  noSession: 'Open a session to see its questions',
+  standing: { subject: 'Questions', open: 'Open a session to see its questions', none: '', unsent: 'questions' } satisfies StandingWords,
+  reading: 'Reading the questions of this session',
   loading: 'Loading the questionâ€¦', // the hover card's quiet spinner's name while the question loads (the word cut, T299)
   // the switcher between the asks a session holds
   asks: (n: number) => plural(n, 'open ask'),

@@ -236,6 +236,8 @@ export const LOG_COPY = {
   showEarlier: 'Show earlier',
   refresh: 'Refresh', // the circular arrow's name and tooltip (the word cut, T241)
   refused: (message: string) => `Refused: ${message}`,
+  failed: 'Could not read this log', // the first read refused: nothing of the file is shown
+  reading: 'Reading this log',
   endOfFile: 'End of file',
   noFile: 'No output file for this cell', // the word cut (T246)
   notRestored: 'This log was not restored. Reopen it from its row',

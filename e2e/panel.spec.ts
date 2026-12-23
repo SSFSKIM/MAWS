@@ -1001,7 +1001,7 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
             async () => {
               await panel.call('switchSession', 'B');
               await panel.call('selectTab', 'topology:placeholder'); // Restored unavailable tools have no registered icon.
-              await expect(panel.region.getByRole('tabpanel')).toHaveText('topology is not available'); // C8b
+              await expect(panel.region.getByRole('tabpanel')).toContainText('topology is not available'); // C8b
             },
           ],
         ];

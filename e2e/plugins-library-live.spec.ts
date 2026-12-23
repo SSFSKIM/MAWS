@@ -340,12 +340,12 @@ test('P2-B acceptance: the plugin and skills libraries on the installed engine, 
       const sent = await invokes(['session.send', 'session.steer']);
       const w = await openWidget(page, 'skills');
       // the word cut (P519): a dormant dialog with no earlier answer draws Load now alone, no "Not read yet."
-      await expect(w.getByRole('button', { name: 'Load now' })).toBeVisible();
-      await expect(w.locator('[data-dormant-gesture]')).toHaveText('Load now');
+      await expect(w.getByRole('button', { name: 'Start the session to read this' })).toBeVisible();
+      await expect(w.locator('[data-dormant-gesture] button')).toHaveText('Start the session to read this');
       await page.waitForTimeout(1_000);
       expect(await starts()).toBe(launched); // opening /skills started nothing
       await shot('skills-dormant');
-      await w.getByRole('button', { name: 'Load now' }).click();
+      await w.getByRole('button', { name: 'Start the session to read this' }).click();
       // the word cut (P523): the start's wait is the quiet spinner, drawn once the start outlasts its half second; a start
       // quicker than that goes straight to its result, asserted next (the paced replay in sessions-available proves the spinner)
       const skillRow = w.locator('[data-skill-row="p2b-project"]');

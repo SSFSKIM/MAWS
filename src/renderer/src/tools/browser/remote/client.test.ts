@@ -60,11 +60,11 @@ describe('the remote view’s life', () => {
     const client = new RemoteBrowserClient(R, fake.client);
     client.open();
     await fake.fail('browser.remote.open', 'no', 'invalid_input');
-    expect(client.getState().view).toEqual({ kind: 'ended', end: 'failed' });
+    expect(client.getState()).toMatchObject({ view: { kind: 'ended', end: 'failed' }, seen: false });
     client.reopen();
     await fake.reply('browser.remote.open', { viewId: 'rv-2', inventory: ready('e1', []), view: { kind: 'live' } });
     expect(fake.invoked('browser.remote.open')).toHaveLength(2);
-    expect(client.getState()).toMatchObject({ viewId: 'rv-2', view: { kind: 'live' } });
+    expect(client.getState()).toMatchObject({ viewId: 'rv-2', view: { kind: 'live' }, seen: true });
   });
 });
 
