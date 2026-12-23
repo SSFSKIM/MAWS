@@ -271,7 +271,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     const size = measureElement(element, entry, instance);
     const id = element.getAttribute('data-row-id');
     const before = id === null ? undefined : measured.get(id);
-    if (id !== null) measured.set(id, size);
+    if (id !== null && size > 0) measured.set(id, size); // 0: measured while an ancestor was not displayed (ticket 1046)
     // A row the observer saw grow while the reader follows is followed once this observer delivery has been measured
     // whole (a microtask: before the frame paints, and after every row of the delivery is in the virtualiser's total),
     // not after the sizer's height commits on a re-render a frame or two later, while a streamed answer overflowing it
@@ -319,7 +319,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   });
   // Ticket 1046: the virtualiser learns where the list was scrolled to only from the browser's scroll event, after the
   // next render, so a list that opens away from its start would first mount its start's rows and drop them. It is told
-  // here instead: as the list mounts by the layout effect below that places it, and, where a mounted list goes from no
+  // here instead: as the list mounts by the layout effects below that place it, and, where a mounted list goes from no
   // rows to some while the reader follows, before the render that first draws them.
   const empty = useRef(rows.length === 0); // as last committed
   if (empty.current && rows.length > 0 && followingRef.current && virtualizer.scrollRect !== null) {
@@ -515,9 +515,34 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     }
     if (opened.current) return;
     opened.current = true;
-    if (scrollRef.current) virtualizer.scrollOffset = scrollRef.current.scrollTop; // ticket 1046
+    if (at !== null && scrollRef.current) virtualizer.scrollOffset = scrollRef.current.scrollTop; // ticket 1046; the end's is below
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per row list, reading the follow mode of the moment
   }, [rows]);
+
+  // Ticket 1046: the end a list opens at is first placed on its rows' guesses, and the rows mounted there then measure:
+  // each commit moves the end, and the virtualiser's own correction covers the rows above its old offset alone. So until
+  // its first frames are painted, every commit of a list that follows puts both the scroller and the virtualiser's
+  // offset at the end as measured so far; a measurement that moved it has already asked for the next render, which
+  // mounts the rows of the new end before the browser paints, until no row is left to measure.
+  const opening = useRef<'empty' | 'placing' | 'painted'>('empty');
+  useLayoutEffect(() => {
+    if (rows.length === 0) {
+      opening.current = 'empty';
+      return;
+    }
+    if (opening.current === 'empty') {
+      opening.current = 'placing';
+      const painted = () => {
+        if (opening.current === 'placing') opening.current = 'painted';
+      };
+      requestAnimationFrame(() => requestAnimationFrame(painted));
+    }
+    if (opening.current !== 'placing' || virtualizer.scrollRect === null) return;
+    readScroll(virtualizer.getTotalSize()); // a reader's own move in these frames comes first
+    if (!followingRef.current) return;
+    pinEnd();
+    virtualizer.scrollOffset = Math.max(0, virtualizer.getTotalSize() - virtualizer.scrollRect.height);
+  });
 
   // P4-B3: where the reader is as the list goes (a card's float or dock remounts it elsewhere): whether they followed,
   // the offset, the content and the first visible row. Read before the scroller is removed.

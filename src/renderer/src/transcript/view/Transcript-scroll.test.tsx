@@ -1143,17 +1143,18 @@ describe('closing the bar near the end', () => {
 // at: none of the list's first rows is mounted only to be taken away once the browser reports the scroll.
 describe('the rows a list mounts as it opens', () => {
   const ROW = 120; // taller than a `time` row's guess
+  const PANE = 600;
   // Layout alone is supplied, and no scroll event: what is mounted before the browser reports one is what is asked
-  function layout() {
+  function layout({ pane = PANE, row = () => ROW }: { pane?: number; row?: (index: number) => number } = {}) {
     let top = 0;
     const size = (el: HTMLElement) => Number.parseFloat((el.firstElementChild as HTMLElement | null)?.style.height ?? '0') || 0;
     const scroller = (el: HTMLElement) => el.hasAttribute('data-transcript-scroller');
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return scroller(this) ? 600 : this.hasAttribute('data-index') ? ROW : 0; });
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return scroller(this) ? pane : this.hasAttribute('data-index') ? row(Number(this.getAttribute('data-index'))) : 0; });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(pane);
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return size(this); });
-    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) { return scroller(this) ? (top = Math.max(0, Math.min(top, size(this) - 600))) : 0; });
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) { return scroller(this) ? (top = Math.max(0, Math.min(top, size(this) - pane))) : 0; });
     vi.spyOn(HTMLElement.prototype, 'scrollTo').mockImplementation(function (this: HTMLElement, options?: ScrollToOptions | number) {
-      if (scroller(this) && typeof options === 'object' && options.top !== undefined) top = Math.max(0, Math.min(options.top, size(this) - 600));
+      if (scroller(this) && typeof options === 'object' && options.top !== undefined) top = Math.max(0, Math.min(options.top, size(this) - pane));
     });
   }
   const rows: Row[] = Array.from({ length: 200 }, (_, i) => ({ id: `row-${i}` as RowId, turnId: null, at: '', kind: 'time', label: `Line ${i}` }));
@@ -1181,6 +1182,35 @@ describe('the rows a list mounts as it opens', () => {
     expect(Math.min(...drawn)).toBeGreaterThan(170);
   });
 
+  // The pixels of the pane, from its bottom up, that the mounted rows leave bare as the browser would first paint them:
+  // before any scroll event, at the end the list is pinned to
+  const bare = (pane: number) => {
+    const el = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    const boxes = [...el.querySelectorAll<HTMLElement>('[data-index]')].map((row) => ({ from: Number.parseFloat(row.style.top) - el.scrollTop, height: row.offsetHeight }));
+    const covered = boxes.reduce((sum, { from, height }) => sum + Math.max(0, Math.min(pane, from + height) - Math.max(0, from)), 0);
+    return { bare: Math.round(pane - covered), fromEnd: el.scrollHeight - pane - el.scrollTop, last: boxes.length === 0 ? null : mounted().at(-1) };
+  };
+  const whole = { bare: 0, fromEnd: 0, last: 199 };
+
+  it.each([
+    [1200, 500], [900, 900], [1200, 900], [1600, 2000],
+  ])('at the end, in a %i px pane whose last rows measure %i px and were guessed at 140: the pane is full before any scroll event', (pane, height) => {
+    layout({ pane, row: () => height });
+    const estimate = () => 140;
+    const { unmount } = open(rows, { estimate });
+    expect(bare(pane)).toEqual(whole);
+    unmount();
+    const { draw } = open([], { estimate });
+    draw(rows);
+    expect(bare(pane)).toEqual(whole);
+  });
+
+  it('at the end, with last rows shorter than their guess: the pane is full too', () => {
+    layout({ pane: 1200, row: () => 24 });
+    open(rows, { estimate: () => 220 });
+    expect(bare(1200)).toEqual(whole);
+  });
+
   it('at a carried place: the rows there alone, the place kept', () => {
     layout();
     const changed = vi.fn();
@@ -1199,6 +1229,15 @@ describe('the rows a list mounts as it opens', () => {
     fireEvent.scroll(document.querySelector('[data-transcript-scroller]')!); // the browser's clamp to the empty list
     draw(rows);
     expect(mounted()).toContain(0);
+  });
+
+  it('keeps no height of a row measured while the list is not displayed', () => {
+    layout({ row: () => 0 });
+    const leave = vi.fn<(scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void>();
+    const { unmount } = open(rows, { onLeave: leave });
+    expect(mounted().length).toBeGreaterThan(0);
+    unmount();
+    expect([...leave.mock.calls[0]![1]]).toEqual([]);
   });
 
   it('with the heights an earlier mount measured, it guesses no row it has seen', () => {
