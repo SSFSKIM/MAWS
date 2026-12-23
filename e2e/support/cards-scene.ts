@@ -23,6 +23,7 @@ import { addProjects, seedAttentionProfile, type AttentionProfile, type SeedSess
 import { invoke, launchReady, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import { clearToasts } from './maws-tools';
+import { directStatus, PRELUDE_STATUS_ANSWER } from './side-replay';
 
 const SEC = 1_000;
 const MIN = 60 * SEC;
@@ -39,10 +40,10 @@ export const GONE = 'Try the old importer';
 export const HELPER = 'suite-runner';
 
 const SESSIONS: SeedSession[] = [
-  { project: 'acme', title: WORKING, standing: 'open', ago: 30 * SEC, says: 'On it.' },
-  { project: 'acme', title: NEEDS, standing: 'open', ago: 1 * MIN, says: 'On it.' },
-  { project: 'acme', title: FINISHED, standing: 'open', ago: 12 * MIN, says: 'On it.' },
-  { project: 'acme', title: QUIET, standing: 'open', ago: 34 * MIN, says: 'The two parsers read every sample alike.' },
+  { project: 'acme', title: WORKING, standing: 'open', ago: 62 * MIN, says: 'Give me a night of files to look at.' },
+  { project: 'acme', title: NEEDS, standing: 'open', ago: 9 * MIN, says: 'Version 2.4 holds the import fix and the new export name. Say when you want it out.' },
+  { project: 'acme', title: FINISHED, standing: 'open', ago: 28 * MIN, says: 'The fix is ready to go up.' },
+  { project: 'acme', title: QUIET, standing: 'open', ago: 40 * MIN, says: 'There are two date parsers worth trying.' },
   { project: 'acme', title: HELPER, standing: 'runs', ago: 1 * MIN },
   { project: '/acme-old-importer', title: GONE, standing: 'open', ago: 3 * HOUR, says: 'It fails on the first row.' },
 ];
@@ -53,7 +54,7 @@ const recorded = (path: string): Row[] => readFileSync(join(REPO_ROOT, path), 'u
 const frameOf = (path: string, seq: number): Frame => recorded(path).find((row) => row.seq === seq)!.frame;
 const FIXTURES = 'spikes/protocol-probe/fixtures';
 
-interface Agent { id: string; toolUse: string; what: string }
+interface Agent { id: string; toolUse: string; what: string; began: number }
 
 /** A journal of one session, told by the clock of its story: `ago` moves it, and every frame of the engine's is dated by it. */
 export class Story {
@@ -68,7 +69,7 @@ export class Story {
 
   constructor(private readonly session: string, private readonly cwd: string, private readonly now = Date.now()) {
     this.clock = now;
-    this.rows = [...recorded('test/fixtures/engine/replay-handshake.jsonl')];
+    this.rows = recorded('test/fixtures/engine/replay-handshake.jsonl').map((row) => (row.seq === PRELUDE_STATUS_ANSWER ? { ...row, frame: directStatus(row.frame) } : row)); // it reaches Anthropic itself, so no relay is missed
   }
 
   ago(ms: number): this {
@@ -116,6 +117,7 @@ export class Story {
     this.host({ type: 'user', uuid, message: { role: 'user', content: '(sent by the scene)' }, parent_tool_use_id: null, origin: { kind: 'human' } });
     this.engine({ type: 'command_lifecycle', command_uuid: uuid, state: 'started' });
     this.asked = this.clock;
+    this.system('session_state_changed', { state: 'running' });
     if (!this.begun) {
       this.begun = true;
       this.engine({ ...frameOf(`${FIXTURES}/pass2/auto-routed.jsonl`, 9), cwd: this.cwd, session_id: this.session, model: 'claude-opus-5-5', permissionMode: 'default', uuid: this.id(), memory_paths: {}, messaging_socket_path: '' });
@@ -125,6 +127,7 @@ export class Story {
   end(prompt: string, percent: number): void {
     this.engine({ ...frameOf(`${FIXTURES}/pass2/bash-context-echoed.jsonl`, 30), session_id: this.session, uuid: this.id(), timestamp: new Date(this.clock).toISOString(), user_message_uuid: prompt, user_message_uuids: [prompt], result: this.last, duration_ms: this.clock - this.asked });
     this.engine({ type: 'command_lifecycle', command_uuid: prompt, state: 'completed' });
+    this.system('session_state_changed', { state: 'idle' });
     this.context(percent);
   }
 
@@ -171,7 +174,7 @@ export class Story {
     this.answer(call, JSON.stringify({ status: 'created', id, version: 1, title }));
   }
   published(number: number): void {
-    this.system('code_change_published', { provider: 'github', action: 'created', repo: REPOSITORY, url: `https://github.com/${REPOSITORY}/pull/${number}` });
+    this.system('code_change_published', { provider: 'github', action: 'created', repo: REPOSITORY, identifier: String(number), url: `https://github.com/${REPOSITORY}/pull/${number}` });
   }
   schedule(cron: string, words: string, prompt: string): void {
     const text = `Scheduled recurring job 5d0c41ab (${words}). Session-only (not written to disk, dies when Claude exits). Auto-expires after 7 days. Use CronDelete to cancel sooner.`;
@@ -205,19 +208,20 @@ export class Story {
     this.listing();
     this.system('task_started', { task_id: id, tool_use_id: toolUse, description: what, subagent_type: 'general-purpose', is_backgrounded: true, spawn_depth: under === null ? 1 : 2, task_type: 'local_agent', prompt: input.prompt });
     this.answer(toolUse, `Async agent launched successfully.\nagentId: ${id}`, { isAsync: true, status: 'async_launched', agentId: id, description: what, prompt: input.prompt }, false, under?.toolUse ?? null);
-    return { id, toolUse, what };
+    return { id, toolUse, what, began: this.clock };
   }
   does(agent: Agent, what: string, tool: string): void {
-    this.system('task_progress', { task_id: agent.id, tool_use_id: agent.toolUse, description: what, subagent_type: 'general-purpose', usage: { total_tokens: 18_400, tool_uses: 6, duration_ms: 60_000 }, last_tool_name: tool });
+    this.system('task_progress', { task_id: agent.id, tool_use_id: agent.toolUse, description: what, subagent_type: 'general-purpose', usage: { total_tokens: 18_400, tool_uses: 6, duration_ms: this.clock - agent.began }, last_tool_name: tool });
   }
   reports(agent: Agent, summary: string, how: 'over' | 'waits' = 'over'): void {
     if (how === 'waits') this.waiting.add(agent.id);
-    this.ends(agent.id, agent.toolUse, 'completed', summary, '', { usage: { total_tokens: 24_000, tool_uses: 9, duration_ms: 90_000 } });
+    this.ends(agent.id, agent.toolUse, 'completed', summary, '', { usage: { total_tokens: 24_000, tool_uses: 9, duration_ms: this.clock - agent.began } });
   }
   /** A call that needs the person's answer, of the session's own or of an agent's; nothing after it answers it. */
   asks(command: string, description: string, by: Agent | null = null): void {
     const call = this.call('Bash', { command, description }, by?.toolUse ?? null);
-    this.put('in', { type: 'control_request', request_id: this.id(), request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input: { command, description }, description, permission_suggestions: [], tool_use_id: call, ...(by !== null && { agent_id: by.id }) } });
+    this.put('in', { type: 'control_request', timestamp: new Date(this.clock).toISOString(), request_id: this.id(), request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input: { command, description }, description, permission_suggestions: [], tool_use_id: call, ...(by !== null && { agent_id: by.id }) } });
+    this.system('session_state_changed', { state: 'requires_action' });
   }
 
   save(path: string): string {
@@ -257,6 +261,8 @@ export function working(session: string, { cwd, output }: Places, now?: number):
   early.forEach((agent, i) => story.reports(agent, found[i]!));
   for (const number of [205, 207, 209]) story.published(number);
   story.write(join(cwd, 'docs/import-notes.md'), '# Notes on the import\n\nFour stages. The second one drops rows with no date.\n');
+  story.ago(48 * MIN);
+  story.write(join(cwd, 'docs/rows-lost.csv'), 'file,rows\nmonday.csv,31\ntuesday.csv,12\n');
   story.ago(46 * MIN);
   story.say('The second stage drops every row with an empty date. Nothing says so in the log.');
   story.end(first, 38);
@@ -432,8 +438,8 @@ const task = (id: string, title: string, body: string, asker: string, at: string
 });
 
 const STEPS: [subject: string, activeForm: string][] = [
-  ['Find where rows are lost', 'finding where rows are lost'], ['Write a test that shows it', 'writing a test that shows it'], ['Read what the export does', 'reading what the export does'], ['Keep rows with an empty date', 'keep rows with an empty date'],
-  ['Show “No date” in the table', 'showing “No date” in the table'], ['Export the same rows', 'exporting the same rows'], ['Time the import', 'timing the import'], ['Open the pull request', 'opening the pull request'], ['Tell planner', 'telling planner'],
+  ['Find where rows are lost', 'Finding where rows are lost'], ['Write a test that shows it', 'Writing a test that shows it'], ['Read what the export does', 'Reading what the export does'], ['Keep rows with an empty date', 'Keeping rows with an empty date'],
+  ['Show “No date” in the table', 'Showing “No date” in the table'], ['Export the same rows', 'Exporting the same rows'], ['Time the import', 'Timing the import'], ['Open the pull request', 'Opening the pull request'], ['Tell planner', 'Telling planner'],
 ];
 
 export interface CardsScene {
@@ -491,8 +497,11 @@ export function cardsScene(): CardsScene {
       git(acme, 'checkout', '-q', '-b', 'feature/import');
       writeFileSync(join(acme, 'src/parse-rows.ts'), 'const NO_DATE = "No date";\n\nexport const parseRows = (text: string) =>\n  text.split("\\n").map((row) => ({ ...row, date: row.date || NO_DATE }));\n');
       mkdirSync(join(acme, 'docs'));
-      for (const [name, content] of Object.entries({ 'import-notes.md': '# Notes on the import\n', 'export-findings.md': '# What the export does with an empty date\n\nIt writes an empty cell, which the import then dropped.\n', 'release-2.4.md': '# Acme 2.4\n', 'release-steps.md': '# Release steps\n' })) writeFileSync(join(acme, 'docs', name), content);
+      for (const [name, content] of Object.entries({ 'import-notes.md': '# Notes on the import\n', 'rows-lost.csv': 'file,rows\nmonday.csv,31\ntuesday.csv,12\n', 'export-findings.md': '# What the export does with an empty date\n\nIt writes an empty cell, which the import then dropped.\n', 'release-2.4.md': '# Acme 2.4\n', 'release-steps.md': '# Release steps\n' })) writeFileSync(join(acme, 'docs', name), content);
       writeFileSync(join(acme, 'docs/no-date-rows.png'), picture());
+      const settings = join(claudeConfigDir, '.claude.json');
+      const kept = existsSync(settings) ? (JSON.parse(readFileSync(settings, 'utf8')) as { projects?: Frame }) : {};
+      writeFileSync(settings, JSON.stringify({ ...kept, projects: { ...kept.projects, [acme]: { hasTrustDialogAccepted: true } } }));
       const steps = join(claudeConfigDir, 'tasks', engineOf(WORKING));
       mkdirSync(steps, { recursive: true });
       STEPS.forEach(([subject, activeForm], i) => writeFileSync(join(steps, `${i + 1}.json`), JSON.stringify({ id: String(i + 1), subject, description: subject, activeForm, status: i < 3 ? 'completed' : i === 3 ? 'in_progress' : 'pending', blocks: [], blockedBy: [] })));
@@ -520,7 +529,7 @@ export function cardsScene(): CardsScene {
         for (const [id, text] of Object.entries(OUTPUT)) writeFileSync(output(id), text);
         const { story, prompts } = tell(engineOf(title), { cwd: acme, output });
         value(await invoke(page, 'session.rename', { appSessionId, title })); // a replay binds an engine id of its own, and leaves the transcript's title behind
-        await launchReady(page, appSessionId, story.save(join(root, `${randomUUID()}.jsonl`)), { cwd: acme });
+        await launchReady(page, appSessionId, story.save(join(root, `${randomUUID()}.jsonl`)), { cwd: acme, gateway: 'direct' });
         const ended = async () => value(await invoke(page, 'session.events', { appSessionId, afterSeq: null, limit: null })).events.filter(({ kind }) => kind === 'turn.ended').length;
         for (const [i, content] of prompts.entries()) {
           const before = await ended();

@@ -15,6 +15,8 @@ import { addressOf } from '../src/shared/machine/address';
 import { REMOTE_ACT_PENDING_MS } from '../src/shared/machine/remote-pending';
 import { invoke, value } from './support/c7-replay';
 import { cardsScene, FINISHED, GONE, NEEDS, QUIET, WORKING, type CardsScene } from './support/cards-scene';
+import { turnEndRecords } from './support/lane-a';
+import type { PlaneRow } from './support/fake-sminos';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { clearToasts } from './support/maws-tools';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
@@ -28,7 +30,10 @@ const wanted = (name: string) => ONLY === null || ONLY.includes(name);
 
 const cards = (page: Page) => page.getByRole('group', { name: 'Session cards', exact: true }).filter({ visible: true });
 const card = (page: Page, name: string) => cards(page).getByRole('region', { name, exact: true });
-const away = (page: Page) => page.mouse.move(720, 12);
+const away = async (page: Page) => {
+  await page.mouse.move(120, 720); // the sidebar's empty foot, over nothing
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+};
 async function show(page: Page, title: string) {
   await (await sidebarRow(page, title)).click();
   await showView(page, 'Attention');
@@ -41,14 +46,22 @@ async function open(page: Page, name: 'Environment' | 'Context', opened: boolean
 
 const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene): Promise<void> }[] = [
   {
+    // GitHub has answered nothing since the app started, so the card has nothing to go on
+    name: 'states-could-not-read',
+    draw: async (page, scene) => {
+      await show(page, QUIET);
+      await expect(card(page, 'Pull requests')).toContainText('GitHub could not be read', { timeout: 60_000 });
+      scene.offline(false);
+    },
+  },
+  {
     name: 'working',
     draw: async (page) => {
       await show(page, WORKING);
       await expect(card(page, 'Agents')).toContainText('Review the parser');
       await expect(card(page, 'Made')).toContainText('Import timing, before and after');
       await expect(card(page, 'Pull requests')).toContainText('checks running', { ignoreCase: true });
-      const watch = card(page, 'Background').getByRole('button', { name: /^npm test --watch/ });
-      await watch.click();
+      await card(page, 'Background').getByRole('button', { name: /^npm test --watch/ }).click();
       await expect(card(page, 'Background').locator('[data-part="output"]')).toContainText('closes on stop');
     },
   },
@@ -83,10 +96,17 @@ const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene
     },
   },
   {
+    name: 'finished-failed-output',
+    draw: async (page) => {
+      await card(page, 'Background').getByRole('button', { name: /^npm run bundle-size/ }).click();
+      await expect(card(page, 'Background').locator('[data-part="output"]')).toContainText('over the 800 kB limit');
+    },
+  },
+  {
     name: 'beside',
     draw: async (page) => {
       await show(page, WORKING);
-      await cards(page).getByRole('button', { name: /^Step 4 of 9/ }).click();
+      await cards(page).getByRole('button', { name: /^Step 4 of 9: Keeping/ }).click();
       await expect(sideColumn(page)).toBeVisible();
       await expect(sessionCards(page)).toBeVisible();
     },
@@ -125,21 +145,24 @@ const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene
     },
   },
   {
-    name: 'states-nothing-and-could-not-read',
+    name: 'states-as-of',
     draw: async (page, scene) => {
       await hideTabs(page);
       scene.offline(true);
       await show(page, QUIET);
-      await expect(card(page, 'Pull requests')).toContainText(/could not|couldn’t|offline/i);
+      await expect(card(page, 'Pull requests')).toContainText('GitHub could not be reached', { timeout: 60_000 });
     },
   },
   {
     name: 'states-folder-gone',
     draw: async (page, scene) => {
       scene.offline(false);
+      await show(page, GONE);
+      await show(page, QUIET);
       scene.vanish();
       await show(page, GONE);
       await open(page, 'Environment', true);
+      await expect(card(page, 'Environment').getByTestId('card-gone')).toBeVisible({ timeout: 60_000 });
     },
   },
   {
@@ -181,40 +204,37 @@ async function sideOf(page: Page) {
   }, SIDE);
 }
 
-async function picture(maws: MawsLaunch, name: string, width = 1440, height = 900) {
+async function picture(maws: MawsLaunch, name: string) {
   const { page } = maws;
   for (const theme of ['light', 'dark'] as const) {
     value(await invoke(page, 'settings.set', { theme }));
     await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
     await page.waitForTimeout(400);
     await drawn(page);
-    await page.screenshot({ path: join(OUT, `${name}-${theme}-window.png`), scale: 'css', animations: 'disabled' });
     const list = cards(page);
+    if (await list.count()) await list.first().evaluate((one) => one.scrollTo({ top: 0 }));
+    await drawn(page);
     const scrolls = (await list.count()) > 0 && await list.first().evaluate((one) => one.scrollHeight > one.clientHeight + 4);
+    await page.screenshot({ path: join(OUT, `${name}-${theme}-window.png`), scale: 'css', animations: 'disabled' });
     const clip = await sideOf(page);
-    await twice(page, width, height, async () => {
-      await page.screenshot({ path: join(OUT, `${name}-${theme}-side.png`), scale: 'device', animations: 'disabled', clip });
-      if (!scrolls) return;
-      await list.first().evaluate((one) => one.scrollTo({ top: one.scrollHeight }));
-      await drawn(page);
-      await page.screenshot({ path: join(OUT, `${name}-${theme}-side-end.png`), scale: 'device', animations: 'disabled', clip });
-      await list.first().evaluate((one) => one.scrollTo({ top: 0 }));
-    });
+    await twice(page, `${name}-${theme}-side`, clip);
+    if (!scrolls) continue;
+    await list.first().evaluate((one) => one.scrollTo({ top: one.scrollHeight }));
+    await drawn(page);
+    await twice(page, `${name}-${theme}-side-end`, clip);
+    await list.first().evaluate((one) => one.scrollTo({ top: 0 }));
   }
 }
 
-// A hosted Mac's display has one pixel to a point: the page is drawn at two for the length of `take`.
-async function twice(page: Page, width: number, height: number, take: () => Promise<void>) {
-  if ((await page.evaluate(() => window.devicePixelRatio)) === 2) return take();
+// A hosted Mac's display has one pixel to a point, so the page itself is asked to draw this part at two.
+async function twice(page: Page, name: string, clip: { x: number; y: number; width: number; height: number }) {
   const session = await page.context().newCDPSession(page);
-  await session.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false });
-  await drawn(page);
   try {
-    await take();
+    const scale = 2 / (await page.evaluate(() => window.devicePixelRatio));
+    const { data } = await session.send('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale } });
+    writeFileSync(join(OUT, `${name}.png`), Buffer.from(data, 'base64'));
   } finally {
-    await session.send('Emulation.clearDeviceMetricsOverride');
     await session.detach();
-    await drawn(page);
   }
 }
 
@@ -227,11 +247,12 @@ test('the cards of a session, pictured', async () => {
   const scene = cardsScene();
   const failed: string[] = [];
   try {
-    const maws = await launchMaws({ env: { ...scene.env, MAWS_E2E_FOREGROUND: '0' }, prepare: scene.prepare });
+    const maws = await launchMaws({ env: { ...scene.env, MAWS_E2E_FOREGROUND: '0' }, prepare: scene.prepare, appKitDefaults: { AppleShowScrollBars: 'WhenScrolling' } });
     const { page } = maws;
     try {
       await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setFocusable(false));
       await resize(maws, 1440, 900);
+      scene.offline(true);
       try {
         await scene.open(page);
       } catch (error) {
@@ -245,7 +266,7 @@ test('the cards of a session, pictured', async () => {
           await draw(page, scene);
           await clearToasts(page);
           await away(page);
-          await picture(maws, name, width);
+          await picture(maws, name);
         } catch (error) {
           failed.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
           console.log(`[cards] ${failed.at(-1)}`);
@@ -282,12 +303,13 @@ test('the cards of a session on a machine that is away, pictured', async () => {
     git('commit', '-q', '-m', 'Start');
     const line = (n: number, type: 'user' | 'assistant', text: string) => ({
       parentUuid: n === 1 ? null : `c1c1c1c1-0000-4000-8000-${String(n - 1).padStart(12, '0')}`, isSidechain: false, type, uuid: `c1c1c1c1-0000-4000-8000-${String(n).padStart(12, '0')}`, timestamp: new Date(Date.now() - (20 - n) * 60_000).toISOString(), sessionId: FAR.engine, cwd: checkout, version: '2.1.337',
-      message: type === 'user' ? { role: 'user', content: text } : { id: `msg_far${n}`, role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } },
+      message: type === 'user' ? { role: 'user', content: text } : { id: `msg_far${n}`, role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 2, cache_creation_input_tokens: 4_000, cache_read_input_tokens: 118_000, output_tokens: 24 } },
     });
     const rows = [line(1, 'user', 'Did last night’s import keep every row?'), line(2, 'assistant', 'It did: 48,000 rows in, 48,000 out.')];
-    scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, b: { prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, FAR.engine, rows) } });
-    scene.sminos.laneA(PROJECT, { engine: FAR.engine, title: FAR.title, cwd: checkout, owners: [scene.member], launch: FAR.launch, main: rows, agents: {}, subagents: [] });
-    a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'workbench', MAWS_E2E_FOREGROUND: '0' } });
+    const said = [...rows, ...turnEndRecords(FAR.engine, checkout, rows[1]!.uuid, rows[1]!.timestamp)] as PlaneRow[];
+    scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, b: { prepare: ({ claudeConfigDir }) => void seedTranscript(claudeConfigDir, checkout, FAR.engine, said) } });
+    const plane = scene.sminos.laneA(PROJECT, { engine: FAR.engine, title: FAR.title, cwd: checkout, owners: [scene.member], launch: FAR.launch, main: said, agents: {}, subagents: [] });
+    a = await launchMaws({ userData: aUserData, appKitDefaults: { AppleShowScrollBars: 'WhenScrolling' }, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'workbench', MAWS_E2E_FOREGROUND: '0' } });
     const { page } = a;
     const { ref } = scene.b;
     const state = async () => value(await invoke(page, 'machines.list', undefined)).machines.find((one) => one.ref === ref)?.state ?? null;
@@ -304,6 +326,8 @@ test('the cards of a session on a machine that is away, pictured', async () => {
     }).toPass({ timeout: 60_000 });
     await expect(page.locator('[data-region="main"]').getByText('48,000 out').first()).toBeVisible({ timeout: 60_000 });
     await expect(cards(page)).toContainText('feature/import', { timeout: 60_000 });
+    plane.presence({ status: 'idle' }); // its turn is over
+    await expect(card(page, 'Now')).toContainText('Finished', { timeout: 30_000 }).catch(() => undefined);
     await away(page);
     await picture(a, 'other-machine');
     await scene.b.stop();
