@@ -1,16 +1,15 @@
-// Keep visible tabs distinct from the unselected target: opening the subject
+// Keep the sessions left open distinct from the unselected target: opening the subject
 // for setup would invalidate a cold observation.
 import { join } from 'node:path';
-import { expect } from '@playwright/test';
 import type { Cell } from '../../../test/support/rw/scenarios';
-import { activeMainTab, mainTabs } from '../shell';
 import { openApp, prepareApp, runApp } from './app';
-import { create, row } from './app-session';
+import { create } from './app-session';
 import { createBrowserSession, depthHost, runDepth } from './depth';
 import { openTerminal, runTerminal } from './terminal';
 import type { Native } from './native';
 import { revokedOffline } from './revoked';
 import { enrollSilent } from './machine-silent';
+import { openWarm, warmed } from './warm';
 import type { Driver } from './rig';
 
 export function prepare(scratch:string,cell:Cell,barrier:string) {
@@ -27,14 +26,13 @@ export function prepare(scratch:string,cell:Cell,barrier:string) {
 const busy = new WeakMap<Native,string>();
 
 export async function warm(n:Native) {
-  const {cell,app:{page}} = n;
+  const {cell} = n;
   const kind = cell.scene.id.split('/')[1];
   const terminal = cell.scene.owner === 'A' || cell.scene.id === 'peer/open';
   const sessionless = cell.scene.owner === 'folder' || cell.protocol === 'machine' && kind !== 'upload';
   const aCount = 10 - Number(terminal);
   const extra = ['notice','wake-attention','settle'].includes(kind);
   const bCount = 10 - Number(!terminal && !sessionless) - Number(extra && !terminal);
-  const tabs = mainTabs(page).locator('[role="tab"][data-tab-id^="session:"]');
   const openA = cell.protocol === 'agent-browser' ? 10 : 5;
   const engines = new Set<string>();
   for (let i=0;i<aCount;i++) {
@@ -53,11 +51,10 @@ export async function warm(n:Native) {
     engines.add(s.id);
     if (i === 0) busy.set(n,s.id);
     if (i < 10-openA) {
-      await (await row(n,s)).click({modifiers:['Meta']});
-      await expect(activeMainTab(page)).toHaveAttribute('data-tab-id','session:'+s.address);
+      await openWarm(n,s,'B');
     }
   }
-  await expect(tabs).toHaveCount(10);
+  await warmed(n);
   if (engines.size !== aCount+bCount) throw new Error('overlapping background sessions');
 }
 

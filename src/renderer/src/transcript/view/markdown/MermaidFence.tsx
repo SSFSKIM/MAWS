@@ -22,7 +22,8 @@ import { Streamdown, type CustomRendererProps } from 'streamdown';
 import { DIAGRAM } from '../../model/copy';
 import { useTranscriptContext } from '../context';
 import { STREAMDOWN_OPTIONS } from './options';
-import { code, openFenceOf, useMermaidLoader, useMermaidPlugin } from './plugins';
+import { code, openFenceOf, useMermaidLoader, useMermaidPlugin, usePaletteDirective } from './plugins';
+import { useOwnLook } from '../../../ui/own-look'; // mod client repair, U6
 
 const CODE_ONLY = { code };
 const NO_PLUGINS = {};
@@ -61,6 +62,9 @@ function DrawnFence({ code: source, isIncomplete, meta: marked }: CustomRenderer
   const { complete, fenced } = fencedOf(source, isIncomplete, marked);
   useMermaidLoader(complete);
   const diagram = complete && mermaid !== null;
+  // mod client repair, U6: a plan's diagram keeps MAWS's colours, as the plan does
+  const palette = usePaletteDirective('data-own-look' in useOwnLook());
+  const drawn = palette === '' ? fenced : fencedOf(`${source}${palette}`, isIncomplete, marked).fenced;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const outcome = useOutcome(root, diagram ? source : null);
   useInlineDiagram(root);
@@ -70,7 +74,7 @@ function DrawnFence({ code: source, isIncomplete, meta: marked }: CustomRenderer
       {diagram && (
         <div ref={setRoot} className="transcript-mermaid-diagram">
           <Streamdown {...STREAMDOWN_OPTIONS} mode="static" plugins={withDiagrams} mermaid={FAILURE_MARKER}>
-            {fenced}
+            {drawn}
           </Streamdown>
         </div>
       )}

@@ -334,8 +334,7 @@ test('granted live dataset: the owner’s grant, Start and controls, the agent�
         await expect(board).toHaveAttribute('aria-selected', 'true');
         // UX wave U7b (O-40; §N): the sidebar's Artifacts opens the library as a page beside the sidebar
         // (main/artifacts.ts `openArtifacts`), not a tab. The dashboard's tab stays in front behind it, mounted and
-        // invisible, and nothing behind a page is on screen, so its live query stops; a plain session click would instead
-        // take the active tab's place (layout-model.ts `replaceActive`), closing it
+        // invisible, and nothing behind a page is on screen, so its live query stops
         await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
         await expect(pageRegion(page)).toHaveAttribute('data-destination', 'library');
         await expect(tab, 'the dashboard’s tab stays mounted behind the page').toHaveCount(1);
@@ -350,8 +349,8 @@ test('granted live dataset: the owner’s grant, Start and controls, the agent�
       });
 
       await test.step('8b. the panel showing the dashboard beside its session: hidden, no call; shown, one catch-up', async () => {
-        // the right panel follows the session the focused pane shows: the started session in a tab of its own (⌘-click,
-        // `openSession` with `how: 'tab'`), so the dashboard's tab stays open rather than being replaced
+        // session tabs (2026-12-22): the dashboard's tab is the home space's, no session shown, and the right sidebar is
+        // the shown space's, so the started session is opened here as a tab beside it (⌘-click, Binding 5)
         await (await sidebarRow(page, { appSessionId: engine.appSessionId })).click({ modifiers: ['Meta'] });
         await expect(tab.locator('.ds-doc').first()).toBeHidden();
         const shownAt = Date.now();

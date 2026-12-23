@@ -2,10 +2,12 @@
 // draft's restore and debounced write, history navigation, pasted and dropped files, the prefill intake, submission,
 // and the imperative handle the Composer drives. One controller per mounted Editor, created once; the component hands
 // it the latest props after every render, so the handlers Tiptap captured at creation always act on the current ones.
+import { closeHistory } from '@tiptap/pm/history';
 import { AllSelection, Selection, TextSelection, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Editor as TiptapEditor } from '@tiptap/react';
 import type { HistoryEntry } from '@shared/composer/history-entry';
+import type { TextRun } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { PickedFile } from '@shared/ipc/schema/layout';
@@ -25,13 +27,16 @@ import { createDraftWriter, docOfDraft, draftOf, isEmptyDoc, registerLiveDraft, 
 import type { EditorEnv } from './env';
 import { closeSuggestions, suggesting } from './extensions';
 import { findMatch, historyNavigation, matchPlace, recallDoc, recallEntries, recallLine, recallText, searchKeyOf, searchLine, type HistoryNav, type Recall } from './history';
+import { flatten, offsetAt, posAt } from '../live-edit/flat'; // mod client repair, U4
+import { LiveEdits } from '../live-edit/live-edit';
+import { painted } from '../live-edit/paint';
 import { classifyFile, classifyText, mentionPath, pathRefusal, type FileAction } from './paste';
 import { holdsBlock, pastedBlock, type AttachedBlock } from './pasted-block'; // UX wave U6b-5a
 import { UNREAD, type Unread } from './unread'; // UX wave U6b-5a
 import { classifyRemoteFile, PICKED_BY_PATH } from './remote-uploads'; // P5 O7 M4
 import { mentionLabel, prefillToDoc } from './recall';
 import { modeOf, plainTextOf, serializeDraft, type Serialized } from './serialize';
-import { FOLLOW_UP_PLACEHOLDER } from '../copy'; // the word cut (C2)
+import { FOLLOW_UP_PLACEHOLDER, TASK_PLACEHOLDER } from '../copy';
 import { submitSerialized } from './submit';
 
 // Where the draft lives: C4's `session.drafts.*` by default; C10's intent on an unstarted session (M4 passes it).
@@ -49,6 +54,7 @@ export interface DraftPort {
 // (a word or a chip), and none at the start of a line, after whitespace or after a line break (dictation's rule).
 export interface InsertOptions {
   separated?: boolean;
+  end?: boolean; // after all that is written, on lines of its own, wherever the caret is
 }
 
 // A submission is asked for one way (W10): Enter and ⌘Enter, and the Composer's Send, reach the caller's `onSubmit`
@@ -67,14 +73,15 @@ export interface EditorHandle {
   // composer store's attachment queue); whether the editor took them (false while busy, once unmounted, or once the
   // options' `signal` aborted, nothing added then)
   attachFiles(files: File[], options?: AttachOptions): Promise<boolean>;
+  addReference(label: string, text: string): boolean;
   restored(): Promise<void>; // P5 O7 M4: settles once this mount's stored draft is restored (or found empty)
   openSlash(): void; // the "+" menu's Slash commands: the palette at `/`
   openWidget(name: string, args?: string): boolean; // whether a widget is registered for the name (C11: `args`, default '')
-  // R2: the engine's prompt requests on a plugin's behalf: the box as it stands (its text as sent, the caret at its end:
-  // MAWS does not map the caret into the flattened text), a fill (`replace` the draft, `append` after it, `insert` at
+  // R2: the engine's prompt requests on a plugin's behalf: the box as it stands (its text as sent, and the
+  // caret in it), a fill (`replace` the draft, `append` after it, `insert` at
   // the caret), and the placeholder redrawn after the suggestion changed
   promptBox(): { text: string; cursor: number };
-  fill(text: string, mode: 'replace' | 'append' | 'insert'): boolean; // false while the draft is locked or disabled
+  fill(text: string, mode: 'replace' | 'append' | 'insert', dress?: { cursor?: number; runs?: readonly TextRun[] }): boolean; // false while the draft is locked or disabled
   refreshPlaceholder(): void;
   // UX wave U4a (M3; Interfaces F): an empty box takes the document, the caret at its end; false, and nothing changed,
   // when the box holds text or a submission is in flight (the composer refuses it while a card holds the box)
@@ -141,6 +148,7 @@ export interface ControllerInputs {
   // P5 O7 M4 (fix wave 1): whether the @-menu offers this Mac's files (false: the chat is to start on another machine,
   // where none of them can be read)
   searchesFiles?: boolean;
+  tellsMods?: boolean; // mod client repair, U4: the session's message box, whose edits its mods hear (`prompt.edit`)
 }
 
 // The component's state the controller sets.
@@ -246,6 +254,7 @@ export class EditorController {
   // puts back
   private search: { query: string; at: number | null; texts: string[]; draft: ComposerDoc } | null = null;
   private dictation: Dictation | null = null; // E9: the open sink, if any
+  private liveEdits: LiveEdits | null = null; // mod client repair, U4
   // P2-B M6: whether the selection is a caret the human left: the editor lost focus since its document was last set
   // while unfocused. A dialog widget's insertion (C11's insertComposerText, "Use in chat") runs while the dialog holds
   // the keyboard, and lands there, not at the end.
@@ -302,10 +311,15 @@ export class EditorController {
   update(inputs: ControllerInputs): void {
     const before = this.inputs.uploadsTo ?? null;
     const hadTranscript = this.inputs.hasTranscript;
+    const commandsChanged = this.inputs.catalog !== inputs.catalog || this.inputs.widgets !== inputs.widgets;
     this.inputs = inputs;
     // the word cut (C2): the empty box's words follow the transcript appearing (an existing session's history arriving
     // after the editor mounted) or going, which nothing else redraws
     if (hadTranscript !== inputs.hasTranscript && this.editor && !this.editor.isDestroyed) this.editor.view.dispatch(this.editor.state.tr.setMeta('placeholder', true));
+    // A late catalogue can change the decoration of a restored command without any typing or draft write.
+    else if (commandsChanged && this.editor && !this.editor.isDestroyed && this.editor.state.doc.firstChild?.firstChild?.text?.startsWith('/')) {
+      this.editor.view.updateState(this.editor.state);
+    }
     // P5 O7 M4 (fix wave 1): the chat is now to run on another machine: a local drop's mention becomes its upload
     const after = inputs.uploadsTo ?? null;
     if (before === null && after !== null && this.heldDrops.size > 0) {
@@ -329,7 +343,7 @@ export class EditorController {
       catalog: catalog ?? EMPTY_CATALOG,
       widgets,
       searchesFiles: this.inputs.searchesFiles ?? true, // P5 O7 M4
-      placeholder: this.inputs.suggestion ?? this.inputs.placeholder ?? (hasTranscript ? FOLLOW_UP_PLACEHOLDER : ''), // R2: a plugin's suggestion; UX wave U4a: the turn's; the word cut (C2): an empty new chat's box says nothing
+      placeholder: this.inputs.suggestion ?? this.inputs.placeholder ?? (hasTranscript ? FOLLOW_UP_PLACEHOLDER : TASK_PLACEHOLDER),
       files: (files, at) => void this.addFiles(files, at),
       pasteText: (text) => this.pasteText(text),
       openWidget: (name, args) => void this.openWidget(name, args),
@@ -427,6 +441,7 @@ export class EditorController {
   // The draft is restored unless something was typed or prefilled first; a pending write is flushed on unmount.
   mount(): () => void {
     this.live = true;
+    this.loaded = false;
     const lifetime = ++this.lifetime;
     const revision = this.revision;
     const off = registerLiveDraft(this.inputs.appSessionId, () => this.loaded || this.revision > 0 ? this.editor?.getJSON() : undefined);
@@ -453,7 +468,19 @@ export class EditorController {
       this.loaded = true;
     });
     void this.refreshHistory();
+    if (this.inputs.tellsMods && this.editor) {
+      this.liveEdits = new LiveEdits({
+        client: this.client,
+        appSessionId: this.inputs.appSessionId,
+        editor: this.editor,
+        isApp: () => this.silent || this.replacing,
+        isHeld: () => this.busy || submissions.has(this.inputs.appSessionId) || this.inputs.disabled !== null || this.dictation !== null || this.search !== null || this.nav.index !== null,
+        put: (tr) => this.byApp(() => this.editor!.view.dispatch(tr)),
+      });
+    }
     return () => {
+      this.liveEdits?.stop();
+      this.liveEdits = null;
       this.endDictation('remove'); // E9: before the flush, so the draft keeps no provisional words
       this.live = false;
       this.leaving.forEach((left) => left());
@@ -627,6 +654,17 @@ export class EditorController {
     }
     this.takePrefill();
     drainComposerAttachments(this.inputs.appSessionId); // P3-G: what the queue held while this composer was busy, after a prefill (it adds to the document)
+  }
+
+  // Mod client repair, U4: a change of the document that is no edit of the person's, its words kept as the draft all the same
+  private byApp(change: () => void): void {
+    const { replacing } = this;
+    this.replacing = true;
+    try {
+      change();
+    } finally {
+      this.replacing = replacing;
+    }
   }
 
   // Replaces the document; with a caret, also places it and focuses the editor at once. Tiptap's focus command waits a
@@ -1091,6 +1129,16 @@ export class EditorController {
   }
 
 
+  // Mod client repair, U4: the caret a fill asked for, an offset into the whole draft it left, and the paint over its words
+  private dressFill(text: string, mode: 'replace' | 'append' | 'insert', cursor: number | undefined, runs: readonly TextRun[]): void {
+    const { state, view } = this.editor!;
+    const flat = flatten(state.doc);
+    const from = Math.max(0, (mode === 'append' ? flat.text.length : offsetAt(flat, state.selection.head)) - text.length);
+    const tr = painted(state.tr, flat, runs.map((run) => ({ ...run, start: run.start + from, end: run.end + from })));
+    if (cursor !== undefined) tr.setSelection(TextSelection.create(state.doc, posAt(flat, cursor)));
+    this.byApp(() => view.dispatch(tr));
+  }
+
   handle(): EditorHandle {
     const editor = () => this.editor!;
     return {
@@ -1124,7 +1172,11 @@ export class EditorController {
       submit: (when) => void this.submit(when),
       insertText: (text, options) => {
         if (this.busy) return;
-        const at = editor().isFocused ? editor().chain() : editor().chain().focus(this.caretLeft ? null : 'end'); // `null`: the kept selection
+        const at = options?.end ? editor().chain().focus('end') : editor().isFocused ? editor().chain() : editor().chain().focus(this.caretLeft ? null : 'end'); // `null`: the kept selection
+        if (options?.end) {
+          at.insertContent(inlineContent(isEmptyDoc(editor().getJSON()) ? text : `\n\n${text}`)).run();
+          return;
+        }
         // board ticket 739: text nodes and hard breaks, never a string the editor would parse as markup (ticket 733a: its
         // writer checked these bytes, and a parse would decode entities and break lines after the check)
         if (!options?.separated) {
@@ -1160,21 +1212,43 @@ export class EditorController {
         }
       },
       attachFiles: (files, options) => this.attachFromOutside(files, options?.signal), // P3-G
+      addReference: (label, text) => {
+        // Only the live, ordinary draft the user can see. No pending edit that could arrive after a send.
+        const current = this.editor;
+        if (!this.live || !this.loaded || this.unread || !current || current.isDestroyed || !current.isEditable || current.view.composing) return false;
+        const { appSessionId, disabled, sessionId, cwd } = this.inputs;
+        if (disabled !== null || this.busy || this.submitAfterConverting || this.converting || submissions.has(appSessionId)) return false;
+        if (this.dictation || this.search || this.nav.index !== null) return false;
+        const message = serializeDraft(current.getJSON(), { sessionId, cwd });
+        if (message.mode !== 'send' || /^\s*[!#/]/.test(message.display)) return false;
+        // A named text atom keeps the locator inert, inspectable and transferable using the normal draft format.
+        const { state, view } = current;
+        const end = Selection.atEnd(state.doc).to;
+        const chip = state.schema.nodeFromJSON(pastedBlock(text, atomId('reference'), label));
+        const tr = closeHistory(state.tr).insert(end, chip);
+        view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end + chip.nodeSize)).scrollIntoView());
+        view.focus();
+        return true;
+      },
       restored: () => this.restoring, // P5 O7 M4
       openSlash: () => { if (!this.busy) editor().chain().focus().insertContentAt(1, '/').run(); },
       openWidget: (name, args = '' /* C11: the argument a widget opens with */) => this.openWidget(name, args),
       // R2
       promptBox: () => {
         const text = serializeDraft(editor().getJSON(), { sessionId: this.inputs.sessionId, cwd: this.inputs.cwd }).display;
-        return { text, cursor: text.length };
+        const { doc, selection } = editor().state;
+        return { text, cursor: Math.min(text.length, offsetAt(flatten(doc), selection.head)) };
       },
-      fill: (text, mode) => {
+      fill: (text, mode, { cursor, runs } = {}) => {
         // UX wave U6e (ticket 675): nor while a Send waits for a drop's conversion, whose serialise would carry the fill
         if (this.busy || this.submitAfterConverting || submissions.has(this.inputs.appSessionId) || this.inputs.disabled !== null) return false;
         this.revision += 1; // even replacing an empty box with empty text supersedes a pending draft restore
         if (mode === 'replace') this.setDoc(textDoc(text), { silently: false, caret: 'end', edit: true });
-        else if (mode === 'append') editor().chain().focus('end').insertContent(inlineContent(text)).run();
-        else editor().chain().focus().insertContent(inlineContent(text)).run();
+        else {
+          this.byApp(() => editor().chain().focus(mode === 'append' ? 'end' : null).insertContent(inlineContent(text)).run());
+          this.inputs.onEdit?.(editor().getJSON());
+        }
+        if (cursor !== undefined || runs) this.dressFill(text, mode, cursor, runs ?? []);
         return true;
       },
       refreshPlaceholder: () => {

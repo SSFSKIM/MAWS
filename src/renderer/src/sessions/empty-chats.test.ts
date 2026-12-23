@@ -14,15 +14,16 @@ import { registerLiveDraft } from '../composer/editor/drafts';
 import { ipc } from '../ipc/client';
 import { currentTabRetention, newChat, registerEmptyChats, registerSessionCreator } from '../keymap/actions-runtime';
 import { prefillComposer, queueComposerAttachment, resetComposerStore } from '../stores/composer';
-import { createLayoutStore, frontOf, useLayout } from '../stores/layout';
+import { createLayoutStore, frontOf, storedLayout, useLayout } from '../stores/layout';
 import { allTabs } from '../stores/layout-model';
+import { heldTabs } from '../stores/spaces';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { preloadOf } from '../test-support/preload-of';
 import { ID, intent, MESSAGE, putIntent, REPO, resetSetupStore, resources, trustState } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
 import { connectSessions, createUnstartedSession } from './connect';
-import { discardEmptyChat, isEmptyChat, isEmptyIntent, patchIntent } from './setup-actions';
+import { discardEmptyChat, isBlankChat, isEmptyChat, isEmptyIntent, patchIntent } from './setup-actions';
 import { useSetup } from './store';
 
 const T1 = '2026-09-29T10:00:01.000Z';
@@ -168,7 +169,7 @@ describe('an empty chat, with what waits outside its intent', () => {
   });
 
   // the reviewer's sequence: a New chat for another project is slow; the person types into the empty chat in front and
-  // turns to another tab, which flushes the draft; the creation then answers before the draft's write
+  // goes to another session, which flushes the draft; the creation then answers before the draft's write
   it('is not closed by a late New chat while its draft’s write is on the way', async () => {
     const P = at('proj-here' as ProjectId);
     const Q = at('proj-second' as ProjectId);
@@ -177,7 +178,7 @@ describe('an empty chat, with what waits outside its intent', () => {
     fake = fakeClient({ 'session.intent.discard': { leftover: null } });
     window.maws = preloadOf(fake);
     useSessions.setState({ projects: new Map([[P, project(P, 0)], [Q, project(Q, 1)]]), records: new Map([[X, record(X, { projectId: P })]]) });
-    const offs = [registerEmptyChats({ isEmpty: isEmptyChat, discard: discardEmptyChat })];
+    const offs = [registerEmptyChats({ isEmpty: isEmptyChat, isBlank: isBlankChat, discard: discardEmptyChat })];
     let answer!: (id: AppSessionId | null) => void;
     offs.push(registerSessionCreator(() => new Promise((resolve) => (answer = resolve))));
     try {
@@ -187,11 +188,11 @@ describe('an empty chat, with what waits outside its intent', () => {
       useLayout.getState().openTab({ kind: 'session', appSessionId: A });
       const press = newChat({ row: P });
       const writing = patchIntent(A, { draft: draft(text('keep this')) }); // the editor's cleanup flushes the draft
-      useLayout.getState().activateTab(tabId({ kind: 'session', appSessionId: X })); // and the person turned to another tab
+      useLayout.getState().openSession(X); // and the person went to another session
       await act(async () => answer(NEW));
       await act(async () => expect(await press).toBe(NEW));
       expect(fake.invoked('session.intent.discard')).toEqual([]);
-      expect(allTabs(useLayout.getState().main).map((t) => t.id)).toContain(tabId({ kind: 'session', appSessionId: A }));
+      expect(useLayout.getState().spaces.has(A)).toBe(true);
       expect(frontOf(useLayout.getState())).toBe(tabId({ kind: 'session', appSessionId: X }));
       await fake.reply('session.intent.patch', intent({ projectId: 'proj-second' as ProjectId, draft: draft(text('keep this')), updatedAt: T1 }));
       await writing;
@@ -222,14 +223,16 @@ describe('the discard New chat asks for', () => {
   });
 });
 
-// Q1: the intents main holds at launch; an empty chat's is discarded before the layout hydrates, so its tab is dropped.
+// Q1: the intents main holds at launch; an empty chat's is discarded before the layout hydrates, so its space is dropped.
 describe('an empty New chat at a relaunch', () => {
   const kept = holding.map(([, over], i) => intent({ appSessionId: `4444444${i.toString(16)}-4444-4444-8444-444444444444` as AppSessionId, ...over }));
   const strip = (ids: AppSessionId[]): Strip => ({ ...EMPTY_STRIP, panes: [{ tabs: ids.map((id) => ({ id: tabId({ kind: 'session', appSessionId: id }), kind: 'session', appSessionId: id, pinned: false })), activeTabId: tabId({ kind: 'session', appSessionId: ids[0] }) }] });
 
-  // `held`: main's answer to the discard waits for the test
-  async function relaunch(mode: 'index' | 'scenario', { held = false } = {}) {
+  // `held`: main's answer to the discard waits for the test; `file`: the stored layout
+  async function relaunch(mode: 'index' | 'scenario', { held = false, file = {} as Record<string, unknown> } = {}) {
     fake = fakeClient({
+      'layout.list': { keys: Object.keys(file) },
+      'layout.get': ({ key }: { key: string }) => ({ value: file[key] ?? null }),
       'session.launchMode': { mode },
       'session.intent.list': { intents: [intent(), ...kept] },
       'session.deletions.list': { manifests: [] },
@@ -243,13 +246,59 @@ describe('an empty New chat at a relaunch', () => {
     return disconnect;
   }
 
+  // The chat's space as this build stores it, with what `beside` puts there; `older`: those keys alone the build before spaces reads.
+  const terminal = { id: 'terminal:1', kind: 'tool' as const, toolId: 'terminal', pinned: false };
+  function spaceWith(beside: (store: ReturnType<typeof createLayoutStore>) => void, { older = false } = {}): Record<string, unknown> {
+    const store = createLayoutStore();
+    store.setState({ hydrated: true });
+    store.getState().openSession(A);
+    beside(store);
+    return Object.fromEntries([...storedLayout(store.getState())].filter(([key, value]) => value !== null && !(older && key.startsWith('space'))));
+  }
+  const inPlace = (place: 'main' | 'side') => (store: ReturnType<typeof createLayoutStore>) => store.getState().placeTab(A, terminal, { place }, true);
+
+  it.each([
+    ['a terminal in its right sidebar', spaceWith(inPlace('side'))],
+    ['a terminal in its main area', spaceWith(inPlace('main'))],
+    ['a terminal in its right sidebar, stored by the build before spaces', spaceWith(inPlace('side'), { older: true })],
+    ['its conversation open in another session’s space', spaceWith((store) => { store.getState().openSession(at(OTHER)); store.getState().openSession(A, { here: true }); })],
+    ['a space this build cannot read', { ...spaceWith(() => {}), [`space.${A}`]: { version: 2 } }],
+  ])('keeps an empty chat with %s, and its tab', async (_what, file) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const disconnect = await relaunch('index', { file });
+    try {
+      await expect(currentTabRetention()!.ready).resolves.toBe(true);
+      expect(fake.invoked('session.intent.discard')).toEqual([]);
+      const store = createLayoutStore();
+      await store.getState().hydrate(ipc, (id) => id === at(OTHER) || currentTabRetention()!.retains(id));
+      expect(heldTabs(store.getState()).map(({ tab }) => tab.id)).toContain(tabId({ kind: 'session', appSessionId: A }));
+    } finally {
+      act(() => disconnect());
+      warn.mockRestore();
+    }
+  });
+
+  it('does not count what is shown in every session as the chat’s', async () => {
+    const file = spaceWith((store) => {
+      inPlace('side')(store);
+      store.getState().setPanelTabPinned(A, terminal.id, true);
+    });
+    const disconnect = await relaunch('index', { file });
+    try {
+      await expect(currentTabRetention()!.ready).resolves.toBe(true);
+      expect(fake.invoked('session.intent.discard')).toEqual([{ appSessionId: ID }]);
+    } finally {
+      act(() => disconnect());
+    }
+  });
+
   // what hydration keeps of a stored strip that holds every one of them, with the registered retention as the shell asks it
   async function hydrated(): Promise<string[]> {
     const ids = [A, ...kept.map((i) => at(i.appSessionId))];
     const layout = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? storedMain(strip(ids)) : null }) });
     const store = createLayoutStore();
     await store.getState().hydrate(layout.client, (id) => currentTabRetention()!.retains(id));
-    return allTabs(store.getState().main).map((t) => t.id);
+    return heldTabs(store.getState()).map(({ tab }) => tab.id);
   }
 
   it('discards an empty chat’s intent at the first snapshot, so its tab is gone after hydration; every chat that holds something comes back', async () => {
@@ -293,6 +342,22 @@ describe('an empty New chat at a relaunch', () => {
     }
   });
 
+  // The attention sidebar: a session started from a project's list has no space until its start needs one
+  it('gives a chat whose first message never went, and which no list shows, its space back, not shown', async () => {
+    const disconnect = await relaunch('index');
+    try {
+      await act(async () => {
+        useLayout.setState({ hydrated: true });
+        useSessions.setState({ loaded: true });
+      });
+      const unsent = kept[holding.findIndex(([what]) => what === 'a held first message')]!;
+      expect(useLayout.getState().shown).toBeNull();
+      expect(heldTabs(useLayout.getState()).map(({ tab }) => tab.id)).toEqual([tabId({ kind: 'session', appSessionId: at(unsent.appSessionId) })]);
+    } finally {
+      act(() => disconnect());
+    }
+  });
+
   it('discards nothing in launch mode scenario', async () => {
     const disconnect = await relaunch('scenario');
     try {
@@ -320,6 +385,8 @@ describe('a New chat pressed while the relaunch snapshot is out', () => {
       'session.launchMode': { mode },
       'session.deletions.list': { manifests: [] },
       'session.intent.discard': { leftover: null },
+      'layout.list': { keys: [] },
+      'layout.get': { value: null },
       ...(create && { 'session.create': { appSessionId: MADE, intent: intent({ appSessionId: MADE }) } }),
     });
     window.maws = preloadOf(fake);

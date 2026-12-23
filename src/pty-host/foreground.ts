@@ -34,6 +34,18 @@ export async function foregroundOf(target: ForegroundTarget, run: ProbeRunner = 
   return { process, busy: process !== null && process !== basename(target.shell) };
 }
 
+// Whether the shell is all that is left in its terminal: it holds the foreground, it has no child (a background or a
+// stopped job is one), and nothing else is on its terminal (a job whose own parent has gone). False when that cannot be
+// read. Another question than `foregroundOf`'s, whose idle shell may have jobs behind it.
+export async function shellAlone(target: ForegroundTarget, run: ProbeRunner = runProbe): Promise<boolean> {
+  const [{ busy }, listed] = await Promise.all([foregroundOf(target, run), run('/bin/ps', ['-ax', '-o', 'pid=', '-o', 'ppid=', '-o', 'tty='])]);
+  if (busy || !listed || listed.code !== 0) return false;
+  const rows = listed.stdout.trim().split('\n').map((line) => line.trim().split(/\s+/));
+  const terminal = rows.find(([pid]) => pid === String(target.pid))?.[2];
+  if (terminal === undefined || terminal.startsWith('?')) return false;
+  return rows.every(([pid, parent, tty]) => pid === String(target.pid) || (parent !== String(target.pid) && tty !== terminal));
+}
+
 // The foreground process group of the shell's terminal (`ps`'s `tpgid`), or null when it cannot be read.
 async function foregroundGroup(pid: number, run: ProbeRunner): Promise<number | null> {
   const result = await run('/bin/ps', ['-o', 'tpgid=', '-p', String(pid)]);

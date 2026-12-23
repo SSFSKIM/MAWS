@@ -15,9 +15,9 @@ import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
 import { expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
-import { expectScreenReaderOnly } from './support/screen-reader-only'; // the word cut (W6)
+import { expectDrawn } from './support/screen-reader-only';
 import { sidebarRow } from './support/sidebar';
-import { activeMainTab, backToTabs, hideSurface, mainTab, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, pageTitle, sessionCard, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
+import { activeMainTab, backToTabs, hideSurface, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, pageTitle, sessionCard, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
 import { formatChord } from '../src/shared/keymap/chord'; // UX wave U6b-5a
 import { pointerOffToasts, zoomAct, zoomItemEnabled, zoomLineOf, zoomLines, zoomOfPage, zoomTo, type ZoomItem } from './support/zoom'; // UX wave U6b-5b
 
@@ -86,10 +86,10 @@ async function noReservedPanel(page: Page): Promise<void> {
 async function singleChromeRow(page: Page): Promise<void> {
   // Owner ruling: tabs share the window's chrome row, never a second full-width row below it.
   const chrome = page.locator('[data-chrome-tabs]');
-  await expect(chrome.getByRole('tablist', { name: 'Open tabs' })).toHaveCount(1);
-  await expect(main(page).getByRole('tablist', { name: 'Open tabs' })).toHaveCount(0);
+  await expect(chrome.getByRole('tablist', { name: 'Main space tabs' })).toHaveCount(1);
+  await expect(main(page).getByRole('tablist', { name: 'Main space tabs' })).toHaveCount(0);
   const header = await box(page.getByRole('banner'));
-  const strip = await box(chrome.getByRole('tablist', { name: 'Open tabs' }));
+  const strip = await box(chrome.getByRole('tablist', { name: 'Main space tabs' }));
   expect(strip.y).toBeGreaterThanOrEqual(header.y);
   expect(strip.y + strip.height).toBeLessThanOrEqual(header.y + header.height);
   expect((await box(main(page))).y).toBe(header.y + header.height);
@@ -109,7 +109,7 @@ async function settingsAddsNoTab(maws: MawsLaunch): Promise<void> {
   await expect(settingsDialog(maws.page)).toHaveCount(0);
 }
 async function openSession(page: Page): Promise<void> {
-  await expect(sidebar(page).locator('[data-kind="project"]').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
   await (await sidebarRow(page, 'Harness A')).click();
   await expect(page.locator('[data-chrome-tabs]').getByRole('tab', { name: 'Harness A', exact: true })).toHaveAttribute('aria-selected', 'true');
 }
@@ -294,7 +294,7 @@ test('Chrome: live Customize keeps scopes on the head’s two rows and loaded fe
       await chooseCustomize(page, { show: 'Plugins' }); // the sidebar opens All; the loaded line is Plugins'
       // UX wave U7b (O-40): Customize is a page; its name is the title bar's heading, and the content is measured against
       // the page's box. The word cut (W6): that heading is for a screen reader, drawn nowhere
-      await expectScreenReaderOnly(pageTitle(page).getByRole('heading', { level: 1, name: 'Customize', exact: true }), 'W6: Customize’s title is for a screen reader');
+      await expectDrawn(pageTitle(page).getByRole('heading', { level: 1, name: 'Customize', exact: true }), 'Customize draws its title');
       const header = customizeHead(page);
       const viewRow = header.locator('[data-customize-row="view"]');
       const showRow = header.locator('[data-customize-row="show"]');
@@ -545,8 +545,9 @@ test('U8b: a narrow strip shrinks the tabs not in view to icons, the rightmost f
     await page.getByRole('menuitem', { name: tool, exact: true }).click();
     await expect(sideColumn(page).getByRole('tab', { selected: true }), `${tool} from "+" comes into view`).toHaveAccessibleName(tool === 'Terminal' ? /^Terminal/ : tool);
   }
-  // a second terminal is a second tab of the strip, its own process; the first is kept and comes back as it was left
-  await expect.poll(() => tabTitles(page, 'upper')).toEqual(['Terminal', 'Session info', 'Background', 'Agents', 'Terminal']);
+  // a second terminal is a second tab of the strip, its own process; the first is kept and comes back as it was left. Two
+  // tabs of one tool are told apart by a number (session tabs, 2026-12-22)
+  await expect.poll(() => tabTitles(page, 'upper')).toEqual(['Terminal 1', 'Session info', 'Background', 'Agents', 'Terminal 2']);
   await expect(surface(page, 'terminal').locator('[data-terminal-id]')).toBeVisible({ timeout: 15_000 });
   await expect(surface(page, 'terminal').locator('[data-terminal-id]')).not.toHaveAttribute('data-terminal-id', firstTerminal!);
   await expect(page.getByRole('tablist', { name: 'terminal tabs' }), 'no strip inside a terminal').toHaveCount(0);
@@ -705,7 +706,11 @@ test('UX2: at 900 the sidebar yields; at 620 a surface is a dismissible sheet', 
   expect((await box(main(page))).width, 'the temporary sidebar overlays without squeezing main').toBe(beforeOverlay.width);
   await expect(page.getByRole('button', { name: 'Close sidebar overlay', exact: true })).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await shot(maws, info, 'narrow-sidebar-overlay');
-  await sidebar(page).getByRole('searchbox').focus();
+  const search = sidebar(page).getByRole('searchbox');
+  await search.fill('Harness');
+  await page.keyboard.press('Escape');
+  await expect(search, 'clear the filter before leaving the overlay').toBeFocused();
+  await expect(search).toHaveValue('');
   await page.keyboard.press('Escape');
   await expect(sidebar(page)).toHaveJSProperty('inert', true);
 
@@ -932,7 +937,32 @@ test('UX2: real Library document and deck editors use main without an empty pane
 });
 
 
-test('Acceptance: overflowing tabs remain reachable and F6 visits cards and surface content', async ({ maws }, info) => {
+// Another session's tab keeps its name in a tight row, where a tool's or a file's is its icon alone (session tabs,
+// 2026-12-22), so the row is filled with the tabs of twenty more synthetic sessions, copies of the scenario's second one.
+// eslint-disable-next-line no-empty-pattern -- this case owns its launch over a scenario of its own
+test('Acceptance: overflowing tabs remain reachable and F6 visits cards and surface content', async ({}, info) => {
+  test.setTimeout(180_000);
+  const scratch = mkdtempSync(join(tmpdir(), 'maws-ux2-overflow-'));
+  const source = join(scratch, 'scenario.json');
+  const scenario = JSON.parse(readFileSync(join(REPO_ROOT, 'test/fixtures/panel/harness-sessions.json'), 'utf8')) as { sessions: { appId: string; engineSessionId: string; title: { text: string } }[]; digests: { appSessionId: string }[] };
+  const guests = Array.from({ length: 20 }, (_, i) => `Another session ${String(i + 1).padStart(2, '0')}`);
+  const [session, digest] = [scenario.sessions.find((one) => one.appId === 'B')!, scenario.digests.find((one) => one.appSessionId === 'B')!];
+  guests.forEach((title, i) => {
+    const appId = `G${i + 1}`;
+    scenario.sessions.push({ ...session, appId, engineSessionId: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`, title: { ...session.title, text: title } });
+    scenario.digests.push({ ...digest, appSessionId: appId });
+  });
+  writeFileSync(source, JSON.stringify(scenario));
+  const maws = await launchMaws({ env: { ...ENV, MAWS_SESSION_SOURCE: `stub:${source}` } });
+  try {
+    await overflowingTabs(maws, info, guests);
+  } finally {
+    await maws.cleanup();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+async function overflowingTabs(maws: MawsLaunch, info: TestInfo, guests: readonly string[]): Promise<void> {
   const { page } = maws;
   await size(maws, 1280, 820);
   await openSession(page);
@@ -987,7 +1017,10 @@ test('Acceptance: overflowing tabs remain reachable and F6 visits cards and surf
   await hideSurface(page, 'Files');
   rmSync(folder, { recursive: true, force: true }); // with the column hidden, no tree or viewer of these files is drawn
 
-  for (let i = 0; i < 20; i++) await menu(maws.app, 'session.new');
+  for (const title of guests) {
+    await (await sidebarRow(page, title)).click({ modifiers: ['Meta'] });
+    await expect(mountedTab(page, title)).toHaveAttribute('aria-selected', 'true');
+  }
   await expect(page.locator('[data-chrome-tabs]').getByRole('tab')).toHaveCount(21);
   await menu(maws.app, 'diagnostics.open'); // UX wave U7b: Diagnostics stands for the tab of no session Settings was
   await expect(page.locator('[data-chrome-tabs]').getByRole('tab')).toHaveCount(22);
@@ -1045,10 +1078,25 @@ test('Acceptance: overflowing tabs remain reachable and F6 visits cards and surf
     await page.getByRole('menuitemradio', { name: 'Diagnostics', exact: true }).click();
     await expect(page.locator('[data-chrome-tabs]').getByRole('tab', { name: 'Diagnostics', exact: true })).toHaveAttribute('aria-selected', 'true');
   }
+
+  // Files used to squeeze even this short selected name down to a handful of letters.
+  await size(maws, 1280, 820);
+  await page.getByRole('button', { name: 'All tabs', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: /^Harness A(?: ·|$)/ }).click();
+  await openSurface(page, 'Files');
+  const title = activeMainTab(page).getByText('Harness A', { exact: true });
+  await expect.poll(() => title.evaluate((el) => {
+    const bounds = el.closest('[role="tablist"]')!.getBoundingClientRect();
+    const name = el.getBoundingClientRect();
+    return name.left >= bounds.left - 1 && name.right <= bounds.right + 1 && el.scrollWidth <= el.clientWidth + 1;
+  }), { message: 'the full selected session name stays in the strip beside Files' }).toBe(true);
   expect(maws.consoleErrors()).toEqual([]);
-});
+}
 
 // The word cut (W13): a file tab's mark is the file glyph, where the extension's badge was; the extension is in its name.
+// Session tabs (2026-12-22, "What tabs are called"): in a row whose names do not all fit, a file's tab behind the front one
+// is its icon with its pin and its dirty mark, its name still its accessible name and its path its tip; in a row they fit,
+// it has its name and its Close too.
 test('Acceptance: compact inactive file tabs contain their file glyph, pin, dirty mark and close hit target', async () => {
   test.setTimeout(90_000);
   const { writeFileSync } = await import('node:fs');
@@ -1082,42 +1130,60 @@ test('Acceptance: compact inactive file tabs contain their file glyph, pin, dirt
     await expect(tab.getByRole('img', { name: 'Unsaved changes', exact: true })).toBeVisible();
     await expect(tab.locator(':scope > svg'), 'W13: the file glyph marks the tab').toHaveCount(1);
     await expect(tab, 'W13: no extension badge beside the name').not.toContainText('TYPESCRIPT');
+    // what the tab draws, each part's box, from left to right: hidden parts, and a tip's description (board ticket 815), draw none
+    const drawn = () => tab.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      const parts = Array.from(node.children)
+        .flatMap((child) => (getComputedStyle(child).display === 'contents' ? Array.from(child.children) : [child]))
+        .map((child) => child.getBoundingClientRect())
+        .filter((rect) => rect.width > 0);
+      return {
+        parts: parts.length,
+        inside: parts.every((part) => part.left >= bounds.left && part.right <= bounds.right),
+        noOverlap: parts.every((part, index) => index === 0 || part.left >= parts[index - 1]!.right),
+      };
+    });
+    const list = page.locator('[data-chrome-tabs] [role="tablist"]');
+    const closeOf = (scope: Locator) => scope.getByRole('button', { name: `Close ${name}`, exact: true });
     for (const dimensions of [...SIZES, { width: 900, height: 820 }]) {
       await size(maws, dimensions.width, dimensions.height);
-      await tab.hover(); // reveals Close without activating the inactive tab
-      await expect(tab.getByRole('button', { name: `Close ${name}`, exact: true })).toBeVisible();
+      await expect(list, 'the names do not all fit').toHaveAttribute('data-tight', 'true');
+      await tab.hover();
+      await expect(tab.locator('[data-tab-title]'), 'the icon stands for the name').toBeHidden();
+      await expect(closeOf(tab)).toBeHidden();
       expect((await box(tab)).width, 'decorated tabs stay compact instead of retaining their full title width').toBeLessThanOrEqual(160);
-      await expect.poll(() => tab.evaluate((node) => {
-        const bounds = node.getBoundingClientRect();
-        // U13a: the title shares a box with the tab's place (drawn in a strip that mixes places), so the walk measures
-        // that box's own children, the title and the place, beside the marks and the close button. The word cut (W10):
-        // the holder mark's region is `display: contents` (no box of its own, always mounted), so the walk measures what
-        // it holds, if anything
-        const titleNode = node.querySelector<HTMLElement>(':scope > span > span.truncate')!;
-        // board ticket 815: a tip's description (Close's chord, `hidden`) is no adornment: it draws no box
-        const children = Array.from(node.children)
-          .flatMap((child) => (child.contains(titleNode) || getComputedStyle(child).display === 'contents' ? Array.from(child.children) : [child]))
-          .filter((child) => !child.hasAttribute('hidden'))
-          .map((child) => child.getBoundingClientRect());
-        const close = node.querySelector<HTMLButtonElement>('button')!;
-        const target = close.getBoundingClientRect();
-        const title = titleNode.getBoundingClientRect();
-        // the word cut's fix wave for M4: the stem clips first, keeping a little of itself drawn; the extension stays drawn
-        // in the title, whole unless the title is too narrow for both
-        const suffix = node.querySelector<HTMLElement>('[data-tab-suffix]');
-        const kept = suffix?.getBoundingClientRect();
-        const stem = suffix?.previousElementSibling?.getBoundingClientRect();
-        return {
-          suffixKept: suffix?.textContent === '.typescript' && kept !== undefined && kept.width > 0 && kept.left >= title.left - 0.5 && kept.right <= title.right + 0.5
-            && (suffix.scrollWidth <= Math.ceil(kept.width) || kept.right >= title.right - 0.5),
-          stemShown: stem !== undefined && stem.width > 4 && stem.left >= title.left - 0.5,
-          inside: children.every((child) => child.left >= bounds.left && child.right <= bounds.right),
-          noOverlap: children.every((child, index) => index === 0 || child.left >= children[index - 1]!.right),
-          titleHasRoom: title.width >= 8,
-          closeHit: close.contains(document.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)),
-        };
-      }), { message: 'each adornment and the visible Close target stays inside its own inactive tab, without overlap, the name’s extension drawn' }).toEqual({ suffixKept: true, stemShown: true, inside: true, noOverlap: true, titleHasRoom: true, closeHit: true });
+      await expect.poll(drawn, { message: 'the glyph, the pin and the dirty mark stay inside their own inactive tab, without overlap' }).toEqual({ parts: 3, inside: true, noOverlap: true });
     }
+
+    // a row with room: every other tab but the chat closed, the file behind the chat
+    await size(maws, 1280, 820);
+    for (const other of ['Diagnostics', ...names.slice(0, -1)]) {
+      const gone = page.locator('[data-chrome-tabs]').getByRole('tab', { name: other, exact: true });
+      await gone.click({ button: 'middle' });
+      await expect(gone).toHaveCount(0);
+    }
+    await page.locator(`[data-chrome-tabs] [data-tab-id="session:${session}"]`).click();
+    await expect(tab).toHaveAttribute('aria-selected', 'false');
+    await expect(list, 'the names fit').not.toHaveAttribute('data-tight');
+    await tab.hover(); // reveals Close without activating the inactive tab
+    await expect(closeOf(tab)).toBeVisible();
+    await expect.poll(drawn, { message: 'the marks, the name and Close stay inside the tab, without overlap' }).toEqual({ parts: 5, inside: true, noOverlap: true });
+    await expect.poll(() => tab.evaluate((node) => {
+      const close = node.querySelector<HTMLButtonElement>('button')!;
+      const target = close.getBoundingClientRect();
+      const title = node.querySelector<HTMLElement>('[data-tab-title]')!.getBoundingClientRect();
+      // the word cut's fix wave for M4: the stem clips first, keeping a little of itself drawn; the extension stays drawn
+      // in the title, whole unless the title is too narrow for both
+      const suffix = node.querySelector<HTMLElement>('[data-tab-suffix]');
+      const kept = suffix?.getBoundingClientRect();
+      const stem = suffix?.previousElementSibling?.getBoundingClientRect();
+      return {
+        suffixKept: suffix?.textContent === '.typescript' && kept !== undefined && kept.width > 0 && kept.left >= title.left - 0.5 && kept.right <= title.right + 0.5
+          && (suffix.scrollWidth <= Math.ceil(kept.width) || kept.right >= title.right - 0.5),
+        stemShown: stem !== undefined && stem.width > 4 && stem.left >= title.left - 0.5,
+        closeHit: close.contains(document.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)),
+      };
+    }), { message: 'the name’s extension is drawn and Close is hit where it is drawn' }).toEqual({ suffixKept: true, stemShown: true, closeHit: true });
     await tab.click();
     await menu(maws.app, 'file.save');
     await expect(tab).not.toHaveAttribute('data-dirty');
@@ -1269,10 +1335,11 @@ test('U6a: ⌘J, ⇧⌘D and ⇧⌘F show and hide Terminal, Review and Files; V
 // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, §I; B7): Go ▸ Back and Forward,
 // clicked in main by id once the item reads enabled (a menu accelerator cannot be pressed through Playwright). Each step
 // waits on what it shows: the tab in front by its `aria-selected`, the page by its region, the Overview by its panel
-// drawn or gone, the ends by the items' `enabled`. A, then B, then Customize; back twice and forward twice; the Settings
-// dialog over B, which Back closes as it shows A; the Overview, out of it and into it again; a closed tab, which Back
-// never reopens; and a move between the panes of a split, which adds nothing: Back then shows the page before, not a
-// tab already in view.
+// drawn or gone, the ends by the items' `enabled`. Session tabs (2026-12-22): a place is a session's space, the space of no
+// session (what the window launches with), a page or the Overview. A, then B, then Customize; back to the first place and
+// forward to the last; the Settings dialog over B, which Back closes as it shows A; the Overview, out of it and into it
+// again; and the tabs of a space, which are no places: one opened, moved to a split and closed adds nothing to the record
+// and takes nothing from ahead.
 test('U6b-5: Back and Forward walk the places the window showed', async ({ maws }) => {
   const { app, page } = maws;
   await size(maws, 1512, 982);
@@ -1285,21 +1352,27 @@ test('U6b-5: Back and Forward walk the places the window showed', async ({ maws 
   const overview = page.getByRole('dialog', { name: 'Overview' });
   const customize = pageRegion(page);
 
-  // A, B, Customize
-  await openSession(page);
+  // no session, then A, B, Customize
+  await expectEmptyPane(main(page), { timeout: 15_000 });
   await expect.poll(() => enabled('go.back'), { message: 'Back disabled at the first place' }).toBe(false);
   await expect.poll(() => enabled('go.forward'), { message: 'Forward disabled at the last place' }).toBe(false);
-  await (await sidebarRow(page, 'Harness B')).click({ modifiers: ['Meta'] }); // a tab of its own
+  await openSession(page);
+  await (await sidebarRow(page, 'Harness B')).click(); // its own space
   await inFront('Harness B');
+  await expect(mountedTabs(page), 'B’s chat alone').toHaveCount(1);
   await openAppDestination(page, 'Customize');
 
-  // back twice, then forward twice to the end
+  // back to the first place, then forward to the last
   await step('go.back');
   await expect(customize).toHaveCount(0);
   await inFront('Harness B');
   await step('go.back');
   await inFront('Harness A');
+  await step('go.back');
+  await expectEmptyPane(main(page));
   await expect.poll(() => enabled('go.back'), { message: 'Back disabled at the first place' }).toBe(false);
+  await step('go.forward');
+  await inFront('Harness A');
   await step('go.forward');
   await inFront('Harness B');
   await step('go.forward');
@@ -1329,29 +1402,31 @@ test('U6b-5: Back and Forward walk the places the window showed', async ({ maws 
   await overview.getByRole('button', { name: 'Close Overview' }).click();
   await expect(overview).toHaveCount(0);
 
-  // a closed tab leaves the record: Back never reopens it
-  await mainTab(page, 'Harness B').click();
+  // a space's tabs are no places: B as a tab in A's space, split, the other pane, and closed, with B's own space ahead
+  await (await sidebarRow(page, 'Harness B')).click();
   await inFront('Harness B');
-  await expect.poll(() => enabled('go.back'), { message: 'Back enabled on B, after A' }).toBe(true);
-  await menu(app, 'tab.close');
-  await expect(mountedTab(page, 'Harness B'), 'B closed').toHaveCount(0);
+  await step('go.back');
   await inFront('Harness A');
-  await expect.poll(() => enabled('go.back'), { message: 'Back cannot reopen the closed tab' }).toBe(false);
-
-  // a move between the panes of a split adds nothing: Back shows the page before, not the tab in the other pane
-  await openAppDestination(page, 'Customize');
   await (await sidebarRow(page, 'Harness B')).click({ modifiers: ['Meta'] });
-  await expect(customize).toHaveCount(0);
   await inFront('Harness B');
+  await expect(mountedTabs(page), 'A’s chat and B beside it').toHaveCount(2);
   await menu(app, 'pane.split');
   await expect(main(page).locator('[data-pane="1"]')).toBeVisible();
   const front = () => activeMainTab(page).getAttribute('aria-label');
-  await expect.poll(front, { message: 'a tab in front of the focused pane' }).not.toBeNull();
-  const before = await front();
+  await expect.poll(front).toBe('Harness B');
   await menu(app, 'pane.focusOther');
-  await expect.poll(front, { message: 'the other pane’s tab in front' }).not.toBe(before);
+  await expect.poll(front, { message: 'the other pane’s tab in front' }).toBe('Harness A');
+  await menu(app, 'pane.focusOther');
+  await expect.poll(front).toBe('Harness B');
+  await menu(app, 'tab.close');
+  await expect(mountedTab(page, 'Harness B'), 'B’s tab closed').toHaveCount(0);
+  await inFront('Harness A');
+  await step('go.forward'); // still what was ahead: B's own space
+  await inFront('Harness B');
+  await expect(mountedTabs(page)).toHaveCount(1);
   await step('go.back');
-  await expect(customize, 'Back shows the page before, not a tab already in view').toHaveAttribute('data-destination', 'customize');
+  await inFront('Harness A');
+  await expect(mountedTabs(page), 'Back reopens no closed tab').toHaveCount(1);
   expect(maws.consoleErrors()).toEqual([]);
 });
 

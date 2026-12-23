@@ -499,7 +499,7 @@ describe('jobs', () => {
     expect(await h.driver.stopTask(APP, 'bshell002')).toEqual({ state: 'refused', code: 'not-running', message: expect.stringMatching(/not running/) as unknown });
     expect(await h.driver.stopTask(APP, 'bshell001')).toMatchObject({ state: 'done' });
     expect(await h.driver.stopTask(APP, 'b-agents1')).toMatchObject({ state: 'done' }); // a subagent's, say
-    expect(b.commands.map((c) => c.body)).toEqual([{ op: 'stop', taskId: 'bshell001' }, { op: 'stop', taskId: 'b-agents1' }]);
+    expect(b.commands.filter((c) => c.op === 'stop').map((c) => c.body)).toEqual([{ op: 'stop', taskId: 'bshell001' }, { op: 'stop', taskId: 'b-agents1' }]);
   });
 
   // U8d M2 (F5): the jobs ride the agents' rule, so a transcript that streams with no job row builds no body
@@ -874,7 +874,8 @@ describe('subagents', () => {
     expect(s.located()).toBe(located + 1); // and the second event joined it
     s.release();
     await expect.poll(() => [statusOf(s.h.planes, s.watch, A1), statusOf(s.h.planes, s.watch, A2)]).toEqual(['exited/bridge', 'running/bridge']);
-    expect(counts.derivations).toBe(derived + 1);
+    // the event's, and one more once the agent that stopped was read for itself: it may wait on work of its own
+    await expect.poll(() => counts.derivations).toBe(derived + 2);
     expect(s.located()).toBe(located + 1);
   });
 
@@ -947,6 +948,101 @@ describe('subagents', () => {
     const said = whenSaid(s.watch, s.h, N, 'completed/rows');
     await readsPast(s.path, 4);
     expect(readsOf(s.file(P), said)).toBe(1); // one last read, then closed
+  });
+
+  // An agent whose turn is over while its own command or agent goes on (./jobs.ts, "An agent that waits"): the bridge
+  // hears only that it stopped, and often nobody is told more.
+  describe('an agent that waits on work of its own', () => {
+    const reply = (n: number) => row({ type: 'assistant', uuid: `e-${n}`, timestamp: at(n), message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'waiting for the count' }] } });
+    const ran = (id: string, n: number) =>
+      row({ type: 'assistant', uuid: `s-${id}`, timestamp: at(n), message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input: { command: 'make count', description: `count with ${id}`, run_in_background: true } }] } }) +
+      row({ type: 'user', uuid: `o-${id}`, timestamp: at(n), toolUseResult: { backgroundTaskId: id }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${id}`, content: 'started' }] } });
+    const waitOf = (s: Awaited<ReturnType<typeof session>>, agentId: string) => agentsOf(s.h.planes, s.watch).find((a) => a.agentId === agentId)?.waiting?.on;
+    const spawned = (b: FakeBridge) => b.agentSpawned({ agentId: A1, toolUseId: tool(A1) });
+    const stands = (s: Awaited<ReturnType<typeof session>>) => [statusOf(s.h.planes, s.watch, A1), waitOf(s, A1)];
+
+    it('shows it waiting on its command, working when it wakes, waiting again, and finished', async () => {
+      const s = await session({ main: launched(A1, 1), files: { [A1]: ran('bshell0a1', 2) }, entries: (dir) => [entry(dir, A1)], before: spawned });
+      await expect.poll(() => stands(s)).toEqual(['running/bridge', undefined]);
+      appendFileSync(s.file(A1), reply(3));
+      s.b.agentStopped(A1);
+      await expect.poll(() => stands(s)).toEqual(['running/rows', ['count with bshell0a1']]);
+      appendFileSync(s.path, queued('bshell0a1', 'completed', 4));
+      appendFileSync(s.file(A1), told('bshell0a1', 'completed', 4)); // its end wakes it, which the bridge does not say
+      await expect.poll(() => stands(s)).toEqual(['running/rows', undefined]);
+      appendFileSync(s.file(A1), ran('bshell0a2', 5) + reply(6));
+      await expect.poll(() => stands(s)).toEqual(['running/rows', ['count with bshell0a2']]);
+      appendFileSync(s.path, queued(A1, 'completed', 8));
+      await expect.poll(() => stands(s)).toEqual(['completed/rows', undefined]);
+    });
+
+    it('shows it waiting on its agent while that one runs, the one that runs listed too', async () => {
+      const s = await session({
+        main: launched(P, 1), files: { [P]: launched(N, 2) + reply(3) }, entries: (dir) => [entry(dir, P), nested(dir, N, P)],
+        before: (b) => {
+          b.agentSpawned({ agentId: P, toolUseId: tool(P) });
+          b.agentSpawned({ agentId: N, toolUseId: tool(N), parentAgentId: P });
+          b.agentStopped(P);
+        },
+      });
+      await expect.poll(() => [statusOf(s.h.planes, s.watch, P), waitOf(s, P), statusOf(s.h.planes, s.watch, N)]).toEqual(['running/rows', ['count the files, part 0n1'], 'running/bridge']);
+    });
+
+    // The bridge forgets an agent's end by a message that starts it again: nothing but the files tells a watch that
+    // opens now.
+    it('finds it at a watch opened late, started again by a message after its first end', async () => {
+      const again = row({ type: 'user', uuid: 'again', timestamp: at(6), toolUseResult: { success: true, message: 'resuming', resumedAgentId: A1 }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_again', content: 'resuming' }] } });
+      const s = await session({
+        main: launched(A1, 1) + queued(A1, 'completed', 4) + again, files: { [A1]: reply(3) + ran('bshell0a1', 7) + reply(8) }, entries: (dir) => [entry(dir, A1)],
+        before: (b) => {
+          spawned(b);
+          b.agentStopped(A1);
+        },
+      });
+      await expect.poll(() => stands(s)).toEqual(['running/rows', ['count with bshell0a1']]);
+    });
+
+    it('ends it when it is stopped, and with the session’s process', async () => {
+      const setup: Setup = {
+        main: launched(A1, 1), files: { [A1]: ran('bshell0a1', 2) + reply(3) }, entries: (dir) => [entry(dir, A1)],
+        before: (b) => {
+          spawned(b);
+          b.agentStopped(A1);
+        },
+      };
+      const stopped = await session(setup);
+      await expect.poll(() => waitOf(stopped, A1)).toHaveLength(1);
+      appendFileSync(stopped.path, queued(A1, 'killed', 5));
+      await expect.poll(() => stands(stopped)).toEqual(['stopped/rows', undefined]);
+      const gone = await session(setup);
+      await expect.poll(() => waitOf(gone, A1)).toHaveLength(1);
+      gone.h.driver.observe({ appId: APP, engineSessionId: ENGINE, holder: { kind: 'none' } });
+      await expect.poll(() => stands(gone)).toEqual(['exited/session', undefined]);
+    });
+
+    it('ends it when its command ended, it never woke, and the engine’s record says that nothing runs', async () => {
+      const held = (state: 'shell' | 'idle' | 'busy', n: number | null = null) => ({ appId: APP, engineSessionId: ENGINE, holder: terminal, held: { state, since: n === null ? null : at(n), what: null } });
+      const waits = `<task-notification>\n<task-id>${A1}</task-id>\n<status>completed</status>\n<summary>Agent "count the files, part 0001" is waiting on its own background work</summary>\n</task-notification>`;
+      const s = await session({
+        main: launched(A1, 1) + row({ type: 'queue-operation', operation: 'enqueue', timestamp: at(4), sessionId: ENGINE, content: waits }), files: { [A1]: ran('bshell0a1', 2) + reply(3) }, entries: (dir) => [entry(dir, A1)],
+        before: (b) => {
+          spawned(b);
+          b.agentStopped(A1);
+        },
+      });
+      s.h.driver.observe(held('shell'));
+      await expect.poll(() => waitOf(s, A1)).toHaveLength(1);
+      appendFileSync(s.path, queued('bshell0a1', 'completed', 5));
+      await readsPast(s.path, 3);
+      s.h.driver.observe(held('idle', 6));
+      await expect.poll(() => stands(s)).toEqual(['exited/bridge', undefined]);
+      // the session works again, at something else: that says nothing of the agent; a row of its own does
+      s.h.driver.observe(held('busy', 7));
+      await readsPast(s.file(A1), 3);
+      expect(stands(s)).toEqual(['exited/bridge', undefined]);
+      appendFileSync(s.file(A1), told('bshell0a1', 'completed', 8));
+      await expect.poll(() => stands(s)).toEqual(['running/rows', undefined]);
+    });
   });
 
   // F3: an unknown nested agent never keeps its parent read, nor does an unreadable parent
@@ -1328,6 +1424,28 @@ describe('controls', () => {
       { op: 'read', what: 'status' },
       { op: 'model', model: 'claude-haiku-4-5', effort: 'low' },
     ]);
+  });
+
+  // The bridge reads the model once, as it loads; a `/model` typed in the terminal afterwards has no event
+  it('asks the engine for its model when the session is watched, and keeps what a request then ran on', async () => {
+    const { b, h } = await liveBridge();
+    const asked = () => b.commands.filter((c) => c.op === 'read').length;
+    expect(h.state()?.model).toBe('claude-opus-4-5');
+    expect(asked()).toBe(0); // nobody looks at it
+    b.answer('read', () => ({ status: 200, body: { ok: true, result: { model: 'claude-haiku-4-5', override: null } } }));
+    const viewer = client();
+    h.driver.watch(APP, viewer);
+    await expect.poll(() => h.state()?.model).toBe('claude-haiku-4-5');
+    expect(asked()).toBe(1);
+    b.reset(); // the next snapshot says the loaded model again
+    await expect.poll(asked).toBe(2);
+    await expect.poll(() => h.state()?.model).toBe('claude-haiku-4-5');
+    b.emit({ type: 'step', phase: 'start', turnId: 't1', agentId: null, step: 0, model: 'claude-sonnet-5', effort: 'high' });
+    await expect.poll(() => h.state()?.model).toBe('claude-sonnet-5');
+    h.driver.watch(APP, viewer);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(asked()).toBe(2); // the request named its own
+    expect(h.state()?.model).toBe('claude-sonnet-5');
   });
 
   it('reads a kind the bridge serves, and refuses rows locally', async () => {

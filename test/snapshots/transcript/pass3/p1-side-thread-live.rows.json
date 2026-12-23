@@ -121,6 +121,17 @@
     "turnId": "turn:f0f8bab2-dd91-4659-842b-beee9d2c28ed"
   },
   {
+    "at": "2026-10-06T11:04:15.435Z",
+    "durationMs": 1323,
+    "id": "think:msg_011CfksabtFievhjAzp3u39u:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "601848fe-32a7-41f1-8100-b5af3dd97e8e",
+    "recordedMs": 1323,
+    "text": "",
+    "turnId": "turn:f0f8bab2-dd91-4659-842b-beee9d2c28ed"
+  },
+  {
     "agent": null,
     "at": "2026-10-06T11:04:17.203Z",
     "background": false,

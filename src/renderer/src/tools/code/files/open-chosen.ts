@@ -120,7 +120,7 @@ export function openChosenFor(appSessionId: AppSessionId): Promise<void> {
 function frontSession(): AppSessionId | null {
   const state = useLayout.getState();
   if (pageOpen(state) || state.overviewOpen) return null;
-  const session = shownSession(state.main);
+  const session = shownSession(state);
   if (session === null || !state.knownSession(session)) return null;
   if (machineFor(session) === ipc.localMachine) return session;
   return takesRemoteRoute(session) && remoteUnavailableOf(session, 'files.chooseOutside') === null ? session : null;

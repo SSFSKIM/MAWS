@@ -1,12 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { EMPTY_STRIP, EMPTY_TAB_SET, LAYOUT_DEFAULTS, NO_PROJECT, storedMain, type LayoutMainV1, type Strip, type TabSet } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { addressOf } from '@shared/machine/address';
 import { at, OTHER_MACHINE, TEST_MACHINE as M } from '../../../../test/support/machine';
-import { createLayoutStore, frontOf, pageOpen, placeOf, quietly, registerReplaceGuard, tabOnScreen, type ReplaceVerdict } from './layout';
-import { surfaceSession, surfaceTabs } from '../panel/surface-model';
+import { createLayoutStore, frontOf, pageOpen, placeOf, quietly, registerElsewhere, registerUnsaved, storedLayout, tabOnScreen } from './layout';
+import { surfaceTabs } from '../panel/surface-model';
 import { allTabs, currentSet, type RekeyOf } from './layout-model';
+import { chatId, HOME, spaceKeys, type SpaceKey, stripOfSpace } from './spaces';
 
 const A = at('app-a' as AppSessionId);
 // A session's tab as a layout from before O6 holds it (bare: P5 O6 M2), and as it reads, lifted to the local machine.
@@ -20,11 +21,16 @@ const persistedMain: LayoutMainV1 = {
   closedTabs: [],
 };
 const shown = (store: ReturnType<typeof createLayoutStore>) => currentSet(store.getState().main);
+// A space's main tabs, and every key a launch or a change wrote, last value last.
+const tabsIn = (store: ReturnType<typeof createLayoutStore>, key: SpaceKey) => allTabs(stripOfSpace(store.getState(), key) ?? EMPTY_STRIP).map((t) => t.id);
+type Written = { key: string; value: unknown };
+const written = (fake: ReturnType<typeof fakeClient>) => (fake.invoked('layout.commit') as { entries: Written[] }[]).flatMap(({ entries }) => entries);
 
 async function hydrate(values: Record<string, unknown>, known = (id: AppSessionId) => id === A) {
   const fake = fakeClient({
     'layout.list': { keys: Object.keys(values) },
     'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }),
+    'layout.commit': undefined,
   });
   const store = createLayoutStore();
   await store.getState().hydrate(fake.client, known);
@@ -46,7 +52,8 @@ describe('layout and settings migrate', () => {
     const overview = { id: 'overview', kind: 'overview', pinned: true };
     const saved = { ...persistedMain, panes: [{ tabs: [overview, session('app-a'), session('b')], activeTabId: 'overview' }], closedTabs: [overview] };
     const { store } = await hydrate({ 'main.tabs': saved }, () => true);
-    expect(store.getState().main).toEqual({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [lifted('app-a'), lifted('b')], activeTabId: `session:${A}` }] });
+    expect(store.getState().main).toEqual({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [lifted('app-a')], activeTabId: `session:${A}` }] }); // session tabs (Binding 8): each session's tab in its own space
+    expect(tabsIn(store, at('b' as AppSessionId))).toEqual([`session:${at('b')}`]);
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
@@ -78,7 +85,11 @@ describe('layout and settings migrate', () => {
     const store = createLayoutStore();
     store.getState().openTab({ kind: 'file', path: '/r/early.ts', line: null, appSessionId: at('gone' as AppSessionId), machine: M });
     await store.getState().hydrate(fake.client, () => false);
-    expect(shown(store).panes[0].tabs.map((t) => t.id)).toEqual([`file:${M}:/r/saved.ts`, `file:${M}:/r/early.ts`]);
+    // session tabs (Binding 8): a session that is gone has no space to give its saved file, so it goes to the one in front, the
+    // home space here; the one just opened is where the open put it
+    expect(store.getState().shown).toBeNull();
+    expect(shown(store).panes[0].tabs.map((t) => t.id)).toEqual([`file:${M}:/r/saved.ts`]);
+    expect(tabsIn(store, at('gone' as AppSessionId))).toContain(`file:${M}:/r/early.ts`);
   });
 
   it('falls back to the default for a malformed main.tabs (a null pane or tab) and still hydrates', async () => {
@@ -96,15 +107,20 @@ describe('layout store actions', () => {
     const store = createLayoutStore();
     const s = () => store.getState();
     s().openSession(A);
-    s().openSession('b' as AppSessionId, { how: 'tab' });
-    s().openSession('c' as AppSessionId, { how: 'tab' });
+    s().openSession('b' as AppSessionId, { here: true });
+    s().openSession('c' as AppSessionId, { here: true });
     s().activateTab('session:b');
     s().closeTab('session:b');
-    expect(currentSet(s().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${A}`, 'session:c']);
-    s().reopenClosed();
-    expect(currentSet(s().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${A}`, 'session:b', 'session:c']);
-    s().dropSession(A);
-    expect(currentSet(s().main).panes[0].tabs.map((t) => t.id)).toEqual(['session:b', 'session:c']);
+    expect(tabsIn(store, A)).toEqual([`session:${A}`, 'session:c']);
+    expect(s().reopenClosed()).toMatchObject({ tab: { id: 'session:b' }, place: 'main', pane: 0, index: 1 });
+    expect(tabsIn(store, A)).toEqual([`session:${A}`, 'session:b', 'session:c']);
+    s().closeTab(`session:${A}`); // Binding 3: a session's own chat never closes
+    expect(tabsIn(store, A)).toEqual([`session:${A}`, 'session:b', 'session:c']);
+    s().dropSession('b' as AppSessionId);
+    expect(tabsIn(store, A)).toEqual([`session:${A}`, 'session:c']);
+    s().dropSession(A); // the space goes with its session: the one shown before, here none, takes its place
+    expect(s().shown).toBeNull();
+    expect(shown(store).panes[0].tabs).toEqual([]);
   });
 
   it('moves a panel tab between the global pins and the session’s own tabs (D-10)', () => {
@@ -202,6 +218,48 @@ describe('layout store actions', () => {
     expect(store.getState().regions).toBe(before);
   });
 
+  describe('in a window so narrow that the right sidebar is a sheet over the main area', () => {
+    const B = at('app-b' as AppSessionId);
+    const width = window.innerWidth;
+    beforeEach(() => void (window.innerWidth = 650));
+    afterEach(() => void (window.innerWidth = width));
+    // A's space and B's, each with a tool in view in its open sidebar, A's shown
+    const two = () => {
+      const store = createLayoutStore();
+      for (const session of [B, A]) {
+        store.getState().openSession(session);
+        store.getState().placeTab(session, { id: `t-${session}`, kind: 'tool', toolId: 'terminal', pinned: false }, { place: 'side' }, true);
+      }
+      return store;
+    };
+
+    it('a visit for something in a chat closes the sheet over it, and a plain visit leaves the space as it was', () => {
+      const store = two();
+      store.getState().openSession(B);
+      expect(store.getState().regions.panel.collapsed).toBe(false);
+      store.getState().goToChat(B);
+      expect(store.getState().regions.panel.collapsed).toBe(true);
+      expect(surfaceTabs(store.getState(), B).map((tab) => tab.id), 'its tab kept, to come back with it').toEqual([`t-${B}`]);
+      store.getState().goToChat(A);
+      expect([store.getState().shown, store.getState().regions.panel.collapsed]).toEqual([A, true]);
+    });
+
+    it('a visit for a chat in the sidebar opens it there', () => {
+      const store = two();
+      store.getState().openTab({ kind: 'diagnostics' });
+      store.getState().moveTo(chatId(A), { place: 'side' });
+      store.getState().setPanel({ collapsed: true });
+      store.getState().goToChat(A);
+      expect(store.getState().regions.panel.collapsed).toBe(false);
+    });
+
+    it('an open sidebar with nothing in it, which covers nothing, stays open', () => {
+      const store = createLayoutStore();
+      store.getState().goToChat(A);
+      expect(store.getState().regions).toEqual(LAYOUT_DEFAULTS.regions);
+    });
+  });
+
   it('opening the Overview docks a floating panel', () => {
     const store = createLayoutStore();
     store.getState().setPanel({ floating: true, width: 500 });
@@ -260,216 +318,52 @@ describe('layout store actions', () => {
   });
 });
 
-// I2: a replace that would take an unstarted tab's place asks C10's close guard first (registered by the shell).
-describe('replacing an unstarted tab', () => {
-  const NEW = 'new-1' as AppSessionId;
+// Session tabs, 2026-12-22 ("The rest of the behavior", ⌘W): going to a space supersedes I2's replacing of the tab in front,
+// so there is nothing an open could take the place of: what stood in front stays in its own space.
+describe('going to a session takes no tab’s place', () => {
   const B = 'b' as AppSessionId;
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-  function unstartedShown(answer: boolean) {
-    const store = createLayoutStore();
-    const discard = vi.fn(async () => answer);
-    const off = registerReplaceGuard({ unstarted: (id) => id === NEW, discard });
-    store.getState().openSession(A);
-    store.getState().openSession(NEW, { how: 'tab' });
-    const tabs = () => shown(store).panes[0].tabs.map((t) => t.id);
-    return { store, discard, off, tabs };
-  }
-
-  it('the session opens beside it at once; discarded, the unstarted tab goes, leaving the session in its place and no ⌘⇧T entry', async () => {
-    const { store, discard, off, tabs } = unstartedShown(true);
-    try {
-      store.getState().openSession(B);
-      expect(tabs()).toEqual([`session:${A}`, `session:${NEW}`, 'session:b']); // shown while the guard decides
-      expect(shown(store).panes[0].activeTabId).toBe('session:b');
-      expect(discard).toHaveBeenCalledWith(expect.objectContaining({ id: `session:${NEW}` }));
-      await settled();
-      expect(tabs()).toEqual([`session:${A}`, 'session:b']);
-      expect(shown(store).panes[0].activeTabId).toBe('session:b');
-      expect(store.getState().main.closedTabs).toEqual([]);
-    } finally {
-      off();
-    }
-  });
-
-  it('a draft that started while its guard decided is left alone: its tab, its agent tab and its panel survive', async () => {
-    const store = createLayoutStore();
-    let started = false;
-    let answer!: (discarded: boolean) => void;
-    const off = registerReplaceGuard({ unstarted: (id) => id === NEW && !started, discard: () => new Promise<boolean>((resolve) => (answer = resolve)) });
-    try {
-      store.getState().openSession(A);
-      store.getState().openSession(NEW, { how: 'tab' });
-      store.getState().openSession(B);
-      started = true; // its record arrived
-      store.getState().openTab({ kind: 'agent', appSessionId: NEW, agentId: 'agent-1' as never }, { activate: false });
-      store.getState().setPanelTabs(NEW, { tabs: [{ id: 'files-1', toolId: 'files', pinned: false }], activeTabId: 'files-1' });
-      answer(true);
-      await settled();
-      const ids = shown(store).panes[0].tabs.map((t) => t.id);
-      expect(ids).toContain(`session:${NEW}`);
-      expect(ids).toContain(`agent:${NEW}:agent-1`);
-      expect(store.getState().panelBySession.has(NEW)).toBe(true);
-    } finally {
-      off();
-    }
-  });
-
-  it('declined, the unstarted tab stays and the session opens in a tab of its own', async () => {
-    const { store, off, tabs } = unstartedShown(false);
-    try {
-      store.getState().openSession(B);
-      await settled();
-      expect(tabs()).toEqual([`session:${A}`, `session:${NEW}`, 'session:b']);
-    } finally {
-      off();
-    }
-  });
-
-  // A change replayed over the hydrated tabs meets what the person never saw: a draft in the way there is kept and not
-  // asked about, and the session opens beside it.
-  it('an open made before hydration, replayed over a saved draft that is shown, keeps the draft and asks nothing', async () => {
-    const discard = vi.fn(async () => true);
-    const off = registerReplaceGuard({ unstarted: (id) => id === NEW, discard });
-    try {
-      const saved = storedMain({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [session(A), session(NEW)], activeTabId: `session:${NEW}` }] } as Strip);
-      const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] } });
-      const store = createLayoutStore();
-      const hydrating = store.getState().hydrate(fake.client, () => true);
-      store.getState().openSession(B); // a click before layout.get answers
-      await settled();
-      for (const key of ['regions', 'main.tabs', 'panel.pinned']) await fake.reply('layout.get', { value: key === 'main.tabs' ? saved : null });
-      await hydrating;
-      await settled();
-      expect(discard).not.toHaveBeenCalled();
-      expect(shown(store).panes[0].tabs.map((t) => t.id)).toEqual([`session:${A}`, `session:${NEW}`, 'session:b']);
-      expect(store.getState().main.closedTabs).toEqual([]);
-    } finally {
-      off();
-    }
-  });
-
-  // F2b review 2: the E11 verdict that sets a live draft aside does not reach a restored one.
-  it('an open made before hydration keeps a saved draft its verdict would set aside, and announces nothing', async () => {
-    const discard = vi.fn(async () => true);
-    const announce = vi.fn();
-    const off = registerReplaceGuard({ unstarted: (id) => id === NEW, discard, verdict: (tab) => (tab.id === `session:${NEW}` ? { aside: 'kept' } : null), announce });
-    try {
-      const saved = storedMain({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [session(A), session(NEW)], activeTabId: `session:${NEW}` }] } as Strip);
-      const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] } });
-      const store = createLayoutStore();
-      const hydrating = store.getState().hydrate(fake.client, () => true);
-      store.getState().openSession(B); // a click before layout.get answers
-      await settled();
-      for (const key of ['regions', 'main.tabs', 'panel.pinned']) await fake.reply('layout.get', { value: key === 'main.tabs' ? saved : null });
-      await hydrating;
-      await settled();
-      expect(shown(store).panes[0].tabs.map((t) => t.id)).toEqual([`session:${A}`, `session:${NEW}`, 'session:b']);
-      expect(store.getState().main.closedTabs).toEqual([]);
-      expect(discard).not.toHaveBeenCalled();
-      expect(announce).not.toHaveBeenCalled();
-    } finally {
-      off();
-    }
-  });
-
-  it('asks nothing for a session already open, a new tab or a split', async () => {
-    const { store, discard, off, tabs } = unstartedShown(true);
-    try {
-      store.getState().openSession(A);
-      store.getState().openSession(NEW);
-      store.getState().openSession(B, { how: 'tab' });
-      expect(discard).not.toHaveBeenCalled();
-      expect(tabs()).toEqual([`session:${A}`, `session:${NEW}`, 'session:b']);
-    } finally {
-      off();
-    }
-  });
-});
-
-// E11 F2b (plan 2.5; owner decision 2): opening a session replaces the main tab whatever it shows; the guard's verdict
-// keeps what would be lost and sets an unstarted chat's draft aside, and the owner is told which.
-describe('replacing a tab of any kind', () => {
   const NEW = 'new-1' as AppSessionId;
-  const B = 'b' as AppSessionId;
   const FILE = { kind: 'file', path: '/r/a.ts', line: null, appSessionId: A, machine: M } as const;
-  const tabs = (store: ReturnType<typeof createLayoutStore>) => shown(store).panes[0].tabs.map((t) => t.id);
 
-  function guarded(verdicts: Record<string, ReplaceVerdict>) {
-    const discard = vi.fn(async () => true);
-    const announce = vi.fn();
-    const off = registerReplaceGuard({ unstarted: (id) => id === NEW, discard, verdict: (tab) => verdicts[tab.id] ?? null, announce });
-    return { discard, announce, off };
-  }
-
-  it('a clean file or Diagnostics gives its place, remembered for ⌘⇧T, and nothing is said', () => {
-    const { announce, off } = guarded({});
-    try {
-      for (const target of [FILE, { kind: 'diagnostics' } as const]) {
-        const store = createLayoutStore();
-        store.getState().openSession(A);
-        store.getState().openTab(target);
-        const old = shown(store).panes[0].activeTabId;
-        store.getState().openSession(B);
-        expect(tabs(store), target.kind).toEqual([`session:${A}`, 'session:b']);
-        expect(store.getState().main.closedTabs.map((t) => t.id)).toEqual([old]);
-      }
-      expect(announce).not.toHaveBeenCalled();
-    } finally {
-      off();
+  it('a file, a pinned one, Diagnostics or an unstarted chat in front stays in its space, in front, and is in no history', () => {
+    const cases: [string, AppSessionId, (s: ReturnType<ReturnType<typeof createLayoutStore>['getState']>) => void][] = [
+      ['a file', A, (s) => s.openTab(FILE)],
+      ['a pinned file', A, (s) => { s.openTab(FILE); s.togglePinned(`file:${M}:/r/a.ts`); }],
+      ['Diagnostics', A, (s) => s.openTab({ kind: 'diagnostics' })],
+      ['an unstarted chat', NEW, () => {}],
+    ];
+    for (const [name, session, arrange] of cases) {
+      const store = createLayoutStore();
+      store.getState().openSession(session);
+      arrange(store.getState());
+      const was = store.getState().main;
+      store.getState().openSession(B);
+      expect([store.getState().shown, frontOf(store.getState())], name).toEqual([B, 'session:b']);
+      expect(stripOfSpace(store.getState(), session), name).toBe(was);
+      store.getState().openSession(session);
+      expect(store.getState().main, name).toEqual(was);
+      expect(store.getState().main.closedTabs, name).toEqual([]);
     }
   });
 
-  it('a file with unsaved changes stays open and says why; the session opens beside it', () => {
-    const { announce, off } = guarded({ [`file:${M}:/r/a.ts`]: { keep: 'a.ts has unsaved changes' } });
-    try {
-      const store = createLayoutStore();
-      store.getState().openSession(A);
-      store.getState().openTab(FILE);
-      store.getState().openSession(B);
-      expect(tabs(store)).toEqual([`session:${A}`, `file:${M}:/r/a.ts`, 'session:b']);
-      expect(shown(store).panes[0].activeTabId).toBe('session:b');
-      expect(store.getState().main.closedTabs).toEqual([]);
-      expect(announce).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: `file:${M}:/r/a.ts` }), { keep: 'a.ts has unsaved changes' });
-    } finally {
-      off();
-    }
-  });
-
-  it('an unstarted chat with a draft is set aside: replaced in place, its intent kept (nothing discarded or asked), ⌘⇧T brings it back', () => {
-    const { discard, announce, off } = guarded({ [`session:${NEW}`]: { aside: 'kept' } });
-    try {
-      const store = createLayoutStore();
-      store.getState().openSession(A);
-      store.getState().openSession(NEW, { how: 'tab' });
-      store.getState().openSession(B);
-      expect(tabs(store)).toEqual([`session:${A}`, 'session:b']);
-      expect(store.getState().main.closedTabs.map((t) => t.id)).toEqual([`session:${NEW}`]);
-      expect(discard).not.toHaveBeenCalled();
-      expect(announce).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: `session:${NEW}` }), { aside: 'kept' });
-    } finally {
-      off();
-    }
-  });
-
-  it('a pinned tab of any kind is left alone, and its pin says so without a word from the guard', () => {
-    const { announce, off } = guarded({});
-    try {
-      const store = createLayoutStore();
-      store.getState().openSession(A);
-      store.getState().openTab(FILE);
-      store.getState().togglePinned(`file:${M}:/r/a.ts`);
-      store.getState().openSession(B);
-      expect(tabs(store)).toEqual([`file:${M}:/r/a.ts`, 'session:b', `session:${A}`]); // the pinned tab first, the session after it
-      expect(announce).not.toHaveBeenCalled();
-    } finally {
-      off();
-    }
+  // A visit made before the layout is read is replayed over it, and meets what the person never saw.
+  it('made before hydration, over a saved unstarted chat in front, keeps that chat’s space and shows the session asked for', async () => {
+    const saved = storedMain({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [session(A), session(NEW)], activeTabId: `session:${NEW}` }] } as Strip);
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.commit': undefined });
+    const store = createLayoutStore();
+    const hydrating = store.getState().hydrate(fake.client, () => true);
+    store.getState().openSession(B); // a click before layout.get answers
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const key of ['regions', 'main.tabs', 'panel.pinned']) await fake.reply('layout.get', { value: key === 'main.tabs' ? saved : null });
+    await hydrating;
+    expect(store.getState().shown).toBe(B);
+    expect(tabsIn(store, NEW)).toEqual([`session:${NEW}`]);
+    expect(store.getState().recent).toEqual([B, NEW, A]);
   });
 });
 
 // UX wave U13a (its section, "The strip", "As read"; the plan's M2): one strip for every tab, whatever is stored.
-describe('one strip', () => {
+describe('one strip, and the spaces it is divided into', () => {
   const X = at('proj-x' as ProjectId);
   const Y = at('proj-y' as ProjectId);
   const B = at('app-b' as AppSessionId);
@@ -481,80 +375,106 @@ describe('one strip', () => {
   // as build F leaves it: the set that was showing (X), the no-project set and another project's
   const sets = { version: 3, current: X, sets: { [X]: one([tab(A), notes]), [NO_PROJECT]: one([diagnostics]), [Y]: one([tab(B)]) }, closedTabs: [] };
   const merged: Strip = { panes: [{ tabs: [tab(A), notes, diagnostics, tab(B)], activeTabId: `session:${A}` }], focusedPane: 0, splitRatio: 0.5, closedTabs: [] };
-  const writes = (fake: ReturnType<typeof fakeClient>, key: string) => fake.invoked('layout.set').filter((input) => (input as { key: string }).key === key).map((input) => (input as { value: unknown }).value);
+  const writes = (fake: ReturnType<typeof fakeClient>, key: string) => written(fake).filter((entry) => entry.key === key).map(({ value }) => value);
   async function read(values: Record<string, unknown>, opts: { early?: (store: ReturnType<typeof createLayoutStore>) => void } = {}) {
-    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.set': undefined });
+    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.commit': undefined });
     const store = createLayoutStore();
     const hydrating = store.getState().hydrate(fake.client, () => true);
     opts.early?.(store);
-    const result = await hydrating;
-    return { store, fake, result };
+    await hydrating;
+    return { store, fake };
   }
+  // The file a launch leaves: what it was launched over, with what it wrote; a null takes the key out.
+  const after = (values: Record<string, unknown>, fake: ReturnType<typeof fakeClient>) =>
+    Object.fromEntries(Object.entries({ ...values, ...Object.fromEntries(written(fake).map(({ key, value }) => [key, value])) }).filter(([, value]) => value !== null));
+  const sessions = (store: ReturnType<typeof createLayoutStore>) => spaceKeys(store.getState()).filter((key) => key !== HOME).sort();
 
-  it('a stored value with several sets reads as one strip, the tab in front still in front, written back once as one set, and says it merged', async () => {
+  it('a stored value with several sets: each session’s tabs in its own space, the tab in front still in front, written once, and read back with nothing written', async () => {
     const first = await read({ 'main.tabs': sets });
-    expect(first.result).toEqual({ merged: true });
-    expect(first.store.getState().main).toEqual(merged);
+    expect(first.store.getState().shown).toBe(A);
+    expect(first.store.getState().main).toEqual({ ...merged, panes: [{ tabs: [tab(A), notes, diagnostics], activeTabId: `session:${A}` }] });
+    expect(tabsIn(first.store, B)).toEqual([`session:${B}`]);
+    expect(sessions(first.store)).toEqual([A, B]);
+    expect(first.store.getState().recent).toEqual([A, B]);
+    // the build before spaces is given one strip, with every tab in it
     expect(writes(first.fake, 'main.tabs')).toEqual([storedMain(merged)]);
-    const again = await read({ 'main.tabs': storedMain(merged) });
-    expect(again.result).toEqual({ merged: false });
-    expect(again.store.getState().main).toEqual(merged);
-    expect(writes(again.fake, 'main.tabs')).toEqual([]);
+    expect(first.fake.invoked('layout.commit')).toHaveLength(1);
+    const again = await read(after({ 'main.tabs': sets }, first.fake));
+    expect(again.store.getState().main).toEqual(first.store.getState().main);
+    expect(again.store.getState().recent).toEqual([A, B]);
+    expect(written(again.fake)).toEqual([]);
   });
 
-  it('one project-keyed set is written in the stored form with its remembered session under none, with no notice, and read back with nothing written', async () => {
+  it('one project-keyed set whose tab in front is no session’s: the remembered session’s space holds it and is shown, and it is read back with nothing written', async () => {
     // the tab in front is no session's, and the remembered session is not the set's first
     const stored = { version: 3, current: X, sets: { [X]: one([tab(A), tab(B), diagnostics], 'diagnostics') }, closedTabs: [] };
     const surfaces = { version: 2, stacks: {}, pinnedTools: [], contexts: { [X]: B } };
-    const first = await read({ 'main.tabs': stored, 'panelTools.surfaces': surfaces });
-    expect(first.result).toEqual({ merged: false });
-    expect(surfaceSession(first.store.getState())).toBe(B);
-    const written = { 'main.tabs': writes(first.fake, 'main.tabs'), 'panelTools.surfaces': writes(first.fake, 'panelTools.surfaces') };
-    expect(written).toEqual({ 'main.tabs': [storedMain(first.store.getState().main)], 'panelTools.surfaces': [{ ...surfaces, contexts: { [NO_PROJECT]: B } }] });
-    const again = await read({ 'main.tabs': written['main.tabs'][0], 'panelTools.surfaces': written['panelTools.surfaces'][0] });
-    expect(again.result).toEqual({ merged: false });
-    expect(surfaceSession(again.store.getState())).toBe(B);
-    expect([...writes(again.fake, 'main.tabs'), ...writes(again.fake, 'panelTools.surfaces')]).toEqual([]);
+    const values = { 'main.tabs': stored, 'panelTools.surfaces': surfaces };
+    const first = await read(values);
+    expect([first.store.getState().shown, frontOf(first.store.getState())]).toEqual([B, 'diagnostics']);
+    expect(tabsIn(first.store, B)).toEqual([`session:${B}`, 'diagnostics']);
+    expect(tabsIn(first.store, A)).toEqual([`session:${A}`]);
+    expect(writes(first.fake, 'panelTools.surfaces')).toEqual([{ ...surfaces, contexts: { [NO_PROJECT]: B } }]);
+    const again = await read(after(values, first.fake));
+    expect([again.store.getState().shown, frontOf(again.store.getState())]).toEqual([B, 'diagnostics']);
+    expect(written(again.fake)).toEqual([]);
   });
 
-  it('a strip written and read back is the same strip: order, pins, split and ratio, floating card, each pane’s tab in front, focus, history', async () => {
+  it('a space written and read back is the same space: order, pins, split and ratio, floating card, each pane’s tab in front, focus, history', async () => {
     const strip: Strip = {
       panes: [{ tabs: [{ ...diagnostics, pinned: true }, tab(A), notes], activeTabId: `session:${A}` }, { tabs: [tab(B), tab(C)], activeTabId: `session:${C}` }],
       focusedPane: 1,
       splitRatio: 0.3,
       floating: { sessionTabId: `session:${C}` },
-      closedTabs: [tab(at('app-d' as AppSessionId))],
+      closedTabs: [{ tab: tab(at('app-d' as AppSessionId)), place: 'main', pane: 1, index: 2 }],
     };
-    const { store, fake, result } = await read({ 'main.tabs': storedMain(strip) });
-    expect(result).toEqual({ merged: false });
-    expect(store.getState().main).toEqual(strip);
-    expect(writes(fake, 'main.tabs')).toEqual([]);
+    const was = createLayoutStore();
+    was.getState().openSession(A);
+    was.setState({ main: strip });
+    const values = Object.fromEntries([...storedLayout(was.getState())].filter(([, value]) => value !== null));
+    const { store, fake } = await read(values);
+    expect([store.getState().shown, store.getState().main]).toEqual([A, strip]);
+    expect(written(fake)).toEqual([]);
   });
 
-  it('a tab opened before the read is replayed over the merged strip', async () => {
-    const { store } = await read({ 'main.tabs': sets }, { early: (s) => s.getState().openSession(C, { how: 'tab' }) });
-    expect(store.getState().main.panes[0]).toEqual({ tabs: [tab(A), tab(C), notes, diagnostics, tab(B)], activeTabId: `session:${C}` });
+  it('a split of the build before spaces is divided with its order, pins, ratio, floating card and focus in each session’s part', async () => {
+    const strip: Strip = {
+      panes: [{ tabs: [{ ...diagnostics, pinned: true }, tab(A), notes], activeTabId: `session:${A}` }, { tabs: [tab(B), tab(C)], activeTabId: `session:${C}` }],
+      focusedPane: 1, splitRatio: 0.3, floating: { sessionTabId: `session:${C}` }, closedTabs: [],
+    };
+    const { store } = await read({ 'main.tabs': storedMain(strip) });
+    expect(store.getState().shown).toBe(C); // what the strip had in front, with the tabs of no session
+    expect(store.getState().main).toEqual({ ...strip, panes: [{ tabs: [{ ...diagnostics, pinned: true }, notes], activeTabId: 'diagnostics' }, { tabs: [tab(C)], activeTabId: `session:${C}` }] });
+    expect([tabsIn(store, A), tabsIn(store, B)]).toEqual([[`session:${A}`], [`session:${B}`]]);
+  });
+
+  it('a tab opened before the read is replayed over the space it shows', async () => {
+    const { store } = await read({ 'main.tabs': sets }, { early: (s) => s.getState().openSession(C, { here: true }) });
+    expect(store.getState().shown).toBe(A);
+    expect(store.getState().main.panes[0]).toEqual({ tabs: [tab(A), tab(C), notes, diagnostics], activeTabId: `session:${C}` });
+    expect(tabsIn(store, B)).toEqual([`session:${B}`]);
   });
 
   it('a fold stored in a set that was not showing ends with that set’s float in the merge, and the side column opens again', async () => {
     const folded = { panes: [{ tabs: [tab(A)], activeTabId: `session:${A}` }, { tabs: [tab(B)], activeTabId: `session:${B}` }], focusedPane: 0, splitRatio: 0.4, floating: { sessionTabId: `session:${B}`, foldedPanel: true } };
     const regions = { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, collapsed: true } };
     const { store, fake } = await read({ regions, 'main.tabs': { version: 3, current: NO_PROJECT, sets: { [NO_PROJECT]: one([diagnostics]), [Y]: folded }, closedTabs: [] } });
-    expect(store.getState().main).toEqual({ ...EMPTY_STRIP, panes: [{ tabs: [diagnostics, tab(A), tab(B)], activeTabId: 'diagnostics' }] });
+    expect(store.getState().main).toEqual({ ...EMPTY_STRIP, panes: [{ tabs: [diagnostics, tab(A)], activeTabId: 'diagnostics' }] });
+    expect(tabsIn(store, B)).toEqual([`session:${B}`]);
     expect(store.getState().regions.panel.collapsed).toBe(false);
     expect(writes(fake, 'regions')).toEqual([store.getState().regions]);
   });
 
-  it('a session of another project opens in the same strip: beside the tabs with ⌘-click, in the place of the tab in front with a plain click (I2)', () => {
+  it('a session of another project opens beside the tabs with ⌘-click, and in its own space with a plain click', () => {
     const store = createLayoutStore();
     const s = () => store.getState();
     s().openSession(A);
     s().openTab({ kind: 'diagnostics' });
-    s().openSession(B, { how: 'tab' });
+    s().openSession(B, { here: true });
     expect(allTabs(s().main).map((t) => t.id)).toEqual([`session:${A}`, 'diagnostics', `session:${B}`]);
     s().openSession(C);
-    expect(allTabs(s().main).map((t) => t.id)).toEqual([`session:${A}`, 'diagnostics', `session:${C}`]);
-    expect(s().main.closedTabs.map((t) => t.id)).toEqual([`session:${B}`]);
+    expect([s().shown, allTabs(s().main).map((t) => t.id)]).toEqual([C, [`session:${C}`]]);
+    expect(tabsIn(store, A)).toEqual([`session:${A}`, 'diagnostics', `session:${B}`]);
   });
 
   // l6-artifacts-13 (A11): a file opened from a session's card column no longer files the strip away from the tabs
@@ -573,7 +493,7 @@ describe('one strip', () => {
     const store = createLayoutStore();
     expect(frontOf(store.getState())).toBe('');
     store.getState().openSession(A);
-    store.getState().openSession(B, { split: true });
+    store.getState().openSession(B, { here: { place: 'main', pane: 'other' } });
     expect(frontOf(store.getState())).toBe(`session:${B}`);
     store.getState().showPane(0);
     expect(frontOf(store.getState())).toBe(`session:${A}`);
@@ -588,15 +508,16 @@ describe('the page and the Settings dialog', () => {
   const B = at('app-b' as AppSessionId);
   const C = at('app-c' as AppSessionId);
   const PAGE = { kind: 'customize', view: 'mine', show: 'skills' } as const;
-  // A store showing A, B and C in one pane (C in front), with a closed tab to reopen, a page and the dialog open, and the
+  // A store showing A's space with B and C as guests in one pane (C in front), with a closed tab to reopen, a page and the dialog open, and the
   // number of writes counted from here.
   function opened() {
     const store = createLayoutStore();
     const s = () => store.getState();
+    store.setState({ hydrated: true });
     s().openSession(A);
-    s().openSession(B, { how: 'tab' });
-    s().openSession(C, { how: 'tab' });
-    s().openSession(at('app-d' as AppSessionId), { how: 'tab' });
+    s().openSession(B, { here: true });
+    s().openSession(C, { here: true });
+    s().openSession(at('app-d' as AppSessionId), { here: true });
     s().closeTab(`session:${at('app-d' as AppSessionId)}`);
     s().openDestination(PAGE);
     s().openSettings('engine');
@@ -608,6 +529,10 @@ describe('the page and the Settings dialog', () => {
   const shows: [string, (s: ReturnType<typeof createLayoutStore>['getState']) => void][] = [
     ['openTab', (s) => s().openTab({ kind: 'diagnostics' })],
     ['openSession', (s) => s().openSession(B)],
+    ['openSession of the one shown', (s) => s().openSession(A)],
+    ['openSession here', (s) => s().openSession(at('app-e' as AppSessionId), { here: true })],
+    ['goToChat', (s) => s().goToChat(B)],
+    ['moveTo', (s) => s().moveTo(`session:${B}`, { place: 'side' })],
     ['activateTab', (s) => s().activateTab(`session:${A}`)],
     ['activateTab of the tab in front', (s) => s().activateTab(`session:${C}`)],
     ['selectTab', (s) => s().selectTab(1)],
@@ -630,10 +555,11 @@ describe('the page and the Settings dialog', () => {
   const keeps: [string, (s: ReturnType<typeof createLayoutStore>['getState']) => void][] = [
     ['focusPane', (s) => s().focusPane(0)],
     ['openTab with activate: false', (s) => s().openTab({ kind: 'diagnostics' }, { activate: false })],
-    ['closeTab', (s) => s().closeTab(`session:${A}`)],
+    ['closeTab', (s) => s().closeTab(`session:${B}`)],
     ['togglePinned', (s) => s().togglePinned(`session:${A}`)],
     ['setSplitRatio', (s) => s().setSplitRatio(0.3)],
     ['dropSession', (s) => s().dropSession(A)],
+    ['goBackFrom, for a session archived from the page', (s) => s().goBackFrom(A)],
     ['refreshTabTitles', (s) => s().refreshTabTitles()],
   ];
   for (const [name, act] of keeps) {
@@ -741,7 +667,7 @@ describe('the page and the Settings dialog', () => {
     it('a tab shown with the Overview open over the page docks the column too', () => {
       const s = maximized();
       s().setOverviewOpen(true);
-      s().openSession(B);
+      s().openTab({ kind: 'diagnostics' });
       expect([s().destination, s().overviewOpen, s().regions.panel.maximized]).toEqual([null, true, false]);
     });
 
@@ -766,8 +692,13 @@ describe('the page and the Settings dialog', () => {
     expect([pageOpen(s()), placeOf(s()), tabOnScreen(s())]).toEqual([true, 'settings', null]);
     s().closeSettings();
     expect(placeOf(s())).toBe('page:customize');
+    const places = ['a', 'b', null].map((project) => {
+      s().openDestination({ kind: 'projects', ...(project !== null && { project }) });
+      return placeOf(s());
+    });
+    expect(new Set(places).size, 'two projects’ lists and the grid are three places').toBe(3);
     s().closeDestination();
-    expect([pageOpen(s()), placeOf(s()), tabOnScreen(s())?.id]).toEqual([false, `session:${C}`, `session:${C}`]);
+    expect([pageOpen(s()), placeOf(s()), tabOnScreen(s())?.id]).toEqual([false, `${A} session:${C}`, `session:${C}`]); // the space, then its tab in front
   });
 });
 
@@ -776,7 +707,7 @@ describe('tab changes before hydration', () => {
     const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] } });
     const store = createLayoutStore();
     const hydrating = store.getState().hydrate(fake.client, (id) => id === A || id === ('b' as AppSessionId));
-    store.getState().openSession('b' as AppSessionId, { how: 'tab' }); // a ⌘-click before layout.get answers
+    store.getState().openSession('b' as AppSessionId, { here: true }); // a ⌘-click before layout.get answers
     expect(shown(store).panes[0].tabs.map((t) => t.id)).toEqual(['session:b']); // shown at once
     await new Promise((resolve) => setTimeout(resolve, 0)); // layout.list answered; the three reads are outstanding
     expect(fake.pending('layout.get')).toBe(3);
@@ -784,7 +715,7 @@ describe('tab changes before hydration', () => {
     await hydrating;
     expect(shown(store).panes[0].tabs.map((t) => t.id)).toEqual([`session:${A}`, 'session:b']); // after the hydrated active tab
     expect(shown(store).panes[0].activeTabId).toBe('session:b');
-    store.getState().openSession(A); // after hydration a change applies once, as before
+    store.getState().activateTab(`session:${A}`); // after hydration a change applies once, as before
     expect(shown(store).panes[0].activeTabId).toBe(`session:${A}`);
   });
 });
@@ -803,7 +734,7 @@ describe('region changes before hydration', () => {
     const restored = { ...saved, panel: { ...saved.panel, maximized: false } };
     expect(store.getState().overviewOpen).toBe(true);
     expect(store.getState().regions).toEqual(restored);
-    expect(fake.invoked('layout.set')).toContainEqual({ key: 'regions', value: restored });
+    expect(written(fake)).toContainEqual({ key: 'regions', value: restored });
   });
 
   it('are replayed over the hydrated regions', async () => {
@@ -817,7 +748,7 @@ describe('region changes before hydration', () => {
     await hydrating;
     expect(store.getState().regions.sidebar).toEqual({ ...saved.sidebar, expandedProjects: ['proj-a'] });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fake.invoked('layout.set')).toContainEqual({ key: 'regions', value: store.getState().regions });
+    expect(written(fake)).toContainEqual({ key: 'regions', value: store.getState().regions });
   });
 
   it('an updater is replayed over the hydrated sidebar, so an early expansion adds to the saved ones', async () => {
@@ -839,24 +770,96 @@ describe('region changes before hydration', () => {
 describe('settling a machine’s tabs', () => {
   const onB = (id: string) => addressOf(OTHER_MACHINE, id as AppSessionId);
   const main = (...ids: string[]) => storedMain({ ...EMPTY_STRIP, panes: [{ tabs: ids.map(session), activeTabId: `session:${ids[0]}` }] } as Strip);
-  const tabIds = (store: ReturnType<typeof createLayoutStore>) => shown(store).panes.flatMap((p) => p.tabs.map((t) => t.id));
+  const sessions = (store: ReturnType<typeof createLayoutStore>) => spaceKeys(store.getState()).filter((key) => key !== HOME).sort();
 
   it('drops that machine’s tabs it does not list, and no other machine’s', async () => {
     let loaded = false; // B's snapshot: until it is in, B's tabs are kept
     const { store } = await hydrate({ 'main.tabs': main(A, onB('b1'), onB('b9')) }, (id) => id === A || id === onB('b1') || !loaded);
-    expect(tabIds(store)).toEqual([`session:${A}`, `session:${onB('b1')}`, `session:${onB('b9')}`]);
+    store.getState().openSession(onB('b9'), { here: true }); // a guest in A's space, beside its own
+    const all = [A, onB('b1'), onB('b9')].sort();
+    expect([sessions(store), tabsIn(store, A)]).toEqual([all, [`session:${A}`, `session:${onB('b9')}`]]);
     loaded = true;
     store.getState().settleMachine(M);
-    expect(tabIds(store)).toHaveLength(3); // this machine's settle judges only its own tabs
+    expect([sessions(store), tabsIn(store, A)]).toEqual([all, [`session:${A}`, `session:${onB('b9')}`]]); // this machine's settle judges only its own
     store.getState().settleMachine(OTHER_MACHINE);
-    expect(tabIds(store)).toEqual([`session:${A}`, `session:${onB('b1')}`]);
+    expect([sessions(store), tabsIn(store, A)]).toEqual([[A, onB('b1')].sort(), [`session:${A}`]]);
+    expect(store.getState().recent).toEqual([A, onB('b1')]);
   });
 
   it('does nothing before hydration', () => {
     const store = createLayoutStore();
-    store.getState().openSession(onB('b9'), { how: 'tab' });
+    store.getState().openSession(onB('b9'));
     store.getState().settleMachine(OTHER_MACHINE);
-    expect(tabIds(store)).toEqual([`session:${onB('b9')}`]);
+    expect(tabsIn(store, onB('b9'))).toEqual([`session:${onB('b9')}`]);
+  });
+});
+
+// Session tabs (Binding 2): what belongs to a session lands in its space, and the person is told when that is not the one shown.
+describe('an open that lands in another session’s space', () => {
+  const B = at('app-b' as AppSessionId);
+  const file = { kind: 'file', path: '/w/notes.md', line: 3, appSessionId: B, machine: M } as const;
+  const id = `file:${M}:/w/notes.md`;
+
+  it('is put there in front, leaves what is shown alone, and says where it went once', async () => {
+    const { store } = await hydrate({}, () => true);
+    const told: AppSessionId[] = [];
+    const off = registerElsewhere((session) => void told.push(session));
+    store.getState().openSession(A);
+    store.getState().openDestination({ kind: 'projects' });
+    const shownStrip = store.getState().main;
+    store.getState().openTab(file);
+    expect([store.getState().shown, store.getState().main, store.getState().destination]).toEqual([A, shownStrip, { kind: 'projects' }]);
+    expect(stripOfSpace(store.getState(), B)?.panes[0]).toMatchObject({ tabs: [{ id: `session:${B}` }, { id }], activeTabId: id });
+    expect(told).toEqual([B]);
+    quietly(() => store.getState().openTab({ ...file, line: 4 })); // an agent's or a mod's act: not the person's
+    store.getState().openTab({ ...file, line: 5 }, { activate: false }); // nothing was to come forward
+    store.getState().openTab({ ...file, path: '/w/own.md', appSessionId: A }); // the space shown
+    expect(told).toEqual([B]);
+    off();
+    store.getState().openTab(file);
+    expect(told).toEqual([B]);
+  });
+});
+
+describe('an unstarted chat that began on another machine', () => {
+  const B = at('app-b' as AppSessionId);
+  const R = addressOf(OTHER_MACHINE, 'spawned' as AppSessionId);
+
+  it('hands its space to the session, and leaves what is shown and the page over it', () => {
+    const store = createLayoutStore();
+    store.setState({ hydrated: true });
+    const { openSession, placeTab, openDestination, handOver } = store.getState();
+    openSession(A);
+    placeTab(A, { id: 't1', kind: 'tool', toolId: 'terminal', pinned: false }, { place: 'side' }, true);
+    openSession(B);
+    openDestination({ kind: 'customize', view: 'mine', show: 'skills' });
+    const { main, regions, destination } = store.getState();
+    handOver(A, R);
+    expect(store.getState()).toMatchObject({ shown: B, recent: [B, R] });
+    expect([store.getState().main, store.getState().regions, store.getState().destination]).toEqual([main, regions, destination]);
+    expect([tabsIn(store, R), store.getState().panelTabsOf(R).map((tab) => tab.id), store.getState().spaces.has(A)]).toEqual([[chatId(R)], ['t1'], false]);
+    const keys = [...storedLayout(store.getState()).keys()];
+    expect(keys).toContain(`space.${R}`);
+    expect(keys.filter((key) => key.includes(A))).toEqual([]);
+  });
+});
+
+describe('a session removed', () => {
+  it('takes its space, and what the registered guard keeps of it moves to the home space', async () => {
+    const { store } = await hydrate({}, () => true);
+    const s = store.getState;
+    s().openSession(A);
+    s().openTab({ kind: 'file', path: '/w/clean.md', line: null, appSessionId: A, machine: M });
+    s().openTab({ kind: 'file', path: '/w/draft.md', line: null, appSessionId: A, machine: M });
+    const asked: string[] = [];
+    const off = registerUnsaved((tab, session) => {
+      asked.push(`${session} ${tab.id}`);
+      return tab.kind === 'file' && tab.path === '/w/draft.md' ? tab : null;
+    });
+    s().dropSession(A);
+    off();
+    expect(asked).toEqual([`${A} ${chatId(A)}`, `${A} file:${M}:/w/clean.md`, `${A} file:${M}:/w/draft.md`]);
+    expect([s().shown, tabsIn(store, HOME), spaceKeys(s())]).toEqual([null, [`file:${M}:/w/draft.md`], [HOME]]);
   });
 });
 
@@ -910,6 +913,7 @@ describe('a session tab’s last-known title', () => {
     const titled = { ...lifted('app-a'), title: 'Saved title' };
     const saved = storedMain({ ...EMPTY_STRIP, panes: [{ tabs: [titled, lifted('app-b')], activeTabId: titled.id }] } as Strip);
     const { store } = await hydrate({ 'main.tabs': saved }, () => true);
-    expect(allTabs(store.getState().main)).toEqual([titled, lifted('app-b')]);
+    expect(allTabs(store.getState().main)).toEqual([titled]);
+    expect(allTabs(stripOfSpace(store.getState(), at('app-b' as AppSessionId))!)).toEqual([lifted('app-b')]);
   });
 });

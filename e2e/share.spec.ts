@@ -31,7 +31,7 @@ import { SHARE } from '../src/renderer/src/sessions/share/copy';
 import { actionsNotWhole, addClippedProbes, probeFaults, type ActionEntry } from './support/actions-whole';
 import { addressed } from './support/address';
 import { launchMaws, REPO_ROOT } from './support/launch';
-import { openProject, projectLine, projectRow, sidebarOf } from './support/sidebar';
+import { openProject, projectLine, projectRow, showProjectList, sidebarOf } from './support/sidebar';
 
 // A packaged app is built without the harness (`pnpm build:app`), whatever `out/` holds now; a plain build's main lacks the seam.
 const HARNESS_BUILT = !process.env.MAWS_E2E_EXECUTABLE && existsSync(join(REPO_ROOT, 'out/renderer/harness.html'));
@@ -264,15 +264,19 @@ test('share: the reach marks across machines, a row’s hover card, the private 
       const { page } = maws;
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light'); // the app's default
       const project = page.locator(`[data-menu="project:${await addressed(page, PROJECT_ID)}"]`).first();
+      await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 15_000 });
+      await showProjectList(page);
       await expect(project).toBeVisible({ timeout: 15_000 });
-      await openProject(page, PROJECT_NAME);
-      // Others' sessions show while the project's People toggle is on: from its menu, as a person turns it on.
-      await showPeople(page, PROJECT_NAME);
-      await openProject(page, FARM_NAME);
-
       const sidebar = sidebarOf(page);
       const rowOf = (address: string) => sidebar.locator(`[role="treeitem"][data-tree-id="s:${address}"]`);
       const at = (machine: MachineRef, session: string) => `${machine}/${session}`;
+      await openProject(page, FARM_NAME); // one project is open at a time, so that machine's own row first
+      await expect(rowOf(at(FARM, S5))).toBeVisible({ timeout: 10_000 });
+      await expect(rowOf(at(FARM, S5)).locator('[data-reach]')).toHaveCount(0); // its machine can't say a reach
+      await openProject(page, PROJECT_NAME);
+      // Others' sessions show while the project's People toggle is on: from its menu, as a person turns it on.
+      await showPeople(page, PROJECT_NAME);
+
       const marked = { here: rowOf(at(local, LOCAL_SESSION)), s1: rowOf(at(STUDIO, S1)), s2: rowOf(at(STUDIO, S2)), s4: rowOf(at(STUDIO, S4)) };
       await expect(marked.here.locator('[data-reach="private"]')).toBeVisible({ timeout: 10_000 });
       await expect(marked.s1.locator('[data-reach="private"]')).toBeVisible();
@@ -280,7 +284,6 @@ test('share: the reach marks across machines, a row’s hover card, the private 
       await expect(marked.s4.locator('[data-reach="private"]')).toBeVisible(); // another's, read from its listing's audience
       await expect(rowOf(at(STUDIO, S3))).toBeVisible();
       await expect(rowOf(at(STUDIO, S3)).locator('[data-reach]')).toHaveCount(0); // the default: no mark
-      await expect(rowOf(at(FARM, S5)).locator('[data-reach]')).toHaveCount(0); // its machine can't say a reach
       await expect(rowOf(at(STUDIO, S4))).toHaveAttribute('data-menu', `session:${at(STUDIO, S4)}`); // UX wave U7: every listed row's menu, its two opens; not yours, so no Share (sidebar/reach.test.tsx)
       await expect(rowOf(at(STUDIO, S1))).toHaveAttribute('data-menu', `session:${at(STUDIO, S1)}`);
       const rows = await Promise.all(Object.values(marked).map((row) => row.elementHandle()));
@@ -307,7 +310,7 @@ test('share: the reach marks across machines, a row’s hover card, the private 
       await expect(sheet.getByText(SHARE.grade.list.line).first()).toBeVisible();
       await expect(sheet.getByText(SHARE.foot)).toBeVisible();
       await expect(sheet.getByRole('button', { name: SHARE.save })).toBeDisabled();
-      await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-bg-active\b/); // the window under it is dimmed
+      await expect(page.locator('[data-sheet-scrim]')).toHaveClass(/\bbg-scrim\b/); // the window under it is dimmed
       await test.info().attach('share-sheet', { body: await page.screenshot(), contentType: 'image/png' });
       await checkSheet(sheet);
       // A change, a removal and an addition, each pending in its place (the order Save sends them), then Save: a line
@@ -350,6 +353,7 @@ test('share: the reach marks across machines, a row’s hover card, the private 
       await sheet.getByRole('button', { name: SHARE.close }).click();
 
       // A machine whose sminos can't keep a session's reach yet: the sheet says so, and offers nothing.
+      await openProject(page, FARM_NAME);
       sheet = await openShare(page, rowOf(at(FARM, S5)));
       await expect(sheet.getByText(SHARE.unsupported(FARM_NAME))).toBeVisible();
       await expect(sheet.getByRole('radio')).toHaveCount(0);

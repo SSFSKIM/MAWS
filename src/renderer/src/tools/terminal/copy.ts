@@ -2,6 +2,7 @@
 import type { AttachRefusal } from '../../composer/attach-pasted';
 export const TERMINAL = {
   lostAtQuit: 'Previous shell closed at quit', // a restored tab whose pty did not outlive the app (the word cut, T269)
+  lostWhileArchived: 'Previous shell closed while the session was archived', // it had nothing running (`rest`)
   // P5 O7 M3: a terminal of another machine's session
   lostOnMachine: (machine: string) => `Previous shell no longer runs on ${machine}`, // a restored tab its machine listed no pty for (T269)
   lostRemote: (machine: string) => `Terminal lost, this Mac can no longer reach it on ${machine}`, // the grant withdrawn, the link gone, the stream refused for good

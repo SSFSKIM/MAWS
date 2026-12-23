@@ -71,7 +71,7 @@ export function SettingsSearch({ keymap, field, onChoose, children }: { keymap: 
   return (
     <>
       {keymap !== null && (
-        <label className="mx-2 mb-2 flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-md border border-border bg-bg px-2 text-fg-muted focus-within:border-border-strong focus-within:text-fg @max-lg/settings:mx-0 @max-lg/settings:mb-1.5">
+        <label /* as wide as the entries under it: the index is 148 px, and a narrower field cuts its own placeholder */ className="mb-2 flex h-7 min-w-0 shrink-0 items-center gap-1 rounded-md border border-border bg-bg px-1.5 text-fg-muted focus-within:border-border-strong focus-within:text-fg @max-lg/settings:mb-1.5">
           <SearchIcon className="size-3.5 shrink-0" />
           <input
             ref={field}

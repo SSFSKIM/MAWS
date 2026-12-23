@@ -87,6 +87,7 @@ import type { ClientPort } from '@shared/client/port';
 import { endableClientRef, type ClientRef, type HandlerContext, type Reader } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import { HostClientGoneSchema, HostReadySchema, HostRequestSchema, type HostDoc, type HostResponse } from '@shared/ipc/host-protocol';
+import { commands as TRIAGE_COMMANDS, events as TRIAGE_EVENTS } from '@shared/ipc/names/triage';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import type { MachineIdentity } from '@shared/ipc/schema/machine';
@@ -116,6 +117,12 @@ const CLIENT_COMMANDS: ReadonlySet<string> = new Set(['browserEngine.answer', 'b
 // spine is asked. The token admits every one of them to machine.sock; the hello's list is what tells them apart, as it is
 // for render.answer.
 const WINDOW_COMMANDS: ReadonlySet<string> = new Set(['sheet.file']);
+// The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored state"): what the person
+// did with their sessions is their own view of them, for the app they sit at. Its windows ask, and main's mirror with no
+// page asking, both on the app's connection, as WINDOW_COMMANDS is told apart; any other caller is refused before the
+// spine is asked, and the events go to that connection alone.
+const APP_COMMANDS: ReadonlySet<string> = new Set(TRIAGE_COMMANDS);
+const APP_EVENTS: ReadonlySet<string> = new Set(TRIAGE_EVENTS);
 // P5 O5 M4: the engine host's render requests, which the render seam answers and no client hears; P5 O17 M3: and its
 // browser idle notice, which mawsd answers (M5)
 const DAEMON_EVENTS: ReadonlySet<string> = new Set(['maws.artifact.capture', 'maws.artifact.export', 'host.browserIdle']);
@@ -472,6 +479,7 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
     }
     if (CLIENT_COMMANDS.has(name) && from === null) return { ok: false, error: ipcError('internal', `${name} is a machine.sock client's own`) };
     if (WINDOW_COMMANDS.has(name) && !fromWindow) return { ok: false, error: ipcError('forbidden_sender', `${name} is a window's of this machine alone`) };
+    if (APP_COMMANDS.has(name) && (from === null || !readsHostEvents(from))) return { ok: false, error: ipcError('forbidden_sender', `${name} is this machine's own app's alone`) };
     if (OWN.has(name)) return run(name, (value, ctx) => own[name as keyof typeof own](value, ctx, from), input.value, context);
     if (!loaded) {
       try {
@@ -510,7 +518,7 @@ export function createServicesFront(options: FrontOptions): ServicesFront {
         log(`machine.sock: refused to emit an invalid ${name}`);
         return false;
       }
-      post(name, checked.value);
+      post(name, checked.value, APP_EVENTS.has(name) ? readsHostEvents : undefined);
       tap(name, checked.value);
       for (const listener of [...emitted]) {
         try {

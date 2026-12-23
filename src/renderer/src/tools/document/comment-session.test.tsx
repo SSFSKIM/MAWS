@@ -25,7 +25,6 @@ import { openComment } from '../../side/register';
 import { useSetup } from '../../sessions/store';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
-import { shownSession } from '../../panel/host';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { registerCommentComposer, openCommentComposer } from '../code/anchor/anchor';
 import { startCommentSession, useArtifactCommentTarget, usePendingComment } from './comment-session'; // P3-F F4 review B 3: startCommentSession, usePendingComment
@@ -105,7 +104,7 @@ const row = (over: Partial<LibraryRow>): LibraryRow => ({
 describe('the comment target of a document on a tab', () => {
   it('is the session the main area shows, the artifact’s own context unread', async () => {
     useLayout.getState().openSession(SHOWN);
-    expect(shownSession(useLayout.getState().main)).toBe(SHOWN);
+    expect(useLayout.getState().shown).toBe(SHOWN);
     render(<Target />);
     await act(async () => {});
     expect(target()).toEqual({ appSessionId: SHOWN });
@@ -328,7 +327,7 @@ describe('a comment from a document with no chat beside it', () => {
     expect(notice()!.textContent).toContain('the directory is gone');
     expect(card()).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Open session' }));
-    expect(shownSession(useLayout.getState().main)).toBe(STARTED);
+    expect(useLayout.getState().shown).toBe(STARTED);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(reach.discard).toHaveBeenCalledWith(passage.threadId);
   });

@@ -39,7 +39,7 @@ import { SIDE_COPY } from '../copy';
 import type { CardFrame } from './CardHost';
 import { CardThread, openThreadAsTab } from './CardThread';
 import { cardPosition, type CardStyle } from './placement';
-import { composingOf, discardComment, editComment, leaveCard, useCommentCard, type OpenCard, type PassComment } from './store';
+import { composingOf, discardComment, editComment, leaveCard, useCommentCard, type CardHostMode, type OpenCard, type PassComment } from './store';
 
 const COPY = SIDE_COPY.card;
 const FORM = SIDE_COPY.composer;
@@ -61,6 +61,7 @@ interface Props {
   pinned: boolean;
   frame: CardFrame;
   visible: boolean; // its host is on screen
+  mode: CardHostMode; // its host's placement
   onDismiss(): void; // a thread card's Close or Escape: it closes, the keyboard going back to the host's control
   restoreFocus?(): void; // the host's control, after a composing card went or kept its draft on Escape
 }
@@ -70,12 +71,12 @@ const editing = (card: OpenCard) => composingOf(card);
 const typed = (card: OpenCard) => (editing(card)?.comment.text.trim() ?? '') !== '';
 const inFlight = (card: OpenCard) => editing(card)?.comment.flight != null;
 
-export function CommentCard({ card, style, pinned, frame, visible, onDismiss, restoreFocus }: Props) {
+export function CommentCard({ card, style, pinned, frame, visible, mode, onDismiss, restoreFocus }: Props) {
   const { anchor, serial, phase } = card;
   const thread = phase.kind === 'thread' ? phase : null;
   const ref = useRef<HTMLDivElement>(null);
   const inThread = thread !== null;
-  const shown = useLayout((s) => shownSession(s.main)); // UX wave U5a (decision 16)
+  const shown = useLayout((s) => shownSession(s)); // UX wave U5a (decision 16)
   // the composer's field goes with the composing phase: focus stays in the card, so Escape still reaches it
   useEffect(() => {
     if (inThread && !ref.current?.contains(document.activeElement)) ref.current?.focus();
@@ -172,7 +173,7 @@ export function CommentCard({ card, style, pinned, frame, visible, onDismiss, re
         </NamedGlyph>
       </header>
       {!thread && shown !== card.parent && <ParentName parent={card.parent} /> /* P3-F1; UX wave U5a: the one rule */}
-      {thread ? <CardThread card={card} child={thread.child} echo={thread.echo} frame={frame} visible={visible} /> : phase.kind === 'composing' && <CardComposer card={card} passKey={phase.pass} commentId={phase.comment} listsPass={style.mode !== 'inline' /* UX wave U5b */} {...(restoreFocus && { restoreFocus })} />}
+      {thread ? <CardThread card={card} child={thread.child} echo={thread.echo} frame={frame} visible={visible} mode={mode} /> : phase.kind === 'composing' && <CardComposer card={card} passKey={phase.pass} commentId={phase.comment} listsPass={style.mode !== 'inline' /* UX wave U5b */} {...(restoreFocus && { restoreFocus })} />}
     </div>
   );
 }

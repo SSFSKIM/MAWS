@@ -174,20 +174,19 @@ describe('resume widget', () => {
     expect(screen.queryByTestId('resume-refusal')).toBeNull();
   });
 
-  it('opens the selected session in the current tab on Enter and in a new tab on ⌘Enter, and closes', () => {
+  it('goes to the selected session on Enter and opens it here as a tab on ⌘Enter, and closes', () => {
     const openSession = vi.fn();
-    const openTab = vi.fn();
     const layout = useLayout.getState();
-    useLayout.setState({ openSession, openTab });
+    useLayout.setState({ openSession });
     const close = mount(ResumeWidget, at('app-bac6130b' as AppSessionId));
     const search = screen.getByRole('combobox');
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(openSession).toHaveBeenCalledWith(at('app-bdb23713'));
+    expect(openSession).toHaveBeenLastCalledWith(at('app-bdb23713'), { here: false });
     expect(close).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(search, { key: 'Enter', metaKey: true });
-    expect(openTab).toHaveBeenCalledWith({ kind: 'session', appSessionId: at('app-bdb23713') });
-    useLayout.setState({ openSession: layout.openSession, openTab: layout.openTab });
+    expect(openSession).toHaveBeenLastCalledWith(at('app-bdb23713'), { here: true });
+    useLayout.setState({ openSession: layout.openSession });
   });
 
   // ticket 644: `/resume` on another machine's session opens on the row the sidebar files it under, by its listing, though

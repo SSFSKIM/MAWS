@@ -19,8 +19,8 @@ import type { JournalRow } from '@shared/wire/journal';
 import type { DeliverableRecord } from '../../src/shared/maws/deliverable';
 import { addressed } from './address';
 import { invoke, launchReady, value } from './c7-replay';
+import { showChat } from './chat';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './launch';
-import { sidebarRow } from './sidebar';
 import { openSurface } from './shell';
 
 export const PASS3 = 'spikes/protocol-probe/fixtures/pass3';
@@ -285,9 +285,9 @@ export async function scene(opts: { titles: string[]; repo?: string; folders?: s
   }
 }
 
-// The session's row clicked (the main view shows it), the pointer moved off the sidebar so no hover card covers rows.
+// The session's chat in front in its own space, the pointer moved off the sidebar so no hover card covers rows.
 export async function show(s: Scene, id: string): Promise<void> {
-  await (await sidebarRow(s.page, { appSessionId: id })).click();
+  await showChat(s.page, id);
   await s.page.mouse.move(700, 20);
   await expect(s.pane.locator(`[data-composer="${await addressed(s.page, id)}"]`)).toBeVisible();
 }

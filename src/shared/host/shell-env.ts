@@ -2,13 +2,18 @@
 // so each host captures `$SHELL -ilc 'env -0'` once at start and builds every child's environment from that (C3's
 // engine host through `buildLaunch`; C9's PTY host runs the same capture so terminals match). NUL-separated so
 // multi-line values survive; a chatty rc file that prints before the first pair is tolerated. On any failure (no shell,
-// a hang past the timeout, a non-zero exit) the host's own `process.env` stands in, with a logged warning.
+// a hang past the timeout, a non-zero exit) the host's own `process.env` stands in, with a logged warning. A shell only slow
+// to start (10 s on a loaded Mac) is read on: a caller waits its timeout, and the next one gets what the shell said since.
+// A shell that failed is asked again after a minute, so one bad start is not the host's environment for as long as it runs.
 // P5 O2 M8: under a LaunchAgent or a systemd user unit there is no login shell and the environment is minimal, so the
 // shell is `$SHELL`, else the passwd entry's (`os.userInfo().shell`), else the platform's default (`loginShell`).
 import { spawn, type ChildProcess } from 'node:child_process';
 import { userInfo } from 'node:os';
 
 export const SHELL_CAPTURE_TIMEOUT_MS = 5_000;
+export const SHELL_START_TIMEOUT_MS = 20_000; // for a host that reads the environment once and keeps it
+export const SHELL_READ_LIMIT_MS = 60_000; // when a shell still silent is ended, whoever waits for it
+export const SHELL_FAILED_KEPT_MS = 60_000; // how long the host's own environment stands in before the shell is asked again
 export const SHELL_CAPTURE_GRACE_MS = 250; // after the SIGKILL, before the capture gives up on the child
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 
@@ -111,21 +116,41 @@ export function runShellCapture(opts: { shell: string; timeoutMs: number }): Pro
   });
 }
 
-let cached: Promise<Record<string, string>> | null = null;
+type Environment = Record<string, string>;
+let cached: Promise<Environment> | null = null; // the shell's own answer, or, for a minute after it failed, the fallback
 
-export function captureShellEnvironment(opts: ShellCaptureOptions = {}): Promise<Record<string, string>> {
+const failed = (shell: string, error: unknown) =>
+  console.warn(`[host] shell environment capture failed (${shell} -ilc 'env -0'): ${error instanceof Error ? error.message : String(error)}; using the host's own environment`);
+
+export async function captureShellEnvironment(opts: ShellCaptureOptions = {}): Promise<Environment> {
   const useCache = opts.cache ?? true;
-  if (useCache && cached) return cached;
   const shell = opts.shell ?? loginShell();
   const timeoutMs = opts.timeoutMs ?? SHELL_CAPTURE_TIMEOUT_MS;
-  const fallback = opts.fallback ?? process.env;
-  const capture = runShellCapture({ shell, timeoutMs }).catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[host] shell environment capture failed (${shell} -ilc 'env -0'): ${message}; using the host's own environment`);
-    return stringsOnly(fallback);
+  const fallback = () => stringsOnly(opts.fallback ?? process.env);
+  let late = false; // a caller has gone on without it, and its warning is written
+  const read = (limitMs: number, then: () => void = () => {}): Promise<Environment> =>
+    runShellCapture({ shell, timeoutMs: limitMs }).catch((error: unknown) => {
+      if (!late) failed(shell, error);
+      then();
+      return fallback();
+    });
+  if (!useCache) return read(timeoutMs);
+  if (cached === null) {
+    const mine: Promise<Environment> = read(Math.max(timeoutMs, SHELL_READ_LIMIT_MS), () => {
+      setTimeout(() => { if (cached === mine) cached = null; }, SHELL_FAILED_KEPT_MS).unref();
+    });
+    cached = mine;
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs, null);
   });
-  if (useCache) cached = capture;
-  return capture;
+  const env = await Promise.race([cached, waited]);
+  clearTimeout(timer);
+  if (env !== null) return env;
+  late = true;
+  failed(shell, new Error(`timed out after ${timeoutMs} ms`));
+  return fallback();
 }
 
 // E10 (E10 execution document, §Design 1 "Long-lived host hygiene"): the detached supervisor outlives the app, so the

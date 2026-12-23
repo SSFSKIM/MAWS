@@ -1,10 +1,11 @@
 // P4-B3's cross-surface transfer and restore end to end (docs/doperpowers/plans/2026-10-20-p4-b3-layout.md, M6; the P4
-// composite's §2 item 6 and its B3 acceptance line), collected by the bare `pnpm e2e` (`e2e:default`, the product build,
-// MAWS_HARNESS=0): a document dragged from a main tab onto the panel and from the panel's record back onto a pane, each
-// with an edit typed just before the drop, the edit present exactly once after it (in the editor and in what the host
-// exports) and the page's first visible block and the selection carried; a drop onto a surface that already shows the
-// document activates that view and closes the source, its last edit kept; the editor header's Expand floating the
-// session beside it and folding the right panel, and Restore split docking it with the panel back; and a relaunch that brings the pinned Artifacts tab back on its record
+// composite's §2 item 6 and its B3 acceptance line; since session tabs, docs/doperpowers/specs/2026-12-22-session-tabs-design.md,
+// Binding 1, a move changes a tab's place and nothing else), collected by the bare `pnpm e2e` (`e2e:default`, the product
+// build, MAWS_HARNESS=0): a document's tab dragged from the main space to the right sidebar and back, each with an edit
+// typed just before the drop, the edit present exactly once after it (in the editor and in what the host exports), the page's
+// first visible block and the selection as they were, in the same view; a tab dropped beside an Artifacts tool that shows the
+// same document, the two views each with the edit; the editor header's Expand floating the session beside it and folding the
+// right sidebar, and Restore split docking it with the sidebar back; and a relaunch that brings the pinned Artifacts tab back on its record
 // without ever drawing "No open tabs". Drags are Playwright's mouse over Chromium's HTML5 drag and drop. What a mouse in
 // Playwright's Electron cannot do mid-drag (Escape, a modifier at the drop: the prior art's live check 5) is covered by
 // the handler tests in src/renderer/src/shell/transfer-drag.test.tsx (C1, C2, Z2) and transfer.test.ts (C4). UX wave U8b
@@ -24,6 +25,7 @@ import { buildCodeScratch, type CodeScratch } from './support/code-scratch';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { CHARTER } from './support/panel-support';
 import { sidebarRow } from './support/sidebar';
+import { drag } from './support/drag';
 import { mainTab as chromeTab, mainTabById, mainTabs, moveMainArtifactToPanel, moveSideTab, openSurface, hideSurface, pinSurfaceForSessions, sessionCards, sideColumn, sideGroup, sideTab, sideTabNames, surface } from './support/shell';
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
@@ -73,20 +75,17 @@ const panelRegion = (page: Page) => page.locator('[data-region="panel"]');
 // UX2 owner ruling: pane-owned tabs render in the single chrome row, outside the main region's DOM.
 const mainTab = async (page: Page, artifactId: string) => mainTabById(page, `artifact:${await localRef(page)}:${artifactId}`);
 const inMain = (page: Page, artifactId: string) => mainRegion(page).locator(`[data-artifact-tab="${artifactId}"]`);
+// the document's own tab in the right sidebar: its body and its tab
+const inSide = (page: Page, artifactId: string) => panelRegion(page).locator(`[data-artifact-tab="${artifactId}"]`);
+const sideTabOf = async (page: Page, artifactId: string) => sideColumn(page).locator(`[data-side-strip] [data-tab-id="artifact:${await localRef(page)}:${artifactId}"]`);
+// the Artifacts tool's record of it, another view (P3-L Decision Log 8)
 const inPanel = (page: Page, artifactId: string) => panelRegion(page).locator(`[data-artifact-record="${artifactId}"]`);
 const editorIn = (scope: Locator) => scope.locator('.ds-doc .ProseMirror').first();
 
-// UX2 removes the generic Artifacts launcher, not existing record transfers. Establish the real singleton by moving a
-// temporary Library document through the main-tab route, pin it across sessions, and return it to its list.
+// Harness A's space, its Artifacts tool on its list in the right sidebar, shown in every session.
 async function pinArtifactsTool(page: Page): Promise<void> {
   await (await sidebarRow(page, 'Harness A')).click();
-  const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'document', title: 'Transfer staging' });
-  await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
-  await page.locator('[data-library]').getByRole('article', { name: 'Transfer staging', exact: true }).click({ timeout: 15_000 });
-  await expect(editorIn(inMain(page, artifact.id))).toBeVisible({ timeout: 15_000 });
-  const record = await moveMainArtifactToPanel(page, artifact.id);
   await pinSurfaceForSessions(page, 'Artifacts');
-  await record.getByRole('button', { name: 'Back to list', exact: true }).click();
   await expect(surface(page, 'artifacts').locator('[data-artifacts-list]')).toBeVisible();
 }
 
@@ -196,72 +195,67 @@ async function hostText(page: Page, artifactId: string): Promise<string> {
   return readFileSync(path, 'utf8');
 }
 
-// An HTML5 drag of `source` onto `target` by the mouse: pressed on the source, moved in steps (Chromium starts the drag
-// past its threshold), over the target until it highlights (`over`, when given), released. The last point is sampled
-// twice: Chromium fires `dragover` only on a second sample over the same innermost element (the first one there gets
-// `dragenter` alone), and Playwright sends nothing while the pointer rests, so a target that answers `dragover` only (the
-// main strip, whose tabs' parts change the element from one step to the next) would otherwise never hear one.
-async function drag(page: Page, source: Locator, target: Locator, over?: Locator): Promise<void> {
-  const from = (await source.boundingBox())!;
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(from.x + from.width / 2 + 12, from.y + from.height / 2 + 12, { steps: 4 });
-  const to = (await target.boundingBox())!;
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
-  if (over) await expect(over).toBeVisible();
-  await page.mouse.up();
-}
+// One view for as long as the page holds it: a mark on its element is gone once it is mounted again.
+const mark = (scope: Locator) => editorIn(scope).evaluate((element) => void ((element as HTMLElement & { marked?: true }).marked = true));
+const marked = (scope: Locator) => editorIn(scope).evaluate((element) => (element as HTMLElement & { marked?: true }).marked === true);
 
-test('a document moves main → panel and panel → main by drag: the edit typed just before each drop is there once; the first visible block and the selection come across', async () => {
+test('a document’s tab moves to the right sidebar and back by drag: the edit typed just before each drop is there once; the view, its first visible block and the selection stay', async () => {
   test.setTimeout(120_000);
   const page = await start();
-  await pinArtifactsTool(page);
+  await pinArtifactsTool(page); // the right sidebar open, a place to drop on
   const id = await documentInMain(page, 'B3 transfer');
   const panel = panelRegion(page);
+  await mark(inMain(page, id));
 
-  await test.step('main → panel: the main tab onto the panel, "Move to side surface" shown over it', async () => {
+  await test.step('main space → right sidebar: the tab onto the sidebar, "Right sidebar" shown over it', async () => {
     await scrollTo(inMain(page, id), 20);
     await typeAtEndOf(page, inMain(page, id), 24, ' main-edit');
     const shown = await firstBlock(inMain(page, id)); // where the reader is as the drag starts
     expect(shown, 'a page scrolled into the document').toMatch(/^Paragraph (1\d|2\d):/);
-    await drag(page, await mainTab(page, id), panel, panel.getByText('Move to side surface', { exact: true }));
-    await expect(inPanel(page, id)).toBeVisible();
-    await expect(await mainTab(page, id), 'the main tab closed').toHaveCount(0);
+    await drag(page, await mainTab(page, id), panel, panel.locator('[data-side-drop-target]').getByText('Right sidebar', { exact: true }));
+    const side = inSide(page, id);
+    await expect(side).toBeVisible();
+    await expect((await sideTabOf(page, id)).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(await mainTab(page, id), 'the tab is in one place').toHaveCount(0);
     await expect(inMain(page, id)).toHaveCount(0);
-    const record = inPanel(page, id);
-    await expect(editorIn(record)).toContainText(line(PARAGRAPHS));
-    expect(occurrences((await editorIn(record).textContent())!, 'main-edit'), 'the edit once in the panel’s editor').toBe(1);
-    await expect.poll(() => firstBlock(record), 'the first visible block carried').toBe(shown);
-    expect(await caretContext(record), 'the caret carried after the edit').toEqual({ empty: true, before: `${line(24)} main-edit` });
-    await durable(record);
+    expect(await marked(side), 'the same view').toBe(true);
+    await expect(editorIn(side)).toContainText(line(PARAGRAPHS));
+    expect(occurrences((await editorIn(side).textContent())!, 'main-edit'), 'the edit once in the editor').toBe(1);
+    await expect.poll(() => firstBlock(side), 'the first visible block as it was').toBe(shown);
+    expect(await caretContext(side), 'the caret after the edit').toEqual({ empty: true, before: `${line(24)} main-edit` });
+    await durable(side);
     expect(occurrences(await hostText(page, id), 'main-edit'), 'the edit once at the host').toBe(1);
   });
 
-  await test.step('panel → main: the record’s grip onto the main pane, "Move to tab" shown over it', async () => {
-    const record = inPanel(page, id);
-    await scrollTo(record, 30);
-    await typeAtEndOf(page, record, 33, ' panel-edit');
-    const shown = await firstBlock(record);
+  await test.step('right sidebar → main space: the tab onto the main pane, "Main space" shown over it', async () => {
+    const side = inSide(page, id);
+    await scrollTo(side, 30);
+    await typeAtEndOf(page, side, 33, ' side-edit');
+    const shown = await firstBlock(side);
     expect(shown, 'a page scrolled into the document').toMatch(/^Paragraph (2\d|3\d):/);
     const pane = mainRegion(page).locator('[data-pane-drop-target="0"]');
-    await drag(page, record.getByTitle('Drag to move to a tab'), mainRegion(page).locator('[data-pane="0"] > [role="tabpanel"]'), pane.getByText('Move to tab', { exact: true }));
+    await drag(page, await sideTabOf(page, id), mainRegion(page).locator('[data-pane="0"] > [role="tabpanel"]'), pane.getByText('Main space', { exact: true }));
     await expect(inMain(page, id)).toBeVisible();
-    await expect(inPanel(page, id), 'the panel let it go').toHaveCount(0);
-    await expect(panel.locator('[data-artifacts-list]'), 'the panel’s tab back on its list').toBeVisible();
+    await expect(await mainTab(page, id)).toHaveAttribute('aria-selected', 'true');
+    await expect(await sideTabOf(page, id), 'the tab is in one place').toHaveCount(0);
+    await expect(panel.locator('[data-artifacts-list]'), 'the sidebar’s other tab in view').toBeVisible();
     const tab = inMain(page, id);
+    expect(await marked(tab), 'the same view').toBe(true);
     const text = (await editorIn(tab).textContent())!;
-    expect([occurrences(text, 'main-edit'), occurrences(text, 'panel-edit')], 'each edit once in main’s editor').toEqual([1, 1]);
-    await expect.poll(() => firstBlock(tab), 'the first visible block carried').toBe(shown);
-    expect(await caretContext(tab), 'the caret carried after the edit').toEqual({ empty: true, before: `${line(33)} panel-edit` });
+    expect([occurrences(text, 'main-edit'), occurrences(text, 'side-edit')], 'each edit once in the editor').toEqual([1, 1]);
+    await expect.poll(() => firstBlock(tab), 'the first visible block as it was').toBe(shown);
+    expect(await caretContext(tab), 'the caret after the edit').toEqual({ empty: true, before: `${line(33)} side-edit` });
     await durable(tab);
     const host = await hostText(page, id);
-    expect([occurrences(host, 'main-edit'), occurrences(host, 'panel-edit')], 'each edit once at the host').toEqual([1, 1]);
+    expect([occurrences(host, 'main-edit'), occurrences(host, 'side-edit')], 'each edit once at the host').toEqual([1, 1]);
   });
   expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
 });
 
-test('a drop onto a panel already showing the document activates it and closes the main tab, keeping the edit typed just before', async () => {
+// The Artifacts tool's record and an artifact's own tab are two views of it, and a move is of the tab alone (Binding 1):
+// neither view is closed for the other, and what was typed just before is in both. The tool's "Open in its own tab" brings
+// the tab there is to the front.
+test('a document’s tab dropped beside an Artifacts tool that shows the same document keeps both views, the edit typed just before in each', async () => {
   test.setTimeout(120_000);
   const page = await start();
   await pinArtifactsTool(page);
@@ -271,13 +265,19 @@ test('a drop onto a panel already showing the document activates it and closes t
   const record = inPanel(page, id);
 
   await typeAtEndOf(page, inMain(page, id), 5, ' last-main-edit');
-  await drag(page, await mainTab(page, id), panel, panel.getByText('Move to side surface', { exact: true }));
-  await expect(await mainTab(page, id), 'the source closed').toHaveCount(0);
-  await expect(record, 'the panel’s own view kept').toBeVisible();
-  await expect(surface(page, 'artifacts'), 'one Artifacts singleton surface, not a cross-tool tab').toHaveCount(1);
-  await expect.poll(async () => occurrences((await editorIn(record).textContent())!, 'last-main-edit'), 'the edit reaches the panel’s view, once').toBe(1);
+  await drag(page, await mainTab(page, id), panel, panel.locator('[data-side-drop-target]').getByText('Right sidebar', { exact: true }));
+  await expect(await mainTab(page, id), 'the tab left the main space').toHaveCount(0);
+  await expect(inSide(page, id), 'and is in view in the right sidebar').toBeVisible();
+  expect(occurrences((await editorIn(inSide(page, id)).textContent())!, 'last-main-edit'), 'its edit there once').toBe(1);
+  await sideTab(sideColumn(page), 'Artifacts').click();
+  await expect(record, 'the tool’s own view kept').toBeVisible();
+  await expect.poll(async () => occurrences((await editorIn(record).textContent())!, 'last-main-edit'), 'the edit reaches it, once').toBe(1);
   await durable(record);
   expect(occurrences(await hostText(page, id), 'last-main-edit'), 'once at the host').toBe(1);
+  await record.getByRole('button', { name: 'Open in its own tab', exact: true }).click();
+  await expect(inSide(page, id), 'the tab there is comes to the front').toBeVisible();
+  await expect(await sideTabOf(page, id), 'and no second one is made').toHaveCount(1);
+  await expect(await mainTab(page, id)).toHaveCount(0);
   expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
 });
 
@@ -381,36 +381,36 @@ async function startComment(page: Page, scope: Locator, k: number, text: string)
 const draftFields = (page: Page, text: string) =>
   page.evaluate((text) => Array.from(document.querySelectorAll<HTMLTextAreaElement>('[data-comment-card] textarea')).filter((field) => field.value === text).length, text);
 
-test('a comment draft moves with its document, panel → main and back, kept once', async () => {
+test('a comment draft moves with its document, right sidebar → main space and back, kept once', async () => {
   test.setTimeout(120_000);
   const page = await start();
-  await pinArtifactsTool(page); // Harness A in main: a panel record's comment has a session to go to
+  await (await sidebarRow(page, 'Harness A')).click(); // a comment has a session to go to
   const id = await documentInMain(page, 'B3 draft');
-  await (await mainTab(page, id)).getByRole('button', { name: /^Close / }).click(); // the record will be the document's one view
-  await expect(await mainTab(page, id)).toHaveCount(0);
-  await chromeTab(page, /^Harness A/).click();
-  await openInPanel(page, id);
-  const panel = panelRegion(page);
+  await moveMainArtifactToPanel(page, id); // by the tab's menu
+  await expect(editorIn(inSide(page, id))).toBeVisible();
   const DRAFT = 'draft-note kept across the move';
-  await startComment(page, inPanel(page, id), 5, DRAFT);
-  // the draft's thread drawn active (Decision Log 37: it stays so in the editor a move makes)
+  await startComment(page, inSide(page, id), 5, DRAFT);
+  // the draft's thread drawn active (Decision Log 37)
   const activePassage = (scope: Locator) => editorIn(scope).locator('.comment-active');
-  await expect(activePassage(inPanel(page, id)).first()).toBeVisible();
+  await expect(activePassage(inSide(page, id)).first()).toBeVisible();
 
-  // panel → main by the right edge, so the session stays beside it
-  await drag(page, inPanel(page, id).getByTitle('Drag to move to a tab'), mainRegion(page).getByTestId('drop-edge'), mainRegion(page).getByTestId('drop-edge-highlight'));
+  // to the main space by its right edge, so the session stays beside it; the right sidebar, with no tab left, closes
+  await drag(page, await sideTabOf(page, id), mainRegion(page).getByTestId('drop-edge'), mainRegion(page).getByTestId('drop-edge-highlight'));
   await expect(inMain(page, id)).toBeVisible();
-  await expect(inMain(page, id).locator('[data-comment-card] textarea'), 'the draft in main’s card').toHaveValue(DRAFT);
+  await expect(mainTabs(page).getByRole('tablist', { name: 'Right pane tabs' }).getByRole('tab')).toHaveCount(1);
+  await expect(inMain(page, id).locator('[data-comment-card] textarea'), 'the draft in the card').toHaveValue(DRAFT);
   expect(await draftFields(page, DRAFT), 'one draft').toBe(1);
-  await expect(activePassage(inMain(page, id)).first(), 'the thread still active in main').toBeVisible();
+  await expect(activePassage(inMain(page, id)).first(), 'the thread still active').toBeVisible();
+  await expect(sideColumn(page)).toHaveCount(0);
 
-  await drag(page, await mainTab(page, id), panel, panel.getByText('Move to side surface', { exact: true }));
-  await expect(inPanel(page, id)).toBeVisible();
-  await expect(inPanel(page, id).locator('[data-comment-card] textarea'), 'the draft back in the panel’s card').toHaveValue(DRAFT);
+  // back to the closed right sidebar by the target a drag draws at the window's edge
+  await drag(page, await mainTab(page, id), page.getByTestId('side-drop-edge'));
+  await expect(inSide(page, id)).toBeVisible();
+  await expect(inSide(page, id).locator('[data-comment-card] textarea'), 'the draft back in the right sidebar’s card').toHaveValue(DRAFT);
   expect(await draftFields(page, DRAFT), 'one draft').toBe(1);
-  await expect(activePassage(inPanel(page, id)).first(), 'the thread still active in the panel').toBeVisible();
+  await expect(activePassage(inSide(page, id)).first(), 'the thread still active').toBeVisible();
   // the card closed (its draft with it), so the quit has no unsent comment to ask about
-  await inPanel(page, id).locator('[data-comment-card]').getByRole('button', { name: 'Close', exact: true }).click();
+  await inSide(page, id).locator('[data-comment-card]').getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('[data-comment-card]')).toHaveCount(0);
   expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
 });
@@ -418,7 +418,7 @@ test('a comment draft moves with its document, panel → main and back, kept onc
 // The controller's measurement (at B1's landing): B1's margin tier (src/artifacts/comments/margin-tiers.ts, `tierFor`)
 // reads only the side space beside the page; Expand gives the document the main region minus its conversation. At
 // 1280 and 1512 × 900 with UX2's 240px sidebar and the narrow Artifacts surface at its automatic 360 px (UX wave U8b, A5)
-// and an open thread: (c) in the panel's record with the
+// and an open thread: (c) in the document's tab in the right sidebar with the
 // panel floated (P3-G's card over it), (a) alone in main with the panel docked, (d) the same with the panel closed, (b)
 // beside a session in main after Expand pane, which folds the right panel (P4-B3x, P4 Decision Log 40: the expanded
 // document keeps WR #12's reading column beside the conversation), then after Restore split, the panel back and the tier as it was in the split. What
@@ -461,13 +461,11 @@ for (const [width, height] of [[1280, 820], [1512, 982]] as const) test(`the doc
   const page = await start(undefined, [width, height]);
   await pinArtifactsTool(page);
   const id = await documentInMain(page, 'B3 margin');
-  await (await mainTab(page, id)).getByRole('button', { name: /^Close / }).click();
-  await chromeTab(page, /^Harness A/).click();
-  await openInPanel(page, id);
+  await moveMainArtifactToPanel(page, id); // Harness A's chat in front beside it
   // an open thread that needs no session to stay (B1's e2e's way): its compose card resolved, then reopened from the
   // Comments panel, so the thread outlives the comment's target (a document alone in main has no session to go to)
-  await startComment(page, inPanel(page, id), 5, 'an open thread'); // Harness A in main gives the comment a session
-  const record = inPanel(page, id);
+  await startComment(page, inSide(page, id), 5, 'an open thread'); // Harness A in main gives the comment a session
+  const record = inSide(page, id);
   await page.locator('[data-comment-card]').getByRole('button', { name: 'Resolve' }).click();
   await expect(page.locator('[data-comment-card]')).toHaveCount(0);
   const toolbar = record.getByRole('toolbar', { name: 'Formatting' });
@@ -492,14 +490,15 @@ for (const [width, height] of [[1280, 820], [1512, 982]] as const) test(`the doc
       entries: Array.from(document.querySelectorAll('[data-region="panel"] .doc-margin [data-margin-entry]')).filter((entry) => meets(entry.getBoundingClientRect())).length,
     };
   });
-  const { cardCovers, ...floated } = await settled(async () => ({ ...(await widths()), ...(await marginOf(inPanel(page, id))), cardCovers: await coverage() }), '(c) settled');
+  const { cardCovers, ...floated } = await settled(async () => ({ ...(await widths()), ...(await marginOf(inSide(page, id))), cardCovers: await coverage() }), '(c) settled');
   readings.c = { ...floated, cardCovers };
   await menu('panel.float');
   await expect(card).toHaveCount(0);
 
-  // (a) alone in main, the panel docked: the record's grip onto main's pane
-  await drag(page, inPanel(page, id).getByTitle('Drag to move to a tab'), mainRegion(page).locator('[data-pane="0"] > [role="tabpanel"]'), mainRegion(page).getByText('Move to tab', { exact: true }));
+  // (a) alone in main, the panel docked on the Artifacts tool: the document's tab onto main's pane
+  await drag(page, await sideTabOf(page, id), mainRegion(page).locator('[data-pane="0"] > [role="tabpanel"]'), mainRegion(page).locator('[data-pane-drop-target="0"]').getByText('Main space', { exact: true }));
   await expect(inMain(page, id)).toBeVisible();
+  await openSurface(page, 'Artifacts');
   const alone = await settled(async () => ({ ...(await widths()), ...(await marginOf(inMain(page, id))) }), '(a) settled');
   readings.a = alone;
 
@@ -690,7 +689,7 @@ async function startOnScratch(code: CodeScratch): Promise<Page> {
   const { page, app } = launch;
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => !win.isDestroyed())!.setContentSize(1440, 860));
   await page.waitForFunction(() => window.innerWidth === 1440 && window.innerHeight === 860);
-  await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
   await (await sidebarRow(page, CHARTER)).click();
   await expect(mainTabById(page, `session:${await addressed(page, code.appSessionId)}`)).toHaveAttribute('aria-selected', 'true');
   return page;
@@ -713,7 +712,7 @@ test('a file moves to the main area and back by its menu and by a drag: the edit
     const side = sideColumn(page);
     const main = mainRegion(page);
     const sessionTab = mainTabById(page, `session:${await addressed(page, code.appSessionId)}`);
-    const fileTab = mainTabById(page, `file:${await localRef(page)}:${app}`);
+    const fileTab = chromeTab(page, 'app.ts'); // the Files tab that shows it, named by it, in either place
     // Session info stays in the column while the file is in the main area, so the column is a place to drop it on
     await openSurface(page, 'Session info');
     await openSurface(page, 'Files');
@@ -747,19 +746,19 @@ test('a file moves to the main area and back by its menu and by a drag: the edit
       await expect.poll(async () => occurrences(await codeText(at, app), text), { message: `${way}: one undo removes it` }).toBe(0);
     };
 
-    await moveWith('SIDE-MENU ', 'main', 'the side tab’s “Move to main area”', async () => {
+    await moveWith('SIDE-MENU ', 'main', 'the side tab’s “Move to main space”', async () => {
       await sideTab(side, 'app.ts').click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Move to main area', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
     });
     await moveWith('MAIN-DRAG ', 'side', 'the main tab dragged onto the side column', () =>
-      drag(page, fileTab, panelRegion(page), panelRegion(page).getByText('Move to side surface', { exact: true })));
+      drag(page, fileTab, panelRegion(page), panelRegion(page).locator('[data-side-drop-target]').getByText('Right sidebar', { exact: true })));
     await moveWith('SIDE-DRAG ', 'main', 'the side tab dragged onto the main strip', () =>
-      drag(page, sideFileTab(page, 'app.ts'), mainTabs(page).getByRole('tablist').first(), mainTabs(page).getByText('Move to tab', { exact: true })));
-    await moveWith('MAIN-MENU ', 'side', 'the main tab’s “Move to side surface”', async () => {
+      drag(page, sideFileTab(page, 'app.ts'), mainTabs(page).getByRole('tablist').first(), mainTabs(page).getByText('Main space', { exact: true })));
+    await moveWith('MAIN-MENU ', 'side', 'the main tab’s “Move to right sidebar”', async () => {
       await fileTab.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Move to side surface', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
     });
-    await moveWith('SIDE-BAR ', 'main', 'the file’s bar’s “Move to main area”', () => side.locator(`[data-files-tab][data-file="${app}"] [data-move-to-main]`).click());
+    await moveWith('SIDE-BAR ', 'main', 'the file’s bar’s “Move to main space”', () => side.locator(`[data-files-tab][data-file="${app}"] [data-move-to-main]`).click());
     expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
   } finally {
     await launch?.cleanup();
@@ -785,7 +784,7 @@ test('a relaunch brings back the files beside the chat, the preview tab and the 
     await expect(sideFileTab(page, 'README.md'), 'the second, in a tab of its own, the preview').toHaveAttribute('data-preview', 'true');
     const divider = sideColumn(page).getByRole('separator', { name: 'Resize files', exact: true });
     await divider.focus();
-    await divider.press('Shift+ArrowRight');
+    await divider.press('Shift+ArrowLeft');
     const width = 220 + 32; // the tree's default width (tools/code/files/tree-state.ts), then the divider's large step (app/Resizer.tsx)
     await expect(divider, 'the tree widened').toHaveAttribute('aria-valuenow', String(width));
 
@@ -812,7 +811,7 @@ test('a relaunch brings back the files beside the chat, the preview tab and the 
     await expect(sideFileTab(page, 'README.md'), 'the preview still the preview').toHaveAttribute('data-preview', 'true');
     await expect(sideFileTab(page, 'app.ts'), 'the kept tab still kept').not.toHaveAttribute('data-preview');
     await expect(fileViewer(sideColumn(page), readme), 'its file beside the chat').toBeVisible({ timeout: 15_000 });
-    await expect(sideColumn(page).locator('[data-files-tree][data-place="beside"]'), 'the tree at the file’s left').toBeVisible();
+    await expect(sideColumn(page).locator('[data-files-tree][data-place="beside"]'), 'the tree at the file’s right').toBeVisible();
     await expect(sideColumn(page).getByRole('separator', { name: 'Resize files', exact: true }), 'the tree’s width as stored').toHaveAttribute('aria-valuenow', String(width));
     await expect(treeRow(page, src), 'the folder open as stored').toHaveAttribute('aria-expanded', 'true', { timeout: 15_000 });
     expect(await stored(page), 'the read rewrote nothing of it').toEqual(expected);
@@ -849,7 +848,7 @@ test('a side tab dragged onto the other group’s strip joins it; onto the lower
 
     // onto the other group's strip: it joins that group, and the group it left, with no tab, goes
     const upperStrip = sideGroup(page, 'upper').locator('[data-side-strip]');
-    await drag(page, sideFileTab(page, 'app.ts'), upperStrip, upperStrip.getByText('Move above', { exact: true }));
+    await drag(page, sideFileTab(page, 'app.ts'), upperStrip.getByRole('tablist'), upperStrip.locator('[data-drop-marker]')); // a line marks the spot
     await expect(groups, 'one group again').toHaveCount(1);
     await expect.poll(async () => (await sideTabNames(page, 'upper')).sort()).toEqual(['Session info', 'app.ts'].sort());
     await expect(sideTab(sideColumn(page), 'app.ts'), 'in view in the group it joined').toHaveAttribute('aria-selected', 'true');

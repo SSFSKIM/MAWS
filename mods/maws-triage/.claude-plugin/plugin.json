@@ -1,0 +1,5 @@
+{
+ "name": "maws-triage",
+ "version": "1.0.0",
+ "description": "Adds /complete and /snooze [time] to a terminal session: they tell MAWS, by a file it reads, to move the conversation to Completed or Snoozed. They start no turn, and no model is offered them."
+}

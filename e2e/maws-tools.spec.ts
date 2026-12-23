@@ -12,7 +12,7 @@
 // and a `user` frame by type, so what the sheet submits is asserted on the journal's own rows, never on the model's
 // recorded words. Every case seeds a scratch config home with one transcript per session so C4 indexes the scratch
 // directory as a project (the sheet's repository list) and the sidebar shows the session; no engine runs.
-// The M4b cases: a blocking ask is a question attention item (the Overview card, Needs you) that goes at Submit, and an
+// The M4b cases: a blocking ask is a question attention item (the Overview card, Needs attention) that goes at Submit, and an
 // ask from a session not shown never switches the main view. UX wave U1b (O-17, M6): a waiting ask's form stands in its
 // capsule's row, and the sheet opens only when the person opens it (the capsule's Open beside or Open, or its top row
 // once answered, described View answers: the word cut, T98).
@@ -36,7 +36,7 @@ import {
   allowNext, askFixture, askRefusedJournal /* board ticket 420 */, clearToasts, fixtureRows, idle, mcpCalls, mcpResultOf, metaEvents, ofKind, PASS3, recordedCwd, recordEvents, replay, resultText, scene as sharedScene, shootThemes, show,
   unfoldWork, type Frame, type McpResult, type Scene,
 } from './support/maws-tools';
-import { sidebarOf } from './support/sidebar';
+import { showView, sidebarOf, waitingRow } from './support/sidebar';
 
 const SEND_FILE = `${PASS3}/p1-maws-send-file.jsonl`;
 const ASK_BLOCKING = `${PASS3}/p1-maws-ask-blocking.jsonl`;
@@ -125,7 +125,7 @@ test('send_file, retired: the host answers the recorded call with the sentence t
 
 // ---- G3 and the attention item: a blocking ask ----------------------------------------------------------------------
 
-test('a blocking ask: the capsule waits with its form in its row, which holds every modality, no sheet opens, the attention item shows on the Overview card and in Needs you, and Submit in the row answers it', async () => {
+test('a blocking ask: the capsule waits with its form in its row, which holds every modality, no sheet opens, the attention item shows on the Overview card and under Needs attention, and Submit in the row answers it', async () => {
   await scene({ titles: ['E1 tools: blocking ask'] }, async (s) => {
     const [id] = s.ids;
     await show(s, id);
@@ -158,11 +158,10 @@ test('a blocking ask: the capsule waits with its form in its row, which holds ev
     await expect(capsule).toBeInViewport(); // follow mode keeps it in view (E11)
     await shoot(s, 'capsule-pending');
 
-    // the attention item: in Needs you and on the session's Overview card, compact, with its one button
-    const needsYou = sidebarOf(s.page).getByRole('list', { name: 'Needs you' });
-    const questionRow = needsYou.locator(`button[data-needs-you="${await addressed(s.page, id)}"]`);
+    // the attention item: under Needs attention, its row's mark the question's, and on the session's Overview card, compact, with its one button
+    await showView(s.page, 'Attention');
+    const questionRow = waitingRow(s.page, await addressed(s.page, id), 'Question');
     await expect(questionRow).toHaveCount(1);
-    await expect(questionRow).toHaveAccessibleName(/ · Question$/); // UX1 keeps the reason in the row's accessible name
     await expect.poll(async () => value(await invoke(s.page, 'attention.list', undefined)).filter((item) => item.appSessionId === id).map((item) => [item.kind, item.state, item.request.requestId]))
       .toEqual([['question', 'pending', opened!.requestId]]);
     await s.maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.click());
@@ -304,8 +303,9 @@ test('a waiting question is answered in its sidebar hover card, never queued as 
     await replay(s, id, askFixture(s.scratch.root, ASK_BLOCKING, args));
     // This old recording contains the redundant approval; launch.test.ts covers its omission on new launches.
     await allowNext(s, id);
-    const row = sidebarOf(s.page).locator(`button[data-needs-you="${await addressed(s.page, id)}"]`);
-    await expect(row).toHaveAccessibleName(/ · Question$/);
+    await showView(s.page, 'Attention');
+    const row = waitingRow(s.page, await addressed(s.page, id), 'Question');
+    await expect(row).toHaveCount(1);
     const card = s.page.locator('[data-hover-card]');
     await expect(async () => {
       await s.page.mouse.move(700, 20);
@@ -446,6 +446,8 @@ test('an ask from a session not shown never switches the main view; when that se
     const approval = overview.getByRole('article').filter({ has: s.page.getByRole('button', { name: 'Allow once', exact: true }) });
     await approval.getByRole('button', { name: 'Allow once', exact: true }).click();
     await expect.poll(async () => ofKind(await s.events(asking), 'maws.ask.opened').length, { timeout: 30_000 }).toBe(1);
+    // The ask succeeds the permission in place: inspect it explicitly, never inherit the grant's target.
+    await overview.locator(`[data-overview-row="${await addressed(s.page, asking)}"]`).click();
     await expect(overview.getByRole('article').filter({ hasText: 'Questions from the agent' })).toHaveCount(1);
     await s.page.keyboard.press('Escape');
 
@@ -455,9 +457,9 @@ test('an ask from a session not shown never switches the main view; when that se
     await expect(s.pane.locator(`[data-composer="${await addressed(s.page, shown)}"]`)).toBeVisible();
     await expect(s.pane.locator(`[data-composer="${await addressed(s.page, asking)}"]`)).toHaveCount(0);
     await expect(sheetOf(s)).toHaveCount(0);
-    const questionRow = sidebarOf(s.page).getByRole('list', { name: 'Needs you' }).locator(`button[data-needs-you="${await addressed(s.page, asking)}"]`);
+    await showView(s.page, 'Attention');
+    const questionRow = waitingRow(s.page, await addressed(s.page, asking), 'Question');
     await expect(questionRow).toHaveCount(1);
-    await expect(questionRow).toHaveAccessibleName(/ · Question$/);
     await expect.poll(async () => value(await invoke(s.page, 'attention.list', undefined)).filter((item) => item.appSessionId === asking).map((item) => [item.kind, item.state, item.request.requestId]))
       .toEqual([['question', 'pending', opened!.requestId]]);
 

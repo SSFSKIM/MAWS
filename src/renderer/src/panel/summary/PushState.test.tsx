@@ -3,7 +3,7 @@
 // query key), with Install, Sign in and a manual refresh; the PR state is polled only while there is something to ask.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandName } from '@shared/ipc/schema';
@@ -15,7 +15,9 @@ import { ipc } from '../../ipc/client';
 import { connectPanelEvents } from '../../ipc/events';
 import { checkoutKey } from '../../ipc/machine';
 import { queryClient } from '../../ipc/query';
-import { A, probeTool, resetPanelStores } from '../../test-support/panel';
+import { PULL_TOOL } from '../../pulls/open';
+import { pullTool } from '../../pulls/PullTool';
+import { A, panelOf, probeTool, resetPanelStores } from '../../test-support/panel';
 import { useGit } from '../../stores/git';
 import { resetScmQueries } from '../../tools/scm/queries';
 import { panelHost, registerPanelTool } from '../host';
@@ -101,6 +103,19 @@ describe('push state row shows PR state, install and sign-in states and opens th
     expect(fake.invoked('scm.pr.state')).toEqual([{ appSessionId: MAIN_A, refresh: false }]);
     await user.click(within(push()).getByRole('button', { name: 'PR #12' }));
     expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://github.com/o/r/pull/12' }]);
+  });
+
+  it('opens the PR as a tab of the session where the app has one, and on GitHub with ⌘', async () => {
+    const off = registerPanelTool(pullTool);
+    await mount();
+    await lineReads('PR #12 · 1 pending');
+    const number = within(push()).getByRole('button', { name: 'PR #12' });
+    fireEvent.click(number, { metaKey: true });
+    expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://github.com/o/r/pull/12' }]);
+    fireEvent.click(number);
+    expect(panelOf(A)?.tabs.map(({ toolId }) => toolId)).toEqual([PULL_TOOL]);
+    expect(fake.invoked('layout.openExternal')).toHaveLength(1);
+    act(off);
   });
 
   it('Refresh asks gh again, shows its answer and re-reads scm.status', async () => {

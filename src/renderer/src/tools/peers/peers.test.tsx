@@ -14,7 +14,7 @@ import { digest, item, remoteRow } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { panelHost, usePanelHost } from '../../panel/host';
-import { menuTools } from '../../panel/TabStrip';
+import { menuTools } from '../../main/AddTabMenu';
 import type { PanelToolContext } from '../../panel/tool';
 import { useAttention } from '../../stores/attention';
 import { useMachines } from '../../stores/machines';

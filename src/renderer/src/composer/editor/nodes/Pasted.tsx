@@ -9,6 +9,7 @@ import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
 import { Popover } from 'radix-ui';
 import { useState } from 'react';
 import { NOTE, POPOVER } from '../../frame/chip-style';
+import { FileIcon } from '../../../ui/icons';
 import { Tip } from '../../../ui/tip';
 import { plainTextSlice } from '../clipboard';
 import type { PastedAttrs } from '../doc';
@@ -29,6 +30,7 @@ export function PastedView({ node, selected, decorations, editor, getPos }: Reac
   const n = decorations.map((d) => (d.spec as { pastedNumber?: number }).pastedNumber).find((v) => typeof v === 'number') ?? null;
   const name = chipName((node.attrs as PastedAttrs).name, n);
   const unavailable = text === null;
+  const reference = typeof node.attrs.id === 'string' && node.attrs.id.startsWith('reference-');
   // The chip's text in its place, as a paste of it would land (one paragraph a line), in a history step of its own
   const showInTextField = () => {
     const at = getPos();
@@ -39,7 +41,7 @@ export function PastedView({ node, selected, decorations, editor, getPos }: Reac
     view.focus();
   };
   return (
-    <NodeViewWrapper as="span" contentEditable={false} data-pasted={unavailable ? 'unavailable' : 'text'} className="mx-px inline-flex max-w-full align-baseline">
+    <NodeViewWrapper as="span" contentEditable={false} data-pasted={unavailable ? 'unavailable' : 'text'} className={`inline-flex max-w-full align-baseline ${reference ? 'mx-0.5' : 'mx-px'}`}>
       <Popover.Root open={open} onOpenChange={setOpen}>
         {/* board ticket 815: the text's start, or why there is none, is the chip's tooltip, which keyboard focus opens too;
             no description of its own, so nothing is added to the chip's text at rest */}
@@ -50,8 +52,9 @@ export function PastedView({ node, selected, decorations, editor, getPos }: Reac
               className={`inline-flex max-w-full min-w-0 items-center rounded-sm border px-1 text-ui-sm ${unavailable ? 'border-dashed border-border-strong text-fg-faint' : 'border-border bg-bg-hover text-fg-muted'} ${selected || open ? 'outline outline-1 outline-accent' : ''}`}
             >
               {/* UX wave U10b (L6): no wider than its line; a long name is cut with an ellipsis, what follows it stays whole */}
+              {reference && <FileIcon className="mr-1 size-3.5" />}
               <span className="min-w-0 truncate">{name}</span>
-              <span className="shrink-0 whitespace-pre">{unavailable ? ' · unavailable' : ` +${lines} lines`}</span>
+              {(!reference || unavailable) && <span className="shrink-0 whitespace-pre">{unavailable ? ' · unavailable' : ` +${lines} lines`}</span>}
             </button>
           </Popover.Trigger>
         </Tip>
@@ -84,6 +87,17 @@ export function PastedView({ node, selected, decorations, editor, getPos }: Reac
                   >
                     {SHOW_IN_TEXT_FIELD}
                   </button>
+                  {reference && (
+                    <button type="button" disabled={!editor.isEditable} onClick={() => {
+                      const pos = getPos();
+                      if (typeof pos !== 'number' || !editor.isEditable) return;
+                      const { state, view } = editor;
+                      if (state.doc.nodeAt(pos)?.attrs.id !== node.attrs.id) return;
+                      setOpen(false);
+                      view.dispatch(closeHistory(state.tr).delete(pos, pos + node.nodeSize));
+                      view.focus();
+                    }} className="flex h-7 w-full items-center rounded-sm px-2 text-ui text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint">Remove reference</button>
+                  )}
                 </div>
               </>
             )}

@@ -1,6 +1,6 @@
 // P2-C (2026-10-10; the P2-C document, M6): where an owner-channel item points. A question an agent left or a must-read
 // (`async_input`, `essential_unread`) carries the anchor of its mark (the message uuid, the text block, the span); opening
-// it opens the session in the focused pane, in the report view, and jumps to the assistant text the anchor names once
+// it opens the session in its own space, in the report view, and jumps to the assistant text the anchor names once
 // the tab's transcript holds its history. Every other item opens its session as before (navigation.ts).
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -20,14 +20,10 @@ export const ownerAnchorOf = (item: AttentionItem): ItemAnchor | null =>
 const ANCHOR_WAIT_MS = 10_000;
 let waiting: (() => void) | null = null; // the latest open wins: an earlier one still waiting, or still loading its pages, is dropped
 
-// The session's tab in the focused pane, as navigation opens it (the caller may open it its own way: the Needs-you row's).
-const inFocusedPane = (appSessionId: AppSessionId) => {
-  const layout = useLayout.getState();
-  layout.revealMain(); // P3-G: a maximized or floating panel docks
-  layout.openTab({ kind: 'session', appSessionId }, { pane: 'focused' });
-};
+// The session's own space with its conversation uncovered, as navigation opens it (the caller may open it its own way: the Needs-you row's).
+const goToChat = (appSessionId: AppSessionId) => useLayout.getState().goToChat(appSessionId);
 
-export function openAnchor(appSessionId: AppSessionId, anchor: Pick<ItemAnchor, 'messageUuid' | 'blockIndex'>, open: (appSessionId: AppSessionId) => void = inFocusedPane): void {
+export function openAnchor(appSessionId: AppSessionId, anchor: Pick<ItemAnchor, 'messageUuid' | 'blockIndex'>, open: (appSessionId: AppSessionId) => void = goToChat): void {
   waiting?.();
   open(appSessionId);
   const key = appSessionId; // the session transcript's store key (`ipcSource`)

@@ -3,12 +3,14 @@
 // heading, in `slashItems`' order, ranked by `rank.ts`, at most 40 rows. The highlighted row, by the pointer or the arrow
 // keys, shows its description, argument hint and where it comes from, or why it is greyed, in a popover beside the
 // list. Choosing a row follows the one dispatch rule: a registered widget opens; a headless command is inserted as
-// `/<name> ` for the engine to parse from the prompt; an unavailable row stays put.
+// `/<name> ` for the engine to parse from the prompt; an unavailable row stays put. The mod client repair's U4: what a mod
+// draws for a command joins its row beside the plain name (CommandLabel.tsx).
 import type { Editor, Range } from '@tiptap/core';
 import { useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useForkUnavailable } from '../../lane-b/remote-unavailable';
 import { textNode } from '../editor/doc'; // ticket 733a
 import { slashText } from '../editor/mention-text'; // ticket 733a
+import { CommandWords, useCommandDrawings } from './CommandLabel';
 import { slashItems, type SlashItem, type SlashOrigin } from './items';
 import { Listbox, useListKeys, type PopupItem, type PopupProps } from './popup';
 import { paletteRows, rememberChosen } from './rank';
@@ -135,6 +137,8 @@ export function SlashPalette(props: PopupProps) {
   const forkRefused = useForkUnavailable(appSessionId);
   const all = useMemo(() => slashItems(catalog, widgets, forkRefused === null ? {} : { fork: forkRefused }), [catalog, widgets, forkRefused]);
   const rows = useMemo(() => paletteRows(props.query, all).map((item) => rowOf(item, (name) => openWidget(name, ''))), [all, props.query, openWidget]);
+  const names = useMemo(() => rows.map(({ item }) => item.name), [rows]);
+  const drawings = useCommandDrawings(appSessionId, names);
   const { active, setActive, choose } = useListKeys(props, rows);
   // one per open palette, so two message boxes' palettes (split panes) never share an id
   const paletteId = `composer-slash-${useId()}`;
@@ -160,7 +164,7 @@ export function SlashPalette(props: PopupProps) {
             className={`flex min-w-0 cursor-default items-center gap-2 rounded-sm px-2 py-1 ${index === active ? 'bg-bg-active' : ''} ${row.disabled ? 'text-fg-faint' : ''}`}
           >
             <KindIcon origin={row.item.origin} muted={!row.disabled} />
-            <span className="min-w-0 truncate">{row.item.title}</span>
+            <CommandWords appSessionId={appSessionId} name={row.item.name} title={row.item.title} answer={drawings[index]} />
           </div>
         ))}
       </Listbox>

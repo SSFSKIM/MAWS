@@ -17,12 +17,12 @@ import { useSessions } from '../stores/sessions';
 import { hostStatus } from '../test-support/host-status';
 import { health, ID, intent, MESSAGE, putIntent, REPO, resetSetupStore, trustState } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
-import { beforeCloseUnstarted, unstartedReplaceVerdict } from './setup-actions';
+import { beforeCloseUnstarted, isBlankChat } from './setup-actions';
 import { closeDialog, useDialogs } from './dialogs';
 import { connectSessions, createUnstartedSession, retainsTab, unstartedTitle } from './connect';
 import { resetRemoteSpawn, useRemoteSpawn } from './remote-spawn';
 import { connectSetup, useSetup } from './store';
-import { modelsOf, projectFacts, useSetupIntent, worktreeNameFor } from './useSetupIntent';
+import { modelsOf, OWN_FOLDER, projectFacts, useSetupIntent, worktreeNameFor } from './useSetupIntent';
 import type { UseSetupIntent } from '../composer/setup-intent';
 import { preloadOf } from '../test-support/preload-of';
 
@@ -143,7 +143,7 @@ describe('setup intent hook', () => {
     const { result } = renderHook(() => useSetupIntent(A), { wrapper });
     expect(result.current!.options).toMatchObject({ models: [], modelsLoading: true });
     await act(() => fake.fail('engine.models', 'host unavailable'));
-    expect(result.current!.options).toMatchObject({ models: [], modelsLoading: false });
+    expect(result.current!.options).toMatchObject({ models: [], modelsLoading: false, modelListOrigin: null });
   });
 
   it('reads again on refreshModels', async () => {
@@ -152,10 +152,12 @@ describe('setup intent hook', () => {
     putIntent(pageIntent());
     const { result } = renderHook(() => useSetupIntent(A), { wrapper });
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
+    expect(result.current!.options.modelListOrigin).toEqual({ source: 'cached', at: CATALOGUE.at });
     const reads = fake.invoked('engine.models').length;
     catalogue = { models: [{ value: 'opus', displayName: 'Opus 5.5' }], source: 'cached', at: null }; // the prestart engine listed meanwhile
     act(() => result.current!.options.refreshModels());
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['opus']));
+    expect(result.current!.options.modelListOrigin).toEqual({ source: 'cached', at: null });
     expect(fake.invoked('engine.models')).toHaveLength(reads + 1);
   });
 
@@ -230,7 +232,7 @@ describe('setup intent hook', () => {
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'haiku', 'claude/astra']));
     act(() => putIntent(pageIntent({ location: { kind: 'existingWorktree', repoRoot: REPO, path: WORKTREE } })));
     await waitFor(() => expect(fake.invoked('engine.models').at(-1)).toEqual({ refresh: false, gateway: 'gateway', cwd: WORKTREE }));
-    expect(result.current!.options, 'the repository’s list is not the worktree’s').toMatchObject({ models: [], modelsLoading: true });
+    expect(result.current!.options, 'the repository’s list is not the worktree’s').toMatchObject({ models: [], modelsLoading: true, modelListOrigin: null });
     await waitFor(() => expect(fake.pending('engine.models')).toBe(1));
     await act(() => fake.reply('engine.models', { models: [{ value: 'opus', displayName: 'Opus 5.5' }], source: 'cached', at: null } satisfies ModelCatalogue));
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['opus']));
@@ -349,6 +351,13 @@ describe('setup intent hook', () => {
     expect(result.current!.options.autoModeNote).toBe("Auto mode isn't available for Haiku. This session will use Studio's fallback mode instead.");
   });
 
+  it('names the built-in Sonnet by its resolved version without rewriting an engine-supplied name', () => {
+    const models = [...BUILTIN_MODELS];
+    const sonnet = modelsOf({ models, source: 'builtin', at: null }).find((m) => m.value === 'sonnet');
+    expect(sonnet).toMatchObject({ displayName: 'Sonnet 5.5', resolvedModel: 'claude-sonnet-5-5[1m]' });
+    expect(modelsOf({ models, source: 'cached', at: null }).find((m) => m.value === 'sonnet')?.displayName).toBe('Sonnet 5');
+  });
+
   // L99 (P2-F): the built-in list is the pinned engine's rows without the launch's model environment; the owner's
   // environment makes `haiku` Haiku 5.5, which the engine ran in auto after a change from auto
   // (docs/doperpowers/evidence/p2-finish/l99-model-change-from-auto.jsonl), so the list claims no verdict on auto mode
@@ -358,6 +367,7 @@ describe('setup intent hook', () => {
     const { result } = renderHook(() => useSetupIntent(A), { wrapper });
     await waitFor(() => expect(result.current!.options.models.map((m) => m.value)).toEqual(['default', 'opus', 'fable', 'sonnet', 'haiku']));
     expect(result.current!.options.autoModeNote).toBeNull();
+    expect(result.current!.options.modelListOrigin).toEqual({ source: 'builtin', at: null });
     expect(result.current!.options.models.find((m) => m.value === 'haiku')!.supportsAutoMode).toBe(true); // offered, as an unknown model is
   });
 
@@ -474,22 +484,24 @@ describe('close guard', () => {
   });
 });
 
-// E11 F2b (plan 2.5): what opening another session in the unstarted tab's place costs, answered without asking
-describe('replace verdict', () => {
-  it('a blank chat is replaced (null), a draft or a held first message is set aside, a start in flight keeps the tab, a started session is not its business', () => {
+// Session tabs (2026-12-22): what ⌘W discards without asking. Going to another session leaves a chat its space, so
+// nothing else asks this.
+describe('a blank chat', () => {
+  it('is one with nothing typed and nothing held; not one with a draft, a held first message or a start in flight, nor a started session', () => {
     withMain();
     putIntent(pageIntent());
-    expect(unstartedReplaceVerdict(A)).toBeNull();
+    expect(isBlankChat(A)).toBe(true);
     putIntent(pageIntent({ draft: { doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'half a thought' }] }] }, attachments: [], updatedAt: '2026-09-29T10:00:00.000Z' } }));
-    expect(unstartedReplaceVerdict(A)).toEqual({ aside: 'Draft kept' }) // the word cut (W34): the toast's Reopen says the way back;
+    expect(isBlankChat(A), 'a draft').toBe(false);
     expect(useDialogs.getState().open, 'nothing asked').toBeNull();
     putIntent(pageIntent({ message: MESSAGE }));
-    expect(unstartedReplaceVerdict(A)).toMatchObject({ aside: expect.any(String) });
+    expect(isBlankChat(A), 'a held first message').toBe(false);
+    putIntent(pageIntent());
     useSetup.getState().applySetup({ appSessionId: A, phase: 'launching', detail: 'Starting', outcome: null });
-    expect(unstartedReplaceVerdict(A)).toEqual({ keep: 'The new chat is starting' });
+    expect(isBlankChat(A), 'a start in flight').toBe(false);
     const other = at('22222222-2222-4222-8222-222222222222' as AppSessionId);
     useSessions.setState({ records: new Map([[other, record(other)]]) });
-    expect(unstartedReplaceVerdict(other)).toBeNull();
+    expect(isBlankChat(other), 'a started session').toBe(false);
   });
 });
 
@@ -579,6 +591,20 @@ describe('the project row’s facts', () => {
 
   it('no project ("Don’t work in a project"): "No project", the checkbox hidden', () => {
     expect(projectFacts(pageIntent({ projectId: null, location: { kind: 'directory', path: '/Users/someone' } }), null, { repoRoot: null, worktrees: [] })).toEqual({ projectId: null, label: 'No project', path: '/Users/someone', branch: null, worktree: null });
+  });
+
+  // the owner's ruling of 2026-12-22: Send makes the chat's folder, and until then the row says so
+  it('no project on this Mac says the chat gets a folder of its own, until it has one; the home, named, is itself', () => {
+    withMain();
+    putIntent(pageIntent({ projectId: null, location: { kind: 'directory', path: '/Users/someone' } }));
+    const { result } = renderHook(() => useSetupIntent(A), { wrapper });
+    expect(result.current!.project).toMatchObject({ label: 'No project', path: '/Users/someone' });
+    act(() => putIntent(pageIntent({ projectId: null, location: { kind: 'directory', path: '/Users/someone/MAWS/.new-chat' } })));
+    expect(result.current!.project).toMatchObject({ label: 'No project', path: OWN_FOLDER, ownFolder: true });
+    const made = '/Users/someone/MAWS/2026-12-22-a2b7';
+    act(() => putIntent(pageIntent({ projectId: null, location: { kind: 'directory', path: made } })));
+    expect(result.current!.project).toMatchObject({ label: 'No project', path: made });
+    expect(result.current!.project.ownFolder).toBeUndefined();
   });
 
   it('names a worktree after its project with a short id, in the engine’s worktree-name characters', () => {

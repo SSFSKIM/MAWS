@@ -25,6 +25,7 @@ import { frameToken } from '../../../test-support/code-disk';
 import { ref, resetPanelStores } from '../../../test-support/panel';
 import { useViewer } from '../../code/viewer/viewer-store';
 import { byteViewer, type ByteViewerState } from './ByteViewer';
+import { HOME } from '@shared/layout/spaces';
 
 const ID = '00000000-0000-4000-8000-0000000000b2';
 const P = 'b2222222-2222-4222-8222-222222222222' as AppSessionId; // main's id
@@ -104,7 +105,7 @@ describe('a File artifact drawn as a framed file while it is not on screen', () 
     const [a] = useLayout.getState().main.panes[0]!.tabs;
     const appSessionId = (a as { appSessionId: AppSessionId }).appSessionId;
     useLayout.setState({ panelBySession: new Map([[appSessionId, { tabs: [ref('background:aaaaaaaa')], activeTabId: 'background:aaaaaaaa' }]]) });
-    mount({ surface: 'main', tabId: `artifact:${ID}` }, true);
+    mount({ surface: 'main', space: HOME, tabId: `artifact:${ID}` }, true);
     const first = await drawn();
     act(() => setWindowWidth(600));
     expect(frame()).toBeNull();

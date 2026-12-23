@@ -8,9 +8,9 @@ import { machineOf } from '@shared/machine/address';
 import { machineKey, type OrgKey } from '@shared/machine/org-key';
 import type { MachineRef } from '@shared/machine/ref';
 import { heldLine, isActionable, waitingItem, type NeedsYouRow } from '../attention/derive';
-import { glyphFor, isTaskGlyph, wordGlyph } from '../attention/glyph';
+import { glyphFor, IN_BACKGROUND, isTaskGlyph, wordGlyph } from '../attention/glyph';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
-import { isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
+import { isInBackground, isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
 import { machineOfRow, machineOrder } from '../stores/org-projects';
 import type { ListedSession } from '../stores/sessions';
 
@@ -38,7 +38,8 @@ export interface OverviewInput {
   machineName(machine: MachineRef): string;
   // P5 O7 M6 (M6c fix wave 1): other machines' listed sessions; one with no record is carded in Needs you from its
   // listing and its item (as the toolbar counts it), and in no other group, which needs a record's directory and digest.
-  listed?: ReadonlyMap<AppSessionId, unknown>;
+  // A record held of such a session has no digest; its listing says whether it is mid-turn (`isWorking`).
+  listed?: ReadonlyMap<AppSessionId, ListedSession>;
   // The question sheet's C3 (the branch review of pull request 890): whether the session's sheet holds what the person did on its
   // card (`selectSheetHeld`), which keeps the card on the board, in its own group, so the receipt and Take back stay
   // where the answer was sent (the composite's §8.1). It waits on nobody: it never puts the card in Needs you.
@@ -53,9 +54,10 @@ export interface CardGroup {
 
 // §5.2's board is "live or unread": a live process in any phase (a read idle session included), an unread session, or
 // one in Needs you. An exited session only when unread, in Needs you or holding a sheet acted on (`held`); archived never.
-function eligible(record: SessionRecord, digest: SessionDigest | undefined, kept: boolean): boolean {
+// Another machine's lane B record has no digest: it is live while its listing says it is mid-turn (`isWorking`).
+function eligible(record: SessionRecord, digest: SessionDigest | undefined, kept: boolean, listed: ListedSession | undefined): boolean {
   if (record.archived) return false;
-  return kept || record.unread || (digest !== undefined && LIVE.has(digest.phase));
+  return kept || record.unread || (digest !== undefined && LIVE.has(digest.phase)) || isWorking(digest, listed);
 }
 
 const latestTurn = (record: SessionRecord, digest: SessionDigest | undefined) =>
@@ -69,7 +71,7 @@ export function overviewGroups({ records, digests, projects, rows, local, machin
   const byProject = new Map<ProjectId | OrgKey, SessionRecord[]>();
   const known = new Set(ordered.map((p) => p.id));
   for (const record of records.values()) {
-    if (waiting.has(record.appId) || !eligible(record, digests.get(record.appId), held?.(record.appId) ?? false)) continue;
+    if (waiting.has(record.appId) || !eligible(record, digests.get(record.appId), held?.(record.appId) ?? false, listed?.get(record.appId))) continue;
     const key = record.projectId !== null && known.has(record.projectId) ? record.projectId : machineKey(machineOf(record.appId));
     byProject.set(key, [...(byProject.get(key) ?? []), record]);
   }
@@ -117,10 +119,13 @@ export function cardActivity(record: SessionRecord, digest: SessionDigest | null
     case 'exited':
       return 'Done';
   }
-  return null;
+  return isInBackground(digest) ? IN_BACKGROUND : null;
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** The agents that run, the ones that wait on work of their own among them. */
+export const agentsOf = (digest: SessionDigest | undefined): number => (digest?.childAgents.active ?? 0) + (digest?.background?.waiting ?? 0);
 
 // A card's facts (§5.2): context, cost since the human last looked, running child agents; each only when known. The word
 // cut (W110): no footer draws them; they are the card's tooltip and description.
@@ -129,7 +134,8 @@ export function cardFacts(digest: SessionDigest | null): string[] {
   const parts: string[] = [];
   if (digest.context) parts.push(`ctx ${Math.round(digest.context.percent)}%`);
   if (digest.cost) parts.push(`$${digest.cost.sinceSeenUsd.toFixed(2)} since seen`);
-  if (digest.childAgents.active > 0) parts.push(plural(digest.childAgents.active, 'agent'));
+  const agents = agentsOf(digest);
+  if (agents > 0) parts.push(plural(agents, 'agent'));
   return parts;
 }
 

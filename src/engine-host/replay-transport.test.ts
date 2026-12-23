@@ -488,6 +488,18 @@ it.each([{ plugin: 'wrong-plugin' }, { handle: 999 }, { key: 'nonexistent' }])('
   await expect(transport.exited).resolves.toEqual({ code: null, signal: null });
 });
 
+it('a press matches its recorded one whatever name it was given, and nothing else of it may differ', async () => {
+  const recorded = { subtype: 'ui_press', plugin: 'p', handle: 1, key: 'press', surface: 'desktop', client_id: 'c' };
+  const written = (request: object) => {
+    const transport = replayEngine([row(1, 'out', { type: 'control_request', request_id: 'recorded', request: recorded }), row(2, 'meta', { event: 'exit', code: 0, signal: null })], { prelude });
+    const write = transport.write({ type: 'control_request', request_id: 'minted', request } as StdinFrame);
+    return Promise.all([write.then(() => 'taken', () => 'refused'), take(transport.frames, 1)]).then(([fate]) => fate);
+  };
+  expect(await written({ ...recorded, press_id: 'press-9' })).toBe('taken');
+  expect(await written({ ...recorded, handle: 2, press_id: 'press-9' })).toBe('refused');
+  expect(await written({ ...recorded, client_message_id: 'x' })).toBe('refused');
+});
+
 it('matches the complete surface control payload regardless of property order and ignores its minted envelope id', async () => {
   const transport = replayEngine([
     row(1, 'out', { type: 'control_request', request_id: 'recorded', request: { subtype: 'ui_press', plugin: 'mod', handle: 7, key: 'go' } }),

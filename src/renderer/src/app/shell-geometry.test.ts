@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
-import { cardColumnShown, shellGeometry } from './shell-geometry';
+import { cardColumnShown, narrowAutomatic, shellGeometry } from './shell-geometry';
 import { shellGeometryOf } from './shell-view';
 import { useLayout } from '../stores/layout';
 import { A, mainShowing, ref, resetPanelStores } from '../test-support/panel';
+import { showing } from '../test-support/spaces';
 
 const regions = { ...LAYOUT_DEFAULTS.regions, sidebar: { ...LAYOUT_DEFAULTS.regions.sidebar, width: 240 } };
 const AUTO = { wide: null, narrow: null }; // UX wave U8b: neither width dragged
@@ -29,7 +30,7 @@ describe('the optional surface geometry', () => {
   });
   it('opens an artifact surface at the narrow automatic width while reading tools alone earn wide defaults', () => {
     resetPanelStores();
-    useLayout.setState({ main: mainShowing(A), panelBySession: new Map([[A, { tabs: [ref('artifacts:aaaaaaaa')], activeTabId: 'artifacts:aaaaaaaa' }]]) });
+    useLayout.setState({ ...showing(mainShowing(A)), panelBySession: new Map([[A, { tabs: [ref('artifacts:aaaaaaaa')], activeTabId: 'artifacts:aaaaaaaa' }]]) });
     const state = useLayout.getState();
     expect(shellGeometryOf(state, 1440).panel).toBe(360);
     for (const tool of ['review', 'files', 'browser', 'terminal']) { // UX wave U8b, Addendum 6: a terminal opens wide
@@ -42,7 +43,7 @@ describe('the optional surface geometry', () => {
   it('a page decides no size: the geometry is the one of the tabs behind it', () => {
     for (const page of [{ kind: 'projects' }, { kind: 'customize', view: 'mine', show: 'plugins' }, { kind: 'library' }] as const) {
       resetPanelStores();
-      useLayout.setState({ main: mainShowing(A) });
+      useLayout.setState({ ...showing(mainShowing(A)) });
       const state = useLayout.getState();
       for (const tool of ['background', 'browser']) {
         const id = `${tool}:aaaaaaaa`;
@@ -71,6 +72,9 @@ describe('the optional surface geometry', () => {
     expect(shellGeometry(regions, 1440, true, false, { wide: null, narrow: 300 }).panel).toBe(300);
     expect(shellGeometry(regions, 1440, true, false, { wide: 500, narrow: null }).panel).toBe(360);
     expect(shellGeometry(regions, 1440, true, true, { wide: 500, narrow: null }).panel).toBe(500);
+    // a pull request in view asks for more, until the person sets the width
+    const pull = narrowAutomatic([{ id: 'pull-request:a', toolId: 'pull-request', pinned: false }]);
+    expect([shellGeometry(regions, 1440, true, false, AUTO, pull).panel, shellGeometry(regions, 1440, true, false, { wide: null, narrow: 300 }, pull).panel]).toEqual([520, 300]);
     expect(shellGeometry(regions, 1440, true, false, { wide: null, narrow: 380 }).panel).toBe(380); // 380 is no longer automatic
   });
   it('temporarily yields the sidebar at 900, restoring the same width when the surface closes', () => {

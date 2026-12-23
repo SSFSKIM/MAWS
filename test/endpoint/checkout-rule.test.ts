@@ -162,6 +162,27 @@ describe('the checkout rule', () => {
     expect(await new CheckoutBounds().of({ directory: machineHome(), additionalDirectories: [], worktree: null }, dispatch)).toEqual({ within: [], roots: [], dropped: [machineHome()], checkoutCovers: true });
   });
 
+  // 2026-12-22: a chat in no project works in a folder of its own, not the home; a remote reader reaches it no more than
+  // the home it worked in before, nor a repository made in it.
+  it('bounds nothing by the own folder of a chat in no project, nor by a repository in it', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-chat-folder-')));
+    try {
+      const own = join(root, 'MAWS', '2026-12-22-a2b7');
+      const inside = join(own, 'repo');
+      mkdirSync(inside, { recursive: true });
+      await runGit(inside, ['init', '-q', '-b', 'main']);
+      const f = await machine({ PATH: process.env.PATH, HOME: root }, root);
+      session(f, 'app-own', { directory: own });
+      session(f, 'app-inside', { directory: inside });
+      session(f, 'app-parent', { directory: join(root, 'MAWS') }); // the review: the parent holds every chat's folder
+      session(f, 'app-beside', { directory: own, additionalDirectories: [join(root, 'MAWS')] });
+      const a = await openRemote(f, org.a1, org.A);
+      for (const [app, directory] of [['app-own', own], ['app-own', inside], ['app-inside', inside], ['app-parent', inside], ['app-parent', join(root, 'MAWS')], ['app-beside', inside]] as const) expect([app, code(await call(a, 'git.status', { directory }, B(app)))]).toEqual([app, 'no-target']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('keeps a project root while the home added beside it bounds nothing', async () => {
     const one = await repo();
     const two = await repo();

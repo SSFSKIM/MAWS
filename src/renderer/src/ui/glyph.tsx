@@ -13,7 +13,7 @@ import { Tip, UNAVAILABLE_LOOK, unavailableClickProps, type TipSide } from './ti
 
 // The square icon button's look, which IconButton (app/IconButton.tsx) shares.
 export const GLYPH_BUTTON =
-  'inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent [-webkit-app-region:no-drag] hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent aria-pressed:bg-bg-active aria-pressed:text-fg';
+  'glyph-control inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-focus [-webkit-app-region:no-drag] hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent aria-pressed:bg-bg-active aria-pressed:text-fg';
 
 export interface NamedGlyphProps extends Omit<ComponentPropsWithRef<'button'>, 'aria-label' | 'title' | 'disabled' | 'children'> {
   label: string; // the word: the accessible name and the tooltip

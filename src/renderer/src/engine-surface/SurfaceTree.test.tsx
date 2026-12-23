@@ -1,10 +1,13 @@
 // R2: each element of the desktop surface's table as SurfaceTree draws it, and what each sends the engine, over a fake
 // X2 bridge (the trees as 2.1.287 answered them in pass3/mods-surface-*).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { fakeClient } from '../../../../test/support/fake-client';
+import { MOD } from '../../../../test/support/mod-colours';
 import { DEFAULT_ACTIONS, registerTranscriptActions } from '../transcript';
 import { Disclosures, NO_ACTIONS, setHostActions, TranscriptProvider, type TranscriptContextValue } from '../transcript/view/context';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout'; // UX wave U6b-4b
@@ -20,6 +23,7 @@ import { useViewer } from '../tools/code/viewer/viewer-store';
 import type { Site } from './actions';
 import { fenced, SurfaceTree } from './SurfaceTree';
 import { parseTree, type SurfaceNode } from './tree';
+import { showing } from '../test-support/spaces';
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -39,22 +43,21 @@ const press = { plugin: 'mods-probe', handle: 6 };
 
 describe('SurfaceTree (R2)', () => {
   it('Box is a flex box in cells and Text a span with its styles, strings in a Box wrapped as Text', () => {
-    setup({ type: 'Box', props: { flexDirection: 'column', gap: 1, paddingX: 2, borderStyle: 'round', borderColor: 'cyan' }, children: ['loose', { type: 'Text', props: { bold: true, color: 'red', dimColor: true }, children: ['styled'] }, { type: 'Text', props: { color: 'ansi256(201)', inverse: true }, children: ['inverse'] }] });
+    setup({ type: 'Box', props: { flexDirection: 'column', gap: 1, paddingX: 2, borderStyle: 'round', borderColor: 'cyan' }, children: ['loose', { type: 'Text', props: { bold: true, color: 'red' }, children: ['styled'] }, { type: 'Text', props: { color: 'ansi256(201)', inverse: true }, children: ['inverse'] }] });
     const box = document.querySelector<HTMLElement>('[data-surface="box"]')!;
     expect(box.style.display).toBe('flex');
     expect(box.style.flexDirection).toBe('column');
-    expect(box.style.rowGap).toBe('1lh');
+    expect(box.style.rowGap).toBe('0.5lh'); // a page's row of space is half a line
     expect(box.style.columnGap).toBe('1ch');
     expect(box.style.paddingLeft).toBe('2ch');
-    expect(box.style.borderColor).toBe('var(--term-ansi-cyan)');
-    expect(box.style.borderRadius).toBe('var(--radius-sm)');
+    expect(box.style.borderColor).toBe('var(--author-5)');
+    expect(box.style.borderRadius).toBe('var(--radius)');
     expect(screen.getByText('loose').tagName).toBe('SPAN');
     const styled = screen.getByText('styled');
     expect(styled.style.fontWeight).toBe('600');
-    expect(styled.style.color).toBe('var(--term-ansi-red)'); // a colour wins over dim
+    expect(styled.style.color).toBe('var(--danger)');
     const inverse = screen.getByText('inverse');
-    expect(inverse.style.color).toBe('var(--bg)'); // a colour not spelled by name is not a token: the default, inverted
-    expect(inverse.style.backgroundColor).toBe('var(--fg)');
+    expect(inverse.style.backgroundColor).toBe(MOD.indexed201);
   });
 
   it('a Button presses its plugin handle with its key; primary, dismiss and plain draw as such', async () => {
@@ -66,7 +69,8 @@ describe('SurfaceTree (R2)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Press' }));
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByRole('button', { name: 'Close' }).textContent).toBe('×');
-    expect(screen.getByRole('button', { name: /Yes/ }).textContent).toBe('1: Yes');
+    expect(screen.getByRole('button', { name: 'Yes' }).textContent).toBe('1Yes'); // its key on a cap, which its name leaves out
+    expect(screen.getByRole('button', { name: 'Yes' }).getAttribute('aria-keyshortcuts')).toBe('1');
     expect(screen.getByRole('button', { name: 'Press' }).className).toContain('bg-accent');
     expect(fake.invoked('session.ui.press')).toEqual([
       { appSessionId: ID, plugin: 'mods-probe', handle: 1, key: 'press' },
@@ -74,18 +78,20 @@ describe('SurfaceTree (R2)', () => {
     ]);
   });
 
-  it('an Input sends each change and Enter with its site, and shows what Enter does while focused', async () => {
+  it('an Input sends each change and Enter with its site, and has its mod’s word for Enter on a button', async () => {
     const fake = setup({ type: 'Input', props: { key: 'reply', label: 'Reply', placeholder: 'Type here', value: '', submitLabel: 'Send' }, press: { plugin: 'mods-probe', handle: 7 } });
     const field = screen.getByRole('textbox', { name: 'Reply' });
     expect(field.getAttribute('placeholder')).toBe('Type here');
     await userEvent.type(field, 'hi{Enter}');
-    expect(screen.getByText('↵ Send')).toBeTruthy();
     const site = { component: 'Pane', instanceId: 'mods-probe-pane' };
     expect(fake.invoked('session.ui.input')).toEqual([
       { appSessionId: ID, plugin: 'mods-probe', handle: 7, kind: 'change', value: 'h', key: 'reply', ...site },
       { appSessionId: ID, plugin: 'mods-probe', handle: 7, kind: 'change', value: 'hi', key: 'reply', ...site },
       { appSessionId: ID, plugin: 'mods-probe', handle: 7, kind: 'submit', value: 'hi', key: 'reply', ...site },
     ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(fake.invoked('session.ui.input')).toHaveLength(4);
+    expect(document.activeElement).toBe(field);
   });
 
   it('a Select sends the picked value', async () => {
@@ -218,13 +224,8 @@ describe('SurfaceTree (R2)', () => {
     expect(image.src.startsWith('data:image/svg+xml')).toBe(true);
     const frame = screen.getByTitle('Live dot') as HTMLIFrameElement;
     expect(frame.getAttribute('sandbox')).toBe('');
-    expect(frame.getAttribute('srcdoc')).toBe(svg);
-  });
-
-  it('a Client draws MAWS native rather than a deferred-feature note', () => {
-    setup({ type: 'Client', props: { key: 'board', module: 'hooks/board.tsx' }, client: { plugin: 'mods-probe' } });
-    expect(screen.queryByRole('note')).toBeNull();
-    expect(screen.getAllByText('MAWS own')).toHaveLength(1);
+    expect(frame.getAttribute('srcdoc')).toMatch(/^<!doctype html><style>/);
+    expect(frame.getAttribute('srcdoc')!.endsWith(svg)).toBe(true);
   });
 
   it('a field keeps what was typed in it when the plugin draws another field before it', async () => {
@@ -255,20 +256,15 @@ it('only the first engine node receives the native row, including duplicate refs
   expect(document.querySelector('[data-surface="box"]')?.textContent).toBe('MAWS ownmiddle');
 });
 
-it('native engine placement wins over Client fallbacks before or after it', () => {
+it('a live drawing takes no part in placing the native row', () => {
   const client = { type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } };
-  setup({ type: 'Box', children: [client, 'before slot', { type: 'engine', ref: 7 }, 'after slot', client] });
+  setup({ type: 'Box', children: [client, 'before slot', { type: 'engine', ref: 7 }, 'after slot'] });
   expect(screen.getAllByText('MAWS own')).toHaveLength(1);
-  expect(document.querySelector('[data-surface="box"]')?.textContent).toBe('before slotMAWS ownafter slot');
+  expect(screen.getByText('MAWS own').closest('[data-surface="client"]')).toBeNull();
+  cleanup();
+  setup({ type: 'Box', children: [client, 'alone'] });
+  expect(screen.queryByText('MAWS own')).toBeNull();
 });
-
-it('without an engine slot only the first Client draws native', () => {
-  const client = { type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } };
-  setup({ type: 'Box', children: [client, 'between clients', client] });
-  expect(screen.getAllByText('MAWS own')).toHaveLength(1);
-  expect(document.querySelector('[data-surface="box"]')?.textContent).toBe('MAWS ownbetween clients');
-});
-
 
 describe('accepted tree safety (FX1)', () => {
   it('fences a bounded source with many separate backtick runs without exhausting call arguments', () => {
@@ -408,13 +404,13 @@ describe('a path in a surface’s Markdown (U6b-4b)', () => {
   it('a path outside the folders makes one read, by name, for the site’s session, refused as today', async () => {
     const SESSION = at('app-r2' as AppSessionId);
     offs.push(registerTranscriptActions(codeTranscriptActions));
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     useViewer.getState().reset();
     const fake = draw('See [o](/elsewhere/o.md).', null, SESSION);
     window.maws = fake.client as unknown as PreloadBridge;
     offs.push(() => delete (window as { maws?: unknown }).maws);
     fireEvent.click(await screen.findByRole('button', { description: '/elsewhere/o.md' }), { metaKey: true });
-    const tab = allTabs(useLayout.getState().main).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
+    const tab = allTabs(useLayout.getState().spaces.get(SESSION)!.main).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
     expect(tab).toMatchObject({ path: '/elsewhere/o.md', appSessionId: SESSION });
     render(<FileViewer tab={tab!} />);
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -427,5 +423,141 @@ describe('a path in a surface’s Markdown (U6b-4b)', () => {
       'Ask the agent to copy the file into this session’s folders to see it here.',
       '/elsewhere/o.md', // the word cut (N11): no command's words under a notice that names its cause
     ]);
+  });
+});
+
+// U1 of the mod client repair: the rest of the element table.
+describe('everything of the desktop surface’s table', () => {
+  const box = (children: unknown[], props: Record<string, unknown> = {}) => ({ type: 'Box', props, children });
+  const draw = (raw: unknown, component: Site['component'] = 'Pane') => {
+    const fake = fakeClient({ 'session.ui.input': { handled: true, element: null, value: null }, 'session.ui.press': { handled: true, element: null } });
+    const site: Site = { appSessionId: ID, component, instanceId: 'place', client: fake.client };
+    render(<SurfaceTree tree={parseTree(raw) as SurfaceNode} site={site} engine={<span>MAWS own</span>} />);
+    return fake;
+  };
+
+  it('a drawing is cut at its place, a scrolling place at its scroller, and inline text needs no bound', () => {
+    draw(box(['x'], { position: 'absolute', top: -5 }), 'UserMessage');
+    draw(box(['y']), 'Pane');
+    draw({ type: 'Text', children: ['z'] }, 'PromptHint');
+    expect([...document.querySelectorAll('[data-surface-place]')].map((place) => place.getAttribute('data-surface-place'))).toEqual(['cut', 'open']);
+  });
+
+  it('around the question card a mod’s Box can neither move, hide, blur, cut nor squeeze it', () => {
+    draw(box([{ type: 'engine', ref: 0 }, 'after'], { position: 'absolute', top: 40, blur: 3, display: 'none', height: 1, width: 4, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingX: 90, backgroundColor: MOD.black }), 'AskUserQuestion');
+    const around = document.querySelector<HTMLElement>('[data-surface="box"]')!;
+    expect(around.style).toMatchObject({ display: 'flex', position: '', filter: '', height: '', width: '', overflow: '', flexDirection: 'column', alignItems: '', backgroundColor: MOD.black });
+    expect(screen.getByText('MAWS own')).toBeTruthy();
+    expect(document.querySelector('[data-surface-place]')!.getAttribute('data-surface-place')).toBe('open');
+  });
+
+  it('whatever stands beside the question card is held to its own box, and the card to none', () => {
+    const own = { type: 'engine', ref: 0 };
+    const beside = [
+      'words', { type: 'Text', children: ['a text'] }, { type: 'Markdown', props: { text: '$\\smash{\\rule[-20em]{60em}{20em}}$' } }, { type: 'Code', props: { source: 'code' } },
+      { type: 'Svg', props: { source: '<svg/>', alt: 'svg' } }, { type: 'Image', props: { source: { png: '' }, columns: 4, rows: 2, alt: 'image' } }, { type: 'Link', props: { href: 'https://example.com', label: 'link' } },
+      { type: 'Client', props: { key: 'c', module: 'm' }, client: { plugin: 'p' } }, { type: 'Button', props: { key: 'b', label: 'button' }, press }, { type: 'Input', props: { key: 'f' }, press },
+      box(['boxed'], { position: 'absolute', top: 3 }),
+    ];
+    for (const raw of [box([...beside, box([own, ...beside])]), { type: 'Later', children: [own, ...beside] }]) {
+      draw(raw, 'AskUserQuestion');
+      const card = screen.getByText('MAWS own');
+      expect(card.closest('[data-beside-card]')).toBeNull();
+      // at each step from the card out to its place, all that is not on that path
+      let steps = 0;
+      for (let at: Element = card; !at.matches('[data-surface-place]'); at = at.parentElement!)
+        for (const sibling of at.parentElement!.children) if (sibling !== at) {
+          steps += 1;
+          expect(sibling.hasAttribute('data-beside-card'), sibling.outerHTML.slice(0, 80)).toBe(true);
+        }
+      expect(steps).toBe(raw.type === 'Box' ? beside.length * 2 : beside.length);
+      cleanup();
+    }
+    expect(readFileSync(join(__dirname, 'surface.css'), 'utf8')).toMatch(/\[data-beside-card\] \{[^}]*contain: paint;/);
+  });
+
+  it('a question its mod draws itself is held to its place as any drawing', () => {
+    draw({ type: 'Markdown', props: { text: 'mine' } }, 'AskUserQuestion');
+    expect(document.querySelector('[data-surface-place]')!.getAttribute('data-surface-place')).toBe('cut');
+  });
+
+  it('a hover follows the nearest keyed Box, and a scope lights its whole group, its mod’s alone, until its element goes', () => {
+    const text = (label: string, hover: Record<string, unknown>, plugin?: string) => ({ type: 'Text', props: {}, hover, ...(plugin && { group: { plugin } }), children: [label] });
+    draw(box([box([text('row', { bold: true }), box(['shown'], { display: 'none' })].map((node, i) => (i === 1 ? { ...node, hover: { display: 'flex' } } : node)), { key: 'one' }), text('a', { scope: 'g', underline: true }, 'p')]));
+    draw(box([text('b', { scope: 'g', underline: true }, 'p'), text('c', { scope: 'g', underline: true }, 'other')]));
+    const row = screen.getByText('row');
+    const reveal = screen.getByText('shown').parentElement!;
+    expect([row.style.fontWeight, reveal.style.display]).toEqual(['', 'none']);
+    fireEvent.mouseEnter(row.parentElement!);
+    expect([row.style.fontWeight, reveal.style.display]).toEqual(['600', 'flex']);
+    fireEvent.mouseLeave(row.parentElement!);
+    expect(reveal.style.display).toBe('none');
+    const lit = () => ['a', 'b', 'c'].filter((label) => screen.getByText(label).style.textDecoration === 'underline');
+    fireEvent.mouseEnter(screen.getByText('a'));
+    expect(lit()).toEqual(['a', 'b']);
+    fireEvent.mouseLeave(screen.getByText('a'));
+    expect(lit()).toEqual([]);
+  });
+
+  it('a Button is a card of still content, without the controls it may not hold', () => {
+    const control = { type: 'Button', props: { key: 'in', label: 'Inner' }, press };
+    const fake = draw({ type: 'Button', props: { key: 'card', label: 'Open it' }, press, children: [box([{ type: 'Text', props: { weight: 'semibold' }, children: ['Title'] }, 'line two', control, box(['gone'], { position: 'absolute' })], { flexDirection: 'column' })] });
+    const card = screen.getByRole('button', { name: 'Open it' });
+    expect(card.hasAttribute('data-card')).toBe(true);
+    expect(card.textContent).toBe('Titleline two');
+    fireEvent.click(screen.getByText('line two'));
+    expect(fake.invoked('session.ui.press')).toHaveLength(1);
+  });
+
+  it('a field of several lines sends on Enter and breaks the line on Shift and Enter', async () => {
+    const fake = draw({ type: 'Input', props: { key: 'notes', label: 'Notes', rows: 4 }, press });
+    const field = screen.getByRole('textbox', { name: 'Notes' }) as HTMLTextAreaElement;
+    expect([field.tagName, field.getAttribute('rows')]).toEqual(['TEXTAREA', '4']);
+    await userEvent.type(field, 'a{Shift>}{Enter}{/Shift}b');
+    expect(field.value).toBe('a\nb');
+    await userEvent.type(field, '{Enter}');
+    expect(fake.invoked('session.ui.input').at(-1)).toMatchObject({ kind: 'submit', value: 'a\nb' });
+    expect(field.value).toBe('a\nb');
+  });
+
+  it('a Progress is a bar with its words, and says what it is while it has no value', () => {
+    draw(box([{ type: 'Progress', props: { label: 'Indexing', value: 0.42 } }, { type: 'Progress', props: { label: 'Waiting' } }]));
+    expect(screen.getByText('42%')).toBeTruthy();
+    expect(screen.getByText('Running…')).toBeTruthy();
+    expect([...document.querySelectorAll<HTMLElement>('[data-surface="box"]')].some((bar) => bar.style.width === '42%' && bar.style.backgroundColor === 'var(--info)')).toBe(true);
+  });
+
+  it('an Image is fitted into its cells, and is its words when its bytes are no picture', () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGM4UxHz//9/BiAGsgBBhAk7NgO7ZQAAAABJRU5ErkJggg==';
+    draw(box([{ type: 'Image', props: { source: { png }, columns: 8, rows: 4, alt: 'checker' } }, { type: 'Image', props: { source: { png: 'PHN2Zz4=' }, columns: 8, rows: 4, alt: 'no picture' } }]));
+    const image = screen.getByRole('img', { name: 'checker' });
+    expect(image.style.width).toBe('8ch');
+    expect(screen.getByText('no picture').tagName).toBe('SPAN');
+    fireEvent.error(image);
+    expect(screen.getByText('checker').tagName).toBe('SPAN');
+  });
+
+  it('Code numbers its lines from startLine, and a diff says what was removed and added', () => {
+    draw(box([{ type: 'Code', props: { source: 'first\nsecond', startLine: 40 } }, { type: 'Code', props: { source: '@@ -1,2 +1,2 @@\n-a = 1\n+a = 2\n b', format: 'diff' } }]));
+    const [numbered, diff] = [...document.querySelectorAll('[data-surface="code"]')];
+    expect([...numbered!.querySelectorAll('[data-line]')].map((line) => line.textContent)).toEqual(['40first', '41second']);
+    expect([...diff!.querySelectorAll('[data-line]')].map((line) => [line.getAttribute('data-line'), line.textContent])).toEqual([['del', '1−a = 1'], ['add', '1+a = 2'], ['same', '2b']]);
+  });
+
+  it('a Link MAWS will not open is its words, and a Text’s dir is the browser’s', () => {
+    draw(box([{ type: 'Link', props: { href: 'file:///etc/passwd', label: 'a file' } }, { type: 'Text', props: { dir: 'rtl' }, children: ['right to left'] }]));
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText('a file')).toBeTruthy();
+    expect(screen.getByText('right to left').getAttribute('dir')).toBe('rtl');
+  });
+
+  it('says once per session what it does not draw', () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    offs.push(() => debug.mockRestore());
+    const raw = box([{ type: 'Hologram', props: {} }, { type: 'Text', props: { color: 'nocolour', glow: 1 }, children: ['x'] }], { flexDirection: 'row' });
+    draw(raw);
+    draw(raw);
+    const lines = debug.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('Hologram'));
+    expect(lines).toEqual(['[engine-surface] Pane place holds what MAWS does not draw: Hologram, Text.color="nocolour", Text.glow']);
   });
 });

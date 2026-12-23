@@ -24,7 +24,7 @@ import { consentMessage } from '../src/shared/engine/arrival'; // board ticket 7
 import { invoke, launchReady, queueInterruptJournal, recordedBlockJournal, SHEET_DROP_SESSION, SHEET_RING_SESSION, sheetDropJournal, sheetRingJournal, sheetRingRecorded, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { ALLOW_LASTING_KEY, ALLOW_ONCE_KEY, answerByKey, armEarlyPress, DENY_KEY, earlyPress, END_ROW, pastGrace, rowOf, watchPrompts } from './support/request-keys';
-import { sidebarOf, sidebarRow } from './support/sidebar';
+import { needsRow, showView, sidebarRow, waitingRow } from './support/sidebar';
 import { sessionCards, showSessionCards } from './support/shell';
 import { applied, delivered, FAKE_SMINOS, rewriteState, seedRecord, stageOutcome, type StoredState } from '../test/support/sheet-records'; // the question sheet's C5, M4 and M5
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C5, M4
@@ -565,7 +565,7 @@ test('the Overview card answers with ⌘Enter on its article', async () => {
   try {
     const { app, page } = shell;
     const fix = 'Fix sidebar drag';
-    await expect(page.locator('[data-region="sidebar"] [data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     // ⌘0 (View › Overview), once the page has registered it: the item is disabled until then
     const openOverview = () =>
       app.evaluate(({ Menu }) => {
@@ -634,19 +634,19 @@ test('the real composer stays beside the card at the transcript’s end, and ⌘
 
     // A launched replay reports the fixture's engine session id, so the record keeps its app id but no longer its
     // title (C4 files the transcript under a record of its own again): the rows are found by app id.
-    // I2: a plain click replaces the focused pane's session, ⌘-click opens a tab of its own
-    const openRow = async (id: string, opts: { newTab?: boolean } = {}) => (await sidebarRow(page, { appSessionId: id })).click(opts.newTab ? { modifiers: ['Meta'] } : {});
+    // Session tabs (2026-12-22), Bindings 4 and 5: a plain click goes to a session's own space, ⌘-click opens its live
+    // conversation as a tab of the space shown
+    const openRow = async (id: string, opts: { here?: boolean } = {}) => (await sidebarRow(page, { appSessionId: id })).click(opts.here ? { modifiers: ['Meta'] } : {});
     const main = page.locator('[data-region="main"]');
     const left = main.locator('[data-pane="0"]');
     const right = main.locator('[data-pane="1"]');
     const message = (paneLocator: typeof left) => paneLocator.getByRole('textbox', { name: 'Message' });
     await openRow(permissionId);
     await expect(message(left)).toBeVisible();
-    await openRow(countingId, { newTab: true });
+    await openRow(countingId, { here: true });
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('pane.split')?.click());
     await expect(right.locator(`[data-composer="${await addressed(page, countingId)}"]`)).toBeVisible();
-    await openRow(permissionId);
-    await expect(left.locator(`[data-composer="${await addressed(page, permissionId)}"]`)).toBeVisible();
+    await expect(left.locator(`[data-composer="${await addressed(page, permissionId)}"]`), 'the space’s own chat, left of it').toBeVisible();
 
     // the right pane's session is busy with a slow turn
     await message(right).click();
@@ -772,7 +772,7 @@ test('a double-click on a single-choice option of the stepper picks it and goes 
 
 // The real shell over C3's replay with `titles` sessions in one scratch repository, each discovered as a record from a
 // scratch transcript under the launch's own CLAUDE_CONFIG_DIR (the gate's way, above), so the files service knows the
-// session's folder and the sidebar, Needs you and the dock badge read it as any session's.
+// session's folder and the sidebar, its Needs attention list and the dock badge read it as any session's.
 async function discoveredShell(titles: string[], files: Record<string, string> = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-u1a-requests-')));
   const repo = join(root, 'repo');
@@ -806,6 +806,7 @@ async function discoveredShell(titles: string[], files: Record<string, string> =
   const open = async (id: string) => {
     await (await sidebarRow(page, { appSessionId: id })).click();
     await expect(left.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
+    await page.mouse.move(700, 20); // off the row: its hover card would stand over the pane's prompt
   };
   const dispose = async () => {
     await shell.cleanup();
@@ -829,7 +830,7 @@ function resultNeverComes(): string {
 // U1a A1: a request stops waiting at its answer. Allowed once, a command whose result never comes leaves nothing to
 // answer anywhere, while the session works on. UX wave U1b: the card stood at the transcript's end and the call's own row
 // read "Waiting for approval"; the composer stood beside it the whole time.
-test('an allowed command whose result never comes: no card, no "Answered", the composer and Stop there, the session Working, out of Needs you and the badge', async () => {
+test('an allowed command whose result never comes: no card, no "Answered", the composer and Stop there, the session running, out of Needs attention and the badge', async () => {
   const scene = await discoveredShell(['a command that runs on']);
   try {
     const { shell, left, open, ids } = scene;
@@ -849,7 +850,8 @@ test('an allowed command whose result never comes: no card, no "Answered", the c
     const badge = () => app.evaluate(({ app }) => app.dock?.getBadge() ?? '');
     await expect.poll(badge, { message: 'the dock badge counts the waiting request' }).not.toBe('');
     const before = Number(await badge());
-    await expect(sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, id)}"]`)).toHaveCount(1);
+    await showView(page, 'Attention');
+    await expect(waitingRow(page, await addressed(page, id), 'Needs approval'), 'under Needs attention').toHaveCount(1);
 
     await frame.getByRole('button', { name: 'Allow once', exact: true }).click();
     await expect.poll(async () => (await resolved(page, id, 'permission.resolved')).map((e) => e.behavior)).toEqual(['allow']);
@@ -860,8 +862,10 @@ test('an allowed command whose result never comes: no card, no "Answered", the c
     await expect(message, 'the composer is there').toBeVisible();
     await expect(left.locator('[data-composer]').getByRole('button', { name: 'Stop', exact: true }), 'and Stop, the turn running on').toBeVisible();
     expect(value(await invoke(page, 'session.status', { appSessionId: id as never })).turn, 'the command’s result never came').not.toBeNull();
-    await expect((await sidebarRow(page, { appSessionId: id })).getByRole('img', { name: 'Working' }), 'the row reads Working').toBeVisible();
-    await expect(sidebarOf(page).getByRole('list', { name: 'Needs you' }).locator(`[data-needs-you="${await addressed(page, id)}"]`), 'Needs you does not list it').toHaveCount(0);
+    await expect(needsRow(page, await addressed(page, id)), 'Needs attention does not list it').toHaveCount(0);
+    const running = await sidebarRow(page, { appSessionId: id });
+    await expect(running, 'its place is Working').toHaveAttribute('data-place', 'working');
+    await expect(running.getByRole('img', { name: 'Running' }), 'and its mark says that it runs').toBeVisible();
     await expect.poll(badge, { message: 'the badge is one lower' }).toBe(before - 1 === 0 ? '' : String(before - 1));
     expect(shell.consoleErrors()).toEqual([]);
   } finally {
@@ -1330,7 +1334,7 @@ async function landAndSettle(scene: Awaited<ReturnType<typeof sheetScene>>, key:
   expect(rows.indexOf(outs[0]!), 'the row before its frame').toBeGreaterThan(rows.indexOf(rings[0]!));
 }
 
-// The person answers q1 in the side sheet, opened from the session's Needs you row (a row of sheet questions alone opens
+// The person answers q1 in the side sheet, opened from the session's row under Needs attention (a row of sheet questions alone opens
 // the sheet at its oldest); the stand-in door appends the line and applies the fixture's outcome, so the answer is
 // pending for the main conversation. The door is located first (its probe runs the stand-in through the login shell, at
 // most 10 s, and a probe that timed out leaves the sheet drawing "unavailable" in place of Send until a later read
@@ -1341,7 +1345,8 @@ async function answerInSheet(scene: Awaited<ReturnType<typeof sheetScene>>): Pro
   await expect.poll(door, { timeout: 60_000, message: 'the door located' }).toEqual({ known: true, available: true });
   const items = async () => value(await invoke(page, 'attention.list', undefined)).filter((item) => item.id.startsWith(`sheet:${SHEET_RING_SESSION}:`)).map((item) => String(item.request.requestId));
   await expect.poll(items, { timeout: 15_000 }).toEqual(['q1']);
-  await sidebarOf(page).locator(`[data-needs-you="${await addressed(page, appId)}"]`).click();
+  await showView(page, 'Attention');
+  await waitingRow(page, await addressed(page, appId)).click();
   const sheet = page.locator('[data-sheet-tool]');
   const card = sheet.locator('[data-sheet-question="q1"]');
   await expect(card, 'the sheet at its question').toBeFocused({ timeout: 10_000 });

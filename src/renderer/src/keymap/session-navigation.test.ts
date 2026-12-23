@@ -48,24 +48,31 @@ describe('session stepping follows rendered sidebar rows', () => {
   });
 });
 
- it('keeps Cmd+Shift+T on one mixed most-recent-first closed history', async () => {
+ it('keeps Cmd+Shift+T on one mixed most-recent-first closed history, a space’s own', async () => {
   const { ACTIONS } = await import('@shared/keymap/actions');
   const { registerShellActions } = await import('../app/shell-actions');
   const { runAction } = await import('./actions-runtime');
   const { useLayout } = await import('../stores/layout');
-  const { activeTab } = await import('../stores/layout-model');
+  const { activeTab, allTabs } = await import('../stores/layout-model');
   const { resetShellStores } = await import('../test-support/shell-stores');
   resetShellStores();
   const off = registerShellActions();
   try {
     const layout = () => useLayout.getState();
-    layout().openTab({ kind: 'file', path: '/work/readme.md', line: null, appSessionId: null, machine: TEST_MACHINE });
+    const HOST = at('host-session') as AppSessionId;
+    const GUEST = at('closed-session') as AppSessionId;
+    layout().goTo(HOST);
+    layout().openTab({ kind: 'file', path: '/work/readme.md', line: null, appSessionId: HOST, machine: TEST_MACHINE });
     layout().closeTab(activeTab(layout().main)!.id);
-    layout().openSession(at('closed-session') as never);
+    layout().openSession(GUEST, { here: true });
     layout().closeTab(activeTab(layout().main)!.id);
     expect(ACTIONS['tab.reopen'].chord).toBe('Cmd+Shift+T');
+    layout().goTo(GUEST);
     runAction('tab.reopen');
-    expect(activeTab(layout().main)?.kind).toBe('session');
+    expect(allTabs(layout().main).map((tab) => tab.kind), 'nothing was closed in this session’s space').toEqual(['session']);
+    layout().goTo(HOST);
+    runAction('tab.reopen');
+    expect(activeTab(layout().main)).toMatchObject({ kind: 'session', appSessionId: GUEST });
     runAction('tab.reopen');
     expect(activeTab(layout().main)?.kind).toBe('file');
   } finally { off(); resetShellStores(); }

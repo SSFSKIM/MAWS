@@ -8,7 +8,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import type { LibraryRow } from '@shared/ipc/schema/library';
 import type { MachineRef } from '@shared/machine/ref';
 import { sessionArtifactMachine } from '../artifacts/machines';
-import { focusedSession } from '../composer/ComposerAppKeys';
+import { useLayout } from '../stores/layout';
 import { ipc } from '../ipc/client';
 import { openArtifactTab, showOpenArtifactTab } from '../library/actions';
 import { canShowArtifactInPanel } from '../shell/transfer';
@@ -39,7 +39,7 @@ export async function searchArtifacts(client: MawsBridge, query: string, machine
 // artifact's, beside whose chat the side column would read the artifact on the wrong machine.
 export function openPaletteArtifact(artifactId: string, machine: MachineRef): void {
   const local = ipc.localMachine;
-  const session = focusedSession();
+  const session = useLayout.getState().shown;
   // Steps 2 and 3 read the artifact on the machine the session's view reads it on (`sessionArtifactMachine`), so they are
   // taken only when that is the row's machine: a main tab of another machine's artifact with the same id is not reused
   // (Decision Log 16 (iii)), and the side column would read the wrong one.

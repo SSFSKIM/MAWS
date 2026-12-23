@@ -230,7 +230,7 @@ describe('the sender’s guard: files.readOutside, files.listOutside and files.c
   ];
 
   it('are the guard’s, with U6e’s two, U6b-4a’s Open in, U11’s skill file and U6b-4c’s follow, as the app registers it', () => {
-    expect([...m.openFile.APP_PAGE_ONLY].sort()).toEqual(['customization.skillFile' /* UX wave U11 */, 'files.chooseOutside', 'files.follow' /* UX wave U6b-4c */, 'files.listOutside', 'files.readOutside', 'files.writeOutside', 'layout.openFile', 'layout.openIn' /* UX wave U6b-4a */]);
+    expect(m.openFile.APP_PAGE_ONLY.filter((name) => !name.startsWith('pulls.')).sort() /* pull requests: src/main/pulls/pulls.route.test.ts */).toEqual(['customization.skillFile' /* UX wave U11 */, 'files.chooseOutside', 'files.follow' /* UX wave U6b-4c */, 'files.listOutside', 'files.readOutside', 'files.writeOutside', 'layout.openFile', 'layout.openIn' /* UX wave U6b-4a */]);
     expect(readFileSync(join(import.meta.dirname, '../app.ts'), 'utf8')).toContain('guardCommand(APP_PAGE_ONLY, appPageOnly(appUrl))');
   });
 

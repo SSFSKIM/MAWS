@@ -7,8 +7,9 @@ import { useEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandOutput } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
+import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
-import { closeDialog } from './dialogs';
+import { closeDialog, useDialogs } from './dialogs';
 import { deleteOutcomeWords, deleteSession, useRecord } from './record-ops';
 import { Sheet, SheetForm } from './Sheet';
 import { CHOICE, DANGER } from './ui';
@@ -59,8 +60,13 @@ export function DeleteDialog({ appSessionId }: { appSessionId: AppSessionId }) {
     const outcome = await deleteSession(appSessionId, live);
     setBusy(false);
     const words = deleteOutcomeWords(outcome);
-    if (words === null) closeDialog();
-    else setError(words);
+    // a question about unsaved work can have taken this sheet's place: what the delete came to is then said apart from it
+    const open = useDialogs.getState().open;
+    const here = open?.kind === 'delete' && open.appSessionId === appSessionId;
+    if (words === null) {
+      if (here) closeDialog();
+    } else if (here) setError(words);
+    else toast({ level: 'danger', text: words, actions: [], dismissible: true });
   };
 
   return (

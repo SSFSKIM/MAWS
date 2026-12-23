@@ -23,6 +23,7 @@ import { api, builder } from '../transcript/model/test-events';
 import type { TranscriptSource } from '../transcript/source/types';
 import { FloatingCardLayer } from './FloatingCard';
 import { useFloatingCard } from './floating';
+import { showing } from '../test-support/spaces';
 
 // Each render of the bar reads its session's mark once: the count of those reads is the count of the bar's renders.
 const marks = vi.hoisted(() => ({ reads: 0 }));
@@ -77,7 +78,7 @@ beforeEach(() => {
   });
   window.maws = fake.client as unknown as PreloadBridge;
   const terminal = ref('terminal:shared00', true);
-  useLayout.setState({ main: mainShowing(A), panelPinned: [terminal], panelBySession: new Map([[A, { tabs: [], activeTabId: terminal.id }]]) });
+  useLayout.setState({ ...showing(mainShowing(A)), panelPinned: [terminal], panelBySession: new Map([[A, { tabs: [], activeTabId: terminal.id }]]) });
   // the session is working: a turn of its own is open while its answer streams
   useSessions.setState({ records: new Map([[A, record(A)]]), engine: new Map([[A, status(A, { engineState: 'running', turn: humanTurn })]]) });
   useLayout.getState().setPanel({ floating: true });

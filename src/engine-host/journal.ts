@@ -6,8 +6,9 @@
 // the production journal is a faithful record (Reload survival, binding), never redacted. The accepted posture: the
 // `spawn` row lists environment key names only, never their values, but journals the argument list verbatim, the
 // `--mcp-config` and `--settings` JSON included, and conversation content is kept verbatim, as the engine's own
-// transcript under `~/.claude` already keeps it. The probe's redaction is applied only when a journal is exported as a
-// fixture (`redactJournal`, test/live/support/live.ts); the writer's `redact` option serves that path and tests.
+// transcript under `~/.claude` already keeps it. One exception, made before the row is written (withheld.ts, the mod
+// client repair's U2): what a person types into a mod's field or the message box, or selects. The probe's redaction is
+// applied only when a journal is exported as a fixture (`redactJournal`, test/live/support/live.ts); the writer's `redact` option serves that path and tests.
 // Rotation at `maxBytes` continues in `<launchId>.<n>.jsonl` with `seq` continuing; pruning keeps recent launches.
 // P3-HD (P3 co-work Decision Logs 97 and 98): a faithful record is kept owner-only, as `~/.claude` keeps the engine's
 // transcript. The journal root and session directories are 0700 and every file the writer opens, base and rotations, is

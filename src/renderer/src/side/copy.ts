@@ -98,7 +98,7 @@ export const SIDE_COPY = {
     empty: 'Comment on a line to start a thread.', // the word cut (P419)
     noSession: 'Open a session to see its side threads.',
     openAsTab: 'Open as tab',
-    shownInMain: 'Shown in the main area', // the word cut (P424): Go to tab's tooltip and description, not drawn
+    shownInTab: 'Open in a tab of its own', // the word cut (P424): Go to tab's tooltip and description, not drawn
     goToTab: 'Go to tab',
     showInArtifact: 'Show in artifact', // P2-E1 (E2's 'Show in deliverable'; P3-L M6b): a thread on an artifact element, back in a card beside the element
     showInBrowser: 'Show in browser', // P2-F L146: a thread on a page element, back in the card under the page

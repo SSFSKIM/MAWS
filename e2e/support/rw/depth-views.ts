@@ -21,6 +21,18 @@ async function shell(n:Native) {
       await painted(pending);
       n.observe.intervene('disruptions');
       await until(()=>page.evaluate(async ({address,cwd})=>{
+        const at = ('space.'+address) as never;
+        const held = await window.maws.invoke('layout.get',{key:at});
+        const space = held.ok ? held.value.value as {side:{tabs:{id:string;toolId?:string}[]};params:Record<string,unknown>}|null : null;
+        const own = space?.side.tabs.find(t=>t.toolId==='terminal');
+        if (space && own) {
+          const value = {...space,params:{...space.params,[own.id]:{cwd}}};
+          if (!(await window.maws.invoke('layout.set',{key:at,value})).ok) throw new Error('terminal tab restore failed');
+          return true;
+        }
+        // An older build keeps a session's tools, and every tool's params, under keys of their own.
+        const older = await window.maws.invoke('layout.get',{key:'spaces'});
+        if (older.ok && older.value.value) return false;
         const list = await window.maws.invoke('layout.get',{key:('panel.'+address) as never});
         const value = list.ok ? list.value.value as {tabs:{id:string;toolId:string}[]}|null : null;
         const tab = value?.tabs.find(t=>t.toolId==='terminal');

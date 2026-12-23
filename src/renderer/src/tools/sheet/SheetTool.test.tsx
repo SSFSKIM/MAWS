@@ -35,6 +35,7 @@ import { appSheetHost } from './host';
 import { openSheet, SHEET_TOOL_ID, sheetTool, type SheetToolParams } from './SheetTool';
 import { SheetInPlace } from './SheetInPlace';
 import { useSessionSheet } from './use-session-sheet';
+import { showing } from '../../test-support/spaces';
 
 // The sheet's Markdown, as text (the real renderer is a lazy chunk).
 vi.mock('../../transcript/view/markdown/Markdown', () => ({ Markdown: ({ markdown }: { markdown: string }) => <div data-markdown="">{markdown}</div> }));
@@ -447,11 +448,13 @@ describe('the side sheet', () => {
     elsewhere.remove();
   });
 
-  it('takes an ask again when the host draws the body again while the tab stays in view', async () => {
+  // session tabs (2026-12-22, Binding 1): in view in either place
+  it.each(['side', 'main'] as const)('takes an ask again when the host draws the body again while the tab stays in view (%s)', async (place) => {
     registerPanelTool(sheetTool);
     await listed(summary());
     act(() => openSheet(SHOWN, 'q5'));
     const tab = surfaceTabs(useLayout.getState(), SHOWN).find((ref) => ref.toolId === SHEET_TOOL_ID)!;
+    if (place === 'main') act(() => void useLayout.getState().moveTo(tab.id, { place }));
     const state = sheetTool.createState({ appSessionId: SHOWN, session: record(SHOWN), instanceId: tab.id, params: { at: 'q5' } });
     const Body = sheetTool.render;
     const at = ctx({ editorHost: { surface: 'panel', tabId: tab.id } });
@@ -477,11 +480,11 @@ describe('the side sheet', () => {
     const first = render(<Body state={state} ctx={at} />);
     await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } }));
     expect(document.activeElement?.getAttribute('data-sheet-question')).toBe('q5');
-    act(() => useLayout.setState({ main: mainShowing(SHOWN, B) })); // session B in front: the column shows B's
+    act(() => useLayout.setState({ ...showing(mainShowing(SHOWN, B)) })); // session B in front: the column shows B's
     first.unmount();
     const elsewhere = document.body.appendChild(document.createElement('button'));
     elsewhere.focus();
-    act(() => useLayout.setState({ main: mainShowing(B, SHOWN) })); // and A again
+    act(() => useLayout.setState({ ...showing(mainShowing(B, SHOWN)) })); // and A again
     render(<Body state={state} ctx={at} />);
     await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } }));
     expect(document.querySelector('[data-sheet-question="q5"]')).not.toBeNull();

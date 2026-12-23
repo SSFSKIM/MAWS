@@ -40,3 +40,6 @@ export function useSourcePages(source: TranscriptSource, storeKey: string, list:
   useOlderPages(controller, list, viewOf(state), atRest);
   return { state, retry: controller.loadOlder, pager: pages === NO_PAGES ? null : controller };
 }
+
+/** Whether the source has earlier messages it has not read: the first row drawn is then not the conversation's first. */
+export const useMoreAbove = (source: TranscriptSource): boolean => useStore((source.older ?? NO_PAGES).state, (state) => state.more);

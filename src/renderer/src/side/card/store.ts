@@ -60,10 +60,12 @@ export const CLAIM_DEADLINE_MS = 5_000;
 
 // `shownThread`: the thread a thread-phase card draws while its host is on screen (P2-E1 document, D6), read by the
 // unread rule (`session/visibility.ts`) and attention navigation (`attention/navigation.ts`) as the Side pane's shown
-// child is; kept apart from the Side store's `shownChild`, which also means "hosted in the Side pane".
+// child is; kept apart from the Side store's `shownChild`, which also means "hosted in the Side pane". `mode` is its host's:
+// a main tab's card ('tab') is covered by Overview as the main conversations are, a side column's ('panel') is not.
 export interface ShownThread {
   parent: AppSessionId;
   child: AppSessionId;
+  mode: CardHostMode;
 }
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, §C, decision 8): the line a host draws in
 // its card's place after a send to the main conversation. `sent` is said only for a confirmed delivery and leaves after
@@ -497,9 +499,9 @@ export function enterThread(serial: number, child: AppSessionId, echo: string): 
 }
 
 // Published by a thread-phase card while its host is on screen; withdrawn (only if it is still the one shown) when not.
-export function showCardThread(parent: AppSessionId, child: AppSessionId): void {
+export function showCardThread(parent: AppSessionId, child: AppSessionId, mode: CardHostMode): void {
   const shown = useCommentCard.getState().shownThread;
-  if (shown?.parent !== parent || shown.child !== child) useCommentCard.setState({ shownThread: { parent, child } });
+  if (shown?.parent !== parent || shown.child !== child || shown.mode !== mode) useCommentCard.setState({ shownThread: { parent, child, mode } });
 }
 export function hideCardThread(child: AppSessionId): void {
   if (useCommentCard.getState().shownThread?.child === child) useCommentCard.setState({ shownThread: null });

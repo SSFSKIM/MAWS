@@ -1,7 +1,8 @@
 import { join } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nowClock } from '../app/use-now';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SessionRecordSchema } from '@shared/graph/session';
@@ -21,11 +22,11 @@ import { useComposerStore } from '../stores/composer';
 import { useSessions } from '../stores/sessions';
 import { useUsage } from '../stores/usage';
 import { ID as INTENT_ID, intent } from '../test-support/setup-intents';
-import { effortLevelsOf, resetModelRequests } from './model';
+import { effortLevelsOf, presentModels, resetModelRequests } from './model';
 import { modelSelector } from './ModelSelector';
 import { emptyObservedFacts } from '@shared/engine/observed-facts';
 import { REL } from '../test-support/relative-time';
-import { accessibleText } from '../test-support/accessible-text';
+import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
 
 const SELECTOR_BACK = 'Back to effort';
 
@@ -114,6 +115,17 @@ describe('the effort view: the effort in words over the model, a slider over its
     expect(screen.getByText('No effort setting')).toBeTruthy();
     expect(effortLevelsOf({ value: 'haiku' } as never)).toEqual([]);
     expect(effortLevelsOf(undefined)).toHaveLength(5);
+  });
+
+  it('drops the engine’s own words that only repeat a model’s id, and keeps a real description', () => {
+    const rows = [
+      { value: 'opus', displayName: 'Opus 5.5', description: 'Custom Opus model (claude-opus-5-5[1m])' },
+      { value: 'sonnet[1m]', displayName: 'Sonnet 5.5', description: 'Custom Sonnet model (1M context)' },
+      { value: 'haiku', displayName: 'Haiku', description: 'Fastest for quick answers' },
+      { value: 'claude/sol', displayName: 'sol', description: 'From gateway' },
+    ];
+    const { claude, gateway } = presentModels(rows);
+    expect([...claude, ...gateway].map((m) => m.description)).toEqual([null, 'Custom Sonnet model (1M context)', 'Fastest for quick answers', 'From gateway']);
   });
 
   // UX wave U4a (O-32, decision 20): no lightning; where the model offers fast mode, a "Fast mode" row at the foot of the
@@ -444,7 +456,7 @@ describe('an unstarted session writes its intent, with no route segment and no D
 
   // `defaults`: the user's settings on the machine the tab starts on, as the hook reads them (null: unknown); by default
   // read, naming no model
-  function stub(over: Partial<SetupIntentHook['intent']> = {}, tab: AppSessionId = INTENT, catalogue: { loading?: boolean; refreshes?: string[]; defaults?: UserEngineDefaults | null; unavailable?: string } = {}) {
+  function stub(over: Partial<SetupIntentHook['intent']> = {}, tab: AppSessionId = INTENT, catalogue: { origin?: SetupIntentHook['options']['modelListOrigin']; loading?: boolean; refreshes?: string[]; defaults?: UserEngineDefaults | null; unavailable?: string } = {}) {
     const patches: unknown[] = [];
     const defaults = catalogue.defaults === undefined ? { model: null, effortLevel: null, defaultMode: null } : catalogue.defaults;
     const refreshModels = catalogue.refreshes ? refreshOnce(catalogue.refreshes) : undefined;
@@ -459,7 +471,7 @@ describe('an unstarted session writes its intent, with no route segment and no D
       id === tab
         ? {
             intent: current,
-            options: { models: catalogue.loading || catalogue.unavailable !== undefined ? [] : models, autoModeNote: null, modelsLoading: catalogue.loading === true, modelsUnavailable: catalogue.unavailable ?? null, refreshModels, defaults },
+            options: { modelListOrigin: catalogue.origin, models: catalogue.loading || catalogue.unavailable !== undefined ? [] : models, autoModeNote: null, modelsLoading: catalogue.loading === true, modelsUnavailable: catalogue.unavailable ?? null, refreshModels, defaults },
             patch: async (p) => {
               patches.push(p);
               current = { ...current, ...p };
@@ -508,6 +520,14 @@ describe('an unstarted session writes its intent, with no route segment and no D
     expect(patches).toEqual([]);
   });
 
+  it('says a new chat with no effort chosen starts at the person’s default, never the settings’ top-level level', () => {
+    stub({ model: 'opus' }, INTENT, { defaults: { model: 'opus', effortLevel: 'high', defaultMode: null } });
+    mount('effort', '', INTENT);
+    expect(document.querySelector('[data-effort-title]')?.textContent).toBe('Your default');
+    expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toBe('Your default');
+    expect(screen.getByRole('slider').hasAttribute('aria-valuenow')).toBe(false);
+  });
+
   // A New chat aimed at another machine (its machine menu's choice), or one whose settings are not read yet: what it
   // starts on is not known, so no row claims it, and any pick is the one it asks for
   it('checks no row while the model the tab starts on is unknown, and writes any pick', async () => {
@@ -540,6 +560,44 @@ describe('an unstarted session writes its intent, with no route segment and no D
     fireEvent.click(item(/^Haiku/));
     await waitFor(() => expect(view()).toBe('effort'));
     expect(patches).toEqual([]);
+  });
+
+  it('identifies the built-in fallback in the open menu without displacing the selected model or taking focus', () => {
+    stub({ model: 'haiku' }, INTENT, { origin: { source: 'builtin', at: null } });
+    mount('model', '', INTENT);
+    const list = screen.getByRole('menu', { name: 'Models' });
+    expect(accessibleDescription(list)).toMatch(/built-in fallback/i);
+    expect(accessibleText(screen.getByRole('group', { name: 'Select model' }))).toContain(accessibleDescription(list));
+    expect(document.activeElement).toBe(item(/^Haiku/));
+  });
+
+  it('shows a fresh list written between sidebar clock ticks', () => {
+    const unsubscribe = nowClock.subscribe(() => {});
+    const now = vi.spyOn(Date, 'now').mockReturnValue(nowClock.getState() + 10_000);
+    try {
+      stub({}, INTENT, { origin: { source: 'cached', at: new Date(Date.now() - 100).toISOString() } });
+      mount('model', '', INTENT);
+      expect(accessibleDescription(screen.getByRole('menu', { name: 'Models' }))).toContain('<1m ago');
+    } finally {
+      now.mockRestore();
+      unsubscribe();
+    }
+  });
+
+  it('shows the age of a last-known list, not the time the menu read it', () => {
+    const at = new Date(Date.now() - 5.5 * 60_000).toISOString();
+    stub({}, INTENT, { origin: { source: 'cached', at } });
+    mount('model', '', INTENT);
+    const description = accessibleDescription(screen.getByRole('menu', { name: 'Models' }));
+    expect(description).toMatch(/last known/i);
+    expect(description).toContain(REL.agoNarrow(5, 'minute'));
+    expect(screen.getByText(description)).toBeTruthy();
+  });
+
+  it.each([null, 'unknown', '2999-01-01T00:00:00Z'])('does not invent a fresh age for a cache timestamp of %s', (at) => {
+    stub({}, INTENT, { origin: { source: 'cached', at } });
+    mount('model', '', INTENT);
+    expect(accessibleDescription(screen.getByRole('menu', { name: 'Models' }))).toBe('Last known');
   });
 
   it('reads the catalogue again as the menu opens, and says it is reading while none has answered', async () => {

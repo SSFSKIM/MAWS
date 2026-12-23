@@ -14,7 +14,7 @@ import { SUMMARY_COPY } from '../copy';
 
 export interface RunningCardProps {
   title: string;
-  running: number;
+  running: number; // none: a mod hides every one (mod client repair, U4), and the card with them, its rows still asking
   more: number; // the rows past the card's four
   finished: number; // the panel's Done count
   onOpen(): void;
@@ -27,7 +27,7 @@ const TAIL = 'flex h-7 w-full min-w-0 items-center px-3 text-left text-ui-sm tex
 export function RunningCard({ title, running, more, finished, onOpen, onFinished, children }: RunningCardProps) {
   const meaning = SUMMARY_COPY.running(running);
   return (
-    <section aria-label={title} className="shrink-0 overflow-hidden rounded-md border border-border bg-bg-raised text-ui text-fg shadow-strip">
+    <section hidden={running === 0} aria-label={title} className="shrink-0 overflow-hidden border-b border-border text-ui text-fg">
       <h3>
         <Tip content={meaning}>
           <button type="button" aria-describedby={undefined} onClick={onOpen} className="flex h-10 w-full min-w-0 items-center gap-1.5 rounded-md px-3 text-left outline-accent hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2">

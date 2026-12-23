@@ -96,11 +96,14 @@ export const modelMatches = (option: ModelInfo, model: string | null): boolean =
 // ---- unstarted: C10's setup intent ------------------------------------------------------------------------------
 
 // What an unstarted tab's chip names (W3): what the engine will use, the intent's own choice first, then the user's
-// settings (`model`, `effortLevel`; read only), then the catalogue's `default` row resolved to its model. No status, so
-// never Fast. The UX wave (obs 4): none while the start is unknown (the hook's `defaults` null: another machine's, or
+// settings (`model`, read only), then the catalogue's `default` row resolved to its model. No status, so never Fast.
+// The effort is the intent's alone: with none chosen the engine takes the user's per-model setting
+// (`modelSettings[<id>].effortLevel`), else the model's own default, and reads the top-level `effortLevel` for older
+// models only (its 2.1.337 bundle; spikes/protocol-probe/findings-p4-a2p-profile.txt, 1). `defaults` carries the top-level
+// one alone, so it cannot say which will apply, and nothing is claimed. The UX wave (obs 4): none while the start is unknown (the hook's `defaults` null: another machine's, or
 // not read yet) and the intent names no model, so the chip reads "Model" and the mode chip claims nothing about auto.
 export function intentModelName(intent: Pick<SetupIntentHook['intent'], 'model' | 'effort'>, models: readonly ModelInfo[], defaults: UserEngineDefaults | null): ModelName | null {
-  return modelName(intent.model ?? defaults?.model ?? DEFAULT_ROW, models, { effort: intent.effort ?? defaults?.effortLevel ?? null });
+  return modelName(intent.model ?? defaults?.model ?? DEFAULT_ROW, models, { effort: intent.effort });
 }
 
 export function intentBindings(hook: SetupIntentHook, gate: { starting: boolean }, defaults: UserEngineDefaults | null = null, tools: ToolsChoice = { honoured: false, elsewhere: false }): FrameBindings {
