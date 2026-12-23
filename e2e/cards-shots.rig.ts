@@ -175,7 +175,7 @@ const drawn = (page: Page) => page.evaluate(() => new Promise<void>((done) => re
 const SIDE = '[data-region="panel"]:not([inert]), aside[data-region="cards"], [data-cards-over]';
 async function sideOf(page: Page) {
   return page.evaluate((selector) => {
-    const boxes = [...document.querySelectorAll(selector)].map((one) => one.getBoundingClientRect()).filter((box) => box.width > 40 && box.height > 40 && box.left < window.innerWidth);
+    const boxes = Array.from(document.querySelectorAll(selector)).map((one) => one.getBoundingClientRect()).filter((box) => box.width > 40 && box.height > 40 && box.left < window.innerWidth);
     const left = Math.max(0, Math.floor(Math.min(window.innerWidth - 296, ...boxes.map((box) => box.left)) - 8));
     return { x: left, y: 0, width: window.innerWidth - left, height: window.innerHeight };
   }, SIDE);
