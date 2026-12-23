@@ -14,7 +14,7 @@ import { PROFILE_VARIABLE } from '../test/support/shell-home';
 import { withNativeClipboard } from './support/clipboard';
 import { test } from './support/launch';
 import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
-import { openSurface, pinSurfaceForSessions, showSessionCards, sideColumn, sideGroup, surface } from './support/shell';
+import { hideSideColumn, openSurface, pinSurfaceForSessions, sideColumn, sideGroup, surface } from './support/shell';
 import { addressed } from './support/address'; // UX wave U6b-5a
 import { launchReady, turnsJournal } from './support/c7-replay'; // UX wave U6b-5a
 import { menu } from './support/menu'; // UX wave U6b-5a
@@ -354,7 +354,7 @@ test('keeps its buffer and process while the Terminal surface is hidden', async 
     await expect.poll(lastNumber, { timeout: 5_000 }).toBeGreaterThan(50);
     const before = await lastNumber();
 
-    await showSessionCards(h.page); // showing the floating cards hides every tool surface
+    await hideSideColumn(h.page); // the tab kept, its surface off the screen
     await expect(h.page.locator(`[data-terminal-id="${id}"]`), 'the hidden surface is unmounted').toHaveCount(0);
     expect(await h.info(id)).toMatchObject({ visible: false, status: 'running' });
     await sleep(5_000);
@@ -583,7 +583,7 @@ test('floods without loss while the page stays responsive', async ({ maws }) => 
   const h = await harnessOf(maws);
   const { tabId, id } = await h.addTerminal();
   // UX2 docks an empty surface stack, so load's pre-creation maximize cannot calibrate this workload. Expand only
-  // after Terminal exists, and again after the cards hide it. The partial FOX line plus the longest marker needs 62 cols.
+  // after Terminal exists, and again after the column hides. The partial FOX line plus the longest marker needs 62 cols.
   const calibrateWidth = async () => {
     // the region's controls end the side column's first strip (UX wave U8b), outside the terminal's body
     const maximize = sideColumn(h.page).getByRole('button', { name: 'Expand surface', exact: true });
@@ -614,13 +614,13 @@ test('floods without loss while the page stays responsive', async ({ maws }) => 
     test.info().annotations.push({ type: 'pausedSeenVisible', description: String(await pausedSeen()) });
     await h.idle(id, 500);
 
-    // W1 again with its surface hidden from its first byte: the session cards are shown before the command is written
+    // W1 again with its surface hidden from its first byte: the side column is hidden before the command is written
     // to the pty (through `pty.write`, which needs no focus), and a hidden terminal acknowledges at most 256 KiB per
     // 250 ms, so the host must pause the pty at the high watermark and hold it paused between ticks. Waited for while
     // hidden (the output reaches the watermark in about a second on a quiet machine, later under load).
     await h.call('terminals', 'resetPausedSeen', id); // this phase proves its own pause, not the visible run's
     expect(await pausedSeen()).toBe(false);
-    await showSessionCards(h.page);
+    await hideSideColumn(h.page);
     await expect.poll(async () => (await h.info(id))!.visible, { message: 'the terminal is hidden' }).toBe(false);
     await h.run(id, `${FOX}; echo W1-HIDDEN-$((6*7))`);
     await expect.poll(pausedSeen, { timeout: 30_000, message: "W1's fox line pauses the pty at the high watermark" }).toBe(true);
@@ -897,7 +897,7 @@ test('falls back to the DOM renderer on context loss and returns to WebGL on nex
     await h.run(id, 'echo AFTER-LOSS-$((6*7))');
     await h.expectLine(id, 'AFTER-LOSS-42');
 
-    await showSessionCards(h.page);
+    await hideSideColumn(h.page);
     await h.selectTerminalTab(tabId);
     await expect.poll(async () => (await h.info(id))!.acceleration, { timeout: 3_000 }).toBe('webgl');
   });
