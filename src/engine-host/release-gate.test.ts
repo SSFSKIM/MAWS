@@ -79,6 +79,15 @@ describe('the release gate', () => {
     for (const answer of ['unknown', 'refused', 'none'] as const) expect((await gate(answer).ask(target())).marked).toBe(false);
     expect((await gate('done', null).ask(target({ sminosRoots: [] }))).marked).toBe(false);
   });
+
+  // MAWS #1131: a stop with no command found answers nothing, which an adopted engine whose home was not named needs
+  it('says whether a command answered: exit 0, 1 or 4; not no command found, no answer, a failed lookup or no id to name', async () => {
+    for (const answer of ['done', 'unknown', 'refused'] as const) expect((await gate(answer).ask(target())).answered).toBe(true);
+    expect((await gate('none').ask(target())).answered).toBe(false);
+    expect(await gate('done', null).ask(target({ sminosRoots: [] }))).toEqual({ stop: true, marked: false, answered: false, why: null });
+    expect((await gate('done', new Error('unreadable')).ask(target())).answered).toBe(false);
+    expect((await gate('done').ask(target({ engineSessionId: null }))).answered).toBe(false);
+  });
 });
 
 describe('the release call', () => {

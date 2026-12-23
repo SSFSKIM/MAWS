@@ -18,6 +18,8 @@ const OTHER = 'second@example.com';
 let context: BrowserContext;
 let page: Page;
 let cdp: CDPSession;
+/** Every close code a socket of the page's was told, in order, across its documents. */
+const closes: number[] = [];
 
 type Me = { org: { id: string } };
 const orgOf = async (rig: Rig) => ((await (await rig.hub.fetchAs(ADMIN, '/api/me')).json()) as Me).org.id;
@@ -92,15 +94,16 @@ test.beforeAll(async ({ browser, admin }) => {
   // Access's other identity is a member of the org; the command has no verb that adds one.
   await admin.accept((s) => void s.members.push({ id: 'f'.repeat(32), email: OTHER, role: 'member', devices: [] }));
   context = await browser.newContext();
-  // Every close code a socket of the page's is told, kept on the page: the feed's `4403` is read from here.
+  // Every close code a socket of the page's is told, kept here across the page's documents (a page that drew the store
+  // leaves its signed-in state by a new one): the feed's `4403` is read from here.
+  await context.exposeBinding('__closed', (_source, code: number) => void closes.push(code));
   await context.addInitScript(() => {
     const Native = WebSocket;
-    const closes: number[] = [];
-    (window as unknown as { __closes: number[] }).__closes = closes;
+    const told = (window as unknown as { __closed: (code: number) => void }).__closed;
     window.WebSocket = class extends Native {
       constructor(...args: ConstructorParameters<typeof WebSocket>) {
         super(...args);
-        this.addEventListener('close', (event) => void closes.push(event.code));
+        this.addEventListener('close', (event) => void told(event.code));
       }
     };
   });
@@ -124,8 +127,10 @@ test('signs in by one gesture through the site’s Worker, holds the hub’s coo
   const from = rig.requests.length;
   await page.getByRole('button', { name: 'Sign in with your passkey' }).click();
   await signedIn();
-  await expect(page.getByText('No Mac shares its tasks and questions with Fleet yet.')).toBeVisible();
-  expect(storeCalls(rig, from)).toEqual(expect.arrayContaining(['POST /api/store/session/challenge', 'POST /api/store/session', 'GET /api/store/machines']));
+  // the fleet draws at the landing (FV4's G2): the first channel's page, or Unchanneled where the copy holds none; the
+  // machines are read meanwhile
+  await expect(page.locator('[data-fleet-channel-page], [data-fleet-unchanneled]').first()).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => storeCalls(rig, from)).toEqual(expect.arrayContaining(['POST /api/store/session/challenge', 'POST /api/store/session', 'GET /api/store/machines']));
   expect(new Set(rig.requests.slice(from).map((r) => r.host))).toEqual(new Set(['site.test']));
   const cookies = await context.cookies(SITE);
   expect(cookies).toEqual([expect.objectContaining({ name: '__Host-store-session', domain: 'site.test', path: '/', secure: true, httpOnly: true, sameSite: 'Strict' })]);
@@ -141,8 +146,10 @@ test('signs a browser whose storage was emptied whole in again with its passkey,
   expect(device).toEqual(expect.any(String));
   await context.clearCookies();
   await deleteDatabase();
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
+  // the page may meet the lost cookie first (a read of the copy or of the icon's count) and leave for its start itself,
+  // which aborts this reload: either way the next document is the page's start
+  await page.reload().catch(() => page.waitForLoadState('load'));
+  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Paired already? Sign in with your passkey' }).click();
   await signedIn();
   expect(await sessionRecord(org)).toMatchObject({ confirmed: true, device });
@@ -186,17 +193,17 @@ test('removed at a Mac, is signed out by its feed’s 4403 through the site’s 
   test.setTimeout(90_000);
   const device = (await sessionRecord(await orgOf(rig)))!.device!;
   await expect.poll(() => rig.requests.some((r) => r.path === '/api/store/socket')).toBe(true);
-  const closesBefore = await page.evaluate(() => (window as unknown as { __closes: number[] }).__closes.length);
+  const closesBefore = closes.length;
   // After `--`: a device id is random base64url, and one starting with '-' would otherwise read as an option.
   const removed = admin.run(['remove-device', '--yes', '--', device]);
   await removed.line(/revoked: version \d+/);
   expect(await removed.exit, removed.out()).toBe(0);
   const from = rig.requests.length;
-  // Told by the feed alone: the page asks the store nothing of its own for two minutes.
+  // Told by the feed alone: the page asks the store nothing of its own for two minutes. It leaves the document that drew
+  // the store, and the next one's start reads the session once, which has ended.
   await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible({ timeout: 30_000 });
-  expect(await page.evaluate(() => (window as unknown as { __closes: number[] }).__closes)).toEqual(expect.arrayContaining([4403]));
-  expect((await page.evaluate(() => (window as unknown as { __closes: number[] }).__closes)).length).toBeGreaterThan(closesBefore);
-  expect(storeCalls(rig, from)).toEqual([]);
+  expect(closes.slice(closesBefore)).toContain(4403);
+  expect(storeCalls(rig, from)).toEqual(['GET /api/store/session']);
   await page.getByRole('button', { name: 'Paired already? Sign in with your passkey' }).click();
   await expect(page.getByTestId('sign-in-refusal')).toHaveText('This browser’s passkey is not listed in the org. Pair this browser at a Mac.');
 });

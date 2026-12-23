@@ -774,6 +774,70 @@ describe('attention service merges broker items with the derived kinds', () => {
   });
 });
 
+// MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session no follow delivers is
+// told of through its transcript's summary (`TranscriptSummary.attention`): its newest failed turn and the newest prompt
+// of the person's. Each acts as the follow's own events for the same rows would: the failure under the follow's id (the
+// `turn_duration` row's), the prompt retiring what was raised before it.
+describe('what a transcript\u2019s summary says of its turns (#1047)', () => {
+  const PROMPT_AT = '2026-12-11T10:02:00.000Z';
+  const FAILED_AT = '2026-12-11T10:02:02.000Z';
+  const OVERLOADED = 'API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment.';
+  const said = (over: { promptAt?: string | null; turnError?: { uuid: string; at: string; apiError: string | null } | null } = {}) => ({
+    promptAt: over.promptAt === undefined ? PROMPT_AT : over.promptAt,
+    turnError: (over.turnError === undefined ? { uuid: 't-8', at: FAILED_AT, apiError: OVERLOADED } : over.turnError) as never,
+  });
+  // the same rows as a follow reads them back (backfill.ts): the prompt, the API error envelope and the turn_duration's
+  // turn.ended, whose id is the row's uuid
+  const followed = () => [
+    { ...event('turn.started', { userMessageUuid: 't-6', origin: null }), at: PROMPT_AT, seq: null },
+    { ...event('assistant.block.complete', { messageUuid: 't-7', apiMessageId: 'msg-t-7', blockIndex: 0, block: { type: 'text', text: OVERLOADED }, model: '<synthetic>', supersedes: [], aborted: false, userMessageUuids: [], isApiErrorMessage: true }), at: FAILED_AT, seq: null },
+    { ...event('turn.ended', { isError: true, terminalReason: null, result: 'error_during_execution', resultText: null, isEchoReceipt: false, origin: null, errors: [] }), id: 't-8', at: FAILED_AT, seq: null },
+  ] as SessionEvent[];
+
+  it('raises the failed turn under the follow\u2019s id, in the engine\u2019s words, or the plain ones without them', () => {
+    const { service, last } = setup({ seenAt: () => null });
+    service.transcriptTurn(APP, SID as SessionId, said());
+    expect(last().map((i) => [i.id, i.kind, i.state, i.summary, i.createdAt, i.sessionId])).toEqual([[`${APP}:error:t-8`, 'error', 'pending', OVERLOADED, FAILED_AT, SID]]);
+    service.transcriptTurn(APP, SID as SessionId, said({ turnError: { uuid: 't-9', at: '2026-12-11T10:03:00.000Z', apiError: null } }));
+    expect(last().map((i) => i.summary)).toEqual([OVERLOADED, 'The turn ended with an error']);
+  });
+
+  it('is one item with the follow\u2019s, in either order, and told again changes nothing', () => {
+    for (const summaryFirst of [true, false]) {
+      const { service, batch, last, changed } = setup({ seenAt: () => null });
+      if (summaryFirst) service.transcriptTurn(APP, SID as SessionId, said());
+      batch(...followed());
+      if (!summaryFirst) service.transcriptTurn(APP, SID as SessionId, said());
+      const told = changed.length;
+      service.transcriptTurn(APP, SID as SessionId, said());
+      expect(last().map((i) => [i.id, i.summary])).toEqual([[`${APP}:error:t-8`, OVERLOADED]]);
+      expect(changed.length).toBe(told);
+    }
+  });
+
+  it('raises nothing the session was seen after, nor anything after the item was dismissed', async () => {
+    const seen = setup({ seenAt: () => Date.parse(FAILED_AT) + 1 });
+    seen.service.transcriptTurn(APP, SID as SessionId, said());
+    expect(seen.service.list()).toEqual([]);
+    const dismissed = setup({ seenAt: () => null });
+    dismissed.service.transcriptTurn(APP, SID as SessionId, said());
+    await dismissed.handlers.get('attention.acknowledge')!({ appSessionId: APP, attentionId: `${APP}:error:t-8`, how: 'dismissed' });
+    dismissed.service.transcriptTurn(APP, SID as SessionId, said());
+    expect(dismissed.service.list().map((i) => i.state)).toEqual(['retired']);
+  });
+
+  it('a newer prompt retires what came before it, a failed turn and an interruption alike, as a prompt read back from disk does; nothing after it', () => {
+    const { service, batch, last } = setup({ seenAt: () => null });
+    service.transcriptTurn(APP, SID as SessionId, said());
+    batch({ ...event('process.exited', { code: null, signal: 'SIGKILL', reason: 'crash', lostAttentionCount: 1 }), at: '2026-12-11T10:02:30.000Z' } as SessionEvent);
+    expect(last().map((i) => i.kind)).toEqual(['error', 'interrupted']);
+    service.transcriptTurn(APP, SID as SessionId, said({ promptAt: '2026-12-11T10:02:10.000Z', turnError: null }));
+    expect(last().map((i) => i.kind)).toEqual(['interrupted']); // raised after the prompt
+    service.transcriptTurn(APP, SID as SessionId, said({ promptAt: '2026-12-11T10:05:00.000Z', turnError: null }));
+    expect(last()).toEqual([]);
+  });
+});
+
 // M5 review (Important 5): nothing is treated as saved that was not.
 describe('attention service persistence failures', () => {
   afterEach(() => vi.useRealTimers());

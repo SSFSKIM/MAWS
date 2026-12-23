@@ -46,28 +46,75 @@
 //               and click, are the ordinary switch back, M12's median of three); the engine host's physical footprint before
 //               the first release and 30 s after it, in a cycle with no heap snapshot, both read from the host that released;
 //               and the engine host's heap owners before and after the second, `QuietFollow` and `Follow` as rows of their
-//               own, both snapshots from that host. A cycle whose engine host changed pid (a restart) is invalid and says so
+//               own, both snapshots from that host. A cycle whose engine host changed pid (a restart) is invalid and says so.
+//               For the transcript index (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, §10): the
+//               session's first read-through in the launch (`firstReadThrough`, with whether it began before the step,
+//               while the launch was built) and the step's own (`stepReadThrough`), U-2's absolute time, the report of the
+//               index each release let go (`releases[].kept`), and beside each owners reading the indexes alive at its
+//               snapshot (`indexes`), which the packing rule's S is summed from. From M2 a released follow in interest
+//               sleeps and the switch back wakes it, so each wait is for the follow to be ready (load-release.ts
+//               `readyAfter`: a wake, a reload or a fresh read-through, K-13), and each switch says how it was ready, with
+//               its cause, the bytes it read and whether a serving read waited for it; an ordinary cycle whose switch back
+//               was a rebuild is invalid and says why; and the session's newest-window reads before the step, outside
+//               the seam (`newestWindowReads`: its tab opened while it was disk-only, as the launch was built). A sixth
+//               cycle (`eviction`, IX-24) drops the released session's dormant index through the eviction seam (the
+//               budget's own path), waits EVICTION_QUIET_MS with nothing asked, and switches back: a rebuild caused by
+//               eviction, the head's cold read, written apart as `coldRead` and never counted as an ordinary switch.
+//               Last (IX-31 as amended, `eventFollow`): three sessions read from disk and never started, their 100 MiB
+//               transcripts written only then, each in a folder of its own, each opened in turn and timed in the page from
+//               the ⌘-click to its first `fs.followState` `following`, the figure a head and master are compared by, with
+//               the median of three (e2e:load-counts' shadow launch runs the same step once on 20 MiB, to prove the path);
+//               the file is written before that step and again after it, and a run that records no such read fails.
+//               `node scripts/index-reading.mjs followRelease.json` prints that reading.
+//               The stored index's M4 (docs/doperpowers/specs/2026-12-19-stored-index-design.md, Acceptance 5), under
+//               `storeReadings` alone, which only runDiagnostics sets (e2e:load-diag): the store's runtime seam and the
+//               per-open CPU hook armed in this launch (load-scene.ts); the sixth cycle run with the store switched off,
+//               so IX-24's cold read stays a rebuild caused by eviction; a seventh (`store-write`) with it on, whose
+//               switch back loads or rebuilds and so leaves a history checkpoint as the file stands, its report waited
+//               for and the store's writes settled; an eighth (`checked-load`) whose eviction is followed by a
+//               controlled append (STORE_APPEND_BYTES) before its quiet, so its switch back must load the checkpoint
+//               with cause `checked` and parse exactly the bytes appended; after IX-31's opens, the first disk session
+//               reopened with the store on (a fast load) and off (a read from nothing), each with its CPU
+//               (load-scene.ts reopenStep); and every checkpoint written, its encode and its write. All of it is
+//               evidence in followRelease.json's `store`, judged by scripts/index-reading.mjs; without the option the
+//               step is as it was
+//   memory      MAWS #1048, whether mawsd and the engine host give physical memory back (test/support/load-memory.ts):
+//               for each at once, footprint's regions by category, then the probe's memory reading (V8's statistics
+//               around its last-resort collection), the regions again as that reading appears and 60 s later, with the
+//               idle collector's own collections around them from each one's log. Once after the settle, before the first
+//               replay (`fresh`); once after retention (`loaded`: the same processes, unless one was replaced, which the
+//               pid and process start on every step show); once at the end of the follow-release launch. Every step read
+//               is kept, a failed one with a code, and nothing is asserted. memory.json holds numbers and codes alone
+//               (DL-12): footprint's rows summed into fixed buckets (v8, VM tag 255; partitionAlloc, 253; otherAppTags;
+//               malloc; images; other) and the probe's reply as its known numbers. footprint's text, the reply and the
+//               idle collector's lines, whole, go to MEMORY_RAW at the checkout's root, which no upload of the gate's
+//               takes (none reaches past test-results/, playwright-report/ and the build caches) and git ignores (*.log),
+//               for reading on the machine that ran it. It is best-effort: a point whose entries it could not take says
+//               so (`raw`), and the run goes on
 //
 // Only summaries leave: names of classes, functions, counters, phases and processes with sizes, times and counts, never
 // strings, paths or contents (DL-12). Snapshots are deleted as they are read.
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { daemonPaths } from '@shared/daemon/files';
 import { declaredNames } from '../../scripts/heap-owners.mjs';
 import { heapSummary, type HeapSummary } from '../../test/support/heap-summary';
 import { longTasksIn, probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
 import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, stretchValidity, type IdleStretch, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type Moved } from '../../test/support/load-diag-math';
 import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
+import { memoryPoint, regionArgs, REGION_LATE_MS, type MemoryPoint } from '../../test/support/load-memory';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { FOLLOW_CLASSES, followRows, footprintAround, ownersHostChange, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, type ReadEntry, type ReleaseLine } from '../../test/support/load-release';
+import { checkedLoadEvidence, evictedAfter, FOLLOW_CLASSES, followingAfter, footprintAround, INDEX_EVICT_REQUEST_FILE, INDEX_STORE_REQUEST_FILE, indexReports, newestWindowReads, ownersHostChange, ownersReading, pinReading, readThroughs, readyAfter, releasedAfter, servingReads, snapshotPid, storeOffCycleEvidence, storeSwitchedAfter, storeWriteBefore, storeWritesFigure, switchBackByKind, writeRequest, type ReadEntry, type Ready, type ReleaseEntry, type ReleaseLine } from '../../test/support/load-release';
+import { appendLoadTurns, type AppendedTurns } from '../../test/support/load-transcript';
 import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import type { LoadPages } from './load-pages';
-import { DIAG_FOLLOW_RELEASE_MS, RETENTION, buildLoad, engineIdOf, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
+import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, longTranscriptPath, retentionSession, type Scene, type SceneSession } from './load-scene';
 import { probeLines, resetCheckout } from './load-scratch';
 import { menu } from './menu';
 import { mainTabById } from './shell';
@@ -75,6 +122,8 @@ import { sidebarRow } from './sidebar';
 
 const SEC = 1_000;
 const SWITCHES = 20;
+// the memory section's raw text (footprint's, the idle collector's lines): see the header
+const MEMORY_RAW = join(REPO_ROOT, 'load-diag-memory.log');
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
 const role = (scene: Scene, r: SceneSession['role']) => scene.sessions.find((s) => s.role === r)!;
@@ -306,11 +355,15 @@ async function ownersOf(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', bundl
   return (await ownersWithPid(scene, r, bundles)).owners;
 }
 
-/** ownersOf, with the pid of the process the snapshot came from (its file name), so two snapshots can be paired. */
-async function ownersWithPid(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', bundles: readonly string[]): Promise<{ owners: HeapSummary; pid: number | null }> {
+/**
+ * ownersOf, with the pid of the process the snapshot came from (its file name), so two snapshots can be paired, and the
+ * moment it was asked for, so the probe line of the tick that took it can be found (load-release.ts `indexReports`).
+ */
+async function ownersWithPid(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', bundles: readonly string[]): Promise<{ owners: HeapSummary; pid: number | null; requestedAt: number }> {
+  const requestedAt = Date.now();
   writeFileSync(join(scene.probeDir, `snapshot-request-${r}`), '');
   const path = await artifactOf(scene, r, 'heapsnapshot', 180 * SEC);
-  return { owners: await heapSummary(path, { bundles, top: 30 }), pid: snapshotPid(path) };
+  return { owners: await heapSummary(path, { bundles, top: 30 }), pid: snapshotPid(path), requestedAt };
 }
 
 /**
@@ -369,14 +422,24 @@ async function clickToLive(page: Page, target: Locator, key: string): Promise<{ 
   }
 }
 
+// The eviction cycle's quiet (IX-24): from the dormant index's drop to the click, nothing asked of the engine host, so the
+// switch back's read is a cold read alone, as a person's after the budget dropped an index while they looked elsewhere
+const EVICTION_QUIET_MS = 10 * SEC;
+// The stored index's checked-load cycle (its spec, Acceptance 5): the controlled append to the 300 MiB transcript after the
+// eviction and before the quiet, nonempty and of a known size, so the load's suffix is held to it exactly
+const STORE_APPEND_BYTES = 1_048_576;
+
 /**
  * followRelease (perf-under-load M12), in a launch of its own whose grace is DIAG_FOLLOW_RELEASE_MS, so the shortened
  * grace reaches none of the other diagnostics: the scene's longest transcript, its quiet follow let go while its tab
- * stays open, then switched back to, over five release cycles (see the header). The first cycle reads the footprint and
+ * stays open, then switched back to, over six release cycles (see the header). The first cycle reads the footprint and
  * takes no heap snapshot, so an ordinary release is read with no diagnostic GC in the process; the second takes the heap
- * owners before and after its release; the third to the fifth only time their switch back, M12's median of three.
+ * owners before and after its release; the third to the fifth only time their switch back, M12's median of three; the
+ * sixth drops the dormant index through the eviction seam before its switch back, the head's cold read (IX-24).
+ * `beforeEviction` runs once the fifth cycle is through and before the sixth begins, and the step's counters are read
+ * there too, so what was read after five cycles before the eviction cycle existed is still read after five.
  */
-async function followRelease(scene: Scene, write: (name: string, body: unknown) => void): Promise<void> {
+async function followRelease(scene: Scene, write: (name: string, body: unknown) => void, beforeEviction: () => Promise<void>, o: { storeReadings?: boolean } = {}): Promise<void> {
   const longest = scene.sessions.find((s) => s.role === 'resumed' && s.transcriptMiB === 300);
   if (longest === undefined) throw new Error('followRelease: the scene has no session resumed from the 300 MiB transcript');
   const bundles = mainBundles();
@@ -402,31 +465,65 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
       await sleep(SEC);
     }
   };
-  const readThrough = (since: number) => until(() => readThroughAfter(hostLines(), longest.id, since - SEC), 180 * SEC, 'the quiet follow was not read through within 180 s of its tab being shown');
-  // shown, its quiet follow held and read through (the switch's history read starts one; any it had before was let go
-  // while the load was built with other tabs in front), then a settle with nothing asked of the engine host
+  // the follow ready again after its tab was shown: woken from dormancy, reloaded, or read through afresh (K-13: with an
+  // index a wake reads no transcript through, so a wait for a read-through alone would never end)
+  const ready = (since: number) => until(() => readyAfter(hostLines(), longest.id, since - SEC), 180 * SEC, 'the quiet follow was not ready (woken or read through) within 180 s of its tab being shown');
+  // shown, its quiet follow held and ready (the switch's history read starts one; any it had before was let go, or put
+  // to sleep, while the load was built with other tabs in front; or, if the build left it awake, already following, as
+  // a line after the show says), then a settle with nothing asked of the engine host
   const stepFrom = Date.now();
   await select(longest);
-  await readThrough(stepFrom);
+  const stepReady = await until(() => readyAfter(hostLines(), longest.id, stepFrom - SEC) ?? (followingAfter(hostLines(), longest.id, stepFrom + SEC) && ('following' as const)), 180 * SEC, 'the quiet follow was not ready (woken, read through or following) within 180 s of its tab being shown');
   await sleep(30 * SEC);
 
   // what each cycle does to the engine host between its release and the click: the third to the fifth do nothing, so they
   // are the ordinary switch back, M12's figure (DL-52), a median of three; the others are figures of their own, never
-  // pooled with it
-  const kindOf = (cycle: number) => (cycle === 1 ? 'after-footprint-wait' : cycle === 2 ? 'after-heap-snapshot' : 'ordinary');
-  const releases: { cycle: number; afterUnshownS: number; pid: number }[] = [];
-  const perSwitch: { cycle: number; kind: string; clickToLiveMs: number; serving: ReadEntry[]; other: ReadEntry[]; readThroughMs: number; invalid: string | null }[] = [];
+  // pooled with it; the sixth drops the dormant index through the eviction seam (IX-24), the head's cold read
+  const kindOf = (cycle: number) => (cycle === 1 ? 'after-footprint-wait' : cycle === 2 ? 'after-heap-snapshot' : cycle === 6 ? 'eviction' : cycle === 7 ? 'store-write' : cycle === 8 ? 'checked-load' : 'ordinary');
+  // the stored index's M4 (`storeReadings`): the seam's `on` or `off` written and acknowledged once the store's queued
+  // writes settled; a seam that does not answer within 30 s leaves the acknowledgement absent, which its reading refuses
+  const switchStore = async (enabled: boolean): Promise<number> => {
+    const askedAt = Date.now();
+    writeRequest(scene.probeDir, INDEX_STORE_REQUEST_FILE, enabled ? 'on' : 'off');
+    await until(() => storeSwitchedAfter(hostLines(), enabled, askedAt), 30 * SEC, `the store was not acknowledged ${enabled ? 'on' : 'off'} within 30 s`).catch(() => null);
+    return askedAt;
+  };
+  const storeCycles: Record<number, { clickAt: number; clickToLiveMs: number; back: Ready; releasedPid: number; invalid: string | null }> = {};
+  let storeOffAskedAt: number | null = null;
+  let appended: (AppendedTurns & { at: number }) | null = null;
+  const releases: { cycle: number; afterUnshownS: number; pid: number; kept: NonNullable<ReleaseEntry['kept']> | null }[] = [];
+  // readThroughMs: until the follow was ready again (readyAfter's ms: its wake, reload or read-through); how, cause and
+  // bytesRead as readyAfter says them; waited, whether a read that served the switch waited for the wake
+  const perSwitch: { cycle: number; kind: string; clickToLiveMs: number; serving: ReadEntry[]; other: ReadEntry[]; readThroughMs: number; how: Ready['how']; cause: Ready['cause']; bytesRead: number | null; waited: boolean; invalid: string | null }[] = [];
   let footprint: ReturnType<typeof footprintAround> | null = null;
-  let ownersBefore: { owners: HeapSummary; pid: number | null } | null = null;
-  let ownersAfter: { owners: HeapSummary; pid: number | null } | null = null;
+  let ownersBefore: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
+  let ownersAfter: Awaited<ReturnType<typeof ownersWithPid>> | null = null;
   let ownersInvalid: string | null = null;
-  for (const cycle of [1, 2, 3, 4, 5]) {
+  type Evicted = { at: number; bytes: number; pid: number; quietMs: number };
+  let eviction: Evicted | null = null;
+  const evictions: Record<number, Evicted | null> = {}; // each eviction cycle's (the sixth's is `eviction`)
+  let stepCounts: Record<string, number> | null = null;
+  for (const cycle of o.storeReadings === true ? [1, 2, 3, 4, 5, 6, 7, 8] : [1, 2, 3, 4, 5, 6]) {
+    if (cycle === 6) {
+      // the engine host's own counters over the ordinary step and the memory point after it, both before the eviction
+      // cycle, like for like with the runs before it
+      stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
+      await beforeEviction();
+      // the stored index's M4: IX-24's cold read with the store off, so it stays the rebuild it measures
+      if (o.storeReadings === true) storeOffAskedAt = await switchStore(false);
+    }
+    if (cycle === 8) {
+      // the stored index's M4: the history checkpoint the checked load will read, its report waited for, then the
+      // store's queued writes settled (the seventh cycle's switch back may have just written a newer one)
+      await until(() => storeWriteBefore(hostLines(), longest.id, 'history', Date.now()), 60 * SEC, 'no history checkpoint of the session was reported written within 60 s').catch(() => null);
+      await switchStore(true);
+    }
     if (cycle === 2) ownersBefore = await ownersWithPid(scene, 'engine-host', bundles); // held and read through again by now
     const unshownAt = Date.now();
     await select(shownOne);
     const released = await until(() => releasedAfter(hostLines(), longest.id, unshownAt), 150 * SEC, `the quiet follow was not let go within 150 s of its tab leaving the front (cycle ${cycle})`);
     const releasedAt = released.at;
-    releases.push({ cycle, afterUnshownS: round((releasedAt - unshownAt) / SEC, 1), pid: released.pid });
+    releases.push({ cycle, afterUnshownS: round((releasedAt - unshownAt) / SEC, 1), pid: released.pid, kept: released.kept });
     if (cycle === 1) {
       // the footprint: a reading within 10 s before the release (the sampler reads every 5 s) and one at least 30 s after
       // it, each waited for within a bound; a side the sampler did not read refuses the step, never passes as null
@@ -445,43 +542,177 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
       ownersAfter = await ownersWithPid(scene, 'engine-host', bundles);
       ownersInvalid = ownersHostChange(released.pid, ownersBefore!.pid, ownersAfter.pid);
     }
+    let evicted: Evicted | null = null;
+    if (cycle >= 6 && released.kept?.dormant === true) {
+      // the eviction seam (src/engine-host/fs/service.ts indexEvictSeamOf, armed in this launch only): the engine host's
+      // probe drops the session's dormant index as the budget drops one, and logs it; then the quiet before the click
+      // probe drops the session's dormant index as the budget drops one, and logs it; then the quiet before the click. A
+      // seam that drops nothing leaves `eviction` null, and the cycle is invalid for it rather than the step lost
+      const askedAt = Date.now();
+      writeRequest(scene.probeDir, INDEX_EVICT_REQUEST_FILE, longest.id);
+      const dropped = await until(() => evictedAfter(hostLines(), longest.id, askedAt - SEC), 30 * SEC, 'the dormant index was not dropped within 30 s of the eviction request').catch(() => null);
+      if (dropped !== null) {
+        // the stored index's checked-load cycle: the controlled append once nothing follows the transcript, before the
+        // quiet, which then runs from the append
+        if (cycle === 8) appended = { at: Date.now(), ...appendLoadTurns(longTranscriptPath(scene, 300), STORE_APPEND_BYTES) };
+        await sleep(Math.max(dropped.at, appended?.at ?? 0) + EVICTION_QUIET_MS - Date.now());
+        evicted = { ...dropped, quietMs: Date.now() - dropped.at };
+      }
+      evictions[cycle] = evicted;
+      if (cycle === 6) eviction = evicted;
+    }
     const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
     await scene.page.mouse.move(700, 20);
-    const through = await readThrough(clickAt); // a follow still reading would make the next cycle's release another one
-    await sleep(1_500); // a probe period past the read-through, so the engine host's lines hold the switch's reads
+    const back = await ready(clickAt); // a follow still reading would make the next cycle's release another one
+    await sleep(1_500); // a probe period past the wake or read-through, so the engine host's lines hold the switch's reads
     const { serving, other } = servingReads(hostLines(), longest.id, clickAt, liveAt);
-    // the host that read the session through again is the one that released it, or the switch found a restarted host
-    // a cycle whose engine host changed pid anywhere in it (its footprint, its owners snapshots) is invalid as a whole
-    const invalid = through.pid !== released.pid ? `the engine host that released (pid ${released.pid}) is not the one that read the session through after the switch (pid ${through.pid})` : cycle === 1 ? footprint!.invalid : cycle === 2 ? ownersInvalid : null;
-    perSwitch.push({ cycle, kind: kindOf(cycle), clickToLiveMs: round(ms, 1), serving, other, readThroughMs: through.ms, invalid });
+    // the host that made the session ready again is the one that released it, or the switch found a restarted host; a
+    // cycle whose engine host changed pid anywhere in it (its footprint, its owners snapshots) is invalid as a whole; and
+    // an ordinary switch back that read the transcript again is a fall back, never a switch back's figure
+    const invalid =
+      back.pid !== released.pid
+        ? `the engine host that released (pid ${released.pid}) is not the one that made the session ready after the switch (pid ${back.pid})`
+        : cycle === 1
+          ? footprint!.invalid
+          : cycle === 2
+            ? ownersInvalid
+            : cycle >= 6
+              ? evicted === null
+                ? released.kept?.dormant === true
+                  ? 'the eviction seam dropped nothing within 30 s'
+                  : 'the release did not keep the index dormant, so the eviction seam had none to drop'
+                : evicted.pid !== released.pid
+                  ? `the engine host that dropped the index (pid ${evicted.pid}) is not the one that released it (pid ${released.pid})`
+                  : cycle === 6
+                    ? back.how !== 'rebuild' || back.cause !== 'eviction'
+                      ? `the switch back after the eviction was ${back.how} (cause ${back.cause ?? 'none named'}), not a rebuild caused by eviction`
+                      : null
+                    : cycle === 7
+                      ? back.how !== 'load' && (back.how !== 'rebuild' || back.cause !== 'eviction')
+                        ? `the switch back with the store on was ${back.how} (cause ${back.cause ?? 'none named'}), neither a load nor a rebuild caused by eviction`
+                        : null
+                      : back.how !== 'load' || back.cause !== 'checked'
+                        ? `the switch back after the append was ${back.how} (cause ${back.cause ?? 'none named'}), not a load caused checked`
+                        : null
+              : back.how === 'rebuild'
+                ? `the switch back was a rebuild (cause ${back.cause ?? 'none named'}), not a wake: the follow read the transcript again`
+                : back.how !== 'hit' && back.how !== 'caught-up'
+                  ? `the switch back was ${String(back.how)}, not a wake that was a hit or caught up`
+                  : null;
+    perSwitch.push({ cycle, kind: kindOf(cycle), clickToLiveMs: round(ms, 1), serving, other, readThroughMs: back.ms, how: back.how, cause: back.cause, bytesRead: back.bytesRead, waited: serving.some((r) => r.waited === true), invalid });
+    if (o.storeReadings === true && cycle >= 6) {
+      storeCycles[cycle] = { clickAt, clickToLiveMs: round(ms, 1), back, releasedPid: released.pid, invalid };
+      if (cycle === 6) await switchStore(true); // back on for the store's own cycles
+    }
   }
-  // the engine host's own counters over the step, beside its entries: each read by name and each quiet release
-  const stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
-  const counted = Object.fromEntries(['fs.historySeam', 'fs.historySeam.ms', 'fs.eventsSnapshot', 'fs.eventsSnapshot.ms', 'fs.release.quiet', 'fs.release.follow'].map((name) => [name, round(stepCounts[`engine-host:${name}`] ?? 0, 1)]));
-  const ownersView = (o: HeapSummary) => ({ totalMiB: round(o.totalKiB / 1_024, 1), follows: followRows(o.owners) });
-  const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome });
-  write('followRelease', {
-    unit: 'ms; MiB',
+  // the engine host's own counters over the step's five ordinary cycles (read before the sixth), beside its entries: each
+  // read by name and each quiet release
+  const counted = Object.fromEntries(['fs.historySeam', 'fs.historySeam.ms', 'fs.eventsSnapshot', 'fs.eventsSnapshot.ms', 'fs.release.quiet', 'fs.release.follow'].map((name) => [name, round(stepCounts![`engine-host:${name}`] ?? 0, 1)]));
+  // the transcript index's spec (§8, §10): beside each owners reading, the indexes alive at its snapshot, which the packing
+  // rule's S is summed from; and the session's first read-through in this launch, U-2's absolute time (K-22: nothing of
+  // the probe's own lines leaves the run, so the reading is all in this file)
+  const lines = hostLines();
+  const ownersSide = (o: Awaited<ReturnType<typeof ownersWithPid>>) => ownersReading(o.owners, o.pid, o.requestedAt, indexReports(lines, o.requestedAt, o.pid));
+  // the launch's first read-through (`beforeStep`: begun while the launch was built, many sessions resuming at once, so
+  // contended) apart from the step's own, which it waited on with nothing else asked of the host
+  const throughs = readThroughs(lines, longest.id, stepFrom - SEC);
+  const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome, bytesRead: r.bytesRead ?? null, from: r.from ?? null, waited: r.waited ?? null });
+  const body = {
+    unit: 'ms; MiB; index reports in bytes',
     session: 'resumed, 300 MiB transcript, live',
     graceMs: DIAG_FOLLOW_RELEASE_MS,
     bundleNames,
+    stepFrom,
+    firstReadThrough: throughs.first,
+    stepReadThrough: throughs.step, // null when the step's follow woke rather than read through
+    // IX-30: the first windows' pins over this launch: their peak together, the first reads refused a pin, and the most a
+    // probe line found held (null on a host that predates it); the spec's author revisits PIN_BUDGET_BYTES with it
+    pins: pinReading(lines),
+    // the session's newest-window reads outside the seam before the step: its tab opened while it was disk-only, as the
+    // launch was built (load-release.ts newestWindowReads says which of them placement over the whole index answered)
+    newestWindowReads: newestWindowReads(lines, longest.id, stepFrom).map(named),
+    // how the step's follow was ready: a wake, a reload or a read-through, or already following at the show
+    stepReady: stepReady === 'following' ? { how: 'following' } : { how: stepReady.how, cause: stepReady.cause, ms: stepReady.ms, bytesRead: stepReady.bytesRead, pid: stepReady.pid },
     releases,
-    counted, // every session's, over the whole step
-    // the switch back to live and the follow's read-through, by the kind of cycle each closed and never pooled; `reads` are
+    counted, // every session's, over the step's five ordinary cycles
+    // the switch back to live and the follow made ready again, by the kind of cycle each closed and never pooled; `reads` are
     // the first-page reads that served the switch, each switch's other reads of the session listed apart
     switchBack: {
       figure: 'ordinary: M12’s switch back (DL-52), with nothing done to the engine host between the release and the click',
-      byKind: switchBackByKind(perSwitch.map((s) => ({ kind: s.kind, invalid: s.invalid, clickToLiveMs: s.clickToLiveMs, reads: s.serving, readThroughMs: s.readThroughMs }))),
+      byKind: switchBackByKind(perSwitch.map((s) => ({ kind: s.kind, invalid: s.invalid, clickToLiveMs: s.clickToLiveMs, reads: s.serving, readThroughMs: s.readThroughMs, how: s.how, bytesRead: s.bytesRead }))),
       perSwitch: perSwitch.map((s) => ({ ...s, serving: s.serving.map(named), other: s.other.map(named) })),
     },
+    // IX-24: the head's cold read, from the eviction cycle: the switch back after the dormant index was dropped (by the
+    // budget's own path) and EVICTION_QUIET_MS of quiet; `readThroughMs` until the fresh read was through, and the click
+    // to live; U-2's figure against master's ordinary switch back in the same span. Never pooled with `ordinary`
+    coldRead: (() => {
+      const cold = perSwitch.find((s) => s.kind === 'eviction')!;
+      return { figure: 'the head’s cold read (IX-24): the switch back after the eviction seam dropped the dormant index, after quiet', cycle: cold.cycle, readThroughMs: cold.readThroughMs, clickToLiveMs: cold.clickToLiveMs, how: cold.how, cause: cold.cause, bytesRead: cold.bytesRead, evictedBytes: eviction?.bytes ?? null, quietMs: eviction?.quietMs ?? null, invalid: cold.invalid };
+    })(),
     footprint: { role: 'engine-host', cycle: 1, afterMs: 30 * SEC, ...footprint! },
-    owners: { cycle: 2, before: { pid: ownersBefore!.pid, ...ownersView(ownersBefore!.owners) }, after: { pid: ownersAfter!.pid, ...ownersView(ownersAfter!.owners) }, invalid: ownersInvalid },
-  });
+    owners: { cycle: 2, before: ownersSide(ownersBefore!), after: ownersSide(ownersAfter!), invalid: ownersInvalid },
+  };
+  // the stored index's M4 (`storeReadings`): the eviction cycles' evidence, judged by scripts/index-reading.mjs
+  const labels = new Map([[longest.id as string, 'resumed-300']]);
+  const store = o.storeReadings !== true ? null : (() => {
+    const off = storeCycles[6];
+    const checked = storeCycles[8];
+    const dropped8 = evictions[8] ?? null;
+    const dropped6 = evictions[6] ?? null;
+    return {
+      figure: 'the stored index’s Acceptance 5: evidence for each reading, judged by scripts/index-reading.mjs',
+      appendBytesAsked: STORE_APPEND_BYTES,
+      checkedLoad: checkedLoadEvidence(lines, longest.id, { cycle: 8, append: appended, eviction: dropped8 === null ? null : { at: dropped8.at, bytes: dropped8.bytes, quietMs: dropped8.quietMs, pid: dropped8.pid }, clickAt: checked?.clickAt ?? null, clickToLiveMs: checked?.clickToLiveMs ?? null, back: checked?.back ?? null, releasedPid: checked?.releasedPid ?? null, invalid: checked === undefined ? 'the checked-load cycle did not run' : checked.invalid }),
+      // each cycle's own invalid reason carried through (a host restarted after the eviction, a seam that dropped nothing)
+      storeOff: storeOffCycleEvidence(lines, { cycle: 6, askedAt: storeOffAskedAt, eviction: dropped6 === null ? null : { at: dropped6.at, bytes: dropped6.bytes, quietMs: dropped6.quietMs, pid: dropped6.pid }, clickAt: off?.clickAt ?? null, back: off?.back ?? null, releasedPid: off?.releasedPid ?? null, invalid: off === undefined ? 'the store-off cycle did not run' : off.invalid }),
+      writes: storeWritesFigure(lines, labels),
+      error: null as string | null,
+    };
+  })();
+  // written before IX-31's step, every reading above taken from the lines before it, so a failed step loses none of them
+  write('followRelease', store === null ? body : { ...body, store });
+
+  // IX-31 (as amended): an event-delivering follow's first read, the figure compared head against master. Last, so it
+  // disturbs no reading above: three sessions read from disk, their 100 MiB transcripts written only now, each in a folder
+  // of its own; each opened in turn after EVICTION_QUIET_MS with nothing asked, timed in the page from the click to its
+  // `following`, and closed. A run that records no such read fails (load-scene.ts eventFollowStep)
+  if (store === null) {
+    write('followRelease', { ...body, eventFollow: await eventFollowStep(scene, { ...EVENT_READ, quietMs: EVICTION_QUIET_MS }) });
+    return;
+  }
+  // the stored index's M4: IX-31's figures as they are, then the first disk session's two reopens (load-scene.ts
+  // reopenStep), and every checkpoint written in the launch, read once the step is through
+  const { reopen, ...eventFollow } = await eventFollowStep(scene, { ...EVENT_READ, quietMs: EVICTION_QUIET_MS, reopen: { labels } });
+  const reopened = reopen === undefined || 'error' in reopen ? { fastLoad: null, storeOffOpen: null, error: reopen?.error ?? 'the reopens did not run' } : reopen;
+  write('followRelease', { ...body, eventFollow, store: { ...store, ...reopened, writes: storeWritesFigure(hostLines(), labels) } });
 }
 
 export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {
   const scene = await launchScene({ config: o.config, root: o.root, label: 'diag', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples.jsonl'), arm: 0, retention: true });
   const write = (name: string, body: unknown) => writeFileSync(join(o.out, `${name}.json`), `${JSON.stringify({ driver: o.driver, ...((body as object) ?? {}) }, null, 2)}\n`);
+  // memory (MAWS #1048): each point written as soon as it is read, so a later failure of the run loses none of them; the
+  // raw text to MEMORY_RAW alone, begun afresh at the run's first entry, inside the scene's guard (a write that fails is
+  // said in the point's `raw` by memoryPoint, and stops nothing)
+  const memory: MemoryPoint[] = [];
+  let rawBegun = false;
+  const raw = (entry: string) => {
+    if (!rawBegun) {
+      writeFileSync(MEMORY_RAW, `# the load diagnostics' memory section, raw: driver ${o.driver}, begun ${new Date().toISOString()}\n`);
+      rawBegun = true;
+    }
+    appendFileSync(MEMORY_RAW, entry);
+  };
+  const memoryAt = async (of: Scene, point: string, launch: string) => {
+    const mawsdLog = daemonPaths(of.userData).log;
+    const hostLog = join(of.userData, 'supervisor', 'host.log');
+    memory.push(await memoryPoint({ point, launch, probeDir: of.probeDir, logs: { mawsd: [`${mawsdLog}.1`, mawsdLog], 'engine-host': [`${hostLog}.1`, hostLog] }, raw }));
+    write('memory', {
+      unit: 'bytes; at, startedAt, endedAt, requestedAt, start: ms since the epoch (start, a process\'s, in whole seconds); ms: milliseconds',
+      command: `footprint ${regionArgs(0).slice(0, -1).join(' ')} <pid>`,
+      steps: `per role: before, its regions; request, the probe's memory reading under its id (V8's statistics before, right after and 10 s after its last-resort collection, its known numbers); after, the regions as soon as that reading appeared; late, the regions ${REGION_LATE_MS / 1_000} s after that; idleCollections, the idle collector's own lines from its log, from 120 s before the point to its end, as numbers. A region reading's rows are summed into fixed buckets: v8 (VM tag 255), partitionAlloc (253), otherAppTags (the rest of 240 to 255), malloc, images (the segments of mapped binaries) and other, each with its rows counted; footprint's own names, and every text, are in the raw file on the machine that ran it`,
+      points: memory,
+    });
+  };
   let leftover: unknown;
   let probeOn: IdleStretch | undefined;
   try {
@@ -493,6 +724,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     const all = ['shown', 'background', 'untabbed'] as const;
     // a settle before the first replay, nothing streaming; its outside readings are probeCost's probe-on side (M12)
     probeOn = await idleStretch(scene);
+    await memoryAt(scene, 'fresh', 'diag'); // after the settle, before any replay
 
     // cadence: the shown session alone, then with the two unshown ones
     write('cadence', await contrast(
@@ -657,6 +889,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
       perDelta: { points: perDelta.map((p) => ({ deltas: p.x, heapMiB: round(p.y) })), slope: slope(toBytes(perDelta)) },
       perSession: { points: perSession.map((p) => ({ sessions: p.x, heapMiB: round(p.y) })), slope: slope(toBytes(perSession)) },
     });
+    await memoryAt(scene, 'loaded', 'diag'); // the replays and retention done, in the processes `fresh` read
 
     // prices: each counted form in the checkout, three loops of 20 runs
     const prices = Object.fromEntries(Object.entries(PRICE_FORMS).map(([name, forms]) => [name, priceName(scene.checkout, forms)]));
@@ -701,11 +934,14 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
 
   // followRelease in a launch of its own, the only one with the shortened grace, over the same checkout put back as it was
   resetCheckout(o.checkout);
-  const release = await launchScene({ config: o.config, root: o.root, label: 'diag-release', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples-followRelease.jsonl'), arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS });
+  // the stored index's M4 readings (`storeReadings`): set here alone, so only e2e:load-diag's follow-release launch arms the
+  // store's seam and the CPU hook and runs the step's store cycles and reopens
+  const release = await launchScene({ config: o.config, root: o.root, label: 'diag-release', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples-followRelease.jsonl'), arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS, indexEvict: true, storeReadings: true });
   try {
     await buildLoad(release, o);
     await sleep(60 * SEC); // a settle, as the main launch's
-    await followRelease(release, write);
+    // the memory point after the five ordinary cycles, before the eviction cycle, as it was read before that cycle existed
+    await followRelease(release, write, () => memoryAt(release, 'after-follow-release', 'diag-release'), { storeReadings: true });
   } finally {
     leftover = await release.close();
   }

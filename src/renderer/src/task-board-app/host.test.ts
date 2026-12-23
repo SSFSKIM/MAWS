@@ -374,6 +374,53 @@ describe('appTaskBoardHost’s files', () => {
 });
 
 // The Task Board's B7 (§34, §36, Y26, Y27): a frame at a sealed token of main's, minted for its document and released
+// The Task Board's B9 (§51, §52): a linked copy read in pages over `taskBoard.linked`, handed back whole with its kind
+// judged again from the bytes; the host's save is what it was made with
+describe('appTaskBoardHost’s linked copies', () => {
+  const ID = 'ab'.repeat(32);
+  const PAGE = 1024 * 1024; // ATTACHED_PAGE_BYTES
+  const STORE = { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 };
+  const b64 = (bytes: Uint8Array) => {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  };
+  const served = (whole: Uint8Array, kind: string, change: (input: { offset: number }) => Partial<{ kind: string; bytes: number }> = () => ({})) => (input: { offset: number; length: number }) => ({ ok: true, kind, bytes: whole.length, content: b64(whole.subarray(input.offset, input.offset + input.length)), ...change(input) });
+  const TEXT = new TextEncoder().encode('line one\nline two\n');
+
+  it('reads the copy in pages until its size and answers its bytes whole, with the kind they have', async () => {
+    const fake = fakeClient({ 'taskBoard.linked': (input: { offset: number; length: number }) => served(TEXT, 'text/plain')({ offset: input.offset, length: Math.min(input.length, 5) }) });
+    expect(await appTaskBoardHost(fake.client, STORE).linked(ID, new AbortController().signal)).toEqual({ ok: true, kind: 'text/plain', bytes: TEXT });
+    expect(fake.invoked('taskBoard.linked')).toEqual([0, 5, 10, 15].map((offset) => ({ id: ID, offset, length: PAGE })));
+  });
+
+  it('answers what the service answered for a copy it has not, gone past the kind’s bound, and failed for a page that does not match the first or a read its signal ended', async () => {
+    const host = (answer: unknown) => appTaskBoardHost(fakeClient({ 'taskBoard.linked': answer }).client, STORE);
+    const signal = new AbortController().signal;
+    expect(await host({ ok: false, why: 'gone' }).linked(ID, signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await host({ ok: false, why: 'failed' }).linked(ID, signal)).toEqual({ ok: false, why: 'failed' });
+    expect(await host(served(TEXT, 'text/plain', () => ({ bytes: 16 * 1024 * 1024 + 1 }))).linked(ID, signal)).toEqual({ ok: false, why: 'gone' });
+    const big = new Uint8Array(PAGE + 1).fill(0x61);
+    expect(await host(served(big, 'text/plain', ({ offset }) => (offset > 0 ? { kind: 'application/octet-stream' } : {}))).linked(ID, signal)).toEqual({ ok: false, why: 'failed' });
+    expect(await host({ ok: true, kind: 'text/plain', bytes: 10, content: '' }).linked(ID, signal)).toEqual({ ok: false, why: 'failed' });
+    const ended = new AbortController();
+    ended.abort();
+    const fake = fakeClient({ 'taskBoard.linked': served(TEXT, 'text/plain') });
+    expect(await appTaskBoardHost(fake.client, STORE).linked(ID, ended.signal)).toEqual({ ok: false, why: 'failed' });
+    expect(fake.invoked('taskBoard.linked')).toEqual([]);
+  });
+
+  it('judges the kind from the bytes it read, not the service’s word', async () => {
+    const host = appTaskBoardHost(fakeClient({ 'taskBoard.linked': served(new Uint8Array([0, 1, 2, 3]), 'text/plain') }).client, STORE);
+    expect(await host.linked(ID, new AbortController().signal)).toMatchObject({ ok: true, kind: 'application/octet-stream' });
+  });
+
+  it('hands on the save it was made with', () => {
+    const save = vi.fn();
+    expect(appTaskBoardHost(fakeClient().client, STORE, undefined, save).save).toBe(save);
+  });
+});
+
 describe('appTaskBoardHost’s frames', () => {
   const TOKEN = 'ab'.repeat(16);
   const store = { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, takesDefer: () => false, takesDismiss: () => false, link: () => 0 };

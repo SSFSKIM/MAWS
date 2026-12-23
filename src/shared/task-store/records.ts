@@ -1,7 +1,7 @@
 // The board's records in the hosted store (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T3 to T5;
 // Interfaces, "The record"): a `task` record is one task as `sminos task list --all --json` printed it, its body that
-// object unread and its envelope made from the few fields the kind reads of it (`readStoreTask`). Which tasks are sent,
-// which are counted and when a read runs are the kind's (src/endpoint/tasks/), not these.
+// object unread and its envelope made from the few fields the kind reads of it (`readStoreTask`). Every task that reads is
+// sent, whatever sessions it names (T4); when a read runs is the kind's (src/endpoint/tasks/), not these.
 //
 // The body is not read under MAWS's model of a task (`BoardTaskSchema`), which drops every field it does not know and is
 // pinned at an older version of the set than the installed sminos prints: a page reads a body under the version of the
@@ -11,16 +11,18 @@
 // name a task's linked copies too, after every file, so that a link opens its copy on the hosted page (R52, R38): the
 // task's own `links`, then each comment's, newest first, each once by its id, from a reader of SET_LINKS or more. An
 // entry of `links` that does not read is passed over and fails no read: a linked copy is never worth an unsent board.
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { isJsonObject, isStoreBytes, STORE_KINDS, STORE_RECORD_MAX_FILES, type StoreBytes, type StoreNotice, type StoreRecord, type StoreStub } from 'org-protocol';
 import { BoardLinkSchema, isFileId, isTaskId, setTakesDefer, setTakesLinks } from '@shared/task-board/model';
+import type { TaskBody } from './body';
 
 export const TASK_KIND = STORE_KINDS.task;
 /**
  * T6: the revision of what a record holds, raised with every change of T3 to T5, so a daemon that synced under the one
- * before reads again. 2: a record's bytes name the task's linked copies (B9, J11).
+ * before reads again. 2: a record's bytes name the task's linked copies (B9, J11). 3: every task is a record, one of a
+ * private session or of a session the machine holds no record of among them (T4).
  */
-export const TASK_PROJECTION = 2;
+export const TASK_PROJECTION = 3;
 /** A closed task's thirty days, as its Mac keeps it. */
 export const TASK_KEPT_MS = 30 * 86_400_000;
 /** The reader's set from which a record names its files (T3): an older reader has no `sminos task file` to read one by. */
@@ -28,8 +30,8 @@ export const TASK_FILES_SET = 7;
 /** What a notice's line and a stub's title are cut to (`isStoreNotice`, `isStoreStub`): UTF-16 units. */
 const LINE_MAX = 240;
 
-/** A record's body: the task as the reader printed it, and whether this machine's MAWS is set to start a session it runs. */
-export type TaskBody = { v: 1; task: Record<string, unknown>; wakesMaws: boolean };
+// A record's body, declared where a browser-only reader of a copy takes it without Node (./body.ts)
+export type { TaskBody } from './body';
 
 /** What the kind itself reads of a printed task (T3 to T5). */
 export type StoreTask = {
@@ -38,7 +40,7 @@ export type StoreTask = {
   state: string; // for the stub
   blocking: boolean; // class === 'blocking'
   title: string;
-  opening: number; // T5's e: one more than the done closings (outcomes of kind done, set 9's closings) less the human's reopens of a done
+  opening: number | null; // T5's e: one more than the done closings (outcomes of kind done, set 9's closings) less the human's reopens of a done; null where the closings do not read
   closedAt: string | null; // closed.at
   /**
    * H5's MS14: a deferral stands at this read, as the reader judged it by the machine's date: `deferred` an object, from
@@ -46,10 +48,6 @@ export type StoreTask = {
    * says nothing; a deferral to a day that has come the reader prints as none.
    */
   deferred: boolean;
-  asker: string; // askers[0].session
-  target: string; // target.session
-  /** T4: every session the task names as an author, the asker and the target among them; null where one does not read. */
-  authors: string[] | null;
   files: StoreBytes[]; // T3: none below TASK_FILES_SET; else once by id, in order, at most 64; B9: the linked copies after the files, from SET_LINKS
   more: number; // files and linked copies named past 64
   /** B9 (J11): the ids of `files` that a `links` record named and no `files` entry did, the only ones read as linked copies. */
@@ -65,7 +63,8 @@ const isTime = (value: unknown): value is string => typeof value === 'string' &&
 /** A list of objects; null where it is anything else, absent among it. */
 const listOf = (value: unknown): Obj[] | null => (Array.isArray(value) && value.every(isObj) ? value : null);
 /**
- * A list a reader of an older set leaves out, and the set's schema otherwise requires: `reopens`, before version 6.
+ * A list a reader of an older set leaves out, and the set's schema otherwise requires: `reopens`, before version 6, and
+ * `closings`, before 9. Null where one is there and is no list of objects.
  * (`files`, absent before 7, is read only from a reader of 7 or later, which prints it on every holder.)
  */
 const laterListOf = (value: unknown): Obj[] | null => (value === undefined ? [] : listOf(value));
@@ -130,28 +129,6 @@ function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[], set: number | n
 }
 
 /**
- * T4's authors: the session of each asker, of the target, and of each `by` of a comment, an outcome, a reopen and the
- * closing it undid (`was`), the closing and an entry of `closings` (R49's closers, the set's version 9). A `by` that is
- * the human's (`"human"`), null or absent adds none (a reader of an older set prints none); one that names a session adds
- * it; any other is an author whose privacy cannot be read, which answers null, so the task is sent by no reading of it.
- * Unlike the board's display (B8's L35), which reads a malformed `by` as the human's, this fails closed.
- */
-function authorsOf(askers: Obj[], target: Obj, holders: Obj[]): string[] | null {
-  const authors = new Set<string>([target.session as string]);
-  for (const asker of askers) {
-    if (!isText(asker.session, 128)) return null;
-    authors.add(asker.session);
-  }
-  for (const holder of holders) {
-    const by = holder.by;
-    if (by === undefined || by === null || by === 'human') continue;
-    if (!isObj(by) || !isText(by.session, 128)) return null;
-    authors.add(by.session);
-  }
-  return [...authors];
-}
-
-/**
  * What the kind reads of one task the reader printed (T3 to T5); null where it does not read, which fails the whole
  * read. `set`: the reader's, null where it printed none. A task is read as a whole object RFC 8785 can write, since its
  * body is the record's.
@@ -167,16 +144,15 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
   const outcomes = listOf(printed.outcomes);
   const reopens = laterListOf(printed.reopens);
   const comments = listOf(printed.comments);
-  if (outcomes === null || reopens === null || comments === null) return null;
   const closings = laterListOf(printed.closings);
-  const authors =
-    closings === null || !askers.every(isObj) ? null : authorsOf(askers as Obj[], target, [...comments, ...outcomes, ...reopens, ...reopens.map((reopen) => reopen.was).filter(isObj), ...closings, ...(isObj(closed) ? [closed] : [])]);
+  if (outcomes === null || reopens === null || comments === null) return null;
 
   // T5: every done of a task open now was undone by one reopen, the human's (in `reopens`) or a session's (not there).
   // A done is an outcome of kind `done` (the human's, another session's at set 9) or, at set 9, an entry of `closings`
   // (the target's own done and the human's dismissal, which make no outcome); the two never record the same closing,
-  // and a reader before set 9 prints no `closings`
-  const dones = outcomes.filter((outcome) => outcome.kind === 'done').length + (closings ?? []).filter((entry) => entry.how === 'done').length;
+  // and a reader before set 9 prints no `closings`. Closings that do not read leave the opening unknown and fail this
+  // task's notice alone, never the board: a notice under a guessed opening could be one already pushed
+  const dones = closings === null ? null : outcomes.filter((outcome) => outcome.kind === 'done').length + closings.filter((entry) => entry.how === 'done').length;
   const undone = reopens.filter((reopen) => isObj(reopen.was) && reopen.was.how === 'done').length;
 
   let files: StoreBytes[] = [];
@@ -192,12 +168,9 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
     state,
     blocking: printed.class === 'blocking',
     title,
-    opening: Math.max(0, dones - undone) + 1,
+    opening: dones === null ? null : Math.max(0, dones - undone) + 1,
     closedAt: open ? null : ((closed as Obj).at as string),
     deferred: setTakesDefer(set ?? undefined) && isObj(printed.deferred),
-    asker: askers[0].session,
-    target: target.session,
-    authors,
     files: files.slice(0, STORE_RECORD_MAX_FILES),
     more: Math.max(0, files.length - STORE_RECORD_MAX_FILES),
     linked: files.slice(0, STORE_RECORD_MAX_FILES).filter((file) => linked.has(file.sha256)).map((file) => file.sha256),
@@ -211,21 +184,14 @@ export function cutTitle(title: string): string {
   return title.slice(0, high >= 0xd800 && high <= 0xdbff ? LINE_MAX - 1 : LINE_MAX);
 }
 
-const noticeText = (task: string, opening: number) => `maws-task-notice-v1:${task}:${opening}`;
-
 /** T5: a record's notice id, the first 32 hexadecimal characters of the SHA-256 of the task's id and opening. */
 export function taskNoticeId(task: string, opening: number): string {
-  return createHash('sha256').update(noticeText(task, opening)).digest('hex').slice(0, 32);
+  return createHash('sha256').update(`maws-task-notice-v1:${task}:${opening}`).digest('hex').slice(0, 32);
 }
 
-/** T5: a private count's notice id, the same text under HMAC-SHA-256 with the endpoint's notice key, so it names no task to whoever tries each number. */
-export function privateNoticeId(key: Uint8Array, task: string, opening: number): string {
-  return createHmac('sha256', key).update(noticeText(task, opening)).digest('hex').slice(0, 32);
-}
-
-/** T5: a task's notice while it is open and blocking, a deferral standing or not; its line is the title, cut. */
+/** T5: a task's notice while it is open and blocking, a deferral standing or not, and its opening is known; its line is the title, cut. */
 export function taskNotice(task: StoreTask): StoreNotice | undefined {
-  return task.open && task.blocking ? { id: taskNoticeId(task.id, task.opening), line: cutTitle(task.title) } : undefined;
+  return task.open && task.blocking && task.opening !== null ? { id: taskNoticeId(task.id, task.opening), line: cutTitle(task.title) } : undefined;
 }
 
 /**

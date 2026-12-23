@@ -1,6 +1,6 @@
-// The shell's words (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5; ux-wave's answers 1, 2, 4 and
-// 5): the page's name and its places, the way back inside a record, the Band, the notifications' ask and the menu's
-// entry for them, and a sleeping Mac's copy.
+// The shell's words (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5, M7b; ux-wave's answers 1, 2, 4
+// and 5): the page's name and its places, the way back inside a record, the Band, the notifications' ask and the menu's
+// entry for them, and what a place says where the components have nothing to draw. A Mac behind is the components'.
 import type { PushState } from '../push/push';
 
 export const SHELL = {
@@ -20,19 +20,14 @@ export const SHELL = {
   band: 'Not connected to the hub. Fleet keeps trying, and shows what it read last.',
   none: 'No Mac shares its tasks and questions with Fleet yet.',
   noneNamed: 'This Mac is not in Fleet, or it does not share its tasks and questions.',
-  allMacs: 'All Macs',
   elsewhere: {
     heading: 'Nothing at this address',
     what: 'Fleet has no page at this address. The address may be wrong, or this part of Fleet is not built yet.',
     to: (place: string) => `Go to ${place}`,
   },
-  /** A sleeping Mac's line: the time of its copy, relative; exact on a press. */
-  copyFrom: (when: string) => `copy from ${when}`,
-  noCopy: 'no copy yet',
-  record: {
-    task: 'Fleet cannot show tasks yet. This task will open here when it can.',
-    sheet: 'Fleet cannot show questions yet. This session’s questions will open here when it can.',
-  },
+  allQuestions: 'All questions',
+  allTasks: 'All tasks',
+  noSheet: 'This Mac holds no sheet at this address. It may have been answered and closed.',
 } as const;
 
 /** Why notifications are not registered, by `PushState`'s `why`, each offering a try again. */

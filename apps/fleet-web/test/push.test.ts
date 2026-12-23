@@ -11,10 +11,10 @@ import { startLocalHub, type LocalHub } from '../../desk-hub/test/support/local'
 import { revokedDevice } from '../../desk-hub/test/support/org';
 import { decrypt, userAgent, type UserAgent } from '../../desk-hub/test/support/push';
 import { TestOrg } from '../../desk-hub/test/support/rl1';
-import { StoreMachine, wholeRecord } from '../../desk-hub/test/support/store-machine';
+import { StoreMachine, streamRecord, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
-import { FleetController, type FleetView } from '../src/fleet';
-import type { StoreTransport } from '../src/store/client';
+import { FleetController, type FleetDeps, type FleetView, type LeaveNote } from '../src/fleet';
+import type { StoreTransport } from '@shared/store-client/client';
 import { memoryPushMarks, type PushEnv, type PushMarks } from '../src/push/push';
 import { memoryDeviceStore, type DeviceStore } from '../src/session/device';
 import { memorySessionStore, type SessionStore } from '../src/session/sign-in';
@@ -108,6 +108,7 @@ function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): TestPush
     shown,
     closeShown: async () => void shown.splice(0),
     clearBadge: async () => {},
+    setBadge: async () => {},
     exclusive: lockOf(),
     drawing: lockOf(),
   };
@@ -139,8 +140,9 @@ const held = (at: Phone, hold: Hold): StoreTransport => ({
   },
 });
 
-async function load(at: Phone, member: StoreMember, transport: StoreTransport = at.browser.transport): Promise<FleetController> {
+async function load(at: Phone, member: StoreMember, transport: StoreTransport = at.browser.transport, document: Pick<FleetDeps, 'leave' | 'left'> = {}): Promise<FleetController> {
   const controller = new FleetController({
+    ...document,
     transport,
     sessions: at.sessions,
     devices: at.devices,
@@ -167,8 +169,8 @@ const signedInView = (controller: FleetController) => {
 };
 
 /** The page in `at` (a fresh browser of `member`'s, by default), signed in through the site's Worker. */
-async function signedIn(member: StoreMember, at: Phone = phone(member, 'phone'), transport?: StoreTransport) {
-  const controller = await load(at, member, transport);
+async function signedIn(member: StoreMember, at: Phone = phone(member, 'phone'), transport?: StoreTransport, document: Pick<FleetDeps, 'leave' | 'left'> = {}) {
+  const controller = await load(at, member, transport, document);
   if (controller.view().at === 'gate') await controller.signIn();
   return { ...at, controller, view: signedInView(controller) };
 }
@@ -234,12 +236,13 @@ const question = (id: string, session: string, owners: string[], notice: string)
   wholeRecord('question', id, { header: id }, { whose: { of: 'session', session, project: null, owners: [...owners].sort() }, notice: { id: notice, line: `${id}?` } });
 
 describe('a subscription', () => {
-  it('is registered under the session through the site, lists task and question, and a scripted machine’s notice reaches it as one push the worker draws', async () => {
+  it('is registered under the session through the site, lists question, task and message, and a scripted machine’s notice reaches it as one push the worker draws', async () => {
     const { view, browser, push: env } = await signedIn(owner, phone(owner, 'owner-phone'));
     await until(() => view.push.state().kind !== 'reading', 'the start read');
     expect(view.push.state()).toEqual({ kind: 'off' });
     await view.push.enable();
-    expect(view.push.state()).toEqual({ kind: 'on', kinds: ['task', 'question'] });
+    // The places' kinds, in R35's order: Messages names `message` (FV4's G4, acceptance 7)
+    expect(view.push.state()).toEqual({ kind: 'on', kinds: ['question', 'task', 'message'] });
     // Through the site, by the store's route alone: the hub's key by the one older route the site hands on.
     expect(browser.asked.filter((a) => a.path.startsWith('/api/push') || a.path === '/api/store/push')).toEqual([
       { method: 'GET', path: '/api/push/key' },
@@ -258,6 +261,14 @@ describe('a subscription', () => {
     const asked = await pushesOf(() => m.sync('question', [question('q-1', 'sess-1', [owner.id], 'notice-q-0001')]), 1);
     expect(asked).toEqual([
       { to: endpoint, title: 'q-1?', options: { body: m.rl1.name, tag: `question/${m.ref}/q-1`, renotify: true, data: { url: `/machines/${m.ref}/s/q-1` } } },
+    ]);
+    // A message's notice (H5's MS6) opens its conversation (FV4's acceptance 7); a stream's first list is backlog
+    const message = (seq: number, notice: boolean) =>
+      streamRecord('message', 'p', 'w', seq, { text: `m${seq}` }, { whose: { of: 'session', session: 'sess-m', project: 'p', owners: [owner.id] }, ...(notice ? { notice: { id: 'bold-italic', line: 'Say which', alias: 'ux-wave' } } : {}) });
+    await m.sync('message', [message(1, false)], new Map(), { form: 'streams' });
+    const told = await pushesOf(() => m.sync('message', [message(1, false), message(2, true)], new Map(), { form: 'streams' }), 1);
+    expect(told).toEqual([
+      { to: endpoint, title: 'Say which', options: { body: `ux-wave · ${m.rl1.name}`, tag: `message/${m.ref}/sess-m`, renotify: true, data: { url: `/machines/${m.ref}/messages/sess-m` } } },
     ]);
   });
 
@@ -612,6 +623,44 @@ describe('signing out', () => {
     await controller.signOut();
     expect(controller.view()).toMatchObject({ at: 'gate', pushNote: false });
     expect(at.push.held()).toBeNull();
+  });
+
+  it('leaves the document that drew the store once the subscription is dropped and the badge cleared, and the next one says what the gate said', async () => {
+    const member = await StoreMember.join(org, 'push-out-reload@example.com');
+    const at = phone(member, 'signing-out-reload');
+    let badges = 0;
+    at.push.clearBadge = async () => void (badges += 1);
+    const left: Array<{ note: LeaveNote; badges: number; dropAsked: boolean }> = [];
+    const leave = (note: LeaveNote) => void left.push({ note, badges, dropAsked: at.browser.asked.some((a) => a.method === 'DELETE' && a.path === '/api/store/push') });
+    const { controller, view } = await signedIn(member, at, undefined, { leave });
+    await view.push.enable();
+    at.push.letGoWith(async () => false);
+    at.browser.unreachable = (a) => a.method === 'DELETE' && a.path === '/api/store/push';
+    await controller.signOut();
+    await until(() => left.length > 0, 'the document left');
+    // Never the gate in this document: it goes once the drop has been asked and the badge cleared
+    expect(controller.view().at).toBe('loading');
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatchObject({ note: { pushNote: true, notEnded: false }, dropAsked: true });
+    expect(left[0]!.badges).toBeGreaterThan(0);
+    expect(view.copy.machines()).toEqual([]);
+    at.browser.unreachable = null;
+    // The next document, at the page's start, says what this one's gate would have
+    const next = await load(at, member, undefined, { leave, left: left[0]!.note });
+    expect(next.view()).toMatchObject({ at: 'gate', pushNote: true });
+  });
+
+  it('keeps its own note when the session had already ended at the hub: the ending’s 401 does not take the sign-out over', async () => {
+    const member = await StoreMember.join(org, 'push-out-ended@example.com');
+    const at = phone(member, 'signing-out-ended');
+    const left: LeaveNote[] = [];
+    const { controller, view } = await signedIn(member, at, undefined, { leave: (note) => void left.push(note) });
+    await view.push.enable();
+    at.push.letGoWith(async () => false);
+    await member.browserFetch('/api/store/session', { method: 'DELETE', cookie: at.browser.session! });
+    await controller.signOut();
+    await until(() => left.length > 0, 'the document left');
+    expect(left).toEqual([{ pushNote: true, notEnded: false }]);
   });
 
   it('says notifications may still arrive where neither the browser nor the hub let the subscription go, and draws none of their content', async () => {

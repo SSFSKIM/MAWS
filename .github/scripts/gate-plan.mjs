@@ -64,8 +64,11 @@
 // (scripts/e2e-build.sh). So only a group whose script starts with `scripts/e2e-build.sh <harness|plain> &&` takes those
 // labels, and `default`, whose out/ is the plain variant: on the host its job runs the whole `pnpm build`, whose
 // electron-vite build is that variant, and in the guest it restores e2e-build's plain out/ in a step of its own (gate.yml)
-// and builds nothing. Any other MAC_VM_E2E group (a group that builds nothing, or elsewhere) stays off them, as a measured
-// one does. The outputs: `e2e`, every e2e job of the run (what ci-gate-alerts.mjs
+// and builds nothing. Alone in a run, default is the bare set, every spec, which no guest job holds, so it keeps the
+// host unless the run asks for the guest (a `Lane:` to it, or the mini holding the host lane and not the VM lane at
+// plan time; ticket 1184): then it runs its own specs as beside the whole class 1 set. Any other MAC_VM_E2E group (a
+// group that builds nothing, or elsewhere) stays off them, as a measured one does. The outputs: `e2e`, every e2e job of
+// the run (what ci-gate-alerts.mjs
 // and e2e-default-specs.mjs read), each guest-eligible entry carrying its `variant`; `e2e_host` and `e2e_vm`, the e2e job's
 // and the e2e-vm job's matrices, without and with a variant; `e2e_build`, the variants e2e-build builds (`[]` for none, so
 // the job does not run), on `e2e_build_runner`, a pool box, for which the pool flag is set too.
@@ -87,8 +90,8 @@
 // exclusion is mirror-only: MAWS's own checkout can fetch its peer. HOSTED_MAC_E2E serves both routes and mirror refuses
 // a peer group, so the list cannot name one; under direct a peer group is hosted as if listed, on either lane (it takes a
 // Mac on both), `Lane: no-hosted` keeping it on the Mac. Unsigned packaged can also take the direct Mac on a macOS lane when HOSTED_MAC_JOBS admits it, except
-// on reserved final refs. Hosted packaged runs two bare-suite shards, each building its app; self-hosted stays one
-// unsharded job. Lane moves e2e groups only, not packaged.
+// on reserved final refs. Hosted packaged runs PACKAGED_HOSTED_SHARDS bare-suite shards, each building its app;
+// self-hosted stays one unsharded job. Lane moves e2e groups only, not packaged.
 // A fresh Mac-Backlog: trailer from ci-gate's account-wide count can overflow direct hosted e2e onto EC2 or the mini when
 // its speed-weighted queue starts sooner than the hosted queue (fractional rounds at HOSTED_MAC_CAP slots, default five); ties stay hosted.
 // HOSTED_MAC_ONLY_E2E excludes parity failures. Overflow retains the hosted retry policy and uses its target
@@ -96,7 +99,8 @@
 // MAC_MINI_OVERFLOW=off disables mini moves. Its normal placement's lanes must be free in MAC_MINI_LANES,
 // published by the mini: absent, unreadable or stale publication holds both lanes, so no mini overflow before deployment.
 // The variable itself (the plan step's env, read at plan time) carries `windows`, the mini's scheduled holds: one in force
-// or starting within three hours that holds a lane this run's jobs take adds one advisory line (`mini_window`), never a move.
+// or starting within three hours that holds a lane this run's jobs take adds one advisory line (`mini_window`), never a move;
+// the verdict and the windows in force move a bare default alone (above).
 // The old full-round rule runs in shadow with independent queues. The entry point emits its count as the plan check's
 // `EC2 overflow shadow` notice, `old_rule_count=<n>`, readable through the Checks annotations API for EC2 release accounting.
 // The peer groups (PEER_E2E; the two-build check, e2e/cross-build.spec.ts): each runs this tree's app against another
@@ -345,12 +349,53 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   const listedVm = words(env.MAC_VM_E2E);
   const keptOffVm = listedVm.filter((name) => measured.has(name));
   const unbuilt = listedVm.filter((name) => name !== 'unit:darwin' && !measured.has(name) && variantOf(name) === undefined);
+  // The mini's scheduled holds (ci-kit's MAC_MINI_LANES `windows`: each active or starting within six hours, UTC to the
+  // minute, start inclusive, end exclusive). When one in force now or starting within MINI_WINDOW_AHEAD holds a lane a
+  // job of this run takes, the summary says so, once, and `mini_window` carries the line for ci-gate.sh to print at
+  // launch. Advisory: an absent or unreadable value or a malformed entry says nothing and moves no job but a bare
+  // default (below), and a window is an absolute time, so the value's own age does not matter. A host job takes the host
+  // lane, a guest-only job the VM lane, and a solo job either (ci-kit admits a solo placement only while both are free).
+  const MINI_WINDOW_AHEAD = 3 * 3600_000;
+  const minuteOf = (value) => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/.test(value)) return NaN;
+    const time = Date.parse(value);
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 16) === value.slice(0, 16) ? time : NaN;
+  };
+  const miniLanes = (() => {
+    try {
+      const lanes = JSON.parse(env.MAC_MINI_LANES ?? '');
+      return lanes?.v === 1 ? lanes : null;
+    } catch {
+      return null;
+    }
+  })();
+  const windows = (Array.isArray(miniLanes?.windows) ? miniLanes.windows : []).flatMap((window) => {
+    const [from, until] = [minuteOf(window?.from), minuteOf(window?.until)];
+    const lanes = window?.lanes;
+    const ok = from < until && Array.isArray(lanes) && lanes.length > 0 && lanes.every((name) => name === 'host' || name === 'vm') && typeof window.why === 'string';
+    return ok ? [{ from, until, lanes, why: window.why.replace(/\p{Cc}+/gu, ' ').trim() }] : [];
+  }).filter(({ from, until }) => Number.isFinite(now) && until > now && from <= now + MINI_WINDOW_AHEAD).sort((a, b) => a.from - b.from);
+  // A lane the mini holds now: its verdict (`host`, `vm`) when at most five minutes old and not ahead of this clock, as
+  // ci-kit's consumers and the backlog's lanes read it, each lane `free` or `held`, or a window in force that names it.
+  // Unknown is not held here: only a bare default reads it, and unknown leaves it where it was.
+  const verdictAge = now - utcTimestampOf(miniLanes?.at);
+  const verdictFresh = Number.isFinite(verdictAge) && verdictAge >= 0 && verdictAge <= 300_000 && ['host', 'vm'].every((name) => miniLanes[name] === 'free' || miniLanes[name] === 'held');
+  const laneHeld = (name) => (verdictFresh && miniLanes[name] === 'held') || windows.some(({ from, lanes }) => from <= now && lanes.includes(name));
   // `default` alone, with no other e2e group and no DefaultBeside, runs the bare set: every spec, more than a guest job's
   // bounds hold once its transfers over the Mac's uplink are counted (run 43435030658: 18 minutes of setup, then the
-  // tests past ci-kit's 50-minute job bound for the guest). So the bare set keeps the host; default beside others, its
-  // own specs, may take the guest.
+  // tests past ci-kit's 50-minute job bound for the guest; on the host the bare set's tests took 37 minutes on
+  // 2026-12-19, run 50541973015, against the guest's 45-minute test step at 1.3-1.7x the host's time). So the bare set
+  // keeps the host; default beside others, its own specs, may take the guest. Ticket 1184: where the run asks for the
+  // guest, a `Lane:` to it, or no `Lane:` at all while the mini holds the host lane and not the VM lane, a bare default would
+  // otherwise wait out the hold or never reach the guest. There it runs its own specs as inside the whole class 1 set,
+  // CLASS1_E2E's other groups becoming its `default_beside`, and is guest-eligible as any MAC_VM_E2E group: on the
+  // lane's label, else [ci-kit-mac-solo], with e2e-build's plain out/. With no class 1 group to stand beside, its own
+  // specs would be the bare set, so it keeps the host.
   const otherE2e = [...gates].some((gate) => gate.startsWith('e2e:') && gate !== 'e2e:default') || (!dispatched && words(trailer('DefaultBeside')).some((name) => name.replace(/^e2e:/, '') !== 'default'));
-  const bareDefault = listedVm.includes('default') && !otherE2e ? ['default'] : [];
+  const class1Beside = words(env.CLASS1_E2E).filter((group) => group !== 'default' && scriptOf(group) in scripts);
+  const guestAsked = vmLane ? `under Lane: ${vmLane}` : !laneAsked && laneHeld('host') && !laneHeld('vm') ? 'with the host lane held' : '';
+  const bareToGuest = listedVm.includes('default') && !otherE2e && guestAsked !== '' && class1Beside.length > 0;
+  const bareDefault = listedVm.includes('default') && !otherE2e && !bareToGuest ? ['default'] : [];
   const macVm = new Set(listedVm.filter((name) => !measured.has(name) && !unbuilt.includes(name) && !bareDefault.includes(name)));
   const onMac = (name) => (macVm.has(name) && vmLane ? LANES[vmLane] : macShared.has(name) ? RUNNERS.macShared : macVm.has(name) ? RUNNERS.macSolo : RUNNERS.macos);
   const launchdConflicts = [...launchd].flatMap((group) => [
@@ -389,6 +434,12 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   // and 40631172347 (terminal) took 2m51s and 4m11s; the original spike's slowest groups took 14m.
   // Keep each group's own budget, adding 15 minutes for that overhead, also for the peer's second build.
   const HOSTED_MARGIN_MINUTES = 15;
+  // The bare suite's shards on a hosted Mac, each within 30 + HOSTED_MARGIN_MINUTES (gate-offload Decision Log 164). Two
+  // outgrew it by 2026-12-07: each half ran 28-36 min serially (workers: 1), and with setup (2.5-4 min) and the app's
+  // build (4.4-10 min) packaged 1/2 was cut at 45 min with no test failed (runs 47769950859, 47788614775). The job
+  // splits the files by the tests the list does not skip (packaged-shard.mjs); on 12-07's suite four shards run 67 to
+  // 122 tests, 12 to 24 min (the 372 took about 70 min in all), so each job about 20-38 min.
+  const PACKAGED_HOSTED_SHARDS = 4;
   // A peer group's minutes: the peer's fetch, install and build, this tree's build and the spec's two crossings, which
   // took 3 min 22 s on the mini (run 40495960740: the peer 47 s, this tree's build 40 s, the crossings 1.4 min), four
   // times over for a cold store or a slow Mac.
@@ -541,7 +592,10 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   const unitDarwinRunner = unitDarwinHosted ? RUNNERS.macHosted : onMac('unit:darwin');
 
   // Group names; an `e2e:` prefix, as --gates writes them, is read as the group.
-  const defaultBeside = dispatched ? [] : [...new Set(words(trailer('DefaultBeside')).map((name) => name.replace(/^e2e:/, '')))].filter((group) => group !== 'default');
+  // A bare default the guest takes (bareToGuest, above) stands beside the class 1 set; one placed elsewhere (measured,
+  // home, a Linux lane) stays the bare set.
+  const ownInGuest = bareToGuest && e2e.some((entry) => entry.group === 'default' && entry.variant !== undefined);
+  const defaultBeside = ownInGuest ? class1Beside : dispatched ? [] : [...new Set(words(trailer('DefaultBeside')).map((name) => name.replace(/^e2e:/, '')))].filter((group) => group !== 'default');
 
   const selectionAsked = dispatched ? undefined : trailer('Selection')?.toLowerCase();
   if (selectionAsked !== undefined && selectionAsked !== 'affected') refuse(`no such selection: ${selectionAsked} (affected, through ci-gate.sh --affected)`);
@@ -573,9 +627,10 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   };
   // Each hosted shard builds once. The first owns the small checks; keeping them together preserves their order
   // and leaves the other shard bare-only. Self-hosted routes keep one build and every check on the one Mac.
-  outputs.packaged_shards = JSON.stringify(packagedHosted
-    ? [{ shard: '1/2', slug: '-1of2', checks: true }, { shard: '2/2', slug: '-2of2', checks: false }]
-    : [{ shard: '', slug: '', checks: true }]);
+  const packagedShards = packagedHosted
+    ? Array.from({ length: PACKAGED_HOSTED_SHARDS }, (_, i) => ({ shard: `${i + 1}/${PACKAGED_HOSTED_SHARDS}`, slug: `-${i + 1}of${PACKAGED_HOSTED_SHARDS}`, checks: i === 0 }))
+    : [{ shard: '', slug: '', checks: true }];
+  outputs.packaged_shards = JSON.stringify(packagedShards);
   if (packagedHosted) {
     outputs.packaged_runner = JSON.stringify(RUNNERS.macHosted);
     outputs.timeouts = JSON.stringify({ ...timeouts, packaged: 30 + HOSTED_MARGIN_MINUTES });
@@ -597,7 +652,7 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   const hostedNote =
     (keptForFinal ? ` On the reserved final ref ${finalRef}, so no group of this run is hosted: a group's final bundle is written only on the runner that ran it.` : '') +
     said(direct ? 'Hosted Mac (direct, macos-26)' : 'Hosted Mac (SSFSKIM/maws-app, each through a waiter on the pool)', e2e.filter((entry) => entry.hosted).map((entry) => `e2e:${entry.group}`)) +
-    (packagedHosted && gates.has('packaged') ? ' Hosted Mac (direct, macos-26): packaged 1/2, packaged 2/2.' : '') +
+    (packagedHosted && gates.has('packaged') ? ` Hosted Mac (direct, macos-26): ${packagedShards.map((entry) => `packaged ${entry.shard}`).join(', ')}.` : '') +
     (unitDarwinHosted && gates.has('unit:darwin') ? ' Hosted Mac (direct, macos-26): unit:darwin.' : '') +
     (keptOffHosted.length > 0 ? ` Lane: hosted, but never on a hosted Mac, so where it would be: ${named(keptOffHosted, 'e2e:')}.` : '') +
     (laneAsked === 'hosted' && !e2e.some((entry) => entry.hosted) && keptOffHosted.length === 0 && !keptForFinal ? ' Lane: hosted, but no e2e group of this run is hosted.' : '') +
@@ -619,37 +674,13 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
     laneNote +
     said('On MAC_VM_E2E but measured, so on the exclusive instance', inRun(keptOffVm)) +
     said('On MAC_VM_E2E but the bare set (no other e2e group, no DefaultBeside), so on the exclusive instance', lane === 'macos' ? inRun(bareDefault) : []) +
+    (ownInGuest ? ` The bare set does not fit a guest job, so ${guestAsked} e2e:default runs its own specs, as beside the class 1 set (CLASS1_E2E).` : '') +
     said('On MAC_VM_E2E but not built through scripts/e2e-build.sh, so off the guest', lane === 'macos' ? inRun(unbuilt.filter((group) => !offMac.has(group))) : []) +
     said(`Out/ built ${class1a === 'pool' ? 'on the pool' : 'on the hosted Linux runner'} (e2e-build) for the guest-eligible jobs`, e2eBuild) +
     hostedNote;
   // The peer, when a trailer names one, and the groups its minor brought in.
   const peerLine = peer === '' ? '' : `Peer: ${peer.slice(0, 8)}${peerWire ? `, wire ${peerWire.text}` : ''}${treeWire ? `; this tree's ${treeWire.text}` : ''}${minorApart ? ', a minor apart' : ''}${heldBy && peerAdditions.length > 0 ? `; ${peerAdditions.map((group) => `e2e:${group}`).join(', ')} ${peerAdditions.length === 1 ? 'is' : 'are'} checked in run ${heldBy[1]} (${heldBy[2]}), so not here` : peerJoined.length > 0 ? `, so ${peerJoined.map((group) => `e2e:${group}`).join(', ')} joined` : minorApart && !testsCode ? ', but the peer groups join only a run with unit or an e2e group' : ''}.`;
   const peerWaitLine = peerWait.length > 0 ? 'The peer verdict is awaited on hosted Linux; this run fails if its holder does not pass the check.' : '';
-  // The mini's scheduled holds (ci-kit's MAC_MINI_LANES `windows`: each active or starting within six hours, UTC to the
-  // minute, start inclusive, end exclusive). When one in force now or starting within MINI_WINDOW_AHEAD holds a lane a
-  // job of this run takes, the summary says so, once, and `mini_window` carries the line for ci-gate.sh to print at
-  // launch. Advisory: an absent or unreadable value or a malformed entry says nothing and moves no job, and a window is
-  // an absolute time, so the value's own age does not matter. A host job takes the host lane, a guest-only job the VM
-  // lane, and a solo job either (ci-kit admits a solo placement only while both are free).
-  const MINI_WINDOW_AHEAD = 3 * 3600_000;
-  const minuteOf = (value) => {
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/.test(value)) return NaN;
-    const time = Date.parse(value);
-    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 16) === value.slice(0, 16) ? time : NaN;
-  };
-  const windows = (() => {
-    try {
-      const lanes = JSON.parse(env.MAC_MINI_LANES ?? '');
-      return lanes?.v === 1 && Array.isArray(lanes.windows) ? lanes.windows : [];
-    } catch {
-      return [];
-    }
-  })().flatMap((window) => {
-    const [from, until] = [minuteOf(window?.from), minuteOf(window?.until)];
-    const lanes = window?.lanes;
-    const ok = from < until && Array.isArray(lanes) && lanes.length > 0 && lanes.every((name) => name === 'host' || name === 'vm') && typeof window.why === 'string';
-    return ok ? [{ from, until, lanes, why: window.why.replace(/\p{Cc}+/gu, ' ').trim() }] : [];
-  }).filter(({ from, until }) => Number.isFinite(now) && until > now && from <= now + MINI_WINDOW_AHEAD).sort((a, b) => a.from - b.from);
   const lanesOf = (json) => (!onTheMini.includes(json) ? [] : json === JSON.stringify(RUNNERS.macSolo) ? ['host', 'vm'] : GUEST.some((runner) => JSON.stringify(runner) === json) ? ['vm'] : ['host']);
   const miniJobs = [
     ...['static', 'unit', 'probes'].filter((gate) => gates.has(gate)).map((gate) => [gate, JSON.stringify(runners[gate])]),

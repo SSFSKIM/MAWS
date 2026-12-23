@@ -49,7 +49,7 @@ export interface ClockActions {
   disarmEnginePark(): void; // `host.exitWhenIdle {armed: false}`, and the transport told
   exitDaemon(): void; // a private daemon's idle exit
   quiet(quiet: boolean): void; // the daemon's quiet as it stands, told at each evaluation from `served()` on
-  activity(): void; // P5 Decision Log 273: a hold or a client's engine request began or ended
+  activity(source: string): void; // P5 Decision Log 273: a hold or a client's engine request began or ended, by the diagnosis's label
 }
 
 export class DaemonClocks {
@@ -125,10 +125,10 @@ export class DaemonClocks {
     this.evaluate();
   }
 
-  holds(count: number, operations = count): void {
+  holds(count: number, operations = count, why = 'hold'): void {
     this.holdCount = count;
     this.operationHolds = operations;
-    this.actions.activity();
+    this.actions.activity(why);
     this.evaluate();
   }
 
@@ -151,7 +151,7 @@ export class DaemonClocks {
   engineRequests(count: number, operations = count): void {
     this.requestsInFlight = count;
     this.requestOperations = operations;
-    this.actions.activity();
+    this.actions.activity('engine request');
     this.evaluate();
   }
 
@@ -190,6 +190,17 @@ export class DaemonClocks {
   // P5 Decision Log 273: the header's settled
   settled(): boolean {
     return this.serving && !this.stopped && !this.between && this.operationHolds === 0 && this.requestOperations === 0;
+  }
+
+  // The facts behind `quiet()` and `settled()` that are not at rest now, for the idle collection's diagnosis (log-only)
+  diagnosis(): string[] {
+    const facts: string[] = [];
+    if (!this.serving) facts.push('not serving');
+    if (this.clientCount > 0) facts.push(`clients ${this.clientCount}`);
+    if (this.between) facts.push('an app between its socket and the count');
+    if (!this.interestEmpty) facts.push('interest held');
+    if (this.requestsInFlight > 0) facts.push(`engine requests ${this.requestsInFlight} (operations ${this.requestOperations})`);
+    return facts;
   }
 
   // Start step (8) is done: the daemon serves, and its quiet is told from now on.

@@ -58,6 +58,17 @@ export const SHEET_WORDS = {
   loading: 'Loading…',
   notRun: 'Not run here.', // C9 (E9, E13): above an HTML preview drawn as its text; the composite's §8, the board's sentence
   gone: 'No longer available', // a body the record no longer holds
+  // C9, Track V (E13): a placed file and a video's row, in the Task Board's sentences (B7's K29 to K34), one person
+  // reading the same part on the board and on the sheet
+  files: {
+    loading: 'Loading…', // a video read after its press
+    cannotPlay: 'This video can’t be played here.',
+    cannotShow: 'This file can’t be shown here.', // its bytes not had, or a surface with no way to read them (E8)
+    close: 'Close', // the full size's close button
+    play: (name: string) => `Play ${name}`, // a video's tile, its accessible name
+    size: (bytes: number) => sizeOf(bytes),
+  },
+  video: 'video', // a video's row, where a text's says its lines
   // The question sheet's C6.1 (the composite's §4, Y2): a body, a question or an outcome a remote view could not send to
   // this device, drawn in its place with nothing to act on
   tooLarge: 'Too large to show on this device.',
@@ -92,4 +103,66 @@ export const SHEET_WORDS = {
     },
     empty: 'No session has open questions',
   },
+  // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS3, KS6 and
+  // KS9 to KS13): a sheet drawn from a machine's copy, its answers pressed at the hub. Words the composite, an owner's
+  // answer or H4's table ("What a page is told") fixed are marked by their source; the rest are that document's own, for
+  // the owner to see at its pictures (M2). A sentence that names a Mac takes its name; with no machine it is `thisMac`
+  store: {
+    thisMac: 'this Mac', // own (S15): the Mac's name where a store's sheet is given no machine
+    copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
+    copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
+    noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's sheets
+    waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS11: the owner's F4
+    handedTo: (mac: string) => `Sent · ${mac} has it`, // own (KS11; ux-wave): an answer its Mac has taken and not answered; proposed to the owner in place of F4's words there
+    appliedUpdating: (mac: string) => `Applied on ${mac} · updating`, // own (KS11): an applied line the copy does not show yet
+    updatingFrom: (mac: string) => `Updating from ${mac}`, // own (KS11): a hidden row whose dismissal has a verdict the copy does not show yet
+    notKnown: 'The connection dropped, so it is not known whether this was sent. Sending again is safe.', // KS6, ux-wave's, as the board's
+    // the owner's (2026-12-07): a Send whose call this page no longer has (a reload while it was out), drawn whole and not as
+    // "Not sent", since it may have arrived; its press, if it did, shows on its card
+    lost: 'This page lost track of it, so it is not known whether it was sent. If it arrived, its card will say so.',
+    // own (M4; the composite's writer's 9): a Take back of a waiting Send of several answers cancels the Send whole, which
+    // the card says before it does
+    takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
+    takeBackAllConfirm: 'Take back all', // own
+    keepSent: 'Keep', // own: leaves the Send as it waits
+    movedOn: 'Open the sheet it moved to', // own (H4's table: the successor linked only where the `fell-back` receipt names it)
+    // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line
+    startWait: (mac: string) => `Queued · waits for this session’s next start on ${mac}.`,
+    // KS12: why a Send was not applied, as a note at the sheet's head
+    notApplied: {
+      closed: (mac: string) => `Not applied: already answered at ${mac}`, // the owner's F4, H4's table
+      'old-door': (mac: string) => `Not sent: sminos on ${mac} needs an update to take answers from here.`, // H4's table
+      none: (mac: string) => `Not sent: this sheet is no longer on ${mac}.`, // H4's table: the receipt `none`
+      'fell-back': 'Not sent: the conversation moved to another session.', // own, after the sheet's `moved.withdrawn`: the receipt `fell-back`
+      'read-only': (mac: string) => `Not applied: ${mac} is set read-only.`, // own, as the board's
+      'switched-off': (mac: string) => `Not applied: questions are switched off on ${mac}.`, // own
+      'no-record': (mac: string) => `Not applied: ${mac} no longer shares this sheet.`, // own: `switched-off` with the detail `no-record`
+      'not-theirs': (mac: string) => `Not applied: you are no longer an owner of this session on ${mac}.`, // own
+      'not-proven': (mac: string) => `Not applied: ${mac} does not list this device. Pair it again at a Mac.`, // own, as the board's
+      'file-missing': (mac: string) => `Not applied: ${mac} did not get the pictures this answer brings. Paste them again.`, // own
+      'too-old': (mac: string) => `Not applied: ${mac} was not reached within 30 days.`, // own: a machine's `too-old`, and the hub's `expired`
+      'machine-gone': (mac: string) => `Not applied: ${mac} has not been heard from for 30 days.`, // own: the hub's end
+      unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
+      unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer.`, // own: a receipt this build cannot read
+      tooLateElsewhere: 'A Take back sent from another page came too late.', // KS12: a retract's `too-late` that names no question here
+    },
+    // KS10's kin on a sheet (S14): in Send's place, where the part takes no press
+    takesNone: {
+      'read-only': (mac: string) => `Nothing can be sent to ${mac} from here: it is set read-only.`, // own, as the board's
+      off: (mac: string) => `Questions are switched off on ${mac}.`, // own
+      gone: (mac: string) => `${mac} is not shown: not heard from for 30 days. It is shown again once ${mac} is on and online.`, // own, as the board's (ux-wave)
+      'old-door': (mac: string) => `Answers cannot be sent from here: sminos on ${mac} needs an update.`, // own, after H4's `old-door`
+    },
+    tooLargeRow: 'Too large to show here', // KS13: a stub's row in the overview, among the counts (ux-wave: no full stop)
+    stub: (mac: string) => `Too large to show here. Open it on ${mac}.`, // own (KS13): a stub in the sheet's place, as the board's
+  },
 } as const;
+
+// A file's size as the Task Board writes one (`sminos task show`; B7's §29 as built): bytes under 1 KB, whole KB under
+// 1 MB, MB to a tenth under 10 MB, whole MB above. The board's own copy is not imported: the sheet takes nothing of it.
+function sizeOf(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return mb < 10 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`;
+}

@@ -166,5 +166,5 @@ function NeedsYouItem({ row, labels, selected, tabStop, onFocus, onBlur, onKeyDo
 function RowCard({ record, appSessionId, title, children }: { record: SessionRecord | undefined; appSessionId: AppSessionId; title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   if (record !== undefined) return <SessionHoverCard record={record}>{children}</SessionHoverCard>;
-  return <ListedHoverCard appId={appSessionId} title={title} open={open} onOpenChange={setOpen}>{children}</ListedHoverCard>;
+  return <ListedHoverCard appId={appSessionId} title={title} open={open} onOpenChange={setOpen} closesOnActivate>{children}</ListedHoverCard>;
 }

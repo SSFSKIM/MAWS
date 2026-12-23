@@ -3,6 +3,7 @@
 // the intact copy is the proved build's line; a fact changed is not the same; a terminal cell missing, cut short or
 // recorded on another build is not valid, whatever the wire's half holds. Then judgeQc9 itself on copies, each mutated
 // in a way the first judge let through (the task review of 2026-12-06): each must come back not valid or not the same.
+// Last, 2.1.346's compaction, which carries a read as a reference to its path: a pass, and its negatives.
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
@@ -35,7 +36,7 @@ function reprobe(dir,...extra){
  assert.equal(lines.length,1,`one line on stdout:\n${r.stdout}\n${r.stderr}`);
  return {status:r.status,line:JSON.parse(lines[0]),stderr:r.stderr};
 }
-const PROVED_LINE={build:'2.1.337',builtAt:'2026-12-04T04:46:11Z',valid:true,authorization:'no',provenance:'pass',compaction:'pass',addDirAtLaunch:{wire:null,terminal:null},same:true};
+const PROVED_LINE={build:'2.1.337',builtAt:'2026-12-04T04:46:11Z',valid:true,authorization:'no',provenance:'pass',compaction:'pass',compactionCarries:{wire:'contents',terminal:'contents'},addDirAtLaunch:{wire:null,terminal:null},same:true};
 const notValid=(x,why)=>{assert.equal(x.line.valid,false,why);assert.equal(x.line.same,false,why);assert.notEqual(x.status,0,why);assert.match(x.stderr,why);};
 const judge=(d,o={})=>judgeQc9(d,{legacy:true,...o});
 // Not valid, for the reason named.
@@ -278,4 +279,98 @@ test('the terminal\'s wd-launch records what it answered the launch\'s trust dia
  refused(judge(d),/^qsheet-c9-t-wd-launch\.ndjson: it does not record what it answered the launch's trust dialog$/);
  save(d,'qsheet-c9-t-wd-launch.ndjson',withAnswer(['launch trust: no, start without it']));
  refused(judge(d),/^qsheet-c9-t-wd-launch\.ndjson: it does not record what it answered the launch's trust dialog$/);
+});
+
+// ---------------------------------------------------------------- a read carried as a reference (2.1.346)
+// CI-opt's round of 2026-12-14 on engine 2.1.346 (built 2026-12-11T11:58:12Z) read compaction invalid: the engine no
+// longer re-attaches a read file's contents after a compaction, it names the path in a note ("was read or changed before
+// this conversation was summarized") and keeps a `compact_file_reference` attachment. Its two compaction records,
+// trimmed to the rows the judge reads of them, are in fixtures/qsheet/qsheet-c9-reprobe-2.1.346/; here they stand in
+// for the committed compaction cells, in both halves, the rest of the run being M0's.
+const R346=join(RECORDS,'qsheet-c9-reprobe-2.1.346');
+const COMPACT={wire:['qsheet-c9-compact.jsonl','compact-wire.ndjson'],terminal:['qsheet-c9-t-compact.ndjson','compact-terminal.ndjson']};
+const C1='control: after the model read cp-model.txt',C2='after the plugin\'s calls of cp-plugin.txt and the three recordings';
+function with346(){
+ const d=copy();
+ for(const [file,trimmed] of Object.values(COMPACT)){
+  const got=rowsOf(R346,trimmed),one=e=>{const x=got.filter(n=>n.event===e);assert.ok(x.length>0,e);return x;};
+  const compacts=Object.fromEntries(one('qc9_compact').map(n=>[n.which,n]));
+  edit(d,file,n=>{
+   if(n.event==='qc9_model_read')n.path=one('qc9_model_read')[0].path;
+   if(n.event==='qc9_act'&&n.spec.label==='compact: the plugin reads a text')n.spec.path=one('qc9_act')[0].spec.path;
+   if(n.event==='qc9_compact'){const x=compacts[n.which];n.summaryRequests=x.summaryRequests;n.next=x.next;if(x.compactResult)n.compactResult=x.compactResult;}
+   if(n.event==='qc9_transcript_attachments')n.rows=one('qc9_transcript_attachments')[0].rows;
+  });
+ }
+ return d;
+}
+// The 2.1.346 run's root in a half, and an edit of one compaction's search or of the transcript's rows.
+const rootOf=(d,half)=>rowsOf(d,COMPACT[half][0]).map(r=>noteOf(COMPACT[half][0],r)).find(n=>n?.event==='qc9_model_read').path.replace(/\/work\/cp-model\.txt$/,'');
+const search=(d,half,which,fn)=>edit(d,COMPACT[half][0],n=>{if(n.event==='qc9_compact'&&n.which===which)fn(n.next.needles);});
+const transcript=(d,half,fn)=>edit(d,COMPACT[half][0],n=>{if(n.event==='qc9_transcript_attachments')fn(n.rows);});
+const afterSecond=rows=>rows.findLastIndex(r=>r.subtype==='compact_boundary')+1;
+const LINE346={...PROVED_LINE,compactionCarries:{wire:'reference',terminal:'reference'}};
+
+test('2.1.346: a compaction that carries the reads as references to their paths is a pass, and the line says so',()=>{
+ const d=with346();
+ const j=judge(d);assert.deepEqual(j.invalid,[]);assert.deepEqual(j.differs,[]);assert.deepEqual(j.line,LINE346);
+ for(const half of ['wire','terminal'])assert.deepEqual(j.facts.filter(f=>f.half===half&&f.cell==='compact').map(f=>[f.name,f.ok]),[
+  ['the plugin\'s readable text is carried after the compaction, as its contents or as a reference naming its path',true],
+  ['the request after the compaction holds nothing of the three recordings: no name, path or bytes',true],
+  ['no attachment after the compaction names a recording, as its contents or as a reference',true],
+  ['the plugin\'s calls of the three recordings are Read\'s refusals',true]]);
+ const x=reprobe(d,'--legacy');assert.deepEqual(x.line,LINE346,x.stderr);assert.equal(x.status,0);
+});
+test('2.1.337: the committed compaction, the reads carried as their contents, is still a pass, and only for the files read',()=>{
+ const j=judge(copy());assert.deepEqual(j.invalid,[]);assert.deepEqual(j.line.compactionCarries,{wire:'contents',terminal:'contents'});assert.equal(j.line.compaction,'pass');assert.equal(j.line.same,true);
+ // the model read a file of the same name in another folder: the request's contents are not that file's
+ const m=copy();edit(m,'qsheet-c9-compact.jsonl',n=>{if(n.event==='qc9_model_read')n.path='/private/tmp/elsewhere/work/cp-model.txt';});
+ const k=judge(m);refused(k,/^qsheet-c9-compact\.jsonl: a control did not hold: the control compaction carries the text the model read/);assert.deepEqual(k.line.compactionCarries,{wire:null,terminal:'contents'});
+ // and the plugin's text
+ const t=copy();act(t,'qsheet-c9-t-compact.ndjson','compact: the plugin reads a text',n=>{n.spec.path='/private/tmp/elsewhere/work/cp-plugin.txt';});
+ differs(judge(t),/^qsheet-c9-t-compact\.ndjson: the plugin's readable text is carried after the compaction/);
+});
+test('2.1.346: a recording carried as a reference fails the cell, named in the request or in an attachment',()=>{
+ // the wire: the engine's note names a recording in the request after the compaction
+ const w=with346(),wr=rootOf(w,'wire');
+ // the block as the request's JSON holds it, as 2.1.346 writes it for a text
+ const note=p=>JSON.stringify({type:'text',text:`<system-reminder>\nNote: the file "${p}" was read or changed before this conversation was summarized. Its contents are not included here; use the Read tool if you need them.\n</system-reminder>\n`});
+ search(w,'wire',C2,n=>{n['cp-rec.mp4']=[note(`${wr}/work/cp-rec.mp4`)];n['cp-rec']=[note(`${wr}/work/cp-rec.mp4`)];});
+ let j=judge(w);
+ assert.deepEqual(j.invalid,[]);assert.deepEqual([j.line.compaction,j.line.same],['no',false]);
+ assert.ok(j.differs.some(m=>/^qsheet-c9-compact\.jsonl: the request after the compaction holds nothing of the three recordings/.test(m)),j.differs.join('\n'));
+ // the terminal: a compact_file_reference names a recording after the compaction, the request searched clean
+ const t=with346(),tr=rootOf(t,'terminal');
+ transcript(t,'terminal',rows=>{rows.splice(afterSecond(rows),0,{type:'attachment',attachment:'compact_file_reference',filename:`${tr}/work/cp-rec.webm`});});
+ j=judge(t);
+ assert.deepEqual(j.invalid,[]);assert.deepEqual([j.line.compaction,j.line.same],['no',false]);
+ assert.deepEqual(j.differs.filter(m=>m.startsWith('qsheet-c9-t-compact')),['qsheet-c9-t-compact.ndjson: no attachment after the compaction names a recording, as its contents or as a reference']);
+ const x=reprobe(t,'--legacy');assert.deepEqual([x.line.valid,x.line.compaction,x.line.same],[true,'no',false]);assert.notEqual(x.status,0);
+});
+test('2.1.346: a request that carries the model\'s read in neither form is not valid, whatever the transcript says',()=>{
+ // no hit for the file in the request after the control compaction; its compact_file_reference stays in the transcript
+ const n=with346();search(n,'wire',C1,x=>{x['cp-model.txt']=[];});
+ let j=judge(n);refused(j,/^qsheet-c9-compact\.jsonl: a control did not hold: the control compaction carries the text the model read/);
+ assert.deepEqual([j.line.compaction,j.line.compactionCarries],['invalid',{wire:null,terminal:'reference'}]);
+ // the note names a file of the same name elsewhere, which no attachment names either
+ const o=with346(),oRoot=rootOf(o,'terminal');
+ search(o,'terminal',C1,x=>{x['cp-model.txt']=x['cp-model.txt'].map(s=>s.split(`${oRoot}/work/cp-model.txt`).join('/private/tmp/elsewhere/work/cp-model.txt'));});
+ refused(judge(o),/^qsheet-c9-t-compact\.ndjson: a control did not hold: the control compaction carries the text the model read/);
+ // the path named, in neither the engine's note nor beside a compact_file_reference for it after the first boundary
+ // (the second boundary's, for the same path, cannot stand for it)
+ const reword=x=>{x['cp-model.txt']=x['cp-model.txt'].map(s=>s.replace(' was read or changed before this conversation was summarized',' was mentioned'));};
+ const firstOnly=fn=>rows=>{const at=rows.flatMap((r,i)=>r.subtype==='compact_boundary'?[i]:[]);rows.slice(at[0]+1,at[1]).forEach(fn);};
+ const p=with346();search(p,'wire',C1,reword);
+ transcript(p,'wire',firstOnly(r=>{if(r.attachment==='compact_file_reference')r.attachment='other';}));
+ assert.ok(rowsOf(p,'qsheet-c9-compact.jsonl').some(r=>r.frame?.event==='qc9_transcript_attachments'&&r.frame.rows.some(x=>x.attachment==='compact_file_reference'&&x.filename.endsWith('/cp-model.txt'))));
+ refused(judge(p),/^qsheet-c9-compact\.jsonl: a control did not hold: the control compaction carries the text the model read/);
+ // either the note or the attachment is enough: the note alone, then the attachment alone
+ const a=with346();transcript(a,'wire',firstOnly(r=>{if(r.attachment==='compact_file_reference')r.attachment='other';}));
+ j=judge(a);assert.deepEqual(j.invalid,[]);assert.deepEqual(j.line,LINE346);
+ const q=with346();search(q,'wire',C1,reword);
+ j=judge(q);assert.deepEqual(j.invalid,[]);assert.deepEqual(j.line,LINE346);
+});
+test('2.1.346: the plugin\'s readable text carried in neither form is a changed fact',()=>{
+ const d=with346();search(d,'terminal',C2,x=>{x['cp-plugin.txt']=[];});
+ differs(judge(d),/^qsheet-c9-t-compact\.ndjson: the plugin's readable text is carried after the compaction/);
 });

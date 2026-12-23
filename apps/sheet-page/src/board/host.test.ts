@@ -7,6 +7,7 @@ import { commentLine, deferLine, dismissLine, doneLine, lineText, reopenLine, un
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import type { BoardApi } from '../api';
 import { BOARD_WORDS } from '../../../../src/renderer/src/task-board';
+import { saveBytes } from '../../../../src/renderer/src/attached-files';
 import { pageBoardHost, withDefers, withDismisses } from './host';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
@@ -18,7 +19,7 @@ const BUSY: BoardActResult = { ok: false, why: 'busy', message: 'The board is bu
 function harness(current: (task: string) => boolean = () => true, wakesMaws = () => false, answer: () => BoardActResult = () => APPLIED, takesReopen = () => true, takesFiles = () => true) {
   const sent: BoardActLine[][] = [];
   let pairing = 0;
-  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())), file: vi.fn(), frame: vi.fn(), stage: vi.fn() };
+  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())), file: vi.fn(), frame: vi.fn(), stage: vi.fn(), linked: vi.fn() };
   return { host: pageBoardHost({ api, current, pairing: () => pairing, link: () => 0, wakesMaws, takesReopen, takesFiles }), api, sent, repair: () => void (pairing += 1) };
 }
 
@@ -306,7 +307,7 @@ describe('the page’s board host', () => {
 
   it('opens a link in a new tab with no opener and no referrer', () => {
     const open = vi.fn();
-    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, open });
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage: vi.fn(), linked: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, open });
     host.openLink('https://console.example.com/login');
     expect(open).toHaveBeenCalledWith('https://console.example.com/login', '_blank', 'noopener,noreferrer');
   });
@@ -317,7 +318,7 @@ describe('the page’s board host’s files', () => {
   const ID = 'cd'.repeat(32);
   const files = (answer: Awaited<ReturnType<BoardApi['file']>>) => {
     const file = vi.fn(async () => answer);
-    return { host: pageBoardHost({ api: { act: vi.fn(), file, frame: vi.fn(), stage: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false }), file };
+    return { host: pageBoardHost({ api: { act: vi.fn(), file, frame: vi.fn(), stage: vi.fn(), linked: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false }), file };
   };
 
   it('asks the api for the file under the card’s signal and answers an object URL of its bytes, which release revokes', async () => {
@@ -343,13 +344,47 @@ describe('the page’s board host’s files', () => {
   });
 });
 
+// The Task Board's B9 (§52, J9): a linked copy fetched whole from the page's own data route, its kind judged from its
+// bytes and never from a header; and a copy saved as a download through an anchor in no document, with no navigation.
+describe('the page’s board host’s linked copies', () => {
+  const ID = 'ef'.repeat(32);
+  const copies = (answer: Awaited<ReturnType<BoardApi['linked']>>, save?: (name: string, bytes: Uint8Array) => void) => {
+    const linked = vi.fn(async () => answer);
+    return { host: pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage: vi.fn(), linked }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, save }), linked };
+  };
+
+  it('asks the api for the copy under the card’s signal and answers its bytes with the kind they have', async () => {
+    const text = new TextEncoder().encode('<script>alert(1)</script>');
+    const { host, linked } = copies({ ok: true, bytes: text });
+    const signal = new AbortController().signal;
+    expect(await host.linked(ID, signal)).toEqual({ ok: true, kind: 'text/plain', bytes: text });
+    expect(linked).toHaveBeenCalledWith(ID, signal);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+    expect(await copies({ ok: true, bytes: png }).host.linked(ID, signal)).toMatchObject({ ok: true, kind: 'image/png' });
+    expect(await copies({ ok: true, bytes: new Uint8Array([0, 1, 2]) }).host.linked(ID, signal)).toMatchObject({ ok: true, kind: 'application/octet-stream' });
+  });
+
+  it('answers gone for bytes past their kind’s bound, and passes on what the api answered', async () => {
+    const signal = new AbortController().signal;
+    expect(await copies({ ok: true, bytes: new Uint8Array(16 * 1024 * 1024 + 1).fill(0x61) }).host.linked(ID, signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await copies({ ok: false, why: 'gone' }).host.linked(ID, signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await copies({ ok: false, why: 'failed' }).host.linked(ID, signal)).toEqual({ ok: false, why: 'failed' });
+  });
+
+  it('hands its own save on, and saves through `saveBytes` by default', () => {
+    const own = vi.fn();
+    expect(copies({ ok: false, why: 'gone' }, own).host.save).toBe(own);
+    expect(copies({ ok: false, why: 'gone' }).host.save).toBe(saveBytes);
+  });
+});
+
 // The Task Board's B7 (§36, Y25, Y27): a frame at a ticket minted for its document, and a frame's link opened as a body's
 describe('the page’s board host’s frames', () => {
   const URL_OF_FRAME = `http://sealed-frame.localhost:4123/${'A'.repeat(43)}`;
 
   it('mints a ticket for each document it is handed, one call a frame, and answers its address; a refusal is no address', async () => {
     const frame = vi.fn<BoardApi['frame']>(async () => ({ ok: true, url: URL_OF_FRAME }));
-    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame, stage: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false });
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame, stage: vi.fn(), linked: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false });
     const first = await host.frame('<p>one</p>');
     const second = await host.frame('<p>one</p>');
     expect(frame.mock.calls).toEqual([['<p>one</p>'], ['<p>one</p>']]); // none reused
@@ -363,7 +398,7 @@ describe('the page’s board host’s frames', () => {
 
   it('opens a frame’s link as a body’s: a new tab with no opener and no referrer', () => {
     const open = vi.fn();
-    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, open });
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage: vi.fn(), linked: vi.fn() }, current: () => true, pairing: () => 0, link: () => 0, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false, open });
     host.open('https://example.com/a');
     expect(open).toHaveBeenCalledWith('https://example.com/a', '_blank', 'noopener,noreferrer');
   });
@@ -379,7 +414,7 @@ describe('the page’s board host’s files', () => {
   function staging(takesFiles: () => boolean, answers: StageAnswer[], at = { pairing: 0, link: 0 as number | null }, wait: (ms: number) => Promise<void> = () => Promise.resolve()) {
     const stage = vi.fn<(file: Blob) => Promise<StageAnswer>>(() => Promise.resolve(answers.shift() ?? STAGED));
     const waits: number[] = [];
-    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage }, current: () => true, pairing: () => at.pairing, link: () => at.link, wakesMaws: () => false, takesReopen: () => true, takesFiles, wait: (ms) => (waits.push(ms), wait(ms)) });
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage, linked: vi.fn() }, current: () => true, pairing: () => at.pairing, link: () => at.link, wakesMaws: () => false, takesReopen: () => true, takesFiles, wait: (ms) => (waits.push(ms), wait(ms)) });
     return { host, stage, waits };
   }
 

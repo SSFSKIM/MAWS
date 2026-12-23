@@ -36,20 +36,20 @@ const scratch: string[] = [];
 const started: StartedHost[] = [];
 const pids: number[] = [];
 afterEach(async () => {
-  for (const host of started.splice(0)) {
+  const hosts = started.splice(0).map((host) => host.pid);
+  const signal = (pid: number, name: NodeJS.Signals) => {
     try {
-      process.kill(host.pid, 'SIGTERM');
+      process.kill(pid, name);
     } catch {
       // gone
     }
-  }
-  for (const pid of pids.splice(0)) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // gone
-    }
-  }
+  };
+  for (const pid of hosts) signal(pid, 'SIGTERM');
+  for (const pid of pids.splice(0)) signal(pid, 'SIGKILL');
+  // a host told to end writes its exit into its roster entry first: removed under it, its directory fails the removal
+  // ENOTEMPTY, so each has exited by then, or is killed past the 5 s it gives its child
+  for (const until = Date.now() + 6_000; hosts.some(isAlive) && Date.now() < until; ) await sleep(10);
+  for (const pid of hosts) if (isAlive(pid)) signal(pid, 'SIGKILL');
   await sleep(50);
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });

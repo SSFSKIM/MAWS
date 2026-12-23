@@ -12,9 +12,13 @@
 // the Open tab's other half, Later, drawn by the same rule under the same class headings with the Open tab's filters and
 // sort; under the board's own order a class's rows stand by their day, the soonest first, those with no date last. No
 // view is added, so what a surface keeps does not change.
+//
+// The rules are also given one task at a time (`taskFilter`) and as orders of two (`openCompare`, `laterCompare`,
+// `closedCompare`), so a list of several machines' tasks (the hosted store's H7) keys its own rows and draws them by the
+// same rules; the rows functions below are those rules over one board's tasks.
 import * as z from 'zod';
 import { isDeferred, setTakesReopen, type BoardTask } from './model';
-import { boardOrder, byNumber, closedOrder } from './order';
+import { boardCompare, byNumber, closedCompare as byClosing } from './order';
 
 export const OPEN_SORTS = ['board', 'updated', 'newest', 'oldest', 'due'] as const;
 export const CLOSED_SORTS = ['closed', 'newest', 'oldest'] as const;
@@ -85,16 +89,17 @@ export function changedAt(task: Pick<BoardTask, 'createdAt' | 'updatedAt'>, set:
   return setTakesReopen(set) && task.updatedAt !== undefined && task.updatedAt > task.createdAt ? task.updatedAt : null;
 }
 
-const filtered = (tasks: readonly BoardTask[], filters: BoardFilters, search: string): BoardTask[] => {
+/** Whether a task stands under a tab's filters and the search: each filter's value, and every word of the search. */
+export function taskFilter(filters: BoardFilters, search: string): (task: BoardTask) => boolean {
   const words = search.toLowerCase().split(/\s+/).filter((word) => word !== '');
-  return tasks.filter(
-    (task) =>
-      (filters.project === null || (task.project_name ?? null) === filters.project) &&
-      (filters.class === null || task.class === filters.class) &&
-      (filters.tag === null || task.tags.includes(filters.tag)) &&
-      words.every((word) => task.id.toLowerCase().includes(word) || task.title.toLowerCase().includes(word) || task.body.toLowerCase().includes(word)),
-  );
-};
+  return (task) =>
+    (filters.project === null || (task.project_name ?? null) === filters.project) &&
+    (filters.class === null || task.class === filters.class) &&
+    (filters.tag === null || task.tags.includes(filters.tag)) &&
+    words.every((word) => task.id.toLowerCase().includes(word) || task.title.toLowerCase().includes(word) || task.body.toLowerCase().includes(word));
+}
+
+const filtered = (tasks: readonly BoardTask[], filters: BoardFilters, search: string): BoardTask[] => tasks.filter(taskFilter(filters, search));
 
 const UNDATED = '9999-99-99'; // after every date, as the board's own order reads none
 const byDue = (a: BoardTask, b: BoardTask) => {
@@ -104,22 +109,26 @@ const byDue = (a: BoardTask, b: BoardTask) => {
 };
 const changed = (task: BoardTask) => task.updatedAt ?? task.createdAt;
 
-function sorted(tasks: readonly BoardTask[], sort: OpenSort | ClosedSort): BoardTask[] {
+type Compare = (a: BoardTask, b: BoardTask) => number;
+
+function compareOf(sort: OpenSort | ClosedSort): Compare {
   switch (sort) {
     case 'board':
-      return boardOrder(tasks);
+      return boardCompare;
     case 'closed':
-      return closedOrder(tasks);
+      return byClosing;
     case 'updated':
-      return [...tasks].sort((a, b) => (changed(a) > changed(b) ? -1 : changed(a) < changed(b) ? 1 : byNumber(b.id, a.id)));
+      return (a, b) => (changed(a) > changed(b) ? -1 : changed(a) < changed(b) ? 1 : byNumber(b.id, a.id));
     case 'newest':
-      return [...tasks].sort((a, b) => byNumber(b.id, a.id));
+      return (a, b) => byNumber(b.id, a.id);
     case 'oldest':
-      return [...tasks].sort((a, b) => byNumber(a.id, b.id));
+      return (a, b) => byNumber(a.id, b.id);
     case 'due':
-      return [...tasks].sort(byDue);
+      return byDue;
   }
 }
+
+const sorted = (tasks: readonly BoardTask[], sort: OpenSort | ClosedSort): BoardTask[] => [...tasks].sort(compareOf(sort));
 
 /** The sort a tab draws: "Recently updated" reads as the board's order over a sminos older than the set's version 6 (W18). */
 export const openSortOf = (sort: OpenSort, set: number | undefined): OpenSort => (sort === 'updated' && !setTakesReopen(set) ? 'board' : sort);
@@ -143,8 +152,11 @@ function grouped(tab: readonly BoardTask[], view: BoardView['open'], search: str
  */
 export function openRows(tasks: readonly BoardTask[], view: BoardView['open'], search: string, set: number | undefined): Grouped {
   const open = tasks.filter((task) => task.state === 'open' && !isDeferred(task));
-  return grouped(open, view, search, (rows) => sorted(rows, openSortOf(view.sort, set)));
+  return grouped(open, view, search, (rows) => [...rows].sort(openCompare(view.sort, set)));
 }
+
+/** The Open tab's order of two tasks within a class, under the read's `set`. */
+export const openCompare = (sort: OpenSort, set: number | undefined): Compare => compareOf(openSortOf(sort, set));
 
 // Under the board's own order, Later's rows within a class stand by their day, the soonest first, no date last, then by
 // the id's number (B8's L18); the day is written YYYY-MM-DD, so its text orders as the calendar does
@@ -160,9 +172,17 @@ const byDay = (a: BoardTask, b: BoardTask): number => {
  */
 export function laterRows(tasks: readonly BoardTask[], view: BoardView['open'], search: string, set: number | undefined): Grouped {
   const later = tasks.filter((task) => task.state === 'open' && isDeferred(task));
-  const sort = openSortOf(view.sort, set);
-  return grouped(later, view, search, (rows) => (sort === 'board' ? [...rows].sort(byDay) : sorted(rows, sort)));
+  return grouped(later, view, search, (rows) => [...rows].sort(laterCompare(view.sort, set)));
 }
+
+/** The Later tab's order of two tasks within a class: by their day under the board's own order, else the Open tab's. */
+export function laterCompare(sort: OpenSort, set: number | undefined): Compare {
+  const shown = openSortOf(sort, set);
+  return shown === 'board' ? byDay : compareOf(shown);
+}
+
+/** The Closed tab's order of two tasks. */
+export const closedCompare = (sort: ClosedSort): Compare => compareOf(sort);
 
 /** The Closed tab's rows in its sort, how many are shown, and how many closed tasks the filters and the search hide. */
 export function closedRows(tasks: readonly BoardTask[], view: BoardView['closed'], search: string): { rows: BoardTask[]; shown: number; hidden: number } {

@@ -1,16 +1,18 @@
 // @vitest-environment happy-dom
-// The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5; ux-wave's answers 1, 2, 4 to 6 and 10),
-// drawn over a stand-in copy: a place lists the Macs serving the store, a sleeping one with the time of its copy and an
-// awake one with none, and no count; one sidebar wide; an address no place claims leads to Tasks; the Band says only
+// The shell (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5, M7b; ux-wave's answers 1, 2, 4 to 6
+// and 10), drawn over a stand-in copy: Tasks is the Task Board of every Mac serving the store and Questions the sheet's
+// overview, each drawing a Mac behind by H7's rule; one sidebar wide; the way back leads to the place's list as it was
+// filtered, or where a lead came from (FV4's G3); an address no place claims leads to the channels; the Band says only
 // that the page is not connected; the notifications' ask is a row shown once; a notification's tap moves the open page to
-// its address. The foot bar, the breakpoint and the touch rules are measured in a browser (e2e/shell.spec.ts).
+// its address. The foot bar, the breakpoint and the touch rules are measured in a browser (e2e/shell.spec.ts), the places
+// with a hub's copy in e2e/places.spec.ts.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PushController, PushState } from '../push/push';
-import type { LiveCopy, MachineCopy } from '../store/copy';
+import type { LiveCopy, MachineCopy } from '@shared/store-client/copy';
 import { OPEN_MESSAGE } from '../sw/handlers';
+import { PlacesState } from '../places/state';
 import { NOTIFY } from './copy';
-import { ASLEEP_MS } from './places';
 import { Router, type WorkerMessages } from './router';
 import { Shell } from './Shell';
 
@@ -18,25 +20,29 @@ const NOW = Date.now();
 const iso = (ms: number) => new Date(ms).toISOString();
 const kind = (name: string, listed: string) => ({ kind: name, listed, status: { on: true, readOnly: false, set: null }, private: 0, form: 'whole' as const, records: [] });
 
-const AWAKE: MachineCopy = { ref: 'awakeRef0000000000', name: 'studio', store: true, heard: iso(NOW - 60_000), silent: false, kinds: [kind('task', iso(NOW - 60_000))], presses: [] };
+const AWAKE: MachineCopy = { ref: 'awakeRef0000000000', name: 'studio', store: true, indexed: true, heard: iso(NOW - 60_000), silent: false, kinds: [kind('task', iso(NOW - 60_000))], presses: [] };
 const ASLEEP: MachineCopy = {
   ref: 'asleepRef000000000',
   name: 'laptop',
   store: true,
+  indexed: true,
   heard: iso(NOW - 2 * 3_600_000),
   silent: false,
   kinds: [kind('task', iso(NOW - 3 * 3_600_000)), kind('question', iso(NOW - 2 * 3_600_000))],
   presses: [],
 };
-const OFF_STORE: MachineCopy = { ref: 'offRef000000000000', name: 'old-mini', store: false, heard: null, silent: false, kinds: [], presses: [] };
+const OFF_STORE: MachineCopy = { ref: 'offRef000000000000', name: 'old-mini', store: false, indexed: false, heard: null, silent: false, kinds: [], presses: [] };
 
 function fakeCopy(machines: MachineCopy[]) {
   const listeners = new Set<() => void>();
   let down = false;
   const copy = {
     machines: () => machines,
+    rostered: () => true,
     feedDown: () => down,
     records: () => [],
+    presses: () => [],
+    live: () => true,
     fate: () => null,
     bytesUrl: () => '',
     subscribe: (listener: () => void) => {
@@ -100,8 +106,9 @@ function draw(options: { at?: string; machines?: MachineCopy[]; push?: PushState
   router = new Router(window, worker);
   const copy = fakeCopy(options.machines ?? [AWAKE, ASLEEP, OFF_STORE]);
   const push = fakePush(options.push ?? { kind: 'on', kinds: ['task', 'question'] }, options.outcome);
-  render(<Shell router={router} copy={copy.copy} push={push.push} email="owner@example.com" signingOut={options.signingOut ?? false} onSignOut={options.onSignOut ?? (() => {})} />);
-  return { worker, copy, push };
+  const places = new PlacesState({ copy: copy.copy, acts: {} as never, client: {} as never, frameOrigin: 'https://frames.test' });
+  render(<Shell router={router} copy={copy.copy} places={places} push={push.push} email="owner@example.com" signingOut={options.signingOut ?? false} onSignOut={options.onSignOut ?? (() => {})} />);
+  return { worker, copy, push, places };
 }
 
 const wideness = (width: number) => (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width, height: 800 });
@@ -116,37 +123,26 @@ afterEach(() => {
 });
 
 describe('a place', () => {
-  it('lists each Mac serving the store by its name, a sleeping one with the time of its copy and an awake one with none', () => {
+  it('draws Tasks as the Task Board of every Mac serving the store, a Mac whose copy is behind saying the time of its copy', () => {
     draw({ at: '/tasks' });
-    const rows = within(screen.getByTestId('machines')).getAllByRole('listitem');
-    expect(rows.map((row) => row.getAttribute('data-machine'))).toEqual([AWAKE.ref, ASLEEP.ref]);
-    expect(rows[0].textContent).toBe('studio');
-    expect(rows[1].textContent).toBe('laptopcopy from 3h ago');
-    // exact on a press
-    fireEvent.click(within(rows[1]).getByRole('button'));
-    expect(rows[1].textContent).not.toContain('ago');
-    expect(within(rows[1]).getByRole('button').textContent).toMatch(/^copy from .*\d/);
+    expect(document.querySelector('[data-task-board]')).not.toBeNull();
+    // the hub last heard laptop two hours ago (H7's `copyBehind`); its list of tasks is three hours old
+    expect(document.body.textContent).toContain('laptop · copy from 3');
+    expect(document.body.textContent).not.toContain('studio · copy from');
   });
 
-  it('takes the time of its own kind’s copy, and Questions lists the same Macs', () => {
+  it('draws Questions as the sheet’s overview of the same Macs, each with its own kind’s copy', () => {
     draw({ at: '/questions' });
-    expect(screen.getByText('copy from 2h ago')).toBeTruthy();
+    expect(document.body.textContent).toContain('laptop · copy from 2');
   });
 
-  it('draws a Mac as asleep only once the hub last heard it more than ten minutes ago', () => {
-    const justNow = { ...AWAKE, heard: iso(NOW - ASLEEP_MS + 30_000) };
-    const gone = { ...AWAKE, ref: 'goneRef00000000000', name: 'gone', heard: iso(NOW - ASLEEP_MS - 30_000) };
-    draw({ at: '/tasks', machines: [justNow, gone] });
-    expect(screen.getAllByRole('listitem').map((row) => row.hasAttribute('data-asleep'))).toEqual([false, true]);
-  });
-
-  it('lists the one Mac `?machine=` names, and leads back to all where it names none', () => {
-    draw({ at: `/tasks?machine=${ASLEEP.ref}` });
-    expect(screen.getAllByRole('listitem').map((r) => r.getAttribute('data-machine'))).toEqual([ASLEEP.ref]);
+  it('draws the overview of the one Mac `?machine=` names, and leads back to all where it names none', () => {
+    draw({ at: `/questions?machine=${ASLEEP.ref}` });
+    expect(document.body.textContent).toContain('laptop · copy from 2');
     cleanup();
-    draw({ at: '/tasks?machine=nobodyRef000000000' });
-    fireEvent.click(screen.getByRole('link', { name: 'All Macs' }));
-    expect(location.pathname + location.search).toBe('/tasks');
+    draw({ at: '/questions?machine=nobodyRef000000000' });
+    fireEvent.click(screen.getByRole('link', { name: 'All questions' }));
+    expect(location.pathname + location.search).toBe('/questions');
   });
 });
 
@@ -155,11 +151,29 @@ describe('wide and narrow', () => {
     draw({ at: '/questions' });
     const sidebar = screen.getByRole('navigation', { name: 'Places' });
     expect(sidebar.hasAttribute('data-fleet-sidebar')).toBe(true);
-    expect(within(sidebar).getAllByRole('link').map((l) => [l.textContent, l.getAttribute('href'), l.getAttribute('aria-current')])).toEqual([
-      ['Tasks', '/tasks', null],
+    // R35's order, less Channels, whose channels the sidebar lists below them (FV4)
+    expect(within(sidebar).getAllByRole('link').slice(0, 3).map((l) => [l.textContent, l.getAttribute('href'), l.getAttribute('aria-current')])).toEqual([
       ['Questions', '/questions', 'page'],
+      ['Tasks', '/tasks', null],
+      ['Messages', '/messages', null],
     ]);
+    expect(within(sidebar).getByRole('navigation', { name: 'Channels' })).toBeTruthy();
     expect(document.querySelector('[data-fleet-foot]')).toBeNull();
+  });
+
+  it('leads back from a task to the list as it was filtered', () => {
+    wideness(390);
+    draw({ at: `/tasks?machine=${ASLEEP.ref}` });
+    act(() => router.go({ at: 'task', machine: ASLEEP.ref, task: 't1' }));
+    const where = screen.getByRole('navigation', { name: 'Where you are' });
+    expect(within(where).getByRole('link', { name: 'Tasks' }).getAttribute('href')).toBe(`/tasks?machine=${ASLEEP.ref}`);
+  });
+
+  it('follows a filter changed beside an open task', () => {
+    const { places } = draw({ at: `/machines/${ASLEEP.ref}/tasks/t1` });
+    act(() => places.setTaskFilter(AWAKE.ref));
+    const where = screen.getByRole('navigation', { name: 'Where you are' });
+    expect(within(where).getByRole('link', { name: 'Tasks' }).getAttribute('href')).toBe(`/tasks?machine=${AWAKE.ref}`);
   });
 
   it('follows the browser’s back', () => {
@@ -174,56 +188,85 @@ describe('wide and narrow', () => {
 });
 
 describe('an address no place claims', () => {
-  it('says nothing is there and leads to Tasks', () => {
-    draw({ at: '/channels/c-1' });
+  it('says nothing is there and leads to the channels', () => {
+    draw({ at: '/machines/mini/prompts/r-1' });
     expect(screen.getByTestId('elsewhere').textContent).toContain('Nothing at this address');
-    fireEvent.click(screen.getByRole('link', { name: 'Go to Tasks' }));
-    expect(location.pathname).toBe('/tasks');
-    expect(screen.getByTestId('machines')).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Go to Channels' }));
+    expect(location.pathname).toBe('/');
+    expect(document.querySelector('[data-place]')?.getAttribute('data-place')).toBe('fleet');
+  });
+});
+
+describe('the way back (FV4’s G3)', () => {
+  it('goes where a lead came from, kept in the history entry, else to the place’s list', () => {
+    wideness(390);
+    draw({ at: '/' });
+    act(() => router.go({ at: 'questions', machine: null, channel: 'c-1' }, { address: '/channels/c-1', label: 'MAWS' }));
+    act(() => router.go({ at: 'sheet', machine: ASLEEP.ref, id: 's-1', question: null }, { address: '/channels/c-1', label: 'MAWS' }));
+    const where = screen.getByRole('navigation', { name: 'Where you are' });
+    // the words are read from the address against this copy, which holds no channel c-1: never the entry's own label,
+    // which outlives a sign-out
+    expect(where.textContent).toBe('Channel/laptop');
+    expect(within(where).getByRole('link', { name: 'Channel' }).getAttribute('href')).toBe('/channels/c-1');
+    expect(location.search).toBe('');
+    // the same address opened cold has no entry to read: its way back is its place's list
+    cleanup();
+    draw({ at: `/machines/${ASLEEP.ref}/s/s-1` });
+    expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getByRole('link', { name: 'Questions' }).getAttribute('href')).toBe('/questions');
+  });
+});
+
+describe('the numbers (R36)', () => {
+  it('are on no place at zero, and never on Channels', () => {
+    wideness(390);
+    draw({ at: '/' });
+    expect(document.querySelectorAll('[data-fleet-count]')).toHaveLength(0);
   });
 });
 
 describe('the Band', () => {
   it('shows only while the page is not connected', () => {
     const { copy } = draw({ at: '/tasks' });
-    expect(screen.queryByRole('status')).toBeNull();
+    const band = () => document.querySelector('[data-fleet-band]');
+    expect(band()).toBeNull();
     act(() => copy.setDown(true));
-    expect(screen.getByRole('status').textContent).toBe('Not connected to the hub. Fleet keeps trying, and shows what it read last.');
+    expect(band()?.getAttribute('role')).toBe('status');
+    expect(band()?.textContent).toBe('Not connected to the hub. Fleet keeps trying, and shows what it read last.');
     act(() => copy.setDown(false));
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(band()).toBeNull();
   });
 });
 
 describe('the notifications’ ask', () => {
   it('is a row at the top of the first place’s list while they are off, and nowhere else', () => {
-    draw({ at: '/tasks', push: { kind: 'off' } });
+    draw({ at: '/', push: { kind: 'off' } });
     expect(screen.getByTestId('notifications-ask').textContent).toContain(NOTIFY.ask.what);
     act(() => router.go('/questions'));
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
     cleanup();
-    draw({ at: '/tasks', push: { kind: 'needs-install' } });
+    draw({ at: '/', push: { kind: 'needs-install' } });
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
   });
 
   it('turns them on from the tap, and is not shown again', () => {
-    const { push } = draw({ at: '/tasks', push: { kind: 'off' } });
+    const { push } = draw({ at: '/', push: { kind: 'off' } });
     fireEvent.click(screen.getByRole('button', { name: 'Turn on notifications' }));
     expect(push.asked).toEqual(['enable']);
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
   });
 
   it('is shown once: Not now keeps it gone in this browser', () => {
-    const { push } = draw({ at: '/tasks', push: { kind: 'off' } });
+    const { push } = draw({ at: '/', push: { kind: 'off' } });
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
     expect(push.asked).toEqual([]);
     cleanup();
-    draw({ at: '/tasks', push: { kind: 'off' } });
+    draw({ at: '/', push: { kind: 'off' } });
     expect(screen.queryByTestId('notifications-ask')).toBeNull();
   });
 
   it('says where the ask was why turning them on did not, with a way to try again', async () => {
-    draw({ at: '/tasks', push: { kind: 'off' }, outcome: { kind: 'unsynced', why: 'refused', said: 'a member keeps at most 20 subscriptions; drop one first' } });
+    draw({ at: '/', push: { kind: 'off' }, outcome: { kind: 'unsynced', why: 'refused', said: 'a member keeps at most 20 subscriptions; drop one first' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Turn on notifications' })));
     const ask = screen.getByTestId('notifications-ask');
     expect(within(ask).getByRole('alert').textContent).toBe('Notifications: the hub refused (a member keeps at most 20 subscriptions; drop one first) · Try again');

@@ -10,7 +10,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { generateSigningKey, isSignedOrgState, signOrgState, stateHash, type OrgState } from 'org-protocol';
+import { generateSigningKey, isSignedOrgState, signOrgState, stateHash, type OrgState, type SigningKey } from 'org-protocol';
 
 const DESK_HUB = resolve(import.meta.dirname, '../../desk-hub');
 /** The org's admin, whom the hub's stand-in admits and the rig signs Access's assertion for. */
@@ -29,6 +29,8 @@ export type Admin = {
   run(args: string[]): AdminRun;
   /** The head's successor, changed by `edit` and signed by the admin's root key, accepted by the hub. */
   accept(edit: (state: OrgState) => void): Promise<void>;
+  /** The admin's device and its keys, for a spec that signs the org's successors itself (e2e/scripted.ts). */
+  keys: { device: string; channel: SigningKey; stepUp: SigningKey };
   close(): void;
 };
 
@@ -80,5 +82,5 @@ export async function rootOrg(hub: string): Promise<Admin> {
     const posted = await fetch(`${hub}/api/org/state`, { method: 'POST', headers: { ...asAdmin, 'content-type': 'application/json' }, body: JSON.stringify(await signOrgState(state, [stepUp])) });
     if (posted.status !== 201) throw new Error(`the successor was refused: ${posted.status} ${await posted.text()}`);
   };
-  return { run, accept, close: () => rmSync(scratch, { recursive: true, force: true }) };
+  return { run, accept, keys: { device: 'a1', channel, stepUp }, close: () => rmSync(scratch, { recursive: true, force: true }) };
 }

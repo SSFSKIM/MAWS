@@ -20,9 +20,10 @@ import {
   dayAfter, dayInZone, deferOutcomeProblems, msToZoneMidnight, pageTitleOf, runShellDeferrals, SET_B8, shellDeferralProblems, shellDeferrals, startNamesProblems, verdictLine, ZONES, zoneTurn,
   dismissedProblems, movedSendingProblems, newOutcomeKeys, OTHERS_DONE, OTHERS_REOPENED, runShellSteps, SET_B8_CLOSERS, sessionDoneProblems, sessionOutcomeProblems, shellDismissals, showClosedProblems, showWho, startSentenceProblems, wordsInLogProblems, type ClosedStoreTask,
   nothingMadeProblems, oneMadeKey, reopenedHistoryProblems, sessionActMadeProblems, untilRowOf,
+  B9_NOT_COPIED, b9Body, linkedSaid, notCopiedOf, PRE_LINKS_SMINOS, SET_B9,
   deliveredLine, deliveredProblems, SET_B10, showTime,
 } from './board-live';
-import { SET_DEFERS, SET_DISMISS, SET_REOPENS } from '@shared/task-board/model';
+import { SET_DEFERS, SET_DISMISS, SET_LINKS, SET_REOPENS } from '@shared/task-board/model';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
   root: '/work/maws',
@@ -125,7 +126,7 @@ describe('the run’s variables', () => {
     [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
     [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
     [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
-    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 46/],
+    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 54/],
     [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
     [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
     [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],
@@ -1221,5 +1222,44 @@ describe('B10’s step: a notice delivered, as `task show` and the card say it',
     expect(deliveredLine(delivered, 'S10', at, now, 'UTC').test('Delivered to S10 at 1:30 PM')).toBe(false);
     expect(deliveredLine(delivered, 'S10', at, Date.parse('2026-12-07T09:00:00.000Z'), 'Pacific/Honolulu').test('Delivered to S10 at 1:30 PM'), 'UTC−10, the same day').toBe(true);
     expect(deliveredLine(delivered, 'S10', at, Date.parse('2026-12-07T12:00:00.000Z'), 'Pacific/Honolulu').test('Delivered to S10 at Dec 6, 1:30 PM'), 'UTC−10, a day later').toBe(true);
+  });
+});
+
+// The Task Board's B9, M3: what both rigs' B9 steps decide without running anything
+describe('B9’s steps, shared by both rigs', () => {
+  it('runs from the links version, and names the sminos of the commit before its M1 by that commit, refusing an archive that is not it', () => {
+    expect(SET_B9).toBe(SET_LINKS);
+    expect(PRE_LINKS_SMINOS).toEqual({ version: '1.93.0', commit: expect.stringMatching(/^[0-9a-f]{40}$/), set: SET_LINKS - 1 });
+    const pluginOf = (version: unknown) => JSON.stringify({ name: 'sminos', version });
+    const manifestOf = (version: number) => JSON.stringify({ version, digest: 'c'.repeat(64) });
+    expect(olderSminosProblem(pluginOf('1.93.0'), manifestOf(10), PRE_LINKS_SMINOS)).toBeNull();
+    expect(olderSminosProblem(pluginOf('1.94.0'), manifestOf(10), PRE_LINKS_SMINOS)).toMatch(/1\.94\.0, not 1\.93\.0/);
+    expect(olderSminosProblem(pluginOf('1.93.0'), manifestOf(11), PRE_LINKS_SMINOS)).toMatch(/set’s version 11, not 10/);
+    expect(olderSminosProblem(pluginOf('1.93.0'), manifestOf(10)), 'B7’s release, unless another is named').toMatch(/not 1\.73\.0/);
+  });
+
+  it('reads §49’s lines from a command’s standard error: the copied paths, each link not copied with its reason, each copy kept', () => {
+    const assigned = [
+      'linked: copied docs/report.md (204 bytes), shots/console.png (1 KB)',
+      'linked: not copied, notes/gone.md: it could not be read (No such file or directory). Its link opens in the MAWS app only',
+      'linked: not copied, build/: it is a folder. Its link opens in the MAWS app only',
+      'linked: not copied, ~/.ssh/config: the board never copies from there. Its link opens in the MAWS app only',
+      'linked: not copied, .env: the board never copies from there. Its link opens in the MAWS app only',
+      '',
+    ].join('\n');
+    const said = linkedSaid(assigned);
+    expect(said.copied).toEqual(['docs/report.md', 'shots/console.png']);
+    expect(notCopiedOf(said)).toEqual(B9_NOT_COPIED);
+    expect(said.kept).toEqual([]);
+    expect(said.other).toEqual([]);
+    const revised = linkedSaid('key: abc\nlinked: copied /tmp/b9/clip.webm (12 KB)\nlinked: kept the copy of docs/report.md made Dec 6, 17:40: the file could not be read now (No such file or directory)\nlinked: something new\n');
+    expect(revised).toEqual({ copied: ['/tmp/b9/clip.webm'], notCopied: [], kept: ['docs/report.md'], other: ['linked: something new'] });
+  });
+
+  it('writes the first task’s body with the picture, and without it for the sweep’s revise', () => {
+    expect(b9Body()).toContain('![the console](shots/console.png)');
+    expect(b9Body(false)).not.toContain('shots/console.png');
+    for (const [path] of B9_NOT_COPIED) expect(b9Body(false)).toContain(`(${path})`);
+    expect(b9Body(false)).toContain('(docs/report.md#L3)');
   });
 });

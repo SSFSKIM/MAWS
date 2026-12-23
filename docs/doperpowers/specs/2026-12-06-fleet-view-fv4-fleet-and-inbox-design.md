@@ -11,8 +11,9 @@ After FV4 the owner opens Fleet on a phone and lands on their channels: each cha
 ## Progress
 
 - [x] (2026-12-06) Written under the composite's approval, with the owner's look (R35 to R38) and their three answers of the same day (G6, G8, G9); one architectural review (`doperpowers:adversarial-reviewer`, nine findings, all folded).
-- [ ] M1, the fleet. M2, the inbox.
-- [ ] M3, the sitting and the switch-on; whole-branch review.
+- [x] (2026-12-07) M1, the fleet. M2, the inbox. Built on branch `fleet-view-fv4`; the package suite (`src/renderer/src/fleet/fleet.test.tsx`), the pure readings (`src/shared/fleet/readings.test.ts`) and the browser walk (`apps/fleet-web/e2e/fleet.spec.ts`).
+- [x] (2026-12-07) Of M3: the sitting's steps in `apps/fleet-web/deploy/README.md`; each accepted limit in `docs/tech-debt-tracker.md`; the whole-branch review at high and its one re-review, their fix-now findings fixed.
+- [ ] M3's rest, the owner's: staging deployed, the sitting (Acceptance 9), then the switch-on.
 
 ## Design
 
@@ -46,7 +47,7 @@ A lead from a channel or a thread carries where it came from in the history entr
 
 ### G4. The shell
 
-- **Numbers (R36).** A place's number counts what that place lists (open questions, blocking tasks, unread conversations), since it must equal the rows the owner finds there. The icon's number is the hub's, which counts private sessions' items too, so the two can differ by those.
+- **Numbers (R36).** A place's number counts what that place lists (open questions, blocking tasks, unread conversations), since it must equal the rows the owner finds there. The icon's number is the hub's, summed from what each Mac's lists say waits.
 - **The icon.** The page sets the badge from the member's read of their count when it opens, at each feed frame and at each whole re-read, since a change of a kind's `waits` alone sends no frame. A null answer leaves the badge as it is. A read begun under one member publishes nothing once a retirement (a sign-out or another account, in any tab) has begun: the write follows FV1's ordering in `apps/fleet-web/src/push/push.ts`, under the draw lock and only while the retirement epoch it began in stands.
 - **What the count leaves out.** Where the copy lists a Mac that does not sync its tasks or its questions, the foot of that place's list names it: "‹Mac› does not sync its tasks to Fleet, so they are not here or in the icon's count."
 - Messages names `message` among its push kinds, so FV1's registration lists it at the next start with no new ask (R37 ruled which messages notify).
@@ -57,7 +58,7 @@ A lead from a channel or a thread carries where it came from in the history entr
 - Unread is the store's: a stream whose last number is past the member's mark. A stream of the owner's own replies (G8) is never unread and counts nowhere.
 - "Needs you" stands on a row while an unread message of it has an ask: by H5's own reader (`messageNotice`) over a body, the rule the push uses, never a second parser.
 - A message too large to send arrives as a stub, a title and a state with no text (H5's Bounds). It keeps its place in its stream, its body labelled as not available here, and takes "Needs you" only where its envelope carries the notice.
-- A private count is of messages, not of threads (H5's MS7): "‹n› messages on ‹Mac›, from private sessions".
+- A private session's messages are here like any other's (the hosted store's section 6, 2026-12-22); no line counts what is not sent, since nothing is held back.
 
 ### G6. What makes a message read
 
@@ -127,4 +128,10 @@ On Fleet Web in a browser, narrow and wide, with machine A calling and machine B
 
 ## Outcomes & Retrospective
 
-Pending.
+**What landed (2026-12-07).** The package `src/renderer/src/fleet/` with its pure readings in `src/shared/fleet/` (the fleet, the inbox, an act's and a reply's standing, the lines the page signs), mounted on Fleet Web by `apps/fleet-web/src/places/fleet/` with the shell's new order, trail and way back, the channel cuts of Tasks and Questions, the numbers, the badge (`apps/fleet-web/src/push/badge.ts`) and `message` among the push kinds. Acceptance 1 to 7 are walked in the browser at 390 and 1280 pixels against two scripted machines; 8 is the package suite with a local part beside a store part and its no-`apps/` import check; 9, the sitting, is the owner's and open. Neither switch was turned on and nothing was deployed.
+
+**What the build settled that this document left open.** An inbox row draws "Needs you" and no severity mark. The root of every place draws no trail. A channel's words count its questions, its unread conversations and its open tasks, with the blocking mark where one blocks. A pin goes to the machine that carries the channel's log where it is the pinned one, else to a member's; pins need a door of any set, thread acts set 3 (G10). The composer refuses a reply of whitespace alone, stricter than the door. Math is drawn as on every other surface: KaTeX's output is parsed into elements, never inserted as HTML, so it is no sink under G7 (the branch review's finding that it was is overturned at landing, with the sheet's and the store's holders). sminos's `duplicate` and `withheld` request states read as not carried out, in their own words.
+
+**Review.** The whole-branch review at high found six P1s and sixteen P2s; its re-review three P1s and eight P2s on the fixes. All were fixed but four, shipped and logged in the tracker with their reasons. The accepted limits of G5 to G10 are there too.
+
+**Retrospective.** One of the review's P1s was the spec's own words carried further than the build first carried them (G9's evidence for a new send); one, math under G7, was carried too far and was undone at landing, since KaTeX's output never reaches an HTML sink; and one was a contract read without its producer: the meaning of a request's `duplicate` lives in sminos's channel words, not in FV2's schema.

@@ -11,7 +11,7 @@ import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
 import { attach, checked, EMPTY_BOARD_MEMORY, EMPTY_TASK_MEMORY, staged, type BoardMemory } from './memory';
 import { keptMemory, useKeptMemory } from './test-support/kept-memory';
-import { TaskBoard, type TaskBoardProps } from './TaskBoard';
+import { TaskBoard, type OneBoardProps } from './TaskBoard';
 import { PIN_LIST, pinTask } from './test-support/pin';
 import { deferDays, weekdayOf } from './words';
 
@@ -69,7 +69,7 @@ const snapshot = (tasks: BoardTask[], seq = 3, set?: number): BoardRead => ({ ok
 
 // A surface: the memory (kept as a surface's store keeps it), the chosen task and the view kept outside the board, the card drawn from the snapshot (or the
 // closed tasks), with that read's `set`
-function Surface(props: Partial<TaskBoardProps> & { host: TaskBoardHost; board: BoardRead | null; chosen?: string | null; memory?: BoardMemory; view?: BoardView }) {
+function Surface(props: Partial<OneBoardProps> & { host: TaskBoardHost; board: BoardRead | null; chosen?: string | null; memory?: BoardMemory; view?: BoardView }) {
   const [kept] = useState(() => keptMemory(props.memory ?? EMPTY_BOARD_MEMORY));
   const memory = useKeptMemory(kept);
   const [chosen, setChosen] = useState<string | null>(props.chosen ?? null);
@@ -764,6 +764,23 @@ describe('the card (K7, K11, K13, K14) and the tags (K17)', () => {
     expect(screen.getByRole('tab', { name: 'Closed' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('Open pressed before the chosen card is read stays when the card reads closed (MAWS ticket 1069); one chosen with no press shows Closed (P17)', async () => {
+    wide();
+    const done = pinTask({ id: 't8', state: 'done', updated: false, closed: { how: 'done', seq: 4, at: '2026-11-27T16:40:00.000Z', text: '' } });
+    const selected = () => screen.getByRole('tab', { selected: true }).textContent;
+    const pressed = render(<Surface host={recordingHost()} board={snapshot(TASKS)} chosen="t8" />);
+    expect(selected(), 'no card read yet: Open, the default').toMatch(/^Open/);
+    await userEvent.click(screen.getByRole('tab', { name: /^Open/ }));
+    pressed.rerender(<Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([done], 4)} chosen="t8" />);
+    expect(cardOf('t8').querySelector('[data-task-closing="done"]'), 'the card reads closed').not.toBeNull();
+    expect(selected(), 'the press stands').toMatch(/^Open/);
+    pressed.unmount();
+
+    const unpressed = render(<Surface host={recordingHost()} board={snapshot(TASKS)} chosen="t8" />);
+    unpressed.rerender(<Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([done], 4)} chosen="t8" />);
+    expect(selected(), 'no press: the card’s own tab').toBe('Closed');
+  });
+
   it('the row of the card an address chose, pressed under Open, keeps Open when its task closes (P17)', () => {
     wide();
     const { rerender } = render(<Surface host={recordingHost()} board={snapshot(TASKS)} chosen="t4" />);
@@ -804,7 +821,7 @@ it('the Closed tab: a filter no closed task meets says so (K25); a read not had 
   wide();
   const closed = (id: string, tags: string[] = []) => pinTask({ id, tags, state: 'done', updated: false, closed: { how: 'done', seq: 5, at: '2026-11-27T16:40:00.000Z', text: '' } });
   const keys: BoardView = { ...DEFAULT_BOARD_VIEW, closed: { ...DEFAULT_BOARD_VIEW.closed, filters: { project: null, class: null, tag: 'keys' } } };
-  const view = (more: Partial<TaskBoardProps>) => <Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([closed('t2')], 8)} chosen="t4" view={keys} {...more} />;
+  const view = (more: Partial<OneBoardProps>) => <Surface host={recordingHost()} board={snapshot(TASKS)} closed={snapshot([closed('t2')], 8)} chosen="t4" view={keys} {...more} />;
   const { rerender } = render(view({}));
   fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
   expect(document.querySelector('[data-task-list-note="no-match"]')!.textContent).toBe('No task matches.Show all');

@@ -9,6 +9,8 @@
 //   --heartbeat-ms <n>  a machine connection's heartbeat (default 2000; the deployed hub's is 15000): it bounds how long
 //                   a dropped machine stays online here
 //   --state <dir>   where state is kept (default apps/desk-hub/.wrangler); a suite passes a directory of its own
+//   --assets <dir>  the built web app the Worker serves (default: DESK_HUB_ASSETS where set, which a suite sets around
+//                   a harness that starts this runner, e2e:cross-build's earlier desk-web; else the config's apps/desk-web/dist)
 //
 // State survives restarts: the Worker's objects in <state>/state (wrangler's), the stand-in's signing key and the
 // service tokens it minted in <state>/standin.json, the hub's VAPID key in <state>/vapid.json. Delete the directory to
@@ -25,7 +27,7 @@ import { AccessStandin, IDENTITY_HEADER, type StandinState } from './standin.ts'
 
 const app = resolve(import.meta.dirname, '..');
 const { values } = parseArgs({
-  options: { port: { type: 'string', default: '8747' }, user: { type: 'string', default: 'owner@example.com' }, state: { type: 'string', default: join(app, '.wrangler') }, 'heartbeat-ms': { type: 'string', default: '2000' } },
+  options: { port: { type: 'string', default: '8747' }, user: { type: 'string', default: 'owner@example.com' }, state: { type: 'string', default: join(app, '.wrangler') }, 'heartbeat-ms': { type: 'string', default: '2000' }, assets: { type: 'string', default: process.env.DESK_HUB_ASSETS ?? '' } },
 });
 const stateDir = resolve(values.state);
 const port = Number(values.port);
@@ -99,6 +101,7 @@ const wrangler = spawn(
     '--persist-to',
     join(stateDir, 'state'),
     '--show-interactive-dev-session=false',
+    ...(values.assets ? ['--assets', resolve(values.assets)] : []), // the config's routing (run_worker_first, the fallback) stands
     ...Object.entries(vars).flatMap(([name, value]) => ['--var', `${name}:${value}`]),
   ],
   { cwd: app, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } },

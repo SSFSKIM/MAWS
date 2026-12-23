@@ -77,6 +77,21 @@ export function readSample(procs: readonly { pid: number; role: string }[], at: 
 }
 
 /**
+ * The machine's cores alone, every `everyMs`, the last ten minutes kept (DL-65): before an arm launches there is no scene
+ * to sample, so the wait for quiet before it reads every busy core as other work.
+ */
+export function startMachineMeter(everyMs = 5_000) {
+  const samples: Sample[] = [];
+  const read = () => {
+    samples.push({ at: Date.now(), window: null, procs: [], machine: cpuTimes() });
+    if (samples.length > (10 * 60_000) / everyMs) samples.shift();
+  };
+  read();
+  const timer = setInterval(read, everyMs);
+  return { samples, stop: () => clearInterval(timer) };
+}
+
+/**
  * The sampler: every `everyMs` a sample of the tree into `file` (samples.jsonl) and memory, labelled with the window
  * `current()` names, and every 30 s the machine's load. A reading that fails is said in the samples by its step and a
  * controlled code (load-failure.ts), never thrown, so a process that exits between the table and the reader does not end
@@ -129,6 +144,18 @@ export function startSampler(o: { app: () => ElectronApplication | null; root: s
     processes: async () => {
       const app = o.app();
       return app === null ? [] : listed(app);
+    },
+    /**
+     * One sample now of the tree as it is listed now, labelled `window` rather than the current window, kept and written
+     * as the period's are, and answered (perf-under-load DL-67: the sample after `cool`'s collection). Null with no app.
+     */
+    take: async (window: string): Promise<Sample | null> => {
+      const app = o.app();
+      if (app === null) return null;
+      const sample = readSample(await listed(app), Date.now(), window);
+      samples.push(sample);
+      appendFileSync(o.file, `${JSON.stringify({ arm: o.arm, ...sample })}\n`);
+      return sample;
     },
     /** Read only these processes, asking main nothing, until unpinned (null). */
     pin: (procs: { pid: number; role: string }[] | null) => {

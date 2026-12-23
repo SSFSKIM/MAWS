@@ -139,9 +139,9 @@ export type StoreView = {
   /** The inbox (store-inbox.ts): each press's row, its text while it is open, and each upload. */
   presses: Array<{ key: string; member: string; state: string; press: string | null; lines: string[]; answer: string | null; goes: number | null }>;
   uploads: Array<{ member: string; sha256: string; held: number }>;
-  /** The notices' ledger (store-notices.ts): each id with the record it was met on (null for a private count's), and
-   * the kinds that have their baseline. */
-  notices: Array<{ kind: string; notice: string; record: string | null }>;
+  /** The notices' ledger (store-notices.ts): each id with the record it was met on, and the
+   * kinds that have their baseline. */
+  notices: Array<{ kind: string; notice: string; record: string }>;
   baselines: string[];
   now: number;
   alarm: number | null;
@@ -672,7 +672,7 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     },
     /** Makes a machine's ref object throw from its next `times` calls of `method` (`relayRevoke`, `relayState`,
      * `relayProjects`). */
-    async relayFault(ref: string, method: 'relayRevoke' | 'relayState' | 'relayProjects', times: number) {
+    async relayFault(ref: string, method: 'relayRevoke' | 'relayState' | 'relayProjects' | 'relayPresence' | 'relayCerts', times: number) {
       await seam('MACHINE', `ref:${ref}`, RELAY_FAULT_PATH, { method, times });
     },
     /** Makes a machine's ref object refuse `relayProjects` as one of the build before projects records (`'projects'`),

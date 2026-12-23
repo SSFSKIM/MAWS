@@ -26,7 +26,7 @@
 // fixture never recorded ends the replay as a mismatch: the reason on stderr and exit 1. An `end_session` and the end of
 // stdin end it with 0, SIGTERM with the signal, as the engine does.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -120,7 +120,10 @@ if (inbox !== undefined && inboxSession !== undefined) {
     });
   });
   server.listen(socket, () => {
-    writeFileSync(record, JSON.stringify({ pid: process.pid, sessionId: inboxSession, messagingSocketPath: `uds:${socket}` }));
+    // Written beside the record dir and renamed in, so a reader polling sessions/ never parses a half-written record.
+    const draft = join(inbox, `${process.pid}.json.draft`);
+    writeFileSync(draft, JSON.stringify({ pid: process.pid, sessionId: inboxSession, messagingSocketPath: `uds:${socket}` }));
+    renameSync(draft, record);
   });
   server.unref();
   process.on('exit', () => {

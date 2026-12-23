@@ -348,8 +348,36 @@ function oneLine(text: string): string {
 
 const baseName = (path: string) => path.split(/[/\\]/).filter((part) => part !== '').at(-1) ?? path;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// `recipientName`: a MessageAgent recipient by the name its @ address ends in (its log, project or channel left out),
+// a cross-session subagent (`@<log>/<session uuid>.<agent id>`) as `subagent <agent id>`, quotes dropped; a local name
+// as written.
+function recipientName(raw: string): string {
+  const to = raw.trim();
+  if (!to.startsWith('@')) return to;
+  const path = to.slice(1).replace(/"/g, '');
+  const last = path.slice(path.lastIndexOf('/') + 1);
+  const dot = last.indexOf('.');
+  if (dot > 0 && UUID.test(last.slice(0, dot))) return `subagent ${last.slice(dot + 1)}`;
+  return last === '' ? to : last;
+}
+
+// `messageLine`: a broadcast and a note in a log say so, each a single address; a message names its recipients.
+function messageLine(to: string | undefined): string | undefined {
+  if (to === undefined) return undefined;
+  const one = to.trim();
+  if (one === '@all') return 'Broadcast to the project';
+  if (one === '@org') return 'Broadcast to the org';
+  if (one === '@here') return 'Broadcast to this machine';
+  if (one === '@log') return 'Note in the project log';
+  const scoped = /^@"?([^/"]+)"?\/(all|log)$/.exec(one);
+  if (scoped !== null) return scoped[2] === 'all' ? `Broadcast to ${scoped[1]}` : `Note in ${scoped[1]}'s log`;
+  return `Message to ${to.split(', ').map(recipientName).join(', ')}`;
+}
+
 // `lineFor`: the call's line by its tool, or undefined where the input lacks what the line is made of.
-function lineFor(tool: string, field: (name: string) => string | undefined): string | undefined {
+function lineFor(tool: string, field: (name: string) => string | undefined, listField: (name: string) => string | undefined): string | undefined {
   switch (tool) {
     case 'Bash':
       return field('description') ?? field('command')?.trim().split('\n')[0];
@@ -372,6 +400,30 @@ function lineFor(tool: string, field: (name: string) => string | undefined): str
       const [to, summary] = [field('to'), field('summary')];
       return to === undefined ? undefined : summary === undefined ? `Message to ${to}` : `Message to ${to}: ${summary}`;
     }
+    case 'MessageAgent':
+      return messageLine(listField('to'));
+    case 'SpawnThread': {
+      const [name, host, prompt] = [field('name'), field('host'), field('prompt')];
+      if (name !== undefined && host !== undefined) return `Spawn ${name} on ${host}`;
+      if (name !== undefined) return `Spawn ${name}`;
+      if (host !== undefined) return `Spawn thread on ${host}`;
+      return prompt === undefined ? undefined : 'Spawn thread';
+    }
+    case 'AgentRegistry': {
+      const scope = listField('scope');
+      return scope === undefined ? 'List agents' : `List agents (${scope})`;
+    }
+    case 'ListEnv':
+      return 'List hosts';
+    case 'SearchThreads': {
+      const query = field('query');
+      return query === undefined ? undefined : `Search threads "${query}"`;
+    }
+    case 'StopThread': {
+      const target = field('target');
+      if (target === undefined) return undefined;
+      return field('mode') === 'retire' ? `Retire ${target}` : `Halt ${target}`;
+    }
     case 'Skill': {
       const skill = field('skill');
       return skill === undefined ? undefined : `Skill ${skill}`;
@@ -387,11 +439,19 @@ function lineFor(tool: string, field: (name: string) => string | undefined): str
 
 /** One tool call as one line, from the call's name and raw input (`lineOf`); MAWS's own caption of the call is not used. */
 export function lineOf(tool: string, input: unknown): string {
+  const raw = (name: string) => (typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[name] : undefined);
   const field = (name: string) => {
-    const value = typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[name] : undefined;
+    const value = raw(name);
     return typeof value === 'string' && value.trim() !== '' ? value : undefined;
   };
-  return oneLine(lineFor(tool, field) ?? tool);
+  const listField = (name: string) => {
+    const value = raw(name);
+    if (typeof value === 'string') return value.trim() !== '' ? value : undefined;
+    if (!Array.isArray(value)) return undefined;
+    const parts = value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim());
+    return parts.length > 0 ? parts.join(', ') : undefined;
+  };
+  return oneLine(lineFor(tool, field, listField) ?? tool);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

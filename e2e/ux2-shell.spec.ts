@@ -466,7 +466,11 @@ test('U8b (A5): the side column remembers a reading tool’s width and any other
   await openSurface(page, 'Background');
   await expect(resizer, 'Background at 400 the next time').toHaveAttribute('aria-valuenow', '400');
 
+  // Ticket 1188: a show hands the keyboard to the tool two frames later unless a key or pointer press comes first
+  // (`focusShown`, panel/SurfaceRow.tsx), and `focus()` is neither, so the resizer is focused once the hand-over has landed.
+  await expect.poll(() => surface(page, 'background').evaluate((element) => element.contains(document.activeElement)), { message: 'the show handed Background the keyboard' }).toBe(true);
   await resizer.focus();
+  await expect(resizer).toBeFocused();
   await page.keyboard.press('Enter'); // the reset: automatic again
   await expect(resizer).toHaveAttribute('aria-valuenow', '360');
   await expect.poll(() => layout(page, 'panelTools.widths')).toEqual({ version: 1, wide: 820, narrow: null });

@@ -21,9 +21,10 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { parse } from 'acorn';
 import { guardedEntryProblems, loadsOf, runPathOf } from '../../test/support/guarded-entry';
 import { mapStack } from '../../scripts/map-stack.mjs';
+import { buildIdOf } from './supervisor-files';
 import { describe, expect, it } from 'vitest';
 // P5 O10 start
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -54,6 +55,60 @@ describe.skipIf(chunk === null)('the built engine-host chunk', () => {
     expect(required.filter((name) => !allowed(name))).toEqual([]);
   });
 });
+
+// Stored index start (docs/doperpowers/specs/2026-12-19-stored-index-design.md, SB-6a): a checkpoint loads only under
+// the build identity that wrote it, `buildIdOf` of the engine host's entry, a hash of that one file. That covers the
+// checkpoint's code (its producers, readers, codecs, the mapping, the service logic, the defines) because the entry is
+// the engine host's whole program: the suite above holds it to loading nothing but Node's builtins, at start or deferred,
+// and its one worker runs text the entry assembles (the search worker's suite below). Here, that the identity is the hash
+// of exactly that file, and that the file's source map lists every module of the fold's trees the engine host's graph
+// reaches. The graph is the source's own (esbuild's, from the engine host's index.ts, counting only the modules it keeps
+// code from), so a module the store or the checkpoint adds is held here as soon as something wires it, unchanged.
+const ROOT = resolve(__dirname, '../..');
+const FOLD_TREES = /^src\/engine-host\/(fs\/[^/]+|store\/index-store)\.ts$/;
+const FOLD_CORE = [
+  ...['service', 'follow', 'chain-follower', 'backfill', 'transcript-index', 'index-form', 'row-columns', 'history-lookups',
+    'fold-checkpoint', 'prefix-digest', 'checkpoint-bytes', 'stored-index'].map((name) => `src/engine-host/fs/${name}.ts`),
+  'src/engine-host/store/index-store.ts',
+];
+
+async function foldModules(): Promise<string[]> {
+  const { build } = await import('esbuild');
+  const built = await build({
+    absWorkingDir: ROOT,
+    entryPoints: ['src/engine-host/index.ts'],
+    bundle: true,
+    write: false,
+    metafile: true,
+    platform: 'node',
+    format: 'cjs',
+    outfile: join(tmpdir(), 'maws-fold-graph.js'),
+    logLevel: 'silent',
+    packages: 'external',
+    alias: { '@shared': resolve(ROOT, 'src/shared'), '@artifacts': resolve(ROOT, 'src/artifacts') },
+    define: { __MAWS_HARNESS_BUILD__: 'false' },
+    // a Vite import query (`?asset`, `?modulePath`) is a file the build emits, never part of this graph
+    plugins: [{ name: 'vite-queries', setup: (on) => on.onResolve({ filter: /\?/ }, (args) => ({ path: args.path, external: true })) }],
+  });
+  const [output] = Object.values(built.metafile.outputs);
+  return Object.entries(output!.inputs).flatMap(([file, { bytesInOutput }]) => (bytesInOutput > 0 && FOLD_TREES.test(file) ? [file] : []));
+}
+
+describe.skipIf(chunk === null || !existsSync(`${ENGINE}.map`))('the stored index’s build identity (SB-6a)', () => {
+  it('is the hash of the built engine-host entry alone', () => {
+    expect(buildIdOf(ENGINE!)).toBe(createHash('sha1').update(readFileSync(ENGINE!)).digest('hex').slice(0, 16));
+  });
+
+  it('hashes a file that holds every module of the fold the engine host reaches', async () => {
+    const map = JSON.parse(readFileSync(`${ENGINE}.map`, 'utf8')) as { sources: string[] };
+    const bundled = new Set(map.sources.map((source) => relative(ROOT, resolve(dirname(ENGINE!), source))));
+    expect(bundled).toContain('src/engine-host/index.ts');
+    const fold = await foldModules();
+    expect(fold).toEqual(expect.arrayContaining(FOLD_CORE));
+    expect(fold.filter((file) => !bundled.has(file))).toEqual([]);
+  });
+});
+// Stored index end
 
 // P5 O2 M5 start
 const MAWSD = join(OUT, 'mawsd.js');
@@ -463,7 +518,8 @@ describe.skipIf(!existsSync(OUT))('the built main, host and preload files', () =
 // file reads back to the line it came from (scripts/map-stack.mjs): here the engine host's own refusal, thrown by its
 // built bundle run without MAWS_USER_DATA.
 describe.skipIf(chunk === null)('the built main files, minified', () => {
-  it('carry no comment but a legal one and their map\u2019s link, and each has its map beside it', () => {
+  // it parses every built main file: about 2 s, and past the default 5 s on a slow hosted runner
+  it('carry no comment but a legal one and their map\u2019s link, and each has its map beside it', { timeout: 30_000 }, () => {
     const files = readdirSync(OUT, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith('.js'));
     for (const name of files) {
       const comments: string[] = [];

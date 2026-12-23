@@ -9,6 +9,7 @@ import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId, TaskId } f
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { longTranscript as transcript, turnLines, LONG_SESSION as SESSION, LONG_DIR as DIR } from '../../../test/support/long-transcript';
+import { oracleFollow } from '../../../test/support/oracle-follow';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { agentSlice, QuietFollow, UNKNOWN_CURSOR } from './follow';
 import { FsService, type InterestSource } from './service';
@@ -32,7 +33,7 @@ describe('a long transcript is read in windows', () => {
   });
 
   const SMALL: WindowBudget = { soft: 6 * 1024, hard: 64 * 1024 }; // about four of the turns above
-  const start = async (options: { reconcileMs?: number; releaseMs?: number } = {}) => {
+  const start = async (options: { reconcileMs?: number; releaseMs?: number; oracle?: typeof oracleFollow } = {}) => {
     service = new FsService({
       paths: fixture.paths,
       emit: (name, payload) => {
@@ -386,7 +387,12 @@ describe('a long transcript is read in windows', () => {
     };
     const FOLLOWED = [{ appSessionId: APP, agentId: null }];
 
-    it('lets a quiet follow go once its session has been unshown for the release time, in interest or not; shown again, its first page follows it again', async () => {
+    // The history follow's rest (the transcript index's spec, M2): awake, dormant or waking
+    const restOf = (fs: FsService) => [...(fs as unknown as { follows: Map<string, { follow: { rest: string } }> }).follows.values()].map(({ follow }) => follow.rest);
+
+    // The transcript index, M2 (its spec, Design §6): released while its tab stays open, the quiet follow keeps its index
+    // dormant; it is stopped once its session leaves interest
+    it('keeps a quiet follow dormant once its session has been unshown for the release time in a tab, and stops it once out of interest; shown again, it wakes', async () => {
       await fixture.addTranscript(DIR, SESSION, transcript(4));
       const fs = await start({ reconcileMs: 20, releaseMs: 150 });
       const interest = source([APP], [APP]);
@@ -395,24 +401,44 @@ describe('a long transcript is read in windows', () => {
       const kinds = () => [...(fs as unknown as { follows: Map<string, { follow: object }> }).follows.values()].map(({ follow }) => follow.constructor.name);
       expect(kinds()).toEqual([QuietFollow.name]); // named apart in a heap snapshot's owners
       await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(fs.state().followed).toEqual(FOLLOWED); // shown: kept
+      expect(restOf(fs)).toEqual(['awake']); // shown: kept awake
       interest.set({ shown: [] }); // its tab stays open, another tab is in front
       await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(fs.state().followed).toEqual(FOLLOWED); // within the release time
+      expect(restOf(fs)).toEqual(['awake']); // within the release time
+      await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['dormant']);
+      expect(fs.state().followed).toEqual(FOLLOWED); // its index kept
+      interest.set({ shown: [APP] }); // switched back: it wakes, and its first page is answered from its index
+      expect((await fs.eventsSnapshot(APP, null, {}, true)).events.length).toBeGreaterThan(0);
+      await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['awake']);
+      interest.set({ shown: [] });
+      await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['dormant']);
+      interest.set({ interest: [] }); // its tab closed: the dormant index goes
       await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual([]);
       expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]); // quiet to the end
-      interest.set({ shown: [APP] }); // switched back: the first page follows it again, as a first page does
+      interest.set({ interest: [APP], shown: [APP] }); // opened again: the first page follows it again, as a first page does
       expect((await fs.eventsSnapshot(APP, null, {}, true)).events.length).toBeGreaterThan(0);
-      expect(fs.state().followed).toEqual(FOLLOWED);
-      await new Promise((resolve) => setTimeout(resolve, 300));
       expect(fs.state().followed).toEqual(FOLLOWED);
     });
 
     // M12's review: a transcript that stays mounted while it is unshown (the board covering the main area, a minimised
-    // window) asks for no first page when it is shown again, so the follow comes back ahead of the reader's next page
-    it('starts a released quiet follow again as soon as its session is shown, with no page asked', async () => {
+    // window) asks for no first page when it is shown again, so the follow comes back ahead of the reader's next page: a
+    // dormant one wakes (M2), and one let go (no index: test support's oracle) is followed again
+    it('wakes a dormant quiet follow as soon as its session is shown, with no page asked', async () => {
       await fixture.addTranscript(DIR, SESSION, transcript(4));
       const fs = await start({ reconcileMs: 20, releaseMs: 150 });
+      const interest = source([APP], [APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.set({ shown: [] });
+      await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['dormant']);
+      interest.set({ shown: [APP] }); // shown again; no page is asked
+      await expect.poll(() => restOf(fs), { timeout: 2000, interval: 20 }).toEqual(['awake']);
+      expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]);
+    });
+
+    it('starts a released quiet follow that kept no index again as soon as its session is shown, with no page asked', async () => {
+      await fixture.addTranscript(DIR, SESSION, transcript(4));
+      const fs = await start({ reconcileMs: 20, releaseMs: 150, oracle: oracleFollow });
       const interest = source([APP], [APP]);
       fs.watchInterest(interest.value);
       await fs.eventsSnapshot(APP, null, {}, true);

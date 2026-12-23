@@ -19,6 +19,10 @@
 // so a change to a stored form alone, which takes no WIRE_MINOR bump, is checked against the build the machines run; the
 // spec skips its wire-skew assertions for such a pair, and stderr says `equal wire: stored forms only`. Never the tested
 // commit itself, and never under --peer, which maps to a first-parent master state rather than a named build.
+// One case names the tested commit itself (perf-under-load DL-67): `--peer-exact <the tested commit>` beside
+// PEER_NAMED_E2E groups alone runs the load scene's A/B/A of that build against itself, which measures the comparison's
+// own noise. No other build is checked, so it needs no master state; a PEER_E2E group beside it would check a build
+// against itself and pass vacuously, and is refused as before.
 // Usage: node scripts/ci-gate-peer.mjs --git-dir <dir> --sha <commit> [--peer <ref>|none | --peer-exact <ref>] [--gates <list>]
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -57,10 +61,13 @@ export function resolvePeer({ git, sha, peer, peerExact = '', gates = '' }) {
   // `all` remains the plan's default set, not an explicit request for any one peer group.
   const asked = gates.split(/[\s,]+/).filter((gate) => gate.startsWith('e2e:'));
   let groups = [];
+  let named = new Set();
   if (asked.length > 0) {
     try {
       const env = workflowEnv(git('show', `${sha}:.github/workflows/gate.yml`));
-      const peers = new Set([env.PEER_E2E, env.PEER_NAMED_E2E].flatMap((list) => (list ?? '').split(/[\s,]+/)).filter(Boolean).map((group) => `e2e:${group}`));
+      const listed = (list) => (list ?? '').split(/[\s,]+/).filter(Boolean).map((group) => `e2e:${group}`);
+      named = new Set(listed(env.PEER_NAMED_E2E));
+      const peers = new Set([...listed(env.PEER_E2E), ...named]);
       groups = asked.filter((gate) => peers.has(gate));
     } catch (error) {
       say(`cannot read the tested tree's peer groups: ${error.message}`);
@@ -107,6 +114,11 @@ export function resolvePeer({ git, sha, peer, peerExact = '', gates = '' }) {
     if (wireAt(git, base) === null) {
       say(`the peer ${base.slice(0, 8)} (${how}) has no ${MANIFEST}`);
       return { trailers: [], notes, status: 2 };
+    }
+    // The tested commit against itself (see the header): the named-peer groups alone, on any commit
+    if (exact && base === sha && groups.length > 0 && groups.every((group) => named.has(group))) {
+      say(`peer ${base} is the tested commit itself (${how}): ${groups.join(', ')} run this build against itself; wire ${wire}`);
+      return { trailers: [`Peer: ${base}`, `Peer-Wire: ${wire}`, `Wire: ${wire}`], notes, status: 0 };
     }
   }
   // Explicit peers need the current master ancestry too, not only the default merge-base selection.

@@ -59,7 +59,7 @@ describe('installing a release', () => {
     expect(readFileSync(join(target, 'out', 'main', 'mawsd.js'), 'utf8')).toBe('// mawsd aaaaaaaa\n');
     expect(lstatSync(join(target, 'runtime', 'bin', 'node')).mode & 0o111).not.toBe(0);
     expect(existsSync(join(target, 'node_modules', 'zod', 'package.json'))).toBe(true);
-    expect(releaseProgram(home)).toEqual({ runtime: join(releasesRoot(home), 'current', 'runtime', 'bin', 'node'), entry: join(releasesRoot(home), 'current', 'out', 'main', 'mawsd.js') });
+    expect(releaseProgram(home)).toEqual({ runtime: join(releasesRoot(home), 'current', 'runtime', 'bin', 'node'), entry: join(releasesRoot(home), 'current', 'out', 'main', 'mawsd.js'), electron: false }); // MAWS #1048: the pinned Node, which takes no --no-memory-pool
     expect(releasesRoot(home)).toBe(join(home, '.local', 'share', 'maws', 'mawsd'));
   });
 

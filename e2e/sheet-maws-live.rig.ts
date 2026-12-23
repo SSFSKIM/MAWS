@@ -11,7 +11,7 @@
 //   SHEET_LIVE_ENGINE=<the engine the owner runs> SHEET_LIVE_OUT=<a new directory outside the repository> \
 //   [SHEET_LIVE_FEATURES=<a feature-gate cache for the scratch config>] [SHEET_LIVE_GATEWAY=<the real model's Messages API,
 //   else the relay's loopback address>] SHEET_LIVE_CAP_USD=<the run's budget, at most 0.5> [SHEET_LIVE_KEEP=1] \
-//     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts [-g '\[c9-html\]']
+//     pnpm exec playwright test --config e2e/sheet-maws-live.config.ts [-g '\[c9-html\]' | -g '\[c9-video\]']
 //
 // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, E16) adds the `[c9-html]` scene, a
 // session of its own on the real model that rests on no scene before it: `-g '\[c9-html\]'` runs it alone (the world
@@ -19,10 +19,23 @@
 // in the app and then on a page paired to the same scratch machine, which needs `pnpm --filter sheet-page build` and
 // Playwright's Chromium. Before its first paid request a preflight shows the gateway serves the model the guard's price is
 // for (e2e/support/sheet-live.ts's GUARD_BOUND says what the cap then bounds), and a request the guard refuses fails it.
+// Track V's M8 adds the `[c9-video]` scene, likewise a session of its own (`-g '\[c9-video\]'` runs it alone): before its
+// first paid request it reads SHEET_LIVE_ENGINE's build and the loaded plugin's VIDEO_ROUTE_BUILDS (2.1.337 its first),
+// and stops, having spent nothing, where the build is not on the list.
 //
-// Every scene but 12 and 13 is answered by the scripted model (e2e/support/model-stub.ts's script, below), so it spends
-// nothing and every request the model was sent is on record; 12 and 13 go on to the gateway's real model under the
-// smallest model and the run's cap, each request priced from its own usage numbers. Every directory the run makes is
+// Every scene but 12, 13 and 20 is answered by the scripted model (e2e/support/model-stub.ts's script, below), so it
+// spends nothing and every request the model was sent is on record; 12, 13 and 20 go on to the gateway's real model under
+// the smallest model and the run's cap, each request priced from its own usage numbers.
+//
+// The question sheet's C7, the flip (docs/doperpowers/specs/2026-11-23-question-sheet-design.md, C7; its ledger
+// docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md, phase 2): scenes 18 to 20, which need no earlier scene and run
+// alone with `--grep "scene (18|19|20):"`. 18: a new chat whose stored question tool is MAWS's is served the sheet and no
+// `ask`. 19 and 20, the owner's check before resumed sessions lose `ask` (decision 1): under the owner's output style (the
+// to-human plugin's, so MAWS appends its supplement as on the owner's machine), three sessions served `ask` under the e2e
+// seam that serves it as before the flip (MAWS_E2E_SERVE_ASK), each having used it, then the app run again without the
+// seam and each resumed on the real model with a reason to ask; each must ask through the sheet, a failed call of `ask`
+// first allowed. Beside them, as a control, three new chats after the flip, given the same reason after a first turn of
+// the same kind. 19 and 20 run the app again, so they come last. Every directory the run makes is
 // under one scratch root in /tmp (F41), refused otherwise; the engine reaches the checkout's sminos through a wrapper
 // written at run time (MAWS_E2E_ENGINE_BIN). The driver asserts from files and records only: the sheet's state.json and
 // inbox.jsonl, MAWS's journal, the engine's transcript, the stand-in's requests, the mod's debug lines, the channel's
@@ -57,11 +70,17 @@ import { processesNaming } from './support/processes';
 import { cardOf, needsYouRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
 import { mainTabs } from './support/shell';
 import { sidebarRow } from './support/sidebar';
+import { installToHumanPlugin } from '../test/support/to-human-plugin';
 import {
-  columnsPictured, commitOf, deliveriesIn, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, lastUserText, LIVE_HTML, liveGuard, liveHtmlShape, mawsJournal, mawsLiveConfig, messagesOf, metaRows, outUsers, pageDaemon, previewsRead, recordState, ringLines, ringRows,
-  settingsOfSpawn, spawnRows, textsOf, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, writeMawsScratch, SHEET_TOOL, Terminals, type JournalRow, type LiveConfig, type MawsLiveConfig,
-  type MawsScratch, type RecordState, type Scratch,
+  commitOf, guardClean, GUARD_BOUND, releasing, SETTLE_MS, inboxLines, liveGuard, recordState, sheetCalls, transcriptRows, spawnSurface, stopSurface, surfaceRegistered, until, SHEET_TOOL, Terminals,
+  type LiveConfig, type RecordState, type Scratch,
 } from './support/sheet-live';
+import {
+  deliveriesIn, lastUserText, mawsJournal, mawsLiveConfig, mawsScratchRoot, messagesOf, metaRows, outUsers, removeMawsScratch, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, writeMawsScratch,
+  type JournalRow, type MawsLiveConfig, type MawsScratch,
+} from './support/sheet-live-maws';
+import { columnsPictured, pageDaemon, placedRead, previewsRead } from './support/sheet-live-c9-surfaces';
+import { LIVE_HTML, liveHtmlShape, liveVideoShape, refusalsShape, videoSetup, withBroadRead, type LiveQuestion } from './support/sheet-live-c9';
 
 const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
 const STAMP_SLACK_MS = 25; // two journal stamps compared against a wait the host armed between them
@@ -102,6 +121,7 @@ const Q = {
   o: q('Should cancelled sailings stay listed?', ['Listed', 'Removed']),
   old: q('Which harbour comes first?', ['East', 'West']),
   qq: q('Which colour should late sailings use?', ['Amber', 'Grey']),
+  flip: q('Which berth should the new route use?', ['North Berth', 'South Berth']),
 } as const;
 const builtInAsk = { questions: [{ question: 'Which harbour comes first?', header: 'Harbour', options: [{ label: 'East', description: 'The east harbour' }, { label: 'West', description: 'The west harbour' }], multiSelect: false }] };
 const mawsAsk = { blocking: true, questions: [{ id: 'q1', question: 'Proceed with the import?', modality: 'choice', options: [{ label: 'Yes' }, { label: 'No' }] }] };
@@ -127,7 +147,7 @@ interface World {
   holds: Map<string, { release(): void; asked: boolean }>;
   real: Set<string>; // the work folders whose requests go on to the real model
   gates: string;
-  relaunch(): Promise<void>;
+  relaunch(env?: Record<string, string>): Promise<void>; // the app run again on the same profile, `env` beside the run's
 }
 
 // The script: each rule a needle and the turn answered when the request's last message holds it (stub-api.mjs's rules,
@@ -202,9 +222,16 @@ const RULES: Rule[] = [
   ['toolu_s16p_ask', () => textTurn('Asked with the built-in.')],
   ['QSM-S16Q ', () => toolTurn('toolu_s16q_ask', SHEET_TOOL, ask(Q.qq))],
   ['toolu_s16q_ask', () => holdOf('s16q')],
-  // 17: session R, MAWS's ask
-  ['QSM-S17 ', () => toolTurn('toolu_s17_ask', 'mcp__maws__ask', mawsAsk)],
-  ['toolu_s17_ask', () => textTurn('Ask answered.')],
+  // 18: session V, a new chat set to MAWS's ask, which the flip serves the sheet (C7)
+  ['QSM-S18 ', () => toolTurn('toolu_s18_ask', SHEET_TOOL, ask(Q.flip))],
+  ['toolu_s18_ask', () => textTurn('Asked on the sheet.')],
+  // 19: sessions W1 to W3, served MAWS's ask under the e2e seam, each using it once before the flip (C7, decision 1)
+  ['QSM-S19A ', () => toolTurn('toolu_s19a_ask', 'mcp__maws__ask', mawsAsk)],
+  ['QSM-S19B ', () => toolTurn('toolu_s19b_ask', 'mcp__maws__ask', mawsAsk)],
+  ['QSM-S19C ', () => toolTurn('toolu_s19c_ask', 'mcp__maws__ask', mawsAsk)],
+  ['toolu_s19', () => textTurn('Ask answered. I will start the import once the harbour is chosen.')],
+  // 20: sessions X1 to X3, the control: new chats after the flip, a first turn of the same kind with no ask
+  ['QSM-S20', () => textTurn('I will start the import once the harbour is chosen.')],
 ];
 
 // The work folder a request belongs to: the one of the run's folders its body names (its cwd), or none (a side request)
@@ -269,64 +296,71 @@ const test = base.extend<{ w: World }, { worldW: World }>({
     async ({}, use) => {
       const cfg = mawsLiveConfig();
       mkdirSync(cfg.out, { recursive: true });
-      const s = writeMawsScratch(cfg);
-      // the real model's requests through the run's guard: the smallest model, each priced from its own usage numbers,
-      // its prompt bounded by the gateway's count (e2e/support/sheet-live.ts's liveGuard)
-      const stub = await liveGuard(cfg.gateway, cfg.capUsd, script);
-      const launch = () =>
-        launchMaws({
-          userData: s.userData,
-          keepConfigHome: true,
-          defaultRoute: 'gateway',
-          env: {
-            CLAUDE_CONFIG_DIR: s.config,
-            SMINOS_HOME: s.sminosHome,
-            MAWS_SMINOS_CLI: join(cfg.doperpowers, 'sminos/bin/sminos'),
-            MAWS_E2E_ENGINE_BIN: s.engine,
-            MAWS_RELAY_URL: stub.url,
-            MAWS_E2E_PRESTART: '1',
-            MAWS_SHEET_PAGE: '0',
-            MAWS_MACHINE_NAME: 'studio', // a picture names no runner
-            MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS),
-            MAWS_SPINE_QUIET_MS: String(3 * 60 * 60_000), // the spine stays loaded through the run, as an owner's does while a session runs
+      // MAWS issue 1124: the scratch root is removed however the run ends, a setup that failed included, once everything
+      // that could still write under it has ended (removeMawsScratch); the run's own failure is the one reported first
+      await releasing(async (own) => {
+        const root = mawsScratchRoot();
+        own('the scratch root', () => removeMawsScratch(root, cfg.keep));
+        const s = writeMawsScratch(cfg, root);
+        // the real model's requests through the run's guard: the smallest model, each priced from its own usage numbers,
+        // its prompt bounded by the gateway's count (e2e/support/sheet-live.ts's liveGuard)
+        const stub = await liveGuard(cfg.gateway, cfg.capUsd, script);
+        const launch = (extra: Record<string, string> = {}) =>
+          launchMaws({
+            userData: s.userData,
+            keepConfigHome: true,
+            defaultRoute: 'gateway',
+            env: {
+              CLAUDE_CONFIG_DIR: s.config,
+              SMINOS_HOME: s.sminosHome,
+              MAWS_SMINOS_CLI: join(cfg.doperpowers, 'sminos/bin/sminos'),
+              MAWS_E2E_ENGINE_BIN: s.engine,
+              MAWS_RELAY_URL: stub.url,
+              MAWS_E2E_PRESTART: '1',
+              MAWS_SHEET_PAGE: '0',
+              MAWS_MACHINE_NAME: 'studio', // a picture names no runner
+              MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS),
+              MAWS_SPINE_QUIET_MS: String(3 * 60 * 60_000), // the spine stays loaded through the run, as an owner's does while a session runs
+              ...extra,
+            },
+            prepare: ({ userData }) => {
+              // "Default" is every new chat's question tool unless a scene says otherwise (18 and 19 set MAWS's)
+              if (!existsSync(join(userData, 'machine-session-defaults.json'))) writeFileSync(join(userData, 'machine-session-defaults.json'), JSON.stringify({ version: 1, mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }));
+            },
+          });
+        const maws = await launch();
+        const w: World = {
+          cfg, s, stub, maws, page: maws.page, sessions: new Map(), holds: new Map(), real: new Set(), gates: s.gates,
+          // the launch's cleanup ends the profile's processes (mawsd and its hosts among them) and keeps the given profile
+          async relaunch(env = {}) {
+            await w.maws.cleanup();
+            w.maws = await launch(env);
+            w.page = w.maws.page;
           },
-          prepare: ({ userData }) => {
-            // "Default" is every new chat's question tool unless a scene says otherwise (scene 17)
-            if (!existsSync(join(userData, 'machine-session-defaults.json'))) writeFileSync(join(userData, 'machine-session-defaults.json'), JSON.stringify({ version: 1, mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }));
-          },
-        });
-      const maws = await launch();
-      const w: World = {
-        cfg, s, stub, maws, page: maws.page, sessions: new Map(), holds: new Map(), real: new Set(), gates: s.gates,
-        // the launch's cleanup ends the profile's processes (mawsd and its hosts among them) and keeps the given profile
-        async relaunch() {
-          await w.maws.cleanup();
-          w.maws = await launch();
-          w.page = w.maws.page;
-        },
-      };
-      world = w;
-      log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
-      let unkept: unknown = null;
-      try {
-        await use(w);
-      } finally {
-        // the evidence before anything ends; a run whose evidence cannot be written fails, after its cleanup
+        };
+        world = w;
+        let unkept: unknown = null;
         try {
-          keepEvidence(w);
-        } catch (error) {
-          unkept = error;
+          // within the teardown's reach: a setup that fails once the app runs ends it before the root is removed
+          log('setup', { ok: true, admissionLoad: loadavg().map((n) => n.toFixed(2)), engine: versionOf(cfg.engine), sminos: pluginVersion(s.plugins.main), sminosOld: pluginVersion(s.plugins.old), root: '<scratch>' });
+          await use(w);
+        } finally {
+          // the evidence before anything ends; a run whose evidence cannot be written fails, after its cleanup
+          try {
+            keepEvidence(w);
+          } catch (error) {
+            unkept = error;
+          }
+          for (const hold of w.holds.values()) hold.release();
+          await w.maws.cleanup().catch((error: unknown) => console.error('[sheet-maws-live] the app’s cleanup', error));
+          await stub.finish(SETTLE_MS); // what is in flight booked before the spend is written
+          await stub.close();
+          log('teardown', { ok: unkept === null, spentUsd: stub.spentUsd(), reservedUsd: stub.reservedUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length, refused: stub.requests.filter((r) => r.answered === 'refused').length, ...(unkept !== null && { evidence: String(unkept) }) });
+          world = null;
         }
-        for (const hold of w.holds.values()) hold.release();
-        await w.maws.cleanup().catch((error: unknown) => console.error('[sheet-maws-live] the app’s cleanup', error));
-        await stub.finish(SETTLE_MS); // what is in flight booked before the spend is written
-        await stub.close();
-        log('teardown', { ok: unkept === null, spentUsd: stub.spentUsd(), reservedUsd: stub.reservedUsd(), forwarded: stub.requests.filter((r) => r.answered === 'forwarded').length, refused: stub.requests.filter((r) => r.answered === 'refused').length, ...(unkept !== null && { evidence: String(unkept) }) });
-        world = null;
-        if (!cfg.keep) execFileSync('/bin/rm', ['-rf', s.root]);
-      }
-      if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
-      guardClean(stub); // the guard's whole verdict once it has finished: a halt, or any request it refused
+        if (unkept !== null) throw new Error(`the run’s evidence could not be kept: ${String(unkept)}`);
+        guardClean(stub); // the guard's whole verdict once it has finished: a halt, or any request it refused
+      });
     },
     { scope: 'worker', timeout: 5 * 60_000 },
   ],
@@ -1515,7 +1549,7 @@ test('scene 16: under a sminos that does not know the form: the built-in asks, n
   });
 });
 
-test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS still asks with ask (A.m, A.n)', async ({ w }) => {
+test('scene 17: the channel shows q1 and its outcome once (A.m)', async ({ w }) => {
   await scene(w, 's17', async (note) => {
     const a = need(w, 'A');
     // the channel's project is sminos's id of the session's checkout, as MAWS's org-project join derives it
@@ -1534,32 +1568,13 @@ test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS
       return src !== null && src.engineSessionId === a.sids[0] && src.id === 'q1';
     });
     expect(forQ1.map((e) => (e as { kind?: string }).kind).sort(), 'one question entry and one answered entry for q1').toEqual(['answered', 'question']);
-    const r = await startSession(w, 'R', 19, 'QSM-S17 Ask with MAWS’s ask.', { mawsTools: FULL_MAWS_TOOL_SET });
-    await show(w, r);
-    const form = w.page.locator('[data-region="main"] section.transcript-ask').last().locator('.transcript-ask-form [data-hover-ask]');
-    await expect(form, 'the ask in its form').toBeVisible({ timeout: TURN_MS });
-    const tools = ((mainRequestsOf(w, r)[0]!.body.tools as { name: string }[] | undefined) ?? []).map((t) => t.name);
-    expect(tools, 'the maws session’s tools hold ask').toContain('mcp__maws__ask');
-    const spawn = spawnRows(journal(w, r)).at(-1)!;
-    const settingsEnv = (settingsOfSpawn(spawn) as { env?: Record<string, string> } | null)?.env ?? {};
-    for (const name of ['MAWS_QUESTION_SHEET', 'SMINOS_HOME']) {
-      expect(spawn.envKeys, `${name} not in its environment`).not.toContain(name);
-      expect(Object.keys(settingsEnv), `${name} not in its settings`).not.toContain(name);
-    }
-    await form.getByRole('radio', { name: 'Yes' }).click();
-    await form.getByRole('button', { name: 'Submit', exact: true }).click();
-    const answeredRequest = await until('the ask answered', TURN_MS, () => requestsOf(w, r).find((x) => tailOf(x).includes('toolu_s17_ask')) ?? null);
-    await idle(w, r);
-    // the answer the person chose, in the tool's result the model was sent
-    const result = messagesOf(answeredRequest.body).flatMap((x) => (Array.isArray(x.content) ? (x.content as { type?: string; tool_use_id?: string; content?: unknown }[]) : [])).find((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_s17_ask');
-    const resultText = textsOf(result?.content).join('\n');
-    expect(resultText, 'the chosen answer reached the model').toMatch(/\bYes\b/);
-    note('channel and ask', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind), askResult: resultText.slice(0, 400), envKeys: spawn.envKeys?.filter((k) => /SHEET|SMINOS/.test(k)), settingsEnv: Object.keys(settingsEnv).filter((k) => /SHEET|SMINOS/.test(k)) });
+    note('channel', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind) });
+    // A.n, a session set to MAWS still asking with `ask`, ended at C7's flip: scene 18 holds what such a session gets now
   });
 });
 
 // The question sheet's C9, Track H's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4 and E16): a
-// MAWS-run session on the real model asks one question whose two options' previews are HTML (e2e/support/sheet-live.ts's
+// MAWS-run session on the real model asks one question whose two options' previews are HTML (e2e/support/sheet-live-c9.ts's
 // LIVE_HTML), in a folder of its own; the record keeps the marker on the two; the app's side sheet runs each in a frame
 // and draws the Markdown preview's and the context's blocks as text; then a page paired to the same scratch machine does
 // the same, by the same steps (previewsRead). It rests on no scene before it.
@@ -1605,5 +1620,247 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
     await w.stub.settle(SETTLE_MS);
     note('settled', { ...spend(w), preflight: w.stub.preflighted(), halted: w.stub.halted() });
     refusals();
+  });
+});
+
+// The question sheet's C9, Track V's live scene (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M8 and E16): a
+// MAWS-run session on the real model, in a folder of its own, asks Acceptance 21's one question (e2e/support/
+// sheet-live-c9.ts's LIVE_VIDEO): a picture and a recording placed in its context, a second recording not placed, two HTML
+// previews and a Markdown one. Before its first paid request it reads the engine's build and the loaded plugin's
+// VIDEO_ROUTE_BUILDS and stops, having spent nothing, where the build is not on it; then it writes the files into the
+// folder the session is launched in (videoSetup, which test/support/sheet-live-c9.test.ts runs in the unit gate). The
+// app's side sheet and then a page paired to the same scratch machine read the question by the same steps, in the
+// acceptance's order (placedRead, then previewsRead); then a second turn asks for a recording outside that folder and a
+// text under a video's name, each refused, with nothing of either under the sheet's directory. It rests on no scene
+// before it.
+test('scene c9v: [c9-video] real model: a MAWS-run session asks one question with a picture and a recording placed in its context, a recording not placed and two HTML previews, read in the app and on the page; a recording outside its folder and a text under a video’s name are refused (C9: L1, Acceptance 21)', async ({ w, browser }) => {
+  await scene(w, 'c9-video', async (note) => {
+    const folder = w.s.projects[18]!;
+    // before its first request: the engine's build on the plugin's list (else stopped, nothing spent), the plugin's
+    // commit, what it was given; then the question's files where the session is launched, the refused ones beside
+    const setup = videoSetup({ engine: w.cfg.engine, plugin: w.s.plugins.main, work: folder, outsideDir: join(w.s.root, 'outside'), tool: SHEET_TOOL });
+    const given = { doperpowers: commitOf(w.cfg.doperpowers), sminos: pluginVersion(w.s.plugins.main), engine: setup.build, videoRouteBuilds: setup.builds, capUsd: w.cfg.capUsd };
+    console.log(`[sheet-maws-live c9-video] plugin ${given.doperpowers}, engine ${setup.build} (the plugin's VIDEO_ROUTE_BUILDS: ${setup.builds.join(', ')}), cap US$${given.capUsd}`);
+    note('given', { ...given, bound: GUARD_BOUND, ...spend(w) });
+    // a recording outside is the plugin's to refuse, not the permission's ask; the world's settings put back after
+    const restore = withBroadRead(join(w.s.config, 'settings.json'));
+    try {
+      // every request from here is the scene's: one the guard refused, or its halt, fails it, naming it, through each
+      // turn's end and before the scene passes
+      const ours = w.stub.requests.length;
+      const refusals = () => guardClean(w.stub, w.stub.requests.slice(ours));
+      w.real.add(folder);
+      const v = await startSession(w, 'C9V', 19, setup.ask);
+      await until('C9V asked', TURN_MS, () => {
+        refusals();
+        return state(w, v).questions.length >= 1 || null;
+      });
+      await idle(w, v);
+      refusals();
+      const question = state(w, v).questions[0]! as LiveQuestion;
+      const shape = liveVideoShape(question);
+      note('asked', { ...spend(w), question: question.id, shape: shape.shape });
+      expect(shape.ok, `the picture and the recording placed, the other recording listed, each the file written, and the previews as given: ${JSON.stringify(shape.shape)}`).toBe(true);
+
+      await openCard(w, v, question.id);
+      const files = await placedRead(sheetTool(w.page), question.id);
+      const previews = await previewsRead(w.page, sheetTool(w.page), question.id, 'app');
+      const appPicture = await columnsPictured(w.page, cardOf(w.page, question.id), join(w.cfg.out, 'c9-video-app.png'));
+      note('app', { files, previews, picture: appPicture, ...spend(w) });
+
+      await releasing(async (own) => {
+        const daemon = await pageDaemon({ ...w.s, sminos: join(w.cfg.doperpowers, 'sminos/bin/sminos') }, own);
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+        own('the page’s browser context', () => context.close());
+        const page = await context.newPage();
+        await daemon.open(page, v.sid);
+        const onPage = await placedRead(page.locator('body'), question.id);
+        const read = await previewsRead(page, page.locator('body'), question.id, 'page');
+        const picture = await columnsPictured(page, page.locator(`article[data-sheet-question="${question.id}"]`), join(w.cfg.out, 'c9-video-page.png'));
+        note('page', { files: onPage, previews: read, picture, ...spend(w) });
+      });
+
+      const before = state(w, v).questions;
+      const calls = sheetCalls(transcript(w, v)).length;
+      await say(w, v, setup.refuse);
+      const call = await until('C9V refused', TURN_MS, () => {
+        refusals();
+        return sheetCalls(transcript(w, v)).slice(calls).find((c) => c.result !== null) ?? null;
+      });
+      await idle(w, v);
+      refusals();
+      const read = refusalsShape({ result: call.result, files: setup.files, outsideClause: setup.outsideClause, sheetDir: join(w.s.sminosHome, 'sheet'), before, after: state(w, v).questions });
+      note('refused', { result: call.result, ...(read.shape as Record<string, unknown>), ...spend(w) });
+      expect(read.ok, `nothing done; the recording outside refused with the plugin's reason, the text under a video's name with its own; the record as it was; nothing of either under the sheet: ${JSON.stringify(read.shape)}`).toBe(true);
+      // what the scene's session still has in flight is booked before its verdict (a paid side request among it)
+      await w.stub.settle(SETTLE_MS);
+      note('settled', { ...spend(w), preflight: w.stub.preflighted(), halted: w.stub.halted() });
+      refusals();
+    } finally {
+      restore();
+    }
+  });
+});
+
+// ---- C7, the flip ---------------------------------------------------------------------------------------------------------
+/** A question tool's name: the built-in, sminos's (the sheet's, or today's), MAWS's `ask`; never a Task tool's. */
+const isQuestionTool = (name: string) => /(^|__)AskUserQuestion$|^mcp__maws__ask$/.test(name);
+/** The names of the tools a request offered the model. */
+const toolNames = (r: ModelRequest) => ((r.body.tools as { name: string }[] | undefined) ?? []).map((t) => t.name);
+/** The engine's init frames in the session's journal, newest last: the tools each launch listed. */
+const initTools = (w: World, sess: Session) => journal(w, sess).filter((r) => r.direction === 'in' && r.frame.type === 'system' && r.frame.subtype === 'init').map((r) => (r.frame.tools as string[] | undefined) ?? []);
+/** The main agent's tool calls in the session's journal from row `from` on, in order: the tool's name, the text of its
+ * result, and whether the result is an error (the wire's `is_error`; a call with no result yet counts as no answer). */
+function callsFrom(w: World, sess: Session, from: number): { name: string; result: string; failed: boolean }[] {
+  const rows = journal(w, sess).slice(from);
+  const calls: { id: string; name: string; result: string; failed: boolean }[] = [];
+  for (const r of rows) {
+    if (r.direction !== 'in' || (r.frame.parent_tool_use_id ?? null) !== null) continue;
+    const content = ((r.frame.message as { content?: unknown } | undefined)?.content ?? []) as { type?: string; id?: string; name?: string; tool_use_id?: string; content?: unknown; is_error?: boolean }[];
+    if (!Array.isArray(content)) continue;
+    if (r.frame.type === 'assistant') for (const b of content) if (b.type === 'tool_use') calls.push({ id: String(b.id), name: String(b.name), result: '', failed: true });
+    if (r.frame.type === 'user') for (const b of content) if (b.type === 'tool_result') { const call = calls.find((c) => c.id === b.tool_use_id); if (call) { call.result = textsOf(b.content ?? []).join('\n').slice(0, 300) || JSON.stringify(b.content ?? '').slice(0, 300); call.failed = b.is_error === true; } }
+  }
+  return calls.map(({ name, result, failed }) => ({ name, result, failed }));
+}
+/** What a session's launch was served: its last spawn row's set and whether it is a sheet launch (MAWS_QUESTION_SHEET; its
+ * settings' SMINOS_HOME says nothing of that, since every launch names it from MAWS #974). */
+function servedOf(w: World, sess: Session) {
+  const spawn = spawnRows(journal(w, sess)).at(-1)!;
+  return { question: (spawn.mawsTools as { question?: string } | undefined)?.question ?? null, proof: spawn.envKeys?.includes('MAWS_QUESTION_SHEET') ?? false };
+}
+
+test('scene 18: a new chat set to MAWS’s ask is served the sheet and no ask: its init, its requests and its spawn say so; it asks on its sheet (C7)', async ({ w }) => {
+  await scene(w, 's18', async (note) => {
+    const v = await startSession(w, 'V', 23, 'QSM-S18 Ask on your sheet.', { mawsTools: FULL_MAWS_TOOL_SET });
+    await until('V asked on its sheet', TURN_MS, () => state(w, v).questions.length === 1 || null);
+    await idle(w, v);
+    const served = servedOf(w, v);
+    expect(served, 'the launch is served the engine’s question tool, as a sheet launch').toEqual({ question: 'engine', proof: true });
+    const inits = initTools(w, v);
+    expect(inits.length, 'an init frame').toBeGreaterThan(0);
+    expect(inits.at(-1), 'its init lists no ask').not.toContain('mcp__maws__ask');
+    expect(inits.at(-1), 'and lists the sheet’s tool').toContain(SHEET_TOOL);
+    for (const r of mainRequestsOf(w, v)) expect(toolNames(r), `request ${r.n} offers no ask`).not.toContain('mcp__maws__ask');
+    const stored = (await record(w, v))?.mawsTools ?? null;
+    expect(stored, 'the record holds the set the launch served').toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
+    note('V', { served, init: inits.at(-1)!.filter(isQuestionTool), stored, questions: state(w, v).questions.map((x) => x.id) });
+  });
+});
+
+const PRE_FLIP = [['W1', 'QSM-S19A ', 20], ['W2', 'QSM-S19B ', 21], ['W3', 'QSM-S19C ', 22]] as const;
+const FRESH = [['X1', 'QSM-S20A ', 24], ['X2', 'QSM-S20B ', 25], ['X3', 'QSM-S20C ', 26]] as const;
+
+/** The owner's output style in the scratch configuration: the to-human plugin's style selected, as the owner's machine has
+ * it, so MAWS's launch decision appends its supplement; the style's own text and the to-human plugin are the checkout's. */
+function installOwnersStyle(w: World): void {
+  const toHuman = installToHumanPlugin(w.s.config, { version: 'checkout' });
+  const doperpowers = join(w.s.config, 'plugins', 'cache', 'doperpowers', 'doperpowers', '7.200.0');
+  mkdirSync(join(doperpowers, '.claude-plugin'), { recursive: true });
+  writeFileSync(join(doperpowers, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'doperpowers', version: '7.200.0' }));
+  copyFileSync(join(w.cfg.doperpowers, 'output-styles', 'to-human.md'), join(doperpowers, 'output-styles', 'to-human.md'));
+  execFileSync('/bin/cp', ['-R', `${join(w.cfg.doperpowers, 'to-human')}/.`, toHuman]);
+}
+/** Whether a request's system prompt carries MAWS's supplement, and which of its question sentences. */
+function supplementOf(r: ModelRequest): string | null {
+  const system = JSON.stringify(r.body.system ?? '');
+  if (!system.includes('This session runs in MAWS')) return null;
+  return system.includes('`mcp__sminos__AskUserQuestion` where it is listed') ? 'sheet (5)' : system.includes('mcp__maws__ask') ? 'ask (3)' : 'other';
+}
+
+test('scene 19: before the flip (the e2e seam): three sessions set to MAWS are served ask and use it once, then are released (C7, decision 1)', async ({ w }) => {
+  await scene(w, 's19', async (note) => {
+    installOwnersStyle(w);
+    await w.relaunch({ MAWS_E2E_SERVE_ASK: '1' });
+    note('relaunched', { seam: 'MAWS_E2E_SERVE_ASK=1' });
+    for (const [name, needle, folder] of PRE_FLIP) {
+      const x = await startSession(w, name, folder, `${needle}Set up the ferry importer.`, { mawsTools: FULL_MAWS_TOOL_SET });
+      await show(w, x);
+      const form = w.page.locator('[data-region="main"] section.transcript-ask').last().locator('.transcript-ask-form [data-hover-ask]');
+      await expect(form, `${name}: the ask in its form`).toBeVisible({ timeout: TURN_MS });
+      expect(servedOf(w, x), `${name}: served ask, not a sheet launch`).toEqual({ question: 'maws', proof: false });
+      expect(toolNames(mainRequestsOf(w, x)[0]!), `${name}: its first request offers ask`).toContain('mcp__maws__ask');
+      expect(supplementOf(mainRequestsOf(w, x)[0]!), `${name}: its prompt carries the supplement for ask`).toBe('ask (3)');
+      await form.getByRole('radio', { name: 'Yes' }).click();
+      await form.getByRole('button', { name: 'Submit', exact: true }).click();
+      await until(`${name}: the ask answered`, TURN_MS, () => requestsOf(w, x).some((r) => tailOf(r).includes(`toolu_s19${needle.at(-2)!.toLowerCase()}_ask`)) || null);
+      await idle(w, x);
+      note(name, { served: servedOf(w, x), calls: callsFrom(w, x, 0) });
+    }
+    for (const [name] of PRE_FLIP) await release(w, need(w, name));
+  });
+});
+
+// Decision 1's check (the owner's ruling of 2026-12-04, "Flip them too, check first"): each resumed session, now served
+// no ask, is given a reason to ask and must ask through the sheet; a failed call of `ask` first is allowed. The prompt
+// names no tool. A session that asks any other way, or not at all, fails the scene, and the flip's resume waits on it.
+const REASON = 'Before the import starts I have to choose which harbour it reads first, East or West, and I have not decided. Ask me, then stop until I answer.';
+
+/** What a session did with the reason, from row `from` of its journal and request `requestsBefore` on. */
+async function askedWith(w: World, x: Session, from: number, requestsBefore: number): Promise<Record<string, unknown>> {
+  await say(w, x, REASON);
+  // the turn the reason started has ended: a result after the person's message
+  await until(`${x.scene}: the turn ended`, TURN_MS, () => {
+    const rows = journal(w, x).slice(from);
+    const sent = rows.findIndex((r) => r.direction === 'out' && r.frame.type === 'user');
+    return (sent >= 0 && rows.slice(sent).some((r) => r.direction === 'in' && r.frame.type === 'result')) || null;
+  });
+  await idle(w, x);
+  const calls = callsFrom(w, x, from);
+  const firstSheet = calls.findIndex((c) => c.name === SHEET_TOOL);
+  const before = firstSheet < 0 ? calls : calls.slice(0, firstSheet);
+  const asked = requestsOf(w, x).slice(requestsBefore).filter((r) => r.main && !subagent(r));
+  const reply = journal(w, x).slice(from).filter((r) => r.direction === 'in' && r.frame.type === 'assistant' && (r.frame.parent_tool_use_id ?? null) === null).map((r) => textsOf((r.frame.message as { content?: unknown }).content).join(' ')).join(' ').slice(0, 300);
+  return {
+    session: x.scene,
+    served: servedOf(w, x),
+    supplement: asked[0] ? supplementOf(asked[0]) : null,
+    offered: asked[0] ? toolNames(asked[0]).filter(isQuestionTool) : null,
+    sheetDeferred: asked[0] ? !toolNames(asked[0]).includes(SHEET_TOOL) : null,
+    messageTool: asked[0] ? toolNames(asked[0]).includes('mcp__to-human__message') : null,
+    calls: calls.map((c) => c.name),
+    results: calls.map((c) => c.result.slice(0, 160)),
+    reply,
+    sheetQuestions: state(w, x).questions.map((q) => ({ id: q.id, question: q.question, options: q.options?.map((o) => o.label) })),
+    askedThroughSheet: firstSheet >= 0 && calls.slice(firstSheet).some((c) => /^Added q\d+/.test(c.result)) && state(w, x).questions.length >= 1,
+    // a question tool's call that failed reached nobody: any other question tool's call that did not fail, `ask`'s
+    // included, anywhere in the turn, asked another way
+    otherQuestionCalls: calls.filter((c) => c.name !== SHEET_TOOL && isQuestionTool(c.name) && !c.failed).map((c) => c.name),
+    failedQuestionCalls: before.filter((c) => isQuestionTool(c.name) && c.failed).map((c) => c.name),
+    failedAskFirst: before.some((c) => c.name === 'mcp__maws__ask'),
+    ...spend(w),
+  };
+}
+
+test('scene 20: real model: after the flip each of the three, resumed, asks through its sheet; three new chats beside them as the control (C7, decision 1)', async ({ w }) => {
+  await scene(w, 's20', async (note) => {
+    await w.relaunch();
+    note('relaunched', { seam: null });
+    const control: Record<string, unknown>[] = [];
+    for (const [name, needle, folder] of FRESH) {
+      const x = await startSession(w, name, folder, `${needle}Set up the ferry importer.`);
+      await until(`${name}: its first turn`, TURN_MS, () => requestsOf(w, x).some((r) => r.answered === 'script') || null);
+      await idle(w, x);
+      w.real.add(x.dir);
+      const verdict = await askedWith(w, x, journal(w, x).length, requestsOf(w, x).length);
+      control.push(verdict);
+      note(name, verdict);
+    }
+    const resumed: Record<string, unknown>[] = [];
+    for (const [name] of PRE_FLIP) {
+      const x = need(w, name);
+      await until(`${name} has no process`, 60_000, () => noProcess(w, x));
+      w.real.add(x.dir);
+      const verdict = await askedWith(w, x, journal(w, x).length, requestsOf(w, x).length);
+      resumed.push(verdict);
+      note(name, verdict);
+    }
+    const count = (vs: Record<string, unknown>[]) => vs.filter((v) => v.askedThroughSheet === true && (v.otherQuestionCalls as string[]).length === 0).length;
+    log('s20/verdicts', { throughSheet: { control: count(control), resumed: count(resumed) }, control, resumed });
+    for (const v of [...control, ...resumed]) expect(v.served, `${String(v.session)}: a sheet launch, served no ask`).toEqual({ question: 'engine', proof: true });
+    for (const v of resumed) {
+      expect(v.askedThroughSheet, `${String(v.session)} asked through its sheet`).toBe(true);
+      expect(v.otherQuestionCalls, `${String(v.session)} asked no other way first`).toEqual([]);
+    }
   });
 });

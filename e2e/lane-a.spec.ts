@@ -45,9 +45,10 @@ import { frameDrawn, frameReading, lowestLineInk } from './support/frame-drawn';
 import { frameTimes } from './support/frame-times'; // the question sheet's C9 M4: the figure
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
 import { deliveredTo, DELIVERY_STEP, MASTER_LINES, PIN_WHO, pictureLines, pictureStore, pinDeliveries, pinLines } from '../test/support/task-board-delivery'; // the Task Board's B10 M2
-import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
+import { holdLinked, LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkedMedia, linkRecordOf, media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged; B9 M3's linked copies
 import { GROWING_BLOCK, linkPoint, PICTURES_BODY, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6; M8's PICTURES_BODY
 import { AGAIN_PATH, AGAIN_SENT, dashboardQuestion, MARKDOWN_BLOCK, MOCKUP_RAN, MOCKUP_TITLES, longQuestion, reportingPreview, reportingQuestion, settingsQuestion } from '../test/support/sheet-html'; // the question sheet's C9 M2 and M4
+import { onDisk, PLACED, placedFiles, placedQuestion, SHEET_MEDIA } from '../test/support/sheet-files'; // the question sheet's C9 M6
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { dateTimeFormat, formatShortDate } from '../src/shared/app/date-format'; // the Task Board's B8 M3: a deferral's day in the app's words
@@ -2098,10 +2099,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const BOARD_STOPPED = { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour', project_name: 'quayside' };
   const boardDir = (store: StoreFixture) => join(store.configHome, 'task-board');
   const boardHome = (store: StoreFixture) => join(boardDir(store), 'sminos');
-  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5, 7, 8 or 9 is named (FAKE_SMINOS_BOARD_SET).
+  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5, 7, 8, 9, 10 or 11 is named (FAKE_SMINOS_BOARD_SET).
   // The Task Board's B8: the date the stand-in judges a deferral's day by is the file FAKE_SMINOS_BOARD_TODAY names, the
   // machine's own while it is absent (`boardOf(c).today`). `held`: the command named is a script in front of the stand-in
   // that waits while the case holds the board (`boardOf(c).hold`), so a read started then lands only once it is let go.
+  // A version for the next connection is set once the old daemon is gone, the hold on (`hold`, `daemonRestarted`, then
+  // `set`): a call the old daemon started just before the hold reads the version's file only once the stand-in is up, and
+  // would carry the new version to the window on the old connection, ahead of the held first read the case judges.
   const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 | 8 | 9 | 10 | 11; held?: boolean } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
@@ -3033,6 +3037,44 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
+  // MAWS issue 1123 (C9's E11): the sheet in place, on the Overview's card, tells its card whether it is on screen, as the
+  // side sheet does. Under the switches Playwright's Electron loader adds, a hidden or minimized window's document may
+  // still read visible (e2e/support/connector-scene.ts), so the case gives the document the hiding Chromium gives it: its
+  // `hidden` and its `visibilitychange`.
+  test('the question sheet’s in-place card: its HTML preview on the Overview stops while the window is hidden, and is made again under a new token when it shows (#1123)', async () => {
+    test.setTimeout(120_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page } = c;
+    await wideWindows(c);
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [settingsQuestion(1)], nextId: 2 }));
+    await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await c.maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('tab.overview')?.click());
+    const overview = main(page).getByRole('dialog', { name: 'Overview' });
+    const card = overview.locator(`[data-card="${await addressed(page, c.appId)}"] [data-sheet-in-place] [data-sheet-question="q1"]`);
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await card.getByRole('button', { expanded: false }).first().click(); // the compact card, folded to its line, opened
+    const frame = card.locator('[data-sheet-preview] iframe');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    const first = await frame.getAttribute('src');
+    const hide = (hidden: boolean) =>
+      page.evaluate((hidden) => {
+        if (hidden) Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        else delete (document as { hidden?: unknown }).hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      }, hidden);
+    await hide(true);
+    await expect(frame, 'no frame while the window is hidden').toHaveCount(0, { timeout: 10_000 });
+    await expect(card.locator('[data-sheet-preview]'), 'the preview’s place kept').toHaveAttribute('data-sheet-preview', 'Sidebar');
+    await hide(false);
+    await expect(frame).toHaveCount(1, { timeout: 10_000 });
+    await expect(frame).toHaveAttribute('src', TOKEN_URL);
+    await expect(frame).not.toHaveAttribute('src', first!);
+    await expect(frame.contentFrame().locator(MOCKUP_RAN.sidebar).first()).toBeAttached({ timeout: 15_000 });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   test('the question sheet’s HTML preview, the seal from a card: the frame reaches the public web over https and nothing of the app; its loopback fetch is refused by main and its plain http by its policy; one press on a web link opens it once in the browser, and the other links, an unasked post and a second post after the press open nothing (C9: L3, L5)', async () => {
     test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
     test.setTimeout(150_000);
@@ -3101,6 +3143,61 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     }
   });
 
+  // The question sheet's C9, M6 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M6's Proves; L1, L9; E7, E12):
+  // a question's files on the side sheet's card, over a record the case seeds as the pin's `two-surfaces` session's with
+  // the files' bytes in it (test/support/sheet-files.ts): a picture and a recording placed in the context, read by the
+  // app's host over `sheet.body` and `sheet.file` and drawn from object URLs, and a second recording in the list. Electron
+  // plays the MP4.
+  test('the question sheet’s placed files: a picture placed in the context is drawn in the text from a blob: address, the recording placed beside it is a tile that plays at its press, and the recording not placed has its row, which plays too (C9: L1, L9)', async () => {
+    test.setTimeout(120_000);
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: sheetDoor() });
+    const { page } = c;
+    await wideWindows(c);
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
+    await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await (await needsYouRow(page, c)).click();
+    const card = sheetOf(page).locator('[data-sheet-question="q1"]');
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    const context = card.locator('[data-sheet-markdown]');
+    // the picture, where it stands in the text (a paragraph of its own, which Streamdown draws as the picture alone), at its own size, from an address the app made
+    const picture = context.locator('[data-attached-as="placed"] img');
+    await expect(picture).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(picture).toHaveAttribute('alt', PLACED.picture);
+    await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth, image.naturalHeight]), { timeout: 10_000 }).toEqual([true, 160, 90]);
+    // the placed files have no row; the recording not placed has its row, saying video
+    const rows = card.locator('[data-sheet-reference]');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveAttribute('data-sheet-reference', SHEET_MEDIA.webm.id);
+    await expect(rows.getByRole('button').first()).toHaveText(/recordings\/run\.webm\s*video/);
+    // the placed recording: a tile in the sentence, read at its press and played in its place from an address the app made
+    const tile = context.getByRole('button', { name: `Play ${PLACED.recording}` });
+    await expect(tile).toContainText('run.mp4');
+    await expect(context.locator('video')).toHaveCount(0);
+    // compact before its press (the owner's ruling, "Compact, own size"): at most 320 px wide, 16:9
+    const box = (await tile.boundingBox())!;
+    expect(box.width).toBeLessThanOrEqual(320);
+    expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
+    await tile.click();
+    const video = context.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await video.evaluate((element: HTMLVideoElement) => element.querySelectorAll('source').length)).toBe(0);
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState), { timeout: 10_000, message: 'the recording decoded' }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000, message: 'the recording plays' }).toBeGreaterThan(0);
+    // playing at its own size: the recording's natural width (160 px, narrower than the card), its aspect kept
+    const drawn = await video.evaluate((element: HTMLVideoElement) => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height, natural: element.videoWidth, naturalHeight: element.videoHeight }));
+    expect(drawn.natural).toBe(160);
+    expect(Math.abs(drawn.width - drawn.natural)).toBeLessThanOrEqual(1);
+    expect(drawn.width / drawn.height).toBeCloseTo(drawn.natural / drawn.naturalHeight, 1);
+    // the row's recording, opened and pressed, plays in the row
+    await rows.getByRole('button').first().click();
+    await rows.getByRole('button', { name: 'Play run.webm' }).click();
+    const inRow = rows.locator('video');
+    await expect(inRow).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => inRow.evaluate((element: HTMLVideoElement) => element.readyState), { timeout: 10_000, message: 'the row’s recording decoded' }).toBeGreaterThanOrEqual(2);
+    await test.info().attach('c9-placed-files', { body: await card.screenshot({ animations: 'disabled', caret: 'hide' }), contentType: 'image/png' });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   // The question sheet's C9, M4 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, pictures 1 to 6, and the
   // figure): the built card with two HTML previews, as the owner is shown it, each state reached by the steps of
   // e2e/support/sheet-look.ts, asserted, and attached as the look's rig takes a picture (the window at its size); and the
@@ -3156,6 +3253,40 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     test.info().annotations.push({ type: 'C9: from a pick to its frame’s first height in the app, ms (median of five)', description: JSON.stringify(figure) });
     await test.info().attach('c9-frame-times-app', { body: JSON.stringify(figure, null, 1), contentType: 'application/json' });
     for (const values of Object.values(figure.times)) expect(values).toHaveLength(5);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The question sheet's C9, M8 (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md §I7, pictures 10 to 12, and E19):
+  // the built card with a picture and a recording placed in its context and a second recording in its list (M6's seeded
+  // question, test/support/sheet-files.ts), as the owner is shown it: each state reached by the steps of
+  // e2e/support/sheet-look.ts, asserted, and attached as the look's rig takes a picture (the window at its size). Every
+  // word and path is invented.
+  test('the question sheet’s placed files, the built look: a wide card with a picture and a recording placed in its context, the recording before its press and playing, and the recording not placed with its row opened (C9: §I7 10 to 12, E19)', async () => {
+    test.setTimeout(180_000);
+    // the pictures go to the owner: the machine's name an invented one, not the runner's
+    const c = await begin(undefined, undefined, { sid: fixtureSession('two-surfaces'), env: (store) => ({ ...sheetDoor()(store), MAWS_MACHINE_NAME: 'studio' }) });
+    const { page, maws } = c;
+    await wideWindows(c);
+    // its files where the record says they are, so no row reads as changed since asked
+    const question = onDisk(placedQuestion(1, 'run.mp4'), join(c.maws.sminosHome, 'c9-look-work'));
+    seedRecord(c.maws.sminosHome, 'two-surfaces', 'before', undefined, (state) => ({ ...state, questions: [question], nextId: 2 }), placedFiles());
+    await expect.poll(() => sheetItems(page, c.sid), { timeout: 15_000 }).toContain('q1');
+    await (await needsYouRow(page, c)).click();
+    await expect(look.cardOf(page, 'q1')).toBeVisible({ timeout: 10_000 });
+    await look.asTheRigDraws(maws);
+    await look.closeNotices(page);
+    const picture = async (name: string) => test.info().attach(name, { body: await look.lookShot(page), contentType: 'image/png' });
+
+    // 10: a wide card, the picture in the text and the recording a tile where each was placed
+    await look.cardWidth(page, 'q1', 'wide');
+    await look.placedAtRest(page, 'q1');
+    await picture('c9-10-wide-placed');
+    // 11: the recording pressed, playing in its place
+    await look.placedPlaying(page, 'q1');
+    await picture('c9-11-wide-playing');
+    // 12: the recording not placed, its row opened
+    await look.listedOpened(page, 'q1');
+    await picture('c9-12-wide-row-opened');
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
@@ -4063,8 +4194,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
     // the daemon restarted with the stand-in at 7, its first read held, then released
     board.hold(true);
-    board.set(7);
     await daemonRestarted(c);
+    board.set(7);
     await expect(cardButton(page, 't1', 'Defer')).toHaveCount(0, { timeout: 10_000 });
     await expect.poll(() => boardTabs(page), { timeout: 10_000, message: 'the read drawn still carries deferrals' }).toEqual(['Open1', 'Later1', 'Closed']);
     board.hold(false);
@@ -4386,8 +4517,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
 
     // the daemon restarted with the stand-in at 8: no Dismiss, the row of acts the four of B8a
     board.hold(true);
-    board.set(8);
     await daemonRestarted(c);
+    board.set(8);
     board.hold(false);
     await expect(cardButton(page, 't2', 'Done')).toBeEnabled({ timeout: 20_000 });
     await expect(cardButton(page, 't2', 'Dismiss')).toHaveCount(0, { timeout: 15_000 });
@@ -4578,6 +4709,216 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await b8Picture(page, width, 'm6-8-older-sminos');
     }
     expect(dismissLines(c), 'the pictures sent nothing').toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B9, M3 (docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md, M3's Proves; Q.k, Q.m, K61,
+  // N17, N22): a link's copy in the app, over the stand-in at the set's version 11. The case's session is the body's asker,
+  // so a relative path link opens the file itself in the transcript's viewer, as it is now, and K61's control beside it
+  // opens the copy, as it was; a task another session asked, which this window holds no record of, opens its relative
+  // link's copy on the link's own press. A copy's bytes are one `task file` of the stand-in's, which the service holds.
+  const B9_OTHER = '5eed0000-0000-4000-8000-0000000000b9'; // an asker this window holds no session of
+  const b9Copies = () => {
+    const pictureOf = (tail: string) => Buffer.concat([media('console.png').data, Buffer.from(tail)]);
+    return {
+      REPORT: linkedCopy('docs/report.md', LINKED_REPORT),
+      LOG: linkedCopy('run.log', LINKED_LOG),
+      PAPER: linkedCopy('paper.pdf', LINKED_PDF),
+      TODAY: linkedCopy('shots/today.png', pictureOf('today'), 'image/png'),
+      CLIP: linkedMedia('run.mp4', 'clip.mp4'),
+    };
+  };
+  const b9Seed = (c: Case) => {
+    const copies = b9Copies();
+    const { REPORT, LOG, PAPER, TODAY, CLIP } = copies;
+    // the files themselves as they are now: the report changed since its copy was made
+    mkdirSync(c.repo.path('docs'), { recursive: true });
+    writeFileSync(c.repo.path('docs/report.md'), `${LINKED_REPORT}A line added after the copy.\n`);
+    holdLinked(boardHome(c.store), [REPORT, LOG, PAPER, TODAY, CLIP]);
+    storeWithFiles(boardHome(c.store), [], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: 'Read [the report](docs/report.md#L3), and the [paper](paper.pdf). [Gone](notes/gone.md).\n\n![the console today](shots/today.png)',
+        files: [],
+        links: [REPORT, PAPER, TODAY].map((copy) => linkRecordOf(copy)),
+        comments: [{ at: '2026-12-06T14:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [], links: [linkRecordOf(CLIP)], n: 1, outcome: null, seq: 2, text: 'The [recording](clip.mp4) of the run.' }],
+      });
+      Object.assign(tasks.t2!, { askers: [{ agent: null, alias: 'elsewhere', session: B9_OTHER, thread: null }], body: 'The [log](run.log) of the run.', links: [linkRecordOf(LOG)] });
+    });
+    return copies;
+  };
+  const copyReads = (c: Case, id: string) => boardOf(c).heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
+
+  test('the Task Board’s linked copies: a relative link opens the file as it is now and its control the copy as it was; a picture’s copy placed and a recording’s playing through the files’ road; another kind saved; a writer not here opens the copy on the link’s own press (B9: Q.k)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { REPORT, PAPER, TODAY, CLIP } = b9Seed(c);
+    // main's downloads of the window's own session, seen and cancelled: the save reaches main and asks no dialog here
+    await c.maws.app.evaluate(({ session }) => {
+      const seen: string[] = [];
+      (globalThis as unknown as { b9Downloads: string[] }).b9Downloads = seen;
+      session.defaultSession.on('will-download', (_event, item) => {
+        seen.push(item.getFilename());
+        item.cancel();
+      });
+    });
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const body = card.locator('[data-task-markdown]');
+    // the picture placed from its copy, read through the files' road
+    const placed = body.locator(`[data-attached-as="placed"][data-attached-file="${TODAY.id}"] img`);
+    await expect(placed).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await placed.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([160, 90]);
+    expect(copyReads(c, REPORT.id), 'no copy read before a press').toBe(0);
+    // K61's control: the copy, as it was
+    const control = taskCard(page, 't1').locator('[data-task-markdown] [data-linked-copy-control]').first();
+    await expect(control).toHaveAttribute('aria-label', /^Open the copy made /, { timeout: 15_000 });
+    await control.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    await expect(dialog).not.toContainText('A line added after the copy.');
+    await expect(dialog).toContainText(/Copied Dec [67], /);
+    expect(copyReads(c, REPORT.id)).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // another kind, through its control: saved, main's download of its name started
+    await taskCard(page, 't1').locator(`[data-task-markdown] [data-linked-copy="${PAPER.id}"]`).click();
+    await expect.poll(() => c.maws.app.evaluate(() => (globalThis as unknown as { b9Downloads: string[] }).b9Downloads), { timeout: 15_000 }).toEqual(['paper.pdf']);
+    await expect(dialog).toHaveCount(0);
+    // a comment's recording, through its control: plays, read through the files' road
+    const words = taskCard(page, 't1').locator('[data-task-event="agent"]');
+    await words.locator(`[data-linked-copy="${CLIP.id}"]`).click();
+    const video = dialog.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    // a task another session asked: its relative link opens the copy on its own press, and no control stands beside it
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const other = taskCard(page, 't2').locator('[data-task-markdown]');
+    await expect(other.locator('[data-linked-copy-control]')).toHaveCount(0, { timeout: 15_000 });
+    const own = other.getByRole('button', { name: 'log', exact: true });
+    await expect(own).toHaveAttribute('title', /^Opens a copy made /);
+    await own.click();
+    await expect(dialog.locator('pre[data-copy-text]')).toHaveText(LINKED_LOG, { timeout: 15_000 });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // last, t1's link's own press: the file itself, as it is now, in the transcript's viewer
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await taskCard(page, 't1').locator('[data-task-markdown] [data-chip="path"][data-path="docs/report.md"]').click();
+    const viewer = page.locator('[data-file-viewer][data-path$="/docs/report.md"]');
+    await expect(viewer).toBeVisible({ timeout: 20_000 });
+    // at the link's line, 3: a Markdown file opened at a line shows its source, the line flashed (CodeMirror's)
+    await expect(viewer.locator('.cm-flash-line'), 'the report at its third line').toHaveText('# The report', { timeout: 20_000 });
+    await expect(viewer).toContainText('A line added after the copy.', { timeout: 20_000 });
+    await test.info().attach('b9-app-file-itself', { body: await page.screenshot(), contentType: 'image/png' });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s linked copies over the stand-in at the set’s version 10: every link drawn as before B9, and no copy read (B9: Q.m, N17)', async () => {
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 10 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { REPORT, PAPER, TODAY } = b9Seed(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const body = taskCard(page, 't1').locator('[data-task-markdown]');
+    await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
+    await expect(taskCard(page, 't1').locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    await page.waitForTimeout(1_000);
+    for (const copy of [REPORT, PAPER, TODAY]) expect(copyReads(c, copy.id), copy.path).toBe(0);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s linked copies on a card kept across a reconnection to a service that gives none: its open reader closed, no link offering a copy, nothing placed from one, and no copy read from before the drop through the new connection’s reads (B9: N17)', async () => {
+    test.setTimeout(240_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11, held: true }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const copies = b9Seed(c);
+    const { REPORT, TODAY } = copies;
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const body = card.locator('[data-task-markdown]');
+    await expect(body.locator(`[data-attached-as="placed"][data-attached-file="${TODAY.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await body.locator(`[data-linked-copy="${REPORT.id}"]`).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    // every copy's reads (a linked one's and the files' road's are both one `task file` of the stand-in's), before the drop
+    const reads = () => Object.values(copies).map((copy) => `${copy.path} ${copyReads(c, copy.id)}`);
+    const before = reads();
+
+    // dropped and made again over the stand-in at the set's version before B9's, its first read held: the card kept as it was
+    // drawn, its reader closed and nothing of a copy offered
+    board.hold(true);
+    await daemonRestarted(c);
+    board.set(10);
+    await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+    await expect(body, 'the card kept through the drop').toBeVisible();
+    await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    // the task changes under the card while the new connection's reads are held, so the change reaches the card only by
+    // one of them
+    const RETITLED = 'Log in to the backup console';
+    board.edit((tasks) => void (tasks.t1!.title = RETITLED));
+    await expect(card).not.toContainText(RETITLED);
+    // released: the new connection's reads land on the same card, and still no copy is offered or read
+    board.hold(false);
+    await expect(card, 'the change read on the new connection, on the same card').toContainText(RETITLED, { timeout: 20_000 });
+    await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1_500);
+    await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
+    await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
+    expect(reads(), 'no copy read from before the drop').toEqual(before);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B9, M3's Decisions: the app's pictures of the built links for the owner's eye, in a 1440 px window,
+  // under the run's output directory in `b9-pictures/`, named `app-1440-<n>-<subject>.png`; the gate keeps them with the
+  // run's reports (gate.yml's e2e upload, under --evidence or a failure), and none is committed. What a picture shows is
+  // asserted before it is taken.
+  const b9Picture = (page: Page, subject: string) => page.screenshot({ path: join(test.info().project.outputDir, 'b9-pictures', `app-1440-${subject}.png`), animations: 'disabled', caret: 'hide' });
+
+  test('the Task Board’s pictures for the owner: K61’s control beside a link that opens the file; the reader opened from it; a picture placed from its copy; a comment’s control; a writer not here, its link opening the copy (B9: Q.n)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11 }) });
+    const { page } = c;
+    await wideWindows(c);
+    const { CLIP } = b9Seed(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const dialog = page.getByRole('dialog');
+    await expect(card.locator('[data-task-markdown] [data-attached-as="placed"] img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(card.locator('[data-task-markdown] [data-linked-copy-control]').first()).toBeVisible();
+    await b9Picture(page, '1-control-beside-links-and-a-placed-picture');
+    await card.locator('[data-task-markdown] [data-linked-copy-control]').first().hover();
+    await b9Picture(page, '2-control-hovered');
+    await card.locator('[data-task-markdown] [data-linked-copy-control]').first().click();
+    await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
+    await b9Picture(page, '3-reader-from-the-control');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    const words = card.locator('[data-task-event="agent"]');
+    await words.scrollIntoViewIfNeeded();
+    await expect(words.locator(`[data-linked-copy="${CLIP.id}"]`)).toBeVisible();
+    await b9Picture(page, '4-comment-with-its-control');
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const own = taskCard(page, 't2').locator('[data-task-markdown]').getByRole('button', { name: 'log', exact: true });
+    await expect(own).toBeVisible({ timeout: 15_000 });
+    await b9Picture(page, '5-writer-not-here-link-opens-the-copy');
+    await own.click();
+    await expect(dialog.locator('pre[data-copy-text]')).toHaveText(LINKED_LOG, { timeout: 15_000 });
+    await b9Picture(page, '6-reader-log');
+    await page.keyboard.press('Escape');
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

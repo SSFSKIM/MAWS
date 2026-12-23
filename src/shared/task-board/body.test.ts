@@ -7,8 +7,8 @@ import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { describe, expect, it } from 'vitest';
 import { visit } from 'unist-util-visit';
-import { FRAME_ELEMENTS, fileOfImage, giveBack, inlineStyle, INLINE_ELEMENTS, INLINE_STYLE, opensFrame, readBody, type BodyReading, type FileMark, type FrameMark, type TagMark } from './body';
-import type { BoardFile } from './model';
+import { FRAME_ELEMENTS, fileOfImage, giveBack, inlineStyle, INLINE_ELEMENTS, INLINE_STYLE, opensFrame, readBody, type BodyReading, type FileMark, type FrameMark, type LinkedMark, type TagMark } from './body';
+import type { BoardFile, BoardLink } from './model';
 
 const file = (name: string, kind: BoardFile['kind'] = 'image/png', n = 1): BoardFile => ({ id: String(n).repeat(64).slice(0, 64), name, kind, bytes: 1000 * n });
 const CONSOLE = file('console.png', 'image/png', 1);
@@ -126,6 +126,65 @@ describe('readBody (Y8, §35)', () => {
   it('reads no mark where the task has no files', () => {
     const reading = read('![the console](console.png)', []);
     expect(reading).toEqual({ marks: [], unplaced: [] });
+  });
+});
+
+// The Task Board's B9 (§52, N24; M3's Proves): an image of no file whose source has a picture's or a video's linked copy
+// is a `linked` mark of its own, carrying its record; it is never a `file` mark and never in `unplaced`.
+describe('readBody’s linked copies (N24)', () => {
+  const link = (path: string, kind: BoardLink['kind'], n: number): BoardLink => ({ path, id: n.toString(16).repeat(64).slice(0, 64), kind, bytes: 100 * n, at: '2026-12-06T14:02:00.000Z' });
+  const linkedMarks = (reading: BodyReading): LinkedMark[] => reading.marks.filter((mark): mark is LinkedMark => mark.kind === 'linked');
+  const withLinks = (body: string, files: readonly BoardFile[], links: readonly BoardLink[]) => readBody(parse(body), files, links);
+
+  it('places an image that names an attached file by B7’s rule; one whose source has a picture’s copy by a linked mark; one whose source has a text copy not at all', () => {
+    const SHOT = link('shots/today.png', 'image/png', 5);
+    const NOTES = link('docs/notes.md', 'text/plain', 6);
+    const CLIP = link('/scratch/clip.webm', 'video/webm', 7);
+    const reading = withLinks('![c](console.png) ![t](shots/today.png) ![n](docs/notes.md) ![v](/scratch/clip.webm)', [CONSOLE], [SHOT, NOTES, CLIP]);
+    expect(placed(reading)).toEqual(['console.png']);
+    expect(linkedMarks(reading).map((mark) => [mark.node.alt, mark.link])).toEqual([['t', SHOT], ['v', CLIP]]);
+    expect(reading.unplaced).toEqual([]);
+  });
+
+  it('lets the attached file win where both rules match', () => {
+    const reading = withLinks('![c](shots/console.png)', [CONSOLE], [link('shots/console.png', 'image/png', 5)]);
+    expect(placed(reading)).toEqual(['console.png']);
+    expect(linkedMarks(reading)).toEqual([]);
+  });
+
+  it('gives two images of one last name, each with a picture’s copy of other bytes, a mark each with its own record, and leaves the attached file the body does not place in `unplaced`', () => {
+    const BEFORE = link('before/view.png', 'image/png', 8);
+    const AFTER = link('after/view.png', 'image/png', 9);
+    const reading = withLinks('![before](before/view.png)\n\n![after](after/view.png)', [CONSOLE], [BEFORE, AFTER]);
+    expect(linkedMarks(reading).map((mark) => mark.link)).toEqual([BEFORE, AFTER]);
+    expect(fileMarks(reading)).toEqual([]);
+    expect(reading.unplaced).toEqual([CONSOLE]);
+    partitions(reading, [CONSOLE]);
+  });
+
+  it('finds a source by its path as the click reads it, exactly: percent-decoded, its line suffix off, nothing normalized', () => {
+    const SPACE = link('shots/the view.png', 'image/png', 10);
+    expect(linkedMarks(withLinks('![s](shots/the%20view.png)', [], [SPACE])).map((mark) => mark.link)).toEqual([SPACE]);
+    expect(linkedMarks(withLinks('![s](<shots/the view.png>)', [], [SPACE])).map((mark) => mark.link)).toEqual([SPACE]);
+    expect(linkedMarks(withLinks('![s](./shots/the%20view.png)', [], [SPACE]))).toEqual([]);
+    expect(linkedMarks(withLinks('![s](https://example.com/shots/the%20view.png)', [], [SPACE]))).toEqual([]);
+  });
+
+  it('reads a `file:` image naming this machine by its rest for a copy alone (N25): with its own copy, an attached file of the same last name is not placed by it and stays unplaced', () => {
+    const SCRATCH = link('/scratch/console.png', 'image/png', 11); // other bytes than the attached console.png's
+    for (const source of ['file:///scratch/console.png', 'file://localhost/scratch/console.png']) {
+      const reading = withLinks(`![the scratch console](${source})`, [CONSOLE], [SCRATCH]);
+      expect(linkedMarks(reading).map((mark) => mark.link), source).toEqual([SCRATCH]);
+      expect(fileMarks(reading), source).toEqual([]);
+      expect(reading.unplaced, source).toEqual([CONSOLE]);
+    }
+    // with no copy, the attached file is still not named by a `file:` address (B7's rule), nor one of another machine
+    expect(withLinks('![c](file:///scratch/console.png)', [CONSOLE], []).unplaced).toEqual([CONSOLE]);
+    expect(linkedMarks(withLinks('![c](file://elsewhere/scratch/console.png)', [CONSOLE], [SCRATCH]))).toEqual([]);
+  });
+
+  it('reads no linked mark where no links are handed (a read that does not allow them)', () => {
+    expect(readBody(parse('![t](shots/today.png)'), [])).toEqual({ marks: [], unplaced: [] });
   });
 });
 

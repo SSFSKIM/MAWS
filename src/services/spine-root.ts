@@ -15,6 +15,7 @@
 // replays, lane A, the prompt history's commands, the worktree and session services, the owner channel, the sweep,
 // yield, side threads, the configure and defaults relays, the retired custody's removal); the read model, the inert index source,
 // observed facts and the library still answer, and the view says why the spine cannot be read.
+import { channel as diagnosticChannel } from 'node:diagnostics_channel';
 import { readFile, realpath, rm } from 'node:fs/promises';
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: the release ends still owed
 import { hostname, totalmem } from 'node:os';
@@ -304,7 +305,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const setupGuard: SetupGuard = { where: { home: deps.home, platform: process.platform } };
   registerIndexHandlers(index, bus, setupGuard);
   registerFolders(bus.register, setupGuard); // P5 O7 M9: "+ Session"'s folder list on this machine
-  const indexSource = new IndexSessionSource(index, hosts, { emit: bus.emit });
+  const indexSource = new IndexSessionSource(index, hosts, { emit: bus.emit, interest: deps.interest }); // MAWS #1047: interest
   // C3's attention service over the index (its fallback file only when the index cannot be read); none when refused
   const attention = spineRuns
     ? startIndexAttention(index, {
@@ -327,6 +328,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const replays = spineRuns ? registerReplayHandlers(index, hosts, bus, seedFixtures) : null;
   if (replays) parts.push(['replays', () => replays.dispose()]);
   if (replays) releasers.push(['replays', () => replays.release()]);
+  // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session in a tab that no follow
+  // delivers (a terminal's, not shown) has its failed turns told from its transcript's summary; its marks reach the owner
+  // channel the same way (below). The index source tells only of sessions in interest (`deps.interest`)
+  if (attention) parts.push(['transcript attention', indexSource.onTranscriptAttention((record, said) => attention.transcriptTurn(record.appId, record.engineSessionId!, said))]);
   if (attention) parts.push(['attention', () => attention.stop()]);
   if (attention) settling.push(attention.writing);
 
@@ -336,6 +341,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // under the sminos home from the process's environment, else the login shell's.
   if (attention) {
     const laneA = createLaneADriver({
+      watchContext: !deps.packaged && deps.env.MAWS_E2E === '1' ? diagnosticChannel('maws.lane-a.watch') : undefined,
       machine: deps.machine,
       home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
       userData: profile,
@@ -646,6 +652,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       attention: attention!, dispatch: hosts.dispatch, onHostState: (listener) => hosts.onState('engine-host', listener), onStreaming: (listener) => hosts.onStreaming('engine-host', listener),
       streaming: () => hosts.streaming('engine-host'), emit: (name, payload) => void bus.emit(name, payload), onSettings: (listener) => machineSettings.onChange(() => listener()),
       foldSummariesChanged: () => void bus.emit('mods.foldSummariesChanged', {}), // UX wave U2b (panel finding 3)
+      onTranscriptAttention: (listener) => indexSource.onTranscriptAttention(listener), // MAWS #1047
       ...(deps.env.MAWS_E2E === '1' && deps.env.MAWS_E2E_TO_HUMAN_MOD_ROUTE === '1' && { modRoute: true }), // board ticket 850: the e2e seam that turns the mod's route on, for the scenes that prove it
     });
     parts.push(['owner channel', ownerChannel.stop]);

@@ -4,6 +4,7 @@
 // file exists that a credential does not guard: the URL is the surface's memory. Neutral: the board's host supplies it
 // (src/renderer/src/task-board/host.ts) and the question sheet's can too; it names nothing of either.
 import type { AttachedKind } from './kinds';
+import type { LinkedKind } from './linked';
 
 /** Why a file's bytes were not had: `gone`, the surface holds no such bytes, or not of the kind asked; `failed`, they could not be read now. */
 export type AttachedFileTrouble = 'gone' | 'failed';
@@ -39,4 +40,20 @@ export type AttachedStageResult = { ok: true; file: { id: string; kind: Attached
 export interface AttachedStageHost {
   admit(): () => boolean;
   stage(file: Blob, admitted?: () => boolean): Promise<AttachedStageResult>;
+}
+
+/** A linked copy's bytes (the Task Board's B9, §52), with the kind the surface read from them, or why they were not had. */
+export type LinkedCopyLoad = { ok: true; kind: LinkedKind; bytes: Uint8Array } | { ok: false; why: AttachedFileTrouble };
+
+/**
+ * What a surface gives a linked copy's opening (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-
+ * linked-files.md §52, N22): a copy's bytes, read over the surface's own authenticated path as data and handed back whole,
+ * their kind judged from them (`linkedKindOf`), never from a header or a record: `gone` where the surface holds no such
+ * copy or its bytes pass their kind's bound, `failed` where they could not be read now. `signal` ends a read still out.
+ * And, where the surface can, `save`: the bytes saved as a download under `name`, with no navigation and no type a
+ * browser would run. A surface that cannot save gives none.
+ */
+export interface LinkedCopyHost {
+  linked(id: string, signal: AbortSignal): Promise<LinkedCopyLoad>;
+  save?(name: string, bytes: Uint8Array): void;
 }

@@ -6,9 +6,10 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateSigningKey, type Certificates, type OrgState } from 'org-protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionReport } from '../../../src/endpoint/listings';
 import { EndpointPolicy } from '../../../src/endpoint/policy';
+import { Rl10Server, PEER_DOOR_IDLE_MS, type Rl10Info } from '../../../src/endpoint/rl10/server';
 import { Rl10 } from '../../../src/endpoint/rl10/link';
 import { EndpointState } from '../../../src/endpoint/state/store';
 import { genesis, memberId, newDevice } from '../org-fixtures';
@@ -160,6 +161,29 @@ describe('a replacement connection while the replaced one’s handler waits', ()
     expect(e.rl10.sminosView()?.restating).toBe(false);
   });
 
+  it('`linked()` is false from the replacement until its own restatement is done, whatever the replaced handler finishes (MAWS #1098)', async () => {
+    const e = await endpoint();
+    const first = await e.connect(['channels']);
+    await first.next((f) => f.t === 'welcome', 'the first welcome');
+    first.send(memberFrame(S1, 'A'));
+    first.send({ t: 'restated' });
+    await until(() => e.rl10.members.linked(), 'the first restatement done');
+    const open = e.gate();
+    first.send(memberFrame(S1, 'B')); // its lane change waits at the withdrawal, holding the link's turn
+    await until(() => e.withdrawing() === 1, 'the lane change’s withdrawal begun');
+    expect(e.rl10.members.linked()).toBe(true);
+    const second = await e.connect(['channels']);
+    await until(() => first.closed, 'the replaced connection closed by the replacement’s hello');
+    expect(e.rl10.connected).toBe(false);
+    expect(e.rl10.members.linked(), 'the replacement not yet welcomed').toBe(false);
+    open();
+    await second.next((f) => f.t === 'welcome', 'the replacement’s welcome');
+    expect(e.rl10.members.linked(), 'welcomed, not yet restated').toBe(false);
+    second.send(memberFrame(S1, 'B'));
+    second.send({ t: 'restated' });
+    await until(() => e.rl10.members.linked(), 'the replacement’s restatement done');
+  });
+
   it('a replacement that closed while it waited is not welcomed: the link stays down, with no restatement open', async () => {
     const { e, open, first, links } = await paused();
     const second = await e.connect(['channels']);
@@ -181,4 +205,82 @@ describe('a replacement connection while the replaced one’s handler waits', ()
     await released(at, second);
     expect(second.received[0]?.t).toBe('welcome');
   });
+});
+
+describe('peer ledger isolation', () => {
+  it('does not ask an older daemon about a peer ledger', async () => {
+    const { rl10, connect } = await endpoint();
+    const sm = await connect([]);
+    await sm.next((f) => f.t === 'welcome', 'welcome');
+    const answers = Promise.all([rl10.peerQuery(REF, S1), rl10.peerTombstone(REF, S1)]);
+    sm.send({ t: 'rpc-result', project: P, opId: S1, nonce: 'marker', outcome: {} });
+    await sm.next((f) => f.t === 'rpc-ack', 'marker ack');
+    expect(sm.received.filter((f) => f.t === 'query' || f.t === 'tombstone')).toEqual([]);
+    expect(await answers).toEqual([{ state: 'unavailable' }, { state: 'unavailable' }]);
+  });
+
+  it('isolates a device and peer with identical operation id and nonce', async () => {
+    const { rl10, connect } = await endpoint();
+    const sm = await connect(['peer-rpc']);
+    await sm.next((f) => f.t === 'welcome', 'welcome');
+    const device: unknown[] = [];
+    const peer: unknown[] = [];
+    rl10.onResult((r) => device.push(r.outcome));
+    rl10.onPeerResult((r) => peer.push(r.outcome));
+    const result = { t: 'rpc-result', project: P, opId: S1, nonce: 'same' };
+    sm.send({ ...result, peer: REF, outcome: 'peer' });
+    sm.send({ ...result, outcome: 'device' });
+    await sm.next((f) => f.t === 'rpc-ack' && !f.peer, 'device ack');
+    expect(peer).toEqual(['peer']);
+    expect(device).toEqual(['device']);
+  });
+});
+
+it('counts only idle time, not an executing peer door frame', async () => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'peer-idle-'));
+  dirs.push(dir);
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+  const started = deferred();
+  const finish = deferred();
+  const answered = deferred();
+  const closed = deferred();
+  const server = new Rl10Server({
+    stateDir: () => dir, build: 'test', log: () => {},
+    handlers: { hello() {}, frame() {}, closed() {} },
+    peerDoor: {
+      hello() {},
+      async frame() {
+        started.resolve();
+        await finish.promise;
+        answered.resolve();
+      },
+      closed() { closed.resolve(); },
+    },
+  });
+  await server.serve();
+  const info = JSON.parse(fs.readFileSync(join(dir, 'rl10.json'), 'utf8')) as Rl10Info;
+  const door = await FakeSminos.open(info.socket);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    door.send({ t: 'peer-hello', token: info.token });
+    door.send({ t: 'peer-rpc' });
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(PEER_DOOR_IDLE_MS + 1);
+    expect(vi.getTimerCount()).toBe(0);
+    finish.resolve();
+    await answered.promise;
+    await vi.advanceTimersByTimeAsync(PEER_DOOR_IDLE_MS - 1);
+    expect(door.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await closed.promise;
+  } finally {
+    vi.useRealTimers();
+    finish.resolve();
+    door.close();
+    await server.close();
+  }
 });

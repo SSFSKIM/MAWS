@@ -31,8 +31,8 @@
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandInput, CommandName, CommandOutput, EventName, EventPayload } from '@shared/ipc/schema';
-import { isTranscriptMissing } from '@shared/ipc/schema/fs';
-import type { Holder, TranscriptSummary } from '@shared/wire/store';
+import { isTranscriptMissing, UNFOLLOW_KEEP_MINOR } from '@shared/ipc/schema/fs';
+import type { Holder, TranscriptAttention, TranscriptSummary } from '@shared/wire/store';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { ReadModelWriter as ShellReadModelWriter, SessionSource } from '../sessions/read-model';
 import { toSessionRecordPatch } from '@shared/engine/status';
@@ -47,7 +47,8 @@ import { contested, type BindingChange, type ChangeCause, type Continuation, typ
 // and attention, which main feeds it from the host directly (src/services/sessions/index.ts).
 export type ReadModelWriter = Pick<ShellReadModelWriter, 'observeRecord' | 'observeRemoved' | 'observeProject' | 'observeProjectRemoved' | 'setDigest'>;
 
-export type SourceHost = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'snapshot'>; // E10: onStreaming
+// E10: onStreaming; ticket 1176: peer, whether the engine host reads `fs.unfollow`'s keep (absent: this build's)
+export type SourceHost = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'snapshot'> & Partial<Pick<HostSupervisor, 'peer'>>;
 
 export interface SourceOptions {
   emit: <N extends EventName>(name: N, payload: EventPayload<N>) => boolean; // to every client: the services bus's emit (P5 O3-C)
@@ -57,6 +58,9 @@ export interface SourceOptions {
   warmLinkedWorktrees?: (directories: string[]) => Promise<void>; // projects.ts's; a test holds the warm-up open
   scanRetryMs?: readonly number[]; // SCAN_RETRY_MS
   successorHoldMs?: number; // board 940: SUCCESSOR_HOLD_MS
+  // MAWS #1047: the sessions some client holds in a tab, shown or not (the machine's interest union, host.interest's
+  // `sessions`), read when what a summary says needs the person is told; absent, no session is in one, so none is told
+  interest?: () => ReadonlySet<AppSessionId>;
 }
 
 // Board 940: how long a successor's summary waits with its fact, past the later of its arrival and the registry's fold,
@@ -136,6 +140,7 @@ export class IndexSessionSource implements SessionSource {
   private scanRetry: ReturnType<typeof setTimeout> | null = null; // SCAN_RETRY_MS: the failed sync's next run
   private readonly scanListeners = new Set<() => void>();
   private readonly appliedListeners = new Set<() => void>(); // P5 O3-D M6: who waits for a scan's discoveries applied
+  private readonly attentionListeners = new Set<(record: SessionRecord, said: TranscriptAttention) => void>(); // MAWS #1047
   // C4 M3 (T29): whether a sync has read the registry and folded its holders since the latest transition, and who waits
   // to hear of it (or of a read that failed before one did)
   private folded = false;
@@ -286,6 +291,19 @@ export class IndexSessionSource implements SessionSource {
   discoveryCurrent(engineSessionId: SessionId | null): boolean {
     if (!this.scanned || this.stopped) return false;
     return engineSessionId === null || !this.discoveries.some((s) => s.sessionId === engineSessionId);
+  }
+
+  // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): what a summary says needs the
+  // person (`TranscriptSummary.attention`), told for each summary that moved an unarchived record's own transcript on
+  // (its last record advanced), once the write that applied it is done, while the record is in interest then (a tab
+  // holds it, shown or not: `SourceOptions.interest`); this is how a session in a tab that no follow delivers reaches
+  // attention and the owner channel. A session in no tab is told nothing, as before (whether Needs-you covers those is
+  // the owner's call, not this ticket's); one a tab opens on is told from its next advance. Never for the summary that
+  // makes a record: a cold index reads every transcript's history at once, and none of it happened while MAWS listened.
+  // A listener's failure is logged, never the write's.
+  onTranscriptAttention(listener: (record: SessionRecord, said: TranscriptAttention) => void): () => void {
+    this.attentionListeners.add(listener);
+    return () => void this.attentionListeners.delete(listener);
   }
 
   // Called after each scan that answers (every host start's sync), once its discoveries are queued.
@@ -556,12 +574,30 @@ export class IndexSessionSource implements SessionSource {
     const own = ownFact(summary);
     if (own !== null) this.tryFact(own, summary);
     if (this.waiting.has(summary.sessionId)) this.retry(summary.sessionId, summary);
+    if (advanced) this.tellAttention(record, summary);
+  }
+
+  // MAWS #1047 (onTranscriptAttention): after the discovery transaction, as the text index's pass is started
+  private tellAttention(record: SessionRecord, summary: TranscriptSummary): void {
+    const said = summary.attention;
+    if (said === undefined || this.attentionListeners.size === 0 || record.archived || record.engineSessionId !== summary.sessionId) return;
+    queueMicrotask(() => {
+      if (this.options.interest?.().has(record.appId) !== true) return; // in no tab: as before
+      for (const listener of [...this.attentionListeners]) {
+        try {
+          listener(record, said);
+        } catch (error) {
+          console.error(`[index] what the transcript of ${record.appId} says needs the person was not told:`, error instanceof Error ? error.message : error);
+        }
+      }
+    });
   }
 
   // A process this app runs is the session's live source from its first status to its exit: a disk follow of the same
   // app id (a `session.events` read before the launch, then a resume of that id) stops then, once per run, so disk and
   // live events never both flow for one id. Only an id bound before the status can have been followed (the host follows
-  // bound ids only); the unfollow goes out at the tick, in order after the bindings.
+  // bound ids only); the unfollow goes out at the tick, in order after the bindings. Ticket 1176: it keeps the session's
+  // history follow (`keep`), which the resume's own unfollow before the launch does not.
   private liveStatus(appSessionId: AppSessionId, exited: boolean, wasBound: boolean): void {
     if (exited) {
       this.live.delete(appSessionId);
@@ -1374,7 +1410,16 @@ export class IndexSessionSource implements SessionSource {
     }
     const unfollows = this.unfollows;
     this.unfollows = [];
-    for (const appSessionId of unfollows) this.hostWork = this.hostWork.then(() => this.command('fs.unfollow', { appSessionId, agentId: null }));
+    // ticket 1176 (IX-36): the session's history follow is kept, started after the resume's own handoff (which stopped
+    // every follow) and the live session's seam and older pages; an engine host of an earlier wire is sent none
+    for (const appSessionId of unfollows) {
+      this.hostWork = this.hostWork.then(() => this.command('fs.unfollow', { appSessionId, agentId: null, ...(this.readsKeep() && { keep: 'history' as const }) }));
+    }
+  }
+
+  private readsKeep(): boolean {
+    const peer = this.host.peer?.('engine-host') ?? null; // null: none served, or a utility host of this build
+    return peer === null || peer.minor >= UNFOLLOW_KEEP_MINOR;
   }
 
   private async command<N extends CommandName>(name: N, input: CommandInput<N>): Promise<CommandOutput<N> | null> {

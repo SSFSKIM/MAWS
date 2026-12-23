@@ -162,6 +162,17 @@ search of the whole request after each compaction, with a snippet at each hit) a
     no hit for any recording's name ("cp-rec"), path, the base64 of each one's first 30 bytes, or "ftypisom",
     "ftypqt", "webmB"; the transcript's attachments after the boundary are cp-model.txt and cp-plugin.txt alone. The
     act's spec is a file, so no path entered the conversation through the stand-in's tool call.
+  Engine 2.1.346 (built 2026-12-11T11:58:12Z; CI-opt's round of 2026-12-14, the rerun's records): a compaction carries a
+    read as a reference, not as its contents. For each file read before it, the next request carries "<system-reminder>
+    Note: the file "…/cp-model.txt" was read or changed before this conversation was summarized. Its contents are not
+    included here; use the Read tool if you need them." and the transcript a `compact_file_reference` attachment naming
+    the path where 2.1.337 kept a `file` one; so for cp-model.txt (the control) and for cp-plugin.txt, in both halves.
+    No hit for any recording's name, path or bytes in either request, and no attachment names one. The rerun read
+    this as compaction invalid, its control looking for the contents alone; it now takes either form for the control
+    and for the plugin's text (each naming that file's own path), decides compaction by whether a recording is carried
+    in either form, in the request or among the attachments after the boundary, and records the form on its line
+    (`compactionCarries`, which bears on `same` in no way). The two compaction records, trimmed to the rows the judge
+    reads, are fixtures/qsheet/qsheet-c9-reprobe-2.1.346/.
 
 ================================================================================================================
 The working directories (V3). Fixtures qsheet-c9-wd.jsonl, qsheet-c9-wd-allow.jsonl, qsheet-c9-t-wd*.ndjson, rows

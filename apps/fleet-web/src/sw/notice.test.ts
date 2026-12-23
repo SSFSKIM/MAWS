@@ -1,5 +1,5 @@
 // The store's push as the service worker draws it (the Fleet View composite's V3; docs/doperpowers/plans/2026-12-04-
-// fleet-view-fv1-fleet-web.md, M5; acceptance 9): the guard takes exactly `StorePush`'s two shapes, and each notice is one
+// fleet-view-fv1-fleet-web.md, M5; acceptance 9): the guard takes exactly `StorePush`'s shape, and each notice is one
 // notification, its tag and its address by kind; anything else is a plain prompt to open Fleet, with no tag.
 import { isStorePush, type StorePush } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
@@ -20,11 +20,12 @@ const notice = (kind: string, more: Partial<Extract<StorePush, { store: 'notice'
   session: null,
   ...more,
 });
-const count = (kind: string, n = 3): StorePush => ({ v: 1, store: 'private', machine: REF, name: 'studio', kind, count: n });
+/** The private count a hub before 2026-12-22 pushed: read as nothing, so drawn as the plain prompt. */
+const COUNT = { v: 1, store: 'private', machine: REF, name: 'studio', kind: 'task', count: 3 };
 
 describe('parseStorePush', () => {
   it('takes each push the hub sends, as Z4’s own guard does', () => {
-    for (const push of [notice('task'), notice('question', { record: 'sess-1', session: 'sess-1' }), notice('question', { record: 'sess-1', session: 'keeper-1', notice: 'q7' }), notice('message', { session: 's-1' }), count('task'), count('question', 1)]) {
+    for (const push of [notice('task'), notice('question', { record: 'sess-1', session: 'sess-1' }), notice('question', { record: 'sess-1', session: 'keeper-1', notice: 'q7' }), notice('message', { session: 's-1' })]) {
       expect(isStorePush(push), JSON.stringify(push)).toBe(true);
       expect(parseStorePush(push)).toEqual(push);
     }
@@ -36,7 +37,6 @@ describe('parseStorePush', () => {
       notice('message', { session: 's-1', alias: 'release-train' }),
       notice('message', { session: 's-1', alias: 'x'.repeat(64) }),
       notice('task', { waiting: 0 }),
-      { ...count('question', 2), waiting: 7 },
     ]) {
       expect(isStorePush(push), JSON.stringify(push)).toBe(true);
       expect(parseStorePush(push)).toEqual(push);
@@ -48,8 +48,6 @@ describe('parseStorePush', () => {
       { ...notice('message'), waiting: -1 },
       { ...notice('message'), waiting: 1.5 },
       { ...notice('message'), waiting: '5' },
-      { ...count('task'), alias: 'release-train' },
-      { ...count('task'), waiting: -1 },
     ];
     for (const value of bad) expect(parseStorePush(value), JSON.stringify(value)).toBeNull();
   });
@@ -69,10 +67,8 @@ describe('parseStorePush', () => {
       { ...notice('task'), session: 3 },
       { ...notice('task'), machine: '' },
       { ...notice('task'), record: '' },
-      { ...count('task'), count: 0 },
-      { ...count('task'), count: 1.5 },
-      { ...count('task'), store: 'notice' },
-      { ...count('task'), record: 't-1' },
+      COUNT,
+      { ...COUNT, store: 'notice' },
     ];
     for (const value of bad) expect(parseStorePush(value), JSON.stringify(value)).toBeNull();
   });
@@ -118,15 +114,6 @@ describe('describeStorePush', () => {
       options: { body: 'release-train · studio', tag: `message/${REF}/s-1`, renotify: true, data: { url: `/machines/${REF}/messages/s-1` } },
     });
     expect(describeStorePush(notice('message', { record: 'm-9', session: 's-1', waiting: 5 })).options.body).toBe('studio');
-  });
-
-  it('draws a private count with how many and of what, the Mac’s name, and no session, record or title', () => {
-    expect(describeStorePush(count('task'))).toEqual({
-      title: '3 private tasks waiting',
-      options: { body: 'studio · private', tag: `private/${REF}`, renotify: true, data: { url: `/tasks?machine=${REF}` } },
-    });
-    expect(describeStorePush(count('question', 1))).toMatchObject({ title: '1 private question waiting', options: { data: { url: `/questions?machine=${REF}` } } });
-    expect(describeStorePush(count('message', 2))).toMatchObject({ title: '2 private messages waiting', options: { tag: `private/${REF}`, data: { url: '/messages' } } });
   });
 
   it('draws what it cannot read as a plain prompt to open Fleet, with no tag', () => {

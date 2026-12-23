@@ -2,6 +2,7 @@
 // read is released when it ends. A surface keys it by what it shows (the board, by the task its card draws), so a card
 // left for another releases what it read; a file drawn outside any scope keeps a read of its own for its own life.
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { AttachedFile } from '@shared/attached-files/kinds';
 import { FileLoads, type FileLoad } from './loads';
 
 const ScopeContext = createContext<FileLoads | null>(null);
@@ -32,7 +33,9 @@ export function useFileLoads(): FileLoads {
   return scope ?? own;
 }
 
-/** A file's load in `loads`, as it changes. */
-export function useFileLoad(loads: FileLoads, id: string): FileLoad {
-  return useSyncExternalStore(loads.subscribe, () => loads.loadOf(id));
+/** A file's load in `loads`, by its id and the kind it is asked as, as it changes; none, idle. */
+export function useFileLoad(loads: FileLoads, file: Pick<AttachedFile, 'id' | 'kind'> | null): FileLoad {
+  const id = file?.id;
+  const kind = file?.kind;
+  return useSyncExternalStore(loads.subscribe, () => loads.loadOf(id === undefined || kind === undefined ? null : { id, kind }));
 }

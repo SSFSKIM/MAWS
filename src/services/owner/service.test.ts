@@ -1255,6 +1255,67 @@ describe('marks and the attention projection (Design §5)', () => {
   });
 });
 
+// MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session no follow delivers is
+// told of through its transcript's summary, whose marks (`TranscriptSummary.attention.marks`) are anchored as a follow's
+// blocks are. Each is stored as a block read back from disk is: once by its id, never live (so never announced), with an
+// item from the watermark on.
+describe('the marks a transcript\u2019s summary carries (#1047)', () => {
+  const AFTER = '2026-12-11T10:01:01.000Z'; // after the watermark
+  const said = (kind: 'need-input' | 'essential', messageUuid: string, head: string, at = AFTER) => ({ kind, messageUuid: messageUuid as MessageUuid, blockIndex: 0, span: 0, head, at });
+
+  it('stores each once, never live; projects an essential while a terminal holds the session, a question once none does, every item silent', async () => {
+    const t = await harness({ launch: false });
+    index.sessions.setHolder(SID, { kind: 'terminal', pid: 4242 });
+    const marks = [said('essential', 't-4', 'The old key stops working tonight.'), said('need-input', 't-4b', 'Which region first?')];
+    t.service.transcriptMarks(app, marks);
+    const e = markIdOf(app, 'essential', { messageUuid: 't-4' as MessageUuid, blockIndex: 0, span: 0 });
+    expect(index.ownerChannel.marks(app).map((m) => [m.id, m.kind, m.head, m.at, m.live, m.item, m.state])).toEqual([
+      [e, 'essential', 'The old key stops working tonight.', AFTER, false, true, 'unread'],
+      [markIdOf(app, 'need-input', { messageUuid: 't-4b' as MessageUuid, blockIndex: 0, span: 0 }), 'need-input', 'Which region first?', AFTER, false, true, 'unanswered'],
+    ]);
+    const projection = t.projections.at(-1)!;
+    expect(projection.items.map((i) => [i.id, i.kind, i.summary])).toEqual([[`${app}:essential_unread:${e}`, 'essential_unread', 'Must read — The old key stops working tonight.']]);
+    expect(projection.silent).toEqual([projection.items[0]!.id]);
+    const told = t.projections.length;
+    t.service.transcriptMarks(app, marks); // told again: nothing changes
+    expect(t.projections.length).toBe(told);
+    index.sessions.setHolder(SID, { kind: 'none' });
+    expect(t.projections.at(-1)!.items.map((i) => i.kind).sort()).toEqual(['async_input', 'essential_unread']);
+  });
+
+  it('is the follow\u2019s mark for the same block, whichever comes first: the first keeps its state', async () => {
+    const t = await harness();
+    const uuid = t.sim.assistant([QUESTION('Which backend?')]); // live, from MAWS's own process
+    const told = t.states.length;
+    t.service.transcriptMarks(app, [said('need-input', uuid, 'Which backend?', t.mark(markIdOf(app, 'need-input', { messageUuid: uuid, blockIndex: 0, span: 0 })).at)]);
+    expect(t.states.length).toBe(told);
+    expect(index.ownerChannel.marks(app).map((m) => [m.messageUuid, m.live])).toEqual([[uuid, true]]);
+
+    const events = await backfill(withMark(readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'w1-steer-next-disk.jsonl'), 'utf8')), '655f7a68-9781-4217-a02f-db29a972ac95');
+    const block = events.find((event) => event.kind === 'assistant.block.complete' && event.block.type === 'text' && String(event.block.text).includes('From disk?')) as Extract<SessionEvent, { kind: 'assistant.block.complete' }>;
+    t.service.transcriptMarks(app, [{ kind: 'need-input', messageUuid: block.messageUuid, blockIndex: block.blockIndex, span: 0, head: 'From disk?', at: block.at }]);
+    const before = index.ownerChannel.marks(app).length;
+    const states = t.states.length;
+    t.service.onEvents(app, events); // the follow's own block, after the summary's
+    expect(index.ownerChannel.marks(app)).toHaveLength(before);
+    expect(t.states.length).toBe(states);
+  });
+
+  it('a mark before the watermark is stored with no item; a mark the person read stays read', async () => {
+    const t = await harness({ launch: false });
+    t.service.transcriptMarks(app, [said('essential', 't-1', 'Before the launch.', '2026-10-09T08:00:00.000Z')]);
+    expect(index.ownerChannel.marks(app).map((m) => [m.item, m.live])).toEqual([[false, false]]);
+    expect(t.items()).toEqual([]);
+    const read = said('essential', 't-2', 'Read already.');
+    t.service.transcriptMarks(app, [read]);
+    const id = markIdOf(app, 'essential', { messageUuid: 't-2' as MessageUuid, blockIndex: 0, span: 0 });
+    t.service.markRead({ appSessionId: app, markIds: [id] });
+    t.service.transcriptMarks(app, [read]);
+    expect(t.mark(id).essential).toMatchObject({ state: 'read' });
+    expect(t.items()).toEqual([]);
+  });
+});
+
 // C4's backfill of a transcript, as `session.events` answers for a session no process holds.
 async function backfill(bytes: Buffer, sessionId: string): Promise<SessionEvent[]> {
   const events: SessionEvent[] = [];

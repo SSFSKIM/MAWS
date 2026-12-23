@@ -14,6 +14,7 @@ import { NEUTRAL_DOOR, type SheetViewItem, type SheetViewPage } from '@shared/sh
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { record } from '../../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { ShownProvider } from '../../app/shown';
 import { panelHost, registerPanelTool, usePanelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { surfaceTabs } from '../../panel/surface-model';
@@ -32,6 +33,7 @@ import { showWaiting } from '../../request-card/show-waiting';
 import { registerTranscriptActions } from '../../transcript/view/registry';
 import { appSheetHost } from './host';
 import { openSheet, SHEET_TOOL_ID, sheetTool, type SheetToolParams } from './SheetTool';
+import { SheetInPlace } from './SheetInPlace';
 import { useSessionSheet } from './use-session-sheet';
 
 // The sheet's Markdown, as text (the real renderer is a lazy chunk).
@@ -345,6 +347,31 @@ describe('the side sheet after a fallback (C8)', () => {
       } finally {
         delete (document as { hidden?: unknown }).hidden;
       }
+    });
+
+    // MAWS issue 1123: the sheet in place (the Overview's card, the channel's) stops its preview as the side sheet does
+    it('unmounts an in-place card’s preview while a host covers it, and mints it anew when it is shown again', async () => {
+      await listed(summaryOf(MINE, facts));
+      await readElsewhere(MINE);
+      const inPlace = (shown: boolean) => (
+        <ShownProvider shown={shown}>
+          <SheetInPlace appSessionId={SHOWN} />
+        </ShownProvider>
+      );
+      const view = render(inPlace(true));
+      await waitFor(() => expect(document.querySelector('[data-sheet-in-place] [data-sheet-question="q1"]')).not.toBeNull());
+      fireEvent.click(document.querySelector('[data-sheet-question="q1"] button[aria-expanded="false"]')!); // the compact card unfolded
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(1));
+      await act(() => fake.reply('layout.sealedFrame', frameAt('d1'.repeat(16))));
+      expect(frame()?.getAttribute('src')).toBe(frameAt('d1'.repeat(16)).url);
+
+      view.rerender(inPlace(false)); // a page over the channel's tab
+      expect(document.querySelector('[data-sheet-question="q1"]'), 'the card stays mounted unseen').not.toBeNull();
+      await waitFor(() => expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: 'd1'.repeat(16) }]));
+      expect(frame()).toBeNull();
+
+      view.rerender(inPlace(true));
+      await waitFor(() => expect(fake.invoked('layout.sealedFrame')).toHaveLength(2));
     });
 
     it('runs each record’s preview for that record: a switch straight between two read records mints the other’s, and spends the ask', async () => {
@@ -916,10 +943,26 @@ describe('the host of a session on another machine', () => {
     expect(minted.machines('layout.releaseFrame')).toEqual([undefined]);
   });
 
-  it('offers no paste and no file control: a reference’s file lives on the other Mac', () => {
+  it('offers no paste: a pasted image is not offered for another machine', () => {
     const host = appSheetHost(REMOTE, fake.client);
     expect(host.saveImage).toBeUndefined();
-    expect(host.openFile).toBeUndefined();
     expect(appSheetHost(SHOWN, fake.client).saveImage).toBeDefined(); // this Mac's host as before
+  });
+
+  // MAWS issue 1077: a reference's Open file opens its file as the path link does, at the session's machine (U6f)
+  it('opens a reference’s file through the transcript’s open, for the session of the other machine, at its line or none', () => {
+    const openFile = vi.fn();
+    const offActions = registerTranscriptActions({ openFile });
+    try {
+      const host = appSheetHost(REMOTE, fake.client);
+      host.openFile!('/Users/me/work/README.md', 12);
+      host.openFile!('/Users/me/work/shot.png', null);
+      expect(openFile.mock.calls).toEqual([
+        ['/Users/me/work/README.md', 12, REMOTE],
+        ['/Users/me/work/shot.png', undefined, REMOTE],
+      ]);
+    } finally {
+      offActions();
+    }
   });
 });

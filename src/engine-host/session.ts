@@ -32,14 +32,14 @@ import { JOIN_GRACE_MS, pluginJoinOf, type PluginJoinQuestion } from './plugin-j
 import { appInitialize } from '@shared/engine/initialize';
 import { cancelAsyncMessage, endSession, getContextUsage, getStatus, initialize, interrupt, mcpStatus, REQUEST_TIMEOUT_MS, requestClassOf, setMaxThinkingTokens, setPermissionMode } from './controls';
 import { EMPTY_GRANTS, reapply, recordFromResponse, type GrantSnapshot } from './grants';
-import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, EngineCompatWatch, ModFloorWatch } from './engine-compat'; // W13; board ticket 1115: the mod floor
+import { ENGINE_COMPAT_NOTICE_KEY, ENGINE_MOD_FLOOR_NOTICE_KEY, ENGINE_SHEET_FLOOR_NOTICE_KEY, EngineCompatWatch, ModFloorWatch, sheetFloorNotice } from './engine-compat'; // W13; board ticket 1115: the mod floor; 1114: the sheet's
 import { HostHookRegistry, isStopCallbackId, registerStopHook } from './host-hooks';
 import type { BrowserEntry, LaunchKind } from './work-state'; // P5 O2 M2; P5 O17 M7: the browser entry
 import { DurableCronSource, type ReadTextFile } from './durable-crons'; // P5 O2 M2
 import { REAP_TERM_MS, type ReapView } from './holder/reap'; // O16 M5
 import { expectedArgv, type Binding, type StdioServers } from './holder/descendants'; // O16 M5, D52; D69
-import { launchSminosHome, QUESTION_SHEET_ENV, RELAY_URL, spawnMeta, type LaunchPlan } from './launch'; // the question sheet's C5, M4: QUESTION_SHEET_ENV
-import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
+import { launchSminosHome, QUESTION_SHEET_ENV, RELAY_URL, sheetBelowFloor, spawnMeta, type LaunchPlan } from './launch'; // the question sheet's C5, M4: QUESTION_SHEET_ENV; board ticket 1114: sheetBelowFloor
+import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421; the question sheet's C7: MawsToolSet
 import { HostMap } from './holder/checkpoint'; // P5 O16 M2
 import { numbersReadBack, type JournalPosition } from './journal'; // P5 O15 M2b (§L; Decision Log 30)
 import { launchRows, OutstandingSet, type Outstanding } from './holder/restore'; // P5 O16 M3
@@ -264,6 +264,9 @@ export class EngineSession {
   private resolveExited!: (summary: ExitSummary) => void;
   private readonly spec: LaunchSpec;
   private readonly plan: LaunchPlan;
+  // board ticket 421: the launch's set of MAWS's tools, from its spec, an adoption's from its spawn row (launcher.ts); the
+  // question sheet's C7: what the status says the launch is served
+  private readonly toolSet: MawsToolSet;
   private readonly journal: SessionJournal;
   private readonly store: SessionStateStore;
   private readonly hooks: HostHookRegistry;
@@ -402,6 +405,7 @@ export class EngineSession {
   constructor(private readonly opts: EngineSessionOptions) {
     this.spec = opts.spec;
     this.plan = opts.plan;
+    this.toolSet = opts.spec.mawsTools ?? FULL_MAWS_TOOL_SET;
     this.journal = opts.journal;
     this.store = opts.store ?? new MemorySessionStateStore();
     this.hooks = opts.hooks ?? new HostHookRegistry();
@@ -455,7 +459,7 @@ export class EngineSession {
     this.maws = new SessionMaws({
       appSessionId: opts.spec.appSessionId, appVersion: opts.appVersion, appAttached: opts.appAttached, rendersAnswered: opts.rendersAnswered /* P5 O5 M4 */, artifactScope: opts.artifactScope /* P2-E1 */, artifacts: opts.artifacts /* P3-A */, datasetRefresh: opts.datasetRefresh /* E3 */,
       inAppBrowser: hasInAppBrowser(opts.spec), // U12a
-      toolSet: opts.spec.mawsTools ?? FULL_MAWS_TOOL_SET, // board ticket 421: a launch's from its spec, an adoption's from its spawn row (launcher.ts)
+      toolSet: this.toolSet, // board ticket 421
       emit: (name, payload) => this.emit(name, payload),
       respond: (requestId, response, writeOpts) => this.respond(requestId, response, writeOpts),
       cwd: () => this.tracker.engineCwd ?? this.spec.cwd,
@@ -976,7 +980,8 @@ export class EngineSession {
 
   // MAWS #974: the sminos home this launch's engine registered in, as its argument list names it (launch.ts
   // `launchSminosHome`): null where it names none and the launch is this host's own (the engine then took the home MAWS's
-  // rule gives), 'unknown' for an adopted launch whose arguments name none (its environment is not known here)
+  // rule gives), 'unknown' for an adopted launch whose arguments name none (its environment is not known here; MAWS
+  // #1131: the process table proves it by its engine's sminos bridge record, adopted-home.ts)
   sminosHome(): string | null | 'unknown' {
     const home = launchSminosHome(this.plan.args);
     return home ?? (this.plan.environmentRebuilt === true ? 'unknown' : null);
@@ -1211,6 +1216,7 @@ export class EngineSession {
       ...(tracked.published && { published: tracked.published }), // P5 E312
       ...(this.reapView && { reap: { ...this.reapView } }), // O16 M5
       holder: this.holderStatus(), // P5 O16 M2
+      mawsTools: { ...this.toolSet }, // the question sheet's C7: the set the `maws` server lists by
     };
     // C12: what an exit would lose, by the budget policy's rules (an exited process holds nothing)
     if (status.process !== 'exited') status.keepAlive = hardReasons(status, this.opts.statefulMcpServers?.() ?? NO_SERVERS);
@@ -1309,6 +1315,9 @@ export class EngineSession {
     if (this.reconnect) this.record('meta', { event: 'reconnect', phase: 'attempting', ...this.attempt, trigger: this.reconnectTrigger, reason: this.spec.retry?.reason ?? null });
     if (this.spec.retry) this.notice('launch:retry', `${this.spec.retry.reason} Trying once more (attempt ${this.spec.retry.attempt} of ${this.spec.retry.maxAttempts}).`); // C3 corrective
     this.record('meta', spawnMeta(this.plan, { appVersion: this.opts.appVersion ?? 'unknown', holder: this.opts.holder }));
+    // board ticket 1114: a sheet launch made without the sheet, its engine below the floor, says so once, at its spawn (an
+    // adoption spawns nothing, so the old manager's notice stands alone)
+    if (sheetBelowFloor(this.spec, this.plan.engineVersion)) this.notice(ENGINE_SHEET_FLOOR_NOTICE_KEY, sheetFloorNotice(this.plan.engineVersion));
     void (this.opts.sessionStartHookMs ?? sessionStartHookMs)(this.plan).then(
       (ms) => {
         this.hookBoundMs = ms;

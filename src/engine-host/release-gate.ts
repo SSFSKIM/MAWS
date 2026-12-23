@@ -12,7 +12,8 @@
 // - no command is found: a session that loaded sminos (its `system/init` plugin list, and each reload's, as
 //   `EngineSession.sminosRoots()` reads it) stays running, since nothing could hold its messages; one that loaded none,
 //   or has not said (the engine sends its init with its first turn), stops: nothing of sminos is installed anywhere it
-//   could have loaded it from;
+//   could have loaded it from (the verdict says no command answered: the idle release keeps an adopted engine whose
+//   home its launch does not name running on it, MAWS #1131);
 // - sminos could not be looked for (the locator failed): it stays running.
 //
 // A stopped session sminos cannot hold for is the failure the owner ruled out, so the idle release keeps the row and
@@ -29,10 +30,13 @@ export interface ReleaseTarget {
   home: string | null; // the sminos home its engine registered in (EngineSession.sminosHome); null: MAWS's rule gives it
 }
 
-/** Whether the engine may stop now, and whether sminos marked the session (exit 0). */
+/** Whether the engine may stop now, whether sminos marked the session (exit 0), and whether a command answered. */
 export interface ReleaseVerdict {
   stop: boolean;
   marked: boolean;
+  // MAWS #1131: a sminos command answered `release` (exit 0, 1 or 4); false where none was found, none answered, or none
+  // was asked. A stop with no answer (no command found) is proof of nothing for an adopted engine whose home was not named
+  answered: boolean;
   why: string | null; // what kept it from a mark, for the caller's log
 }
 
@@ -47,7 +51,7 @@ export interface ReleaseGateDeps {
 export function releaseGate(deps: ReleaseGateDeps): (target: ReleaseTarget) => Promise<ReleaseVerdict> {
   const call = deps.call ?? ((cli: Cli, session: string, end: boolean) => callRelease(cli, session, end));
   return async (target) => {
-    const kept = (why: string): ReleaseVerdict => ({ stop: false, marked: false, why });
+    const kept = (why: string, answered = false): ReleaseVerdict => ({ stop: false, marked: false, answered, why });
     let cli: Cli | null;
     try {
       cli = await deps.locate(target);
@@ -56,12 +60,13 @@ export function releaseGate(deps: ReleaseGateDeps): (target: ReleaseTarget) => P
     }
     if (cli === null) {
       if (target.sminosRoots !== null && target.sminosRoots.length > 0) return kept('it loaded sminos, and no sminos command is found to hold its messages');
-      return { stop: true, marked: false, why: null }; // no sminos anywhere it could have loaded one from: nothing to hold for
+      return { stop: true, marked: false, answered: false, why: null }; // no sminos anywhere it could have loaded one from: nothing to hold for
     }
     if (target.engineSessionId === null) return kept('it has no engine session id to tell sminos');
     const answer = await call(cli, target.engineSessionId, false).catch((): ReleaseAnswer => 'none');
-    if (answer === 'done') return { stop: true, marked: true, why: null };
-    if (answer === 'unknown') return { stop: true, marked: false, why: null };
-    return kept(answer === 'refused' ? 'sminos refused `release` (exit 1)' : 'sminos gave no answer to `release` (an older sminos, a timeout or a command that did not start)');
+    if (answer === 'done') return { stop: true, marked: true, answered: true, why: null };
+    if (answer === 'unknown') return { stop: true, marked: false, answered: true, why: null };
+    if (answer === 'refused') return kept('sminos refused `release` (exit 1)', true);
+    return kept('sminos gave no answer to `release` (an older sminos, a timeout or a command that did not start)');
   };
 }

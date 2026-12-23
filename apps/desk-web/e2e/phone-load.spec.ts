@@ -107,4 +107,4 @@ test.describe('on a phone', () => {
     await page.waitForTimeout(1000); // nothing fetched late
     for (const { url, text } of await scriptsOf(page, hub, net.load(), 'the grid, for the sheet')) expect(text, url).not.toContain('data-sheet-question');
   });
-
+});

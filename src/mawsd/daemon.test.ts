@@ -90,6 +90,36 @@ describe('the idle collection (P5 Decision Log 124)', () => {
     channel();
   });
 
+  it('says which holds held a quiet period off, and which sources of activity kept every period from running out (log-only)', async () => {
+    let services: DaemonServices | null = null;
+    const endpoint: EndpointModule = { start: async (started) => void (services = started), stop: async () => {}, status: () => null, enrollment: () => null, cli: async () => ({ code: 0, out: '' }) };
+    let grown = 0;
+    await scene.start({ endpoint, idleQuiet: { quietMs: 150, heap: () => ({ used: (grown += 2) * GROWTH_BYTES, physical: grown * GROWTH_BYTES }), diagnose: { afterMs: 400, everyMs: 0 } } });
+    await until(() => scene.collect.mock.calls.length === 1, 5_000, 'the start’s collection');
+    const app = await scene.app('machine');
+    const channel = services!.hold('channel', true);
+    const op = services!.hold('op');
+    const held = "idle: a quiet period's collection held off: not settled (clients 1; holds: channel (standing), op)";
+    await until(() => scene.logs.includes(held), 5_000, 'the held-off line naming the holds');
+    op();
+    let busy = true;
+    const requests = (async () => {
+      while (busy) {
+        await app.request('daemon.status');
+        await app.request('not.a.command\nidle: collected' as never); // a client's own name is never a label
+        await sleep(30);
+      }
+    })();
+    await until(() => scene.logs.some((line) => line.startsWith('idle: no collection in ')), 5_000, 'the line on activity that never let a period run out');
+    busy = false;
+    await requests;
+    const said = scene.logs.find((line) => line.startsWith('idle: no collection in '))!;
+    expect(said).toMatch(/^idle: no collection in \d+ min; activity since: (.*, )?machine\.sock daemon\.status \d+/);
+    expect(said).toContain('machine.sock unknown');
+    expect(said).not.toContain('not.a.command');
+    channel();
+  });
+
   it('collects over no loaded spine’s work in flight, and the work’s settling arms the next quiet period (P5 Decision Log 273)', async () => {
     const root = { busy: false, settle: () => {} };
     const load = async (): Promise<SpineEntry> => ({
@@ -241,6 +271,30 @@ describe('the upstreams and machine.sock', () => {
     expect(command).toBe('/opt/maws/node');
     expect(args).toEqual(['--disable-sigusr1', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost]);
     expect(options).toMatchObject({ argv0: 'maws-pty-host', env: expect.objectContaining({ MAWS_USER_DATA: scene.root }) });
+  });
+
+  // MAWS #1048: decided from mawsd's runtime, which both hosts run: Electron's binary as Node takes --no-memory-pool
+  // before the script; a plain Node (Linux's pinned runtime, and this suite's) would refuse to start on it
+  const hostArgs = async (electron: boolean) => {
+    await scene.start({ electron });
+    expect((await scene.app('engine-host')).welcomed()).toBe(true);
+    expect((await scene.app('pty-host')).welcomed()).toBe(true);
+    const of = (modulePath: string) => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(modulePath))![1];
+    return { engine: of(scene.profile.modulePath), pty: of(scene.ptyProfile.modulePath) };
+  };
+
+  it('spawns both hosts with --no-memory-pool beside --disable-sigusr1 on Electron’s runtime', async () => {
+    expect(await hostArgs(true)).toEqual({
+      engine: ['--disable-sigusr1', '--no-memory-pool', scene.profile.modulePath, '--detached', scene.profile.dir],
+      pty: ['--disable-sigusr1', '--no-memory-pool', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
+    });
+  });
+
+  it('spawns both hosts without --no-memory-pool on a plain Node', async () => {
+    expect(await hostArgs(false)).toEqual({
+      engine: ['--disable-sigusr1', scene.profile.modulePath, '--detached', scene.profile.dir],
+      pty: ['--disable-sigusr1', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
+    });
   });
 
   // P5 O17 M7 fix 4: the engine host reads from its own launch that mawsd spawned it (engine-host/spawner.ts)

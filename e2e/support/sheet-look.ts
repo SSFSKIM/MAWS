@@ -414,3 +414,48 @@ export async function themeOf(maws: MawsLaunch, theme: 'light' | 'dark'): Promis
   expect((set as { ok: boolean }).ok, `the ${theme} theme set`).toBe(true);
   await expect(maws.page.locator('html')).toHaveAttribute('data-theme', theme);
 }
+
+// ---- a question's placed files (the question sheet's C9, Track V; docs/doperpowers/plans/2026-12-06-question-sheet-c9.md
+// §I7 10 to 12, E19) ----------------------------------------------------------------------------------------------------
+// The question of test/support/sheet-files.ts (a picture and a recording placed in its context, a second recording in its
+// list), seeded with its files' bytes; the steps below put the side sheet's card in each state the owner is shown, and
+// assert it.
+const contextIn = (page: Page, id: string): Locator => cardOf(page, id).locator('[data-sheet-markdown]').first();
+
+/** §I7's picture 10: the picture drawn in the text at its size, the recording beside it a tile that has loaded nothing. */
+export async function placedAtRest(page: Page, id: string): Promise<void> {
+  const picture = contextIn(page, id).locator('[data-attached-as="placed"] img');
+  await expect(picture, 'the picture drawn where it was placed').toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  await expect.poll(() => picture.evaluate((image: HTMLImageElement) => [image.complete, image.naturalWidth]), { timeout: 10_000 }).toEqual([true, 160]);
+  await expect(contextIn(page, id).getByRole('button', { name: /^Play / }), 'the recording a tile where it was placed').toBeVisible();
+  await expect(contextIn(page, id).locator('video')).toHaveCount(0);
+  await cardOf(page, id).evaluate((card) => card.scrollIntoView({ block: 'start' }));
+}
+
+/**
+ * §I7's picture 11: the placed recording pressed and playing, from an address the app made. The recording is a second
+ * long and would end before the picture is taken, so the step sets its player to loop in the page; nothing in the
+ * product does.
+ */
+export async function placedPlaying(page: Page, id: string): Promise<void> {
+  await contextIn(page, id).getByRole('button', { name: /^Play / }).click();
+  const video = contextIn(page, id).locator('video');
+  await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  await video.evaluate((element: HTMLVideoElement) => {
+    element.loop = true;
+    return element.play();
+  });
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState >= 2 && element.currentTime > 0 && !element.paused), { timeout: 10_000, message: 'the recording plays' }).toBe(true);
+}
+
+/** §I7's picture 12: the row of the recording not placed, opened, its file part's tile shown and in view. */
+export async function listedOpened(page: Page, id: string): Promise<void> {
+  const row = cardOf(page, id).locator('[data-sheet-reference]');
+  await expect(row).toHaveCount(1);
+  const head = row.getByRole('button').first();
+  await expect(head).toHaveText(/^recordings\/run\.\w+\s*video$/);
+  await head.click();
+  await expect(head).toHaveAttribute('aria-expanded', 'true');
+  await expect(row.locator('[data-reference-body="video"]').getByRole('button', { name: /^Play / })).toBeVisible({ timeout: 10_000 });
+  await row.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+}

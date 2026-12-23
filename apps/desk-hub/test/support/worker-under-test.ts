@@ -274,9 +274,18 @@ export class Registry extends DeployedRegistry {
   }
 
   /** Armed `storeChanged`, refused as a Registry on the code before the store would refuse it: the one call a Store's
-   * feed frames and notices ride, failed. */
+   * feed frames and notices ride, failed. Armed `store-privates`, read as a Registry that still pushed private counts
+   * reads it, which throws where the report has no `privates`; armed `store-owning`, taken as a Store of that code sends
+   * it, a task's private count changed for the members the report's records name. */
   storeChanged(...args: Parameters<DeployedRegistry['storeChanged']>): ReturnType<DeployedRegistry['storeChanged']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'storeChanged') throw new TypeError('The RPC receiver does not implement the method "storeChanged".');
+    const [ref, report] = args;
+    const fault = this.ctx.storage.kv.get<string>('lacks');
+    if (fault === 'store-privates') for (const count of (report as unknown as { privates: unknown[] }).privates) void count;
+    if (fault === 'store-owning') {
+      const owning = report.changed.flatMap((c) => (Array.isArray(c.whose) ? c.whose : []));
+      return super.storeChanged(ref, { ...report, changed: [{ kind: 'task', whose: { owning } }, ...report.changed] });
+    }
     return super.storeChanged(...args);
   }
 
@@ -284,6 +293,27 @@ export class Registry extends DeployedRegistry {
   keepsStore(): ReturnType<DeployedRegistry['keepsStore']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'keepsStore') throw new TypeError('The RPC receiver does not implement the method "keepsStore".');
     return super.keepsStore();
+  }
+
+  async setRelayPresence(...args: Parameters<DeployedRegistry['setRelayPresence']>): ReturnType<DeployedRegistry['setRelayPresence']> {
+    const fault = this.ctx.storage.kv.get<string>('lacks');
+    const update = args[1];
+    if (!update.renewOnly) {
+      if ((fault === 'presence-offline' && !update.online) || (fault === 'presence-status' && update.sminosPeerRpc)) throw new Error('injected presence failure');
+      if (fault === 'presence-short' && update.sminosPeerRpc) update.expires = Date.now() + 300;
+    }
+    return super.setRelayPresence(...args);
+  }
+
+  machinesPresence(): ReturnType<DeployedRegistry['machinesPresence']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'presence-snapshot') throw new Error('injected snapshot failure');
+    return super.machinesPresence();
+  }
+
+  /** Armed `peers`, refused as a Registry on the code before Phase 3 peer presence would refuse it. */
+  keepsPeers(): ReturnType<DeployedRegistry['keepsPeers']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'peers') throw new TypeError('The RPC receiver does not implement the method "keepsPeers".');
+    return super.keepsPeers();
   }
 
   /** Armed, a read throws while the fault has throws left; every read is counted. */
@@ -735,6 +765,15 @@ export class Machine extends DeployedMachine {
     if (left <= 0) return;
     this.ctx.storage.kv.put(`relay-fault:${method}`, left - 1);
     throw new Error(`a failure the suite injected into ${method}`);
+  }
+
+  relayPresence(...args: Parameters<DeployedMachine['relayPresence']>): ReturnType<DeployedMachine['relayPresence']> {
+    this.relayFault('relayPresence');
+    return super.relayPresence(...args);
+  }
+  relayCerts(...args: Parameters<DeployedMachine['relayCerts']>): ReturnType<DeployedMachine['relayCerts']> {
+    this.relayFault('relayCerts');
+    return super.relayCerts(...args);
   }
 
   relayRevoke(...args: Parameters<DeployedMachine['relayRevoke']>): ReturnType<DeployedMachine['relayRevoke']> {

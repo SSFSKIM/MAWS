@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 import process from 'node:process';
@@ -596,15 +596,18 @@ test("a job on the guest's labels is guest-eligible: e2e_vm with its variant, e2
 // default alone runs the bare set, every spec: more than a guest job holds once the uplink's transfers are counted
 // (run 43435030658, cut at ci-kit's 50-minute guest bound). Beside another e2e group, or one a DefaultBeside names, it
 // runs its own specs and may take the guest.
-test('a bare default (no other e2e group, no DefaultBeside) stays on the exclusive instance, under a Lane: too; beside others it is guest-eligible', () => {
+test('a bare default (no other e2e group, no DefaultBeside) stays on the exclusive instance; beside others it is guest-eligible', () => {
   const lists = { MAC_VM_E2E: 'default widgets' };
   const entry = (outputs) => JSON.parse(outputs.e2e).find((job) => job.group === 'default');
+  // Under Lane: vm too when no class 1 group is there to run beside: its own specs would be every spec.
   for (const lane of ['', '\nLane: vm']) {
     const { outputs, summary } = plan({ ...lists, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:default\nRunner: macos${lane}` });
     assert.deepEqual([JSON.parse(entry(outputs).runner), entry(outputs).build, entry(outputs).variant], [mac, true, undefined], lane);
-    assert.deepEqual([outputs.e2e_vm, outputs.e2e_build], ['[]', '[]'], lane);
+    assert.deepEqual([outputs.e2e_vm, outputs.e2e_build, outputs.default_beside], ['[]', '[]', '[]'], lane);
     assert.match(summary, / On MAC_VM_E2E but the bare set \(no other e2e group, no DefaultBeside\), so on the exclusive instance: e2e:default\./, lane);
   }
+  const withClass1 = plan({ ...lists, CLASS1_E2E: 'default widgets', HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:default\nRunner: macos' }).outputs;
+  assert.deepEqual([JSON.parse(entry(withClass1).runner), withClass1.e2e_build, withClass1.default_beside], [mac, '[]', '[]']);
   const beside = plan({ ...lists, HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:default\nRunner: macos\nDefaultBeside: widgets' }).outputs;
   assert.deepEqual([JSON.parse(entry(beside).runner), entry(beside).variant], [soloMac, 'plain']);
   const withOther = plan({ ...lists, HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:default,e2e:widgets\nRunner: macos' }).outputs;
@@ -612,6 +615,66 @@ test('a bare default (no other e2e group, no DefaultBeside) stays on the exclusi
   // A dispatch carries no DefaultBeside: default alone there is the bare set too.
   const dispatched = plan({ ...lists, EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:default', INPUT_RUNNER: 'macos', HEAD_MESSAGE: 'DefaultBeside: widgets' }).outputs;
   assert.deepEqual(JSON.parse(entry(dispatched).runner), mac);
+});
+
+// Ticket 1184: a session that knows the host is held asks for the guest with Lane: vm, and a push planned while the
+// mini's published verdict holds the host lane (and not the VM lane) would otherwise wait out the hold. The bare set
+// does not fit a guest job, so there default runs its own specs, as inside the whole class 1 set (CLASS1_E2E as its
+// DefaultBeside), restoring e2e-build's plain out/.
+const bareNow = Date.parse('2026-12-19T18:32:00Z');
+const bareScripts = { e2e: 'MAWS_E2E_FOREGROUND=1 playwright test', 'e2e:widgets': 'scripts/e2e-build.sh harness && playwright test', 'e2e:side': 'scripts/e2e-build.sh plain && playwright test', 'e2e:desk-web': 'pnpm --filter desk-web e2e' };
+const barePlan = ({ trailers = '', lanes, now = bareNow, ...extra } = {}) =>
+  planOf({ CLASS1_E2E: 'default widgets side desk-web', MAC_VM_E2E: 'default widgets side', POOL_E2E: 'desk-web', E2E_MINUTES: 'default=45', ...(lanes !== undefined && { MAC_MINI_LANES: JSON.stringify(lanes) }), ...extra, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:default\nRunner: macos${trailers}` }, bareScripts, now);
+const bareEntry = (outputs) => JSON.parse(outputs.e2e).find((job) => job.group === 'default');
+const bareShape = (outputs) => [JSON.parse(bareEntry(outputs).runner), bareEntry(outputs).build, bareEntry(outputs).variant, JSON.parse(outputs.e2e_build), JSON.parse(outputs.default_beside)];
+const verdict = (host, vm, extra = {}) => ({ v: 1, at: '2026-12-19T18:31:18Z', host, vm, why: 'quiet window', windows: [], ...extra });
+
+test('ticket 1184: a bare default under Lane: vm takes the guest alone, its own specs beside the class 1 set, with e2e-build plain', () => {
+  for (const [lane, runner] of [['vm', vmMac], ['vm-trial', vmTrialMac]]) {
+    const { outputs, summary, stdout } = barePlan({ trailers: `\nLane: ${lane}` });
+    assert.deepEqual(bareShape(outputs), [runner, false, 'plain', ['plain'], ['widgets', 'side', 'desk-web']], lane);
+    assert.deepEqual(matrix(outputs.e2e_vm), [['default', 'plain', runner]], lane);
+    assert.deepEqual([outputs.e2e_host, bareEntry(outputs).timeout, bareEntry(outputs).test_timeout], ['[]', 80, 45], lane);
+    assert.match(summary, new RegExp(` Lane: ${lane}, on \\[${runner}\\] alone: e2e:default\\.`), lane);
+    assert.match(summary, new RegExp(` The bare set does not fit a guest job, so under Lane: ${lane} e2e:default runs its own specs, as beside the class 1 set \\(CLASS1_E2E\\)\\.`), lane);
+    assert.doesNotMatch(summary, /but the bare set/, lane);
+    assert.match(stdout, /^default beside: widgets side desk-web$/m, lane);
+  }
+  // A dispatch's lane input does the same.
+  const dispatched = planOf({ CLASS1_E2E: 'default widgets', MAC_VM_E2E: 'default widgets', EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:default', INPUT_RUNNER: 'macos', INPUT_LANE: 'vm' }, bareScripts, bareNow).outputs;
+  assert.deepEqual(bareShape(dispatched), [vmMac, false, 'plain', ['plain'], ['widgets']]);
+});
+
+test('ticket 1184: a bare default with no lane is guest-eligible only while the mini holds the host lane and not the VM lane', () => {
+  const moved = [soloMac, false, 'plain', ['plain'], ['widgets', 'side', 'desk-web']];
+  const kept = [mac, true, undefined, [], []];
+  // The verdict, fresh: the host held and the VM free is the one case that moves.
+  const held = barePlan({ lanes: verdict('held', 'free') });
+  assert.deepEqual(bareShape(held.outputs), moved);
+  assert.equal(bareEntry(held.outputs).timeout, 90);
+  assert.match(held.summary, / The bare set does not fit a guest job, so with the host lane held e2e:default runs its own specs, as beside the class 1 set \(CLASS1_E2E\)\./);
+  assert.match(held.summary, / Solo Mac \(the exclusive instance or the guest, whichever is free\): e2e:default\./);
+  for (const [why, lanes] of [['both free', verdict('free', 'free')], ['both held', verdict('held', 'held')], ['VM alone held', verdict('free', 'held')], ['no value', undefined], ['stale', verdict('held', 'free', { at: '2026-12-19T18:26:59Z' })], ['ahead of the clock', verdict('held', 'free', { at: '2026-12-19T18:33:00Z' })], ['another version', verdict('held', 'free', { v: 2 })], ['no VM verdict', verdict('held', null)], ['an unknown VM verdict', verdict('held', 'busy')], ['an unknown host verdict', verdict('HELD', 'free')]]) {
+    const { outputs, summary } = barePlan({ lanes });
+    assert.deepEqual(bareShape(outputs), kept, why);
+    assert.match(summary, / On MAC_VM_E2E but the bare set \(no other e2e group, no DefaultBeside\), so on the exclusive instance: e2e:default\./, why);
+  }
+  // An explicit Lane: other than the guest's is the run's own choice of where its groups go, and keeps the bare set.
+  for (const trailers of ['\nLane: hosted', '\nLane: no-hosted']) assert.deepEqual(bareShape(barePlan({ lanes: verdict('held', 'free'), trailers }).outputs), kept, trailers);
+  // A window in force is an absolute time, so it counts whatever the value's age; one not yet started does not.
+  const window = (from, lanes) => ({ from, until: '2026-12-19T22:55Z', lanes, why: 'quiet window' });
+  const stale = { at: '2026-12-19T17:00:00Z' };
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('free', 'free', { ...stale, windows: [window('2026-12-19T18:01Z', ['host'])] }) }).outputs), moved);
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('free', 'free', { ...stale, windows: [window('2026-12-19T18:01Z', ['host', 'vm'])] }) }).outputs), kept);
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('free', 'free', { ...stale, windows: [window('2026-12-19T19:00Z', ['host'])] }) }).outputs), kept);
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('held', 'held', { windows: [window('2026-12-19T18:01Z', ['host'])] }) }).outputs), kept);
+  // A run that cannot take the guest keeps the bare set where it was: default measured or home, a Linux lane.
+  assert.deepEqual(JSON.parse(barePlan({ lanes: verdict('held', 'free'), MEASURED_E2E: 'default' }).outputs.default_beside), []);
+  assert.deepEqual(JSON.parse(barePlan({ lanes: verdict('held', 'free'), MAC_HOME_E2E: 'default' }).outputs.default_beside), []);
+  const linux = planOf({ CLASS1_E2E: 'default widgets', MAC_VM_E2E: 'default widgets', LINUX_E2E: 'default', MAC_MINI_LANES: JSON.stringify(verdict('held', 'free')), HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:default\nRunner: linux' }, bareScripts, bareNow).outputs;
+  assert.deepEqual([JSON.parse(bareEntry(linux).runner), linux.e2e_build, linux.default_beside], ['ubuntu-24.04', '[]', '[]']);
+  // Beside a DefaultBeside, default is guest-eligible already and its derivation's inputs are its own.
+  assert.deepEqual(bareShape(barePlan({ lanes: verdict('held', 'free'), trailers: '\nDefaultBeside: side' }).outputs), [soloMac, false, 'plain', ['plain'], ['side']]);
 });
 
 // A group like desk-web-hub builds and runs in another package: it restores no e2e-build variant.
@@ -1118,7 +1181,8 @@ test("gate.yml times every job that can take the exclusive Mac instance by the p
   for (const route of ['mirror', 'direct']) {
     const outputs = plan({ HEAD_MESSAGE: 'Gates: packaged\nRunner: macos', HOSTED_MAC_ROUTE: route, HOSTED_MAC_JOBS: 'packaged' }).outputs;
     assert.deepEqual(evaluate('runs-on', outputs), route === 'direct' ? 'macos-26' : ['self-hosted', 'macOS', 'ARM64']);
-    assert.equal(evaluate('timeout-minutes', outputs), route === 'direct' ? 45 : 40);
+    // A self-hosted route runs the whole suite as one job (gate-offload Decision Log 165).
+    assert.equal(evaluate('timeout-minutes', outputs), route === 'direct' ? 45 : 80);
   }
   assert.match(body('plan'), /\n {4}timeout-minutes: \$\{\{ vars\.GATE_RUNNER == 'macos' && 40 \|\| 30 \}\}\n/);
   assert.match(workflow, /\n {6}unit_darwin_runner: \$\{\{ steps\.plan\.outputs\.unit_darwin_runner \}\}\n {6}timeouts: \$\{\{ steps\.plan\.outputs\.timeouts \}\}\n/);
@@ -1319,7 +1383,7 @@ test("a test file's rename or delete keeps the selection, the renamed file relat
     related: [
       'src/shared/b.test.ts', 'src/shared/d.ts',
       // the readers of src/renderer (the deleted suite) and of src/shared, in SOURCE_READERS' order
-      'test/support/tokens-guard.test.ts', 'test/support/compiled-suites.test.ts', 'test/artifacts/one-schema.test.ts', 'src/engine-host/bundle-guard.test.ts', 'src/preload/bundle.test.ts',
+      'test/support/tokens-guard.test.ts', 'test/support/compiled-suites.test.ts', 'test/support/read-only-guard.test.ts', 'test/artifacts/one-schema.test.ts', 'src/engine-host/bundle-guard.test.ts', 'src/preload/bundle.test.ts',
       'src/preload/bridge.test.ts', 'src/engine-host/documents/sigkill.test.ts', 'src/engine-host/documents/retention-crash.test.ts',
     ],
   });
@@ -1695,8 +1759,10 @@ test('unit:darwin takes a direct hosted Mac only when HOSTED_MAC_JOBS admits it,
 test('packaged shards only on direct hosted Macs; every self-hosted route builds once', () => {
   const base = { HEAD_MESSAGE: 'Gates: packaged\nRunner: macos', HOSTED_MAC_ROUTE: 'direct', HOSTED_MAC_JOBS: 'packaged' };
   assert.deepEqual(JSON.parse(plan(base).outputs.packaged_shards), [
-    { shard: '1/2', slug: '-1of2', checks: true },
-    { shard: '2/2', slug: '-2of2', checks: false },
+    { shard: '1/4', slug: '-1of4', checks: true },
+    { shard: '2/4', slug: '-2of4', checks: false },
+    { shard: '3/4', slug: '-3of4', checks: false },
+    { shard: '4/4', slug: '-4of4', checks: false },
   ]);
   for (const override of [
     { HOSTED_MAC_ROUTE: 'mirror' },
@@ -1712,10 +1778,10 @@ test('the default set holds packaged wherever it would take a hosted Mac, and le
   const { outputs, summary } = plan(base);
   assert.equal(outputs.packaged, 'true');
   assert.equal(outputs.packaged_runner, '"macos-26"');
-  assert.deepEqual(JSON.parse(outputs.packaged_shards).map((entry) => entry.shard), ['1/2', '2/2']);
+  assert.deepEqual(JSON.parse(outputs.packaged_shards).map((entry) => entry.shard), ['1/4', '2/4', '3/4', '4/4']);
   assert.match(summary, /^- `packaged`$/m);
   assert.match(summary, /From: the default \(class 1a, with unit:darwin and class 1 e2e on a macOS lane, and packaged where it takes a hosted Mac\)\./);
-  assert.match(summary, / Hosted Mac \(direct, macos-26\): packaged 1\/2, packaged 2\/2\./);
+  assert.match(summary, / Hosted Mac \(direct, macos-26\): packaged 1\/4, packaged 2\/4, packaged 3\/4, packaged 4\/4\./);
   assert.equal(plan({ ...base, EVENT: 'workflow_dispatch', INPUT_RUNNER: 'macos', HEAD_MESSAGE: '' }).outputs.packaged, 'true');
   // Lane moves e2e groups only, so neither hosted lane takes packaged out.
   for (const lane of ['hosted', 'no-hosted']) assert.equal(plan({ ...base, HEAD_MESSAGE: `Runner: macos\nLane: ${lane}` }).outputs.packaged, 'true', lane);
@@ -1742,25 +1808,51 @@ test('packaged workflow gives each shard its own bare command and report, and ru
   assert.match(job, /fail-fast: false/);
   const name = /^ {4}name: \$\{\{ (.*?) \}\}$/m.exec(job)[1];
   const artifact = /^ {10}name: (e2e-packaged.*)$/m.exec(job)[1];
-  const bare = job.split(/\n {6}- /).find((step) => step.includes('pnpm e2e:packaged'));
+  const steps = job.split(/\n {6}- /);
+  // A hosted shard lists the suite and writes its files' patterns from packaged-shard.mjs; the unsharded job lists nothing.
+  const lister = steps.find((step) => step.startsWith('id: shard'));
+  assert.match(lister, /SHARD: \$\{\{ matrix\.shard \}\}/);
+  assert.match(lister, /pnpm e2e:packaged --list --reporter=json/);
+  assert.match(lister, /node \.github\/scripts\/packaged-shard\.mjs "\$SHARD" "\$PLAYWRIGHT_JSON_OUTPUT_FILE" > "\$RUNNER_TEMP\/packaged-files"/);
+  const condition = (step) => /^ *if: \$\{\{ (.*?) \}\}$/m.exec(step)[1];
+  const listed = (matrix) => Function('matrix', 'steps', 'cancelled', `return (${condition(lister)})`)(matrix, { build: { outcome: 'success' } }, () => false);
+  const bare = steps.find((step) => step.includes('pnpm e2e:packaged ${files[@]+'));
   assert.match(bare, /SHARD: \$\{\{ matrix\.shard \}\}/);
-  const command = /pnpm e2e:packaged(.*)/.exec(bare)[0];
-  for (const [matrix, expectedName, expectedArtifact, expectedCommand] of [
-    [{ shard: '1/2', slug: '-1of2', checks: true }, 'packaged 1/2', 'e2e-packaged-1of2', 'pnpm e2e:packaged --shard=1/2'],
-    [{ shard: '2/2', slug: '-2of2', checks: false }, 'packaged 2/2', 'e2e-packaged-2of2', 'pnpm e2e:packaged --shard=2/2'],
-    [{ shard: '', slug: '', checks: true }, 'packaged', 'e2e-packaged', 'pnpm e2e:packaged'],
-  ]) {
-    assert.equal(Function('matrix', 'format', `return (${name})`)(matrix, (template, value) => template.replace('{0}', value)), expectedName);
-    assert.equal(artifact.replace(/\$\{\{ matrix\.slug \}\}/, matrix.slug), expectedArtifact);
-    assert.equal(execFileSync('bash', ['-c', `pnpm() { printf '%s' "pnpm $*"; }; ${command}`], { env: { ...process.env, SHARD: matrix.shard }, encoding: 'utf8' }), expectedCommand);
-    for (const script of ['supervisor-daemon:packaged', 'voice:packaged']) {
-      const step = job.split(/\n {6}- /).find((chunk) => chunk.includes(`pnpm e2e:${script}`));
-      const condition = /^if: \$\{\{ (.*?) \}\}/.exec(step)[1];
-      const enabled = (built, cancelled) => Function('matrix', 'steps', 'cancelled', `return (${condition})`)(matrix, { build: { outcome: built } }, () => cancelled);
-      assert.equal(enabled('success', false), matrix.checks, script);
-      assert.equal(enabled('failure', false), false, script);
-      assert.equal(enabled('success', true), false, script);
+  const bareRuns = (matrix, listOutcome) => Function('matrix', 'steps', 'cancelled', `return (${condition(bare)})`)(matrix, { build: { outcome: 'success' }, shard: { outcome: listOutcome } }, () => false);
+  const bareScript = /\n {8}run: \|\n((?: {10}.*\n?)+)/.exec(bare)[1].replace(/^ {10}/gm, '');
+  // The step as the job runs it, macOS's own bash included, with gate-run.sh printing the command one argument a line.
+  const dir = mkdtempSync(join(tmpdir(), 'packaged-bare-'));
+  mkdirSync(join(dir, '.github/scripts'), { recursive: true });
+  writeFileSync(join(dir, '.github/scripts/gate-run.sh'), '#!/usr/bin/env bash\nshift\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const files = ['^/w/MAWS/e2e/a\\.spec\\.ts$', '^/w/MAWS/e2e/duo smoke \\(\\*\\)\\.spec\\.ts$'];
+  writeFileSync(join(dir, 'packaged-files'), `${files.join('\n')}\n`);
+  try {
+    for (const [matrix, expectedName, expectedArtifact, expectedArgs] of [
+      [{ shard: '1/4', slug: '-1of4', checks: true }, 'packaged 1/4', 'e2e-packaged-1of4', ['pnpm', 'e2e:packaged', ...files]],
+      [{ shard: '4/4', slug: '-4of4', checks: false }, 'packaged 4/4', 'e2e-packaged-4of4', ['pnpm', 'e2e:packaged', ...files]],
+      [{ shard: '', slug: '', checks: true }, 'packaged', 'e2e-packaged', ['pnpm', 'e2e:packaged']],
+    ]) {
+      assert.equal(Function('matrix', 'format', `return (${name})`)(matrix, (template, value) => template.replace('{0}', value)), expectedName);
+      assert.equal(artifact.replace(/\$\{\{ matrix\.slug \}\}/, matrix.slug), expectedArtifact);
+      assert.equal(listed(matrix), matrix.shard !== '');
+      // The unsharded job runs the whole suite with its list step skipped; a shard whose list failed runs nothing.
+      assert.equal(bareRuns(matrix, matrix.shard === '' ? 'skipped' : 'success'), true);
+      if (matrix.shard !== '') assert.equal(bareRuns(matrix, 'failure'), false);
+      for (const shell of ['/bin/bash', 'bash']) {
+        const printed = execFileSync(shell, ['-e', '-c', bareScript], { cwd: dir, env: { ...process.env, SHARD: matrix.shard, RUNNER_TEMP: dir }, encoding: 'utf8' });
+        assert.deepEqual(printed.split('\n').slice(0, -1), expectedArgs, shell);
+      }
+      for (const script of ['supervisor-daemon:packaged', 'voice:packaged']) {
+        const step = job.split(/\n {6}- /).find((chunk) => chunk.includes(`pnpm e2e:${script}`));
+        const condition = /^if: \$\{\{ (.*?) \}\}/.exec(step)[1];
+        const enabled = (built, cancelled) => Function('matrix', 'steps', 'cancelled', `return (${condition})`)(matrix, { build: { outcome: built } }, () => cancelled);
+        assert.equal(enabled('success', false), matrix.checks, script);
+        assert.equal(enabled('failure', false), false, script);
+        assert.equal(enabled('success', true), false, script);
+      }
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

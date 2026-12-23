@@ -8,7 +8,7 @@ import { forgetAttempts, isKnown } from './attempts';
 import type { SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import type { QuestionDraft } from '@shared/sheet/words';
 import { EMPTY_MEMORY, type SheetMemory } from './memory';
-import { SessionSheet, type SessionSheetProps } from './SessionSheet';
+import { SessionSheet, type DoorSessionSheetProps } from './SessionSheet';
 import { SHEET_WORDS } from './copy';
 import { fixtureHost, queuedResult, type RecordingHost } from './test-support/fixture-host';
 import { pinModel } from './test-support/pin';
@@ -19,14 +19,14 @@ const draft = (revision: number, extra: Partial<QuestionDraft> = {}): QuestionDr
 
 // A consumer: keeps the memory per session, as a store does, and shows the latest to the test.
 let kept: SheetMemory = EMPTY_MEMORY;
-function Consumer({ initial, ...props }: Omit<SessionSheetProps, 'memory' | 'onMemory'> & { initial: SheetMemory }) {
+function Consumer({ initial, ...props }: Omit<DoorSessionSheetProps, 'memory' | 'onMemory'> & { initial: SheetMemory }) {
   const [memory, setMemory] = useState(initial);
   useEffect(() => {
     kept = memory;
   });
   return <SessionSheet {...props} memory={memory} onMemory={setMemory} />;
 }
-function sheet(model: SheetModel, { host = fixtureHost(), memory = EMPTY_MEMORY, ...rest }: Partial<Omit<SessionSheetProps, 'host' | 'memory'>> & { host?: RecordingHost; memory?: SheetMemory } = {}) {
+function sheet(model: SheetModel, { host = fixtureHost(), memory = EMPTY_MEMORY, ...rest }: Partial<Omit<DoorSessionSheetProps, 'host' | 'memory'>> & { host?: RecordingHost; memory?: SheetMemory } = {}) {
   const view = render(<Consumer model={model} initial={memory} host={host} {...rest} />);
   const redraw = (next: SheetModel) => view.rerender(<Consumer model={next} initial={memory} host={host} {...rest} />);
   return { ...view, host, redraw };

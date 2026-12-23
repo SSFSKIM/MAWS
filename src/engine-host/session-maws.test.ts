@@ -18,7 +18,7 @@ import {
   MAWS_TOOL_ANNOTATIONS, MAWS_TOOL_NAMES /* board ticket 421 */, mawsToolList, SHOW_PANE_NOTES /* U12a */, TOOL_ERRORS, type AskAnswer,
 } from '@shared/maws/tools';
 import { MAWS_FILE_INSTRUCTIONS /* board ticket 421 */, MAWS_SERVER_INSTRUCTIONS, mawsServerInstructions } from '@shared/maws/instructions'; // P4-B4; U12a: the join
-import { FULL_MAWS_TOOL_SET, withArtifacts, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
+import { FULL_MAWS_TOOL_SET, listedTools /* the question sheet's C7 */, withArtifacts, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import type { StdinFrame } from '@shared/wire/frames';
 import type { JournalRow } from '@shared/wire/journal';
 import type { LaunchSpec } from '@shared/engine/launch-spec'; // U12a
@@ -304,6 +304,20 @@ describe('a session’s set of MAWS’s tools (board ticket 421)', () => {
       expect(names, JSON.stringify(mawsTools)).toEqual(MAWS_TOOL_NAMES.filter((name) => !gone.includes(name)));
       expect(tools).toEqual(mawsToolList().filter((tool) => names.includes(tool.name)));
       expect(instructions).toBe(MAWS_SERVER_INSTRUCTIONS);
+    }
+  });
+
+  // The question sheet's C7 (the flip): the status says the set the launch lists by, the full set included, so Session
+  // info reads what the launch is served rather than the record's set
+  it('the status carries the set the launch lists by: a spec’s, or the full set for a spec with none', async () => {
+    for (const [mawsTools, expected] of [[undefined, FULL_MAWS_TOOL_SET], [set({ question: 'engine' }), set({ question: 'engine' })], [ARTIFACTS_OFF, ARTIFACTS_OFF]] as const) {
+      const run = await mawsSession({}, {}, mawsTools === undefined ? {} : { mawsTools });
+      const names = ((await run.answered(run.mcp({ id: 1, method: 'tools/list' }))).result!.tools as { name: string }[]).map((tool) => tool.name);
+      const status = run.session.status();
+      expect(status.mawsTools, JSON.stringify(mawsTools)).toEqual(expected);
+      expect(names).toEqual(listedTools(status.mawsTools!));
+      run.transport.exit(0);
+      await run.session.exited;
     }
   });
 

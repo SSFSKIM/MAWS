@@ -76,6 +76,44 @@ Before the first run, the hub's own staging deploy must have listed the site: pu
 `STORE_SITES` file and deploy the staging hub (desk-hub's `deploy/README.md`, "Fleet Web's sites"). The first run makes
 the site's DNS record and certificate and the frame host's name.
 
+## The fleet's sitting (Fleet View FV4)
+
+The owner's walk of the fleet and the inbox on staging, on a phone, with two Macs, one asleep
+(`docs/doperpowers/specs/2026-12-06-fleet-view-fv4-fleet-and-inbox-design.md`, Acceptance 9; the composite's acceptance
+1 to 6 and 9). The browser specs walk the same lines against scripted machines; only the sitting meets real Macs, a
+real sminos and a real phone.
+
+**Before it.** Staging's hub and site deployed from the same master (the hub first, then `staging-deploy.sh`). On each
+of the two Macs, its `mawsd` started with `MAWS_FLEET_STORE=1` and `MAWS_MESSAGE_STORE=1`, since both kinds are off by
+default until after the sitting, and a sminos whose channel door is at set 3 or above (below it the page offers no act
+on a thread and says the Mac's sminos is too old). At least one channel whose threads sit on both Macs, one of them
+stopped on the Mac that will sleep, and one of them keeping a sheet with an open question. Fleet installed on the phone
+from staging's site (Add to Home Screen) and notifications turned on in it.
+
+**The walk.** Put Mac B to sleep and wait more than ten minutes; then:
+
+1. Open Fleet cold on the phone. It lands on the channel list, over a foot bar reading Channels, Questions, Tasks,
+   Messages. B's threads show with "B · copy from …" and nothing says that B sleeps.
+2. On B's stopped thread: Drop it from the channel. It reads "Sent · waiting for B"; close Fleet and open it again, and
+   it still does. Cancel it; drop it again; wake B, and it reads dropped. Add it back with "Add to a channel"; retire a
+   stopped thread; pin a machine to the channel and unpin it; make a channel from the picker.
+3. Have a thread on A send a message with a bold-italic ask. The notification arrives; tapping it opens that
+   conversation. Read it to its end on the phone, then open Fleet in a browser on a computer: it reads as read there
+   after a reload. Use "Mark all read" in Messages' menu.
+4. Put B to sleep again and reply to its stopped thread: the reply waits. Wake B: the reply reads what B's door said
+   (`running`, `waking` or `held`). After a `waking` with no answer from the thread for ten minutes, while B calls, it
+   reads "No answer from ‹alias› yet".
+5. A channel's "‹n› questions" opens Questions cut to that channel. Open a sheet from a thread's row in the channel;
+   the way back returns to the channel. Open the same sheet's address cold: the way back returns to Questions.
+6. Questions, Tasks and Messages carry their numbers and Channels none. The icon on the home screen shows the
+   member's count; answer a question at a Mac and it follows while Fleet is open. Sign out: the icon clears.
+7. On iOS: the icon shows only with notifications allowed, and the composer stays above the keyboard in the installed
+   app.
+
+Every line that does not hold is written down for the spec's writer. The switch-on is not part of the sitting: after
+it, one change turns `FLEET_STORE_DEFAULT_ON` and `MESSAGE_STORE_DEFAULT_ON` true, once the store's holder has been
+told and has no switch-on blocker open on either kind.
+
 ## Production
 
 `pnpm --filter fleet-web deployment production`, run by the owner: it prints the targets and asks at the terminal

@@ -10,7 +10,9 @@
 //   (K31, K32). One the engine cannot play says so.
 // - A picture in a row: a thumbnail 96 px tall, its name beneath, cut in the middle where it is long (K32).
 // - A file that cannot be shown (its bytes gone, of another kind, past its bound, a picture the engine cannot decode, or a
-//   surface with no host): a tile with its name and the sentence (K34).
+//   surface with no host): a tile with its name and the sentence (K34), or the caller's own where the surface holds no
+//   such bytes (B9's K65, a linked copy no longer held).
+// - B9's K64: a caller's caption is drawn in a picture's full size's head, and under a placed video as it plays.
 import { useEffect, useRef, useState } from 'react';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import { isVideo, type AttachedFile as AttachedFileRecord } from '@shared/attached-files/kinds';
@@ -24,6 +26,8 @@ export interface AttachedFileProps {
   host: AttachedFileHost | null; // null: the surface has no way to read a file (K34)
   as: 'placed' | 'tile';
   alt?: string; // a placed picture's alternative text, its name where none is written
+  caption?: string; // B9's K64: drawn in a picture's full size's head after its size, and under a placed video as it plays (a linked copy's "Copied ‹time›")
+  gone?: string; // B9's K65: what the tile says where the surface holds no such bytes (`gone`); K34's sentence otherwise
   words: AttachedFileWords;
 }
 
@@ -69,9 +73,9 @@ export function AttachedFile(props: AttachedFileProps) {
   return <OneFile key={`${props.file.id}/${props.file.name}`} {...props} />;
 }
 
-function OneFile({ file, host, as, alt, words }: AttachedFileProps) {
+function OneFile({ file, host, as, alt, caption, gone, words }: AttachedFileProps) {
   const loads = useFileLoads();
-  const load = useFileLoad(loads, file.id);
+  const load = useFileLoad(loads, file);
   const video = isVideo(file.kind);
   const [playing, setPlaying] = useState(false); // a video pressed
   const [unplayable, setUnplayable] = useState(false); // a video the engine could not play
@@ -89,7 +93,7 @@ function OneFile({ file, host, as, alt, words }: AttachedFileProps) {
   if (host === null || load.state === 'failed' || undrawable) {
     return (
       <span {...kept} ref={place} className={as === 'placed' ? 'my-1 block max-w-full' : 'inline-flex'}>
-        <CannotShow file={file} as={as} words={words} />
+        <CannotShow file={file} as={as} words={words} sentence={load.state === 'failed' && load.why === 'gone' ? gone : undefined} />
       </span>
     );
   }
@@ -99,7 +103,14 @@ function OneFile({ file, host, as, alt, words }: AttachedFileProps) {
     return (
       <span {...kept} ref={place} data-attached-playing={playable ? '' : undefined} className={as === 'placed' || playing ? 'my-1 block w-full max-w-full basis-full' : 'inline-flex flex-col gap-1'}>
         {playable ? (
-          <video src={load.url} controls autoPlay playsInline aria-label={name} onError={() => setUnplayable(true)} className="block aspect-video w-full max-w-full rounded-sm bg-bg" />
+          <>
+            <video src={load.url} controls autoPlay playsInline aria-label={name} onError={() => setUnplayable(true)} className="block aspect-video w-full max-w-full rounded-sm bg-bg" />
+            {caption !== undefined && as === 'placed' && (
+              <span data-attached-caption="" className="mt-1 block text-ui-sm text-fg-muted tabular-nums">
+                {caption}
+              </span>
+            )}
+          </>
         ) : unplayable ? (
           <CannotShow file={file} as={as} words={words} sentence={words.cannotPlay} />
         ) : (
@@ -139,7 +150,7 @@ function OneFile({ file, host, as, alt, words }: AttachedFileProps) {
   return (
     <span {...kept} ref={place} className={as === 'placed' ? 'my-1 inline-block max-w-full align-top' : 'inline-flex flex-col gap-1'}>
       {ready ? (
-        <FullSize file={file} url={load.url} alt={name} words={words}>
+        <FullSize file={file} url={load.url} alt={name} words={words} caption={caption}>
           <button type="button" className={`${PRESS} block max-w-full cursor-zoom-in`}>
             <img src={load.url} alt={name} onError={() => setUndrawable(true)} className={as === 'placed' ? 'block max-h-[480px] max-w-full' : 'block h-24 w-auto max-w-[240px] rounded-sm object-contain'} />
           </button>

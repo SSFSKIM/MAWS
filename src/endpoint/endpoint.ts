@@ -106,7 +106,8 @@ import { EndpointOrg, type OrgChange } from './org-sync';
 import { PlaneA } from './plane-a';
 import { PlaneB } from './plane-b';
 import { PlaneFeeds, type OwnersRead } from './plane-feeds';
-import { aboveCeiling, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
+import { aboveCeiling, allowsPeerRpc, EndpointPolicy, MachineSetup, settingsDefaultMode } from './policy';
+import { PeerRpc } from './peer-rpc';
 import { completeProvisioning, provisionInto, type DelegatedInput } from './provision';
 import { retireInto, type Retired } from './retire';
 import { owns } from './grades';
@@ -130,7 +131,6 @@ import { QuestionKind } from './question/kind';
 import { MessageKind } from './message/kind';
 import type { HostMessage } from './message/journal';
 import type { WordsDoor } from '@shared/message-store/reply';
-import { secretIn } from './question/secret';
 import type { QuestionSource } from '@shared/sheet/store-source';
 import type { FleetSource } from '@shared/fleet/source';
 import type { TaskStoreOptions } from '@shared/task-store/source';
@@ -303,6 +303,8 @@ export class Endpoint implements EndpointModule {
   readonly assetHolds: AssetHolds;
   /** The project registry (registry.ts): the machine's projects record, the held records, and the services' seam. */
   readonly registry: Registry;
+  /** Phase 3: live machine presence, peer-machine RL2 channels, and local RL10 peer-hello door. */
+  readonly peerRpc: PeerRpc;
   /** The project registry's M12: `maws`'s read of the org's projects, the registry's own (Interfaces §H's RegistryRead). */
   get registryRead(): RegistryRead {
     return this.registry;
@@ -430,8 +432,8 @@ export class Endpoint implements EndpointModule {
             ...(fleet.timing === undefined ? {} : { timing: fleet.timing }),
           })
         : null;
-    // The board's kind (H3, T1), where mawsd gave its source: it reads privacy from the sessions as RL10 holds them, and
-    // the machine's owners as the head gives them
+    // The board's kind (H3, T1), where mawsd gave its source: its stamp reads the sessions as RL10 holds them, and whose
+    // its records are is the machine's owners as the head gives them
     const tasks = options.tasks;
     this.#tasks =
       tasks === undefined
@@ -450,16 +452,6 @@ export class Endpoint implements EndpointModule {
             scratch: () => {
               if (this.#state === null) throw new Error('the endpoint has not started');
               return this.#state.subdirectory('store-task-files');
-            },
-            noticeKey: () => {
-              const state = this.#state;
-              const of = state?.storeOf() ?? null;
-              if (state === null || of === null) return null;
-              try {
-                return state.taskNoticeKey(of);
-              } catch {
-                return null;
-              }
             },
             now: this.deps.now,
             log,
@@ -482,7 +474,6 @@ export class Endpoint implements EndpointModule {
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
             machineOwners: () => this.#ownersRead(),
-            secret: secretIn(() => this.#state, log),
             // M4: `stage` reads the binding the standing check reads, and a press's lines are stamped by the device's class
             bindings: options.sheetBindings ?? NO_SHEET_BINDINGS,
             deviceClass: (member, device) => {
@@ -589,7 +580,7 @@ export class Endpoint implements EndpointModule {
       build: options.build ?? 'unknown',
       now: this.deps.now,
       log,
-      ...(this.store === null ? {} : { capabilities: [RL1_CAPABILITIES.audience, RL1_CAPABILITIES.store] }),
+      capabilities: [RL1_CAPABILITIES.audience, RL1_CAPABILITIES.peers, ...(this.store === null ? [] : [RL1_CAPABILITIES.store])],
       target,
       hooks: {
         welcome: ({ generation, capabilities }) => {
@@ -601,6 +592,7 @@ export class Endpoint implements EndpointModule {
           this.#reach?.judge(); // C6.4 (R6): the link is up
           this.rl10.hubWelcomed();
           this.registry.hubWelcomed();
+          this.peerRpc.hubWelcomed(capabilities);
           void this.syncNow();
           void this.endpointRecords.issue();
           void this.listings.welcome().then(() => this.notifier.welcome());
@@ -616,8 +608,11 @@ export class Endpoint implements EndpointModule {
           this.#retries.clear();
           this.#target = 0;
           this.registry.hubEnded();
+          this.peerRpc.hubEnded();
         },
         projects: (frame) => this.registry.hubFrame(frame),
+        machines: (frame) => this.peerRpc.hubMachines(frame),
+        certs: () => void this.#syncAfter(),
         ...(this.store === null ? {} : { storeAsk: (frame: StoreAskFrame) => this.store?.asked(frame) }),
         confirmed: (upTo) => this.notifier.confirmed(upTo), // C6.3 (V16): the hub's relay took the frames up to `upTo`
         state: (version) => void this.#syncTo(version),
@@ -701,7 +696,7 @@ export class Endpoint implements EndpointModule {
       // P5 O8 M7b: lane A's to-human entries, to the project channel's journal in the spine
       channel: { record: (entry) => this.#services?.channel.record(entry) },
       // H5 (M3): each `host` message, to the message kind's journal, where mawsd gave the kind
-      ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, is: { news: boolean; private: boolean }) => this.#message?.take(m, is) } }),
+      ...(this.#message === null ? {} : { messages: { take: (m: HostMessage, news: boolean) => this.#message?.take(m, news) } }),
       // H5 (MS13): `press?` answered, and `press` in the welcome, exactly where the message kind is built and on
       ...(message?.on === true ? { press: (frame: Record<string, unknown>) => decidePress(frame, heldCheck) } : {}),
       now: this.deps.now,
@@ -709,6 +704,27 @@ export class Endpoint implements EndpointModule {
       ...(options.uplink === undefined ? {} : { uplink: options.uplink }),
       ...(options.authorization?.offers === undefined ? {} : { offers: options.authorization.offers }), // P5 O8 M6b: the welcome's `record`
       registry: { directory: () => this.registry.directory() },
+      peerDirectory: () => {
+        const ref = this.#services?.machine.ref;
+        if (!ref) return undefined;
+        const pol = this.policy.current();
+        return {
+          hubConnected: this.peerRpc.presence.ready,
+          selfRef: ref,
+          selfStatus: {
+            sminosPeerRpc: this.rl10.peerRpcSupported,
+            readOnly: pol.read_only,
+            allowPeerRpc: allowsPeerRpc(pol),
+            ceiling: this.peerRpc.effectiveCeiling(),
+          },
+          presence: (r) => this.peerRpc.presence.get(r),
+          recordsByMachine: () => this.registry.recordsByMachine(),
+        };
+      },
+      peerDoor: {
+        hello: (conn) => this.peerRpc.handleDoorHello(conn),
+        frame: (conn, frame) => this.peerRpc.handleDoorFrame(conn, frame),
+      },
     });
     this.registry = new Registry({
       ref: () => (this.#services?.machine.ref ?? '') as MachineRef,
@@ -730,6 +746,8 @@ export class Endpoint implements EndpointModule {
     this.rl10.onLink((connected) => {
       if (connected) this.registry.sminosLinked();
       this.registry.knownMoved();
+      // The RL10 hello already restates the directory and revocations immediately after these listeners.
+      this.peerRpc.publishStatus();
     });
     this.rl10.onProjects(() => this.registry.knownMoved());
     this.channels = new Channels({
@@ -750,7 +768,49 @@ export class Endpoint implements EndpointModule {
       admitted: (channel) => this.clientPorts.admit(channel), // P5 O7 M5c
     });
     this.clientPorts = new ClientPorts({ services: () => this.#services, log });
-    this.hub.setChannels(this.channels.relay(this.hub));
+    const selfRl10 = this.rl10;
+    this.peerRpc = new PeerRpc({
+      identity: () => {
+        const id = this.#identity();
+        const enrollment = this.#state?.enrolled ? this.#state.enrollment : null;
+        if (id === null || enrollment === null) return null;
+        return {
+          org: enrollment.org,
+          ref: id.ref,
+          name: enrollment.name,
+          key: id.key,
+          build: id.build,
+          capabilities: ['peer-rpc'],
+          ...(enrollment.cert !== undefined ? { cert: enrollment.cert } : {}),
+        };
+      },
+      target,
+      org: () => (this.#identity() === null || !this.#org?.ready ? null : this.#org),
+      adopt: (states, transitions) => this.#org?.adopt(states, transitions) ?? Promise.resolve(),
+      policy: () => this.policy.current(),
+      settingsMode: () => this.#settingsMode(),
+      sendHub: (frame) => this.hub.send(frame),
+      syncAfter: () => this.#syncAfter(),
+      rl10: {
+        get peerRpcSupported() {
+          return selfRl10.peerRpcSupported;
+        },
+        sessionOwners: (sessionId) => {
+          if (!selfRl10.connected || !selfRl10.members.linked() || selfRl10.members.restating) return null;
+          const m = selfRl10.members.get(sessionId);
+          return m?.owners ?? null;
+        },
+        peerRpc: (peerRef, msg, fp) => selfRl10.peerRpc(peerRef, msg, fp),
+        peerQuery: (peerRef, opId, opCreated) => selfRl10.peerQuery(peerRef, opId, opCreated),
+        peerTombstone: (peerRef, opId, opCreated) => selfRl10.peerTombstone(peerRef, opId, opCreated),
+        onPeerResult: (listener) => selfRl10.onPeerResult(listener),
+        restate: () => void selfRl10.restate(),
+      },
+      now: this.deps.now,
+      log,
+    });
+    this.policy.onChange(() => this.peerRpc.policyMoved());
+    this.hub.setChannels(this.peerRpc.wrapRelayedChannels(this.hub, this.channels.relay(this.hub)));
     const authorization = options.authorization ?? {};
     const home = authorization.home;
     this.checkoutBounds = new CheckoutBounds(home === undefined ? undefined : () => [home]);
@@ -1108,6 +1168,7 @@ export class Endpoint implements EndpointModule {
       this.artifactRanks.clear();
       this.streams.recheck();
       this.subscriptions.recheck();
+      this.peerRpc.adopted();
       void this.#judge();
       void this.rl10.adopted();
       this.registry.adopted();
@@ -1211,6 +1272,7 @@ export class Endpoint implements EndpointModule {
     this.#timer = null;
     // No action more; those in flight record their results first (up to 2 s), then the subscriptions and channels close.
     await this.actions.stop();
+    this.peerRpc.stop();
     this.subscriptions.stop();
     this.sheetCount?.stop(); // C6.3: the watch outside the spine stops with it
     this.rl10.members.stopMarks();
@@ -1286,6 +1348,7 @@ export class Endpoint implements EndpointModule {
         this.#judgments++;
         this.#speaks = false;
         this.#syncRl10();
+        this.peerRpc.closeAll('removed');
         this.channels.keyReplaced(key.pub);
         void this.#judge();
         // New credentials: the link under the old ones ends, and a stop it came to is cleared; it opens again once the
@@ -1351,6 +1414,7 @@ export class Endpoint implements EndpointModule {
     this.#reach?.judge(); // C6.4 (R6): the enrolment is gone in this step, before its link is closed
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
+    this.peerRpc.closeAll('removed');
     await this.rl10.unserve();
     await this.channels.closeAll('removed');
     await this.#direct?.stop();
@@ -1490,7 +1554,15 @@ export class Endpoint implements EndpointModule {
   /** The machine as RL2's `h2` signs it, while it serves channels: it speaks for its ref, its state sound. */
   #identity(): MachineIdentity | null {
     if (this.#stopped || this.#services === null || this.#key === null || !this.#speaks || this.#state?.refusing !== null || this.#org?.ready !== true) return null;
-    return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c) && (c !== 'rl2.sheet-cards' || this.sheetCardsOffered())) };
+    return { ref: this.#services.machine.ref, key: this.#key, build: this.#options.build ?? 'unknown', capabilities: ENDPOINT_CAPABILITIES.filter((c) => !this.#withheld.has(c) && this.#lists(c)) };
+  }
+
+  /** Whether a capability that turns on this daemon's settings holds now; every other one does. */
+  #lists(capability: (typeof ENDPOINT_CAPABILITIES)[number]): boolean {
+    if (capability === 'rl2.sheet-cards') return this.sheetCardsOffered();
+    if (capability === 'rl2.store-task') return this.#tasks?.sends() ?? false; // H8 (T1): the kinds this machine sends
+    if (capability === 'rl2.store-question') return this.#options.question?.on ?? false;
+    return true;
   }
 
   #listener(env: Record<string, string | undefined>): DirectListener {
@@ -1609,6 +1681,7 @@ export class Endpoint implements EndpointModule {
       this.#stand(false);
     }
     this.channels.adopted(change.head.state);
+    this.peerRpc.adopted();
     // A notice's read chased no further than this head (`#chase`).
     if (this.#target > 0 && !this.#short()) this.#chase();
     const log = (line: string) => parts.services.log(line);
@@ -1706,7 +1779,10 @@ export class Endpoint implements EndpointModule {
       this.#services?.log(`endpoint: the org state at version ${version} no longer lets ${enrollment.name} speak for its ref with its key; it serves no channel until it does again`);
     }
     if (speaks) this.#ensureLink();
-    else if (was) void this.channels.closeAll('removed');
+    else if (was) {
+      void this.channels.closeAll('removed');
+      this.peerRpc.closeAll('removed');
+    }
     this.#syncRl10();
     this.registry.statementsMoved();
     this.#reach?.judge(); // C6.4 (R6): the standing, and `org-listed` with it, may have moved

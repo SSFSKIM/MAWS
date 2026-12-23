@@ -1,7 +1,7 @@
 // An in-memory `FileReader` for the chain follower: a buffer that grows in steps under the test's control, recording
 // every range read so the tailer's contiguity invariant (C4 execution document, "Chain follower and backfill") can be
 // asserted. `replace` gives the buffer a new inode, the shape of the engine's temp-and-rename rewrite.
-import type { FileReader } from '../../src/engine-host/fs/chain-follower';
+import type { FileReader, FileStat } from '../../src/engine-host/fs/chain-follower';
 
 export interface ReadRange {
   offset: number;
@@ -14,6 +14,7 @@ export class MemoryFileReader implements FileReader {
   private bytes: Buffer;
   private ino: number;
   private present: boolean;
+  private writes = 0;
 
   constructor(initial: Buffer | string = Buffer.alloc(0), opts: { exists?: boolean; path?: string; ino?: number } = {}) {
     this.bytes = Buffer.from(initial);
@@ -26,8 +27,9 @@ export class MemoryFileReader implements FileReader {
     return this.bytes.length;
   }
 
-  async stat(): Promise<{ ino: number; size: number } | null> {
-    return this.present ? { ino: this.ino, size: this.bytes.length } : null;
+  async stat(): Promise<FileStat | null> {
+    const stamp = String(this.writes);
+    return this.present ? { dev: 1, ino: this.ino, size: this.bytes.length, birthtimeNs: String(this.ino), mtimeNs: stamp, ctimeNs: stamp } : null;
   }
 
   async read(offset: number, length: number): Promise<Buffer> {
@@ -37,6 +39,7 @@ export class MemoryFileReader implements FileReader {
 
   append(bytes: Buffer | string): void {
     this.bytes = Buffer.concat([this.bytes, Buffer.from(bytes)]);
+    this.writes += 1;
     this.present = true;
   }
 
@@ -44,11 +47,21 @@ export class MemoryFileReader implements FileReader {
   replace(bytes: Buffer | string): void {
     this.bytes = Buffer.from(bytes);
     this.ino += 1;
+    this.writes += 1;
+    this.present = true;
+  }
+
+  // A rewrite in place: new bytes under the same inode, which the live follow ignores unless the file shrinks (the transcript index's
+  // B-8 case).
+  rewrite(bytes: Buffer | string): void {
+    this.bytes = Buffer.from(bytes);
+    this.writes += 1;
     this.present = true;
   }
 
   // A truncation in place: the file shrinks under the same inode.
   truncate(length: number): void {
+    this.writes += 1;
     this.bytes = Buffer.from(this.bytes.subarray(0, length));
   }
 

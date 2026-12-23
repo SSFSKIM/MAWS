@@ -49,8 +49,9 @@ import type { AccessIdentity } from '../identity/access';
 import { ServiceTokenApiError, serviceTokens } from '../identity/service-tokens';
 import { importVapidKey, pushRequest, type VapidKey } from '../push/web-push';
 import { base64urlEncode, isBase64urlOf } from '../protocol/base64url';
-import { isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
+import { isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type MachinePresence, type MachinesDeltaFrame, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
 import type { GridDown, ProjectSummary, PushNotice, RegistryDown } from '../protocol/browser';
+import { LEASE_MS } from '../protocol/machine';
 import { toWire } from '../protocol/parts';
 import {
   ENROLLMENT_TTL_S,
@@ -141,6 +142,24 @@ CREATE TABLE IF NOT EXISTS projects_owed (
 CREATE TABLE IF NOT EXISTS machine_states (
   project TEXT NOT NULL, name_key TEXT NOT NULL, client TEXT NOT NULL, online INTEGER NOT NULL,
   PRIMARY KEY (project, name_key, client));
+CREATE TABLE IF NOT EXISTS presence_owed (
+  observer TEXT NOT NULL, machine TEXT NOT NULL, attempts INTEGER NOT NULL, due INTEGER NOT NULL,
+  PRIMARY KEY (observer, machine));
+CREATE TABLE IF NOT EXISTS certs_owed (
+  observer TEXT PRIMARY KEY, attempts INTEGER NOT NULL, due INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS relay_presence (
+  ref TEXT PRIMARY KEY,
+  generation INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  rev INTEGER NOT NULL,
+  online INTEGER NOT NULL DEFAULT 0,
+  seen TEXT,
+  expires INTEGER NOT NULL DEFAULT 0,
+  endpoint_peer_rpc INTEGER NOT NULL DEFAULT 0,
+  sminos_peer_rpc INTEGER NOT NULL DEFAULT 0,
+  read_only INTEGER,
+  allow_peer_rpc INTEGER,
+  ceiling TEXT);
 `;
 
 /** Columns added to tables a registry stored before them, with what an older row reads as. */
@@ -173,6 +192,48 @@ type Counts = Pick<ProjectSummary, 'machines' | 'machines_online' | 'working' | 
  * of the machine enrolled since under the name, in whatever case. A `Project` on the version before this sends neither,
  * and one on the version before `live` sends no `live`: the count stored for the project stands.
  */
+/** Connection-fenced RL1 presence update sent by a machine's Relay DO (Phase 3, C1). */
+export type RelayPresenceUpdate =
+  | { generation: number; seq: number; renewOnly: true; expires: number }
+  | {
+      generation: number;
+      seq: number;
+      renewOnly?: false;
+      online: boolean;
+      expires: number;
+      endpointPeerRpc: boolean;
+      sminosPeerRpc: boolean;
+      readOnly: boolean | null;
+      allowPeerRpc: boolean | null;
+      ceiling: string | null;
+    };
+
+type RelayPresenceRow = {
+  ref: string;
+  generation: number;
+  seq: number;
+  rev: number;
+  online: number;
+  seen: string | null;
+  expires: number;
+  endpoint_peer_rpc: number;
+  sminos_peer_rpc: number;
+  read_only: number | null;
+  allow_peer_rpc: number | null;
+  ceiling: string | null;
+};
+
+const toMachinePresence = (row: RelayPresenceRow): MachinePresence => ({
+  ref: row.ref,
+  online: row.online === 1,
+  seen: row.seen,
+  endpointPeerRpc: row.endpoint_peer_rpc === 1,
+  sminosPeerRpc: row.sminos_peer_rpc === 1,
+  readOnly: row.read_only === null ? null : row.read_only === 1,
+  allowPeerRpc: row.allow_peer_rpc === null ? null : row.allow_peer_rpc === 1,
+  ceiling: row.ceiling,
+});
+
 export type SummaryReport = Omit<Counts, 'live'> & { live?: number; seq?: number; machines_state?: Array<{ name: string; online: boolean; client: string }> };
 
 const MACHINE_COLUMNS = 'name, client_id, token_name, state, enrollment, created, confirmed';
@@ -240,6 +301,8 @@ export class Registry extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec(SCHEMA);
+    // A Relay of the previous build used zero for a legacy endpoint. Give it one lease to renew.
+    ctx.storage.sql.exec('UPDATE relay_presence SET expires = ? WHERE online = 1 AND expires = 0', Date.now() + LEASE_MS);
     // A registry stored before a column was added gains it: an org before wrapped keys (M2's local state) its key check
     // and key auth, empty; machines and projects before the org directory their online state and kind.
     for (const [table, added] of Object.entries(ADDED_COLUMNS)) {
@@ -1208,6 +1271,9 @@ export class Registry extends DurableObject<Env> {
     await this.sweepOffline(now);
     this.sweepAnnouncements(now);
     this.sweepProjects(now);
+    this.sweepPresence(now);
+    this.retryPresence(now);
+    this.retryCerts(now);
     await this.sweepRevocations();
     await this.sweepOrphans();
     // As the channels' pass, the alarm's alone: a redemption sweeps too, on the route Access does not guard, and the
@@ -1342,6 +1408,16 @@ export class Registry extends DurableObject<Env> {
     if (announcement !== null) next.push(announcement);
     const owed = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM projects_owed').one().due;
     if (owed !== null) next.push(owed);
+
+    // Legacy-only orgs need no wakeup for discovery until an observer joins. Snapshots also sweep lazily.
+    const presence = this.sql.exec<{ due: number | null }>('SELECT MIN(expires) AS due FROM relay_presence WHERE online = 1').one().due;
+    if (presence !== null && (presence <= now || this.sql.exec('SELECT 1 FROM relay_presence WHERE online = 1 AND endpoint_peer_rpc = 1 LIMIT 1').toArray().length)) {
+      next.push(presence);
+    }
+    const retry = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM presence_owed').one().due;
+    if (retry !== null) next.push(retry);
+    const certRetry = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM certs_owed').one().due;
+    if (certRetry !== null) next.push(certRetry);
     const purge = this.storeGate.nextDue(now);
     if (purge !== null) next.push(purge);
     if (next.length === 0) return;
@@ -1470,6 +1546,13 @@ export class Registry extends DurableObject<Env> {
     if (ref === null) return { error: this.records.machineKey(machine.enrollment) ? 'not-listed' : 'no-ref' };
     this.relayed(ref);
     return { ref };
+  }
+
+  /** A peer socket is pinned to a signed ref; it never follows a name to a different machine. */
+  peerMachineRef(ref: string): string | null {
+    if (!this.records.refBound(ref)) return null;
+    this.relayed(ref);
+    return ref;
   }
 
   /** The ref an app's socket to a machine names (O11 M6): a ref a signed record binds, or a machine name such a record
@@ -1642,6 +1725,7 @@ export class Registry extends DurableObject<Env> {
     if (kept.ok && kept.value.stored) {
       await this.passStore();
       await this.scheduleAlarm();
+      this.broadcastCerts();
     }
     return kept;
   }
@@ -1654,6 +1738,180 @@ export class Registry extends DurableObject<Env> {
    */
   keepsStore(): true {
     return true;
+  }
+
+  // ---- Live machine presence & peer relay (Phase 3, C1) ---------------------------------------------------------
+
+  /** Probe a Relay asks alongside Worker `?reads=peers` before advertising `RL1_CAPABILITIES.peers`. */
+  keepsPeers(): true {
+    return true;
+  }
+
+  /** Connection-fenced `(generation, seq)` presence update from a machine's Relay DO. */
+  async setRelayPresence(ref: string, update: RelayPresenceUpdate): Promise<{ ok: boolean }> {
+    this.relayed(ref);
+    const nowMs = Date.now();
+    const nowIso = iso(nowMs);
+    const onlineExpiry = update.expires > 0 ? update.expires : nowMs + LEASE_MS;
+    let delta: MachinesDeltaFrame | null = null;
+    let ok = false;
+    this.ctx.storage.transactionSync(() => {
+      const existing = this.sql.exec<RelayPresenceRow>('SELECT * FROM relay_presence WHERE ref = ?', ref).toArray()[0];
+      if (update.renewOnly === true) {
+        if (!existing || !existing.online || existing.generation !== update.generation || existing.seq !== update.seq) return;
+        ok = true;
+        if (onlineExpiry > existing.expires) {
+          this.sql.exec('UPDATE relay_presence SET expires = ? WHERE ref = ?', onlineExpiry, ref);
+        }
+        return;
+      }
+      if (existing && (update.generation < existing.generation || (update.generation === existing.generation && update.seq <= existing.seq))) {
+        return;
+      }
+      const rev = (this.ctx.storage.kv.get<number>('presence-rev') ?? 0) + 1;
+      this.ctx.storage.kv.put('presence-rev', rev);
+      const seen = update.online ? nowIso : (existing?.seen ?? nowIso);
+      const expires = update.online ? onlineExpiry : 0;
+      const row: RelayPresenceRow = {
+        ref,
+        generation: update.generation,
+        seq: update.seq,
+        rev,
+        online: update.online ? 1 : 0,
+        seen,
+        expires,
+        endpoint_peer_rpc: update.endpointPeerRpc ? 1 : 0,
+        sminos_peer_rpc: update.online && update.sminosPeerRpc ? 1 : 0,
+        read_only: update.online && update.readOnly !== null ? (update.readOnly ? 1 : 0) : null,
+        allow_peer_rpc: update.online && update.allowPeerRpc !== null ? (update.allowPeerRpc ? 1 : 0) : null,
+        ceiling: update.online ? update.ceiling : null,
+      };
+      this.sql.exec(
+        'INSERT OR REPLACE INTO relay_presence (ref, generation, seq, rev, online, seen, expires, endpoint_peer_rpc, sminos_peer_rpc, read_only, allow_peer_rpc, ceiling) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        row.ref,
+        row.generation,
+        row.seq,
+        row.rev,
+        row.online,
+        row.seen,
+        row.expires,
+        row.endpoint_peer_rpc,
+        row.sminos_peer_rpc,
+        row.read_only,
+        row.allow_peer_rpc,
+        row.ceiling,
+      );
+      delta = { t: 'machines', rev, machine: toMachinePresence(row) };
+      ok = true;
+    });
+    if (delta !== null) this.broadcastPresenceDelta(delta);
+    if (ok && (update.renewOnly || update.online)) await this.scheduleAlarm();
+    return { ok };
+  }
+
+  /** Whole live presence snapshot for a `peers`-capable endpoint after its welcome. */
+  machinesPresence(): { rev: number; machines: MachinePresence[] } {
+    this.sweepPresence(Date.now());
+    const rev = this.ctx.storage.kv.get<number>('presence-rev') ?? 0;
+    const rows = this.sql.exec<RelayPresenceRow>('SELECT * FROM relay_presence ORDER BY ref').toArray();
+    return { rev, machines: rows.map(toMachinePresence) };
+  }
+
+  /** Marks any `relay_presence` row whose heartbeat lease lapsed offline and broadcasts its delta. */
+  private sweepPresence(nowMs: number): void {
+    const expired = this.sql
+      .exec<RelayPresenceRow>('SELECT * FROM relay_presence WHERE online = 1 AND expires > 0 AND expires <= ?', nowMs)
+      .toArray();
+    if (expired.length === 0) return;
+    const nowIso = iso(nowMs);
+    const deltas: MachinesDeltaFrame[] = [];
+    this.ctx.storage.transactionSync(() => {
+      for (const row of expired) {
+        const rev = (this.ctx.storage.kv.get<number>('presence-rev') ?? 0) + 1;
+        this.ctx.storage.kv.put('presence-rev', rev);
+        const next: RelayPresenceRow = {
+          ...row,
+          rev,
+          online: 0,
+          seen: nowIso,
+          expires: 0,
+          sminos_peer_rpc: 0,
+          read_only: null,
+          allow_peer_rpc: null,
+          ceiling: null,
+        };
+        this.sql.exec(
+          'UPDATE relay_presence SET rev = ?, online = 0, seen = ?, expires = 0, sminos_peer_rpc = 0, read_only = NULL, allow_peer_rpc = NULL, ceiling = NULL WHERE ref = ?',
+          next.rev,
+          next.seen,
+          row.ref,
+        );
+        deltas.push({ t: 'machines', rev, machine: toMachinePresence(next) });
+      }
+    });
+    for (const delta of deltas) this.broadcastPresenceDelta(delta);
+  }
+
+  private broadcastPresenceDelta(frame: MachinesDeltaFrame): void {
+    // A live observer's own presence write may have failed. Let its Relay judge the socket, not this advisory table.
+    for (const { ref } of this.sql.exec<{ ref: string }>('SELECT ref FROM relays').toArray()) {
+      this.ctx.waitUntil(this.deliverPresence(ref, frame));
+    }
+  }
+
+  // Coalesce failures by observer and changed machine. Re-read the latest revision on retry; a delayed
+  // older delivery cannot regress the endpoint's per-machine revision fence.
+  private async deliverPresence(observer: string, frame: MachinesDeltaFrame, attempts = 0): Promise<void> {
+    try {
+      const name = relayObjectName(this.ensureOrg().id, observer);
+      await this.env.MACHINE.get(this.env.MACHINE.idFromName(name)).relayPresence(frame);
+    } catch (error) {
+      if (lacksMethod(error, 'relayPresence')) return; // an older Relay negotiated no peers
+      const due = Date.now() + retryDelay(Math.min(attempts + 1, RETRY_ATTEMPTS), this.retryBaseMs(), error);
+      this.sql.exec('INSERT OR IGNORE INTO presence_owed (observer, machine, attempts, due) VALUES (?, ?, ?, ?)', observer, frame.machine.ref, attempts + 1, due);
+      await this.scheduleAlarm();
+    }
+  }
+
+  private retryPresence(now: number): void {
+    const rows = this.sql.exec<RelayPresenceRow & { observer: string; attempts: number }>(
+      'SELECT p.*, o.observer, o.attempts FROM presence_owed o JOIN relay_presence p ON p.ref = o.machine WHERE o.due <= ?', now,
+    ).toArray();
+    for (const row of rows) {
+      this.sql.exec('DELETE FROM presence_owed WHERE observer = ? AND machine = ?', row.observer, row.ref);
+      this.ctx.waitUntil(this.deliverPresence(row.observer, { t: 'machines', rev: row.rev, machine: toMachinePresence(row) }, row.attempts));
+    }
+  }
+
+  private broadcastCerts(): void {
+    for (const { ref } of this.sql.exec<{ ref: string }>('SELECT ref FROM relays').toArray()) {
+      this.ctx.waitUntil(this.deliverCerts(ref));
+    }
+  }
+
+  private async deliverCerts(observer: string, attempts = 0): Promise<void> {
+    try {
+      const name = relayObjectName(this.ensureOrg().id, observer);
+      await this.env.MACHINE.get(this.env.MACHINE.idFromName(name)).relayCerts();
+    } catch (error) {
+      if (lacksMethod(error, 'relayCerts')) return;
+      const due = Date.now() + retryDelay(Math.min(attempts + 1, RETRY_ATTEMPTS), this.retryBaseMs(), error);
+      this.sql.exec(
+        'INSERT INTO certs_owed (observer, attempts, due) VALUES (?, ?, ?) ON CONFLICT(observer) DO UPDATE SET attempts = excluded.attempts, due = excluded.due',
+        observer, attempts + 1, due,
+      );
+      await this.scheduleAlarm();
+    }
+  }
+
+  private retryCerts(now: number): void {
+    const rows = this.sql.exec<{ observer: string; attempts: number }>(
+      'SELECT observer, attempts FROM certs_owed WHERE due <= ?', now,
+    ).toArray();
+    for (const row of rows) {
+      this.sql.exec('DELETE FROM certs_owed WHERE observer = ?', row.observer);
+      this.ctx.waitUntil(this.deliverCerts(row.observer, row.attempts));
+    }
   }
 
   /** The machine a store call's credential is, and its org (`StoreGate.storeMachine`). */

@@ -12,12 +12,17 @@
 // the connection a line would go out on takes files. A card offers attaching only where both hold; a staging is asked of
 // none that does not take files, and a line with files, new or sent before, goes out only while it does: one held so
 // stays as it was under its key.
-import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
+//
+// The Task Board's B9 (§52, N22): a surface that reads a task's linked copies over its own authenticated path gives
+// `linked`, and `save` where it can save a copy as a download (@shared/attached-files/host's LinkedCopyHost); one that
+// gives no `linked` opens a copy of text or of another kind with K63's sentence, a picture's and a video's still through
+// `file`.
+import type { AttachedFileHost, AttachedStageHost, LinkedCopyHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { PressHost, Pressed } from '@shared/store-host/host';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 
-export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost> {
+export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost>, Partial<LinkedCopyHost> {
   newKey(): string; // a UUID in lower case; from crypto.getRandomValues where the surface has no randomUUID (T21)
   act(line: BoardActLine): Promise<BoardActResult>; // one press, one line
   current(task: string): boolean; // P21: the surface has read this task on the connection it would send on; a card whose task is not current offers no act
@@ -53,6 +58,10 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // against; where it is not, a relative path link is drawn refused, its title saying so, and an absolute one still opens
   // (`openPath`). Absent: every path link opens as `openPath` says.
   writerHere?(session: string): boolean;
+  // The hosted store's H7 (S19): whether the Markdown the board draws (a task's body, its comments, a withdrawal's and a
+  // closing's note) draws a closed `mermaid` fence as a diagram. `{ diagrams: false }`: as code, the diagram's module never
+  // requested (a page on Fleet Web's origin). Absent: diagrams draw. A sealed block is a frame's, untouched by it
+  readonly markdown?: { diagrams: boolean };
 }
 
 // The hosted store's H7 (Z7, S1; docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md): a surface that draws

@@ -7,7 +7,7 @@
 // retirement, in this tab or another sharing the browser.
 import { base64urlEncode, type StorePushCall } from 'org-protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { StoreRefused, StoreUnreachable } from '../store/client';
+import { StoreRefused, StoreUnreachable } from '@shared/store-client/client';
 import { authorizedNow, memoryGrants, type GrantStore } from '../sw/grant';
 import { onPush, type WorkerScope } from '../sw/handlers';
 import { browserPushEnv, memoryPushMarks, PushController, retireSubscription, type PushDeps, type PushEnv, type PushStoreClient } from './push';
@@ -104,6 +104,7 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
       log.push(`close shown ${shown.splice(0).join(', ')}`);
     },
     clearBadge: async () => { badges += 1; },
+    setBadge: async () => {},
     exclusive: lockOf(),
     drawing: lockOf(),
   };
