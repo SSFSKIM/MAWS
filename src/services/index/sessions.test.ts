@@ -14,7 +14,7 @@ import { readAnchor } from './anchor';
 import { Index } from './index';
 import { locate } from './projects';
 import { cutPrompt, promptTitle } from './sessions';
-import type { MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
+import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 
 const LAUNCH = {
   directory: '/nowhere/launch',
@@ -569,8 +569,22 @@ describe('session records in the index', () => {
     index.sessions.upsertFromSummary(b);
     index.sessions.bindEngineId(plain.appId, sessionIdFor(86));
     expect(index.sessions.getByEngineId(b.sessionId)).not.toHaveProperty('mawsTools');
-    // discovery's own records carry none
-    expect(index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(87) })).record).not.toHaveProperty('mawsTools');
+    // the question sheet's C7: once a launch reported its route, its full set is written out there, so the old
+    // conversation reads as one MAWS launched and keeps its question tool
+    const ran = index.sessions.createForLaunch(LAUNCH).record;
+    index.sessions.setRoute(ran.appId, 'direct');
+    const c = summary({ sessionId: sessionIdFor(88) });
+    index.sessions.bindEngineId(ran.appId, c.sessionId);
+    index.sessions.upsertFromSummary(c);
+    index.sessions.bindEngineId(ran.appId, sessionIdFor(89));
+    expect(index.sessions.getByEngineId(c.sessionId)!.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
+    expect(index.sessions.get(ran.appId)).not.toHaveProperty('mawsTools');
+    // discovery's own records carry none, until the first launch MAWS makes of one fixes its set, once
+    const found = index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(87) })).record;
+    expect(found).not.toHaveProperty('mawsTools');
+    index.sessions.fixMawsTools(found.appId, { ...FULL_MAWS_TOOL_SET, question: 'engine' });
+    index.sessions.fixMawsTools(found.appId, FULL_MAWS_TOOL_SET);
+    expect(index.sessions.get(found.appId)!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
   });
 
   it('bindEngineId then unbindEngineId leaves engineSessionId null and pin, title and directory as they were', () => {

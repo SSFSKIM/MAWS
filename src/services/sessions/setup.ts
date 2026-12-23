@@ -46,7 +46,7 @@ import { launchScopeOf } from './artifact-scope'; // P2-E1
 import { launchOnHost } from './machine-route'; // P5 O7 M9
 import type { Route } from '@shared/engine/route'; // P5 O7 M9
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
-import { servedSet, sheetHomeFor, type WantedSet } from './served-set'; // board ticket 421; the question sheet's C5: sheetHomeFor
+import { servedSet, sheetHomeFor, wantedOf, type WantedSet } from './served-set'; // board ticket 421; the question sheet's C5: sheetHomeFor
 
 export { SetupFailure, type Setup } from './setup-steps';
 
@@ -321,11 +321,11 @@ export async function existingWorktreeOf(s: Pick<Setup, 'worktrees'>, location: 
 
 // Board ticket 421 (D1, D5): what an intent's launch wants: a create intent its own set (seeded from the machine's
 // default, patched by the composer); a fork and a side thread the set of the conversation they resume, their source
-// record's. Each absent is the full set.
+// record's (the question sheet's C7: or a new one, where MAWS never launched the source). Each absent is the full set.
 export function wantedSet(s: Pick<Setup, 'sessions'>, intent: SetupIntent): WantedSet {
   if (intent.kind === 'create') return { kind: 'new', set: intent.mawsTools ?? FULL_MAWS_TOOL_SET };
   const source = intent.source === null ? null : s.sessions.get(intent.source.appSessionId);
-  return { kind: 'kept', set: source?.mawsTools ?? FULL_MAWS_TOOL_SET };
+  return source === null ? { kind: 'kept', set: FULL_MAWS_TOOL_SET } : wantedOf(source);
 }
 
 // P5 O12 M11 (Interfaces §H): the proof of a remote spawn (`launchedBy`, the session's own) written whole before each launch

@@ -12,8 +12,9 @@
 // empty title.
 //
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E): a record's set of MAWS's tools
-// (`maws_tools`) is written once, when its first launch's record is made, and only when it is not the full set; nothing
-// updates it after, but a `/clear`, whose record for the old transcript takes the same set.
+// (`maws_tools`) is written once, when its first launch's record is made, and only when it is not the full set, or, for a
+// session found on disk, at the first launch MAWS makes of it (`fixMawsTools`); nothing updates it after, but a `/clear`,
+// whose record for the old transcript takes the same set, the full one written out.
 //
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): when the engine moves a conversation to
 // a new session id (the background host's successor), the record is re-pointed to it and keeps its app id. The table
@@ -35,13 +36,13 @@ import type { Holder, TranscriptSummary } from '@shared/wire/store';
 import type { Db, Value } from './db';
 import { NOT_CLEARED } from './drafts';
 import type { SessionRecordPatch } from '@shared/engine/status';
-import { ObservedRouteSchema, RouteSchema, type Route } from '@shared/engine/route'; // P5 O7 M9
+import { ObservedRouteSchema, readRecordedRoute, RouteSchema, type Route } from '@shared/engine/route'; // P5 O7 M9
 import { countLines } from '@shared/composer/pasted-framing';
 import { pastedPlaceholder, replacePasted } from '@shared/composer/pasted-content';
 import { planPromptOpened } from '@shared/engine/host-prompts'; // ticket 733a
 import { locate, type ProjectStore } from './projects';
 import { FolderReads, factsOf, folderColumns } from './folder-facts'; // UX wave U8c-2
-import { MawsToolSetSchema, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
+import { FULL_MAWS_TOOL_SET, MawsToolSetSchema, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { PERSON_FACTS_VERSION, PersonFactsSchema, type HeldState, type PersonFacts } from '@shared/triage/facts';
 
 const FOLDERLESS_RESCAN_KEY = 'folderlessRescan'; // rescanFolderlessOnce
@@ -816,6 +817,14 @@ export class SessionStore {
     return this.get(appId) === null ? null : this.set(appId, { gateway_route: route }, 'update');
   }
 
+  // The question sheet's C7: the set of MAWS's tools the first launch MAWS makes of a session found on disk serves, written
+  // whole (the full set too, so its later launches read it as the conversation's own) and once
+  fixMawsTools(appId: AppSessionId, set: MawsToolSet): void {
+    this.db.transaction(() => {
+      if (this.write(this.row(appId), { maws_tools: this.row(appId).maws_tools ?? JSON.stringify(set) })) this.changed(appId, 'update');
+    });
+  }
+
   // C10's rename with provenance (the override of the Title rule; null clears it), archive, and a launch's worktree
   // and branch.
   update(appId: AppSessionId, patch: { title?: { text: string; source: 'user' | 'tool' } | null; archived?: boolean; worktree?: SessionRecord['worktree']; branch?: string | null }): SessionRecord {
@@ -1287,7 +1296,9 @@ export class SessionStore {
     if (previous !== null) {
       const history = this.applySummary(previous);
       // board ticket 421 (Interfaces §E): the old conversation resumes and forks under the set it was held under
-      if ('record' in history && history.created && typeof existing.maws_tools === 'string') this.db.update('sessions', 'app_id', history.record.appId, { maws_tools: existing.maws_tools });
+      // (the question sheet's C7: a full set is written out, or the old conversation would read as one MAWS never launched)
+      const held = existing.maws_tools ?? (readRecordedRoute(this.record(existing).gateway) === null ? null : JSON.stringify(FULL_MAWS_TOOL_SET));
+      if ('record' in history && history.created && held !== null) this.db.update('sessions', 'app_id', history.record.appId, { maws_tools: held });
       if ('record' in history && moving.length > 0) {
         for (const entry of moving) this.db.insert('session_continuations', { ...entry, app_id: history.record.appId });
         this.bindingChanged(history.record.appId); // the chain went with the history

@@ -40,16 +40,12 @@
 // The question sheet's C7, the flip (docs/doperpowers/specs/2026-11-23-question-sheet-design.md, C7; its ledger
 // docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md, phase 2): scenes 18 to 20, which need no earlier scene and run
 // alone with `--grep "scene (18|19|20):"`. 18: a new chat whose stored question tool is MAWS's is served the sheet and no
-// `ask`. 19 and 20, the owner's check before resumed sessions lose `ask` (decision 1): under the owner's output style (the
-// to-human plugin's, so MAWS appends its supplement as on the owner's machine), three sessions served `ask` under the e2e
-// seam that serves it as before the flip (MAWS_E2E_SERVE_ASK), each having used it, then the app run again without the
-// seam and each resumed on the real model with a reason to ask; each must ask through the sheet, a failed call of `ask`
-// first allowed. Beside them, as a control, three new chats after the flip, given the same reason after a first turn of
-// the same kind. 19 and 20 run the app again, so they come last.
-// These three need the flip, which is held (the owner, 2026-12-23; the charter's Decision Log), its seam with it: on a
-// build without it a stored `maws` is served `ask`, and 18 and 20 fail as they should. Until it lands again, run the
-// others with `--grep-invert "scene (18|19|20):"`.
-// Every directory the run makes is
+// `ask`. 19 and 20, under the owner's output style (the to-human plugin's, so MAWS appends its supplement as on the owner's
+// machine): three sessions served `ask` under the e2e seam that serves it as before the flip (MAWS_E2E_SERVE_ASK), each
+// having used it, then the app run again without the seam and each resumed: it keeps `ask`, and its first request repeats
+// its last one before the flip and only adds to its end, so the prompt cache is read (the owner, 2026-12-24). Before them,
+// three new chats after the flip, on the real model, given a reason to ask, each of which must ask through the sheet. 19
+// and 20 run the app again, so they come last. Every directory the run makes is
 // under one scratch root in /tmp (F41), refused otherwise; the engine reaches the checkout's sminos through a wrapper
 // written at run time (MAWS_E2E_ENGINE_BIN). The driver asserts from files and records only: the sheet's state.json and
 // inbox.jsonl, MAWS's journal, the engine's transcript, the stand-in's requests, the mod's debug lines, the channel's
@@ -2137,9 +2133,23 @@ test('scene 19: before the flip (the e2e seam): three sessions set to MAWS are s
   });
 });
 
-// Decision 1's check (the owner's ruling of 2026-12-04, "Flip them too, check first"): each resumed session, now served
-// no ask, is given a reason to ask and must ask through the sheet; a failed call of `ask` first is allowed. The prompt
-// names no tool. A session that asks any other way, or not at all, fails the scene, and the flip's resume waits on it.
+// What of a request a later one of the same conversation does not repeat, in the order the prompt cache reads one (tools,
+// system, messages), the cache's own marks aside; none where all of it is there, so what the first wrote is read.
+function changedSince(before: ModelRequest, after: ModelRequest): string[] {
+  const plain = (value: unknown): unknown => (Array.isArray(value) ? value.map(plain) : value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'cache_control').map(([key, v]) => [key, plain(v)])) : value);
+  const text = (value: unknown) => JSON.stringify(plain(value) ?? null);
+  const differ = (what: string, a: string, b: string) => {
+    if (a === b) return [];
+    const at = [...a].findIndex((c, i) => c !== b[i]);
+    return [`${what} at ${at} of ${a.length}: ${a.slice(at, at + 160)} became ${b.slice(at, at + 160)}`];
+  };
+  const blocks = (r: ModelRequest) => messagesOf(r.body).map((m) => text({ ...m, content: typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content }));
+  const later = blocks(after);
+  return [...differ('tools', text(before.body.tools), text(after.body.tools)), ...differ('system', text(before.body.system), text(after.body.system)), ...blocks(before).flatMap((m, i) => differ(`message ${i}`, m, later[i] ?? '')).slice(0, 1)];
+}
+
+// Each new chat is given a reason to ask and must ask through the sheet. The prompt names no tool. A session that asks any
+// other way, or not at all, fails the scene.
 const REASON = 'Before the import starts I have to choose which harbour it reads first, East or West, and I have not decided. Ask me, then stop until I answer.';
 
 /** What a session did with the reason, from row `from` of its journal and request `requestsBefore` on. */
@@ -2178,7 +2188,7 @@ async function askedWith(w: World, x: Session, from: number, requestsBefore: num
   };
 }
 
-test('scene 20: real model: after the flip each of the three, resumed, asks through its sheet; three new chats beside them as the control (C7, decision 1)', async ({ w }) => {
+test('scene 20: real model: after the flip three new chats ask through their sheets; each of the three from before it, resumed, keeps ask and repeats its last request whole (C7)', async ({ w }) => {
   await scene(w, 's20', async (note) => {
     await w.relaunch();
     note('relaunched', { seam: null });
@@ -2196,17 +2206,25 @@ test('scene 20: real model: after the flip each of the three, resumed, asks thro
     for (const [name] of PRE_FLIP) {
       const x = need(w, name);
       await until(`${name} has no process`, 60_000, () => noProcess(w, x));
-      w.real.add(x.dir);
-      const verdict = await askedWith(w, x, journal(w, x).length, requestsOf(w, x).length);
+      const last = mainRequestsOf(w, x).at(-1)!;
+      const seen = mainRequestsOf(w, x).length;
+      await say(w, x, 'Carry on.');
+      const next = await until(`${name}: its first request after the flip`, TURN_MS, () => mainRequestsOf(w, x)[seen] ?? null);
+      await idle(w, x);
+      const verdict = { session: x.scene, served: servedOf(w, x), supplement: supplementOf(next), offered: toolNames(next).filter(isQuestionTool), changed: changedSince(last, next), messages: [messagesOf(last.body).length, messagesOf(next.body).length] };
       resumed.push(verdict);
       note(name, verdict);
     }
-    const count = (vs: Record<string, unknown>[]) => vs.filter((v) => v.askedThroughSheet === true && (v.otherQuestionCalls as string[]).length === 0).length;
-    log('s20/verdicts', { throughSheet: { control: count(control), resumed: count(resumed) }, control, resumed });
-    for (const v of [...control, ...resumed]) expect(v.served, `${String(v.session)}: a sheet launch, served no ask`).toEqual({ question: 'engine', proof: true });
-    for (const v of resumed) {
+    log('s20/verdicts', { throughSheet: control.filter((v) => v.askedThroughSheet === true && (v.otherQuestionCalls as string[]).length === 0).length, control, resumed });
+    for (const v of control) {
+      expect(v.served, `${String(v.session)}: a sheet launch, served no ask`).toEqual({ question: 'engine', proof: true });
       expect(v.askedThroughSheet, `${String(v.session)} asked through its sheet`).toBe(true);
       expect(v.otherQuestionCalls, `${String(v.session)} asked no other way first`).toEqual([]);
+    }
+    for (const v of resumed) {
+      expect(v.served, `${String(v.session)}: served ask, as before the flip`).toEqual({ question: 'maws', proof: false });
+      expect(v.offered, `${String(v.session)}: ask still offered`).toContain('mcp__maws__ask');
+      expect(v.changed, `${String(v.session)}: its request repeats the last one before the flip`).toEqual([]);
     }
   });
 });

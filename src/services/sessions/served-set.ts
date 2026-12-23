@@ -5,7 +5,16 @@
 // record then holds none, and says so), while a session that already has a set of its own (a resume's record, a fork's
 // source) is refused: the engine holds a conversation to the tools it was first sent, so it never runs under another list.
 // Such a host exists only across an update or after a downgrade.
+// The question sheet's C7, the flip (docs/doperpowers/specs/2026-11-23-question-sheet-design.md, C7 and §9; the charter's
+// Decision Log, 2026-12-24): a new conversation is never served MAWS's `ask`: a `maws` question tool (the factory default, a
+// machine default, an intent seeded from one) is served as the engine's, which is the sheet, and its record holds what was
+// served. A conversation MAWS has launched before keeps the question tool it has, in a resume, a fork and a side thread:
+// another tool means another supplement, so the engine would render its prompt anew and nothing of its prompt cache would
+// be read (the owner, 2026-12-24: "be careful of current running session's cache breaking due to tool change"). Under an
+// e2e run alone (`MAWS_E2E=1` with `MAWS_E2E_SERVE_ASK=1`) a new one is served `ask`, as every one was before the flip.
+import { readRecordedRoute } from '@shared/engine/route';
 import type { SessionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
 import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY } from '@shared/host/socket-protocol';
 import { FULL_MAWS_TOOL_SET, isFullSet, type MawsToolSet } from '@shared/maws/tool-set';
 import type { SheetRecordRead } from '@shared/sheet/model';
@@ -15,14 +24,23 @@ import type { Setup } from './setup-steps';
 
 export const MAWS_TOOLS_UNSUPPORTED = "This session's tools need a newer MAWS on this machine.";
 
-// `new`: an intent's own set, chosen before its first launch; `kept`: a set the conversation already has (a resume's
-// record's, a fork's or a side thread's source record's), each read `?? FULL_MAWS_TOOL_SET`.
+// `new`: a conversation MAWS has not launched: an intent's own set, chosen before its first launch, or the full set of a
+// session found on disk; `kept`: a set the conversation already has (a resume's record's, a fork's or a side thread's
+// source record's), each read `?? FULL_MAWS_TOOL_SET`.
 export type WantedSet = { kind: 'new' | 'kept'; set: MawsToolSet };
 
-export async function servedSet(s: Pick<Setup, 'hostLists'>, wanted: WantedSet): Promise<{ set: MawsToolSet } | { refused: string }> {
-  if (isFullSet(wanted.set) || (await s.hostLists(ENGINE_MAWS_TOOLS_CAPABILITY))) return { set: wanted.set };
-  return wanted.kind === 'new' ? { set: FULL_MAWS_TOOL_SET } : { refused: MAWS_TOOLS_UNSUPPORTED };
+/** What a launch over a record's conversation wants. MAWS launched it before when its record holds a set, or the route a launch reported (owed.ts reads the same). */
+export const wantedOf = (record: Pick<SessionRecord, 'mawsTools' | 'gateway'>): WantedSet =>
+  record.mawsTools !== undefined || readRecordedRoute(record.gateway) !== null ? { kind: 'kept', set: record.mawsTools ?? FULL_MAWS_TOOL_SET } : { kind: 'new', set: FULL_MAWS_TOOL_SET };
+
+export async function servedSet(s: Pick<Setup, 'hostLists' | 'env'>, wanted: WantedSet): Promise<{ set: MawsToolSet } | { refused: string }> {
+  if (!(await s.hostLists(ENGINE_MAWS_TOOLS_CAPABILITY))) return isFullSet(wanted.set) || wanted.kind === 'new' ? { set: FULL_MAWS_TOOL_SET } : { refused: MAWS_TOOLS_UNSUPPORTED };
+  return { set: newSet(s, wanted) };
 }
+
+// C7: a new conversation's `maws` read as the engine's, but under the e2e seam (above); a kept set as it is
+const newSet = (s: Pick<Setup, 'env'>, wanted: WantedSet): MawsToolSet => (wanted.kind === 'new' && wanted.set.question === 'maws' && !servesAsk(s.env) ? { ...wanted.set, question: 'engine' } : wanted.set);
+const servesAsk = (env: Record<string, string | undefined>): boolean => env.MAWS_E2E === '1' && env.MAWS_E2E_SERVE_ASK === '1';
 
 // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F5, §R): a resume of a
 // session whose record already holds a sheet (an open or hidden question, a pending outcome, a queued line) is launched
@@ -86,9 +104,9 @@ export async function sheetOverride(s: SheetLaunchSetup, set: MawsToolSet, engin
  * A resume's set and sminos home (C5's F4 and F5, C8's N22), as `runResume` launches it: the override, the set the host
  * serves, and the home only where the override gave the proof and the served question tool is the engine's.
  */
-export async function resumeSheetLaunch(s: SheetLaunchSetup, stored: MawsToolSet, engineSessionId: SessionId | null): Promise<{ set: MawsToolSet; sminosHome: string | null } | { refused: string }> {
-  const kept = await sheetOverride(s, stored, engineSessionId);
-  const served = await servedSet(s, { kind: 'kept', set: kept.set });
+export async function resumeSheetLaunch(s: SheetLaunchSetup & Pick<Setup, 'env'>, wanted: WantedSet, engineSessionId: SessionId | null): Promise<{ set: MawsToolSet; sminosHome: string | null } | { refused: string }> {
+  const kept = await sheetOverride(s, newSet(s, wanted), engineSessionId);
+  const served = await servedSet(s, { kind: wanted.kind, set: kept.set });
   if ('refused' in served) return served;
   return { set: served.set, sminosHome: kept.proof ? await sheetHomeFor(s, served.set) : null };
 }
