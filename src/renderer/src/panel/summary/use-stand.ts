@@ -1,7 +1,6 @@
 // How the session in view stands, gathered from the stores for the Now card and the line over a tab (./stand.ts has the
 // rule, ./last-turn.ts the transcript's part). Followed only while what calls it is on screen.
 import type { AppSessionId } from '@shared/graph/ids';
-import { waitsOnAnswer } from '@shared/attention/kinds';
 import { useMachineMark, type MachineMark } from '../../app/machine-mark';
 import { readable, useWhileShown } from '../../app/shown';
 import { useSessionControls } from '../../session/controls/controls-for';
@@ -12,7 +11,7 @@ import { useLaneAState } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { digestWords, type SaidAndDone } from './last-turn';
 import { useSaidAndDone, useTranscriptRead, type TranscriptRead } from './session-transcript';
-import { standOf, type Stand } from './stand';
+import { askedSince, standOf, type Stand } from './stand';
 
 const sessions = readable(useSessions);
 const attention = readable(useAttention);
@@ -30,7 +29,7 @@ export function useSessionStand(session: AppSessionId): SessionStand {
   const digest = useWhileShown(sessions, (s) => s.digests.get(session) ?? null);
   const listed = useWhileShown(sessions, (s) => s.listed.get(session));
   const record = useWhileShown(sessions, (s) => s.records.get(session));
-  const asks = useWhileShown(attention, (s) => selectPendingOf(s, session).some(waitsOnAnswer));
+  const asks = useWhileShown(attention, (s) => askedSince(selectPendingOf(s, session)));
   const compacting = useCompactingSince(session) !== null;
   const controls = useSessionControls(session);
   const bridge = useLaneAState(session)?.bridge;

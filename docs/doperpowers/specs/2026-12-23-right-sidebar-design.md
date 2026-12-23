@@ -64,6 +64,7 @@ What was settled in building it (2026-12-23):
 What a person sees that the picture does not show, and why:
 
 - **Titles.** The block of what waits is called "Waiting for you", the words the app had for it, and holds the tasks that block the work too. The session's other tasks stand in "Tasks for you" under it, three at most.
+- **While it waits for the person, Now's time is the wait's**, since the oldest request, and not the turn's: beside "Waiting for you" the turn's would read as the wait. A blocking task or a question on the sheet does not make a working turn read as waiting; the box under Now says those.
 - **Allow and Deny stand only where the card shows the whole request.** Everything else has "Review", which goes to the chat (Binding 2; the charter's Decision Log). Only a pointer's press on a block that stood still counts, so a card that moves under the hand answers nothing.
 - **No Stop on a scheduled prompt or a session it started.** Stop is on commands alone; a prompt's row goes to the call that made it and a session's row to that session.
 - **Two halves of a split are two chats.** The cards beside a tab need 540 px for each, so with a split they become the line sooner.

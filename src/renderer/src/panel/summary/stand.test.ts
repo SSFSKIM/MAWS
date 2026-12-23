@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { boardItemId } from '@shared/attention/board-item';
+import { sheetItemId } from '@shared/attention/sheet-item';
+import type { AttentionItem } from '@shared/graph/attention';
 import type { LastTurn } from './last-turn';
-import { runningOf, STAND_COPY, standOf, type StandFacts } from './stand';
+import { askedSince, runningOf, STAND_COPY, standOf, type StandFacts } from './stand';
 
-const NONE: StandFacts = { offline: false, turn: null, digest: null, held: null, listed: null, asks: false, compacting: false, read: true, last: null };
+const NONE: StandFacts = { offline: false, turn: null, digest: null, held: null, listed: null, asks: null, compacting: false, read: true, last: null };
 const digest = (phase: NonNullable<StandFacts['digest']>['phase'], over: Partial<NonNullable<StandFacts['digest']>> = {}): StandFacts['digest'] => ({ phase, activity: null, turnStartedAt: null, lastTurnEndedAt: null, ...over });
 const turn = (over: Partial<LastTurn> = {}): LastTurn => ({ turnId: 'turn:u1' as LastTurn['turnId'], state: 'completed', startedAt: '2026-12-20T10:00:00.000Z', endedAt: '2026-12-20T10:14:00.000Z', activity: null, failures: [], error: null, ...over });
 const stand = (facts: Partial<StandFacts>) => standOf({ ...NONE, ...facts }, 'studio');
@@ -13,6 +16,20 @@ describe('how a session stands', () => {
     expect(stand({ digest: digest('working', { activity: 'Running npm', turnStartedAt: '2026-12-20T10:00:01.000Z' }), last })).toEqual({ kind: 'working', headline: 'Running the tests', since: last.startedAt, ended: null });
     expect(stand({ digest: digest('working', { activity: 'Running npm', turnStartedAt: '2026-12-20T10:00:01.000Z' }) })).toMatchObject({ headline: 'Running npm', since: '2026-12-20T10:00:01.000Z' });
     expect(stand({ digest: digest('working'), compacting: true })).toMatchObject({ headline: STAND_COPY.compacting });
+  });
+
+  it('waits since its oldest request, or since its process says, and never since the turn began', () => {
+    const last = turn({ state: 'working', endedAt: null });
+    const [asked, blocked] = ['2026-12-20T10:05:00.000Z', '2026-12-20T10:06:00.000Z'];
+    expect(stand({ digest: digest('waiting'), asks: asked, last })).toEqual({ kind: 'waiting', headline: 'Waiting for you', since: asked, ended: null });
+    expect(stand({ held: { state: 'blocked', since: blocked, what: null }, last })).toMatchObject({ kind: 'waiting', since: blocked });
+    expect(stand({ digest: digest('waiting', { turnStartedAt: last.startedAt }), last })).toMatchObject({ kind: 'waiting', since: null });
+  });
+
+  it('is held by the oldest request that waits for an answer, and by no task of the board nor question of the sheet', () => {
+    const item = (id: string, minute: number, requestId: string | null = id) => ({ id, state: 'pending', createdAt: `2026-12-20T10:0${minute}:00.000Z`, request: { requestId } }) as unknown as AttentionItem;
+    expect(askedSince([item('r2', 7), item('r1', 5), item('notice', 1, null), item(boardItemId('t9'), 2), item(sheetItemId('a2a2d000-0000-4000-8000-000000000001', 'q9'), 3)])).toBe('2026-12-20T10:05:00.000Z');
+    expect(askedSince([item(boardItemId('t9'), 2)])).toBeNull();
   });
 
   it('is over: how it ended, when and how long it took', () => {
@@ -43,7 +60,7 @@ describe('whether it runs, by the one source that knows', () => {
   const running = (facts: Partial<StandFacts>) => runningOf({ ...NONE, ...facts });
   it('a bridge before every record of the session', () => {
     expect(running({ turn: { running: true }, digest: digest('foreign'), held: { state: 'idle', since: null, what: null } })).toBe('working');
-    expect(running({ turn: { running: true }, asks: true })).toBe('waiting');
+    expect(running({ turn: { running: true }, asks: '2026-12-20T10:05:00.000Z' })).toBe('waiting');
     expect(running({ turn: { running: false }, digest: digest('foreign') })).toBe('rest');
     expect(running({ turn: { running: false, unknown: true } })).toBe('unknown');
     // a command it left running is the engine's record's to say, or the listing's of another machine

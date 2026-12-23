@@ -8,6 +8,10 @@
 // that rests is `rest`, neither finished nor stopped; a machine that is away has no state of now at all.
 import type { SessionDigest } from '@shared/ipc/schema';
 import type { HeldState } from '@shared/triage/facts';
+import { isBoardItem } from '@shared/attention/board-item';
+import { waitsOnAnswer } from '@shared/attention/kinds';
+import { isSheetItem } from '@shared/attention/sheet-item';
+import type { AttentionItem } from '@shared/graph/attention';
 import type { LastTurn } from './last-turn';
 
 export type StandKind = 'away' | 'waiting' | 'starting' | 'working' | 'background' | 'finished' | 'stopped' | 'failed' | 'rest' | 'unstarted' | 'unknown';
@@ -18,7 +22,7 @@ export interface StandFacts {
   digest: Pick<SessionDigest, 'phase' | 'activity' | 'turnStartedAt' | 'lastTurnEndedAt' | 'background'> | null;
   held: HeldState | null; // a terminal's or a background job's process, by the engine's files
   listed: string | null; // the listing's word, where the listing decides (`listedStateOf`, or a row with no record)
-  asks: boolean; // a request of its own waits for the person
+  asks: string | null; // since when the oldest request that holds its turn has waited (`askedSince`)
   compacting: boolean;
   read: boolean; // its transcript is read
   last: LastTurn | null;
@@ -48,9 +52,13 @@ export const STAND_COPY = {
 
 type Running = 'waiting' | 'starting' | 'working' | 'background' | 'rest' | 'unknown';
 
+/** Since when a request has held the turn. A task on the board and a question on the sheet hold none: it works on beside them. */
+export const askedSince = (items: readonly AttentionItem[]): string | null =>
+  items.filter((item) => waitsOnAnswer(item) && !isBoardItem(item.id) && !isSheetItem(item.id)).map((item) => item.createdAt).sort()[0] ?? null;
+
 /** Whether a turn runs, by the one source that knows; the failed phase is the digest's own word of an end. */
 export function runningOf({ turn, digest, held, listed, asks }: StandFacts): Running {
-  if (turn !== null) return turn.unknown ? 'unknown' : turn.running ? (asks ? 'waiting' : 'working') : digest?.background !== undefined || held?.state === 'shell' || listed === 'shell' ? 'background' : 'rest';
+  if (turn !== null) return turn.unknown ? 'unknown' : turn.running ? (asks !== null ? 'waiting' : 'working') : digest?.background !== undefined || held?.state === 'shell' || listed === 'shell' ? 'background' : 'rest';
   switch (digest?.phase) {
     case 'waiting':
       return 'waiting';
@@ -79,7 +87,7 @@ export function standOf(facts: StandFacts, machine: string): Stand {
   const startedAt = openTurn?.startedAt ?? digest?.turnStartedAt ?? (held?.state === 'busy' ? held.since : null);
   switch (running) {
     case 'waiting':
-      return { kind: 'waiting', headline: STAND_COPY.waiting, since: held?.since ?? startedAt, ended: null };
+      return { kind: 'waiting', headline: STAND_COPY.waiting, since: facts.asks ?? (held?.state === 'waiting' || held?.state === 'blocked' ? held.since : null), ended: null }; // never the turn's: beside these words it would read as the wait
     case 'starting':
       return { kind: 'starting', headline: STAND_COPY.starting, since: null, ended: null };
     case 'working':
