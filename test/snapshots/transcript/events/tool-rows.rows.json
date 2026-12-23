@@ -240,7 +240,7 @@
           "kind": "shell",
           "spill": null,
           "stderr": "",
-          "stdout": "Exit code 2\nsrc/import/table.tsx(41,7): error TS2554: Expected 2 arguments, but got 1.\nFound 1 error in src/import/table.tsx:41",
+          "stdout": "src/import/table.tsx(41,7): error TS2554: Expected 2 arguments, but got 1.\nFound 1 error in src/import/table.tsx:41",
           "truncated": null
         },
         "endedAt": "2026-12-23T14:00:13.460Z",
@@ -866,7 +866,7 @@
       "kind": "shell",
       "spill": null,
       "stderr": "",
-      "stdout": "Exit code 1\n> acme@2.4.0 release:sign\n> node scripts/sign.mjs\n\nsigning dist/acme-2.4.0.dmg\nerror: The signing certificate “Acme Inc.” expired on 2026-12-20.\n       Renew it and import it into the login keychain.",
+      "stdout": "> acme@2.4.0 release:sign\n> node scripts/sign.mjs\n\nsigning dist/acme-2.4.0.dmg\nerror: The signing certificate “Acme Inc.” expired on 2026-12-20.\n       Renew it and import it into the login keychain.",
       "truncated": null
     },
     "endedAt": "2026-12-23T14:06:35.880Z",
