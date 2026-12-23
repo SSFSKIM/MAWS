@@ -89,7 +89,7 @@ describe('the reader of version 4, on every record of a case new in version 4', 
         const tailOf = (file: string, offset: number) => (existsSync(join(record, file)) ? new Uint8Array(readFileSync(join(record, file))).subarray(offset) : new Uint8Array());
         // The fixtures' referenced files exist on no machine, so every reference reads changed.
         expect(modelOf(state.data!, tailOf('inbox.jsonl', state.data!.inbox.offset), () => true, tailOf('press.jsonl', state.data!.press?.offset ?? 0))).toStrictEqual(want);
-        expect(await readRecord(join(FIXTURES, name, side), caseOf(name).session)).toStrictEqual({ model: want });
+        expect(await readRecord(join(FIXTURES, name, side), caseOf(name).session)).toStrictEqual({ model: want, mark: null }); // the set's records hold no nonce
         expect(SheetModelSchema.safeParse(want).error).toBeUndefined();
       });
     }
@@ -158,8 +158,8 @@ describe('the stamp', () => {
       return stamp;
     };
     const none = await stamps();
-    expect(none.split('|')).toHaveLength(3);
-    expect(none.split('|')[2]).toBe('-');
+    expect(none.split('|')).toHaveLength(4);
+    expect(none.split('|').slice(2)).toEqual(['-', '-']);
     writeFileSync(pressFile(home, session), '');
     const empty = await stamps();
     expect(empty).not.toBe(none);
@@ -167,6 +167,9 @@ describe('the stamp', () => {
     const grown = await stamps();
     expect(grown).not.toBe(empty);
     expect(grown.split('|').slice(0, 2)).toEqual(none.split('|').slice(0, 2)); // the state and the inbox did not move
+    writeFileSync(join(sheetRoot(home), session, '.incarnation'), `${'a'.repeat(32)}\n`); // the nonce minted, alone
+    expect((await stamps()).split('|').slice(0, 3)).toEqual(grown.split('|').slice(0, 3));
+    expect(await stamps()).not.toBe(grown);
   });
 });
 

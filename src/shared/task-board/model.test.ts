@@ -77,7 +77,7 @@ describe('a reader of either side of the set’s version 6', () => {
 
   it('keeps all three from a sminos of version 6, and says it takes a reopen', () => {
     const snapshot = BoardSnapshotSchema.parse(list);
-    expect(snapshot.set).toBe(11); // the pin's readers are of version 11, which takes a reopen too
+    expect(snapshot.set).toBe(12); // the pin's readers are of version 12, which takes a reopen too
     const t3 = snapshot.tasks.find((entry) => entry.id === 't3')!;
     expect([t3.updatedAt, t3.reopens]).toEqual([v6.updatedAt, v6.reopens]);
     expect(setTakesReopen(snapshot.set)).toBe(true);

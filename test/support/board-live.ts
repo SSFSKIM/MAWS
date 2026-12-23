@@ -883,7 +883,8 @@ export function pinnedSet(provenance: string): { set: number; digest: string } {
  * as a later set before, and B8's M5 to set 9 (#780, sminos 1.90.0). Sets 10 (the Task Board's B10, its M1: doperpowers
  * #786, sminos 1.92.0, what became of a notice) and 11 (B9's M1: #792, sminos 1.94.0, a file a task's words link to
  * copied to the board) were named here under set 9's pin, each changing no act, verdict or line of set 9's; B10's M2
- * moved the pin to set 11, and none is named after it. A set is added here by its digest, never by a range of versions,
+ * moved the pin to set 11, and the hosted store's H8 (T7) to set 12 (#968, sminos 1.132.0, when an act was pressed and
+ * which deferral it was drawn over); none is named after it. A set is added here by its digest, never by a range of versions,
  * since a later set may drop or change an act.
  */
 export const LATER_SETS: readonly { set: number; digest: string }[] = [];

@@ -341,8 +341,8 @@ describe('the spine and the checkouts composed under plain Node', () => {
     expect(spine.sheetBindings?.ready()).toBe(true);
     // MAWS #974 (the L4 panel's scalpel-4#2): with the engine session the record names now, which the endpoint's members
     // join a released member by
-    expect(spine.sheetBindings?.of(discovered)).toEqual({ appSessionId: found, launchedBy: null, engineSessionId: discovered });
-    expect(spine.sheetBindings?.of(spawned)).toEqual({ appSessionId: launched.record.appId, launchedBy: 'member-spawner', engineSessionId: spawned });
+    expect(spine.sheetBindings?.of(discovered)).toEqual({ appSessionId: found, launchedBy: null, engineSessionId: discovered, archived: false });
+    expect(spine.sheetBindings?.of(spawned)).toEqual({ appSessionId: launched.record.appId, launchedBy: 'member-spawner', engineSessionId: spawned, archived: false });
     expect(spine.sheetBindings?.of(unknown)).toBeNull();
     expect(await bus.main('sheet.session', { session: discovered })).toEqual({ ok: true, value: { placement: { appSessionId: found } } });
     expect(await bus.main('sheet.session', { session: spawned })).toEqual({ ok: true, value: { placement: { appSessionId: launched.record.appId, launchedBy: { member: 'member-spawner' } } } });

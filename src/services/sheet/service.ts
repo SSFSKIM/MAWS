@@ -21,7 +21,7 @@ import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
-import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, isVideoHash, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
+import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, isVideoHash, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetMark, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
 import { lineError, summaryOf, wireModel } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
@@ -66,11 +66,12 @@ export type VerifiedRead = { fresh: true; model: SheetModel | null } | { fresh: 
 
 /**
  * The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): one record by its storage
- * session exactly, never through the address a keeper or former keeper is (`resolve`): `none`, no record there; its model;
+ * session exactly, never through the address a keeper or former keeper is (`resolve`): `none`, no record there; its model,
+ * with the mark of the read that made it (H8; null: the record has no nonce);
  * or a record this build cannot read, with the keeper its own state names (null: none). `fresh: false`: its files could
  * not be paired now.
  */
-export type StoredRead = { fresh: true; is: 'none' } | { fresh: true; is: 'model'; model: SheetModel } | { fresh: true; is: 'unreadable'; kept: RecordKept | null } | { fresh: false };
+export type StoredRead = { fresh: true; is: 'none' } | { fresh: true; is: 'model'; model: SheetModel; mark: SheetMark | null } | { fresh: true; is: 'unreadable'; kept: RecordKept | null } | { fresh: false };
 
 /**
  * What the service holds after a scan (the question sheet's C6.3, §Q5): every record it holds or its last scan listed (a
@@ -156,15 +157,16 @@ export interface SheetStoreCalls {
   pressPut(storage: string, lines: readonly Record<string, unknown>[], judged: { keeper: string; keeperGen: number }, token: string, stands: () => boolean): Promise<QuestionPutRun>;
 }
 
-// One record as the service last verified it: its model (null when unreadable), its summary, what an announcement is
-// decided by (`mark`), and the files' stamp the poll compares (null: read again at the next tick). `kept` (A-F1): for a
+// One record as the service last verified it: its model (null when unreadable) and that read's mark, its summary, what an
+// announcement is decided by (`token`), and the files' stamp the poll compares (null: read again at the next tick). `kept` (A-F1): for a
 // record it cannot read, the keeper its state still names, where it names one. The model and kept are replaced only
 // with the entry (`HeldRecords.set`), which keeps the keepers' reverse map.
 interface Entry {
   readonly model: SheetModel | null;
   readonly kept?: RecordKept;
+  readonly mark: SheetMark | null;
   summary: SheetSummary;
-  mark: string;
+  token: string;
   stamp: string | null;
 }
 
@@ -181,7 +183,7 @@ const SHA256 = /^[0-9a-f]{64}$/; // a video named by its hash (C9, Track V)
 // Something a person could act on: an open question, or a dismissal they could take back.
 const answerable = (model: SheetModel): boolean => model.open.length > 0 || model.hidden.length > 0;
 const NO_STORED: StoredRead = { fresh: true, is: 'none' };
-const storedOf = (entry: Pick<Entry, 'model' | 'kept'>): StoredRead => (entry.model !== null ? { fresh: true, is: 'model', model: entry.model } : { fresh: true, is: 'unreadable', kept: entry.kept ?? null });
+const storedOf = (entry: Pick<Entry, 'model' | 'kept' | 'mark'>): StoredRead => (entry.model !== null ? { fresh: true, is: 'model', model: entry.model, mark: entry.mark } : { fresh: true, is: 'unreadable', kept: entry.kept ?? null });
 const verifiedOf = (read: StoredRead): VerifiedRead => (read.fresh ? { fresh: true, model: read.is === 'model' ? read.model : null } : read);
 
 export function createSheetService(deps: SheetServiceDeps): SheetService & SheetStoreCalls {
@@ -232,14 +234,15 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
 
   // The record's files as the poll compares them: `state.json` and the inbox, each by size and modification time.
   const stampOf = (session: string): Promise<string> => recordStamp(home!, session);
-  const inboxLength = (stamp: string): string => stamp.split('|')[1]!.split(':')[0]!;
-  // What an announcement is decided by: the seq, the inbox's length, the count of queued lines, and (C8) the keeper's
+  const lengthsOf = (stamp: string): string => stamp.split('|').slice(1, 3).map((part) => part.split(':')[0]!).join('+');
+  // What an announcement is decided by: the seq, the lengths of the inbox and the press file, the record's nonce (H8: what
+  // the summary's mark is made of, each of which can move alone), the count of queued lines, and (C8) the keeper's
   // generation and whether the record fell back, so a keeper change is announced whatever else moved
-  const markOf = (model: SheetModel, stamp: string): string =>
-    `${model.seq}:${inboxLength(stamp)}:${model.sent.filter((sent) => sent.state === 'queued').length}:${model.keeperGen ?? 0}:${model.fallback === undefined ? '' : 'fell-back'}`;
+  const tokenOf = (model: SheetModel, stamp: string, mark: SheetMark | null): string =>
+    `${model.seq}:${lengthsOf(stamp)}:${mark?.nonce ?? ''}:${model.sent.filter((sent) => sent.state === 'queued').length}:${model.keeperGen ?? 0}:${model.fallback === undefined ? '' : 'fell-back'}`;
 
-  // One read of a record, and its announcement when it appeared, went, or its seq, its inbox's length, its count of
-  // queued lines or its join to the index moved. A read that cannot pair changes nothing and is made again at the next
+  // One read of a record, and its announcement when it appeared, went, or its seq, a tail file's length, its nonce, its
+  // count of queued lines or its join to the index moved. A read that cannot pair changes nothing and is made again at the next
   // tick. It answers what it verified (C6.3).
   async function readOnce(session: string): Promise<StoredRead> {
     const stamp = await stampOf(session);
@@ -261,17 +264,17 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
     }
     const facts = (keeper: string | undefined) => factsOf(session, keeper);
     let entry: Entry;
-    if ('model' in result) entry = { model: result.model, summary: summaryOf(result.model, facts(result.model.keeper)), mark: markOf(result.model, stamp), stamp };
+    if ('model' in result) entry = { model: result.model, mark: result.mark, summary: summaryOf(result.model, facts(result.model.keeper), result.mark), token: tokenOf(result.model, stamp, result.mark), stamp };
     else {
       // A-F1: the keeper its state still names, which the summary names as a readable record's would, and whose change is announced
       const { kept } = result;
       const keeper = kept !== undefined && kept.keeper !== session ? { keeper: kept.keeper } : {};
       const summary: SheetSummary = { session, ...facts(kept?.keeper), seq: 0, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: true, ...keeper };
-      const mark = `unreadable:${result.unreadable}:${kept === undefined ? '' : `${kept.keeper}:${kept.keeperGen}:${kept.fellBack === true ? 'fell-back' : ''}`}`;
-      entry = { model: null, ...(kept === undefined ? {} : { kept }), summary, mark, stamp };
+      const token = `unreadable:${result.unreadable}:${kept === undefined ? '' : `${kept.keeper}:${kept.keeperGen}:${kept.fellBack === true ? 'fell-back' : ''}`}`;
+      entry = { model: null, ...(kept === undefined ? {} : { kept }), mark: null, summary, token, stamp };
     }
     entries.set(session, entry);
-    if (was === null || was.mark !== entry.mark || !sameFacts(was.summary, entry.summary)) announce(session, entry.summary, was?.summary ?? null);
+    if (was === null || was.token !== entry.token || !sameFacts(was.summary, entry.summary)) announce(session, entry.summary, was?.summary ?? null);
     return storedOf(entry);
   }
 

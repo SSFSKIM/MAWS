@@ -86,7 +86,8 @@ export function timesFactor(r: Rect, f: number): Rect {
 // (`WebFrameWidgetImpl::SetZoomLevel`, core/frame/web_frame_widget_impl.cc). `AdjustInt(int value, float zoom_factor)`
 // (third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h) returns the value at a zoom of 1; above 1 it adds
 // 0.5 first; then `RoundForImpreciseConversion<int>(fvalue / zoom_factor)` adds 0.01 and truncates
-// (core/css/css_primitive_value.h). Read at Chromium 152.0.7977.130, Electron 44.4.5's.
+// (core/css/css_primitive_value.h). Read at Chromium 152.0.7977.130, Electron 44.4.5's; the file is the
+// same at 152.0.7977.169, 44.13.3's.
 export function blinkInner(points: number, tabZoom: number, scale: number): number {
   const value = Math.round(points * scale);
   const factor = Math.fround(Math.fround(scale) * Math.fround(tabZoom));

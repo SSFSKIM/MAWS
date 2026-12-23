@@ -177,3 +177,7 @@ The branch was finished on 2026-12-05 and held. Master had gained about 1,780 co
 - **Read on master and found to hold.** The spine's launches still go through `servedSet` (`setup.ts`, `prestart.ts`, `resume.ts`), and master added no launch path beside them, no surface for the question tool's setting, and no spec that expects `ask` of a launch the spine builds.
 - **What the flip now widens.** Below engine 2.1.328 a sheet launch is made without the sheet and says so once in the session (board ticket 1114). Before the flip only a session set to Default met that; now a session at the factory default does, and it asks with the engine's own question tool, where it had `ask`. This is §9's reading of `maws` as Default.
 - **Review.** Medium, of the merge's resolutions and the flip against what master added (`918fe6826`, `ee85fb4b7`): no findings.
+
+### Held (2026-12-23)
+
+The flip landed as `a074d7de5` (#1054) on 2026-12-22 and reached no installed app. The owner then said "Don't do it yet. Don't swap the default question tool yet.", so the default, its two controls and the tests that pin them went back to what they were before it, and the e2e seam with them. Lane B's key, the status's `mawsTools` (minor 87), Session info's reading of it, the recordings and the rig's scenes 18 to 20 stay; the three scenes need the flip. A revert of that change turns the flip on again; it waits for the owner's word.

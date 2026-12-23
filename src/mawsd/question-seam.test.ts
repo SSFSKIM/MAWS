@@ -12,7 +12,7 @@ import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
 import { fixtureSession, readerModel, rewriteState, seedRecord, asked, type StoredState } from '../../test/support/sheet-records';
 import { createSheetService, type SheetService, type SheetStoreCalls, type StoredRead } from '../services/sheet/service';
 import type { SpineRoot } from '../services/spine-root';
-import { listSheets, QUESTION_STORE_DEFAULT_ON, questionExtras, questionSource, readSheets, refIn, sheetStamps, type SheetReads } from './question-seam';
+import { listSheets, QUESTION_STORE_DEFAULT_ON, QUESTION_STORE_MARKER, questionExtras, questionSource, readSheets, refIn, sheetStamps, type SheetIndex, type SheetReads } from './question-seam';
 
 const dirs: string[] = [];
 const services: SheetService[] = [];
@@ -56,25 +56,49 @@ function realService(home: string): SheetService & SheetStoreCalls {
 
 describe('questionExtras (QS2)', () => {
   const spine = { ensure: vi.fn() };
-  const home = async () => null;
+  const own = () => ({ home: async () => null, profile: scratchHome() });
+  const marker = (profile: string) => join(profile, QUESTION_STORE_MARKER);
 
   it('gives nothing while the switch is unset, the default being off', () => {
     expect(QUESTION_STORE_DEFAULT_ON).toBe(false);
     const lines: string[] = [];
-    expect(questionExtras(spine, home, {}, (line) => void lines.push(line))).toEqual({});
+    const at = own();
+    expect(questionExtras(spine, at, {}, (line) => void lines.push(line))).toEqual({});
     expect(lines).toEqual([]);
+    expect(fs.existsSync(marker(at.profile))).toBe(false);
   });
 
-  it('gives the kind on at 1 and built and off at 0', () => {
-    expect(questionExtras(spine, home, { MAWS_QUESTION_STORE: '1' }, () => {}).question).toMatchObject({ on: true });
-    expect(questionExtras(spine, home, { MAWS_QUESTION_STORE: '0' }, () => {}).question).toMatchObject({ on: false });
+  it('gives the kind on at 1, its marker written, and built and off at 0', () => {
+    const at = own();
+    expect(questionExtras(spine, at, { MAWS_QUESTION_STORE: '1' }, () => {}).question).toMatchObject({ on: true });
+    expect(fs.readFileSync(marker(at.profile), 'utf8')).toBe('');
+    const never = own();
+    expect(questionExtras(spine, never, { MAWS_QUESTION_STORE: '0' }, () => {}).question).toMatchObject({ on: false });
+    expect(fs.existsSync(marker(never.profile))).toBe(false);
+  });
+
+  // H8 (Q1): as the tasks kind: a variable taken away after it was on leaves the kind built and off, so the hub drops the copy
+  it('gives the kind off, unset, in a profile where it was once on', () => {
+    const at = own();
+    questionExtras(spine, at, { MAWS_QUESTION_STORE: '1' }, () => {});
+    expect(questionExtras(spine, at, {}, () => {}).question).toMatchObject({ on: false });
+    expect(questionExtras(spine, at, { MAWS_QUESTION_STORE: '1' }, () => {}).question).toMatchObject({ on: true });
+  });
+
+  it('gives the kind off where its marker cannot be written, saying the code alone', () => {
+    const at = { home: async () => null, profile: join(scratchHome(), 'no-such-profile') };
+    const lines: string[] = [];
+    expect(questionExtras(spine, at, { MAWS_QUESTION_STORE: '1' }, (line) => void lines.push(line)).question).toMatchObject({ on: false });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('ENOENT');
+    expect(lines[0]).not.toContain(at.profile);
   });
 
   it('takes any other value as unset, and says so once', () => {
     const lines: string[] = [];
-    expect(questionExtras(spine, home, { MAWS_QUESTION_STORE: 'yes' }, (line) => void lines.push(line))).toEqual({});
+    expect(questionExtras(spine, own(), { MAWS_QUESTION_STORE: 'yes' }, (line) => void lines.push(line))).toEqual({});
     expect(lines).toHaveLength(1);
-    expect(spine.ensure).not.toHaveBeenCalled();
+    expect(lines[0]).toContain('MAWS_QUESTION_STORE');
   });
 });
 
@@ -101,7 +125,7 @@ describe('listSheets and sheetStamps (QS9)', () => {
     seedRecord(home, 'references');
     const [storage, stamp] = (await sheetStamps(home))![0]!;
     expect(storage).toBe(S);
-    expect(stamp.split('|')).toHaveLength(3);
+    expect(stamp.split('|')).toHaveLength(4);
     fs.writeFileSync(join(home, 'sheet', S, 'press.jsonl'), '{}\n');
     expect((await sheetStamps(home))![0]![1]).not.toBe(stamp);
   });
@@ -176,7 +200,7 @@ describe('readSheets (QS9)', () => {
     seedRecord(home, 'references');
     seedRecord(home, 'answer-applied');
     const calm: SheetModel = { ...model('references'), open: [], hidden: [], sent: [], pending: [] };
-    const s = service({ [S]: { fresh: true, is: 'model', model: calm }, [A]: { fresh: true, is: 'model', model: model('answer-applied') } });
+    const s = service({ [S]: { fresh: true, is: 'model', model: calm, mark: null }, [A]: { fresh: true, is: 'model', model: model('answer-applied'), mark: null } });
     expect((await readSheets(home, s))!.map((r) => [r.storage, r.is])).toEqual([[A, 'model']]);
     expect(s.readStored.mock.calls).toEqual([[A], [S]]);
     expect(await readSheets(home, service())).toEqual([]); // both gone between the listing and the read
@@ -227,11 +251,32 @@ describe('readSheets (QS9)', () => {
   });
 });
 
+// H8 (Q1): the word the link's summary joins by: the keeper's session in the index, else the storage session's
+describe('readSheets, what the index holds of a sheet’s session', () => {
+  it('answers the keeper’s session before the storage session’s, neither, and null where the index cannot be read', async () => {
+    const home = scratchHome();
+    seedRecord(home, 'references', 'before', undefined, keptBy(B));
+    const sheet = realService(home);
+    await sheet.ready;
+    const index = (held: Record<string, boolean>, ready = true): SheetIndex => ({ ready: () => ready, of: (session) => (Object.hasOwn(held, session) ? { appSessionId: `app-${session}`, launchedBy: null, archived: held[session]! } : null) });
+    const indexed = async (at?: SheetIndex) => {
+      const [read] = (await readSheets(home, sheet, at))!;
+      return read!.is === 'model' ? read!.indexed : 'unreadable';
+    };
+    expect(await indexed(index({ [B]: true, [S]: false }))).toEqual({ session: B, archived: true });
+    expect(await indexed(index({ [S]: true }))).toEqual({ session: S, archived: true });
+    expect(await indexed(index({}))).toEqual({ session: null, archived: false });
+    expect(await indexed(index({ [B]: true }, false))).toBeNull();
+    expect(await indexed()).toBeNull();
+    expect(await indexed({ ready: () => true, of: () => { throw new Error('closed'); } })).toBeNull();
+  });
+});
+
 describe('questionSource', () => {
   it('loads the spine as an event for a read alone, and answers null where it cannot be loaded or no home is found', async () => {
     const home = scratchHome();
     seedRecord(home, 'references');
-    const sheet = service({ [S]: { fresh: true, is: 'model', model: model('references') } });
+    const sheet = service({ [S]: { fresh: true, is: 'model', model: model('references'), mark: null } });
     const ensure = vi.fn(async (reason: string) => {
       void reason;
       return { sheet } as unknown as SpineRoot;

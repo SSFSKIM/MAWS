@@ -2415,7 +2415,7 @@ test.describe('Later, Defer and Move to Open (B8, M3)', () => {
       await open(page, board, '/tasks/t1');
       await field(page, 't1').fill('not before the audit');
       await pickDay(page, 't1', PIN_DAY);
-      await expect(card(page, 't1').locator('[data-task-stale]')).toHaveText('The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.', { timeout: 10_000 });
+      await expect(card(page, 't1').locator('[data-task-stale]')).toHaveText('The task or its deferral changed before your Defer arrived, so nothing was applied. Look at it again, then choose Defer.', { timeout: 10_000 });
       expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'defer', task: 't1', revision: 2, text: 'not before the audit' });
       await expect(field(page, 't1')).toHaveValue('not before the audit');
       await expect(deferred(page, 't1')).toHaveCount(0);

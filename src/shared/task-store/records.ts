@@ -20,9 +20,9 @@ export const TASK_KIND = STORE_KINDS.task;
 /**
  * T6: the revision of what a record holds, raised with every change of T3 to T5, so a daemon that synced under the one
  * before reads again. 2: a record's bytes name the task's linked copies (B9, J11). 3: every task is a record, one of a
- * private session or of a session the machine holds no record of among them (T4).
+ * private session or of a session the machine holds no record of among them (T4). 4: the MAWS session its target runs as (H8).
  */
-export const TASK_PROJECTION = 3;
+export const TASK_PROJECTION = 4;
 /** A closed task's thirty days, as its Mac keeps it. */
 export const TASK_KEPT_MS = 30 * 86_400_000;
 /** The reader's set from which a record names its files (T3): an older reader has no `sminos task file` to read one by. */
@@ -211,11 +211,11 @@ function carried(printed: Obj, set: number | null): Obj {
   return task;
 }
 
-/** The record of a task the reader printed (at `set`, null where it printed none), read as `read` (T3). It passes `isStoreRecord`. */
-export function taskRecord(printed: Record<string, unknown>, read: StoreTask, wakesMaws: boolean, set: number | null): StoreRecord {
+/** The record of a task the reader printed (at `set`, null where it printed none), read as `read` (T3), its target running as the MAWS session `targetApp` (H8; null: none). It passes `isStoreRecord`. */
+export function taskRecord(printed: Record<string, unknown>, read: StoreTask, wakesMaws: boolean, set: number | null, targetApp: string | null = null): StoreRecord {
   const notice = taskNotice(read);
   const lapses = read.closedAt === null ? null : new Date(Date.parse(read.closedAt) + TASK_KEPT_MS).toISOString();
-  const body: TaskBody = { v: 1, task: carried(printed, set), wakesMaws };
+  const body: TaskBody = { v: 1, task: carried(printed, set), wakesMaws, ...(targetApp === null ? {} : { targetAppSessionId: targetApp }) };
   return {
     envelope: { v: 1, kind: TASK_KIND, id: read.id, whose: { of: 'machine' }, lapses, bytes: read.files, ...(notice !== undefined && { notice }) },
     body,
