@@ -69,6 +69,7 @@
     "src/engine-host/fs/paths.ts",
     "src/engine-host/journal.ts",
     "src/engine-host/launch.ts",
+    "src/engine-host/engine-env.ts", // launch.ts’s environment rule
     "src/engine-host/relay-url.ts", // P5 O7 M9: launch.ts's relay URL, moved out so mawsd reads it off launch.ts's graph
     "src/engine-host/relay-health.ts",
     "src/engine-host/supervisor-files.ts", // P5 O2 M3: src/shared/host's detached transport and identity read the supervisor's files

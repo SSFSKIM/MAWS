@@ -43,6 +43,9 @@ const INPUTS: Record<keyof typeof commands, unknown> = {
   'pulls.tells': {},
   'pulls.tell': { pull: REF, appSessionId: SESSION },
   'pulls.worktree': { ...REF, head: HEAD, trusted: true },
+  'pulls.account': REF,
+  'pulls.writeAccount': { ...REF, head: HEAD, base: 'main', baseOid: null },
+  'pulls.stopAccount': REF,
 };
 
 type Modules = { router: typeof import('../ipc/router'); windows: typeof import('../windows'); clients: typeof import('../ipc/clients'); openFile: typeof import('../files/open-file') };
@@ -79,6 +82,8 @@ beforeEach(async () => {
     invoke: async () => ({ ok: false, error: { code: 'internal', message: 'not here' } }),
     send: async () => true,
     file: join('/nowhere-invented', 'tells.json'),
+    accounts: join('/nowhere-invented', 'accounts.json'),
+    hosts: async () => ({ ok: false, error: { code: 'internal', message: 'not here' } }),
     captured: () => Promise.resolve({ PATH: '/invented' }),
     env: { MAWS_GH: '/invented/gh', MAWS_E2E: '1' },
     spawn: child.spawn,
@@ -129,6 +134,7 @@ describe('the pull request commands', () => {
       ['pulls.log', { ...REF, job: '9?x' }],
       ['pulls.act', { act: 'comment', pull: REF, body: 'x', query: 'mutation {}' }],
       ['pulls.act', { act: 'merge', pull: REF }],
+      ['pulls.writeAccount', { ...REF, head: HEAD, base: 'main', baseOid: null, prompt: 'x' }],
     ] as const) await expect(invoke(top.event, name, input), JSON.stringify(input)).resolves.toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(child.calls).toEqual([]);
   });
