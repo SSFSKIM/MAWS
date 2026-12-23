@@ -12,7 +12,7 @@ import { input } from './actions';
 import { usePaneRosters } from './pane-roster';
 import { resetSurfaceRegistry, useSurfaceAnswers } from './registry';
 import { connectEngineSurface } from './site';
-import { closeRestingPane, RestingPane, SurfaceSite } from './SurfaceSite';
+import { closeRestingPane, SurfaceSite } from './SurfaceSite';
 import type { SurfaceNode } from './tree';
 import { PANE_BACK_MS, REDRAW_MS, WAKE_MS } from './wake';
 
@@ -352,7 +352,7 @@ describe('a pane at rest', () => {
     attach(false);
     roster(false);
     view.unmount();
-    render(<RestingPane appSessionId={ID} paneId="pane" client={fake.client}><p>at rest</p></RestingPane>);
+    render(<SurfaceSite appSessionId={ID} component="Pane" instanceId="pane" props={{ title: 'Pane' }} asking={false} engine={<p>at rest</p>} client={fake.client} />);
   }
 
   it('shows what was drawn, or its own line where nothing is kept', async () => {

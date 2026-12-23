@@ -28,6 +28,9 @@ export interface SurfaceSiteProps {
   props: Record<string, unknown>;
   viewport?: SurfaceViewport;
   enabled?: boolean;
+  // false while no engine has the place (a pane at rest, or not open yet in an engine just awake): it asks nothing and draws
+  // what its mod last drew there; the drawing and the fields in it stay the same ones as the engine goes and comes back
+  asking?: boolean;
   // MAWS's own drawing of the site, or how to draw it from the answer (a hook that rewrote the props and drew nothing)
   engine?: ReactNode | ((answer: SiteAnswer | null) => ReactNode);
   // what wraps a drawn tree (the band's frame, the chip's look); absent, the tree alone
@@ -44,8 +47,10 @@ export function drawnTree(answer: SiteAnswer | null): SiteAnswer | null {
   return answer && answer.hooked && !drawsEngine(answer.tree) ? answer : null;
 }
 
-export function SurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled = true, engine = null, frame, shown, client = ipc }: SurfaceSiteProps) {
-  const answer = useSurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled, client });
+export function SurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled = true, asking = true, engine = null, frame, shown, client = ipc }: SurfaceSiteProps) {
+  const asked = useSurfaceSite({ appSessionId, component, instanceId, props, viewport, enabled: enabled && asking, client });
+  const rested = useSurfaceAnswers((s) => (enabled && !asking && appSessionId !== null ? s.resting.get(siteKey({ appSessionId, component, instanceId })) : undefined));
+  const answer = asked ?? rested ?? null;
   const own = typeof engine === 'function' ? engine(answer) : engine;
   if (appSessionId === null) return <>{own}</>;
   return <DrawnSite address={{ appSessionId, component, instanceId }} answer={answer} own={own} frame={frame} shown={shown} client={client} />;
@@ -73,19 +78,6 @@ export function Resting({ address: { appSessionId, component, instanceId } }: { 
   const waking = useWaking((s) => s.has(siteKey({ appSessionId, component, instanceId })));
   useEffect(() => () => restTyped({ appSessionId, component, instanceId }), [appSessionId, component, instanceId]);
   return waking ? <span role="status" data-waking="" className="block px-3 py-0.5 text-ui-sm text-fg-muted">{WAKE_COPY.starting}</span> : null;
-}
-
-// A pane of a session at rest: what its mod last drew in it, for the pane's tab to show in place of its own line, which
-// is `children` where nothing is kept. It needs no roster and asks the engine nothing.
-export function RestingPane({ appSessionId, paneId, children = null, client = ipc }: { appSessionId: AppSessionId; paneId: string; children?: ReactNode; client?: MawsBridge }) {
-  const address = { appSessionId, component: 'Pane', instanceId: paneId } as const;
-  const answer = useSurfaceAnswers((s) => s.resting.get(siteKey(address)) ?? null);
-  if (answer === null) return <>{children}</>;
-  return (
-    <div data-resting-pane={paneId} className="flex h-full min-h-0 flex-col">
-      <DrawnSite address={address} answer={answer} own={children} client={client} frame={(tree) => <div className="flex min-h-0 flex-1 flex-col p-3 text-ui text-fg [&>*]:flex-1">{tree}</div>} />
-    </div>
-  );
 }
 
 /** The person closed the pane: neither its drawing nor what waits on it is kept for another start. */

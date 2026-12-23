@@ -27,7 +27,7 @@ Desktop's behaviour is the baseline, and where the comparison showed Desktop its
 - **An unhooked place costs nothing**: one question per place and engine process, no drawing, no layout shift.
 - **Pane tabs and placement belong to the session tabs work** (`ux-session-tabs`): do not edit `PaneTool.tsx` or `panes.ts` beyond what a unit below names.
 
-  As built: the session tabs keep a pane's tab while its session rests, and once they were in `ux-renewal` this work drew the pane's last drawing in it (`RestingPane`) and the reason a pane is empty (`PaneNothingDrawn`).
+  As built: the session tabs keep a pane's tab while its session rests, and once they were in `ux-renewal` this work drew the pane's last drawing in it (`SurfaceSite` with `asking` false) and the reason a pane is empty (`PaneNothingDrawn`).
 
 ## Design, by unit
 

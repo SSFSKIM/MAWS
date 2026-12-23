@@ -284,6 +284,14 @@ function withViewFlag(state: TranscriptState, older: boolean): TranscriptState {
   return withUi(state, ui);
 }
 
+// Events that take away the last message held (a rewind past it): it no longer counts as held before.
+function withoutLostMessage(before: TranscriptState, after: TranscriptState): TranscriptState {
+  if (after.ui.heldMessage !== true || holdsStoredMessage(after) || !holdsStoredMessage(before)) return after;
+  const ui = copyUi(after.ui, []);
+  delete ui.heldMessage;
+  return withUi(after, ui);
+}
+
 // The turn a visible row or cell belongs to (a toggle acts on what the reader sees), or null when it is not shown.
 function turnOfShown(rows: Row[], id: string): TurnId | null {
   return locate(rows, id)?.row.turnId ?? null;
@@ -396,7 +404,7 @@ export function createTranscriptStore() {
           const current = entry(key)!;
           const next = applyEvents(current.state, events);
           const at = Math.max(current.clock?.at ?? 0, ...events.slice(-1).map((event) => Date.parse(event.at)));
-          put(key, { state: keepFinishedTurnsOpen(current.state, next, current.following), clock: { at, wall: Date.now() } });
+          put(key, { state: withoutLostMessage(current.state, keepFinishedTurnsOpen(current.state, next, current.following)), clock: { at, wall: Date.now() } });
         },
         has: (id) => (staged !== null ? staged.seen.has(id) : (entry(key)?.state.seen.has(id) ?? false)),
       });
@@ -434,14 +442,14 @@ export function createTranscriptStore() {
     // What the source's newest window carried of its older history's cron calls, taken with the history it answered:
     // installed with it, so a staged restart that fails keeps the carry of the history it keeps.
     const cronHistoryOf = (attached: Attached) => attached.source.older?.state.getState().cronHistory;
-    // Whether the source says history older than what is loaded waits.
-    const olderWaits = (key: string) => attachments.get(key)?.source.older?.state.getState().more ?? false;
+    // Whether history older than what is loaded waits, or may: while the key is read again the source does not know yet.
+    const olderWaits = (key: string, phase = entry(key)?.phase) => phase !== 'live' || (attachments.get(key)?.source.older?.state.getState().more ?? false);
     const put = (key: string, patch: Partial<TranscriptEntry>) => {
       const current = entry(key);
       if (!current) return;
       const next = { ...current, ...patch };
       if (patch.state) {
-        next.state = withViewFlag(patch.state, olderWaits(key)); // UX wave U2b: in the same update as the events, the lane, the outside rows
+        next.state = withViewFlag(patch.state, olderWaits(key, patch.phase)); // UX wave U2b: in the same update as the events, the lane, the outside rows
         next.rows = rowsOf(next.state);
         next.working = next.state.current !== null;
         // UX wave U2b: an opening whose row the update took away passes to a surviving identity (`carriedKeys`), read over

@@ -6,7 +6,7 @@
 // tab gets one (selected only when it is the pane the engine shows and its session is on screen), a tab whose pane left
 // the roster closes without asking the engine, and a standing focus request selects and focuses its pane's tab.
 // Session tabs, Binding 3 (the owner, 2026-12-22): a pane's tab does not go with its session's process. With no engine
-// there it rests where it is, and goes when an engine that is awake no longer has the pane, or when the person closes it.
+// there it rests where it is, and goes when an engine awake a moment (`PANES_BACK_MS`) does not have the pane, or when the person closes it.
 import type { PaneRoster } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -82,6 +82,25 @@ const said = new Map<AppSessionId, Set<string>>(); // the panes each session's e
 const answered = new Map<AppSessionId, string>(); // the focus request each session's roster carried and this window answered
 const shownSeen = new Map<AppSessionId, string | null>(); // the pane each session's last roster said the surface shows
 
+// How long an engine just awake may take to open a pane that was at rest: the mods open theirs in turn as the session
+// starts, some a moment after it says it is ready, and a tab that went and came back would shut the sidebar under the
+// person's eyes. The tab waits at rest meanwhile.
+export const PANES_BACK_MS = 3_000;
+const waits = new Map<AppSessionId, ReturnType<typeof setTimeout> | null>(); // null: that time is over
+function stillOpening(appSessionId: AppSessionId): boolean {
+  if (!waits.has(appSessionId)) {
+    waits.set(appSessionId, setTimeout(() => {
+      waits.set(appSessionId, null);
+      reconcile(appSessionId);
+    }, PANES_BACK_MS));
+  }
+  return waits.get(appSessionId) !== null;
+}
+function forgetWait(appSessionId: AppSessionId): void {
+  clearTimeout(waits.get(appSessionId) ?? undefined);
+  waits.delete(appSessionId);
+}
+
 function reconcile(appSessionId: AppSessionId): void {
   if (!useLayout.getState().hydrated) return; // the barrier passes hydration's tabs first; reconciled again once it has
   const roster = usePaneRosters.getState().rosters.get(appSessionId) ?? null;
@@ -90,7 +109,7 @@ function reconcile(appSessionId: AppSessionId): void {
   const named = said.get(appSessionId) ?? new Set();
   said.set(appSessionId, named);
   open.forEach((id) => named.add(id));
-  const awake = isAttached(appSessionId); // until then the mods are still opening their panes
+  const awake = isAttached(appSessionId);
   const kept = new Set<string>();
   for (const tab of paneTabs(appSessionId)) {
     const state = stateOf(tab.id);
@@ -103,7 +122,7 @@ function reconcile(appSessionId: AppSessionId): void {
     // The engine has no such pane. One it never named since it started was at rest: it may only not be open yet, and if
     // the mod opens it later it takes this tab's place.
     const rested = pane !== null && !kept.has(pane.id) && !named.has(pane.id);
-    if (rested && !awake) continue;
+    if (rested && (!awake || stillOpening(appSessionId))) continue;
     if (state) markDropped(state, rested);
     else if (pane !== null) rememberPlace(appSessionId, pane, tab.id, rested); // never shown in this run, so nothing asks it
     if (shownSession() === appSessionId) void requestCloseTab(tab.id); // the keyboard, if it was in there, goes where a close puts it
@@ -155,6 +174,7 @@ function setRoster(appSessionId: AppSessionId, roster: PaneRoster | null): void 
     answered.delete(appSessionId);
     shownSeen.delete(appSessionId);
     said.delete(appSessionId);
+    forgetWait(appSessionId);
   }
   reconcile(appSessionId);
 }
@@ -224,6 +244,7 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
     offSessions();
     offLayout();
     offEvents();
+    for (const id of [...waits.keys()]) forgetWait(id);
   };
 }
 
@@ -232,6 +253,7 @@ export function resetPaneRosters(): void {
   usePaneRosters.setState({ rosters: new Map() });
   answered.clear();
   said.clear();
+  for (const id of [...waits.keys()]) forgetWait(id);
   shownSeen.clear();
   resetPanePlaces();
   setPanesClient(ipc);

@@ -83,4 +83,32 @@ describe('who draws the view, in the store', () => {
     expect(useTranscriptStore.getState().rows(KEY).some((row) => row.kind === 'assistant_text')).toBe(false);
     expect(ui().noTurnFold).toBe(older);
   });
+
+  it('keeps the view while the older history is read again, when the source does not know yet whether any waits', async () => {
+    const b = builder();
+    b.turn('u1', 'Count');
+    b.text('m1', 0, '<message>Three files.</message>');
+    b.end(['u1']);
+    const whole = b.events;
+    const pages: OlderPages = { state: createStore<OlderPagesState>(() => ({ more: true, loadingOlder: false, olderFailed: null, revision: 0 })), loadOlder: () => {} };
+    const next = builder();
+    next.turn('u2', 'Again');
+    next.toolUse('t2', 'Bash', { command: 'ls' });
+    const newest = next.events;
+    let answer = Promise.resolve(whole);
+    let rebuild = () => {};
+    await useTranscriptStore.getState().attach(KEY, { subscribe: () => () => {}, snapshot: () => answer, older: pages, onRebuild: (listener) => ((rebuild = listener), () => {}) });
+    view({ lane: true });
+    answer = Promise.resolve(newest);
+    rebuild();
+    await useTranscriptStore.getState().attach(KEY + ':none', { subscribe: () => () => {}, snapshot: () => Promise.resolve([]) }); // a turn of the loop: the rebuild lands
+    expect(ui().noTurnFold).toBe(true); // held in a window before, and older history waits
+    answer = new Promise(() => {});
+    pages.state.setState({ more: false }); // the pager starts over until its answer
+    rebuild();
+    view({ lane: true, modDraws: false });
+    useTranscriptStore.getState().toggleStretch(KEY, 'any'); // any change of the key's state meanwhile
+    expect(ui().noTurnFold).toBe(true);
+    useTranscriptStore.getState().drop(KEY + ':none');
+  });
 });
