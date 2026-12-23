@@ -1184,7 +1184,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       send: async (appSessionId, text) => (await hosts.dispatch('engine-host', 'session.send', { appSessionId, content: text })).ok,
       file: join(app.getPath('userData'), 'pull-request-tells.json'),
       accounts: join(app.getPath('userData'), 'pull-request-accounts.json'),
-      hosts: (host, name, input) => hosts.dispatch(host, name, input),
+      hosts: (host, name, input) => hosts.dispatch(host, name, input) as never,
       captured: () => captureShellEnvironment(),
       env: process.env,
     }).stop,
