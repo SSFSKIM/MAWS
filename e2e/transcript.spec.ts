@@ -1296,7 +1296,7 @@ test('a dismissed question’s receipt shows each header whole beside Dismissed'
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// W8 (T1): a streaming thinking block's label in the CLI's words (tier and time; the word cut's T37 took the effort out) and colour (the warning colour
+// W8 (T1): a streaming thinking block's label in the CLI's words (tier and time; the word cut's T37 took the effort out) and colour (its warning yellow, --thinking-warm,
 // from 20 s), under Codex's shimmer, static under reduced motion. UX wave U2 (O-27; the owner's answer "The label
 // only"): the label reads nothing else while the thought runs, and its summary is read by opening the line; a thought
 // streaming in a folded run has its line under the run's. With MAWS_W8_SHOTS=1 it also writes the screenshots the wave
@@ -1323,7 +1323,7 @@ test('a streaming thought reads its label under the shimmer, warm from 20 s, and
         const computed = getComputedStyle(element);
         // The warning colour as the label mixes it: wholly the theme's --warning, read in the same colour space.
         const probe = document.createElement('span');
-        probe.style.backgroundColor = 'color-mix(in oklab, var(--warning) 100%, var(--fg))';
+        probe.style.backgroundColor = 'color-mix(in oklab, var(--thinking-warm) 100%, var(--fg))';
         element.parentElement!.append(probe);
         const warning = getComputedStyle(probe).backgroundColor;
         probe.remove();
