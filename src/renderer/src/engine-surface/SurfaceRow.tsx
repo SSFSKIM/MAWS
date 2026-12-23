@@ -1,17 +1,20 @@
 // R3 / waves plan K2: the row outcomes of Desktop's message wrapper, implemented over MAWS's tree renderer.
 // The native subtree keeps one portal container for its lifetime: moving between the row and a mod's engine slot
 // does not reset an editor, question selection, or disclosure. Concealed native content is inert and inaccessible.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { parseTranscriptProps, type TranscriptProps, type TranscriptSite } from '@shared/engine/surface-rows';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
-import type { SiteAnswer } from './registry';
+import { OwnPartHolder } from '../ui/own-look';
+import { modEdges } from './edges';
+import { siteKey, useSurfaceAnswers, type SiteAnswer } from './registry';
 import { useSurfaceAttached, useSurfaceHooked, useSurfaceSite } from './site';
 import { SurfaceBoundary } from './SurfaceBoundary';
+import { Resting } from './SurfaceSite';
 import { SurfaceTree } from './SurfaceTree';
-import { drawsEngine, firstEngineRef, hasInk, type SurfaceNode } from './tree';
+import { drawsEngine, firstEngineRef, hasInk } from './tree';
 
 export interface SurfaceRowProps<C extends TranscriptSite> {
   appSessionId: AppSessionId | null;
@@ -36,13 +39,13 @@ function equal(a: unknown, b: unknown): boolean {
   const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
   return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every((key) => Object.hasOwn(right, key) && equal(left[key], right[key]));
 }
-const hasClient = (tree: SurfaceNode | null): boolean => tree !== null && typeof tree !== 'string' && (tree.type === 'Client' || ('children' in tree && tree.type !== 'Button' && tree.children.some(hasClient)));
 
 export function SurfaceRow<C extends TranscriptSite>({ appSessionId, component, instanceId, props, enabled = true, children, placeholder = '…', onlyRewrites = false, frameInkOnly = false, drawingOnly = false, onRewrite, onInk, client = ipc }: SurfaceRowProps<C>) {
   const attached = useSurfaceAttached(appSessionId);
   const hooked = useSurfaceHooked(appSessionId, component);
   const answer = useSurfaceSite({ appSessionId, component, instanceId, props, enabled, client });
   const active = enabled && attached && appSessionId !== null;
+  const resting = useSurfaceAnswers((s) => appSessionId !== null && answer !== null && s.resting.get(siteKey({ appSessionId, component, instanceId })) === answer); // U3
   const incoming = useMemo(() => ({ answer, props, pending: active && hooked === true && answer === null }), [answer, props, active, hooked]);
   const [drawn, onPointerDownCapture] = useGestureDrawing(incoming, `${appSessionId}:${component}:${instanceId}:${active}`);
   const [failed, setFailed] = useState<SiteAnswer | null>(null);
@@ -72,7 +75,7 @@ export function SurfaceRow<C extends TranscriptSite>({ appSessionId, component, 
 
   const tree = accepted?.tree ?? null;
   const ink = hasInk(tree);
-  const slot = firstEngineRef(tree) !== null || hasClient(tree);
+  const slot = firstEngineRef(tree) !== null;
   const nativeOnly = accepted === null || drawsEngine(tree) || (frameInkOnly && slot && !ink);
   const pending = useInitialPending(active && drawn.pending && !drawingOnly, `${appSessionId}:${component}:${instanceId}`);
   const concealed = !drawingOnly && (pending || (!nativeOnly && !slot));
@@ -83,25 +86,38 @@ export function SurfaceRow<C extends TranscriptSite>({ appSessionId, component, 
     return element;
   });
   const own = <NativeMount host={host} />;
+  // the cards of MAWS's in the row's own drawing (a question, a blocked call's approval), also those of a row inside it
+  const outer = useContext(OwnPartHolder);
+  const [cards, setCards] = useState(0);
+  const holdCard = useCallback(() => {
+    setCards((count) => count + 1);
+    const release = outer?.();
+    return () => {
+      setCards((count) => count - 1);
+      release?.();
+    };
+  }, [outer]);
   const effective = active && parsed !== null && accepted ? parsed : props;
   const nativeVisible = !drawingOnly && !concealed;
   useEffect(() => {
     if (!active || drawn.answer !== null) onInk?.(ink, { visible: nativeVisible, props: effective });
   }, [active, drawn.answer, ink, onInk, nativeVisible, effective]);
   const showDrawing = active && accepted !== null && !nativeOnly && (!drawingOnly || ink);
+  const edges = useMemo(() => (showDrawing ? modEdges(tree) : {}), [showDrawing, tree]);
   // A drawing-only ToolGroup has its native group beside this mount. Engine slots in that drawing stay empty.
   return (
-    <div data-surface-row={component} style={{ display: 'contents' }} onPointerDownCapture={onPointerDownCapture}>
+    <div data-surface-row={component} {...edges} data-request-id={enabled && appSessionId !== null ? instanceId : undefined} style={{ display: 'contents' }} onPointerDownCapture={onPointerDownCapture}>
       <SurfaceBoundary key={`${appSessionId}:${component}:${instanceId}`} answer={drawn.answer} name={`${component} ${instanceId}`} onError={setFailed}>
       {showDrawing && appSessionId !== null && <div data-plugin-drawn={component} style={{ display: 'contents' }}>
-        <SurfaceTree tree={tree!} site={{ appSessionId, component, instanceId, client }} engine={drawingOnly ? null : own} />
+        <SurfaceTree tree={tree!} site={{ appSessionId, component, instanceId, client }} engine={drawingOnly ? null : own} holdsCard={cards > 0} />
+        {resting && <Resting address={{ appSessionId, component, instanceId }} />}
       </div>}
       </SurfaceBoundary>
       {!drawingOnly && (!showDrawing || !slot) && <div style={{ display: delayed || (concealed && !pending) ? 'none' : 'contents' }} aria-hidden={concealed || undefined} inert={concealed || undefined}>{own}</div>}
       {/* Mount the host before native layout effects resolve their enclosing focus/shortcut owner. */}
       {!drawingOnly && createPortal(
         <div data-engine-native={component} aria-hidden={concealed || undefined} inert={concealed || undefined} style={{ display: 'contents', visibility: concealed ? 'hidden' : undefined }}>
-          {children(effective, { concealed, ink })}
+          <OwnPartHolder.Provider value={holdCard}>{children(effective, { concealed, ink })}</OwnPartHolder.Provider>
         </div>, host,
       )}
       {delayed && <div data-engine-withheld="" style={{ display: 'contents' }}>{placeholder}</div>}

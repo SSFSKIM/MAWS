@@ -18,7 +18,7 @@ import type { Covers, Triage } from '@shared/triage/state';
 import type { ReadableStore } from '../app/shown';
 import { ipc } from '../ipc/client';
 import { issuedAt, lastActivity, seenAt } from '../overview/derive';
-import { listedStateOf } from '../sessions/listed-state';
+import { isInBackground, listedStateOf } from '../sessions/listed-state';
 import { useAttention } from '../stores/attention';
 import { isCheckout, machineOfRow, rowOfListed, rowOfRecord, selectOrgIndex, type OrgIndex, type RowKey } from '../stores/org-projects';
 import { useSessions, type ListedSession, type SessionsState } from '../stores/sessions';
@@ -40,6 +40,7 @@ export interface Listing {
   placed: Placed;
   running: boolean; // known to run a turn or background work
   activeAt: number;
+  askedAt: number; // the person's newest prompt in it, 0 where none is known: what orders sessions at work
   group: GroupKey;
   inAttention: boolean; // the Attention view lists it
   inProject: boolean; // its project's list does; false too for a session whose group is no project's list
@@ -125,7 +126,7 @@ export function runs(state: Pick<SessionsState, 'digests' | 'listed' | 'engine'>
       return held === undefined || held.state === 'unknown' ? null : held.state !== 'idle';
     }
     default:
-      return (digest?.childAgents.active ?? 0) > 0 || (state.engine.get(record.appId)?.backgroundTasks.some((task) => !task.ambient) ?? false);
+      return digest?.background !== undefined || (digest?.childAgents.active ?? 0) > 0 || (state.engine.get(record.appId)?.backgroundTasks.some((task) => !task.ambient) ?? false);
   }
 }
 
@@ -146,8 +147,11 @@ const NO_ITEMS: readonly AttentionItem[] = [];
 function inputOfRecord({ sessions, attention, triage, shown }: Stores, record: SessionRecord): PlaceInput {
   const id = record.appId;
   const hold = shown.holds.get(id);
+  // A terminal's own status is one word, `busy`, for its turn and for the agents the turn left running. Its bridge knows
+  // the turn: with that over, what the session said is its answer, and is not held back while they run.
+  const held = isInBackground(sessions.digests.get(id)) && record.held?.state === 'busy' ? { held: { ...record.held, state: 'shell' as const } } : {};
   const sources = {
-    record: { ...record, lastSeen: { at: later(record.lastSeen.at, shown.left.get(id), hold?.leftAt == null ? null : new Date(hold.leftAt).toISOString()) } },
+    record: { ...record, ...held, lastSeen: { at: later(record.lastSeen.at, shown.left.get(id), hold?.leftAt == null ? null : new Date(hold.leftAt).toISOString()) } },
     items: attention.bySession.get(id) ?? NO_ITEMS,
     running: runs(sessions, record),
     activeAt: finite(lastActivity(record, sessions.digests.get(id), seenAt(sessions.listed.get(id), sessions.turnsSeen.get(id)))),
@@ -158,8 +162,8 @@ function inputOfRecord({ sessions, attention, triage, shown }: Stores, record: S
   const listed = sessions.listed.get(id);
   const said = listed === undefined ? [] : asItem(listed, listedStateOf(sessions.digests.get(id), listed));
   const input = read.waits.length > 0 || said.length === 0 ? read : { ...read, waits: said };
-  const held = heldAs(hold, input.addressedAt);
-  return held === undefined ? input : { ...input, shown: held };
+  const kept = heldAs(hold, input.addressedAt);
+  return kept === undefined ? input : { ...input, shown: kept };
 }
 
 // Another machine's session that is only listed here: its machine's attention feed, else the listing's own word
@@ -204,7 +208,7 @@ function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }
   const put = puts(input.triage, placed);
   const known = placed.place !== 'none';
   return {
-    id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, group, mine,
+    id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, askedAt: input.promptAt === null ? 0 : Date.parse(input.promptAt) || 0, group, mine,
     // A scratch or a gone folder's sessions are the person's work as any are: only a project they removed keeps quiet, save
     // for what waits. What they put away is shown whatever its project, and a program's session only for its own waits.
     inAttention: known && mine && (put || (script ? scriptWaits(placed) : waitsForThem(placed) || kind !== 'removed')),
@@ -218,7 +222,7 @@ type Inputs = readonly unknown[];
 interface Kept { from: Inputs; now: number; listing: Listing }
 const unchanged = (a: Inputs, b: Inputs): boolean => a.length === b.length && a.every((value, at) => value === b[at]);
 const samePlace = (a: Listing, b: Listing): boolean =>
-  a.running === b.running && a.activeAt === b.activeAt && a.group === b.group && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
+  a.running === b.running && a.activeAt === b.activeAt && a.askedAt === b.askedAt && a.group === b.group && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
   (Object.keys(a.placed) as (keyof Placed)[]).every((key) => a.placed[key] === b.placed[key]);
 
 let kept = new Map<AppSessionId, Kept>();

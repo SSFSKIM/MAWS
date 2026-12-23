@@ -56,7 +56,7 @@ import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { StoreBoardHost, TaskBoardHost } from './host';
 import { appliedInCopy, drawnPress } from './press-words';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, dayBack, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import { keyRef, type BoardPart, type BoardPartsProps, type BoardStub, type TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
 import { behindOf, Reading, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
@@ -73,7 +73,7 @@ export interface OneBoardProps {
   // the task as the surface last read it, with that read's `seq` and, where its reader printed one, its `set`, and
   // whether that read allows the task's files (B7's Y23) and its linked copies (B9's N17); 'none': the store holds no such task; a read's failure: why
   // sminos could not read it, or `trouble`, the surface's request for it not answered; null: not read yet
-  card(task: string): { task: BoardTask; seq: number; set?: number; files?: boolean; links?: boolean } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
+  card(task: string): { task: BoardTask; seq: number; set?: number; files?: boolean; links?: boolean; namesDeferral?: boolean } | 'none' | BoardUnreadableRead | { trouble: 'unavailable' | 'failed' } | null;
   chosen: string | null; // the chosen task (null: the list)
   onChoose(task: string | null): void;
   view: BoardView; // each tab's filters and sort, as the surface keeps them (B6's W16, W17)
@@ -310,17 +310,18 @@ export function TaskBoard(props: TaskBoardProps) {
 
   // H7's M3: a line pressed at a store's hub. Recorded, or of unknown arrival, the pending act ends and what the line
   // carried leaves the field (the press is the part's from then on); refused at the hub's intake (`no`), it is a door's
-  // call refused whole: the pending act ends, the field is as it was, and the hub's words are the task's trouble
+  // call refused whole: the pending act ends, the field is as it was, a deferral's day goes back to its menu, and the
+  // hub's words are the task's trouble
   async function sendPress(key: string, part: Part, host: StoreBoardHost, line: BoardActLine): Promise<void> {
     const pairedAt = epoch(part);
     const sent = await host.press(line);
     if (epoch(part) !== pairedAt) return; // the memory the line was pressed in is let go
     if (sent.sent !== 'no') return onMemory((current) => recorded(current, line.key, key));
     const result: BoardActResult = { ok: false, why: 'refused', message: sent.message };
-    onMemory((current) => actTrouble(answered(current, line.key, result, key), line, result, false, key));
+    onMemory((current) => dayBack(actTrouble(answered(current, line.key, result, key), line, result, false, key), key, line));
   }
 
-  function act(key: string, task: BoardTask, kind: TaskAct, deferral?: Deferral): void {
+  function act(key: string, task: BoardTask, kind: TaskAct, deferral?: Deferral, names = false): void {
     const part = partOf(key);
     if (part === undefined) return;
     const { host } = part;
@@ -331,12 +332,12 @@ export function TaskBoard(props: TaskBoardProps) {
       if (kind === 'reopen' ? !host.takesReopen : kind === 'dismiss' ? host.takesDismiss !== true : host.takesDefer !== true) return;
       setPicked({ tab, chosen: key });
     }
-    pressed(key, part, task, kind, deferral);
+    pressed(key, part, task, kind, deferral, names);
   }
 
   // A press's line, built in the memory as it stands under a key minted now, and sent where that press claimed it: a
   // task with an act out, or one waiting for its files, takes no other. The line is the door's on a store's part too
-  function pressed(key: string, part: Part, task: BoardTask, kind: TaskAct, deferral?: Deferral): void {
+  function pressed(key: string, part: Part, task: BoardTask, kind: TaskAct, deferral?: Deferral, names = false): void {
     const { host } = part;
     const lineKey = host.newKey();
     const choice = wakeChoice(task, taskMemory(memory, key), host.wakesMawsSessions);
@@ -348,7 +349,7 @@ export function TaskBoard(props: TaskBoardProps) {
       // a press while files are checked or attach waits for them (§37), holding what was pressed under its key; a
       // deferral, a Move to Open and a dismissal carry no file, and go at once
       if ((kind === 'done' || kind === 'decline' || kind === 'comment') && kept.files.some((file) => file.state === 'checking' || file.state === 'attaching')) return { memory: queue(current, task, kind, lineKey, wake, key), found: null };
-      const pressing = press(current, task, kind, lineKey, wake, deferral?.until ?? null, key);
+      const pressing = press(current, task, kind, lineKey, wake, deferral?.until ?? null, key, names);
       return { memory: pressing.memory, found: pressing.line };
     });
     if (line) void send(key, line);
@@ -535,7 +536,7 @@ export function TaskBoard(props: TaskBoardProps) {
       if (board !== null && !board.ok) return <ReadNote read={board} />;
       return board !== null ? null : trouble !== null ? <ReadNote trouble={trouble} /> : <Reading />;
     }
-    const { task, set, files, links } = chosenCard;
+    const { task, set, files, links, namesDeferral } = chosenCard;
     const key = chosen;
     const kept = taskMemory(memory, key);
     const failed = kept.trouble;
@@ -576,7 +577,7 @@ export function TaskBoard(props: TaskBoardProps) {
           }}
           onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [key]: { ...taskMemory(current, key), note: cutTo(note, NOTE_MAX) } } }))}
           onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [key]: { ...taskMemory(current, key), wake } } }))}
-          onAct={(kind, deferral) => act(key, task, kind, deferral)}
+          onAct={(kind, deferral) => act(key, task, kind, deferral, isStore(host) || namesDeferral === true)} // H8's T7: a store's press always names the deferral shown
           onAgain={() => resend(key)}
           onAttach={(file, name) => void attachFile(key, file, name)}
           onDetach={(ref) => onMemory((current) => detach(current, key, ref))}

@@ -2,7 +2,6 @@
 // app.md, sections 1, 3 and 4): the shared adapter over the window's copy (@shared/store-client/hosts/board), with what
 // is the app's own. A press goes to main, which signs and sends it. A file's bytes are read through main in pages and
 // drawn from an object URL, as this Mac's are (./host.ts); diagrams, sealed frames and links are as on its own cards.
-// Defer and Move to Open are not offered, since a line of either cannot yet name the deferral its card showed (T7).
 //
 // One host a Mac for the window, so a file's read, a frame and a link keep their functions while the copy moves.
 import { ATTACHED_PAGE_BYTES, boundOf, type AttachedKind } from '@shared/attached-files/kinds';
@@ -53,7 +52,6 @@ export function otherMacHost(machine: string, client: MawsBridge = ipc): StoreBo
     frames: { frame: (document) => own.frame!(document), open: (href) => own.open!(href) },
     openLink: own.openLink,
     diagrams: true,
-    defers: false,
     file: (record, sha256, kind, signal) => readOtherFile(client, machine, record, sha256, kind, signal),
     log: (line, error) => console.warn(`[other-macs] ${line}`, error),
   });

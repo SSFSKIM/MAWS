@@ -111,6 +111,7 @@ export const SHEET_WORDS = {
     thisMac: 'this Mac', // own (S15): the Mac's name where a store's sheet is given no machine
     copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
     copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
+    offline: (mac: string, age: string | null | undefined) => `${mac} is offline${age === undefined ? '' : ` · as of ${age === null ? 'just now' : `${age} ago`}`}`, // H8, the board's words: where the surface knows it; undefined: since when is not known
     noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's sheets
     waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS11: the owner's F4
     handedTo: (mac: string) => `Sent · ${mac} has it`, // own (KS11; ux-wave): an answer its Mac has taken and not answered; proposed to the owner in place of F4's words there
@@ -125,6 +126,7 @@ export const SHEET_WORDS = {
     takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
     takeBackAllConfirm: 'Take back all', // own
     againWaits: (mac: string) => `Send again once ${mac} is back.`, // own (H8): a Send over the link that its copy cannot carry as it was answered
+    unreadReply: (mac: string, when: string | null, title: string) => `${mac} replied to your answer${when === null ? '' : ` from ${when}`} on “${title}”, and this version cannot read the reply.`, // own, as the board's (H8): a notice; it may have been applied
     beside: (mac: string) => `Only ${mac} can take an answer to this one. It can be answered once ${mac} is back.`, // own (H8): a question asked too late to reach the hub
     pictureWaits: (mac: string) => `Its picture is at the hub, which does not have this question from ${mac} as you answered it yet.`, // own (H8): a picture pasted while the Mac was offline, sent once it is back
     // own, as the board's (H8): in Send's place while the hub cannot be used
@@ -150,6 +152,7 @@ export const SHEET_WORDS = {
       neverArrived: (mac: string) => `Not applied: it never reached ${mac}.`, // own, as the board's (H8): the hub refused it as it came in, or never had it
       unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
       unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer.`, // own: a receipt this build cannot read
+      takenBack: 'Taken back. Its field holds another answer.', // own (H8): over the answer that was sent
       tooLateElsewhere: 'A Take back sent from another page came too late.', // KS12: a retract's `too-late` that names no question here
     },
     // KS10's kin on a sheet (S14): in Send's place, where the part takes no press

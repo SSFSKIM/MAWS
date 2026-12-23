@@ -10,7 +10,7 @@ import { sideGroups } from '../panel/surface-model'; // UX wave U8b
 import { buildFSchemaOf } from '../../../../test/support/layout-build-f'; // UX wave U8b
 import { allTabs } from './layout-model';
 import { writeAgain } from './layout-persist';
-import { READ_AGAIN_MS } from './layout-read';
+import { READ_AGAIN_MS, type ReadOptions } from './layout-read';
 import { HOME, stripOfSpace, type SpaceKey } from './spaces';
 
 const A = at('app-a' as AppSessionId);
@@ -47,8 +47,8 @@ function over(file: Record<string, unknown>) {
   const store = createLayoutStore();
   const stop = persistLayout(fake.client, store);
   running.push(stop);
-  const hydrate = async (known: (id: AppSessionId) => boolean = () => true) => {
-    const hydrating = store.getState().hydrate(fake.client, known);
+  const hydrate = async (known: (id: AppSessionId) => boolean = () => true, opts: ReadOptions = {}) => {
+    const hydrating = store.getState().hydrate(fake.client, known, opts);
     await vi.runAllTimersAsync();
     await hydrating;
   };
@@ -59,9 +59,9 @@ function over(file: Record<string, unknown>) {
 const setup = (given: Record<string, unknown> = {}) => over(older(given));
 
 // A file of the build before spaces as this build's first launch over it leaves it.
-async function ours(given: Record<string, unknown> = {}, known?: (id: AppSessionId) => boolean) {
+async function ours(given: Record<string, unknown> = {}, known?: (id: AppSessionId) => boolean, opts?: ReadOptions) {
   const first = setup(given);
-  await first.hydrate(known);
+  await first.hydrate(known, opts);
   first.stop();
   return first.after();
 }
@@ -1021,6 +1021,47 @@ describe('the side column’s first read of a profile', () => {
 
 // UX wave U7b (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §F "At hydration"
 // and §G): the page under its own key, written while a page is open and deleted when none is.
+// The build before spaces keeps what a session's column last showed after its last side tab is closed, with no list left
+describe('a column with no tabs left, at the first start', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    running.splice(0).forEach((stop) => stop());
+    vi.useRealTimers();
+  });
+  const left = {
+    [`panel.${A}`]: { tabs: [{ id: 'files:1', toolId: 'files', pinned: false }], activeTabId: 'files:1' },
+    'panelTools.surfaces': { version: 2, stacks: { [A]: ['files:1'], [B]: [], [C]: ['files:closed'] }, pinnedTools: [], contexts: {} },
+  };
+
+  it('stays as it was, and the next launch finds nothing to change', async () => {
+    const file = await ours(left);
+    const again = over(file);
+    await again.hydrate();
+    expect(again.sets()).toEqual([]);
+    expect(again.store.getState().panelSurfaces.stacks).toEqual({ [A]: ['files:1'], [B]: [], [C]: ['files:closed'] });
+    expect(sideGroups(again.store.getState(), B).hidden).toBe(true);
+  });
+
+  it('waits for a session not known yet, and goes with one that is found gone', async () => {
+    const known = (id: AppSessionId) => id === A;
+    const file = older({ ...left, 'main.tabs': storedMain({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [
+      { id: `session:${A}`, kind: 'session', appSessionId: A, pinned: false }, { id: 'file:1', kind: 'file', path: '/w/notes.md', line: null, appSessionId: C, machine: TEST_MACHINE, pinned: false },
+    ], activeTabId: `session:${A}` }] }) });
+    const first = over(file);
+    await first.hydrate(known, { mayExist: () => true });
+    expect(first.after()['panelTools.surfaces']).toMatchObject({ stacks: left['panelTools.surfaces'].stacks });
+    await first.store.getState().settleMachine(TEST_MACHINE, async (ids) => new Set(ids.filter((id) => id === C)));
+    await vi.runAllTimersAsync();
+    expect(first.store.getState().panelSurfaces.stacks).toEqual({ [A]: ['files:1'], [B]: [] });
+    expect(allTabs(stripOfSpace(first.store.getState(), HOME)!).map(({ id }) => id)).toEqual(['file:1']); // no tab of the older strip is dropped
+    first.stop();
+    const again = over(first.after());
+    await again.hydrate();
+    expect(again.sets()).toEqual([]);
+    expect(sideGroups(again.store.getState(), B).hidden).toBe(true);
+  });
+});
+
 describe('the page’s key', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => {

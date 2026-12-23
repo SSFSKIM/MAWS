@@ -64,6 +64,7 @@ import * as sheet from './names/sheet'; // the question sheet's C3 M2
 import * as taskBoard from './names/task-board'; // the Task Board's B3 M1
 import * as peers from './names/peers'; // the Peers spec's M1
 import * as triage from './names/triage'; // the attention sidebar
+import * as pulls from './names/pulls'; // pull requests
 import * as machineSettings from './names/machine-settings'; // P5 O3-D
 import * as clientPort from './names/client-port'; // P5 O3-D
 import * as render from './names/render'; // P5 O5 M3
@@ -127,6 +128,7 @@ export const NAMESPACES = [
   'ssh', // board ticket 934, Add machine over SSH
   'peers', // the Peers spec's M1
   'triage', // the attention sidebar
+  'pulls', // pull requests
 ] as const;
 export type Namespace = (typeof NAMESPACES)[number];
 
@@ -168,6 +170,7 @@ export const NAMES = {
   taskBoard, // the Task Board's B3 M1
   peers, // the Peers spec's M1
   triage, // the attention sidebar
+  pulls, // pull requests
 } as const satisfies { [N in Namespace]: { commands: readonly `${N}.${string}`[]; events: readonly `${N}.${string}`[] } };
 
 type Names = typeof NAMES;

@@ -24,6 +24,7 @@ export const commands = [
   // R2: the engine's remote surface
   'session.ui.render', 'session.ui.press', 'session.ui.input', 'session.ui.select', 'session.ui.focus', 'session.ui.scroll',
   'session.ui.panes', 'session.ui.paneShow', 'session.ui.paneFocus', 'session.ui.close', 'session.ui.promptEdit', 'session.ui.answer', 'session.ui.renderSite' /* UX wave U2b */,
+  'session.ui.held', 'session.ui.claimNotification', 'session.ui.reply', 'session.ui.draftEdit', 'session.ui.clientModule', 'session.ui.clientPress', 'session.ui.clientMessage', 'session.ui.clientFault', // the mod client repair's U2
   'session.reloadSkills', // E8
   // P2-C start (2026-10-09): the host queue's steer cancel and the prompt record's read
   'session.steer.cancel', 'session.promptHistory',
@@ -54,4 +55,5 @@ export const events = [
   'session.digest', 'session.catalogChanged', 'session.setup', 'session.intent.changed',
   'session.visibleChanged', // P5 O3-D
   'session.capabilitiesChanged', // P5 O5 M5
+  'session.ui.placed', 'session.ui.notified', 'session.ui.notifyCancelled', 'session.ui.asked', // the mod client repair's U2
 ] as const;

@@ -191,5 +191,6 @@ function otherPart(mac: OtherMac, entry: MachineState | undefined, now: number, 
     host: shownHost(mac, entry?.state === 'up', writerHere),
     presses: mac.presses,
     copy: { ...mac.copy, ...reachableOf(entry, now, mac.copy.heard) },
+    pairing: otherMacs.generation,
   };
 }

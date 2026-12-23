@@ -25,6 +25,7 @@ import { teammatesOf, withTeam } from '../model/teammates';
 import { openOf, useOpenAgents } from '../open-agents';
 import { useTaskGraph } from '../store';
 import { AgentRow, Chevron, indent } from './AgentRow';
+import { hiddenRunning, useHiddenAgents } from './mod-row'; // mod client repair, U4
 import { hasAgentsUnder, panelRows } from './panel-rows';
 import { agentWaitsOf, SLOW_TICK_MS, useTicker, type AgentWait } from './shared';
 import { RowNote, useRowNote } from '../../../ui/row-note';
@@ -59,17 +60,18 @@ export function AgentList({ appSessionId, handle, expanded, shown, expandedFolds
   const activity = useTranscriptStore((s) => s.activity(appSessionId));
   const roster = useMemo(() => teammatesOf(activity), [activity]);
 
+  const hidden = useHiddenAgents(appSessionId, useMemo(() => [...graph.tasks.keys()], [graph])); // mod client repair, U4: a row a mod hides is in no count either
   const rows = useMemo((): Record<ListSection, TreeRow[]> => {
-    const { running, done } = panelRows(graph, open, expandedFolds);
+    const { running, done } = panelRows(graph, open, expandedFolds, hidden);
     return {
       running: withTeam({ agents: running, done: [], running: 0 }, graph, roster).agents,
       done,
       disk: agentRows(graph, 'disk').map((row): TreeRow => ({ kind: 'agent', ...row, foldedUnder: null })),
     };
-  }, [graph, open, expandedFolds, roster]);
-  const doneIds = firstLevelAgents(graph).done;
+  }, [graph, open, expandedFolds, hidden, roster]);
+  const doneIds = firstLevelAgents(graph).done.filter((id) => !hidden.has(id));
   const headings: Record<ListSection, PanelHeading> = {
-    running: SUBAGENTS_COPY.running(runningAgents(graph)),
+    running: SUBAGENTS_COPY.running(runningAgents(graph) - hiddenRunning(graph, hidden)),
     done: SUBAGENTS_COPY.doneHeading(doneIds.length, doneByOutcome(graph, doneIds)),
     disk: SUBAGENTS_COPY.earlier(rows.disk.length),
   };
@@ -165,7 +167,7 @@ const keyOf = (row: TreeRow) =>
 function TreeRowView({ row, graph, waiting, now, handle, open, appSessionId, disclosure }: RowProps & { row: TreeRow; disclosure: boolean }) {
   if (row.kind === 'agent') {
     const under = disclosure && hasAgentsUnder(graph, row.taskId) ? { open: open.has(row.taskId), onToggle: () => useOpenAgents.getState().toggle(appSessionId, row.taskId) } : null;
-    return <AgentRow row={row} graph={graph} waiting={waiting.get(row.taskId as string) ?? null} now={now} onOpen={handle.openAgent} under={under} />;
+    return <AgentRow appSessionId={appSessionId} row={row} graph={graph} waiting={waiting.get(row.taskId as string) ?? null} now={now} onOpen={handle.openAgent} under={under} />;
   }
   if (row.kind === 'done-fold') {
     const parent = graph.tasks.get(row.parentTaskId);

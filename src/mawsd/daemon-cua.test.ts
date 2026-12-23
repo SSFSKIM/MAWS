@@ -270,7 +270,7 @@ describe('the render cache’s flips on Linux (P5 O5 M6, fix wave 1)', () => {
     const cacheRoot = join(scene.root, 'render');
     mkdirSync(cacheRoot);
     let installed = false;
-    const absent = `the render runtime 44.4.5 is not installed on ${MACHINE}: run mawsd render install`;
+    const absent = `the render runtime 44.13.3 is not installed on ${MACHINE}: run mawsd render install`;
     const runtime = () => (installed ? { available: true as const } : { available: false as const, reason: absent });
     const daemon = await scene.start({ permanentClient: true, tmp: TMP, render: { runtime, cacheRoot } });
     const engine = await awake(daemon);
@@ -280,14 +280,14 @@ describe('the render cache’s flips on Linux (P5 O5 M6, fix wave 1)', () => {
     await until(() => watch.changes().length === 1, 3_000, 'the browser’s flip: S is tracked');
 
     installed = true; // as render-install.ts publishes: its unpack, its staging, its entry, renamed in the cache's root
-    mkdirSync(join(cacheRoot, '.unpack-44.4.5-aaaaaaaaaaaa-1'));
-    mkdirSync(join(cacheRoot, '44.4.5-aaaaaaaaaaaa'));
-    rmSync(join(cacheRoot, '.unpack-44.4.5-aaaaaaaaaaaa-1'), { recursive: true });
+    mkdirSync(join(cacheRoot, '.unpack-44.13.3-aaaaaaaaaaaa-1'));
+    mkdirSync(join(cacheRoot, '44.13.3-aaaaaaaaaaaa'));
+    rmSync(join(cacheRoot, '.unpack-44.13.3-aaaaaaaaaaaa-1'), { recursive: true });
     await until(() => watch.changes().length === 2, 3_000, 'the install’s flip');
     expect(watch.changes()[1]).toEqual({ appSessionId: S, capabilities: { artifact_screenshot: { available: true }, artifact_export: { available: true }, browser: { available: true, viewed: 'local' } } });
 
     installed = false;
-    rmSync(join(cacheRoot, '44.4.5-aaaaaaaaaaaa'), { recursive: true });
+    rmSync(join(cacheRoot, '44.13.3-aaaaaaaaaaaa'), { recursive: true });
     await until(() => watch.changes().length === 3, 3_000, 'the uninstall’s flip');
     const unavailable = { available: false, reason: `the render service is unavailable on ${MACHINE}: ${absent}` };
     expect(watch.changes()[2]).toEqual({ appSessionId: S, capabilities: { artifact_screenshot: unavailable, artifact_export: unavailable, browser: { available: true, viewed: 'local' } } });

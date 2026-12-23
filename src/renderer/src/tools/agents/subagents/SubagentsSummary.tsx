@@ -6,6 +6,7 @@
 // agent, at any depth) and the first-level Done count, and the glyphs its first-level agents, so no third count is drawn.
 import { useEffect, useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { agentsOf } from '../../../overview/derive';
 import { actionClass, Row } from '../../../panel/summary/Section';
 import { useSessions } from '../../../stores/sessions';
 import { SubagentGlyph } from '../../../transcript';
@@ -28,11 +29,12 @@ export function SubagentsSummary({ appSessionId, open }: { appSessionId: AppSess
   const graph = useTaskGraph((s) => s.entries.get(appSessionId)?.graph ?? EMPTY_GRAPH);
   const wireLoaded = useTaskGraph((s) => s.entries.get(appSessionId)?.phase === 'live');
   const diskLoaded = useTaskGraph((s) => (s.entries.get(appSessionId)?.disk.agents ?? null) !== null);
-  const digest = useSessions((s) => s.digests.get(appSessionId)?.childAgents);
+  const active = useSessions((s) => agentsOf(s.digests.get(appSessionId)));
+  const finished = useSessions((s) => s.digests.get(appSessionId)?.childAgents.done ?? 0);
   const glyphs = useMemo(() => glyphNodes(graph), [graph]);
 
-  const working = wireLoaded ? runningAgents(graph) : (digest?.active ?? 0);
-  const done = wireLoaded ? firstLevelAgents(graph).done.length : (digest?.done ?? 0);
+  const working = wireLoaded ? runningAgents(graph) : active;
+  const done = wireLoaded ? firstLevelAgents(graph).done.length : finished;
   const onDisk = diskLoaded ? counts(graph).onDisk : 0;
   const parts = [working + done > 0 ? AGENTS_SUMMARY_COPY.agents(working, done) : null, onDisk > 0 ? AGENTS_SUMMARY_COPY.onDisk(onDisk) : null].filter((p) => p !== null);
   const line = parts.length > 0 ? parts.join(' · ') : AGENTS_SUMMARY_COPY.noAgents;

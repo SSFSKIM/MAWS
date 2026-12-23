@@ -80,6 +80,7 @@ import { markRead } from '../owner/report/answering';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // ticket 627
 import { ESSENTIAL } from '../owner/report/copy';
 import { Tip } from '../ui/tip'; // board ticket 815
+import { OwnPart } from '../ui/own-look'; // mod client repair, U6
 // P2-C end
 
 export type { Placement } from './variants/types';
@@ -258,7 +259,7 @@ function RequestCardFor(props: RequestCardProps) {
       appSessionId={item.appSessionId}
       component="AskUserQuestion"
       instanceId={request.toolUseId}
-      props={{ tool: 'AskUserQuestion', questions: engineQuestionsOf(request.questions) }}
+      props={{ tool: 'AskUserQuestion', tool_use_id: request.toolUseId, questions: engineQuestionsOf(request.questions) }}
       enabled={waits(item)}
     >
       {(rewritten, { concealed }) => native({ ...request, questions: nativeQuestionsOf(rewritten.questions)! }, concealed)}
@@ -458,7 +459,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
   // the transcript's end the end's frame is its box.
   const questionCard = placement === 'inline' && region !== 'end' && request?.kind === 'question.requested' ? 'max-w-[480px] rounded-lg border border-border bg-bg-raised p-3' : '';
   return (
-    <div ref={rootRef} data-request-card={item.id} aria-busy={busy} {...named} className={`flex flex-col gap-3 text-fg ${placement === 'docked' || placement === 'inline' ? 'text-ui' : 'text-ui-sm'} ${questionCard}`}>
+    <OwnPart ref={rootRef} data-request-card={item.id} aria-busy={busy} {...named} className={`flex flex-col gap-3 text-fg ${placement === 'docked' || placement === 'inline' ? 'text-ui' : 'text-ui-sm'} ${questionCard}`}>
       {firstLine !== null && (
         <div className="flex flex-col gap-1">
           <h3 className="m-0 flex items-baseline gap-1.5 text-ui font-semibold">
@@ -549,7 +550,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
           )}
         </Controls>
       )}
-    </div>
+    </OwnPart>
   );
 }
 

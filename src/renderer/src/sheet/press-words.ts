@@ -171,10 +171,16 @@ export function hiddenSettling(model: Pick<SheetModel, 'hidden'>, settling: Read
 }
 
 /** KS3: the line a part whose copy is behind draws, at the sheet's head and the overview's, or null. The time it
- *  claims is the copy's (S9), its exact time `exact`; a part the hub dropped says that instead (KS10). */
+ *  claims is the copy's (S9), its exact time `exact`; a part the hub dropped says that instead (KS10). Where the surface
+ *  knows that the Mac cannot be reached (H8) it says so, and since when, as the board does. */
 export function behindLine(copy: PartCopy, mac: string, now: number): { text: string; exact?: string } | null {
   if (copy.gone || !copyBehind(copy, now)) return null;
   if (copy.listed === null) return { text: W.noCopy(mac) };
-  const age = now - Date.parse(copy.listed);
-  return { text: age < 60_000 ? W.copyJustNow(mac) : W.copyFrom(mac, dateFormats().age(age)), exact: formatDateTime(Date.parse(copy.listed)) };
+  const ageOf = (at: string) => (now - Date.parse(at) < 60_000 ? null : dateFormats().age(now - Date.parse(at)));
+  if (copy.reachable !== undefined && copy.reachable !== true) {
+    const { since } = copy.reachable;
+    return since === null ? { text: W.offline(mac, undefined) } : { text: W.offline(mac, ageOf(since)), exact: formatDateTime(Date.parse(since)) };
+  }
+  const age = ageOf(copy.listed);
+  return { text: age === null ? W.copyJustNow(mac) : W.copyFrom(mac, age), exact: formatDateTime(Date.parse(copy.listed)) };
 }

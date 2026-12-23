@@ -1,6 +1,6 @@
 // A session this window holds the record of, as the sidebar's lists draw it (`RowShell.tsx`). Beside its title, only what
 // is so: its worktree, its lineage, the owners of one you don't own alone, `@<name>` for another machine's (greyed in
-// place, "offline" where the chip was, while that machine is off), the memory budget's released mark, its reach and its
+// place, "offline" where the chip was, while that machine is off), its open pull request's mark, the memory budget's released mark, its reach and its
 // pin. Everything else is the hover card's.
 import { workingWorktree } from '@shared/sessions/working-folder';
 import { PinIcon } from '../app/IconButton';
@@ -9,6 +9,7 @@ import { greyWords, useMachineMark } from '../app/machine-mark';
 import { readable, useWhileShown } from '../app/shown';
 import { ReleasedMark } from '../budget/ReleasedMark';
 import { displayTitle } from '../sessions/title';
+import { PullMark } from '../pulls/marks';
 import { selectSeenAt, useSessions } from '../stores/sessions';
 import { useListing } from '../triage/use-places';
 import { lineageCaption, sessionAge } from './derive';
@@ -67,6 +68,7 @@ export function SessionRow({ id, nested, ...row }: RowProps) {
           {caption}
         </span>
       )}
+      <PullMark session={id} />
       <ReleasedMark released={digest?.released} />
       <ReachMark address={id} />
       {record.pinned && (

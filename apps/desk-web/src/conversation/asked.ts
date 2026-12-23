@@ -8,6 +8,8 @@
 import type { JsonObject, LogEvent } from 'desk-hub/protocol';
 import { askModAnswers } from '../../../../src/renderer/src/transcript/model/ask-mod';
 import { askAnswers } from '../../../../src/renderer/src/lane-a/conversation/ask-answer';
+import { isSheetCall } from '@shared/sheet/call';
+import { askedOfSheetCall } from '@shared/sheet/form';
 import { writerSession } from './stream';
 
 export type AskedQuestion = {
@@ -20,7 +22,19 @@ export type AskedQuestion = {
 
 const object = (value: unknown): JsonObject | null => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as JsonObject) : null);
 
-/** The questions of each tool call among the rows, by its tool-use id. */
+/** A tool result's text, by its call. */
+function resultOf(rows: readonly JsonObject[], call: string): string {
+  for (const row of rows) {
+    const content = row.type === 'user' ? object(row.message)?.content : undefined;
+    const result = (Array.isArray(content) ? content : []).map(object).find((block) => block?.type === 'tool_result' && block.tool_use_id === call);
+    if (!result) continue;
+    if (typeof result.content === 'string') return result.content;
+    return (Array.isArray(result.content) ? result.content : []).map(object).flatMap((block) => (typeof block?.text === 'string' ? [block.text] : [])).join('\n');
+  }
+  return '';
+}
+
+/** The questions of each tool call among the rows, by its tool-use id: its input's, or what today's tool asked of a call in the sheet's form. */
 function calls(rows: readonly JsonObject[], wanted: ReadonlySet<string>): Map<string, AskedQuestion['questions']> {
   const found = new Map<string, AskedQuestion['questions']>();
   for (const row of rows) {
@@ -30,7 +44,7 @@ function calls(rows: readonly JsonObject[], wanted: ReadonlySet<string>): Map<st
     for (const block of content) {
       const use = object(block);
       if (use?.type !== 'tool_use' || typeof use.id !== 'string' || !wanted.has(use.id)) continue;
-      const questions = object(use.input)?.questions;
+      const questions = isSheetCall(use.input) ? askedOfSheetCall(use.input, resultOf(rows, use.id)) : object(use.input)?.questions;
       found.set(
         use.id,
         (Array.isArray(questions) ? questions : []).flatMap((q) => {

@@ -62,7 +62,8 @@
 // waits at the hub is a line above the acts with what was sent, a Take back while it waits and none once handed, and
 // holds Done, Decline, Defer and Dismiss off the card; the field (a comment's) and Comment stay. A comment, a deferral, a
 // Move to Open or a reopen that waits is a line of the history in the same words, and so is each press its Mac applied
-// while the copy does not show it yet, in the door's word (H7's M3). A press whose arrival is not known says
+// while the copy does not show it yet, in the door's word (H7's M3); of them a deferral and a Move to Open hold Defer and
+// Move to Open off the card meanwhile (H8's T7). A press whose arrival is not known says
 // so with Send again, in the acts' place, and no other act or field is offered until it is known; nor is a field where
 // the part takes no act. A press not applied, once its answer was folded, is a note above the task as it now reads, with
 // the reason and what was sent where no field holds it already, until the person closes it; where the field holds other
@@ -81,7 +82,7 @@ import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { DRAFT_FILES_MAX, type DraftFile, type PressKept, type TaskMemory, wakeChoice } from './memory';
 import type { BoardStub } from './parts';
-import { actWord, closesTask, drawnPress, sentFiles, sentText, standingWords, type DrawnPress } from './press-words';
+import { actWord, closesTask, drawnPress, holdsDeferral, sentFiles, sentText, standingWords, type DrawnPress } from './press-words';
 import { TaskMarkdown, TaskWords, useFileHost } from './TaskMarkdown';
 import { CloseIcon } from './TaskList';
 import { askerName, askerSentence, closedHowOf, closingOf, deferDays, dueOf, fullOf, historyOf, laterDay, projectOf, sentLine, shortDayOf, subagentOf, weekdayOf, whenOf, type HistoryEntry } from './words';
@@ -547,8 +548,9 @@ const CHECK = (
 // from the surface's clock when it opens and sent as dates; "Pick a date…" puts a date field and "Defer" in the menu's
 // place, and sends nothing until that is pressed. A day typed before the field's earliest is the door's to refuse, not
 // the menu's (K50). Where the card draws its wake box (`wakeBox`) the menu's last row is a box of its own, clear at each
-// opening; the deferral carries it. While a file is attached the menu's first line says it stays on the card.
-function DeferMenu({ task, wakeBox, attached, disabled, onDefer }: { task: BoardTask; wakeBox: boolean; attached: boolean; disabled: boolean; onDefer(deferral: Deferral): void }) {
+// opening; the deferral carries it. The date field starts at `day`, a deferral's taken back (H8's T7). While a file is
+// attached the menu's first line says it stays on the card.
+function DeferMenu({ task, day, wakeBox, attached, disabled, onDefer }: { task: BoardTask; day: string; wakeBox: boolean; attached: boolean; disabled: boolean; onDefer(deferral: Deferral): void }) {
   const [open, setOpen] = useState(false);
   const [days, setDays] = useState<{ now: number; tomorrow: string; nextWeek: string } | null>(null);
   const [picking, setPicking] = useState(false);
@@ -559,7 +561,7 @@ function DeferMenu({ task, wakeBox, attached, disabled, onDefer }: { task: Board
       const now = Date.now();
       setDays({ now, ...deferDays(now) });
       setPicking(false);
-      setPicked('');
+      setPicked(day);
       setWake(false);
     }
     setOpen(next);
@@ -764,7 +766,7 @@ function Acts({ task, memory, host, current, cannot, trouble, paused = null, una
                 {W.decline}
               </button>
             )}
-            {canDefer && holding.length === 0 && <DeferMenu task={task} wakeBox={choice.box !== null} attached={chosen > 0} disabled={busy} onDefer={(deferral) => onAct('defer', deferral)} />}
+            {canDefer && holding.length === 0 && <DeferMenu task={task} day={memory.day ?? ''} wakeBox={choice.box !== null} attached={chosen > 0} disabled={busy} onDefer={(deferral) => onAct('defer', deferral)} />}
             <button type="button" disabled={busy || (!hasText && chosen === 0)} onClick={() => onAct('comment')} className={SECONDARY}>
               {W.comment}
             </button>
@@ -819,7 +821,8 @@ export function TaskCard(props: TaskCardProps) {
 function Card(props: TaskCardProps) {
   const { task, memory, host, updated, since, now, onTag, set, canReopen = false, files = false, links = false, mac = null, behind = null, label = null, presses = [], paused = null, markOf, onCancelPress, onAgainPress, onClosePress } = props;
   // H7: the task's presses as the card draws them, on a machine's part
-  const drawn = mac === null ? [] : presses.flatMap((press) => drawnPress(press, mac, markOf?.(press.key), task, now) ?? []);
+  const each = mac === null ? [] : presses.map((press) => ({ press, drawn: drawnPress(press, mac, markOf?.(press.key), task, now) }));
+  const drawn = each.flatMap((entry) => entry.drawn ?? []);
   const opens = drawn.filter((press): press is OpenPress => press.is === 'open');
   const unknown = drawn.filter((press): press is UnknownPress => press.is === 'unknown');
   const notes = drawn.filter((press): press is Extract<DrawnPress, { is: 'not-applied' }> => press.is === 'not-applied');
@@ -828,6 +831,8 @@ function Card(props: TaskCardProps) {
   // is not known no other act is offered (KS6); while a done, a decline or a dismissal waits, no act that closes or puts
   // off the task (KS5)
   const held = unknown.length > 0 || holding.length > 0;
+  // H8 (T7): and while a deferral or a Move to Open is out, neither of the two: a waiting one's Take back changes it
+  const canDefer = props.canDefer === true && !each.some((entry) => holdsDeferral(entry.press, entry.drawn));
   const refusal = refusalOf(memory);
   // a Reopen's refusal is said on the closed card it was pressed on, any other act's on an open one
   const refused = refusal !== null && (memory.verdict?.act === 'reopen') === (task.state !== 'open');
@@ -851,7 +856,7 @@ function Card(props: TaskCardProps) {
         <Times task={task} set={set} />
         <Behind behind={behind} />
       </div>
-      {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current && paused === null} canDefer={props.canDefer && !held} now={now} onAct={props.onAct} />}
+      {task.state === 'open' && isDeferred(task) && <Deferred task={task} memory={memory} current={props.current && paused === null} canDefer={canDefer && !held} now={now} onAct={props.onAct} />}
       {refused && (
         <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
           {refusal}
@@ -863,7 +868,7 @@ function Card(props: TaskCardProps) {
       <Body task={task} host={host} files={files ? (task.files ?? NO_FILES) : NO_FILES} links={links ? (task.links ?? NO_LINKS) : NO_LINKS} />
       <History task={task} since={since} now={now} set={set} files={files} links={links} host={host} pressed={opens.filter((press) => !closesTask(press.line))} mac={mac ?? ''} paused={paused !== null} onCancelPress={onCancelPress} />
       {task.state === 'open' ? (
-        <Acts {...props} holding={holding} unknown={unknown} mac={mac ?? ''} fielded={fielded} tells={tells} />
+        <Acts {...props} canDefer={canDefer} holding={holding} unknown={unknown} mac={mac ?? ''} fielded={fielded} tells={tells} />
       ) : (
         <>
           <Closing task={task} now={now} reopenable={reopens} files={files} set={set} host={host} />

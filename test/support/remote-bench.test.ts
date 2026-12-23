@@ -34,7 +34,7 @@ function codeFile(): string {
 const MINI = (file: string): BenchMachine => ({ name: 'mini-bench', transport: { kind: 'ssh', host: 'mini' }, stage: 'mini-ops', codeFile: file, scratchRoot: '/Users/kimmi/.local/share/maws-bench', profile: '/Users/kimmi/.local/share/maws-bench/mini-bench', label: 'dev.maws.bench.mini', port: 47901, head: '/Users/kimmi/.local/share/maws-bench/mini-bench/head', commit: COMMIT, node: '/Applications/MAWS.app/Contents/MacOS/MAWS' });
 const VM = (file: string): BenchMachine => ({ name: 'vm-bench', transport: { kind: 'devcloud', vm: 'o7-accept' }, stage: 'runner', codeFile: file, scratchRoot: '/home/dev/maws-bench', profile: '/home/dev/maws-bench/vm-bench', label: 'dev.maws.bench.vm', port: 47902, head: '/home/dev/maws-bench/vm-bench/head', commit: COMMIT, node: '/usr/bin/node' });
 const ENGINE_VERSION = '2.1.283';
-const BUNDLE: HeadBundle = { tar: '/tmp/bench-local/head.tar', tarBytes: 40 * 1024 * 1024, unpackedBytes: 90 * 1024 * 1024, electron: '44.4.5', commit: COMMIT };
+const BUNDLE: HeadBundle = { tar: '/tmp/bench-local/head.tar', tarBytes: 40 * 1024 * 1024, unpackedBytes: 90 * 1024 * 1024, electron: '44.13.3', commit: COMMIT };
 const SOURCE: HeadBundle = { tar: '/tmp/bench-local/source.tar', tarBytes: 12 * 1024 * 1024, unpackedBytes: 12 * 1024 * 1024, electron: null, commit: COMMIT };
 const DF = (availableKb: number) => `Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 970000000 400000000 ${availableKb} 42% /System/Volumes/Data\n`;
 const at = (iso: string) => Date.parse(iso);
@@ -147,7 +147,7 @@ function machineScript(options: { enrollExit?: number; listedAfter?: number; alr
     }
     if (/^watch keys /.test(command)) return { code: 0, stdout: keysOut('KEYID-for-compare', 'hub-confirmed', name), stderr: '' };
     if (/mawsd-pack\.mjs/.test(command)) return { code: 0, stdout: '/home/dev/maws-bench/vm-bench/bench/pack/0.0.0-aaaaaaaa-1234\n', stderr: '' };
-    if (/ -p process\.versions\.electron$/.test(command)) return { code: 0, stdout: '44.4.5\n', stderr: '' };
+    if (/ -p process\.versions\.electron$/.test(command)) return { code: 0, stdout: '44.13.3\n', stderr: '' };
     if (/^df -Pk /.test(command)) return { code: 0, stdout: DF(200 * 1024 * 1024), stderr: '' };
     return undefined;
   };
@@ -532,7 +532,7 @@ describe('the live bench’s runner (P5 O7 M7)', () => {
 
   it('refuses to copy the head when the runtime’s Electron is not the bundle’s, or the volume is short of room, saying both', async () => {
     const other = await fullRun(MINI(codeFile()), (command, call) => (/process\.versions\.electron$/.test(command) ? { code: 0, stdout: '43.1.0\n', stderr: '' } : machineScript({ listedAfter: 0 })(command, call)));
-    expect(String(other.failure)).toMatch(/refused to copy the head: the runtime \/Applications\/MAWS\.app\/Contents\/MacOS\/MAWS is Electron 43\.1\.0, the head bundle's is Electron 44\.4\.5/);
+    expect(String(other.failure)).toMatch(/refused to copy the head: the runtime \/Applications\/MAWS\.app\/Contents\/MacOS\/MAWS is Electron 43\.1\.0, the head bundle's is Electron 44\.13\.3/);
     expect(other.calls.some((c) => c.stdinFile === BUNDLE.tar)).toBe(false);
     const full = await fullRun(MINI(codeFile()), (command, call) => (/^df -Pk /.test(command) ? { code: 0, stdout: DF(200 * 1024), stderr: '' } : machineScript({ listedAfter: 0 })(command, call)));
     expect(String(full.failure)).toMatch(/the profile's volume has 200\.0 MiB free, under the 220\.0 MiB the bundle needs \(its 40\.0 MiB tarball and twice its 90\.0 MiB unpacked\)/);
@@ -570,7 +570,7 @@ describe('the live bench’s runner (P5 O7 M7)', () => {
     writeFileSync(join(repo, 'test/support/latency-engine-stub.mjs'), "const C = { a: ['init.jsonl', 1], b: ['pass2/auto-unrouted.jsonl', 2] }; // reads.jsonl in a comment is not read\n");
     writeFileSync(join(repo, 'spikes/protocol-probe/fixtures/init.jsonl'), '{}\n');
     writeFileSync(join(repo, 'spikes/protocol-probe/fixtures/pass2/auto-unrouted.jsonl'), '{}\n');
-    writeFileSync(join(repo, 'node_modules/electron/package.json'), JSON.stringify({ version: '44.4.5' }));
+    writeFileSync(join(repo, 'node_modules/electron/package.json'), JSON.stringify({ version: '44.13.3' }));
     let dirty = false;
     const packs: string[][] = [];
     const runner: CommandRunner = {
@@ -593,7 +593,7 @@ describe('the live bench’s runner (P5 O7 M7)', () => {
     };
     expect(stubFixtures(readFileSync(join(repo, 'test/support/latency-engine-stub.mjs'), 'utf8'))).toEqual(['init.jsonl', 'pass2/auto-unrouted.jsonl']);
     const bundle = await buildHeadBundle(repo, join(root, 'out'), runner, COMMIT);
-    expect(bundle).toMatchObject({ tar: join(root, 'out', 'head.tar'), electron: '44.4.5', commit: COMMIT });
+    expect(bundle).toMatchObject({ tar: join(root, 'out', 'head.tar'), electron: '44.13.3', commit: COMMIT });
     expect(packs[0]).toEqual(expect.arrayContaining(['mawsd:pack', '--no-build', '--no-page'])); // the question sheet's C4 (T23): an e2e build makes no page
     const entries = spawnSync('tar', ['-tf', bundle.tar], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map((entry) => entry.replace(/^\.\//, '')).filter(Boolean).sort();
     expect(entries).toEqual(['bench-head.json', 'out/', 'out/main/', 'out/main/mawsd.js', 'spikes/', 'spikes/protocol-probe/', 'spikes/protocol-probe/fixtures/', 'spikes/protocol-probe/fixtures/init.jsonl', 'spikes/protocol-probe/fixtures/pass2/', 'spikes/protocol-probe/fixtures/pass2/auto-unrouted.jsonl', 'test/', 'test/support/', 'test/support/latency-engine-stub.mjs']);

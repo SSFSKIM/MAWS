@@ -1,7 +1,10 @@
 // A stored call of the question sheet (contract X7; C2's I6; the pinned set's `grammar/`): which form a call of the
 // tool is, and what it did, read from its input and its result's text alone, long after the record is gone. Pure.
 
-/** A call of the sheet's form: its input has `ask` or `withdraw`. Today's form has `questions`. */
+/**
+ * A call of the sheet's form: its input has `ask` or `withdraw`. Today's form has `questions`. The form does not say
+ * which of the two tools answered; the result does (`isSheetAnswered`, ./form.ts).
+ */
 export function isSheetCall(input: unknown): boolean {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return false;
   return Object.hasOwn(input, 'ask') || Object.hasOwn(input, 'withdraw');
@@ -36,9 +39,10 @@ export function parseSheetResult(text: string): SheetResult | null {
 }
 
 /**
- * One entry of a call's `ask`, and what became of it. `entry` is its place in `ask`, from 1. `id` is the question it
- * is on the sheet as, the added or revised one; null for a refused entry and for every entry of a call whose outcome is
- * not known, a revise's included (a reader draws no ids for such a call). `revision` is a revised entry's.
+ * One entry of a call's `ask` (of its `questions`, for a call of today's form the sheet answered), and what became of
+ * it. `entry` is its place there, from 1. `id` is the question it is on the sheet as, the added or revised one; null for
+ * a refused entry and for every entry of a call whose outcome is not known, a revise's included (a reader draws no ids
+ * for such a call). `revision` is a revised entry's.
  */
 export interface CallEntry {
   entry: number;
@@ -63,13 +67,15 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const stringOr = <T>(value: unknown, otherwise: T): string | T => (typeof value === 'string' ? value : otherwise);
 
 function askedOf(input: unknown): AskedEntry[] {
-  const ask = isObject(input) && Array.isArray(input.ask) ? input.ask : [];
-  return ask.map((entry): AskedEntry => {
+  const fields = isObject(input) ? input : {};
+  const isToday = Array.isArray(fields.questions) && !isSheetCall(input);
+  const ask = isToday ? fields.questions : fields.ask;
+  return (Array.isArray(ask) ? ask : []).map((entry): AskedEntry => {
     const fields = isObject(entry) ? entry : {};
     const options = Array.isArray(fields.options) ? fields.options : [];
     return {
-      named: stringOr(fields.id, null),
-      header: stringOr(fields.header, null),
+      named: isToday ? null : stringOr(fields.id, null), // today's form revises nothing
+      header: isToday && fields.header === '' ? null : stringOr(fields.header, null), // it asks for a header, which may be empty
       question: stringOr(fields.question, ''),
       options: options.map((option) => (isObject(option) ? stringOr(option.label, '') : '')),
       multiSelect: fields.multiSelect === true,
@@ -82,8 +88,8 @@ function askedOf(input: unknown): AskedEntry[] {
  * revise of it; the entries that name none are the added ones, in order, paired with `added` by place when no item
  * carries `(entry n)` and by that number when any does; an entry in neither sentence was refused. `resultText` is the
  * result's text whole, since a refusal's reasons are on a later line (`notDone`, `Not done: …` whole); null when the
- * call has no result yet. With no result, a first line of form `unknown`, or one not of the grammar, no entry has an
- * outcome or an id.
+ * call has no result yet. A call of today's form that the sheet answered pairs its `questions` by the same rule. With no
+ * result, a first line of form `unknown`, or one not of the grammar, no entry has an outcome or an id.
  */
 export function callEntries(
   input: unknown,

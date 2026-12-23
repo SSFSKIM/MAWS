@@ -3,10 +3,10 @@
 //
 // Electron 44.4.5 hands a page's `alert` and `confirm` to main's JavaScript as the webContents' internal `-run-dialog`
 // event, `(info { frame, dialogType, messageText, defaultPromptText }, callback(accept, text))`, with exactly one listener
-// of its own (`lib/browser/api/web-contents.ts`): a sheet on the owner window, or, for a view that has no owner window,
-// a parentless modal that freezes main. CDP's `Page.handleJavaScriptDialog` answers the page but never closes Electron's
-// box, so the one lever is that listener: every tab view's is wrapped at creation (adopted pop-ups included), and the
-// wrapper routes each dialog:
+// of its own (`lib/browser/api/web-contents.ts`; the same at 44.13.3, read 2026-12-22): a sheet on the owner window,
+// or, for a view that has no owner window, a parentless modal that freezes main. CDP's `Page.handleJavaScriptDialog`
+// answers the page but never closes Electron's box, so the one lever is that listener: every tab view's is wrapped at
+// creation (adopted pop-ups included), and the wrapper routes each dialog:
 //   - the agent holds the tab (`control: 'agent'`) with no cua lease on it (the lapse after a lease's release): `alert`
 //     dismissed, `confirm` answered false (until 2026-10-08 the type and message were kept for the browser tools'
 //     result, which left with the tools, P1 A-54);

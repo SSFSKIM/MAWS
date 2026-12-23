@@ -12,8 +12,14 @@
 //   minutes, at each opening of the feed and at a wake, and a failed read made again.
 // - A window asks once for the whole and is then sent what changed, numbered; nothing is sent where nothing moved, and
 //   nothing at all before the first ask.
-// - An act is written to the file (./acts-file.ts) before it is sent, and leaves it when it is applied or taken back, or
-//   when a window has told that it was not (`told`). The retries of an act of unknown arrival live here, with the run.
+// - An act is written to the file (./acts-file.ts) before it is sent, and this is the one keeper of its words. It leaves
+//   the file when it is applied. One that ended any other way and still has something for the person (refused, answered in
+//   words this build does not read, or taken back here with a note) is `untold`: a window is given it with its lines, after
+//   a reload too, until one says that it showed it or put the note back (`told`), and none is given it from then on. The
+//   retries of an act of unknown arrival live here, with the run.
+// - The words of an act taken back return to the device it was taken back on, and to no other. So the act is marked in the
+//   file, or written there where it was pressed elsewhere or before a sign-out, before the cancel leaves; and one the file
+//   holds that another device took back is forgotten.
 //
 // A kind a Mac does not say, over its link, that it sends reads as switched off there, whatever its copy says (section
 // 5): a Mac put back to a build that sends nothing leaves its last copy at the hub. Its last word stands while the link
@@ -30,6 +36,7 @@ import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS, type CopiedPress } from '@s
 import type { KindStanding } from '@shared/store-client/parts';
 import { pressing, refusalWords, type PressAct, type Pressing } from '@shared/store-client/press';
 import type { StoreChange, StoreConnection, StoreHeld, StorePressed, StoreUntold, WindowMachine } from '@shared/store-client/window';
+import { readsVerdict } from '@shared/sheet/model';
 import { questionLine } from '@shared/sheet/store';
 import { receiptOf } from '@shared/task-board/presses';
 import type { BoardActLine } from '@shared/task-board/model';
@@ -103,8 +110,9 @@ export interface Store extends StoreReading {
   cancel(machine: string, press: string): Promise<void>;
   /** One page of a file a record names, from `offset`, at most `ATTACHED_PAGE_BYTES`. */
   file(input: { machine: string; kind: string; record: string; sha256: string; offset: number }): Promise<StorePage>;
-  /** A window has told that this act was not applied. */
-  told(press: string): void;
+  /** A window has shown that this act was not applied, or put its note back; false where it was not this word that let the
+   * act go, as another window's had. */
+  told(press: string): boolean;
   /** `tried`: this act's lines are about to go over its Mac's link as well, so a Take back must withdraw them there too.
    * `over`: the link said what became of them, so nothing of it is under way, and what the hub says later is not told. */
   note(press: string, note: 'tried' | 'over'): Promise<void>;
@@ -120,22 +128,30 @@ const at = (machine: string, kind: string) => `${machine}\n${kind}`;
 
 /** What became of an answered act: `applied`, `refused`, `open` (its Mac has it, and says later what came of it), or
  * `unread`, an answer this build does not read. */
-function endOf(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'open' | 'unread' {
+function endOf(kind: string, act: Pick<KeptAct, 'press' | 'record' | 'lines'>, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'open' | 'unread' {
   if (!('receipt' in fate)) return 'refused';
-  if (act.kind === STORE_KINDS.question) {
+  if (kind === STORE_KINDS.question) {
     const { sheet } = fate.receipt as { sheet?: unknown };
     if (sheet === 'fell-back' || sheet === 'none') return 'refused';
     if (sheet !== 'appended') return 'unread';
     // One step of the session reads every line of a Send, so its lines are judged together, once each has its verdict.
     const words = act.lines.map((line) => (Object.hasOwn(fate.verdicts, line.key) ? fate.verdicts[line.key]!.verdict : null));
     if (words.includes(null)) return 'open';
+    if (!words.every(readsVerdict)) return 'unread';
     return words.every((word) => word === 'applied' || word === 'retracted') ? 'applied' : 'refused';
   }
-  if (act.kind !== STORE_KINDS.task) return 'unread';
+  if (kind !== STORE_KINDS.task) return 'unread';
   const press: StorePress<BoardActLine> = { key: act.press, record: act.record, recorded: null, lines: act.lines as unknown as BoardActLine[], standing: fate };
   const verdict = receiptOf(press);
-  return verdict === null ? 'unread' : verdict.verdict === 'applied' ? 'applied' : 'refused';
+  if (verdict === null) return 'unread';
+  // a Move to Open of a task that came back by itself meanwhile did all it was for, as its card reads it
+  return verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open') ? 'applied' : 'refused';
 }
+
+/** Whether a line of an act taken back holds what the person wrote or chose, which goes back to them: a note, a day; an
+ * answer's text, choices or pictures. */
+const carriesWords = ({ lines }: Pick<KeptAct, 'lines'>): boolean =>
+  lines.some((line) => [line.text, line.until].some((words) => typeof words === 'string' && words !== '') || [line.picks, line.images].some((chosen) => Array.isArray(chosen) && chosen.length > 0));
 
 const taskOf = (read: StoreRead | undefined): { title: string; state: string } => {
   const body: unknown = read === undefined ? undefined : isStoreStub(read.body) ? read.body : (read.body as { task?: unknown }).task;
@@ -187,6 +203,8 @@ class Run {
   connection: StoreConnection = { state: 'connecting' };
   readonly untold = new Map<string, StoreUntold>();
   #answered: string | null = null;
+  /** Acts being taken back: the cancel is `out`, or `failed` and the hub's word on it is still to be had. */
+  readonly #cancelling = new Map<string, 'out' | 'failed'>();
   /** Presses being sent now, and those of unknown arrival this run can send again: neither is judged by a miss. */
   readonly #sending = new Set<string>();
   readonly #unknown = new Set<string>();
@@ -253,6 +271,8 @@ class Run {
     this.copy.subscribe(() => {
       if (this.#over) return;
       this.judge();
+      // A Mac the hub's list does not name has left the org, unless a link to it says the list is behind.
+      if (this.copy.rostered()) file.only(new Set([...this.copy.machines().map((m) => m.ref), ...deps.links.linked()]));
       on.changed();
     });
   }
@@ -344,9 +364,8 @@ class Run {
     this.#keys.set(act, press);
     this.#sending.add(press);
     const { machine, kind, record, lines } = act;
-    const name = this.copy.machines().find((m) => m.ref === machine)?.name ?? machine;
     try {
-      await this.file.add({ press, machine, name, kind, record, title: titleOf(kind, this.record(machine, kind, record), lines), lines, at: new Date(this.now()).toISOString(), ...(act.tried && { tried: true as const }) });
+      await this.file.add(this.#actOf({ press, machine, kind, record, lines, at: new Date(this.now()).toISOString(), ...(act.tried && { tried: true as const }) }));
     } catch (error) {
       this.deps.log(`an act could not be kept: ${(error as Error).message}`);
       throw new Error('This Mac could not keep a note of the act: nothing was sent.', { cause: error });
@@ -354,12 +373,55 @@ class Run {
     this.on.changed(); // it is on its way
   }
 
+  /** An act as the file keeps it, with its Mac's name and its record's title as they are now. */
+  #actOf(act: Omit<KeptAct, 'name' | 'title' | 'back'>): KeptAct {
+    const name = this.copy.machines().find((m) => m.ref === act.machine)?.name ?? act.machine;
+    return { ...act, name, title: titleOf(act.kind, this.record(act.machine, act.kind, act.record), act.lines) };
+  }
+
+  /** Takes a press back, whoever made it and wherever. The hub erases its words with it, so they are on this device's disk
+   * before the cancel leaves; where they cannot be, none is sent. */
+  async cancel(machine: string, press: string): Promise<void> {
+    this.#cancelling.set(press, 'out');
+    try {
+      await this.#keepBack(machine, press);
+    } catch (error) {
+      this.#cancelling.delete(press);
+      this.deps.log(`an act to take back could not be kept: ${(error as Error).message}`);
+      throw new Error('This Mac could not keep a note of the act: it was not taken back.', { cause: error });
+    }
+    try {
+      await this.acts.cancelPress(machine, press);
+      this.#cancelling.delete(press);
+    } catch (error) {
+      this.#cancelling.set(press, 'failed'); // the hub may have had it all the same
+      throw error;
+    } finally {
+      this.judge();
+    }
+  }
+
+  async #keepBack(machine: string, press: string): Promise<void> {
+    const kept = this.file.acts().find((act) => act.press === press);
+    if (kept !== undefined) return carriesWords(kept) ? this.file.takingBack(press) : undefined;
+    for (const kind of KINDS) {
+      const found = this.copy.presses(machine, kind).find((held) => held.key === press);
+      if (found === undefined || found.standing.state === 'answered') continue;
+      const { record, lines, recorded } = found;
+      if (record === null || lines === null || !carriesWords({ lines })) return;
+      await this.file.add({ ...this.#actOf({ press, machine, kind, record, lines, at: recorded ?? new Date(this.now()).toISOString() }), back: 'added' });
+      return;
+    }
+  }
+
   // ---- What became of each act ---------------------------------------------------------------------------------------
 
   /**
-   * Settles each kept act whose end is known: one applied, taken back, or answered in words this build does not read
-   * (which its card draws) is forgotten; one its Mac has and has not judged yet stays; one refused is told. One the copy knows nothing of is asked for by its key,
-   * whatever else reads, and a miss there is an act not applied, told unless its record is closed already.
+   * Settles each kept act whose end is known: one applied, or taken back elsewhere or with nothing written or chosen in it,
+   * is forgotten; one its Mac has and has not judged yet stays; any other is told. One the copy knows nothing of is asked
+   * for by its key, whatever else reads, and a miss there is an act not applied, told unless its record is closed already.
+   * One whose cancel failed is asked for too, since the hub may have had it. One marked as taken back that still stands was
+   * not.
    */
   judge(): void {
     if (this.#over || !this.copy.rostered()) return;
@@ -368,17 +430,19 @@ class Run {
       const fate = this.copy.fate(act.machine, act.press);
       // Its Mac may have answered before the hub's own answer to the sending of it is here.
       if (fate?.state === 'answered') this.#end(act, fate);
+      else if (this.#cancelling.get(act.press) === 'failed') this.#ask(act);
       else if (fate === null && !this.#sending.has(act.press) && !this.#unknown.has(act.press)) this.#ask(act);
+      else if (fate !== null && !this.#cancelling.has(act.press)) this.file.notTakenBack(act.press);
     }
   }
 
   #end(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): void {
-    // An answer taken back holds words of the owner's, which go back to their field in a window: one that never held them
-    // (a restart since, or a press this app itself took back) is given them as it is given a refused one's, with no notice.
-    const words = act.kind === STORE_KINDS.question && questionsNamed(act.lines).size > 0;
-    const end = 'end' in fate && fate.end === 'cancelled' ? (words ? 'refused' : 'applied') : endOf(act, fate);
+    const cancelled = 'end' in fate && fate.end === 'cancelled';
+    // One kept only to be taken back, which its Mac answered first, is not this device's to tell.
+    if (cancelled ? act.back === undefined || !carriesWords(act) : act.back === 'added') return this.file.drop(act.press);
+    const end = cancelled ? 'refused' : endOf(act.kind, act, fate);
     if (end === 'open') return;
-    if (end !== 'refused') return this.file.drop(act.press);
+    if (end === 'applied') return this.file.drop(act.press);
     this.#tell(act, fate);
   }
 
@@ -386,7 +450,9 @@ class Run {
     const kept = this.file.acts().find((a) => a.press === act.press);
     if (kept === undefined) return; // told meanwhile
     if (kept.over) return this.file.drop(act.press); // the sheet had it from the Mac's link
-    this.untold.set(act.press, { ...act, fate });
+    const told = { ...act, fate };
+    delete told.back; // the file's own
+    this.untold.set(act.press, told);
     this.on.offered(act.press);
     this.on.changed();
   }
@@ -405,7 +471,9 @@ class Run {
     this.client.fate(act.machine, press).then(
       (view) => {
         this.#asking.delete(press);
-        if (!this.#over) this.copy.noteFate(act.machine, view);
+        if (this.#over) return;
+        if (this.#cancelling.get(press) === 'failed') this.#cancelling.delete(press);
+        this.copy.noteFate(act.machine, view);
       },
       (error: unknown) => {
         if (this.#over) return;
@@ -475,9 +543,9 @@ class Run {
     this.on.changed();
   }
 
-  /** The acts not settled, each with whether it is on its way now. One refused as it came in is none. */
+  /** This device's acts not settled, each with whether it is on its way now. One refused as it came in is none. */
   standing(): StandingAct[] {
-    return this.file.acts().flatMap((act) => (this.#refused.has(act.press) || this.untold.has(act.press) ? [] : [{ ...act, sending: this.#sending.has(act.press) }]));
+    return this.file.acts().flatMap((act) => (act.back === 'added' || this.#refused.has(act.press) || this.untold.has(act.press) ? [] : [{ ...act, sending: this.#sending.has(act.press) }]));
   }
 
   async upload(machine: string, bytes: Uint8Array): Promise<StoreUploaded> {
@@ -492,7 +560,7 @@ class Run {
   // ---- What a window reads -------------------------------------------------------------------------------------------
 
   machines(): WindowMachine[] {
-    const acts = new Map(this.file.acts().map((act) => [act.press, act]));
+    const acts = new Map(this.file.acts().flatMap((act) => (act.back === 'added' ? [] : [[act.press, act] as const])));
     /** The copy's presses, a sheet's that are of this device's kept acts said to be so, with their lines. */
     const pressesOf = (ref: string, kind: string): CopiedPress[] =>
       this.copy.presses(ref, kind).map((press) => {
@@ -504,10 +572,19 @@ class Run {
       const { ref, name, store, heard, silent, indexed } = machine;
       const kinds = machine.kinds.map((entry) => {
         const { kind } = entry;
-        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: pressesOf(ref, kind) };
+        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: pressesOf(ref, kind).filter((press) => this.#gives(kind, press)) };
       });
       return [{ ref, name, store, heard, silent, indexed, kinds }];
     });
+  }
+
+  /** Whether a window is given `press`. One answered and not applied only while it waits to be told: a window opened after
+   * that would tell it, and give its note back, again. One applied always, for its card says which act the copy does not
+   * show yet; and one whose lines the hub does not give, whoever pressed it. Every one on a sheet, whose lines are judged
+   * each for itself: an applied line beside a refused one still says that its question waits no more, here (./waits.ts)
+   * and on the card, and a window makes no note of one it does not tell (`StorePress.quiet`). */
+  #gives(kind: string, { key, record, lines, standing }: CopiedPress): boolean {
+    return kind === STORE_KINDS.question || standing.state !== 'answered' || lines === null || this.untold.has(key) || endOf(kind, { press: key, record: record ?? '', lines }, standing) === 'applied';
   }
 
   /** The records a window is shown of `kind`: none of a kind the Mac does not send now. */
@@ -783,7 +860,7 @@ export function createStore(deps: StoreDeps): Store {
     press: async (act) => (run === null ? { sent: 'no', message: SIGNED_OUT } : run.press(act)),
     again: (press) => run?.acts.again(press),
     async cancel(machine, press) {
-      await run?.acts.cancelPress(machine, press);
+      await run?.cancel(machine, press);
     },
     async file({ machine, kind, record, sha256, offset }) {
       const named = run?.record(machine, kind, record)?.envelope.bytes.find((b) => b.sha256 === sha256);
@@ -798,9 +875,10 @@ export function createStore(deps: StoreDeps): Store {
       }
     },
     told(press) {
-      if (!keeping?.offered.delete(press)) return;
+      if (!keeping?.offered.delete(press)) return false;
       run?.told(press);
       keeping.file?.drop(press);
+      return true;
     },
     note: async (press, note) => run?.note(press, note),
     async close() {

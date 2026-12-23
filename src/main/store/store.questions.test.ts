@@ -38,9 +38,9 @@ async function until<T>(read: () => T | null | undefined | false, what: string):
 }
 
 function standInHub() {
-  const hub = { read: questionRead(S, { open: ['q1', 'q2'] }) as StoreRead | null, press: null as { key: string; fate: PressFate } | null, uploads: [] as string[], down: false, loses: false, hint: () => {} };
+  const hub = { read: questionRead(S, { open: ['q1', 'q2'] }) as StoreRead | null, press: null as { key: string; fate: PressFate; lines?: unknown[] } | null, uploads: [] as string[], down: false, loses: false, hint: () => {} };
   const answer = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'x-desk-build': 't', 'content-type': 'application/json' } });
-  const view = () => ({ fate: hub.press!.fate, kind: 'question', record: S, recorded: AT });
+  const view = () => ({ fate: hub.press!.fate, kind: 'question', record: S, recorded: AT, ...(hub.press!.lines !== undefined && hub.press!.fate.state !== 'answered' && { lines: hub.press!.lines }) });
   const fetch = (async (url: string, init?: RequestInit) => {
     if (hub.down) throw new Error('no route to the hub');
     const path = new URL(url).pathname.replace('/api/store/machines', '').replace(`/${STUDIO}/`, '');
@@ -116,6 +116,8 @@ describe('a Send to another Mac’s sheet', () => {
     ['a conversation that moved', { receipt: { sheet: 'fell-back' }, verdicts: {} }],
     ['a sheet that is gone', { receipt: { sheet: 'none' }, verdicts: {} }],
     ['the Mac’s refusal', { refusal: 'read-only' }],
+    ['a receipt this build cannot read', { receipt: { sheet: 'set-adrift' }, verdicts: {} }],
+    ['a verdict this build cannot read', appended(verdict('q1', 'put-off'))],
   ])('is told with the owner’s words for %s, also after a restart', async (_, fate) => {
     const first = await start();
     await first.store.press(send(line('q1')));
@@ -124,7 +126,8 @@ describe('a Send to another Mac’s sheet', () => {
     const { store, hub } = await start(first);
     const [told] = await until(() => store.held().untold.length > 0 && store.held().untold, 'the refusal');
     expect(told).toMatchObject({ press: hub.press!.key, record: S, title: 'Header q1', lines: [{ id: 'q1', text: 'my words' }], fate });
-    store.told(told!.press);
+    expect(store.told(told!.press)).toBe(true);
+    expect(store.told(told!.press)).toBe(false); // another window's word came first
     expect(store.held().untold).toEqual([]);
     expect(store.acts()).toEqual([]);
   });
@@ -164,15 +167,34 @@ describe('a Send to another Mac’s sheet', () => {
     expect(store.held().untold).toEqual([]);
   });
 
-  it('taken back, gives its words to a window that may not hold them; a take back taken back is forgotten', async () => {
+  it('taken back on another device goes silently; one made on another device and taken back here gives its words here, and is not this device’s to follow', async () => {
+    const { store, hub, answers } = await start();
+    await store.press(send(line('q1')));
+    answers({ end: 'cancelled' });
+    await until(() => store.acts().length === 0, 'the Send forgotten');
+    expect(store.held().untold).toEqual([]);
+
+    hub.press = { key: 'press-of-the-phone', fate: { key: 'press-of-the-phone', state: 'waiting' }, lines: [line('q2')] };
+    hub.hint();
+    await until(() => store.held().machines[0]!.kinds[0]!.presses.some((p) => p.key === 'press-of-the-phone' && p.lines !== null), 'the phone’s Send');
+    const cancelling = store.cancel(STUDIO, 'press-of-the-phone');
+    expect(store.acts()).toEqual([]);
+    expect(store.held().machines[0]!.kinds[0]!.presses.find((p) => p.key === 'press-of-the-phone')).not.toHaveProperty('mine');
+    await cancelling;
+    expect(await until(() => store.held().untold.length > 0 && store.held().untold, 'the words')).toMatchObject([{ title: 'Header q2', lines: [{ id: 'q2', text: 'my words' }], fate: { end: 'cancelled' } }]);
+  });
+
+  it('taken back, gives its words to a window that may not hold them; a take back or a dismissal taken back is forgotten', async () => {
     const { store, hub } = await start();
     await store.press(send(line('q1')));
     await store.cancel(STUDIO, hub.press!.key);
     expect(await until(() => store.held().untold.length > 0 && store.held().untold, 'the words')).toMatchObject([{ lines: [{ text: 'my words' }], fate: { end: 'cancelled' } }]);
     store.told(hub.press!.key);
-    await store.press(send(back));
-    await store.cancel(STUDIO, hub.press!.key);
-    await until(() => store.acts().length === 0, 'the take back forgotten');
+    for (const wordless of [back, { v: 1, key: 'line-off-0001', kind: 'dismiss', id: 'q1', bound: { id: 'q1', revision: 1, digest: 'd'.repeat(64) } }]) {
+      await store.press(send(wordless));
+      await store.cancel(STUDIO, hub.press!.key);
+      await until(() => store.acts().length === 0, `the ${wordless.kind} forgotten`);
+    }
     expect(store.held().untold).toEqual([]);
   });
 

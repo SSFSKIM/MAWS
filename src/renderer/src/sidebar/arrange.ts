@@ -5,7 +5,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { SidebarSort } from '../overview/derive';
-import { byProject, placements, type Placement, type PlacementKey } from '../triage/groups';
+import { atWork, byProject, placements, workByProject, type Placement, type PlacementKey } from '../triage/groups';
 import type { GroupKey, Listing } from '../triage/places';
 import type { ProjectFold } from './view';
 
@@ -93,7 +93,7 @@ export function attentionLists(listings: Iterable<Listing>, { open, limits, draw
   const list = (key: PlacementKey): ListAt => {
     const any = at[key].length > 0 || (key === 'working' && drafts.length > 0);
     if (!open.has(key)) return { groups: [], more: 0, any };
-    const groups = byProject(at[key]).map((group) => ({ key: group.key, rows: nestRows(key === 'working' ? led(group.rows, arranging) : group.rows, arranging.records) }));
+    const groups = (key === 'working' ? workByProject : byProject)(at[key]).map((group) => ({ key: group.key, rows: nestRows(key === 'working' ? led(group.rows, arranging) : group.rows, arranging.records) }));
     if (key === 'attention') return { any, groups, more: 0 };
     const listed = key === 'working' ? withDrafts(groups, drafts) : groups;
     return { any, ...cut(listed, limits.get(key) ?? LIST_FIRST, idsOf(drawn?.[key].groups.flatMap((group) => group.rows))) };
@@ -107,7 +107,7 @@ export interface ProjectLists { top: RowAt[]; more: number; folds: Record<Projec
 /** The open project's lists: what needs attention and what is in work together, in that order, then its three folded ones. `drawn`, the lists as they are held. */
 export function projectLists(listings: readonly Listing[], { sort, open, limits, drawn = null, ...arranging }: Arranging & { sort: SidebarSort; open: ReadonlySet<ProjectFold>; limits: ReadonlyMap<string, number>; drawn?: ProjectLists | null }): ProjectLists {
   const at = placements(listings);
-  const sorted = (rows: Listing[]) => (sort === 'recency' ? [...rows].sort((a, b) => b.activeAt - a.activeAt) : rows);
+  const sorted = (rows: Listing[]) => (sort === 'recency' ? [...rows].sort(atWork) : rows);
   const waiting = nestRows(sorted(at.attention), arranging.records);
   const working = nestRows(led(sorted(at.working), arranging), arranging.records);
   const first = cutRows(working, (limits.get('top') ?? PROJECT_FIRST) - waiting.length, idsOf(drawn?.top));

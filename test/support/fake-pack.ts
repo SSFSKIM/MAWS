@@ -30,7 +30,7 @@ export function fakePack(where: string, commit: string, { runtime = true, conten
     writeFileSync(join(root, 'runtime', 'bin', 'node'), '#!/bin/sh\n', { mode: 0o755 });
   }
   const known = identity === undefined ? {} : { sha: identity.sha ?? fakeSha(commit), committedAt: identity.committedAt ?? '2026-12-01T05:14:09.000Z', order: identity.order };
-  const manifest = { name: 'maws-mawsd', version: '0.0.0', private: true, main: 'out/main/mawsd.js', mawsd: { release, commit, platform: 'linux', arch: 'x64', node: runtime ? '24.21.0' : null, ...known } };
+  const manifest = { name: 'maws-mawsd', version: '0.0.0', private: true, main: 'out/main/mawsd.js', mawsd: { release, commit, platform: 'linux', arch: 'x64', node: runtime ? '24.24.0' : null, ...known } };
   writeFileSync(join(root, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   return root;
 }

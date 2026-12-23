@@ -87,7 +87,7 @@ beforeEach(() => {
   resetRemoteLaneBStore();
   useNotices.setState({ notices: [] });
   registerPanelTool(sheetTool);
-  fake = fakeClient({ 'org.store.told': undefined, 'org.store.cancel': undefined, 'org.store.note': undefined, 'session.get': null, 'layout.set': undefined });
+  fake = fakeClient({ 'org.store.told': true, 'org.store.cancel': undefined, 'org.store.note': undefined, 'session.get': null, 'layout.set': undefined });
   window.maws = fake.client as unknown as PreloadBridge;
   n = 1;
   offs = [
@@ -180,7 +180,7 @@ describe('opened from its row', () => {
     expect(document.activeElement).toBe(card('q1'));
     expect(within(card('q1')!).getByText('Question q1?')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Send/ })).toBeTruthy();
-    expect(screen.queryByText(/copy from/)).toBeNull(); // the line above says how old it is
+    expect(screen.queryByText(/as of/)).toBeNull(); // the line above says how old it is
     expect(screen.queryByTestId('chat')).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull();
   });

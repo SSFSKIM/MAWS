@@ -22,7 +22,9 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { Destination } from '@shared/ipc/schema/layout';
 import { GearIcon, IconButton, SortIcon, useChordHint } from '../app/IconButton';
 import { readable, useWhileShown } from '../app/shown';
-import { openCustomize, openProjects } from '../customize/open';
+import { openCustomize, openProjects, openPulls } from '../customize/open';
+import { DESTINATION } from '../destination/copy';
+import { PullIcon } from '../pulls/icons';
 import { calmWaiting, waitingTone } from '../attention/derive';
 import { ipc } from '../ipc/client';
 import { NEW_CHAT, newChat, runAction, useActionEnabled, useSessionCreatorRegistered } from '../keymap/actions-runtime';
@@ -387,6 +389,7 @@ function SidebarBody() {
 
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const pendingFocus = useRef<string | null>(null); // an item to focus once a render shows it
+  const opened = useRef<string | null>(null); // a list just opened: its heading stays in view wherever the list stands, so its rows are brought there too
   const shownBefore = useRef<ReadonlySet<string> | null>(null); // or the first item that was not on screen: what a "Show more" adds
   const itemElement = useCallback((id: string) => scroller.current?.querySelector<HTMLElement>(`[data-tree-id="${CSS.escape(id)}"]`) ?? null, []);
   const focusItem = useCallback(
@@ -433,6 +436,13 @@ function SidebarBody() {
     element.focus();
   });
 
+  useLayoutEffect(() => {
+    if (opened.current === null) return;
+    const list = scroller.current?.querySelector(`[data-list="${opened.current}"] > [role="group"]`);
+    opened.current = null;
+    list?.scrollIntoView?.({ block: 'nearest' });
+  });
+
   // A project revealed from outside (`reveal.ts`, the ⌘K palette) is open in the Projects view by now; here the search
   // clears and the folded projects show, so its row is on screen, and takes the focus after the render that shows it
   // (and that lifts a collapsed sidebar's `inert`).
@@ -463,6 +473,7 @@ function SidebarBody() {
     if (at?.kind !== 'head') return;
     const list = id.slice(id.indexOf(':') + 1);
     forgetLimits(list);
+    if (id.startsWith('list:') && !at.expanded) opened.current = list;
     if (id.startsWith('list:')) view().fold(list as AttentionFold, !at.expanded);
     else view().foldInProject(list as ProjectFold, !at.expanded);
   };
@@ -655,6 +666,7 @@ function SidebarDestinations({ children, searching = false }: { children: ReactN
         <NewChatRow />
         <TasksRow />
         <DestinationRow kind="projects" />
+        <DestinationRow kind="pulls" />
         <ArtifactsRow />
         <DestinationRow kind="customize" />
       </>
@@ -665,14 +677,19 @@ function SidebarDestinations({ children, searching = false }: { children: ReactN
 // UX wave U7b: a row is current while its page is open.
 const isCurrent = (state: LayoutState, page: Destination['kind']): boolean => state.destination?.kind === page;
 
-function DestinationRow({ kind }: { kind: 'projects' | 'customize' }) {
+const PAGES = {
+  projects: { open: openProjects, Icon: ProjectsIcon },
+  pulls: { open: openPulls, Icon: PullIcon },
+  customize: { open: openCustomize, Icon: CustomizeIcon },
+} as const;
+
+function DestinationRow({ kind }: { kind: keyof typeof PAGES }) {
   const current = useLayout((s) => isCurrent(s, kind));
-  const label = { projects: 'Projects', customize: 'Customize' }[kind];
-  const open = () => { if (kind === 'projects') openProjects(); else openCustomize(); };
-  return <button type="button" aria-current={current ? 'page' : undefined} onClick={open}
+  const { open, Icon } = PAGES[kind];
+  return <button type="button" aria-current={current ? 'page' : undefined} onClick={() => open()}
     className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}>
-    {kind === 'projects' ? <ProjectsIcon /> : <CustomizeIcon />}
-    <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+    <Icon />
+    <span className="min-w-0 flex-1 truncate text-left">{DESTINATION.names[kind]}</span>
   </button>;
 }
 

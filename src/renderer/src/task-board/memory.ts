@@ -49,7 +49,7 @@ import { extensionOf, type AttachedKind } from '@shared/attached-files/kinds';
 import type { StorePress } from '@shared/store-host/host';
 import { receiptOf, refOfKey } from '@shared/task-board/presses';
 import { commentLine, declineLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine, type LineFile } from '@shared/task-board/lines';
-import type { BoardActLine, BoardActResult, BoardDeferVerdict, BoardDismissVerdict, BoardFile, BoardFileMissing, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import { deferralShown, type BoardActLine, type BoardActResult, type BoardDeferVerdict, type BoardDismissVerdict, type BoardFile, type BoardFileMissing, type BoardReopenVerdict, type BoardTask, type BoardUndeferStale, type BoardVerdict } from '@shared/task-board/model';
 
 /** Why a chosen file was not staged (K38): of no kind the board takes, past its bound, the store full, or anything else. */
 export type DraftRefusal = 'kind' | 'too-large' | 'full' | 'failed';
@@ -86,10 +86,11 @@ export interface TaskMemory {
   note: string; // the one field's text (K8): on a closed card, the reason for a Reopen (B6's K26)
   wake: boolean | null; // the box as the person left it, null while untouched
   files: readonly DraftFile[]; // B7: the files chosen for the next act, in the order chosen
+  day?: string; // H8 (T7): the day of a store's deferral the person took back, or that never arrived, which the menu's date field starts at
   queued: QueuedAct | null; // B7: an act pressed while some of its files were checked or attaching
   // `held` (B7's Y35): a line with files the connection cannot take now, kept unsent under its key until one can
   pending: { key: string; line: BoardActLine; state: 'sending' | 'not-sent' | 'held' } | null;
-  verdict: BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | BoardFileMissing | null; // what the door answered the last act, to be read
+  verdict: BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardUndeferStale | BoardDismissVerdict | BoardFileMissing | null; // what the door answered the last act, to be read
   // the last act the door did not apply, as the card says it (`actTrouble`): kept with the draft, so a card mounted anew
   // after an act sent while the person was elsewhere says what a card left open would have
   trouble: ActTrouble | null;
@@ -160,17 +161,19 @@ export type PressedAct = FileAct | 'reopen' | 'defer' | 'undefer' | 'dismiss';
  * comment carry the draft's staged files, and a line with none is the line of before B7 byte for byte. A defer (B8)
  * carries the note, `until` (the day chosen, or null for no date) and `wake`, and no file; an undefer names the task
  * alone. A dismiss (B8's M6) carries the revision and the note alone: no wake, there being nobody to tell, and no file.
+ * `names` (the hosted store's H8, T7): a defer and an undefer name the deferral `task` shows, or null for none.
  */
-export function press(memory: BoardMemory, task: BoardTask, act: PressedAct, key: string, wake: boolean | null, until: string | null = null, at = task.id): { memory: BoardMemory; line: BoardActLine } {
+export function press(memory: BoardMemory, task: BoardTask, act: PressedAct, key: string, wake: boolean | null, until: string | null = null, at = task.id, names = false): { memory: BoardMemory; line: BoardActLine } {
   const kept = taskMemory(memory, at);
   if (kept.pending !== null) return { memory: withTask(memory, at, { pending: { ...kept.pending, state: 'sending' } }), line: kept.pending.line };
+  const shown = names ? { deferral: deferralShown(task) } : {};
   const line =
     act === 'reopen'
       ? reopenLine({ key, task: task.id, revision: task.revision, text: kept.note })
       : act === 'defer'
-        ? deferLine({ key, task: task.id, revision: task.revision, text: kept.note, until, wake })
+        ? deferLine({ key, task: task.id, revision: task.revision, text: kept.note, until, wake, ...shown })
         : act === 'undefer'
-          ? undeferLine({ key, task: task.id })
+          ? undeferLine({ key, task: task.id, ...shown })
           : act === 'dismiss'
             ? dismissLine({ key, task: task.id, revision: task.revision, text: kept.note })
             : actLine(act, key, task.id, task.revision, kept.note, wake, lineFiles(kept));
@@ -189,12 +192,12 @@ const pendingAt = (memory: BoardMemory, key: string, at: string | undefined): st
 
 /**
  * The door's verdict for a key in an answered call: among the verdicts, a reopen's in `reopened` (B6's W12), a defer's
- * or an undefer's in `deferred` (B8's L15), or a dismiss's in `dismissed` (B8's L36).
+ * or an undefer's in `deferred` (B8's L15), an undefer's `stale` in `undeferStale` (H8's T7), or a dismiss's in `dismissed` (B8's L36).
  */
-export function verdictFor(result: BoardActResult, key: string): BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | undefined {
+export function verdictFor(result: BoardActResult, key: string): BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardUndeferStale | BoardDismissVerdict | undefined {
   if (!result.ok) return undefined;
   const ofKey = (candidate: { key: string }) => candidate.key === key;
-  return result.verdicts.find(ofKey) ?? result.reopened?.find(ofKey) ?? result.deferred?.find(ofKey) ?? result.dismissed?.find(ofKey);
+  return result.verdicts.find(ofKey) ?? result.reopened?.find(ofKey) ?? result.deferred?.find(ofKey) ?? result.undeferStale?.find(ofKey) ?? result.dismissed?.find(ofKey);
 }
 
 /**
@@ -400,7 +403,7 @@ export function recorded(memory: BoardMemory, key: string, at: string): BoardMem
   const { pending } = taskMemory(memory, at);
   if (pending?.key !== key) return memory;
   const { act } = pending.line;
-  const carried: Partial<TaskMemory> = act === 'undefer' || act === 'seen' ? {} : act === 'defer' || act === 'reopen' || act === 'dismiss' ? { note: '' } : { note: '', files: [] };
+  const carried: Partial<TaskMemory> = act === 'undefer' || act === 'seen' ? {} : act === 'defer' ? { note: '', day: undefined } : act === 'reopen' || act === 'dismiss' ? { note: '' } : { note: '', files: [] };
   return withTask(memory, at, { pending: null, verdict: null, trouble: null, ...carried });
 }
 
@@ -412,7 +415,7 @@ export function recorded(memory: BoardMemory, key: string, at: string): BoardMem
  * the field is empty and no act of the task holds it (none pending, sending or held, none queued for its files); where
  * not, it stays with the press's note on the card. Its files are not given back. A `closed`, and a reopen's `open`, add
  * K15's note, as a door's do. The hub's `cancelled` is the person's own act: where its note went back, or it carried
- * none, it is closed at once, and says nothing. A press whose line is still the task's pending one (its call to the
+ * none, it is closed at once, and says nothing; its deferral's day, and a `lost` one's, goes back to the menu's date field (H8's T7). A press whose line is still the task's pending one (its call to the
  * host not yet answered) is not folded until that claim is released; any other press is folded as it comes.
  */
 export function fold(memory: BoardMemory, mark: string, at: string, press: StorePress<BoardActLine>): BoardMemory {
@@ -429,8 +432,19 @@ export function fold(memory: BoardMemory, mark: string, at: string, press: Store
   if (verdict !== null && (verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open'))) return marked('folded');
   const text = line !== null && 'text' in line ? line.text : '';
   const back = text !== '' && kept.note === '' && kept.pending === null && kept.queued === null;
-  const given = back ? withTask(memory, at, { note: text }) : memory;
-  const next = verdict === null ? given : seconded(given, at, verdict);
   const cancelled = 'end' in standing && standing.end === 'cancelled';
+  const noted = back ? withTask(memory, at, { note: text }) : memory;
+  const given = line !== null && (cancelled || standing.state === 'lost') ? dayBack(noted, at, line) : noted;
+  const next = verdict === null ? given : seconded(given, at, verdict);
   return marked(cancelled && (back || text === '') ? 'closed' : 'folded', next);
+}
+
+/** The day of a deferral that was not made, back in the menu's date field; of any other line, nothing. */
+export const dayBack = (memory: BoardMemory, at: string, line: BoardActLine): BoardMemory => (line.act === 'defer' && line.until !== null ? withTask(memory, at, { day: line.until }) : memory);
+
+/** Takes out again what a `fold` gave the task `at` (`before` and `after`: the memory around it), where another window of
+ *  the surface had given it first; what the person has changed since stays. */
+export function unfold(memory: BoardMemory, mark: string, at: string, before: BoardMemory, after: BoardMemory): BoardMemory {
+  const [now, gave, had] = [memory, after, before].map((of) => taskMemory(of, at)) as [TaskMemory, TaskMemory, TaskMemory];
+  return closePress(withTask(memory, at, { ...(now.note === gave.note && { note: had.note }), ...(now.day === gave.day && { day: had.day }) }), mark);
 }

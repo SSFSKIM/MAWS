@@ -14,6 +14,10 @@
 // the revision the card showed, the note, the day (null for no date) and the wake choice, and the `undefer`, naming the
 // task alone. From the set's version 9 (M5, §43, §46), the human's `dismiss`, with the revision the card showed and the
 // note, and no wake and no files.
+//
+// The hosted store's H8 (T7; docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 4): from the set's version
+// 12 a `defer` and an `undefer` may name the deferral their card showed, null for none, written last and only where the
+// line has it, so a line without is byte for byte the line it was.
 import type * as z from 'zod';
 import { hasLoneSurrogate } from '@shared/sheet/text';
 import { BoardActLineSchema, BoardTellLineSchema, TELL_KEYS_MAX, type BoardActLine, type BoardTellLine } from './model';
@@ -51,14 +55,18 @@ export const seenLine = ({ key, task, seq }: Fields<'seen'>): Line<'seen'> => ({
  * reason (`""` for none); no wake. Sent only where a read on the present connection said the door takes one.
  */
 export const reopenLine = ({ key, task, revision, text }: Fields<'reopen'>): Line<'reopen'> => ({ v: 1, key, act: 'reopen', task, revision, text });
+// The deferral a line was drawn over, where it names one (null: none was shown), and nothing where it does not (H8)
+const deferralOf = (deferral: string | null | undefined): { deferral?: string | null } => (deferral === undefined ? {} : { deferral });
+
 /**
  * The human's Defer (the set's version 8; B8's §38), with the revision the card showed, the note (`""` for none), the day
  * it returns as YYYY-MM-DD or null for no date, and the wake choice (null: none shown). Whether the day has come is the
- * door's to say. Sent only where a read on the present connection said the service and the door take one (L16).
+ * door's to say. Sent only where a read on the present connection said the service and the door take one (L16). `deferral`:
+ * the model's `deferralShown`, given where `readNamesDeferral` says so, and always on a store's press.
  */
-export const deferLine = ({ key, task, revision, text, until, wake }: Fields<'defer'>): Line<'defer'> => ({ v: 1, key, act: 'defer', task, revision, text, until, wake });
-/** The human's Move to Open (the set's version 8): the task alone; there is nobody to tell. */
-export const undeferLine = ({ key, task }: Fields<'undefer'>): Line<'undefer'> => ({ v: 1, key, act: 'undefer', task });
+export const deferLine = ({ key, task, revision, text, until, wake, deferral }: Fields<'defer'>): Line<'defer'> => ({ v: 1, key, act: 'defer', task, revision, text, until, wake, ...deferralOf(deferral) });
+/** The human's Move to Open (the set's version 8): the task, and `deferral` as a Defer's; there is nobody to tell. */
+export const undeferLine = ({ key, task, deferral }: Fields<'undefer'>): Line<'undefer'> => ({ v: 1, key, act: 'undefer', task, ...deferralOf(deferral) });
 /**
  * The human's Dismiss (the set's version 9; B8's §43): an open task closed as done with nobody told, with the revision the
  * card showed and the note (`""` for none); no wake and no files. Sent only where a read on the present connection said
@@ -74,7 +82,7 @@ export const tellLine = (key: string, task: string, session: string, keys: reado
 
 /**
  * The compact text a line is sent as, its members in B1's §3 order (B6's §23 for a reopen; B7's §29 for a line's files,
- * after `wake` and only where there are some; B8's §38 for a defer and an undefer, §43 for a dismiss) whatever order the
+ * after `wake` and only where there are some; B8's §38 for a defer and an undefer, whose `deferral` is last; §43 for a dismiss) whatever order the
  * object holds them in: a surface's eight acts, and the waker's `tell`.
  */
 export function lineText(line: BoardActLine | BoardTellLine): string {
@@ -91,9 +99,9 @@ export function lineText(line: BoardActLine | BoardTellLine): string {
     case 'reopen':
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text });
     case 'defer':
-      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text, until: line.until, wake: line.wake });
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text, until: line.until, wake: line.wake, ...deferralOf(line.deferral) });
     case 'undefer':
-      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task });
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, ...deferralOf(line.deferral) });
     case 'dismiss':
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text });
   }

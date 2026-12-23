@@ -29,7 +29,7 @@ export type SheetHostDeps = {
   client: Pick<StoreClient, 'fileBytes'>;
   frames: Pick<SealedFrameHost, 'frame'>; // C9: an option's HTML preview runs on the frame host, as a task's block does
   by: SheetBy;
-  openLink: (url: string) => void;
+  openLink: (url: string, options?: { external?: boolean }) => void;
   /** Whether a closed `mermaid` fence of an agent's text draws as a diagram on this surface (S19). */
   diagrams: boolean;
   log: (line: string, error?: unknown) => void;

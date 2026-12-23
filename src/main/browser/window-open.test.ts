@@ -106,8 +106,8 @@ describe('attachWindowOpen: the handler on the page', () => {
     expect(child.close).toHaveBeenCalledTimes(1);
   });
 
-  // A link opened with a modifier (⌘-click, ⇧-click) reaches the handler through Electron's `-new-window` path, where
-  // Chromium makes no child: `createWindow` has no webContents and must open the page itself (the e2e's ⌘-click).
+  // Before Electron 44.9.0 a link opened with a modifier (⌘-click, ⇧-click) brought no child: `createWindow` had no
+  // webContents and had to open the page itself. Since then it brings one, adopted as above (the e2e's ⌘-click).
   it('with no child from Chromium, a new tab of the opener\'s session and partition loads the URL, selected but for a background tab', () => {
     const h = harness('in-app', false, 'persist:maws-chrome-work');
     h.entry.input.lastActivationAt = NOW;

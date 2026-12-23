@@ -126,6 +126,14 @@ export const standingWords = (press: Extract<DrawnPress, { is: 'open' }>, mac: s
 /** A done, a decline or a dismissal that waits holds the card's closing acts (KS5); any other is a line of its history. */
 export const closesTask = (line: BoardActLine): boolean => line.act === 'done' || line.act === 'decline' || line.act === 'dismiss';
 
+/** H8 (T7): whether a task's press withholds Defer and Move to Open from its card: a deferral or a Move to Open that is out,
+ *  or applied and not yet in the copy (`drawn`), since a second would name the same deferral the copy shows, and lose to
+ *  the first. An open press whose line is not held may be either. */
+export function holdsDeferral({ lines, standing: { state } }: StorePress<BoardActLine>, drawn: DrawnPress | null): boolean {
+  if (drawn === null) return (lines?.[0] ?? null) === null && (state === 'waiting' || state === 'handed' || state === 'unknown');
+  return drawn.is !== 'not-applied' && (drawn.line.act === 'defer' || drawn.line.act === 'undefer');
+}
+
 /** The act a line is, as the card's buttons name it. */
 export function actWord(line: BoardActLine): string {
   switch (line.act) {

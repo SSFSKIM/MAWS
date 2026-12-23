@@ -8,9 +8,9 @@ import { machineOf } from '@shared/machine/address';
 import { machineKey, type OrgKey } from '@shared/machine/org-key';
 import type { MachineRef } from '@shared/machine/ref';
 import { heldLine, isActionable, waitingItem, type NeedsYouRow } from '../attention/derive';
-import { glyphFor, isTaskGlyph, wordGlyph } from '../attention/glyph';
+import { glyphFor, IN_BACKGROUND, isTaskGlyph, wordGlyph } from '../attention/glyph';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
-import { isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
+import { isInBackground, isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
 import { machineOfRow, machineOrder } from '../stores/org-projects';
 import type { ListedSession } from '../stores/sessions';
 
@@ -119,10 +119,13 @@ export function cardActivity(record: SessionRecord, digest: SessionDigest | null
     case 'exited':
       return 'Done';
   }
-  return null;
+  return isInBackground(digest) ? IN_BACKGROUND : null;
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** The agents that run, the ones that wait on work of their own among them. */
+export const agentsOf = (digest: SessionDigest | undefined): number => (digest?.childAgents.active ?? 0) + (digest?.background?.waiting ?? 0);
 
 // A card's facts (§5.2): context, cost since the human last looked, running child agents; each only when known. The word
 // cut (W110): no footer draws them; they are the card's tooltip and description.
@@ -131,7 +134,8 @@ export function cardFacts(digest: SessionDigest | null): string[] {
   const parts: string[] = [];
   if (digest.context) parts.push(`ctx ${Math.round(digest.context.percent)}%`);
   if (digest.cost) parts.push(`$${digest.cost.sinceSeenUsd.toFixed(2)} since seen`);
-  if (digest.childAgents.active > 0) parts.push(plural(digest.childAgents.active, 'agent'));
+  const agents = agentsOf(digest);
+  if (agents > 0) parts.push(plural(agents, 'agent'));
   return parts;
 }
 

@@ -111,7 +111,7 @@ describe('a link', () => {
 
 describe('the author colours', () => {
   it('are app tokens defined for both themes, one per AUTHOR_COLORS entry', () => {
-    const [light, dark] = tokensCss.split('[data-theme="dark"]');
+    const [light, dark] = tokensCss.split(':root[data-theme="dark"]');
     for (const color of AUTHOR_COLORS) {
       expect(light).toMatch(new RegExp(`${color}:\\s*[^;]+;`));
       expect(dark).toMatch(new RegExp(`${color}:\\s*[^;]+;`));

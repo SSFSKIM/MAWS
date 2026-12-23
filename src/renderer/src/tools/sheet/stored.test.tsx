@@ -56,7 +56,7 @@ beforeEach(() => {
   resetSheetStore();
   useNotices.setState({ notices: [] });
   registerPanelTool(sheetTool);
-  fake = fakeClient({ 'org.store.told': undefined, 'org.store.cancel': undefined, 'org.store.again': undefined, 'org.store.note': undefined });
+  fake = fakeClient({ 'org.store.told': true, 'org.store.cancel': undefined, 'org.store.again': undefined, 'org.store.note': undefined });
   n = 1;
   offs = [connectSheets(fake.client), connectOtherMacs(fake.client, { visible: () => true, watchVisibility: () => () => {} }), connectSheetRefusals({ visible: () => true, watchVisibility: () => () => {} })];
 });
@@ -101,7 +101,7 @@ describe('a question of a Mac that is offline', () => {
     await main([asked('q1'), asked('q2')], [{ session: S, row: ROW }]);
     mountTool();
     expect(cards()).toEqual(['q1', 'q2']);
-    expect(screen.getByText(/studio · copy from/)).toBeTruthy();
+    expect(screen.getByText(/^studio is offline · as of \d+m ago$/)).toBeTruthy();
     draft('q1');
     fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
     await settle();
@@ -279,6 +279,84 @@ describe('a Send that was not applied is told once', () => {
     await settle();
     expect(memoryOf().drafts.get('q1')).toMatchObject({ picks: ['Yes'], text: 'and soon' });
     expect(memoryOf().acts).toEqual([]);
+  });
+
+  it('taken back, its words are in one window alone: the one main heard second takes them out again, unless they were edited', async () => {
+    for (const edited of [false, true]) {
+      resetSheetStore();
+      const fate = { key: `press-${edited}`, state: 'answered' as const, at: ago(0), end: 'cancelled' as const };
+      const invoke = fake.client.invoke;
+      let first!: (value: { ok: true; value: boolean }) => void;
+      const answered = new Promise((resolve) => (first = resolve));
+      vi.spyOn(fake.client, 'invoke').mockImplementation(((name: string, ...rest: unknown[]) => (name === 'org.store.told' ? answered : (invoke as (...args: unknown[]) => unknown)(name, ...rest))) as never);
+      if (!edited) await held([questionRead(S, { open: ['q1'] })]);
+      await changed({ untold: [act1({ press: `press-${edited}`, fate })] });
+      await main([asked('q1')], [{ session: S, row: ROW }]);
+      mountTool();
+      await settle();
+      expect(memoryOf().drafts.get('q1')).toMatchObject({ picks: ['Yes'], text: 'and soon' });
+      if (edited) draft('q1', ['No']);
+      await act(async () => first({ ok: true, value: false }));
+      expect(memoryOf().drafts.get('q1')?.picks).toEqual(edited ? ['No'] : undefined);
+      expect(memoryOf().acts).toEqual([]);
+      vi.restoreAllMocks();
+      cleanup();
+    }
+  });
+
+  it('taken back here with another answer in the field: the field keeps it, and a note shows the one that was sent', async () => {
+    draft('q1', ['No']);
+    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), end: 'cancelled' as const };
+    await held([questionRead(S, { open: ['q1'] })], { untold: [act1({ fate })] });
+    await main([asked('q1')], [{ session: S, row: ROW }]);
+    mountTool();
+    await settle();
+    expect(memoryOf().drafts.get('q1')).toMatchObject({ picks: ['No'] });
+    const note = screen.getByRole('status');
+    expect(note.textContent).toContain(W.notApplied.takenBack);
+    expect(note.textContent).toContain('and soon');
+    fireEvent.click(within(note).getByRole('button', { name: SHEET_WORDS.closeNote }));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it.each([
+    ['receipt', { receipt: { sheet: 'set-adrift' }, verdicts: {} }],
+    ['verdict', { receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'line-0001-0001': { verdict: 'put-off', id: 'q1', kind: 'answer', at: ago(0) } } }],
+  ])('with a %s this version cannot read: a notice says so, and the question can be answered, the words in its field', async (_, answer) => {
+    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), ...answer };
+    await held([questionRead(S, { open: ['q1'] })], { untold: [act1({ fate })] });
+    expect(toasts()[0]).toMatch(/^studio replied to your answer from yesterday on “Header q1”, and this version cannot read the reply\.$/);
+    await main([asked('q1')], [{ session: S, row: ROW }]);
+    mountTool();
+    await settle();
+    expect(memoryOf().drafts.get('q1')).toMatchObject({ text: 'and soon' });
+    expect(screen.getByRole('button', { name: 'Send 1 answer' })).toBeTruthy();
+  });
+
+  it('waits while notices are held, and is told at the hold’s end with its words, though its sheet was drawn meanwhile', async () => {
+    const release = useNotices.getState().holdToasts();
+    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'line-0001-0001': { verdict: 'stale', id: 'q1', kind: 'answer', at: ago(0), current: 2 } } };
+    await held([questionRead(S, { open: ['q1'] })], { machines: [machine([{ key: 'press-0001', record: S, recorded: ago(MIN), lines: act1().lines, standing: fate, mine: true }])], untold: [act1({ fate })] });
+    await main([asked('q1')], [{ session: S, row: ROW }]);
+    mountTool();
+    await settle();
+    expect(fake.invoked('org.store.told')).toEqual([]);
+    await act(async () => release());
+    await settle();
+    expect(toasts()).toHaveLength(1);
+    expect(fake.invoked('org.store.told')).toEqual([{ press: 'press-0001' }]);
+    expect(memoryOf().drafts.get('q1')).toMatchObject({ picks: ['Yes'], text: 'and soon' });
+  });
+
+  it('is not told again by a window that opens after: neither a notice nor a note', async () => {
+    const lines = act1().lines;
+    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'line-0001-0001': { verdict: 'closed', id: 'q1', kind: 'answer', at: ago(0), how: 'answered' } } };
+    await held([questionRead(S, { open: ['q2'] })], { machines: [machine([{ key: 'press-0001', record: S, recorded: ago(MIN), lines, standing: fate }])] });
+    await main([asked('q2')], [{ session: S, row: ROW }]);
+    mountTool();
+    await settle();
+    expect(toasts()).toEqual([]);
+    expect(screen.queryByText(W.notApplied.closed('studio'))).toBeNull();
   });
 
   it('on a question answered there meanwhile, the note shows the answer that was sent', async () => {

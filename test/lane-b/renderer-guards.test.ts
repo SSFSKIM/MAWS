@@ -80,6 +80,8 @@ const GUARDED_ELSEWHERE: Readonly<Record<string, Entries>> = {
     commands: ['session.ui.press', 'session.ui.input', 'session.ui.select', 'session.ui.focus', 'session.ui.scroll'],
     guard: 'a mod’s drawn tree acts; engine-surface/registry.ts reads the helper and draws no tree for a session on another machine',
   },
+  'engine-surface/client-frames.ts': { commands: ['session.ui.clientModule'], guard: 'as engine-surface/actions.ts: a mod’s live drawing stands in a tree it drew (the mod client repair’s U5)' },
+  'engine-surface/client-instance.ts': { commands: ['session.ui.clientPress', 'session.ui.clientMessage', 'session.ui.clientFault'], guard: 'as engine-surface/client-frames.ts' },
   'sessions/thread-standing.ts': { commands: ['session.launch', 'session.start', 'session.takeOver'], guard: 'names the launches the command client’s guard rules on (the Peers spec, M3); issues none' },
   'app/supervisor-notices.ts': { commands: ['session.start', 'session.takeOver', 'session.launch'], guard: 'names commands to recognise their refusals; issues none' },
   'tools/code/viewer/ExternalRow.tsx': {

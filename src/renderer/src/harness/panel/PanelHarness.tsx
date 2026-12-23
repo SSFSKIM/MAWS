@@ -247,7 +247,7 @@ export function PanelHarness() {
         <Controls />
         <DebugStrip hidden={geometry.sidebar === 0} />
         <main data-region="main" aria-label="Main" inert={geometry.mainHidden} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 overflow-hidden text-ui text-fg-muted">
-          <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center" style={cards && room >= 960 ? { paddingRight: 304 } : undefined}>
+          <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center" style={cards && room >= 960 ? { paddingRight: 296 } : undefined}>
             {/* C8c: real file/diff slots or the loaded transcript, else the harness session’s title. */}
             <CodeHarnessBlock fallback={<MainTitle />} />
           </div>

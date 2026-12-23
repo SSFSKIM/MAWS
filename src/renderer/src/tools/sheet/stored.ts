@@ -55,7 +55,12 @@ export const refusedPress = (act: StoreUntold): StorePress<SheetLine> => ({ key:
 
 /** The record's presses, less those its Mac's link ended, those told as not applied among them with their lines. */
 function pressesOf(all: readonly StorePress<SheetLine>[], machine: string, record: string): StorePress<SheetLine>[] {
-  const mine = all.filter((press) => press.record === record && press.over !== true);
+  // One answered that this window did not tell was told by another window or in an earlier run, is another device's, or
+  // waits to be told, with its words, by ./not-applied.ts: its verdicts say what the copy lags by, and make no note here.
+  const mine = all.flatMap((press) => {
+    if (press.record !== record || press.over === true) return [];
+    return [press.standing.state === 'answered' && !refused.has(press.key) ? { ...press, quiet: true as const } : press];
+  });
   const kept = [...refused.values()].filter((act) => act.machine === machine && act.record === record);
   if (kept.length === 0) return mine;
   const lines = new Map(kept.map((act) => [act.press, act]));

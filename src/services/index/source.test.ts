@@ -8,7 +8,7 @@ import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
-import { TRIAGE_MINOR, UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
 import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
 import type { CommandName, CommandResult, EventName, EventPayload, HostState } from '@shared/ipc/schema';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
@@ -173,11 +173,17 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     await until(() => expect(fake.names()).toContain('fs.state'));
     expect(running.triageCapable()).toBe(true);
     expect(known()).toEqual(new Map([[read.sessionId, 100], [older.sessionId, -1], [unread.sessionId, -1]]));
-    fake.host.peer = () => ({ major: 3, minor: TRIAGE_MINOR - 1, build: 'earlier', capabilities: [] });
+    fake.host.peer = () => ({ major: 3, minor: 99, build: 'earlier', capabilities: [] });
     fake.stream();
     await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(2));
     expect([...known().values()]).toEqual([100, 100, 100]);
     expect(running.triageCapable()).toBe(false);
+    // the name says it, whatever the number of the build
+    fake.host.peer = () => ({ major: 3, minor: 88, build: 'another branch', capabilities: ['host.sessionFacts'] });
+    fake.stream();
+    await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(3));
+    expect([...known().values()]).toEqual([100, -1, -1]);
+    expect(running.triageCapable()).toBe(true);
   });
 
   it('puts the facts of the person on the record while they are of its transcript', () => {
@@ -971,6 +977,13 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     fake.fire('fs.sessionChanged', { summary: { ...found, size: found.size + 10 }, appSessionId: record.appId }); // a later record's re-seed keeps it
     await applied();
     expect(last()).toMatchObject({ phase: 'waiting', pendingRequests: 1 });
+    // the turn over, what it left running: the engine's record of the process says so, and says when that ends
+    src.setBridged(record.appId, { running: false, pending: 0, tool: null });
+    expect(last()).not.toHaveProperty('background');
+    fake.fire('fs.heldChanged', { sessionId: found.sessionId, appSessionId: record.appId, held: { state: 'shell', since: null, what: null } });
+    expect(last()).toMatchObject({ phase: 'idle', background: { waiting: 0 } });
+    fake.fire('fs.heldChanged', { sessionId: found.sessionId, appSessionId: record.appId, held: { state: 'idle', since: null, what: null } });
+    expect(last()).not.toHaveProperty('background');
     src.setBridged(record.appId, null);
     expect(last()).toMatchObject({ phase: 'foreign', activity: null, pendingRequests: 0 });
     index.sessions.applyEngineStatus(record.appId, { holder: { kind: 'self' } });
@@ -989,6 +1002,23 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     fake.fire('fs.sessionRemoved', { sessionId: s.sessionId, appSessionId: appId });
     expect(index.sessions.get(appId)).toMatchObject({ archived: true });
     await until(() => expect(events('session.changed').at(-1)).toMatchObject({ record: { appId, archived: true } }));
+  });
+
+  it('keeps the pull requests a status says the session created: both of one turn, after a restart, its branch gone and archived', async () => {
+    const { record } = index.sessions.createForLaunch({ directory: '/x', additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null } });
+    const fake = scriptedHost();
+    begin(fake.host);
+    const created = [{ repository: 'o/r', number: 7, at: 't1' }, { repository: 'o/r', number: 8, at: 't1' }];
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { created }) });
+    expect(index.sessions.get(record.appId)?.pullRequests).toEqual(created);
+    // the next process of the session knows nothing of them, and a later one adds its own
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { launchId: 'L2', published: { url: 'https://github.com/o/r/pull/9', action: 'edited', at: 't2' } }) });
+    fake.fire('session.status', { appSessionId: record.appId, status: status(record.appId, { launchId: 'L3', created: [{ repository: 'O/R', number: 8, at: 't3' }, { repository: 'o/other', number: 8, at: 't3' }] }) });
+    index.sessions.update(record.appId, { archived: true });
+    stop!(); // the source writes to the index until it is told
+    index.close();
+    index = new Index(join(dir.path, 'index.sqlite'));
+    expect(index.sessions.get(record.appId)).toMatchObject({ archived: true, pullRequests: [...created, { repository: 'o/other', number: 8, at: 't3' }] });
   });
 
   it('a session.status event for a bound app id updates the engine id, holder and gateway through applyEngineStatus, and binds the host', async () => {

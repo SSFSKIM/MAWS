@@ -23,7 +23,9 @@
 // continuation only decides where a transcript lands before a second row is made, and two rows that exist stay two.
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
+import * as z from 'zod';
 import type { AppSessionId, MessageUuid, ProjectId, SessionId } from '@shared/graph/ids';
+import { CreatedPullSchema, withCreated, type CreatedPull } from '@shared/graph/pull-request';
 import type { LaunchedBy, Lineage, SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import { inChatFolder } from '@shared/machine/chat-folder';
@@ -106,6 +108,7 @@ interface SessionRow {
   agent_folder?: string | null;
   maws_tools?: string | null; // board ticket 421 (an added column): the set of MAWS's tools its launch served, JSON; null at the full set
   person_facts?: string | null; // an added column: `PersonFacts` with the size and mtime it was read at, JSON
+  pull_requests?: string | null; // an added column: the pull requests it created, JSON
   described_session_id?: string | null; // board 940 (an added column): the transcript the facts describe, while not the engine id's
 }
 
@@ -313,10 +316,22 @@ function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = [], hel
     ...factsOf(row), // UX wave U8c-2: each fact only while its stamp is the row's size and mtime
     ...(continuedFrom.length > 0 && { continuedFrom: [...continuedFrom] }), // board 940
     ...personOf(row),
+    ...pullRequestsOf(row),
     ...(held !== undefined && (holder.kind === 'terminal' || holder.kind === 'background_job') && { held }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+const CreatedPullsSchema = z.array(CreatedPullSchema).min(1);
+function pullRequestsOf(row: Pick<SessionRow, 'pull_requests'>): { pullRequests?: CreatedPull[] } {
+  if (typeof row.pull_requests !== 'string') return {};
+  try {
+    const pulls = CreatedPullsSchema.safeParse(JSON.parse(row.pull_requests));
+    return pulls.success ? { pullRequests: pulls.data } : {};
+  } catch {
+    return {};
+  }
 }
 
 // Board ticket 421: a row's set of MAWS's tools; a value that is no set (written by no build) reads as none, the full set,
@@ -765,6 +780,16 @@ export class SessionStore {
       }
       if (this.write(this.row(appId), values)) this.changed(appId, 'live');
       return this.requireRecord(appId);
+    });
+  }
+
+  // The pull requests a status says the session created: those the row lacks are added, and nothing ever takes one out.
+  addPullRequests(appId: AppSessionId, created: readonly CreatedPull[]): void {
+    this.db.transaction(() => {
+      const existing = this.row(appId);
+      const kept = pullRequestsOf(existing).pullRequests ?? [];
+      const all = withCreated(kept, created);
+      if (all !== kept && this.write(existing, { pull_requests: JSON.stringify(all) })) this.changed(appId, 'live');
     });
   }
 

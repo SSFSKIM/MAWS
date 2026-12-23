@@ -10,7 +10,7 @@ import { URL, fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./electron-prefetch.mjs', import.meta.url));
 const postinstall = fileURLToPath(new URL('./postinstall.mjs', import.meta.url));
-const hash = createHash('sha256').update('https://github.com/electron/electron/releases/download/v44.4.5').digest('hex');
+const hash = createHash('sha256').update('https://github.com/electron/electron/releases/download/v44.13.3').digest('hex');
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'electron-prefetch-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -33,9 +33,9 @@ test('prefetch uses the Electron v5 cache key and reuses a cached zip without th
   const f = fixture(t);
   const first = f.run();
   assert.equal(first.status, 0, first.stderr);
-  assert.equal(readFileSync(join(f.cache, hash, 'electron-v44.4.5-linux-x64.zip'), 'utf8'), 'zip bytes');
+  assert.equal(readFileSync(join(f.cache, hash, 'electron-v44.13.3-linux-x64.zip'), 'utf8'), 'zip bytes');
   const calls = readFileSync(f.log, 'utf8');
-  assert.match(calls, /https:\/\/github.com\/electron\/electron\/releases\/download\/v44.4.5\/electron-v44.4.5-linux-x64.zip/);
+  assert.match(calls, /https:\/\/github.com\/electron\/electron\/releases\/download\/v44.13.3\/electron-v44.13.3-linux-x64.zip/);
   const second = f.run(script, { NO_NETWORK: '1' });
   assert.equal(second.status, 0, second.stderr);
   assert.equal(readFileSync(f.log, 'utf8'), calls);
@@ -45,7 +45,7 @@ test('postinstall primes the cache before starting the installer', (t) => {
   const f = fixture(t);
   const r = f.run(postinstall);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(readFileSync(join(f.cache, hash, 'electron-v44.4.5-linux-x64.zip'), 'utf8'), 'zip bytes');
+  assert.equal(readFileSync(join(f.cache, hash, 'electron-v44.13.3-linux-x64.zip'), 'utf8'), 'zip bytes');
   assert.match(readFileSync(f.log, 'utf8'), /https:\/\/github.com[^\n]+\ninstaller\n$/);
 });
 
@@ -67,7 +67,7 @@ for (const entry of [script, postinstall]) {
     const f = fixture(t);
     const electron = join(f.dir, 'node_modules/electron');
     mkdirSync(join(electron, 'dist'), { recursive: true });
-    writeFileSync(join(electron, 'dist/version'), '44.4.5');
+    writeFileSync(join(electron, 'dist/version'), '44.13.3');
     writeFileSync(join(electron, 'path.txt'), 'electron');
     writeFileSync(join(electron, 'dist/electron'), 'installed binary');
     const r = f.run(entry, { NO_NETWORK: '1' });
@@ -81,7 +81,7 @@ for (const damage of ['version', 'path', 'binary']) {
     const f = fixture(t);
     const electron = join(f.dir, 'node_modules/electron');
     mkdirSync(join(electron, 'dist'), { recursive: true });
-    writeFileSync(join(electron, 'dist/version'), damage === 'version' ? '43.0.0' : '44.4.5');
+    writeFileSync(join(electron, 'dist/version'), damage === 'version' ? '43.0.0' : '44.13.3');
     writeFileSync(join(electron, 'path.txt'), damage === 'path' ? 'wrong' : 'electron');
     if (damage !== 'binary') writeFileSync(join(electron, 'dist/electron'), 'installed binary');
     const r = f.run(postinstall, { NO_NETWORK: '1' });
@@ -95,7 +95,7 @@ test('the installed check matches Electron’s platform path, v-prefixed version
   const f = fixture(t);
   const electron = join(f.dir, 'node_modules/electron');
   mkdirSync(join(electron, 'dist'), { recursive: true });
-  writeFileSync(join(electron, 'dist/version'), 'v44.4.5');
+  writeFileSync(join(electron, 'dist/version'), 'v44.13.3');
   writeFileSync(join(electron, 'path.txt'), 'Electron.app/Contents/MacOS/Electron');
   const override = join(f.dir, 'custom-dist');
   mkdirSync(override);

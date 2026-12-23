@@ -163,6 +163,14 @@ describe('behindLine (KS3, S9)', () => {
     expect(line?.exact).toBeTruthy();
   });
 
+  it('says that the Mac is offline, and since when, where the surface knows it', () => {
+    const at = (since: string | null) => behindLine(copy({ heard: ago(0), listed: ago(3 * 3_600_000), reachable: { since } }), 'studio', now)?.text;
+    expect(at(ago(2 * 3_600_000))).toBe('studio is offline · as of 2h ago');
+    expect(at(ago(30_000))).toBe('studio is offline · as of just now');
+    expect(at(null)).toBe('studio is offline');
+    expect(behindLine(copy({ heard: ago(3_600_000), listed: ago(3_600_000), reachable: true }), 'studio', now)).toBeNull();
+  });
+
   it('is behind past the bound and not at it', () => {
     expect(behindLine(copy({ heard: ago(10 * 60_000), listed: ago(30_000) }), 'studio', now)).toBeNull();
     expect(behindLine(copy({ heard: ago(10 * 60_000 + 1), listed: ago(30_000) }), 'studio', now)?.text).toBe(W.copyJustNow('studio'));
