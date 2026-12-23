@@ -24,6 +24,7 @@ import { CONNECTORS } from './connectors/copy';
 import { heard, resetSignIns } from './connectors/sign-in';
 import { useCustomizeProject } from './open';
 import { useCustomizePage } from './page';
+import { accessibleText } from '../test-support/accessible-text';
 import { showing } from '../test-support/spaces';
 
 const A = at('project-quay' as ProjectId);
@@ -227,9 +228,9 @@ describe('My items, All', () => {
       mountCustomize({ view: 'mine', show: 'all' });
       await drawn();
       const row = (selector: string) => {
-        const [line, ...under] = [...list().querySelector(`${selector} [data-narrow-row]`)!.children].filter((element) => element.textContent !== '');
+        const [line, ...under] = [...list().querySelector(`${selector} [data-narrow-row]`)!.children].filter((element) => accessibleText(element) !== '');
         const end = line!.lastElementChild!.querySelector('button');
-        return [line!.textContent, end?.getAttribute('aria-label') ?? null, ...under.map((element) => element.textContent)];
+        return [accessibleText(line!), end?.getAttribute('aria-label') ?? null, ...under.map(accessibleText)];
       };
       expect(row('[data-plugin-row="buoy-log@harbour-market"]')).toEqual(['Buoy logPlugin', 'Enable Buoy log', '1.0.0']);
       expect(row('[data-mod-row]')).toEqual(['To-humanBuilt inMod', expect.stringContaining('To-human'), 'Version 1']);
