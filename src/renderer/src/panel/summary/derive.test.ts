@@ -4,7 +4,7 @@ import { loadSyntheticJournal } from '../../../../../test/support/fixtures';
 import { applyEvents, createState, turnActivity, type TurnActivity, type TurnId } from '../../transcript';
 import { journalToEvents } from '../../transcript/dev/journal';
 import { useTranscriptStore } from '../../stores/transcript';
-import { absolutePath, changeLine, displayPath, githubUrl, pushState, sourcesOf } from './derive';
+import { absolutePath, changeLine, displayPath, githubUrl, pathParts, pushState, sourcesOf } from './derive';
 
 const file = (path: string, over: Partial<GitFileStatus> = {}): GitFileStatus => ({ path, oldPath: null, index: '.', worktree: 'M', untracked: false, ...over });
 const status = (over: Partial<GitStatus> = {}): GitStatus => ({
@@ -132,6 +132,14 @@ describe('summary derivations', () => {
       expect(absolutePath('/w/repo/a.ts', '/w/repo')).toBe('/w/repo/a.ts');
       expect(absolutePath('src', '/w/repo')).toBe('/w/repo/src');
       expect(absolutePath('src', '/w/repo/')).toBe('/w/repo/src');
+    });
+
+    it('says a file by its name and its folder apart, the folder within the session’s where it lies there', () => {
+      expect(pathParts('/w/repo/docs/charter.md', '/w/repo')).toEqual({ name: 'charter.md', folder: 'docs' });
+      expect(pathParts('/w/other/jobs/a1/report.md', '/w/repo')).toEqual({ name: 'report.md', folder: '/w/other/jobs/a1' });
+      expect(pathParts('/w/repo/readme.md', '/w/repo')).toEqual({ name: 'readme.md', folder: null });
+      expect(pathParts('src/util/', '/w/repo')).toEqual({ name: 'util', folder: 'src' });
+      expect(pathParts('/hosts', '/w/repo')).toEqual({ name: 'hosts', folder: '/' });
     });
   });
 

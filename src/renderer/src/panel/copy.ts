@@ -102,7 +102,7 @@ export const SUMMARY_COPY = {
   noRecord: {
     reading: (machine: string) => `Reading its details from ${machine}.`,
     away: (machine: string) => `Its details come back when ${machine} does.`,
-    'too-old': (machine: string) => `MAWS on ${machine} is too old to send this session’s files, changes and tasks. Update it there to see them here.`,
+    'too-old': (machine: string) => `MAWS on ${machine} is too old to send this session’s files, changes and steps. Update it there to see them here.`,
     'no-access': (machine: string) => `You can’t see this session’s files on ${machine}.`,
     'not-known': (machine: string) => `MAWS on ${machine} has not found this session yet.`,
     failed: (machine: string) => `${machine} could not say which files this session works in. Asking again.`,

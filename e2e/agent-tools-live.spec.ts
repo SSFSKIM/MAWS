@@ -932,7 +932,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
       const st = await s.status();
       const tools = s.after(from).filter((e) => e.kind === 'tool.use' && e.agentId === null).map((e) => e.toolName);
       // the UX wave's U8b: the heading is `Tasks`; the list's three are its open rows and its completed fold
-      await expect.poll(() => probe(page, (p) => ({ heading: p.background().tasks.heading, total: p.background().tasks.rows.length + p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Tasks', total: 3 });
+      await expect.poll(() => probe(page, (p) => ({ heading: p.background().tasks.heading, total: p.background().tasks.rows.length + p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Steps', total: 3 });
       const tasks = await probe(page, (p) => p.background().tasks);
       const dir = join(config, 'tasks', (st.taskListId ?? '').replace(/[^A-Za-z0-9_-]/g, '-'));
       note('ix.list', { taskListId: st.taskListId, tools, tasks, onDisk: existsSync(dir) ? readdirSync(dir) : null });
@@ -965,7 +965,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
         const drill = await probe(p2, (p) => p.subagents().drillIn);
         await openSurface(p2, 'Background');
         // The UX wave's U8b: the Tasks section is drawn only while the list holds a task, which step ix made.
-        if (STEPS.has('ix')) await expect.poll(() => probe(p2, (p) => p.background().tasks.heading), { timeout: 20_000 }).toBe('Tasks');
+        if (STEPS.has('ix')) await expect.poll(() => probe(p2, (p) => p.background().tasks.heading), { timeout: 20_000 }).toBe('Steps');
         // The runs step (v) leaves this session's two workflow runs on disk: under Done (U8b), with nothing running.
         if (STEPS.has('v')) await expect.poll(() => probe(p2, (p) => p.background().headings.join(' | ')), { timeout: 20_000 }).toMatch(/Done 2 · 2 workflows/);
         const bg = await probe(p2, (p) => p.background());
@@ -990,7 +990,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
           const empty = await probe(p2, (p) => p.background().tasks);
           await s2.send('Create two tasks with TaskCreate, one call each: "Override one", "Override two". Reply OK.');
           await s2.idle(240_000);
-          await expect.poll(() => probe(p2, (p) => ({ heading: p.background().tasks.heading, rows: p.background().tasks.rows.length, earlier: p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Tasks', rows: 2, earlier: 0 });
+          await expect.poll(() => probe(p2, (p) => ({ heading: p.background().tasks.heading, rows: p.background().tasks.rows.length, earlier: p.background().tasks.earlier })), { timeout: 15_000 }).toEqual({ heading: 'Steps', rows: 2, earlier: 0 });
           const tasks = await probe(p2, (p) => p.background().tasks);
           const dir = join(config, 'tasks', TASK_LIST_OVERRIDE);
           note('ix.override', { taskListId: st.taskListId, before: empty, after: tasks, onDisk: existsSync(dir) ? readdirSync(dir) : null });

@@ -518,7 +518,7 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
     // Background tasks is the tool's name (was Background work); the word cut (T152, T153) names it Background, and
     // Subagents Agents. This page registers no Artifacts tool.
     await surfaceRow(panel.page).getByRole('button', { name: 'More surfaces', exact: true }).click();
-    await expect(panel.page.getByRole('menuitem')).toHaveText(['Agents', 'Background', 'Tasks', 'Session info', 'Stub']);
+    await expect(panel.page.getByRole('menuitem')).toHaveText(['Agents', 'Background', 'Steps', 'Session info', 'Stub']);
     await panel.page.keyboard.press('Escape');
     await openSurface(panel.page, 'Terminal');
     const terminal = (await panel.tabs()).find((tab) => tab.toolId === 'terminal');
@@ -1294,7 +1294,7 @@ test.describe('the product host over a scenario derived from C5’s records', ()
       // Agents and Background). The question sheet's C3 M4 (S12): the session's Sheet is offered here like any tool, and so
       // is Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6).
       // The sidebar's pages stand after them, the task board's while it is on.
-      expect((await page.getByRole('menuitem').allTextContents()).filter((name) => name !== 'Tasks for you').sort()).toEqual(['Agents', 'Peers', 'Background', 'Session info', 'Tasks', 'Source control', 'Side', 'Artifacts', 'Sheet', 'Session actions', 'Projects', 'Pull requests', 'All artifacts', 'Customize'].sort());
+      expect((await page.getByRole('menuitem').allTextContents()).filter((name) => name !== 'Tasks for you').sort()).toEqual(['Agents', 'Peers', 'Background', 'Session info', 'Steps', 'Source control', 'Side', 'Artifacts', 'Sheet', 'Session actions', 'Projects', 'Pull requests', 'All artifacts', 'Customize'].sort());
       await page.keyboard.press('Escape');
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
     });

@@ -8,7 +8,7 @@ import { Icon } from '../../app/IconButton';
 import { useTranscriptStore } from '../../stores/transcript';
 import type { TurnActivity } from '../../transcript';
 import { SUMMARY_COPY } from '../copy';
-import { absolutePath, displayPath, sourcesOf, type Source } from './derive';
+import { absolutePath, displayPath, pathParts, sourcesOf, type Source } from './derive';
 import { openExternal } from './PushState';
 import { Section } from './Section';
 import { Tip } from '../../ui/tip';
@@ -66,15 +66,21 @@ const rowClass = 'flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm px-1 -mx
 const buttonClass = `${rowClass} outline-accent hover:bg-bg-hover focus-visible:outline-2`;
 
 function SourceRow({ source, appSessionId, directory }: { source: Source; appSessionId: AppSessionId; directory: string }) {
-  // the word cut (P57): a file row ends at its name, which carries the extension; its path as the session read it is its
-  // tooltip, a Tip the keyboard reaches (ticket 815), and its description where the row shows less of it
+  // a file's row is its name, then as much of its folder's end as there is room for; its path as the session read it is its
+  // tooltip, a Tip the keyboard reaches (ticket 815), and its description where the row's name says less of it
   if (source.kind === 'file') {
     const shown = displayPath(source.path, directory);
+    const { name, folder } = pathParts(source.path, directory);
     return (
       <Tip content={source.path} description={shown === source.path ? null : source.path}>
-        <button type="button" className={buttonClass} onClick={() => void openFile(appSessionId, absolutePath(source.path, directory), null)}>
+        <button type="button" aria-label={shown} className={buttonClass} onClick={() => void openFile(appSessionId, absolutePath(source.path, directory), null)}>
           <FileIcon />
-          <span className="min-w-0 flex-1 truncate">{shown}</span>
+          <span className="max-w-full min-w-0 shrink-0 truncate">{name}</span>
+          {folder !== null && (
+            <span dir="rtl" className="min-w-0 flex-1 truncate text-left text-ui-sm text-fg-muted">
+              <bdi dir="ltr">{folder}</bdi>
+            </span>
+          )}
         </button>
       </Tip>
     );

@@ -471,7 +471,7 @@ test('every tool of the "+" menu is drawn in both places, as one view that a mov
   await expect(another).toBeVisible();
   const names = (await page.getByRole('menu').getByRole('menuitem').allTextContents()).filter((name) => !name.includes('Harness B'));
   await page.keyboard.press('Escape');
-  expect(names).toEqual(expect.arrayContaining(['Agents', 'Peers', 'Review', 'Terminal', 'Files', 'Background', 'Session info', 'Tasks', 'Sheet', 'Source control', 'Side', 'Artifacts', 'Browser']));
+  expect(names).toEqual(expect.arrayContaining(['Agents', 'Peers', 'Review', 'Terminal', 'Files', 'Background', 'Session info', 'Steps', 'Sheet', 'Source control', 'Side', 'Artifacts', 'Browser']));
 
   // Files is open already, so its item brings that tab forward: the two moves are made with it, from the right
   await choose(page, sideTabById(page, files), 'Move to main space');

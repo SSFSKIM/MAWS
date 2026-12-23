@@ -121,11 +121,11 @@ export const RELAY_COPY = {
 export const BACKGROUND_COPY = {
   title: 'Background', // the word cut (T153, the owner's card 4 of 2026-11-20); the UX wave's U8b (M7) named it Background tasks
   noSession: 'Open a session to see its background tasks', // a pinned tab while no session is shown
-  // The UX wave's U8b (M7; Interfaces §F) start: the sections' headings, `Running N`, `Scheduled N`, `Tasks`, and
+  // The UX wave's U8b (M7; Interfaces §F) start: the sections' headings, `Running N`, `Scheduled N`, `Steps`, and
   // `Done N · W workflows · S shells · M monitors · T tasks` (a kind of zero left out)
   running: (n: number): PanelHeading => ({ label: 'Running', detail: String(n) }),
   scheduled: (n: number): PanelHeading => ({ label: 'Scheduled', detail: String(n) }),
-  tasks: { label: 'Tasks', detail: null } satisfies PanelHeading,
+  tasks: { label: 'Steps', detail: null } satisfies PanelHeading,
   done: (n: number, kinds: { workflows: number; shells: number; monitors: number; other: number }): PanelHeading => ({
     label: 'Done',
     detail: [
@@ -166,11 +166,11 @@ export const BACKGROUND_COPY = {
   output: 'Output',
   outputPending: 'Output path not reported yet',
   earlierCompleted: (n: number) => `${n} done`, // the word cut (T231)
-  tasksNoListId: 'No tasks yet', // the engine has not said which list is the session's
-  tasksUnavailable: (message: string) => `Tasks unavailable: ${message}`,
+  tasksNoListId: 'No steps yet', // the engine has not said which list is the session's
+  tasksUnavailable: (message: string) => `Steps unavailable: ${message}`,
   // an empty list: TaskCreate is off on the current models unless the launch enables TODO tools (the architect's ruling,
   // 2026-09-29), so the engine is not creating one; a live and a disk-only session read the same (the word cut, T234)
-  noTaskLists: 'No tasks',
+  noTaskLists: 'No steps',
   shellsDiskOnly: 'Commands and monitors are known only while this session runs',
   nothingRunning: 'Nothing running',
   // E7 start: the workflow widget and the compact card (E7 execution document, Design §2): the card shows one summary
@@ -199,16 +199,18 @@ export const BACKGROUND_COPY = {
 
 // E7 start: the Tasks panel (E7 execution document, Design §6 as superseded by P-20): the read-only checklist as its own
 // tool; its list's notes are the checklist's (`BACKGROUND_COPY`), shared with the Background tasks section.
+// What it lists is the session's own steps, and is called that wherever a person reads it (2026-12-24): "Tasks" are the
+// person's, on the board. The tool's id stays `tasks`.
 export const TASKS_COPY = {
-  title: 'Tasks',
+  title: 'Steps',
   // the right sidebar's five states (2026-12-23): why the tab has no list to draw
-  standing: { subject: 'Tasks', open: 'Open a session to see its tasks', none: 'It keeps no tasks here.' }, // StandingWords
-  reading: 'Reading the tasks of this session',
-  failed: 'Could not read the tasks',
+  standing: { subject: 'Steps', open: 'Open a session to see its steps', none: 'It keeps no steps here.' }, // StandingWords
+  reading: 'Reading the steps of this session',
+  failed: 'Could not read the steps',
   progress: (completed: number, total: number) => `${completed}/${total}`, // the word cut (T232)
   progressMeaning: (completed: number, total: number) => `${completed} of ${total} completed`, // its name and tooltip
-  open: 'Open', // the Background tasks Tasks heading's action
-  openPanel: 'Open the Tasks panel', // its accessible name
+  open: 'Open', // the Background tasks Steps heading's action
+  openPanel: 'Open the Steps panel', // its accessible name
 } as const;
 // E7 end
 

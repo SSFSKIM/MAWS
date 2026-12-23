@@ -1110,7 +1110,7 @@ describe('background work', () => {
     expect(screen.getByText('Nothing running')).toBeTruthy();
     expect(section('running')).toBeNull();
     expect(section('tasks')).toBeNull(); // no list: nothing about task lists here (the Tasks panel says it)
-    expect(screen.queryByText('Tasks unavailable until the engine reports its list')).toBeNull();
+    expect(screen.queryByText('Steps unavailable until the engine reports its list')).toBeNull();
   });
 
   it('createState with no params unfolds every section but Done and selects nothing; open({ taskId }) selects the card', async () => {
@@ -1257,7 +1257,7 @@ describe('task checklist', () => {
 
   it('reads Tasks, the in-progress row first with its activeForm, the completed folded behind the toggle', async () => {
     await mount({ status: live({ taskListId: 'sess-1' }) });
-    await waitFor(() => expect(heading('tasks')).toBe('Tasks'));
+    await waitFor(() => expect(heading('tasks')).toBe('Steps'));
     expect(rows()).toEqual(['Checking keyboard reorder', 'Run tests']);
     const toggle = within(checklist()).getByRole('button', { name: '2 done' }); // the word cut (T231)
     fireEvent.click(toggle);
@@ -1274,7 +1274,7 @@ describe('task checklist', () => {
 
   it('reads a disk-only session’s list from the record’s engine session id, with no session list label (the word cut, T230)', async () => {
     await mount({ status: null, engineSessionId: 'sess-1' });
-    await waitFor(() => expect(heading('tasks')).toBe('Tasks'));
+    await waitFor(() => expect(heading('tasks')).toBe('Steps'));
     expect(checklist().querySelector('[data-part="label"]')).toBeNull();
     expect(checklist().textContent).not.toContain('session list');
   });
@@ -1304,7 +1304,7 @@ describe('task checklist', () => {
     await waitFor(() => expect(tasksCalls).toEqual(['sess-1']));
     await act(async () => {});
     expect(section('tasks')).toBeNull();
-    expect(screen.queryByText('Tasks unavailable: permission denied')).toBeNull();
+    expect(screen.queryByText('Steps unavailable: permission denied')).toBeNull();
     unmountAll();
     // The architect's ruling (2026-09-29): TaskCreate is off on the current models unless the launch enables TODO tools,
     // so an empty list is the engine not creating one, not an empty plan. The launch's environment is not on any renderer
@@ -1320,14 +1320,14 @@ describe('task checklist', () => {
   // E7 (P-20, Design §6): the section stays and its heading opens the Tasks panel on this session.
   it('the heading’s Open opens the Tasks panel on the session', async () => {
     await mount({ status: live({ taskListId: 'sess-1' }) });
-    await waitFor(() => expect(heading('tasks')).toBe('Tasks'));
+    await waitFor(() => expect(heading('tasks')).toBe('Steps'));
     // the action sits beside the heading, not in it: the heading's accessible name is its own text
-    expect(within(checklist()).getByRole('heading', { level: 3 }).textContent).toBe('Tasks');
-    expect(within(checklist()).getByRole('heading', { name: 'Tasks' })).toBeTruthy();
+    expect(within(checklist()).getByRole('heading', { level: 3 }).textContent).toBe('Steps');
+    expect(within(checklist()).getByRole('heading', { name: 'Steps' })).toBeTruthy();
     // the word cut (P140): Open is drawn on pointing at the heading or focus within it, and always where nothing points
-    const open = within(checklist()).getByRole('button', { name: 'Open the Tasks panel' });
+    const open = within(checklist()).getByRole('button', { name: 'Open the Steps panel' });
     expect(open.hasAttribute('data-on-hover')).toBe(true);
-    expect(open.closest('[data-hover-scope]')).toBe(within(checklist()).getByRole('heading', { name: 'Tasks' }).parentElement);
+    expect(open.closest('[data-hover-scope]')).toBe(within(checklist()).getByRole('heading', { name: 'Steps' }).parentElement);
     fireEvent.click(open);
     expect(openTool).toHaveBeenCalledWith('tasks', { appSessionId: A, params: { appSessionId: A } });
   });

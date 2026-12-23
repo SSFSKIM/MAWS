@@ -538,19 +538,19 @@ test.describe('the #panel harness: the agent tools', () => {
     await h.open('background');
     const tasks = async () => (await h.background())?.tasks;
 
-    // The UX wave's U8b (M7 decision 3): headed `Tasks`, drawn only while the list holds a task; the sentences for a list
-    // not known yet are the Tasks panel's alone.
+    // The UX wave's U8b (M7 decision 3): headed `Steps`, drawn only while the list holds a task; the sentences for a list
+    // not known yet are the Steps panel's alone.
     await h.agents('patchStatus', 'A', { taskListId: 'sess-1' });
-    await expect.poll(tasks).toEqual({ heading: 'Tasks', label: null, rows: ['Working on task 5', 'Task 6', 'Task 7'], earlier: 4, unavailable: null });
+    await expect.poll(tasks).toEqual({ heading: 'Steps', label: null, rows: ['Working on task 5', 'Task 6', 'Task 7'], earlier: 4, unavailable: null });
     await h.agents('patchStatus', 'A', { taskListId: 'team-list' });
-    await expect.poll(tasks).toMatchObject({ heading: 'Tasks', rows: ['Task 2'], earlier: 1 });
+    await expect.poll(tasks).toMatchObject({ heading: 'Steps', rows: ['Task 2'], earlier: 1 });
     await h.agents('patchStatus', 'A', { taskListId: null });
-    await expect.poll(tasks, 'no list known: no Tasks section').toEqual({ heading: '', label: null, rows: [], earlier: 0, unavailable: null });
+    await expect.poll(tasks, 'no list known: no Steps section').toEqual({ heading: '', label: null, rows: [], earlier: 0, unavailable: null });
     expect((await h.background())!.notes, 'and no line about it').not.toContain('No tasks yet'); // the panel's words
     await h.panel('setStatus', 'A', null);
     await h.panel('setSession', 'A', { engineSessionId: 'sess-1' as never });
     // the word cut (T230): the disk-only session's list is no longer labelled `session list`
-    await expect.poll(tasks).toMatchObject({ heading: 'Tasks', label: null, rows: ['Working on task 5', 'Task 6', 'Task 7'] });
+    await expect.poll(tasks).toMatchObject({ heading: 'Steps', label: null, rows: ['Working on task 5', 'Task 6', 'Task 7'] });
     expect(existsSync(join(homedir(), '.claude', 'tasks', 'sess-1')), 'the real task store is never read or written').toBe(false);
     h.expectQuietConsole();
   });
@@ -635,14 +635,14 @@ test.describe('the #panel harness: the agent tools', () => {
     await h.agents('patchStatus', 'A', { process: 'ready', exit: null, backgroundTasks: [running] });
     await h.open('background');
     const view = () => h.background();
-    const aboutLists = (notes: string[]) => notes.filter((note) => /task lists|Tasks unavailable|Nothing running/.test(note));
+    const aboutLists = (notes: string[]) => notes.filter((note) => /task lists|Steps unavailable|Nothing running/.test(note));
     await expect.poll(async () => (await view())?.headings, 'no heading reads 0 running').toEqual(['Running 1', 'Done 4 · 1 workflow · 2 shells · 1 monitor']);
     let shown = (await view())!;
     // the word cut (T216, T217): a running shell's line is its description and its time, with no running word
     expect(shown.shells.map((row) => [row.taskId, row.line])).toEqual([[running.taskId, expect.stringMatching(/^A shell still running(?: · \d.*)?$/)]]);
     expect(await surface(h.page, 'background').locator('section[data-section] [data-task-id]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-task-id'))), 'the running shell on top, Done folded').toEqual([running.taskId]);
     expect([shown.workflows, shown.monitors], 'nothing else is drawn while Done is folded').toEqual([[], []]);
-    expect(shown.tasks.heading, 'the session has no task list: no Tasks section').toBe('');
+    expect(shown.tasks.heading, 'the session has no task list: no Steps section').toBe('');
     expect(aboutLists(shown.notes), 'no line about task lists').toEqual([]);
 
     await h.agents('patchStatus', 'A', exitAt('2026-10-01T10:05:00.000Z')); // the last one ends with the process
