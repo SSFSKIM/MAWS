@@ -378,6 +378,28 @@ describe('task graph', () => {
       expect(outcomeSummary(node(graphOf(events), 'ad286defbc77bc090'))).toBe('ONE');
     });
 
+    it('leaves out an end that only repeats the name, and says the first words of the report where there is one', () => {
+      const done = node(graphOf(events), 'ad286defbc77bc090');
+      const of = (summary: string, report: string | null = null) => outcomeSummary({ ...done, summary, report });
+      for (const bare of ['Agent "Measure (the "GPU")" finished', 'Agent "Read one" completed', 'Agent "Read one" was stopped by user', 'Agent "Read one" was stopped by Claude', 'Agent "Read one" is waiting on its own background work', 'Successfully stopped task: a1b2c3 (Read one (again))', 'Successfully stopped task: a1b2c3']) {
+        expect(of(bare), bare).toBeNull();
+        expect(of(bare, '\nBoth files agree.\nDetails follow.'), bare).toBe('Both files agree.');
+      }
+      expect(of('Agent "Read one" failed: the file is gone')).toBe('the file is gone');
+      expect(of('Agent "Read one" finished three files and left two')).toBe('Agent "Read one" finished three files and left two');
+    });
+
+    it('takes the last words an agent’s end carried as its report', () => {
+      const AGENT = 'ad286defbc77bc090';
+      const end = events.find((e) => e.kind === 'subagent.finished' && (e.taskId as string) === AGENT) ?? events.find((e) => e.kind === 'task.notification' && (e.taskId as string) === AGENT)!;
+      const bare = { ...end, summary: 'Agent "Read and report one.txt content" finished' } as SessionEvent;
+      const carrier = { ...end, kind: 'user.message', agentId: null, origin: 'task-notification', content: 'x', arrival: [{ class: 'task', taskId: AGENT, toolUseId: null, runId: null, outcome: 'completed', summary: 'Agent "Read and report one.txt content" finished', durationMs: null, outputFile: null, detail: 'It says ONE.' }] } as unknown as SessionEvent;
+      const before = events.filter((e) => e !== end);
+      expect(outcomeSummary(node(graphOf([...before.filter((e) => !(e.kind === 'task.notification' && (e.taskId as string) === AGENT)), bare, carrier]), AGENT))).toBe('It says ONE.');
+      // a second event telling the same end in fewer words takes none away
+      expect(outcomeSummary(node(graphOf([...events, bare]), AGENT))).toBe('ONE');
+    });
+
     it('under a real name, the description is the second line when there is no summary or activity', () => {
       const started = named(node(graphOf(upTo(events, 172)), 'ad286defbc77bc090'), 'reader');
       expect([rowTitle(started), rowSecondLine(started)]).toEqual(['reader', 'Read and report one.txt content']);

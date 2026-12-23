@@ -9,12 +9,17 @@ import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useCompactingSince } from '../../stores/compacting';
 import { useLaneAState } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
+import { backgroundRunning, emptyGraph, runningAgents } from '../../tools/agents/model/task-graph';
+import { useTaskGraph } from '../../tools/agents/store';
+import { useBackgroundGraph } from './BackgroundWork';
 import { digestWords, type SaidAndDone } from './last-turn';
 import { useSaidAndDone, useTranscriptRead, type TranscriptRead } from './session-transcript';
 import { askedSince, standOf, type Stand } from './stand';
 
 const sessions = readable(useSessions);
 const attention = readable(useAttention);
+const graphs = readable(useTaskGraph);
+const EMPTY_GRAPH = emptyGraph();
 
 export interface SessionStand extends SaidAndDone {
   stand: Stand;
@@ -33,6 +38,8 @@ export function useSessionStand(session: AppSessionId): SessionStand {
   const compacting = useCompactingSince(session) !== null;
   const controls = useSessionControls(session);
   const bridge = useLaneAState(session)?.bridge;
+  const agents = useWhileShown(graphs, (s) => runningAgents(s.entries.get(session)?.graph ?? EMPTY_GRAPH) > 0);
+  const commands = backgroundRunning(useBackgroundGraph(session)).length > 0;
   const { read, reason } = useTranscriptRead(session);
   const said = useSaidAndDone(session);
   const stand = standOf(
@@ -44,6 +51,7 @@ export function useSessionStand(session: AppSessionId): SessionStand {
       held: record?.held ?? null,
       listed: record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),
       asks,
+      work: agents || commands,
       compacting,
       read: read === 'read',
       last: said.turn,

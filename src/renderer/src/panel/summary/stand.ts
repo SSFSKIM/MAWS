@@ -4,6 +4,9 @@
 // a session MAWS runs here; the engine's own record of a process no bridge drives (`held`); the listing of a session of
 // another machine. How a turn ended, and its words, are its transcript's (`last-turn.ts`). Pure: the hook gathers.
 //
+// A turn that is over is not the end while agents or commands it left still run, whoever holds the session: the engine
+// says so of a session MAWS runs, and the session's own tasks, which the cards count, say it of every kind (`work`).
+//
 // Nothing is guessed. A process that says nothing is `unknown`, not at rest; a turn the transcript left open in a session
 // that rests is `rest`, neither finished nor stopped; a machine that is away has no state of now at all.
 import type { SessionDigest } from '@shared/ipc/schema';
@@ -23,6 +26,7 @@ export interface StandFacts {
   held: HeldState | null; // a terminal's or a background job's process, by the engine's files
   listed: string | null; // the listing's word, where the listing decides (`listedStateOf`, or a row with no record)
   asks: string | null; // since when the oldest request that holds its turn has waited (`askedSince`)
+  work: boolean; // an agent or a command of its own is seen to run, as the cards under it count them
   compacting: boolean;
   read: boolean; // its transcript is read
   last: LastTurn | null;
@@ -56,8 +60,15 @@ type Running = 'waiting' | 'starting' | 'working' | 'background' | 'rest' | 'unk
 export const askedSince = (items: readonly AttentionItem[]): string | null =>
   items.filter((item) => waitsOnAnswer(item) && item.kind !== 'async_input' && !isBoardItem(item.id) && !isSheetItem(item.id)).map((item) => item.createdAt).sort()[0] ?? null;
 
-/** Whether a turn runs, by the one source that knows; the failed phase is the digest's own word of an end. */
-export function runningOf({ turn, digest, held, listed, asks }: StandFacts): Running {
+/** Whether it runs: its turn, else the work the turn left. Of a process that is gone, no work is left. */
+export function runningOf(facts: StandFacts): Running {
+  const turn = turnOf(facts);
+  const gone = facts.digest?.phase === 'exited' || facts.digest?.phase === 'failed';
+  return turn === 'rest' && facts.work && !(gone && facts.turn === null) ? 'background' : turn;
+}
+
+// Whether a turn runs, by the one source that knows; the failed phase is the digest's own word of an end
+function turnOf({ turn, digest, held, listed, asks }: StandFacts): Running {
   if (turn !== null) return turn.unknown ? 'unknown' : turn.running ? (asks !== null ? 'waiting' : 'working') : digest?.background !== undefined || held?.state === 'shell' || listed === 'shell' ? 'background' : 'rest';
   switch (digest?.phase) {
     case 'waiting':

@@ -8,6 +8,7 @@
 // every branch at once.
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import type { AgentId, AppSessionId, TaskId } from '@shared/graph/ids';
+import { plainLine } from '@shared/owner/plain-line';
 import { WAITING_TONE_CLASS } from '../../attention/derive';
 import { readable, useWhileShown } from '../../app/shown';
 import { selectPendingOf, useAttention } from '../../stores/attention';
@@ -46,7 +47,7 @@ export function useAgents(appSessionId: AppSessionId): { graph: TaskGraph; waits
   const { asked } = useSaidAndDone(appSessionId);
   const waits = useMemo(() => agentWaitsOf(pending), [pending]);
   const waiting = useMemo(() => new Set(waits.keys()), [waits]);
-  const counts = useMemo(() => agentCounts(graph, waiting), [graph, waiting]);
+  const counts = useMemo(() => agentCounts(graph, waiting, asked), [graph, waiting, asked]);
   if (!agentsStand(graph, asked)) return null;
   return { graph, waits, counts, asked };
 }
@@ -97,11 +98,11 @@ function Tree({ appSessionId, graph, waits, counts, asked }: { appSessionId: App
   return (
     <CardFrame
       title={COPY.title}
-      hidden={running + done + counts.waiting + counts.failed <= 0} // a mod hides every one: its rows still ask
+      hidden={running + done + counts.waiting + counts.failed + counts.earlier <= 0} // a mod hides every one: its rows still ask
       onInside={setInside}
       fold={{ open: card, onToggle: () => useOpenAgents.getState().fold(appSessionId, { card: !card }), ...(branches && { onAll: all }) }}
       control={card && branches && <AllBranches open={anyOpen} onClick={all} />}
-      right={<Counts parts={[{ n: running, words: COPY.running }, { n: counts.waiting, words: COPY.waiting, tone: 'text-warning' }, { n: counts.failed, words: COPY.failed, tone: 'text-danger' }, { n: done, words: COPY.done }]} />}
+      right={<Counts parts={[{ n: running, words: COPY.running }, { n: counts.waiting, words: COPY.waiting, tone: 'text-warning' }, { n: counts.failed, words: COPY.failed, tone: 'text-danger' }, { n: done, words: COPY.done }, { n: counts.earlier, words: COPY.failedEarlier }]} />}
     >
       <div onKeyDown={moveInTree}>
         {first.filter((id) => !behind.has(id)).map((id) => <Branch key={id} id={id} {...props} />)}
@@ -172,7 +173,8 @@ const STATE: Partial<Record<TaskNode['status'], RunState>> = { running: 'running
 function lineOf(node: TaskNode, wait: AgentWait | null): { text: string; tone: string } | null {
   if (wait !== null) return { text: wait.word, tone: WAITING_TONE_CLASS[wait.tone] };
   if (!isEnded(node.status)) return { text: rowSecondLine(node), tone: 'text-fg-muted' };
-  const found = outcomeSummary(node);
+  const said = outcomeSummary(node);
+  const found = said === null ? null : plainLine(said) || null;
   if (node.status === 'failed') return { text: found ?? node.reason ?? COPY.failedNow, tone: 'text-danger' };
   if (node.status === 'completed') return found === null ? null : { text: found, tone: 'text-fg-muted' };
   return { text: found ?? outcomeWord(node), tone: 'text-fg-muted' };

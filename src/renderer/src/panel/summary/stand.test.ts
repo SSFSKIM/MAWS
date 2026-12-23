@@ -5,7 +5,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { LastTurn } from './last-turn';
 import { askedSince, runningOf, STAND_COPY, standOf, type StandFacts } from './stand';
 
-const NONE: StandFacts = { offline: false, turn: null, digest: null, held: null, listed: null, asks: null, compacting: false, read: true, last: null };
+const NONE: StandFacts = { offline: false, turn: null, digest: null, held: null, listed: null, asks: null, work: false, compacting: false, read: true, last: null };
 const digest = (phase: NonNullable<StandFacts['digest']>['phase'], over: Partial<NonNullable<StandFacts['digest']>> = {}): StandFacts['digest'] => ({ phase, activity: null, turnStartedAt: null, lastTurnEndedAt: null, ...over });
 const turn = (over: Partial<LastTurn> = {}): LastTurn => ({ turnId: 'turn:u1' as LastTurn['turnId'], state: 'completed', startedAt: '2026-12-20T10:00:00.000Z', endedAt: '2026-12-20T10:14:00.000Z', activity: null, failures: [], error: null, ...over });
 const stand = (facts: Partial<StandFacts>) => standOf({ ...NONE, ...facts }, 'studio');
@@ -67,6 +67,17 @@ describe('whether it runs, by the one source that knows', () => {
     // a command it left running is the engine's record's to say, or the listing's of another machine
     expect(running({ turn: { running: false }, listed: 'shell' })).toBe('background');
     expect(running({ turn: { running: false }, held: { state: 'shell', since: null, what: null } })).toBe('background');
+  });
+  it('works in the background while agents or commands of its own run, whoever holds it, and not over a turn or a request', () => {
+    const work = true;
+    expect(running({ work, turn: { running: false }, digest: digest('foreign') })).toBe('background'); // a terminal's, by its bridge
+    expect(running({ work, digest: digest('foreign'), held: { state: 'idle', since: null, what: null } })).toBe('background');
+    expect(running({ work, listed: 'idle' })).toBe('background'); // another machine's
+    expect(running({ work, digest: digest('idle') })).toBe('background'); // MAWS's own
+    expect(stand({ work, listed: 'idle', last: turn() })).toMatchObject({ kind: 'background', headline: 'Working in the background' });
+    expect(running({ work, turn: { running: true } })).toBe('working');
+    expect(running({ work, digest: digest('waiting') })).toBe('waiting');
+    expect(running({ work, digest: digest('exited') })).toBe('rest'); // its process is gone, and what it ran with it
   });
   it('the engine’s record of a process no bridge drives', () => {
     for (const [state, is] of [['busy', 'working'], ['shell', 'background'], ['idle', 'rest'], ['waiting', 'waiting'], ['blocked', 'waiting'], ['unknown', 'unknown']] as const) expect(running({ digest: digest('foreign'), held: { state, since: null, what: null } })).toBe(is);

@@ -147,6 +147,7 @@ export const CARDS_COPY = {
     waiting: 'waiting',
     done: 'done',
     failed: 'failed',
+    failedEarlier: 'failed earlier',
     moreDone: (n: number) => `${n} more done`,
     failedNow: 'Failed',
     under: (n: number) => `+${n}`,

@@ -53,14 +53,22 @@ export function foldedAgents(graph: TaskGraph, asked: string | null, waits: Read
   return [...before, ...more];
 }
 
-export interface AgentCounts { running: number; waiting: number; done: number; failed: number }
-export function agentCounts(graph: TaskGraph, waits: ReadonlySet<string>): AgentCounts {
-  const counts: AgentCounts = { running: 0, waiting: 0, done: 0, failed: 0 };
-  for (const node of cardAgents(graph)) {
+/** `failed`: since the last ask, or drawn in the list; `earlier`: the failures of before, which stand behind its count. */
+export interface AgentCounts { running: number; waiting: number; done: number; failed: number; earlier: number }
+export function agentCounts(graph: TaskGraph, waits: ReadonlySet<string>, asked: string | null): AgentCounts {
+  const counts: AgentCounts = { running: 0, waiting: 0, done: 0, failed: 0, earlier: 0 };
+  const nodes = cardAgents(graph);
+  const drawn = new Set<TaskId>();
+  if (nodes.some((node) => node.status === 'failed')) {
+    const folded = new Set(foldedAgents(graph, asked, waits));
+    for (const id of firstLevel(graph)) if (!folded.has(id)) drawn.add(id);
+  }
+  for (const node of nodes) {
     if (waits.has(node.taskId as string)) counts.waiting += 1;
     else if (node.status === 'running') counts.running += 1;
-    else if (node.status === 'failed') counts.failed += 1;
-    else counts.done += 1;
+    else if (node.status !== 'failed') counts.done += 1;
+    else if (drawn.has(node.taskId) || (ranAt(node) !== null && since(node, asked))) counts.failed += 1;
+    else counts.earlier += 1;
   }
   return counts;
 }

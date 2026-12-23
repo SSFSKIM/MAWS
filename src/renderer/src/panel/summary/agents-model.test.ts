@@ -49,6 +49,17 @@ describe('the Agents card', () => {
 
   it('counts each agent once, one that waits as waiting', () => {
     const graph = graphOf(starts('a', 0), starts('b', 1), starts('c', 2), ends('c', 3, 'failed'), starts('d', 4), ends('d', 5));
-    expect(agentCounts(graph, new Set(['b']))).toEqual({ running: 1, waiting: 1, done: 1, failed: 1 });
+    expect(agentCounts(graph, new Set(['b']), null)).toEqual({ running: 1, waiting: 1, done: 1, failed: 1, earlier: 0 });
+  });
+
+  it('counts a failure as one now while it is since the last ask or drawn in the list, else as one of before', () => {
+    const graph = graphOf(
+      starts('old', 0), ends('old', 1, 'failed'), // behind the count
+      starts('led', 2), ends('led', 3, 'failed'), ...child('led', 'kid', 4), // drawn: one under it still runs
+      starts('was', 5), ...child('was', 'wasKid', 6), ends('wasKid', 7, 'failed'), ends('was', 8),
+      starts('new', 20), ends('new', 21, 'failed'), starts('fresh', 22), ...child('fresh', 'freshKid', 23), ends('freshKid', 24, 'failed'), ends('fresh', 25),
+    );
+    expect(agentCounts(graph, NONE, at(10))).toEqual({ running: 1, waiting: 0, done: 2, failed: 3, earlier: 2 });
+    expect(agentCounts(graph, NONE, at(30))).toMatchObject({ failed: 1, earlier: 4 });
   });
 });
