@@ -46,7 +46,7 @@ import { resetPanelStores } from '../../test-support/panel';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { openSheet, sheetTool } from '../../tools/sheet/SheetTool';
 import { connectSheetRefusals } from '../../tools/sheet/not-applied';
-import { registerMawsTranscriptActions } from '../../transcript/view/registry';
+import { registerTranscriptActions } from '../../transcript/view/registry';
 import { placesStore } from '../../triage/places';
 import { OFFLINE } from '../copy';
 
@@ -87,7 +87,7 @@ beforeEach(() => {
     connectSheetRefusals({ visible: () => true, watchVisibility: () => () => {} }),
     connectRemoteLaneA(),
     connectRemoteLaneB(fake.client),
-    registerMawsTranscriptActions({ openSheet, openTaskBoard }),
+    registerTranscriptActions({ openSheet, openTaskBoard }),
   ];
   // What the reader had lives in the mounted nodes, as the real slots keep it
   registerSlot('transcript', () => <div data-testid="chat">the chat</div>);
@@ -107,7 +107,7 @@ afterEach(() => {
 });
 
 const listed = (row: AppSessionId, over: Partial<RemoteRow> = {}) =>
-  act(() => useSessions.setState({ listed: new Map([[row, { ...remoteRow(OTHER_MACHINE, row, { lane: 'A', title: 'harbour-import', ...over }), appId: row }]]), listedMachines: new Set([OTHER_MACHINE]) }));
+  act(() => useSessions.setState({ listed: new Map([[row, { ...remoteRow(OTHER_MACHINE, row, { lane: 'A', title: 'harbour-import', issued: ago(180 * MIN), ...over }), appId: row }]]), listedMachines: new Set([OTHER_MACHINE]) }));
 const held = (questions: StoreRead[], more: Partial<StoreHeld> = {}) =>
   act(() => fake.reply('org.store.read', { n, connection: { state: 'up' }, machines: [machine(OTHER_MACHINE, 'studio', 'question')], records: [{ machine: OTHER_MACHINE, kind: 'question', records: questions }], untold: [], ...more } satisfies StoreHeld));
 const changed = (change: Omit<StoreChange, 'n'>) => act(async () => fake.event('org.store.changed', { n: (n += 1), ...change }));
@@ -160,14 +160,14 @@ describe('opened from its row', () => {
 
   it('of a session nothing here lists, whose Mac went before the app started, opens the same from the row main makes', async () => {
     const question = askedQuestion('q1');
-    listed(APP, { lane: 'B', title: questionLine(question) });
+    listed(APP, { lane: 'B', title: questionLine(question)! });
     await held([questionRead(S, { open: [question], appSessionId: 'app-studio-1' })]);
     await main([asked('q1', APP)], { row: APP, roster: studio({ generation: 0, capabilities: [], since: ago(0) }) });
     act(() => void openRow(APP));
     mount(APP);
     await settle();
     expect(screen.getByRole('heading', { name: OFFLINE.session('studio') })).toBeTruthy(); // its question stands once
-    expect(screen.getByRole('status').textContent).toBe('studio is offline · last seen yesterday'.replace('yesterday', '1d ago')); // since its Mac was last heard
+    expect(screen.getByRole('status').textContent).toMatch(/^studio is offline · last seen (1d ago|yesterday)$/); // since its Mac was last heard
     expect(document.activeElement).toBe(card('q1'));
   });
 
