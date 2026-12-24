@@ -8,7 +8,7 @@ import { isBoardItem } from '../attention/board-item';
 import { isLaneAItem } from '../attention/lane-a-item';
 import { isActionable, waits } from '../attention/kinds';
 import { bareOf, isAddress } from '../machine/address';
-import { heldWaits, type HeldState, type PersonFacts } from './facts';
+import { heldWaits, unreadWordAt, type HeldState, type PersonFacts } from './facts';
 import type { Covers, Triage } from './state';
 
 export const QUIET_MS = 3 * 86_400_000;
@@ -129,9 +129,9 @@ export const coversOf = (input: Pick<PlaceInput, 'waits' | 'addressedAt' | 'erro
 });
 
 /** Whether the person has the session put away: its finished turns are not told. Its waits are, as any session's. */
-export function isAway(triage: Triage | null, person: PersonFacts | undefined, now: number, items: readonly AttentionItem[] = [], held?: HeldState): boolean {
+export function isAway(triage: Triage | null, person: PersonFacts | undefined, now: number, items: readonly AttentionItem[] = [], held?: HeldState, readAhead?: readonly string[]): boolean {
   if (triage === null) return false;
-  const record = { archived: false, pinned: false, unread: false, lastSeen: { at: null }, person, held };
+  const record = { archived: false, pinned: false, unread: false, lastSeen: { at: null }, person, held, readAhead }; // `readAhead`: an act covers the newest word unread as it was made
   const { place } = placeOf(placeInputOf({ record, items, running: null, activeAt: null, triage }), now);
   return place === 'snoozed' || place === 'completed';
 }
@@ -151,6 +151,7 @@ export interface PlaceSources {
     unread: boolean;
     lastSeen: { at: string | null };
     person?: PersonFacts;
+    readAhead?: readonly string[];
     held?: HeldState;
   };
   items: readonly AttentionItem[]; // the session's, of any state
@@ -198,7 +199,7 @@ export function placeInputOf({ record, items, running, activeAt, triage, shown }
   const errorAt = later(person?.error?.at, ms(failed) > ms(promptAt) ? failed : null, maybe);
   // Where the transcript's facts are not known, or may have missed a word to the person, it counts as said: the person
   // looks once too often rather than never.
-  const before = later(person?.addressed?.at, person?.unsure);
+  const before = later(unreadWordAt(person, record.readAhead), person?.unsure); // one read on the Messages page is no word unread
   const answerAt = person?.answer?.at ?? null;
   const addressedAt = person !== undefined ? later(before, answerAt) : record.unread && activeAt !== null ? new Date(activeAt).toISOString() : null;
   // A terminal's own status tells a turn (`busy`) from the background command it left (`shell`); elsewhere they are one word

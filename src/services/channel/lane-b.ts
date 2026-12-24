@@ -69,7 +69,7 @@ export { sheetSrc };
 type ToolUse = Extract<SessionEvent, { kind: 'tool.use' }>;
 type ToolResult = Extract<SessionEvent, { kind: 'tool.result' }>;
 type AskOpened = Extract<SessionEvent, { kind: 'maws.ask.opened' }>;
-type Said = Pick<NewHostEntry, 'kind' | 'text' | 'at' | 'choices'>;
+type Said = Pick<NewHostEntry, 'kind' | 'text' | 'at' | 'choices' | 'call'>;
 
 // A MAWS ask's call, and whether its input states `blocking` (board ticket 420 made it required).
 const MAWS_ASK = 'mcp__maws__ask';
@@ -84,6 +84,13 @@ const UNMATCHED_MAX = 256;
 // A `src` or an anchor from its parts, each encoded (`encodeURIComponent`), so no id holding a `/` can make one entry's
 // identity another's: a question `q`'s answer (`…/q/answered`) and a question `q/answered` (`…/q%2Fanswered`) stay apart.
 const pathOf = (...parts: readonly (string | number)[]): string => parts.map((part) => encodeURIComponent(String(part))).join('/');
+/** The question a question or an answer of lane B's is about, by the question's `src`; null for one of lane A's. */
+export function laneBQuestionOf(src: string): string | null {
+  const [project, lane, session, kind, ...anchor] = src.split('/');
+  if (lane !== 'lane-b') return null;
+  if (kind === 'answer') return [project, lane, session, 'text', ...anchor.slice(0, -1)].join('/'); // its time is its last part
+  return anchor.at(-1) === 'answered' ? src.slice(0, src.lastIndexOf('/')) : src;
+}
 
 // An engine question's identity within its request is its text, which has no bound (an entry's text is cut to
 // CHANNEL_BOUNDS.textBytes, its `src` never is): its SHA-256, 43 characters of base64url, on the question and its answer.
@@ -221,7 +228,7 @@ export class LaneBSource {
         if (use === undefined) continue;
         calls!.delete(event.toolUseId);
         const message = messageOfCall(use, event);
-        if (message?.state === 'sent') this.add(appSessionId, use.sessionId, { kind: 'message', text: message.text, at: use.at }, pathOf('call', use.toolUseId));
+        if (message?.state === 'sent') this.add(appSessionId, use.sessionId, { kind: 'message', text: message.text, at: use.at, call: use.toolUseId }, pathOf('call', use.toolUseId));
       } else {
         const finished = finishedTextOf(event);
         if (finished === null) continue;

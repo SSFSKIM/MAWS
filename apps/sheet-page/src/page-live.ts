@@ -15,21 +15,24 @@ import type { SheetSummary } from '@shared/sheet/model';
 import type { Connection, LiveDeps } from './live';
 import type { SheetStore } from './store';
 import type { BoardStore } from './board/store';
+import type { MessagesStore } from './messages/store';
 
 export interface PageLiveDeps {
   store: SheetStore;
   board?: BoardStore;
+  messages?: Pick<MessagesStore, 'opened' | 'ended' | 'reset'>;
   chunks: { opened(): void };
   paired(): void; // the frame shows
   state(state: Connection): void; // the band, and the pairing screen at `unpaired`
 }
 
-export function pageLive({ store, board, chunks, paired, state }: PageLiveDeps): Pick<LiveDeps, 'onPaired' | 'onReady' | 'onChanged' | 'onBoard' | 'onState' | 'onRevoked'> {
+export function pageLive({ store, board, messages, chunks, paired, state }: PageLiveDeps): Pick<LiveDeps, 'onPaired' | 'onReady' | 'onChanged' | 'onBoard' | 'onState' | 'onRevoked'> {
   let was: Connection | null = null;
   return {
     onPaired: () => {
       paired();
       store.opened(); // not fresh until this connection's `ready` has been read (T14)
+      messages?.opened();
       board?.opened(); // no task current until this connection's read of it (P21)
       chunks.opened();
     },
@@ -40,13 +43,18 @@ export function pageLive({ store, board, chunks, paired, state }: PageLiveDeps):
       if (next !== 'connected') {
         store.stale(); // any end of the connection, `unavailable` included: not fresh until the next snapshot's read
         board?.ended();
-      } else if (was === 'unavailable') board?.resumed(); // back with no new `paired`
+        messages?.ended();
+      } else if (was === 'unavailable') {
+        board?.resumed(); // back with no new `paired`
+        messages?.opened();
+      }
       was = next;
       state(next);
     },
     onRevoked: () => {
       store.reset();
       board?.reset();
+      messages?.reset();
     },
   };
 }

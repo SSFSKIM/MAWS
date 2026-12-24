@@ -84,7 +84,7 @@ export function startModNotices(deps: ModNoticeDeps): ModNotices {
     const record = view.record(appSessionId);
     if (!policy.enabled || record === null || record.archived) return;
     // snoozed or completed: only a wait is told of it, as the notifier has it
-    if (isAway(view.triage(appSessionId), record.person, Date.now(), view.attention(appSessionId), record.held)) return;
+    if (isAway(view.triage(appSessionId), record.person, Date.now(), view.attention(appSessionId), record.held, record.readAhead)) return;
     const tell = (delivery: EventPayload<'attention.notified'>['delivery']) =>
       deps.emit('attention.notified', { appSessionId, attentionId: null, delivery, at: new Date().toISOString(), mod: notification });
     const { source, key } = notification;

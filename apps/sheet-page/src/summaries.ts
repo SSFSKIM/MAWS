@@ -5,7 +5,7 @@
 // blocking tasks before it.
 import type { SheetSummary } from '@shared/sheet/model';
 import { listed, SHEET_WORDS } from '../../../src/renderer/src/sheet';
-import { BOARD, PAGE } from './copy';
+import { BOARD, MESSAGES, PAGE } from './copy';
 import type { Place } from './route';
 
 export { listed }; // the overview's own rule (C8: a record that fell back included)
@@ -23,10 +23,11 @@ export function summaryAt(sessions: readonly SheetSummary[] | null, address: str
 }
 
 // `blocking`: the open blocking tasks of the board's last read, null where none was read; `storage`, the session of the
-// model on screen (C8: the place may be its keeper's address)
-export function titleOf(place: Place, sessions: readonly SheetSummary[] | null, blocking: number | null = null, storage?: string): string {
+// model on screen (C8: the place may be its keeper's address); `unread`, the messages not read yet, on Messages
+export function titleOf(place: Place, sessions: readonly SheetSummary[] | null, blocking: number | null = null, storage?: string, unread = 0): string {
   const counted = (n: number, rest: string) => (n > 0 ? `(${n}) ${rest}` : rest);
   if (place.at === 'board') return counted(blocking ?? 0, BOARD.name);
+  if (place.at === 'messages') return counted(unread, MESSAGES.name);
   if (sessions === null) return PAGE.name;
   if (place.at === 'overview') return counted(sessions.filter(listed).reduce((sum, summary) => sum + summary.open, 0), PAGE.name);
   const summary = summaryAt(sessions, place.session, storage);

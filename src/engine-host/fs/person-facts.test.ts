@@ -72,6 +72,15 @@ async function read(rows: readonly Row[], reader = new PersonFactsReader()) {
 }
 
 describe('who a turn addresses', () => {
+  it('tells each word since the prompt, a message by the call that sent it, and those of a program’s session that are messages', async () => {
+    const send = (id: string) => [calls('mcp__to-human__message', { text: id }, id), result(id)];
+    const answer = said('Done.');
+    const later = send('m2');
+    const rows = [typed('Before'), ...send('m0'), typed('Deploy'), ...send('m1'), answer, ended(), peer('Report ready'), ...later];
+    expect(await read(rows)).toMatchObject({ addressed: { at: later[1]!.timestamp }, words: [{ id: 'm1' }, { id: answer.uuid, at: answer.timestamp }, { id: 'm2', at: later[1]!.timestamp }] });
+    expect((await read([typed('Deploy')])).words).toBeUndefined();
+  });
+
   it('counts the end of a turn the person opened, with or without a turn_duration', async () => {
     const prompt = typed('Fix the build');
     const answer = said('Done.');

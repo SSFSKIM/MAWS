@@ -13,7 +13,8 @@
 // connection go and opens it again when it is shown (T15), so a forgotten tab costs nothing. The store is one pairing's:
 // a pairing that ends or changes resets it, so pairing again without a reload shows nothing of the one before. The
 // Task Board's store (board/store.ts) is made and fed beside it, under the same rules (docs/doperpowers/plans/
-// 2026-11-28-task-board-b2-local-page.md §12): it reads the board only at the board's place, `/tasks`.
+// 2026-11-28-task-board-b2-local-page.md §12): it reads the board only at the board's place, `/tasks`. So is Messages'
+// (messages/store.ts; docs/doperpowers/specs/2026-12-24-messages-page-design.md), which reads only at `/messages`.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createApi } from './api';
 import { BAND_AFTER_MS, bandOf } from './availability';
@@ -29,6 +30,7 @@ import { pageLive } from './page-live';
 import { PairingScreen } from './pairing/PairingScreen';
 import { pathOf, placeOf, type Place } from './route';
 import { onMemory, readBaseline } from './memory';
+import { createMessagesStore } from './messages/store';
 import { createStore } from './store';
 import { pairingStored, unpairScreen, type Unpaired } from './unpair';
 
@@ -55,6 +57,7 @@ const chunks = createChunkGate({ proven: () => (current.live?.proven() ?? null) 
 installChunkGate(chunks);
 const store = createStore({ read: api.read, onMemory, baseline: (session) => readBaseline(session) });
 const board = createBoardStore({ api });
+const messages = createMessagesStore({ api: api.inbox });
 // the board's host, one for the page's life, so a line it sent goes again as it was whatever the frame did meanwhile
 // (P11), and a new line only for a task read on the present connection (P21)
 const boardHost = pageBoardHost({ api, current: board.current, pairing: board.pairing, link: () => board.state().live, wakesMaws: () => wakesMawsOf(board.state()), takesReopen: board.takesReopen, takesFiles: board.takesFiles });
@@ -111,6 +114,7 @@ export function App() {
   useEffect(() => {
     store.show(place.at === 'sheet' ? place.session : null);
     board.show(place.at === 'board' ? { task: place.task } : null);
+    messages.show(place.at === 'messages' ? { project: place.project } : null);
   }, [place]);
   useEffect(() => {
     if (screen !== 'frame') document.title = PAGE.name;
@@ -139,6 +143,7 @@ export function App() {
     storeFor.current = key;
     store.reset();
     board.reset();
+    messages.reset();
   }, [pairing]);
 
   useEffect(() => {
@@ -150,6 +155,7 @@ export function App() {
       ...pageLive({
         store,
         board,
+        messages,
         chunks,
         paired: () => {
           setUnpaired(null);
@@ -167,6 +173,7 @@ export function App() {
     return () => {
       live.close();
       store.stale(); // a connection let go (the tab slept, or the pairing changed): not fresh until the next one's read
+      messages.ended();
       board.ended(); // and no task current until the next one's read of it (P21)
       if (current.live === live) current.live = null;
       setConnection({ state: 'connecting', since: Date.now() }); // the next connection, or none while the tab sleeps
@@ -210,7 +217,7 @@ export function App() {
   return (
     <Frame
       place={place}
-      title={onSheet || place.at === 'board' ? bar.title : null}
+      title={place.at === 'overview' ? null : bar.title}
       stopped={onSheet && bar.stopped}
       tasks={bar.tasks}
       outline={{ open: outline.open, toggle: outline.toggle }}
@@ -218,7 +225,7 @@ export function App() {
       navigate={navigate}
       unpair={unpair}
     >
-      {screen === 'frame' && <Workspace place={place} store={store} board={boarded} api={api} connection={connection.state} outline={outline} navigate={navigate} setBar={setBar} />}
+      {screen === 'frame' && <Workspace place={place} store={store} board={boarded} messages={messages} api={api} connection={connection.state} outline={outline} navigate={navigate} setBar={setBar} />}
     </Frame>
   );
 }
