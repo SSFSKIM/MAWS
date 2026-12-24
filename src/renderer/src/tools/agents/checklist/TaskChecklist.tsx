@@ -12,7 +12,6 @@ import { useQuery } from '@tanstack/react-query';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PersistedTask } from '@shared/wire/store';
-import type { PersistedTask } from '@shared/wire/store';
 import { Icon } from '../../../app/IconButton';
 import { actionClass } from '../../../panel/summary/Section';
 import { agentWorkClient } from '../client';
