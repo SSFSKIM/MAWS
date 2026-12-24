@@ -75,7 +75,7 @@ describe('what the endpoint answers, read as the app reads it', () => {
     const a = await w.open(a1, A, SHEET);
     const done = await a.put(S, [answer('maws-0000c621')]);
     expect(done.ack).toEqual({ state: 'accepted' });
-    expect(putResultOf(w.ref, done.outcome as ActOutcome)).toEqual({ ok: true, results: [{ key: 'maws-0000c621', state: 'queued' }] });
+    expect(putResultOf(w.ref, done.outcome as Exclude<ActOutcome, { state: 'unknown' }>)).toEqual({ ok: true, results: [{ key: 'maws-0000c621', state: 'queued' }] });
 
     // an `ack refused` on an act no other copy preceded is the link's `refused` with its reason (src/main/machines/remote/acts.ts)
     const b = await w.open(b1, B, SHEET);

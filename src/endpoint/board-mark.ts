@@ -7,7 +7,16 @@
 // the items nor among the silent ids (which are picked from the items sent), and nothing of a change that moved only a
 // mark. Ownership is `SessionRanks.ownsMachine`: the machine's owners as the head gives them (grants.ts'
 // `machineOwnerMembers`), the same list an `owners-only` row is refused by (authorize.ts).
+//
+// Whether that owner views the marked session is asked of its record in either lane (`viewsMarked`): the index places every
+// session it holds as one MAWS runs (targets.ts' `recordedPlacement`), and a terminal session's record is lane A's, so by
+// the placement alone its marks reached nobody. Only a device that places items by their session (`rl2.sheet` listed) is
+// sent a terminal session's: the app session the machine groups it under is in no listing, so to any other it stands on
+// no row. An app of before 2026-12-23 lists it and places questions alone so: until it is updated, its Dock counts such a
+// mark that no row shows (docs/tech-debt-tracker.md).
 import { isBoardItem } from '@shared/attention/board-item';
+import type { SessionRanks } from './authorize';
+import type { Placement } from './targets';
 
 /** Whether an attention item is a blocking task's mark. */
 export const isMark = (item: unknown): boolean => typeof item === 'object' && item !== null && typeof (item as { id?: unknown }).id === 'string' && isBoardItem((item as { id: string }).id);
@@ -16,3 +25,7 @@ export const isMark = (item: unknown): boolean => typeof item === 'object' && it
 export function marksFor<T>(items: readonly T[], ownsMachine: boolean): readonly T[] {
   return ownsMachine || !items.some(isMark) ? items : items.filter((item) => !isMark(item));
 }
+
+/** Whether the member views the session `placement` names; `either`: by its record in lane A as well, a terminal session's. */
+export const viewsMarked = (ranks: Pick<SessionRanks, 'holds'>, placement: Placement, either: boolean): boolean =>
+  ranks.holds(placement, 'view') || (either && placement !== null && ranks.holds({ target: { lane: 'A', session: placement.target.session } }, 'view'));

@@ -351,6 +351,12 @@ describe('the listed shape', () => {
     expect(rowOfItem(q, 'app-t', placed({}, ['app-t']))).toBe('app-t');
     expect(rowOfItem(q, 'app-t', placed({}))).toBeNull();
     expect(rowOfItem(permission('app-t'), 'app-t', placed({}))).toBe('app-t'); // not a sheet item: its wire group
+    // H8: a blocking task's mark by the same table, on the session its task asks from, as the copy's is placed offline
+    const mark = { ...item('app-t', 'async_input', T), id: 'board:t7', sessionId: TERMINAL } as unknown as AttentionItem;
+    expect(rowOfItem(mark, 'app-t', placed({ [TERMINAL]: 'A' }))).toBe(TERMINAL);
+    expect(rowOfItem(mark, 'app-t', placed({ 'app-t': 'B' }))).toBe('app-t');
+    expect(rowOfItem(mark, 'app-t', placed({}, ['app-t']))).toBe('app-t');
+    expect(rowOfItem(mark, 'app-t', placed({}))).toBeNull();
 
     const l = lab();
     l.rosterIs(MINI);

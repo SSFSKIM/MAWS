@@ -4,7 +4,10 @@
 // only of bytes whose first bytes are the kind asked, within its bound. A read whose signal ends, or whose pages disagree,
 // asks for nothing more and makes no URL.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addressOf } from '@shared/machine/address';
+import type { AppSessionId } from '@shared/graph/ids';
 import { fakeClient } from '../../../../../test/support/fake-client';
+import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { A as SHOWN } from '../../test-support/panel';
 import { appSheetHost } from './host';
 
@@ -142,5 +145,18 @@ describe('the app’s host reads a picture through sheet.body', () => {
     await fake.fail('sheet.body', 'no daemon', 'host_unavailable');
     expect(await load).toEqual({ ok: false, why: 'failed' });
     expect(made).toEqual([]);
+  });
+});
+
+describe('another machine’s session’s host', () => {
+  it('says that a Send may have been taken where its machine’s answer did not come, and only there (H8)', async () => {
+    const sent = async (code: 'timeout' | 'host_unavailable') => {
+      const fake = fakeClient();
+      const answer = appSheetHost(addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId, fake.client).send(SESSION, []);
+      await fake.fail('sheet.put', 'why', code);
+      return answer;
+    };
+    expect(await sent('timeout')).toEqual({ ok: false, why: 'failed', message: 'why', unsure: true });
+    expect(await sent('host_unavailable')).toEqual({ ok: false, why: 'failed', message: 'why' });
   });
 });

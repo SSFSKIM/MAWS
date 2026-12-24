@@ -5,8 +5,11 @@
 //
 // The sweep is H0's: from `after: null`, page by page, each press in the order handed, one at a time; one asked for
 // during a sweep runs after it. It starts only where the link is named, the org's state was read afresh on it and the
-// head is not too old: the presses call makes a waiting press handed, and a handed press cannot be cancelled. A sweep
-// that left a press waiting is tried again from `pressRetry`.
+// head is not too old: the presses call makes a waiting press handed, and a handed press cannot be cancelled. For the same
+// reason it starts only while sminos's link is whole (`linked`): without it no kind can judge or apply a press, so one
+// stays waiting at the hub, where its owner can still take it back, and is asked for once sminos has linked
+// (`doorsBack`). A sweep that left a press waiting is tried again from `pressRetry`, and sooner where the kind that could
+// not judge it reads again (`readable`).
 //
 // One press, in H0's order:
 //   (1) who: `judgePress` (press-check.ts), the one judge. A wait sends nothing; `moved` is judged again at once, once.
@@ -90,6 +93,8 @@ export type RoadDeps = {
    * link's (engine.ts).
    */
   link(): { epoch: number; fresh: boolean; target: HubTarget | null } | null;
+  /** Whether sminos's link to the endpoint is whole, asked with no await. */
+  linked(): boolean;
   /** A private directory for a press's fetched files. */
   scratch(): string;
   hold(reason: string): () => void;
@@ -146,6 +151,9 @@ export class PressRoad {
   #sweepAgain = false;
   #pressTimer: ReturnType<typeof setTimeout> | null = null;
   #pressTries = 0;
+  /** The kinds that could not judge a press of the last sweep, and those that read again while a sweep goes. */
+  readonly #unjudged = new Set<string>();
+  readonly #readAgainIn = new Set<string>();
   #sending = false;
   #sendAgain = false;
   #answerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -171,6 +179,18 @@ export class PressRoad {
       return;
     }
     void this.#sweeps();
+  }
+
+  /** sminos's link is whole again: the presses that waited for it are asked for now. */
+  doorsBack(): void {
+    this.#pressTries = 0;
+    this.request();
+  }
+
+  /** `kind` reads after it could not, or was read anew: where a press waits on its judgment, a sweep now, in place of the backoff's. */
+  readable(kind: string): void {
+    if (this.#sweeping) this.#readAgainIn.add(kind);
+    if (this.#unjudged.has(kind)) this.request();
   }
 
   /** The link ended: its timers go; what runs drops its results at its next step. */
@@ -306,12 +326,16 @@ export class PressRoad {
     // a head too old holds every press back: none is asked for, and the sweep is tried again until a newer one is held
     if (org.tooOld) return this.#armPresses();
     if (at.target === null) return;
+    // no door: no press is asked for (`doorsBack` asks); what is answered already is sent all the same
+    if (!this.#deps.linked()) return this.#sendAnswers();
     const sweep: Sweep = { epoch: at.epoch, target: at.target };
     if (this.#pressTimer !== null) clearTimeout(this.#pressTimer);
     this.#pressTimer = null;
     const release = this.#deps.hold('the hosted store presses');
     const seen = new Set<string>();
     this.#seen = seen;
+    this.#unjudged.clear();
+    this.#readAgainIn.clear();
     const generation = this.#deps.book.generation;
     try {
       let after: { recorded: string; key: string } | null = null;
@@ -322,6 +346,7 @@ export class PressRoad {
         // undone, so a head grown too old meanwhile stops the sweep, which starts again from the first page
         const head = this.#deps.check.org();
         if (head === null || head.tooOld) return this.#armPresses();
+        if (!this.#deps.linked()) return; // sminos's link ended under the sweep: `doorsBack` starts it again
         const result = await storeCall(this.#deps.http, sweep.target, STORE_PATHS.presses, { v: 1, after });
         if (!this.#on(sweep)) return;
         const answer = result.ok ? result.answer : null;
@@ -358,6 +383,7 @@ export class PressRoad {
       if (!this.#on(sweep)) return;
       if (waited) this.#armPresses();
       else this.#pressTries = 0;
+      if ([...this.#unjudged].some((kind) => this.#readAgainIn.has(kind))) this.#sweepAgain = true;
     } finally {
       this.#seen = null;
       release();
@@ -389,7 +415,10 @@ export class PressRoad {
     if (!this.#on(sweep)) return 'ended';
     if (!judged.ok && 'wait' in judged && judged.wait === 'moved') judged = await judgePress(handed, this.#deps.check);
     if (!this.#on(sweep)) return 'ended';
-    if (!judged.ok && 'wait' in judged) return this.#waits(key, judged.wait);
+    if (!judged.ok && 'wait' in judged) {
+      if (shaped !== null) this.#unjudged.add(shaped.kind);
+      return this.#waits(key, judged.wait);
+    }
     // (2) the key: first in the record of answers, where a refusal of (1) is dropped
     const held = this.#deps.book.get(key);
     if (held !== undefined) return this.#again(key, held, fingerprint);

@@ -109,7 +109,7 @@ function historyOf(client: MawsBridge): SheetHistory {
 const GONE: AttachedFileLoad = { ok: false, why: 'gone' };
 const FAILED: AttachedFileLoad = { ok: false, why: 'failed' };
 
-function bytesOf(content: string): Uint8Array<ArrayBuffer> {
+export function bytesOf(content: string): Uint8Array<ArrayBuffer> {
   const binary = atob(content);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -197,7 +197,7 @@ async function readVideo(client: MawsBridge, session: string, video: string, kin
 }
 
 // C9: a sealed frame's token for a document, released at most once; a call the wire did not carry, or main refused, is none
-async function sealedFrame(client: MawsBridge, document: string): Promise<SealedFrameLoad> {
+export async function sealedFrame(client: MawsBridge, document: string): Promise<SealedFrameLoad> {
   try {
     const result = await client.invoke('layout.sealedFrame', { document });
     if (!result.ok) return { ok: false };
@@ -230,10 +230,12 @@ function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
-    // main answers a put it could make in the sheet's own terms; an invoke that failed is `failed`, held to be sent again
+    // main answers a put it could make in the sheet's own terms; an invoke that failed is `failed`, held to be sent again,
+    // and one whose answer did not come (`timeout`) is not said to be unsent
     send: async (session, lines) => {
-      const result = await client.invoke('sheet.put', { session, lines }, { machine }).catch((error: unknown) => ({ ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } }));
-      return result.ok ? result.value : failed(result.error.message);
+      const result = await client.invoke('sheet.put', { session, lines }, { machine }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal' as const, message: error instanceof Error ? error.message : String(error) } }));
+      if (result.ok) return result.value;
+      return { ...failed(result.error.message), ...(result.error.code === 'timeout' && { unsure: true as const }) };
     },
     openLink: (url, options) => registeredActions().openExternal(url, appSessionId, options),
     // Z6: the refusal `too-large` is the one failure that is not `gone`, as the local host answers a failed read

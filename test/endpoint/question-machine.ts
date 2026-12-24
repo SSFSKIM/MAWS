@@ -2,11 +2,13 @@
 // M5; Test support): FV2's machine (fleet-machine.ts), the built `mawsd` behind a capturing proxy, with the question's
 // switch (`MAWS_QUESTION_STORE`, on; Fleet View's switch taken away, so the store's engine
 // carries the question kind alone), a sminos home the suite seeds from the pinned set, and sminos's sheet verbs sent to the
-// stand-in door (test/support/fake-sminos-cli.mjs) by the plugin's `bin/sminos`. Its log of runs and the barrier
-// between a put's append and its print are files beside the fleet's (`files`), so the suite holds a run there. "The step"
+// stand-in door (test/support/fake-sminos-cli.mjs) by the plugin's `bin/sminos`. Its log of runs and its two
+// barriers, before a put reads the record and between its append and its print, are files beside the fleet's (`files`), so
+// the suite holds a run there. "The step"
 // is the suite's: it writes a record's `state.json` as a session's step would have, by a rename. Every id here is the
 // pinned set's or invented in its form.
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
@@ -74,13 +76,14 @@ export class QuestionMachine {
     // the paths FleetMachine.create makes for `name`, which the launcher's lines name before it runs
     const files = join(scratch, name, 'fleet');
     const at = (file: string) => shellQuoted(join(files, file));
-    const launch = `if [ "$1" = sheet ]; then FAKE_SMINOS_LOG=${at('sheet-runs.jsonl')} FAKE_SMINOS_PRINT_BARRIER=${at('print-open')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_DOOR)} "$@"; fi\n`;
+    const launch = `if [ "$1" = sheet ]; then FAKE_SMINOS_LOG=${at('sheet-runs.jsonl')} FAKE_SMINOS_BARRIER=${at('door-open')} FAKE_SMINOS_PRINT_BARRIER=${at('print-open')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_DOOR)} "$@"; fi\n`;
     const machineOptions: MachineOptions = {
       env: { MAWS_FLEET_STORE: undefined, MAWS_QUESTION_STORE: '1', ...options.env },
       launch,
     };
     const fleet = await FleetMachine.create(scratch, preload, hub, name, machineOptions);
     if (fleet.files !== files) throw new Error(`the machine's files are at ${fleet.files}, not ${files}`);
+    writeFileSync(join(files, 'door-open'), '');
     writeFileSync(join(files, 'print-open'), '');
     return new QuestionMachine(fleet, fleet.env.SMINOS_HOME!);
   }
@@ -130,6 +133,12 @@ export class QuestionMachine {
     return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>) : [];
   }
 
+  /** The uploads a press staged in the record (`store-*`). */
+  staged(session: string): string[] {
+    const dir = join(this.record(session), 'uploads');
+    return existsSync(dir) ? readdirSync(dir).filter((name) => name.startsWith('store-')).sort() : [];
+  }
+
   /**
    * The session's step, as the suite plays it: each key judged as `judged` says (`laterVerdicts` where `later`), the press
    * file read to its end, `edit` done to the rest.
@@ -154,12 +163,25 @@ export class QuestionMachine {
     return this.runs().filter((run) => run.args[1] === 'put');
   }
 
-  /** The barrier between a put's append and its print armed: a run waits there until `release`. */
-  hold(): void {
-    rmSync(join(this.fleet.files, 'print-open'), { force: true });
+  /** A barrier armed, before a put reads the record or between its append and its print: a run waits there until `release`. */
+  hold(barrier: 'before' | 'print' = 'print'): void {
+    rmSync(join(this.fleet.files, barrier === 'before' ? 'door-open' : 'print-open'), { force: true });
   }
 
-  release(): void {
-    writeFileSync(join(this.fleet.files, 'print-open'), '');
+  release(barrier: 'before' | 'print' = 'print'): void {
+    writeFileSync(join(this.fleet.files, barrier === 'before' ? 'door-open' : 'print-open'), '');
+  }
+
+  /** The door run at the Mac as today, with `lines` on its standard input: the sheet's own `sminos sheet put`. */
+  putAtMac(session: string, lines: Array<Record<string, unknown>>): Promise<{ status: number | null; stdout: string }> {
+    return new Promise((done, fail) => {
+      const child = spawn(this.fleet.env.MAWS_SMINOS_CLI!, ['sheet', 'put', '--session', session], { env: { PATH: this.fleet.env.PATH, SMINOS_HOME: this.home }, stdio: ['pipe', 'pipe', 'ignore'] });
+      let stdout = '';
+      child.stdout.on('data', (chunk: Buffer) => void (stdout += chunk.toString()));
+      child.once('error', fail);
+      // `close`, not `exit`: its standard output is read to its end
+      child.once('close', (status) => done({ status, stdout }));
+      child.stdin.end(lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+    });
   }
 }

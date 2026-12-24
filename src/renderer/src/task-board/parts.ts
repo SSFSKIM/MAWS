@@ -59,4 +59,7 @@ export interface BoardPartsProps {
    *  one line, which stands for each part's own of its age; `card`: under the head of another Mac's card; `acts`: beside its
    *  acts, which are disabled meanwhile. */
   hub?: { list: string; card: string; acts: string } | null;
+  /** H8, section 4: the surface itself tells of an act a store's part did not apply where its card is not on screen, so the
+   *  list's head says none of another Mac's that came second (K15): the notice, or the card, has said it. */
+  tellsRefusals?: true;
 }

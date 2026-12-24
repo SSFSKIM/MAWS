@@ -17,10 +17,14 @@ import type { SheetShown } from '@shared/sheet/store-host';
 import type { PartCopy, PressHost, Pressed, StoreMachine } from '@shared/store-host/host';
 import type { RemoteSheetBody } from '@shared/sheet/view';
 
+/** The door's answer to a Send. `press` (H8): the press at the hub that carries the lines, where the host sent them there.
+ *  `unsure` (H8), beside a `failed`: the machine may have taken the lines, and its answer is what did not come. */
+export type SheetSendResult = SheetPutResult & { press?: string; unsure?: true };
+
 export interface SheetHost {
   by: 'maws' | 'page' | 'desk';
   newKey(): string; // one per act, of [A-Za-z0-9._:-], 8 to 128
-  send(session: string, lines: SheetLine[]): Promise<SheetPutResult>;
+  send(session: string, lines: SheetLine[]): Promise<SheetSendResult>;
   openLink(url: string, options?: { external?: boolean }): void; // `external`: ⌘ was held, so it leaves the app. An http or https link of agent-written Markdown; no other link reaches a host but through `openPath`
   body(session: string, of: SheetBodyRequest): Promise<RemoteSheetBody>;
   // absent: pasting is not offered (the phone). The host downscales.
@@ -67,8 +71,9 @@ export interface StoreSheetHost extends Omit<SheetHost, 'send' | 'history'>, Pre
   /** One Send: one press of these lines, which the door appends together. `session` is the record's storage session;
    *  `shown` is what the sheet drew, and every bound the press signs is read from it (S16). It resolves for every
    *  outcome of a Send that left the page: a Send whose arrival is not known is `unknown` with its key, which only
-   *  `again` sends again (Z2). A rejection says nothing left the page; the sheet keeps the drafts and offers no retry. */
-  press(session: string, lines: SheetLine[], shown: SheetShown): Promise<Pressed>;
+   *  `again` sends again (Z2). A rejection says nothing left the page; the sheet keeps the drafts and offers no retry.
+   *  `tried` (H8): the lines were first tried over the machine's link. */
+  press(session: string, lines: SheetLine[], shown: SheetShown, tried?: boolean): Promise<Pressed>;
 }
 
 /** One machine's sheets in an overview of several. `stubs`: records too large to send, by storage session. */
