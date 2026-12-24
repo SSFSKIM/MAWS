@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sheetSrc } from '@shared/ipc/schema/channel';
 import type { AppSessionId } from '@shared/graph/ids';
 import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
-import { placeInputOf } from '@shared/triage/place';
+import { coversOf, isAway, placeInputOf, placeOf } from '@shared/triage/place';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
 import { createMessagesService, type MessagesService } from './service';
@@ -91,7 +91,21 @@ it('marks one message read on both surfaces and leaves the rest, across a restar
   expect(unreadInApp(id)).toBe(at(-25)); // the turn's own answer, which the page never showed
   index.sessions.markSeen(id, { messageUuid: null, at: at(0) });
   expect(unreadInApp(id)).toBeNull();
-  expect(index.sessions.get(id)!.readAhead).toBeUndefined();
+});
+
+it('keeps a session read on the page where it stood, when it is opened in the app and when it is put away there', () => {
+  const id = session(1, words(['toolu_0', -20], ['toolu_1', -10]));
+  const [older, newer] = [said(1, -20), said(1, -10)];
+  const input = () => placeInputOf({ record: index.sessions.get(id)!, items: [], running: false, activeAt: NOW, triage: null });
+  service.read({ project: P, ids: [newer] });
+  const completed = { state: 'completed' as const, until: null, at: at(-5), covers: coversOf(input()) };
+  const away = () => isAway(completed, index.sessions.get(id)!.person, NOW, [], undefined, index.sessions.get(id)!.readAhead);
+  expect(away()).toBe(true);
+  service.read({ project: P, ids: [older] });
+  const { lookAt, addressedAt } = input();
+  index.sessions.markSeen(id, { messageUuid: null, at: at(0) });
+  expect(placeOf({ ...input(), shown: { at: NOW, lookAt, addressedAt } }, NOW).place).toBe('working');
+  expect(away()).toBe(true);
 });
 
 it('marks a project read up to what the tab knew, and nothing said since', () => {
@@ -125,6 +139,21 @@ it('tells a question’s answer, and where one still waits', () => {
     { answer: 'Dismissed', open: null, unread: false },
     { answer: null, open: 'sheet', unread: true },
     { answer: '"Which?"="This one"', open: null, unread: false },
+  ]);
+});
+
+it('joins an answer to the question MAWS itself asked, which sminos does not tell', () => {
+  session(1);
+  const src = (...anchor: string[]) => [P, 'lane-b', 'app-1', ...anchor].join('/');
+  said(1, -30, { kind: 'question', src: src('ask', 'a1', 'q1') });
+  said(1, -29, { kind: 'answered', src: src('ask', 'a1', 'q1', 'answered'), text: 'Blue' });
+  said(1, -20, { kind: 'question', src: src('text', 'uuid', '0', 'q4') });
+  said(1, -19, { kind: 'answered', src: src('answer', 'uuid', '0', 'q4', 'then'), text: 'Red' });
+  said(1, -10, { kind: 'question', src: src('question', 'r1', 'digest') });
+  expect(page(false).map(({ answer, open, unread }) => ({ answer, open, unread }))).toEqual([
+    { answer: null, open: 'session', unread: true },
+    { answer: 'Red', open: null, unread: false },
+    { answer: 'Blue', open: null, unread: false },
   ]);
 });
 

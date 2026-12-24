@@ -349,7 +349,7 @@ export const MACHINE_EVENTS = [
   'taskBoard.changed', // the Task Board's B3 M1: the board's state moved (the spine's watch of the store's stamp)
   'peers.listingChanged', // the Peers spec's M1: a read of the machine's listing ended changed (the spine's listing service), main's alone
   'triage.changed', // the attention sidebar: what the person did with a session last (the spine's triage service)
-  'session.showAsked', // the Messages page: a session's name pressed there (the spine's messages service)
+  'attention.showAsked', // the Messages page: a session's name pressed there (the spine's messages service)
 ] as const satisfies readonly EventName[];
 export type CommandInput<N extends CommandName> = z.input<(typeof commands)[N]['input']>;
 export type CommandOutput<N extends CommandName> = z.output<(typeof commands)[N]['output']>;

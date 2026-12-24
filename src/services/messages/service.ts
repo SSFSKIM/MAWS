@@ -8,6 +8,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
 import { PAGE, unreadOf, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
+import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
 
@@ -24,12 +25,17 @@ export interface MessagesDeps {
   now?(): number;
 }
 
-// What an answer names its question by: the sheet's own question, else the call that asked; null for one kept before calls were
+interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean }
+
+// What an answer names its question by: the sheet's own question, else the call that asked, else where lane B read it; null
+// for one of lane A's kept before calls were
 const questionOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string | null => {
   const sheet = sheetOfSrc(src);
-  return sheet === null ? call : `sheet ${sheet.engineSessionId} ${sheet.id}`;
+  return sheet === null ? (call ?? laneBQuestionOf(src)) : `sheet ${sheet.engineSessionId} ${sheet.id}`;
 };
-const keyOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string => call ?? src;
+// What a message is marked read by, as the transcript's facts name it (`PersonFacts.words`): its call, and for one written
+// into a reply (sminos's `<row>#<n>`) the reply's row
+const keyOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string => call?.replace(/#\d+$/, '') ?? src;
 
 // The ask tool's result around the person's answer: `The user answered: "<question>"="<answer>", …. Read the answers …`
 const FRAMED = /^The user answered: ([\s\S]*?)\.? Read the answers carefully[\s\S]*$/;
@@ -60,7 +66,7 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
       if (record !== null) moved.set(record, Math.max(entry.at, moved.get(record) ?? index.sessions.movedAt(record.appId) ?? 0));
     }
     const rules = new Map([...moved].map(([record, movedAt]) => [record, unreadOf(record, movedAt, at)]));
-    const entries = told.flatMap((entry) => {
+    const entries = told.flatMap<Counted>((entry) => {
       if (entry.kind === 'answered') return [];
       const record = sessions(entry);
       if (record === null) return [{ entry, record, unread: false }]; // no record to keep a mark on yet: the next read has one
@@ -168,11 +174,15 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
     read(mark) {
       const named = 'ids' in mark ? new Set(mark.ids.map(Number)) : null;
       const through = 'through' in mark ? Date.parse(mark.through) : 0;
-      const read = new Map<AppSessionId, string[]>();
-      for (const { entry, record, unread } of counted().entries)
-        if (unread && record !== null && entry.project === mark.project && (named === null ? entry.at <= through : named.has(entry.id))) read.set(record.appId, [...(read.get(record.appId) ?? []), keyOf(entry)]);
+      const { entries } = counted();
+      const read = new Map<SessionRecord, string[]>();
+      for (const { entry, record, unread } of entries)
+        if (unread && record !== null && entry.project === mark.project && (named === null ? entry.at <= through : named.has(entry.id))) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
+      if (read.size === 0) return;
+      const since = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // said since the person's last prompt, which itself reads all before it
+      for (const { entry, record } of entries) if (record !== null && !(entry.at <= Date.parse(record.person?.promptAt ?? ''))) since.get(record)?.add(keyOf(entry));
       index.transaction(() => {
-        for (const [session, ids] of read) index.sessions.readAhead(session, ids);
+        for (const [record, ids] of read) index.sessions.readAhead(record.appId, ids, (id) => since.get(record)!.has(id));
       });
     },
 

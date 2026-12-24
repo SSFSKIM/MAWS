@@ -54,7 +54,6 @@ export const events = [
   'session.forgotten', 'session.changed', 'session.removed', 'session.projects.changed', 'session.replay.progress',
   'session.digest', 'session.catalogChanged', 'session.setup', 'session.intent.changed',
   'session.visibleChanged', // P5 O3-D
-  'session.showAsked', // the Messages page: a session's name pressed there
   'session.capabilitiesChanged', // P5 O5 M5
   'session.ui.placed', 'session.ui.notified', 'session.ui.notifyCancelled', 'session.ui.asked', // the mod client repair's U2
 ] as const;

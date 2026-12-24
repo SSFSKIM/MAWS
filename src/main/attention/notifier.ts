@@ -214,7 +214,7 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
     updateBadge();
   };
   const now = () => (deps.now ?? Date.now)();
-  const away = (id: AppSessionId, record: SessionRecord) => isAway(view.triage(id), record.person, now(), view.attention(id), record.held);
+  const away = (id: AppSessionId, record: SessionRecord) => isAway(view.triage(id), record.person, now(), view.attention(id), record.held, record.readAhead);
   const tellsTurns = (record: SessionRecord | null): record is SessionRecord => {
     const policy = deps.settings().notifications;
     return record !== null && !record.archived && record.holder.kind === 'self' && policy.enabled && policy.kinds.turnFinished;

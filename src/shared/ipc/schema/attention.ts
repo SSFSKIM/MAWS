@@ -74,6 +74,7 @@ const windowFocusCommands = {
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const windowFocusEvents = {
   'attention.windowFocusChanged': WindowFocusSchema,
+  'attention.showAsked': z.strictObject({ appSessionId: AppSessionIdSchema }), // the Messages page's word to this machine's own app: bring its window forward on the session
 } as const satisfies Record<`attention.${string}`, z.ZodType>;
 
 export const commands = {

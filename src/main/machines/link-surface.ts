@@ -40,7 +40,7 @@ const CLIENT_RULES = {
     'sheet.changed' /* the question sheet's C3 M2: this machine's sheets to its own app, which no profile's mawsd relays; C6.2: main's adapter says it for an RL2 machine from that machine's `sheet` feed (src/main/lane-b/remote-sheet.ts) */,
     'taskBoard.changed' /* the Task Board's B3 M1: this machine's board to its own app; no remote caller reads the board until B4 */,
     'triage.changed' /* the attention sidebar: the person's own view of their sessions, this machine's to its own app */,
-    'session.showAsked' /* the Messages page's press, this machine's to its own app */],
+    'attention.showAsked' /* the Messages page's press, this machine's to its own app */],
 };
 
 const placedBy = (rules: { namespaces: string[]; names: string[] }) => (name: string) => rules.names.includes(name) || rules.namespaces.includes(name.slice(0, name.indexOf('.')));

@@ -108,8 +108,9 @@ export const SessionRecordSchema = z.strictObject({
   // The pull requests its engine reported creating, oldest first (docs/doperpowers/specs/2026-12-22-pull-requests-design.md,
   // Binding 7; X1, additive): kept for good, whatever becomes of the branch or the session's archive; absent, none
   pullRequests: z.array(CreatedPullSchema).min(1).optional(),
-  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the messages said since `lastSeen` that
-  // the person read there, by the ids of the calls that sent them (`PersonFacts.words`). Absent when there are none.
+  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the messages the person read there, by
+  // their ids in `PersonFacts.words`. A look leaves them: a session on screen is listed by the look before it. Those from
+  // before the person's newest prompt go at the next mark. Absent when there are none.
   readAhead: z.array(z.string()).min(1).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

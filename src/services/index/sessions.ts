@@ -812,13 +812,14 @@ export class SessionStore {
   // The human has seen the session up to `cursor`: lastSeen moves and unread clears.
   markSeen(appId: AppSessionId, cursor: { messageUuid: MessageUuid | null; at: string }, reader: Reader = 'owner'): SessionRecord {
     if (reader !== 'owner') return this.setReader(appId, reader, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: 0 });
-    return this.set(appId, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: false, read_ahead: null }, 'update');
+    return this.set(appId, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: false }, 'update');
   }
 
   // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the person read `ids` there, and did
-  // not look at the session, so the look stays where it is. The newest READ_AHEAD_MAX are kept.
-  readAhead(appId: AppSessionId, ids: readonly string[]): SessionRecord {
-    const all = [...new Set([...(readAheadOf(this.row(appId)).readAhead ?? []), ...ids])].slice(-READ_AHEAD_MAX);
+  // not look at the session, so the look stays where it is. A look keeps them too: a session on screen is still listed by
+  // the look before it, and what they had read stays read. Of those kept before, `still` says which matter yet.
+  readAhead(appId: AppSessionId, ids: readonly string[], still: (id: string) => boolean = () => true): SessionRecord {
+    const all = [...new Set([...(readAheadOf(this.row(appId)).readAhead ?? []).filter(still), ...ids])].slice(-READ_AHEAD_MAX);
     return this.set(appId, { read_ahead: all.length === 0 ? null : JSON.stringify(all) }, 'update');
   }
 

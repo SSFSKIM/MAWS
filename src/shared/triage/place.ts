@@ -129,9 +129,9 @@ export const coversOf = (input: Pick<PlaceInput, 'waits' | 'addressedAt' | 'erro
 });
 
 /** Whether the person has the session put away: its finished turns are not told. Its waits are, as any session's. */
-export function isAway(triage: Triage | null, person: PersonFacts | undefined, now: number, items: readonly AttentionItem[] = [], held?: HeldState): boolean {
+export function isAway(triage: Triage | null, person: PersonFacts | undefined, now: number, items: readonly AttentionItem[] = [], held?: HeldState, readAhead?: readonly string[]): boolean {
   if (triage === null) return false;
-  const record = { archived: false, pinned: false, unread: false, lastSeen: { at: null }, person, held };
+  const record = { archived: false, pinned: false, unread: false, lastSeen: { at: null }, person, held, readAhead }; // `readAhead`: an act covers the newest word unread as it was made
   const { place } = placeOf(placeInputOf({ record, items, running: null, activeAt: null, triage }), now);
   return place === 'snoozed' || place === 'completed';
 }

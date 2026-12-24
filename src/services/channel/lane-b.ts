@@ -84,6 +84,13 @@ const UNMATCHED_MAX = 256;
 // A `src` or an anchor from its parts, each encoded (`encodeURIComponent`), so no id holding a `/` can make one entry's
 // identity another's: a question `q`'s answer (`…/q/answered`) and a question `q/answered` (`…/q%2Fanswered`) stay apart.
 const pathOf = (...parts: readonly (string | number)[]): string => parts.map((part) => encodeURIComponent(String(part))).join('/');
+/** The question a question or an answer of lane B's is about, by the question's `src`; null for one of lane A's. */
+export function laneBQuestionOf(src: string): string | null {
+  const [project, lane, session, kind, ...anchor] = src.split('/');
+  if (lane !== 'lane-b') return null;
+  if (kind === 'answer') return [project, lane, session, 'text', ...anchor.slice(0, -1)].join('/'); // its time is its last part
+  return anchor.at(-1) === 'answered' ? src.slice(0, src.lastIndexOf('/')) : src;
+}
 
 // An engine question's identity within its request is its text, which has no bound (an entry's text is cut to
 // CHANNEL_BOUNDS.textBytes, its `src` never is): its SHA-256, 43 characters of base64url, on the question and its answer.

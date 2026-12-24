@@ -1,7 +1,7 @@
 // Messages on the page (docs/doperpowers/specs/2026-12-24-messages-page-design.md) over the built daemon: two terminal
 // sessions whose transcripts hold what they told the person, and the project channel's journal as the endpoint fills it,
 // its rows written into the daemon's own index, since no endpoint is enrolled here.
-import { appendFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Page } from '@playwright/test';
@@ -60,6 +60,7 @@ async function opened(page: Page, mawsd: Mawsd): Promise<void> {
   await page.goto(`${mawsd.url}/messages`);
   await mawsd.pair(page);
   await until(() => {
+    if (!existsSync(join(mawsd.profile, 'index.sqlite'))) return false;
     const db = new DatabaseSync(join(mawsd.profile, 'index.sqlite'), { readOnly: true });
     try {
       return (db.prepare('SELECT count(*) AS n FROM sessions WHERE engine_session_id IN (?, ?)').get(A, B) as { n: number }).n === 2;

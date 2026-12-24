@@ -348,9 +348,7 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
   // the record's `pullRequests`, only ever added to. A build from before never writes it
   { table: 'sessions', column: 'pull_requests', definition: 'TEXT' },
   // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the messages of the session the person
-  // read there since they last looked at it (JSON, the record's `readAhead`), emptied whenever `last_seen_at` moves; and
-  // the tool call a journal entry was. A build from before writes neither: its look leaves the first as it stands, which
-  // then names only messages that look covers
+  // read there (JSON, the record's `readAhead`), and the tool call a journal entry was. A build from before writes neither
   { table: 'sessions', column: 'read_ahead', definition: 'TEXT' },
   { table: 'channel_entries', column: 'call', definition: 'TEXT' },
 ];

@@ -3,8 +3,8 @@
 // the project on screen again only when the overview says it moved (`stamp`).
 //
 // What is on screen keeps its place: a message read, here or in the app, stays where it was and shows itself read, until
-// the project or its filter is chosen again. Marks go out together a moment after the reading, and one that did not
-// arrive goes again with the next.
+// the project or its filter is chosen again. Marks go out together a moment after the reading, and those that did
+// not arrive go again before the overview is next read.
 import type { MessagesOverview, MessagesPage, MessagesProject, MessagesRead, ToldMessage } from '@shared/messages/model';
 import { READ_MAX } from '@shared/messages/model';
 import type { MessagesAnswer, MessagesApi } from '../api';
@@ -71,6 +71,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
   const marked = new Set<string>(); // read in this tab, whatever an answer on its way says
   let owed: { project: string; ids: Set<string> } | null = null;
   let marking: ReturnType<typeof setTimeout> | null = null;
+  let failed: MessagesRead[] = []; // marks that did not arrive: sent again, one after another, at each read of the overview
 
   const set = (next: Partial<MessagesState>) => {
     state = { ...state, ...next };
@@ -93,6 +94,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
     reading = true;
     const at = era;
     try {
+      while (failed.length > 0 && (await mark(failed[0]!))) failed = failed.slice(1);
       const answer = await api.messages();
       if (at !== era) return;
       if (!answer.ok) return trouble(answer);
@@ -133,7 +135,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
     void read();
   }
 
-  // The marks waiting go out as one, and one that did not arrive waits for the next
+  // The marks waiting go out as one
   async function flush(): Promise<void> {
     if (marking !== null) clearTimeout(marking);
     marking = null;
@@ -141,18 +143,19 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
     const { project, ids } = owed;
     owed = null;
     const all = [...ids];
-    for (let from = 0; from < all.length; from += READ_MAX) await mark({ project, ids: all.slice(from, from + READ_MAX) }, all.slice(from));
+    for (let from = 0; from < all.length; from += READ_MAX) await send({ project, ids: all.slice(from, from + READ_MAX) });
   }
 
-  async function mark(read: MessagesRead, again: readonly string[]): Promise<void> {
+  async function send(read: MessagesRead): Promise<void> {
+    if (!(await mark(read))) failed = [...failed, read];
+  }
+
+  async function mark(read: MessagesRead): Promise<boolean> {
     const at = era;
     const answer = await api.read(read);
-    if (!answer.ok) {
-      trouble(answer);
-      if (again.length > 0) owe(read.project, again);
-      return;
-    }
-    if (at === era) set({ projects: answer.read.projects }); // its stamp is not taken: the project is read again at the next tick
+    if (!answer.ok) trouble(answer);
+    else if (at === era) set({ projects: answer.read.projects }); // its stamp is not taken: the project is read again at the next tick
+    return answer.ok;
   }
 
   function owe(project: string, ids: readonly string[]): void {
@@ -184,6 +187,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
       stamp = null;
       wanted = null;
       owed = null;
+      failed = [];
       marked.clear();
       set(EMPTY);
       void read();
@@ -239,7 +243,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
         return { ...message, unread: false };
       });
       set({ shown: { ...shown, messages: messages ?? null } });
-      void mark({ project: shown.id, through: project.lastAt }, []);
+      void send({ project: shown.id, through: project.lastAt });
     },
     openSession(message) {
       const { app } = message.session;

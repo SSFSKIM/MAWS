@@ -1080,7 +1080,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
     ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
-    ...(index.unavailable !== null ? {} : { messages: createMessagesService({ index, show: (appSessionId) => bus.emit('session.showAsked', { appSessionId }) }) }),
+    ...(index.unavailable !== null ? {} : { messages: createMessagesService({ index, show: (appSessionId) => bus.emit('attention.showAsked', { appSessionId }) }) }),
     ...(taskBoardHome === undefined ? {} : { taskBoardHome }), // the hosted store's H3 M2
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
     ...(peers === undefined ? {} : { peers }), // the Peers spec's M1
