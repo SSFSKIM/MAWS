@@ -63,9 +63,9 @@ describe('a session’s previous questions', () => {
           expect(got, where).toMatchObject({ kept: 'whole', id, how, at, question: { ...question, references }, ...(answer !== undefined && { answer: { picks: answer.picks, text: answer.text, images: answer.images, at: answer.at } }) });
           seen.whole += 1;
         }
-        for (const { id } of state.questions) {
-          expect(await readClosedQuestion(home, session, String(id), recordIo), `${name} ${side} ${String(id)}, open`).toBeNull();
-          if (existsSync(join(record, 'closed', `${String(id)}.json`))) seen.open += 1;
+        for (const { id } of state.questions as { id: string }[]) {
+          expect(await readClosedQuestion(home, session, id, recordIo), `${name} ${side} ${id}, open`).toBeNull();
+          if (existsSync(join(record, 'closed', `${id}.json`))) seen.open += 1;
         }
       }
     }

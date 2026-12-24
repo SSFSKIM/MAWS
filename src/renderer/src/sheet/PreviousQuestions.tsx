@@ -2,7 +2,8 @@
 // questions"; the owner's words of 2026-12-24: "Folded below open ones", "Each session's own"). One line with their count,
 // folded each time the sheet is opened; unfolded, one line a question, the one closed last first: its sentence, its
 // receipt or "Dismissed" or "Withdrawn", and when it closed; a line opens in place to the whole card as it stood
-// (./ClosedCard.tsx). The count is the model's; the list is read when it is unfolded and again when the record moves
+// (./ClosedCard.tsx). A narrow sheet, as in the app's side column, puts the answer under its sentence, so both can be
+// read. The count is the model's; the list is read when it is unfolded and again when the record moves
 // under it, and a question when its line is opened, through the host's `history`, which only a surface of the record's
 // own machine has. A question that still has a card of its own above is left out.
 import { useEffect, useState, type ReactNode } from 'react';
@@ -18,6 +19,7 @@ import { useMinute } from './minute';
 import { movedAway } from './OutcomeCard';
 
 const W = SHEET_WORDS.previous;
+const MARK = 'mt-[calc((1lh_-_12px)/2)] self-start'; // the fold's mark, its 12 px centred on the first row
 const LINE = 'flex w-full min-w-0 items-baseline gap-1.5 rounded-sm py-1 text-left text-fg-muted outline-accent hover:text-fg focus-visible:outline-2';
 
 /** The closed questions the sheet draws no card of: all but one whose outcome waits to be delivered and one a move withdrew. */
@@ -38,7 +40,7 @@ export function PreviousQuestions({ model, host, inView }: { model: SheetModel; 
   return (
     <section data-sheet-previous="" className="flex min-w-0 shrink-0 flex-col gap-1 px-3 pb-3">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={LINE}>
-        <Chevron className="self-center" />
+        <Chevron className={MARK} />
         <span className="tabular-nums">{W.line(previous.size)}</span>
       </button>
       {open && <Previous previous={previous} seq={model.seq} session={model.session} host={host} history={history} inView={inView} />}
@@ -71,7 +73,7 @@ function Previous({ previous, seq, ...surface }: Surface & { previous: ReadonlyS
       {lines === null ? (
         !unread && <Muted>{SHEET_WORDS.loading}</Muted>
       ) : (
-        <ul className="m-0 flex min-w-0 list-none flex-col p-0">
+        <ul className="@container m-0 flex min-w-0 list-none flex-col p-0">
           {lines.map((line) => previous.has(line.id) && <PreviousLine key={line.id} line={line} now={now} {...surface} />)}
         </ul>
       )}
@@ -81,19 +83,20 @@ function Previous({ previous, seq, ...surface }: Surface & { previous: ReadonlyS
 
 function PreviousLine({ line, now, ...surface }: Surface & { line: SheetClosedLine; now: number }) {
   const [open, setOpen] = useState(false);
-  const outcome = line.how === 'answered' ? line.receipt : line.how === 'dismissed' ? SHEET_WORDS.dismissed : W.withdrawn;
+  const outcome = line.how === 'answered' ? line.receipt || W.images : line.how === 'dismissed' ? SHEET_WORDS.dismissed : W.withdrawn;
   const at = Date.parse(line.at);
   return (
     <li data-sheet-previous-line={line.id} className="min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={LINE}>
-        <Chevron className="self-center" />
+        <Chevron className={MARK} />
         <span className="shrink-0 text-ui-sm text-fg-faint tabular-nums">{line.id}</span>
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="min-w-0 truncate">{questionSentence(drawnStart(line.question))}</span>
-          <span aria-hidden="true" className="transcript-question-arrow shrink-0">
+        {/* on one row, each of the two takes the room the other leaves, and half where neither fits */}
+        <span className="grid min-w-0 flex-1 grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-1.5 @min-[560px]:grid-cols-[minmax(0,max-content)_max-content_minmax(0,max-content)]">
+          <span className="col-span-2 truncate @min-[560px]:col-span-1">{questionSentence(drawnStart(line.question))}</span>
+          <span aria-hidden="true" className="transcript-question-arrow">
             →
           </span>
-          <span className={`max-w-[45%] shrink-0 truncate ${line.how === 'answered' ? 'text-fg' : ''}`}>{outcome}</span>
+          <span className={`truncate ${line.how === 'answered' ? 'text-fg' : ''}`}>{outcome}</span>
         </span>
         <time dateTime={line.at} className="shrink-0 text-ui-sm tabular-nums">
           {new Date(at).toDateString() === new Date(now).toDateString() ? formatClock(at) : formatShortDate(at, now)}

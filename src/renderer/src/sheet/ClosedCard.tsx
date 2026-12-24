@@ -80,7 +80,7 @@ function WholeCard({ session, closed, host, history, inView }: Omit<ClosedCardPr
       <OptionPreviews question={question} picks={pressed === null ? picks : [pressed]} host={host} inView={inView} markdown={markdown}>
         {rows}
       </OptionPreviews>
-      {answer !== undefined && <QueuedAnswer picks={answer.picks} text={answer.text} />}
+      {answer !== undefined && (answer.picks.length > 0 || answer.text !== '') && <QueuedAnswer picks={answer.picks} text={answer.text} />}
       {answer !== undefined && answer.images.length > 0 && (
         <div className="flex min-w-0 flex-wrap gap-2">
           {answer.images.map((path, i) => (
@@ -100,7 +100,7 @@ function StartCard({ closed }: { closed: Start }) {
       <p data-sheet-previous-start="" className="m-0 text-fg-muted">
         {W.start}
       </p>
-      {closed.answer !== undefined && <QueuedAnswer picks={closed.answer.picks} text={closed.answer.text} />}
+      {closed.answer !== undefined && <QueuedAnswer picks={closed.answer.picks} text={closed.answer.picks.length > 0 ? closed.answer.text : closed.answer.text || W.images} />}
       <When how={closed.how} at={closed.at} />
     </div>
   );

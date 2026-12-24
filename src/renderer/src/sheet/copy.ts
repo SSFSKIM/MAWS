@@ -22,6 +22,7 @@ export const SHEET_WORDS = {
   previous: {
     line: (n: number) => `Previous questions (${n})`,
     withdrawn: 'Withdrawn', // a line's word where an answer would stand; a dismissed one's is `dismissed`
+    images: 'Images only', // an answer of pasted images, with no pick and no text
     picked: 'Picked', // beside an option that was in the answer
     closed: { answered: (when: string) => `Answered ${when}`, dismissed: (when: string) => `Dismissed ${when}`, withdrawn: (when: string) => `Withdrawn ${when}` },
     start: 'Only this much of the question was kept.', // one closed before sminos kept whole questions, or whose file cannot be read
