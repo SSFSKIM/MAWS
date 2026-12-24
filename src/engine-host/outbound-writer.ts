@@ -49,6 +49,7 @@ export class OutboundWriter {
   private readonly failureHandlers: ((error: Error) => void)[] = [];
   private idleWaiters: (() => void)[] = [];
   private only: { allow: (frame: StdinFrame) => boolean; why: string } | null = null; // P5 O16 M3b
+  private readonly immediateIds = new Set<string>(); // RW6
 
   constructor(
     private readonly transport: EngineTransport,
@@ -78,6 +79,13 @@ export class OutboundWriter {
     this.only = allow === null ? null : { allow, why };
   }
 
+  // RW6 (experimental turn-bound Stop): the write of our request `requestId`, named as it is issued (ControlClient's
+  // `onIssued`, just before its write), goes to the transport `immediate`: handed on now or rejected, never held for a
+  // connection or resent after a reconnect (holder/transport.ts), so it cannot land after output the session has read.
+  immediate(requestId: string): void {
+    this.immediateIds.add(requestId);
+  }
+
   whenIdle(): Promise<void> {
     if (!this.busy) return Promise.resolve();
     return new Promise((resolve) => this.idleWaiters.push(resolve));
@@ -96,6 +104,8 @@ export class OutboundWriter {
   // held inbound frame is released; on failure journals `write_failed` and rejects with the transport's error. If the
   // journal itself fails while live, the write rejects with that error after a `transport_error { journal_failed }`.
   write(frame: StdinFrame, opts: WriteOptions = {}): Promise<void> {
+    const requestId = frame.type === 'control_request' ? (frame as { request_id?: unknown }).request_id : undefined;
+    const immediate = typeof requestId === 'string' && this.immediateIds.delete(requestId); // RW6
     if (this.only && !this.only.allow(frame)) return Promise.reject(new TransportClosed(this.only.why)); // P5 O16 M3b
     return new Promise<void>((resolve, reject) => {
       const controller = new AbortController();
@@ -110,7 +120,7 @@ export class OutboundWriter {
         },
       };
       this.inFlight.add(entry);
-      this.transport.write(frame, signal).then(
+      this.transport.write(frame, signal, immediate ? { immediate: true } : undefined).then(
         () => {
           if (entry.settled) return;
           const failure = this.settle(entry, () => {

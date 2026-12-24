@@ -9,7 +9,7 @@ import type { CopiedPress, MachineCopy } from './copy';
 /** What a part reads of a machine: a copy's `MachineCopy`, or what the app's main says of one to its windows (./window.ts).
  * The records a kind's index names are the copy's to reconcile by, and no part's; its `private`, always 0, says nothing. */
 export type MachineStanding = Pick<MachineCopy, 'ref' | 'name' | 'store' | 'heard' | 'silent'> & { kinds: readonly KindStanding[] };
-export type KindStanding = Omit<StoreIndexKind, 'form' | 'records' | 'streams' | 'private'>;
+export type KindStanding = Omit<StoreIndexKind, 'form' | 'records' | 'streams' | 'private'> & Pick<PartCopy, 'unread'>;
 
 /** One machine's part of a kind: the machine, and its copy as Z7's `PartCopy`. */
 export type StorePart = { machine: StoreMachine; copy: PartCopy };
@@ -24,6 +24,7 @@ export function partCopyOf(machine: Pick<MachineStanding, 'heard' | 'silent' | '
     on: entry?.status.on ?? false,
     readOnly: entry?.status.readOnly ?? false,
     set: entry?.status.set ?? null,
+    ...(entry?.unread !== undefined && { unread: entry.unread }),
   };
 }
 
@@ -43,7 +44,7 @@ export function unitPresses<Line>(read: (lines: readonly PressLine[]) => Line[] 
   return (presses) => {
     let unit = made.get(presses);
     if (unit === undefined) {
-      unit = presses.flatMap((p) => (p.record === null ? [] : [{ key: p.key, record: p.record, recorded: p.recorded, lines: p.lines === null ? null : read(p.lines), standing: p.standing }]));
+      unit = presses.flatMap((p) => (p.record === null ? [] : [{ key: p.key, record: p.record, recorded: p.recorded, lines: p.lines === null ? null : read(p.lines), standing: p.standing, ...(p.mine && { mine: true as const }), ...(p.tried && { tried: true as const }), ...(p.over && { over: true as const }) }]));
       made.set(presses, unit);
     }
     return unit;

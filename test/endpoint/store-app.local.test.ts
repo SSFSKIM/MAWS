@@ -94,7 +94,7 @@ function start(member: StoreMember): App {
     loaded: Promise.resolve(),
     local: 'm-00000000000self',
     files: orgFiles({ userData, log: () => {} }),
-    links: { linked: () => [], kinds: () => null, onChanged: () => () => {} },
+    links: { linked: () => [], kinds: () => null, unread: () => null, onChanged: () => () => {} },
     emit: (change) => {
       for (const listener of app.heard) listener(change);
     },

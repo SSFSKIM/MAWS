@@ -3,7 +3,7 @@
 // and from its line where the host holds it, whoever made it; the memory adds only what was done with its answer. A
 // board's press carries one line. A `seen` is never drawn (S11).
 //
-// Open (waiting or handed) with its line: KS5, a Take back while it waits. Of unknown arrival with its line: KS6, and no
+// Open (waiting or handed) with its line, until the copy shows what it did: KS5, a Take back while it waits. Of unknown arrival with its line: KS6, and no
 // other act on the task until it is known. Answered and applied, with its line, while the copy does not show it yet: the
 // same line in the door's word (M3, clause 5), "Applied on ‹Mac› · updating". Answered and not applied, once folded and
 // until its note is closed: KS7, with the reason and, where the line is held, what was sent. With no line (a press
@@ -70,8 +70,24 @@ export function notAppliedWhy(press: StorePress<BoardActLine>, mac: string, now:
   }
 }
 
-/** The task as the copy has it, as far as an applied act is judged against it. */
-export type ShownTask = Pick<BoardTask, 'state' | 'revision' | 'outcomes'> & Partial<Pick<BoardTask, 'deferred'>>;
+/** The task as the copy has it, as far as an act is judged against it. */
+export type ShownTask = Pick<BoardTask, 'state' | 'revision' | 'outcomes'> & Partial<Pick<BoardTask, 'deferred' | 'closed' | 'closings' | 'reopens' | 'comments'>>;
+
+/**
+ * Whether the copy already shows what an open press did: a Mac sends its list and its answers apart, so a task can come
+ * back "Done by you" while the hub still says that its Mac has the press. By the time it was pressed, which the board keeps
+ * with whatever the press made (the set's version 12); and from a board that keeps none, a closing by the person's own act
+ * of the same kind and words, at the revision its card showed, which a closing leaves.
+ */
+function alreadyShown(press: StorePress<BoardActLine>, line: BoardActLine, shown: ShownTask | null): boolean {
+  if (shown === null) return false;
+  const made = [...shown.outcomes, ...(shown.closings ?? []), ...(shown.reopens ?? []), shown.closed, shown.deferred];
+  if (press.recorded !== null && made.some((record) => record?.press?.at === press.recorded)) return true;
+  if (!closesTask(line) || shown.state === 'open') return false;
+  const { closed } = shown;
+  const how = line.act === 'decline' ? 'declined' : 'done';
+  return closed !== null && closed !== undefined && closed.press == null && closed.by === undefined && closed.how === how && (closed.dismissed === true) === (line.act === 'dismiss') && closed.text === sentText(line) && 'revision' in line && shown.revision === line.revision;
+}
 
 /**
  * Whether the copy shows what an applied verdict did, read from the copy alone (no date of the Mac's is held against one
@@ -111,7 +127,7 @@ export function drawnPress(press: StorePress<BoardActLine>, mac: string, kept: P
   const line = press.lines?.[0] ?? null;
   if (line?.act === 'seen') return null;
   const { standing } = press;
-  if (standing.state === 'waiting' || standing.state === 'handed') return line === null ? null : { is: 'open', key: press.key, line, standing: standing.state };
+  if (standing.state === 'waiting' || standing.state === 'handed') return line === null || alreadyShown(press, line, shown) ? null : { is: 'open', key: press.key, line, standing: standing.state };
   if (standing.state === 'unknown') return line === null ? null : { is: 'unknown', key: press.key, line };
   const reason = notAppliedWhy(press, mac, now);
   if (reason === 'applied') return line === null || kept === 'shown' || appliedInCopy(press, shown) ? null : { is: 'open', key: press.key, line, standing: 'applied' };

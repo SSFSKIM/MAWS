@@ -1,5 +1,5 @@
 // The Playwright process survives both app and service restarts. It owns only the Mac clock.
-import { attemptSchema, hostMarks, readAttempt, requireEvidence } from './evidence.ts';
+import { applicability, attemptSchema, hostMarks, readAttempt, requireEvidence } from './evidence.ts';
 import { deadline, streamMarkers, type Cell } from './scenarios.ts';
 import type { z } from 'zod';
 
@@ -58,6 +58,21 @@ export class Observation {
     this.next=this.cell.scene.marks.indexOf(mark);
     this.violate('gap');
     if (!this.sender.marks.some(([name])=>name==='current')) this.sender.result='unknown';
+  }
+
+  // The driver died with the route it was driving, so no host witness came back. Keep what the Mac alone can vouch for:
+  // nothing a host has to corroborate (a receipt, a result), and no violation for lacking it.
+  lost(): Executor {
+    this.fail();
+    const {scene} = this.cell;
+    const at = this.sender.marks.findIndex(([name]) => name === 'receipt' || name === (scene.marks.includes('current') ? 'current' : scene.marks.at(-1)) ||
+      (scene.bytes > 0 && name !== 'window' && scene.marks.includes(name)));
+    if (at >= 0) this.sender.marks.length = at;
+    this.effect('unknown',0);
+    const {endpoint,daemon,bridge,inbox,uplink} = applicability(this.cell);
+    const hop = (applies:boolean) => applies ? 'failed' as const : 'na' as const;
+    return {barrier:this.barrier,clock:'host',owner:scene.owner,marks:[],reads:0,repeated:0,result:'unknown',
+      hops:{endpoint:hop(endpoint),daemon:hop(daemon),bridge:hop(bridge),inbox:hop(inbox),uplink:hop(uplink)}};
   }
 
   readonly cell: Cell;

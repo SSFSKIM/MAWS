@@ -226,6 +226,14 @@ describe('a press through a started endpoint', () => {
       { v: 1, key, org: ORG, machine: ref, member: owner, device: 'a1', kind: kind.name, record: 't1', bound: null, lines: [{ key: 'line-key-endpoint', act: 'done', revision: 1 }], bytes: [sha], signed: new Date().toISOString() },
       device.channel,
     );
+    // without sminos's link whole no press is asked for at all (H8), so one is linked, its restatement done
+    await until(() => fs.existsSync(join(stateDir, 'rl10.json')), 'rl10.json');
+    const info = JSON.parse(fs.readFileSync(join(stateDir, 'rl10.json'), 'utf8')) as { socket: string; token: string };
+    const sminos = await FakeSminos.open(info.socket);
+    closers.push(() => sminos.close());
+    sminos.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: [], token: info.token, sminos: { version: 'store-link' }, policy: { read_only: false, ceiling: 'settings' } });
+    await sminos.next((f) => f.t === 'welcome', 'the welcome');
+    sminos.send({ t: 'restated' });
     store.connect();
     store.record({ press, recorded: new Date().toISOString() });
     const fate = (): PressFate | undefined => store.fates().find((f) => f.key === key);

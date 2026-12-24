@@ -118,6 +118,15 @@ describe('a call', () => {
 });
 
 describe('endpoint.listings', () => {
+  it('is `unavailable` from the daemon’s start until sminos has said what sessions there are, never an empty list', async () => {
+    const f = await startEndpoint(org, started);
+    const r = await openRemote(f, org.a1, org.A);
+    expect(await call(r, 'endpoint.listings', null)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    await sminos(f, [laneAMember()]);
+    const listed = await call(r, 'endpoint.listings', null);
+    expect((listed.output as { listings: Signed<Listing>[] }).listings.map((l) => l.body.session)).toEqual(['la-1']);
+  });
+
   it('answers each member the signed listing of every session they hold list or more on, private ones only to their owners and shares', async () => {
     const f = await startEndpoint(org, started);
     await sminos(f, [

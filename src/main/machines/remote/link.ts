@@ -148,8 +148,8 @@ export interface RemoteLink extends MachineLink {
    */
   probe(reason: ProbeReason): void;
   /**
-   * board 952: a probe answered on the channel it pinged (anything heard there after its ping, as the probe reads an
-   * answer), which says the link is healthy where no state changes: a network change it rode out.
+   * board 952: the echo of the latest probe's ping on this channel, even when no link state changed. Other inbound
+   * traffic (an earlier ping's echo included) can predate the trigger and says nothing about the return path.
    */
   onProbed(listener: () => void): () => void;
   /**
@@ -188,6 +188,10 @@ export const PONG_STAMPS_KEPT = 512;
 const PING_ANSWER_MS = 5_000;
 /** The most `ping()` exchanges pending at once; one past it answers null and sends nothing. */
 export const PINGS_PENDING_MAX = 16;
+/** How many milliseconds `ping()` waits for the clock to pass the link's own pings before it gives up. */
+const BENCH_TICK_TRIES = 8;
+/** The most a probe's ping gets while payload keeps arriving, in PROBE_PONG_MS windows from its trigger: 10 s. */
+const PROBE_CAP_WINDOWS = 5;
 
 export type CallResult = ({ ok: true; output: unknown } | { ok: false; error: { code: string; message?: string } }) & { fellBack?: true };
 /**
@@ -228,7 +232,12 @@ export interface RemoteLinkDeps {
 
 type Internal = 'connecting' | 'up' | 'reconnecting' | 'down' | 'refused' | 'closed';
 type Trust = { generation: number; keys: string[]; identity: string };
-type Current = { channel: Channel; carrier: Carrier; serial: number; trust: Trust };
+type Current = {
+  channel: Channel; carrier: Carrier; serial: number; trust: Trust;
+  lastPing: number;
+  /** The probe pings not yet echoed, oldest first: each its own deadline from its trigger, only the newest's echo a recovery. */
+  probes: Array<{ at: number; timer?: ReturnType<typeof setTimeout> }>;
+};
 type Attempt = { channel: Channel; carrier: Carrier; trust: Trust } | { failed: string };
 
 /** P5 O15 M2b §F: a lane's target, where its probe goes and where its attempt dials (an advertised address, the relay route). */
@@ -389,11 +398,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
   let recheckTimer: ReturnType<typeof setTimeout> | null = null;
   let silenceTimer: ReturnType<typeof setTimeout> | null = null;
-  let probeTimer: ReturnType<typeof setTimeout> | null = null;
   let heard = false;
+  let payload = 0; // messages heard other than ping and pong: a probe's grace while a reply still streams in
   let unanswered = 0;
-  let received = 0;
-  let probeOn: number | null = null; // board 952: the channel a probe pinged, until anything is heard on it
   let nextCall = 0;
   let reported = `${REPORTED[state]}||`;
   const bucket = new TokenBucket(timing.DIRECT_BUCKET, now);
@@ -418,19 +425,13 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   // P5 O7 M7: the pongs heard, and the pings `ping()` waits on, each on the channel it was sent on (`serial`)
   const pongStamps: PongStamps[] = [];
   // Keyed by `<serial>:<at>`: one exchange per channel and millisecond, which a second `ping()` in that millisecond joins.
-  // The link's own pings (a probe's, a silence period's) never share a pending exchange's `at` on its channel: one sent
-  // while an exchange of that millisecond is pending is left out (the exchange's pong answers it, as any message does),
-  // and `ping()` in the millisecond of one of theirs waits for the next, so each pong settles only the ping it answers.
   const pingWaiters = new Map<string, { promise: Promise<PongStamps | null>; serial: number; settle(stamps: PongStamps | null): void }>();
   const pingKey = (on: number, at: number) => `${on}:${at}`;
-  let ownPing: { serial: number; at: number } | null = null;
-  /** The link's own ping (a probe's, a silence period's) on the current channel. */
-  const sendOwnPing = (): void => {
-    if (current === null) return;
-    const at = now();
-    if (pingWaiters.has(pingKey(current.serial, at))) return;
-    ownPing = { serial: current.serial, at };
-    send({ t: 'ping', at });
+  // The endpoint echoes `at` verbatim. Never reuse an echo on the same channel, even when two signals
+  // share a millisecond or the wall clock went backwards. Bench samples below need actual wall time.
+  const nextPing = (on: Current) => (on.lastPing = Math.max(now(), on.lastPing + 1));
+  const dropProbes = (on: Current | null): void => {
+    for (const pending of on?.probes.splice(0) ?? []) clearTimeout(pending.timer);
   };
   /** Settles with null every pending `ping()` (of channel `on` only, when given). */
   const settlePings = (on?: number): void => {
@@ -699,7 +700,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       result.channel.close('closed'); // every path that adopts: a held link adopts nothing
       return;
     }
-    const mine: Current = { channel: result.channel, carrier: result.carrier, serial: ++serial, trust: result.trust };
+    const mine: Current = { channel: result.channel, carrier: result.carrier, serial: ++serial, trust: result.trust, lastPing: -1, probes: [] };
     current = mine;
     mine.channel.onMessage((message) => {
       if (current === mine) receive(message);
@@ -732,12 +733,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   }
 
   function receive(raw: ChannelMessage): void {
-    received += 1;
     heard = true;
-    if (probeOn !== null && current?.serial === probeOn) {
-      probeOn = null;
-      for (const listener of [...probedListeners]) listener(); // board 952
-    }
     const read = readMessage('endpoint', raw);
     if (read.kind === 'unknown') return;
     if (read.kind === 'malformed') {
@@ -745,6 +741,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       return current?.channel.close('malformed');
     }
     const message: EndpointMessage = read.message;
+    if (message.t !== 'ping' && message.t !== 'pong') payload += 1;
     switch (message.t) {
       case 'caps': {
         const rest: DeviceCaps = { member: message.member, device: message.device, clientClass: message.clientClass, machine: message.machine, stateVersion: message.stateVersion };
@@ -823,21 +820,32 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     pongStamps.push(stamps);
     if (pongStamps.length > PONG_STAMPS_KEPT) pongStamps.splice(0, pongStamps.length - PONG_STAMPS_KEPT);
     pingWaiters.get(pingKey(current.serial, message.at))?.settle(stamps);
+    // An echo still handed over by a channel already closing says nothing about the route.
+    const answered = current.probes.findIndex((pending) => pending.at === message.at);
+    if (answered < 0 || current.channel.closed) return;
+    for (const pending of current.probes.splice(0, answered + 1)) clearTimeout(pending.timer);
+    if (current.probes.length === 0) for (const listener of [...probedListeners]) listener(); // board 952
   }
 
   async function ping(options: { timeoutMs?: number } = {}): Promise<PongStamps | null> {
     if (!isCurrent()) return null;
-    // not in the millisecond of the link's own ping on this channel, whose pong would answer this one's `at` too
-    while (ownPing !== null && ownPing.serial === current!.serial && ownPing.at === now()) {
+    const mine = current!;
+    const on = mine.serial;
+    let at = now();
+    // The link's own pings may hold this millisecond, or run a few ahead of the clock: wait them out, joining an
+    // exchange begun meanwhile. A clock stepped back stays behind them, and is refused rather than stamped falsely.
+    for (let tries = 0; ; tries++) {
+      const joined = pingWaiters.get(pingKey(on, at));
+      if (joined !== undefined) return joined.promise;
+      if (at > mine.lastPing) break;
+      if (tries === BENCH_TICK_TRIES) return null;
       await new Promise((resolve) => setTimeout(resolve, 1));
-      if (!isCurrent()) return null;
+      if (current !== mine) return null;
+      at = now();
     }
-    const at = now();
-    const on = current!.serial;
     const key = pingKey(on, at);
-    const joined = pingWaiters.get(key);
-    if (joined !== undefined) return joined.promise;
     if (pingWaiters.size >= PINGS_PENDING_MAX) return null;
+    mine.lastPing = at;
     let settle!: (stamps: PongStamps | null) => void;
     const promise = new Promise<PongStamps | null>((resolve) => {
       const timer = setTimeout(() => settle(null), options.timeoutMs ?? PING_ANSWER_MS);
@@ -860,8 +868,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     channelSaid('lost');
     settlePings();
     silenceTimer = clear(silenceTimer);
-    probeTimer = clear(probeTimer);
-    probeOn = null;
+    dropProbes(was);
     recheckTimer = clear(recheckTimer);
     acts.onLost();
     if (reason === 'removed') return refuse('removed');
@@ -892,8 +899,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     state = 'refused';
     refusal = reason;
     log(`the machine closed the channel ${reason}: no retry until the org session changes or a person acts on this machine`);
-    for (const timer of [retryTimer, graceTimer, recheckTimer, silenceTimer, probeTimer]) clear(timer);
-    retryTimer = graceTimer = recheckTimer = silenceTimer = probeTimer = null;
+    for (const timer of [retryTimer, graceTimer, recheckTimer, silenceTimer]) clear(timer);
+    retryTimer = graceTimer = recheckTimer = silenceTimer = null;
+    dropProbes(current);
     clearExpiry?.();
     clearExpiry = null;
     closeRelay();
@@ -934,7 +942,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
           return void current.channel.close('timeout');
         } else {
           unanswered += 1;
-          sendOwnPing();
+          send({ t: 'ping', at: nextPing(current) });
         }
         armSilence();
       },
@@ -1005,6 +1013,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     current = null;
     dropOneChannelCalls();
     settlePings(old.serial); // the old channel's close is not a loss: its pings are answered nowhere now
+    dropProbes(old);
     acts.onLost();
     channelSaid('lost');
     streams.onLost(); // a stream is its channel's: the old channel's end at the endpoint ends them there too
@@ -1025,19 +1034,37 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     probeToday(reason);
   }
 
+  /**
+   * A trigger's own ping, sent at once even while an earlier one is out: echoed within PROBE_PONG_MS of the trigger, or
+   * the channel is lost (`timeout`). An echo can queue behind a reply still streaming in, so a window in which payload
+   * arrived buys another, to PROBE_CAP_WINDOWS from the trigger at most, on the monotonic clock: a callback run late (a
+   * stalled main process) counts its lateness. Ping and pong buy none, and no grace announces a recovery.
+   */
+  function startProbe(mine: Current): void {
+    const at = nextPing(mine);
+    const pending: Current['probes'][number] = { at };
+    const cap = performance.now() + PROBE_CAP_WINDOWS * timing.PROBE_PONG_MS;
+    const arm = (left: number): void => {
+      const seen = payload;
+      pending.timer = setTimeout(() => {
+        if (current !== mine) return;
+        const rest = cap - performance.now();
+        if (payload !== seen && rest > 0) return arm(rest);
+        dropProbes(mine); // before the close: a closing channel may still hand over an echo
+        mine.channel.close('timeout');
+      }, Math.min(left, timing.PROBE_PONG_MS));
+    };
+    arm(timing.PROBE_PONG_MS);
+    mine.probes.push(pending);
+    send({ t: 'ping', at });
+  }
+
   /** Today's probe: a ping on a channel (and on the relay, the recheck); with none, a seek, the backoff from its start. */
   function probeToday(reason: ProbeReason): void {
     if (state === 'up' && current !== null) {
-      log(`probe ${reason}: ping sent`);
       const mine = current;
-      const before = received;
-      sendOwnPing();
-      probeOn = mine.serial; // board 952
-      probeTimer = clear(probeTimer);
-      probeTimer = setTimeout(() => {
-        probeTimer = null;
-        if (current === mine && received === before) mine.channel.close('timeout');
-      }, timing.PROBE_PONG_MS);
+      log(`probe ${reason}: ping sent${mine.probes.length > 0 ? ` (${mine.probes.length} earlier unanswered)` : ''}`);
+      startProbe(mine);
       if (mine.carrier === 'relay') recheckDirect();
       return;
     }
@@ -1720,8 +1747,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       leaveLanes();
       state = 'closed';
       unsubscribeSession();
-      for (const timer of [retryTimer, graceTimer, recheckTimer, silenceTimer, probeTimer]) clear(timer);
-      retryTimer = graceTimer = recheckTimer = silenceTimer = probeTimer = null;
+      for (const timer of [retryTimer, graceTimer, recheckTimer, silenceTimer]) clear(timer);
+      retryTimer = graceTimer = recheckTimer = silenceTimer = null;
+      dropProbes(current);
       clearExpiry?.();
       clearExpiry = null;
       const was = current;

@@ -15,7 +15,7 @@
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { AttentionItem } from '@shared/graph/attention';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
 import { ipcError } from '@shared/ipc/errors';
@@ -130,10 +130,10 @@ export async function sendToSession(appSessionId: AppSessionId, content: SendCon
 }
 
 // An answer to a request from a card or a preview: its session's port, or, when none drives the session, a failure
-// naming who holds it (the card's Retry stays).
-export async function answerSession(item: AttentionItem, answer: RequestAnswer, client: MawsBridge = ipc): Promise<CommandResult<'session.answer'>> {
+// naming who holds it (the card's Retry stays). RW1: `presentedEventId`, the event the person answered (`SessionControls.answer`).
+export async function answerSession(item: AttentionItem, answer: RequestAnswer, client: MawsBridge = ipc, presentedEventId?: EventId | null): Promise<CommandResult<'session.answer'>> {
   const controls = sessionControls(item.appSessionId, client);
-  return controls ? controls.answer(item, answer) : { ok: false, error: ipcError('internal', heldWords(item.appSessionId)) };
+  return controls ? controls.answer(item, answer, presentedEventId) : { ok: false, error: ipcError('internal', heldWords(item.appSessionId)) };
 }
 
 // A control answering a `ControlResult`, refused in the holder's words when no port drives the session.

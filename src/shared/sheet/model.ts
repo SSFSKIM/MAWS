@@ -133,7 +133,7 @@ const plainObject = (value: unknown): value is Record<string, unknown> => {
   return prototype === Object.prototype || prototype === null;
 };
 const videos = { videos: z.array(z.custom<Record<string, unknown>>(plainObject, { message: 'A video entry is an object.' })).optional() };
-const StoredQuestionSchema = z.looseObject({ ...question, references: z.array(StoredReferenceSchema), ...videos });
+export const StoredQuestionSchema = z.looseObject({ ...question, references: z.array(StoredReferenceSchema), ...videos });
 
 /** A queued answer that stands on an open question: the first such line of the inbox's tail. */
 export const SheetQueuedSchema = z.looseObject({
@@ -269,6 +269,9 @@ export type SheetVerdict = z.infer<typeof SheetVerdictSchema>;
 
 export const SheetSentStateSchema = z.enum(['queued', 'accepted', 'delivered', 'stale', 'closed', 'retracted', 'too-late']);
 export type SheetSentState = z.infer<typeof SheetSentStateSchema>;
+
+/** Whether a line's verdict, as a machine's answer names it, is one this build reads (`SheetVerdictSchema`'s words). */
+export const readsVerdict = (verdict: unknown): boolean => verdict === 'applied' || verdict === 'stale' || verdict === 'closed' || verdict === 'retracted' || verdict === 'too-late';
 
 /**
  * What became of each key the reader knows (I4 step 4): `queued` lines by kind (an answer or a dismissal with its `id`

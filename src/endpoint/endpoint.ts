@@ -344,6 +344,8 @@ export class Endpoint implements EndpointModule {
   readonly #fleet: FleetReader | null;
   /** The board's kind (H3), where mawsd gave its source; else null. */
   readonly #tasks: TaskKind | null;
+  /** H8: sminos has restated the machine's sessions since this process started. */
+  #restated = false;
   /** The `question` kind, where `mawsd` gave it (H4, QS2); else null. */
   readonly #question: QuestionKind | null;
   /** The `message` kind, where `mawsd` gave it (H5, MS2); else null. */
@@ -567,6 +569,7 @@ export class Endpoint implements EndpointModule {
             send: (frame) => this.hub.send(frame),
             readOrg: () => this.#syncAfter().then((read) => read?.caughtUp === true),
             readOnly: () => this.policy.current().read_only,
+            linked: () => this.rl10.members.linked(),
             synced: syncedIn(() => this.#state),
             check,
             answered: answeredIn(() => this.#state),
@@ -924,6 +927,7 @@ export class Endpoint implements EndpointModule {
       ranks, // the question sheet's C6.1: a sheet act's standing check
       bindings: sheetBindings,
       records: recordSource,
+      engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, // a turn-bound Stop, a request-bound answer
       now: this.deps.now,
       log,
     });
@@ -1082,6 +1086,7 @@ export class Endpoint implements EndpointModule {
       cursors: channelCursors,
       readerMoved: (member, appSessionId) => this.planeFeeds.readerMoved(member, appSessionId), // P5 O8 M6a: their other devices
       sminos: () => this.rl10.sminosCapabilities(), // P5 O8 M6b: `record.policy`
+      restated: () => this.#restated || (this.rl10.members.sessions().length > 0 && !this.rl10.members.restating), // H8: `endpoint.listings`
       placeRecord: placeListingRecord, // the record acts' placement (desk 632 P2)
       grants: (member) => this.#grants({ member }), // P5 O8 M4b
       sheetBindings, // the question sheet's C6.1
@@ -1234,6 +1239,8 @@ export class Endpoint implements EndpointModule {
     this.#fleet?.start();
     this.#tasks?.start(); // H3: the board's kind hears sminos's link from its first telling too
     this.#message?.start(); // H5 (MS2): a kind that is off empties its journal, on a state that opened unrefused
+    if (this.store !== null) this.#unseam.push(this.rl10.members.onSeen((what) => what === 'done' && this.store?.sminosLinked())); // H8: after the kinds have heard it
+    this.#unseam.push(this.rl10.members.onSeen((what) => void (what === 'done' && (this.#restated = true))));
     // C6.3 (the branch review): the hand-off mark read and placed against the index now, a trusted transition, so no
     // decision's read of a record starts a read of the spine or a write of the mark
     this.rl10.members.startMarks();

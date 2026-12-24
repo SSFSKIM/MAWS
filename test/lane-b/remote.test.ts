@@ -812,15 +812,15 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     await opened(l.a, 'app-1', s.launchId);
     const request = l.host.request('app-1', 'permission', 'req-1');
     await until(() => itemsOf(l.a, 'app-1')?.length === 1, 'the request among the pending items');
-    const allow = { appSessionId: 'app-1', requestId: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } };
+    const allow = { appSessionId: 'app-1', presentedEventId: request.id, requestId: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } };
 
-    // The request the adapter read changes on the host before the answer arrives: the digest no longer matches.
+    // The request the adapter read changes on the host before the answer arrives: the digest no longer matches, which the card is told as a changed request.
     l.host.hold('session.pendingRequest');
     const stale = l.a.route('session.answer', allow);
     await until(() => l.host.calls.some((c) => c.name === 'session.pendingRequest'), 'the pending request read');
     s.requests.set('req-1', { ...request, input: { command: 'rm -rf ~' } } as SessionEvent);
     l.host.release('session.pendingRequest');
-    expect(await stale).toMatchObject({ ok: false, error: { issues: { refusal: 'digest-mismatch' } } });
+    expect(await stale).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
     expect(l.host.answered).toEqual([]);
 
     s.requests.set('req-1', request);
@@ -919,7 +919,7 @@ describe('remote lane B over a real link', { timeout: 30_000 }, () => {
     await opened(b, 'app-1', s.launchId);
     l.host.request('app-1', 'question', 'req-q');
     await until(() => itemsOf(l.a, 'app-1')?.length === 1 && itemsOf(b, 'app-1')?.length === 1, 'the question pending on both');
-    expect(await b.cmd('session.answer', { appSessionId: 'app-1', requestId: 'req-q', answer: { kind: 'question', answers: { 'Which way?': 'left' } } })).toEqual({ outcome: 'delivered' });
+    expect(await b.cmd('session.answer', { appSessionId: 'app-1', presentedEventId: s.requests.get('req-q')!.id, requestId: 'req-q', answer: { kind: 'question', answers: { 'Which way?': 'left' } } })).toEqual({ outcome: 'delivered' });
     await until(() => itemsOf(l.a, 'app-1')?.length === 0, 'the item settled on the other device');
     expect(l.host.answered).toEqual(['app-1 req-q']);
   });
@@ -1669,7 +1669,7 @@ describe('attention and search across machines (P5 O7 M6)', { timeout: 30_000 },
     expect(seen.raised.map((n) => n.request.title)).toEqual(['mini']);
 
     await opened(b, 'app-1', s.launchId);
-    expect(await b.cmd('session.answer', { appSessionId: 'app-1', requestId: 'req-q', answer: { kind: 'question', answers: { 'Which way?': 'left' } } })).toEqual({ outcome: 'delivered' });
+    expect(await b.cmd('session.answer', { appSessionId: 'app-1', presentedEventId: s.requests.get('req-q')!.id, requestId: 'req-q', answer: { kind: 'question', answers: { 'Which way?': 'left' } } })).toEqual({ outcome: 'delivered' });
     service.settle('app-1', 'req-q');
     await until(() => itemsOf(l.a, 'app-1')?.length === 0, 'the item cleared on the device with no tab');
     expect(seen.badge()).toBe(0);

@@ -53,7 +53,7 @@ export interface TranscriptActions {
   // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): this machine's board at
   // that task, from a task's line (the "Waiting for you" card, an Overview card, the channel, the hover card). The app's
   // is R/main/task-board.ts's. A no-op in NO_ACTIONS: a mount with no board of this machine (the desk) draws no Open.
-  openTaskBoard(task: string): void;
+  openTaskBoard(task: string, machine?: string): void; // H8: `machine`, another Mac's task
   openSideThread(parentAppSessionId: AppSessionId, childAppSessionId: AppSessionId): void; // E3: the Side pane on that thread (side/actions.ts, registered from App.tsx's E3 block)
   // E7 start: the Reply under a message from another session and the Message on a listing row (tools/agents/actions.ts,
   // registered with C8b's callbacks): one steer asking the session to SendMessage the text, and the walk of that ask

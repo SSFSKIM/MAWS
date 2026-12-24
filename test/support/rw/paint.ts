@@ -31,8 +31,8 @@ export async function frameProof(el:{
 // Installed as a frame preload before navigation. Nothing identifying leaves
 // the renderer; first-frame leakage cannot disappear between Playwright polls.
 export function watchContent(marker:string,address:string) {
-  const selectors = ['data-composer','data-needs-you','data-request-end']
-    .map(name=>'['+name+'='+JSON.stringify(address)+']').join(',');
+  const selectors = [...['data-composer','data-request-end'].map(name=>'['+name+'='+JSON.stringify(address)+']'),
+    '[data-place="attention"][data-menu='+JSON.stringify('session:'+address)+']'].join(',');
   return `{
     const notify = kind => require('electron').ipcRenderer.send('rw-access',kind);
     const marker = ${JSON.stringify(marker)};

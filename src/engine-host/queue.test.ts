@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
+import { MessageUuidSchema, type AppSessionId, type EventId, type MessageUuid, type SessionId } from '@shared/graph/ids';
 import type { QueueEntry, QueueState, SendContent } from '@shared/engine/session-state-store';
 import type { UserInputFrame } from '@shared/wire/frames';
 import { MessageQueue, type Prepared } from './queue';
@@ -1247,6 +1247,37 @@ describe('an interrupt pause that holds nothing ends (ticket 790)', () => {
     expect(await r.store.loadQueue(ID)).toMatchObject({ paused: false, pauseReason: null });
   });
 
+  // RW1's delayed controls (experimental turn-bound Stop): a Stop whose binding no longer stands, found at a check after
+  // one of the Stop's own awaits, takes nothing further, writes no interrupt and leaves no pause on the turn now running
+  it('a Stop refused by its binding after its pause holds and withdraws nothing, writes nothing, and ends its pause', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.steer('steer a', { priority: 'next' });
+    let interrupted = false;
+    let checks = 0;
+    const stands = () => {
+      checks += 1;
+      throw new Error('the turn you stopped had already ended');
+    };
+    await expect(t.queue.stop({ hold: true, stands }, async () => void (interrupted = true))).rejects.toThrow('already ended');
+    expect(checks).toBe(1); // after the pause, before the hold
+    expect(interrupted).toBe(false);
+    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null, entries: [] }); // the steer not taken back
+    expect(t.queue.stopOwns()).toBe(false);
+  });
+
+  it('a Stop refused by its binding just before its write leaves no pause on the turn now running', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    let checks = 0;
+    const stands = () => {
+      if (++checks === 3) throw new Error('the turn you stopped had already ended'); // the last, before the write
+    };
+    await expect(t.queue.stop({ hold: true, stands }, async () => {})).rejects.toThrow('already ended');
+    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null });
+    expect(t.queue.stopOwns()).toBe(false);
+  });
+
   it('a host sequence the pause holds keeps it; other pauses that hold nothing stay as they are', async () => {
     let staged = true;
     const t = await harness({ holdsSequence: () => staged });
@@ -2407,5 +2438,381 @@ describe('a person’s text is never the ring (question sheet C5, C2)', () => {
     await t.queue.steer('four', { priority: 'next', person: true });
     await t.queue.steer('an ask’s answer', { priority: 'next' });
     expect(order).toEqual(['hold ended', 'drained after two', 'hold ended', 'drained after three', 'hold ended', 'drained after four', 'drained after an ask’s answer']);
+  });
+});
+
+// RW1's delayed controls (experimental turn-bound Stop): a Stop its binding refuses part-way wrote no interrupt. Its own
+// pause is lifted when nothing later owns it and the Stop held nothing back (then the turn end it hid is honoured); what
+// it cancelled before the refusal is not undone or re-sent: steers it held keep the pause, as a plain Stop's hold does.
+// Nothing past the refusal is taken: no further cancel, no claim kept, no turn the queue waits on.
+describe('a turn-bound Stop refused part-way (RW1 delayed controls)', () => {
+  type Phase = 'paused' | 'held' | 'write';
+  const STALE = 'the turn you stopped had already ended';
+  // the binding: stands until `ended()`, recording each phase it was asked at
+  const binding = () => {
+    const b = {
+      open: true,
+      phases: [] as Phase[],
+      ended: () => void (b.open = false),
+      stands: (phase: Phase) => {
+        b.phases.push(phase);
+        if (!b.open) throw new Error(STALE);
+      },
+    };
+    return b;
+  };
+  // the store's next save waits for the returned `land()`
+  const gateNextSave = (store: MemorySessionStateStore) => {
+    let land!: () => void;
+    const landed = new Promise<void>((resolve) => (land = resolve));
+    const save = store.saveQueue.bind(store);
+    vi.spyOn(store, 'saveQueue').mockImplementationOnce(async (id, queue) => {
+      await landed;
+      await save(id, queue);
+    });
+    return land;
+  };
+  const rowsOf = (rows: Record<string, unknown>[], action: string) => transitions(rows).filter((r) => r.action === action).map((r) => r.messageUuid);
+
+  it('its turn ended while its pause was saved: the pause is lifted and the message that turn end would have sent goes, once', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting'); // queued behind turn A
+    const b = binding();
+    const land = gateNextSave(t.store);
+    let interrupted = false;
+    const stopping = t.queue.stop({ hold: true, stands: b.stands }, async () => void (interrupted = true));
+    await flush();
+    b.ended();
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded()); // turn A's end, under the Stop's pause: releases nothing
+    expect(t.writes).toEqual([]);
+    land();
+    await expect(stopping).rejects.toThrow(STALE);
+    expect(b.phases).toEqual(['paused']);
+    expect(interrupted).toBe(false);
+    expect(t.writes.map((w) => w.message.content)).toEqual(['waiting']);
+    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null, entries: [{ content: 'waiting', state: 'submitting' }] });
+    expect(await t.store.loadQueue(ID)).toMatchObject({ paused: false, pauseReason: null });
+    expect(queueRows(t.rows)).toEqual(['pause:interrupt', 'resume:stop-refused', 'release:hold']);
+    expect(t.queue.stopOwns()).toBe(false);
+  });
+
+  it('a successor turn already runs: nothing goes into it, and its end sends the old message, then one queued meanwhile', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    const b = binding();
+    const land = gateNextSave(t.store);
+    const stopping = t.queue.stop({ hold: false, stands: b.stands }, async () => {});
+    await flush();
+    b.ended();
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    t.h.turn = true; // turn B (an engine turn) starts
+    expect((await t.queue.send('typed during the Stop')).disposition).toBe('queued');
+    land();
+    await expect(stopping).rejects.toThrow(STALE);
+    expect(t.writes).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null });
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded({ origin: 'task-notification' }));
+    expect(t.writes.map((w) => w.message.content)).toEqual(['waiting']);
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded({ userMessageUuids: [MessageUuidSchema.parse(t.writes[0]!.uuid)] }));
+    expect(t.writes.map((w) => w.message.content)).toEqual(['waiting', 'typed during the Stop']);
+  });
+
+  it('a person’s pause, from before the Stop or taken during it, stays; nothing is sent', async () => {
+    const before = await harness();
+    before.h.turn = true;
+    await before.queue.send('waiting');
+    await before.queue.setPaused(true);
+    const b = binding();
+    b.ended(); // an already-paused queue takes the Stop's pause with no save: its first check is the refusal
+    await expect(before.queue.stop({ hold: true, stands: b.stands }, async () => {})).rejects.toThrow(STALE);
+    before.h.turn = false;
+    await before.queue.onTurnEnded(turnEnded());
+    expect(before.writes).toEqual([]);
+    expect(before.queue.state).toMatchObject({ paused: true, pauseReason: 'user', entries: [{ content: 'waiting', state: 'queued' }] });
+
+    const during = await harness();
+    during.h.turn = true;
+    await during.queue.send('waiting');
+    const d = binding();
+    const landed = gateNextSave(during.store);
+    const stopped = during.queue.stop({ hold: true, stands: d.stands }, async () => {});
+    await flush();
+    await during.queue.setPaused(true); // the person's Pause while the Stop's pause is saved
+    d.ended();
+    during.h.turn = false;
+    await during.queue.onTurnEnded(turnEnded());
+    landed();
+    await expect(stopped).rejects.toThrow(STALE);
+    expect(during.writes).toEqual([]);
+    expect(during.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
+  });
+
+  it('work an earlier plain Stop held stays held', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('held by the first Stop');
+    await t.queue.stop({ hold: true }, async () => {
+      t.h.turn = false;
+    });
+    t.h.turn = true; // a later turn, which the bound Stop was pressed on
+    const b = binding();
+    b.ended();
+    await expect(t.queue.stop({ hold: true, stands: b.stands }, async () => {})).rejects.toThrow(STALE);
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    expect(t.writes).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'held by the first Stop', state: 'queued' }] });
+  });
+
+  it('a plain Stop pressed while it saves its pause owns the pause: its interrupt is written and the waiting message stays held', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    const b = binding();
+    const land = gateNextSave(t.store);
+    const bound = t.queue.stop({ hold: true, stands: b.stands }, async () => {});
+    await flush();
+    let interrupted = false;
+    const plain = t.queue.stop({ hold: true }, async () => void (interrupted = true)); // a second Stop, unbound
+    await flush();
+    b.ended();
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    land();
+    await expect(bound).rejects.toThrow(STALE);
+    await plain;
+    expect(interrupted).toBe(true);
+    expect(t.writes).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }] });
+  });
+
+  it('its turn ends during the hold: no further steer is cancelled, the unstarted claims go back, the one held stays held', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    const a = (await t.queue.steer('steer a', { priority: 'next' })).messageUuid;
+    const s = (await t.queue.steer('steer b', { priority: 'next' })).messageUuid;
+    const c = (await t.queue.steer('steer c', { priority: 'next' })).messageUuid;
+    const b = binding();
+    t.h.cancelFor = (uuid) => {
+      if (uuid === a) b.ended(); // turn A ends while a's cancel is answered
+      return true;
+    };
+    let interrupted = false;
+    await expect(t.queue.stop({ hold: true, stands: b.stands }, async () => void (interrupted = true))).rejects.toThrow(STALE);
+    expect(interrupted).toBe(false);
+    expect(b.phases).toEqual(['paused', 'held', 'held']);
+    expect(t.cancels).toEqual([a]);
+    expect(t.queue.state.steers?.map((p) => p.messageUuid)).toEqual([s, c]); // still the engine's
+    expect(t.queue.state.withdrawn).toEqual([a]);
+    expect(rowsOf(t.rows, 'giveback')).toEqual([s, c]);
+    // a's cancel was not undone: it is a held row of the interrupt pause, which a turn's end does not release
+    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'steer a', state: 'queued' }] });
+    const written = t.writes.length;
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    expect(t.writes).toHaveLength(written);
+    expect(t.queue.stopOwns()).toBe(false);
+  });
+
+  it('its turn ends while the hold’s claims are saved: nothing is cancelled, every claim goes back, the pause is lifted', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    const a = (await t.queue.steer('steer a', { priority: 'next' })).messageUuid;
+    const s = (await t.queue.steer('steer b', { priority: 'next' })).messageUuid;
+    const b = binding();
+    const save = t.store.saveQueue.bind(t.store);
+    let saves = 0;
+    vi.spyOn(t.store, 'saveQueue').mockImplementation(async (id, queue) => {
+      if (++saves === 2) b.ended(); // the pause's save, then the claims'
+      await save(id, queue);
+    });
+    await expect(t.queue.stop({ hold: true, stands: b.stands }, async () => {})).rejects.toThrow(STALE);
+    expect(t.cancels).toEqual([]);
+    expect(b.phases).toEqual(['paused', 'held']);
+    expect(t.queue.state.steers?.map((p) => p.messageUuid)).toEqual([a, s]);
+    expect(t.queue.state.withdrawn).toBeUndefined();
+    expect(rowsOf(t.rows, 'giveback')).toEqual([a, s]);
+    expect(t.queue.state).toMatchObject({ paused: false, entries: [] });
+  });
+
+  it('its turn ends as the host’s steers are withdrawn: no further one is cancelled, and the rest stay the host’s', async () => {
+    const t = await harness();
+    const r1 = (await t.queue.steer('ring 1', { priority: 'next', host: true })).messageUuid;
+    const r2 = (await t.queue.steer('ring 2', { priority: 'next', host: true })).messageUuid;
+    t.h.turn = true;
+    const b = binding();
+    const stands = (phase: Phase) => {
+      if (t.cancels.length > 0) b.ended(); // the target changes once the first cancel is out
+      b.stands(phase);
+    };
+    await expect(t.queue.stop({ hold: false, stands }, async () => {})).rejects.toThrow(STALE);
+    expect(t.cancels).toEqual([r1]);
+    expect(rowsOf(t.rows, 'cancel')).toEqual([r1]);
+    await t.queue.stop({ hold: false }, async () => {}); // r2 is still the host's: a later plain Stop withdraws it
+    expect(t.cancels).toEqual([r1, r2]);
+  });
+
+  // Two bound Stops on one turn (the button pressed twice as it ends): the pause is theirs together, so it goes when the
+  // last of them is refused, whichever took it, and stays when either did something that keeps it
+  const twice = async (between: (t: Awaited<ReturnType<typeof harness>>) => Promise<unknown> = async () => {}, secondStands?: () => void) => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    const b = binding();
+    const land = gateNextSave(t.store);
+    const written: string[] = [];
+    const first = t.queue.stop({ hold: true, stands: b.stands }, async () => void written.push('first'));
+    await flush();
+    await between(t);
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    t.h.cancelAnswer = gate; // the second waits at the withdrawal of a ring, past the first's end
+    const second = t.queue.stop({ hold: true, stands: secondStands ?? b.stands }, async () => void written.push('second'));
+    b.ended();
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    land();
+    const firstEnd = await first.catch((error: Error) => error.message);
+    go();
+    const secondEnd = await second.catch((error: Error) => error.message);
+    return { t, written, ends: [firstEnd, secondEnd] };
+  };
+
+  it('pressed twice as the turn ends, both refused: the pause goes with the last, and the waiting message is sent once', async () => {
+    const { t, written, ends } = await twice();
+    expect(ends).toEqual([STALE, STALE]);
+    expect(written).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: false, pauseReason: null });
+    expect(t.writes.map((w) => w.message.content)).toEqual(['waiting']);
+    expect(await t.store.loadQueue(ID)).toMatchObject({ paused: false, pauseReason: null });
+    expect(t.queue.stopOwns()).toBe(false);
+  });
+
+  it('pressed twice, with the person’s own pause between, or the second written: the pause stays and nothing is sent', async () => {
+    const paused = await twice((t) => t.queue.setPaused(true));
+    expect(paused.ends).toEqual([STALE, STALE]);
+    expect(paused.t.writes).toEqual([]);
+    expect(paused.t.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
+
+    const wrote = await twice(undefined, () => {}); // bound to what stands still
+    expect(wrote.ends).toEqual([STALE, undefined]);
+    expect(wrote.written).toEqual(['second']);
+    expect(wrote.t.writes).toEqual([]);
+    expect(wrote.t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }] });
+  });
+
+  it('its pause could not be saved: the pause stays, and nothing waiting is sent at the turn’s end', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    vi.spyOn(t.store, 'saveQueue').mockRejectedValueOnce(new Error('disk full'));
+    await expect(t.queue.stop({ hold: true, stands: binding().stands }, async () => {})).rejects.toThrow('disk full');
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    await flush();
+    expect(t.writes).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
+  });
+
+  it('refused because the process crashed: the queue stays paused, as after any crash with messages waiting', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    const b = binding();
+    const land = gateNextSave(t.store);
+    const stopping = t.queue.stop({ hold: true, stands: b.stands }, async () => {});
+    await flush();
+    b.ended();
+    t.h.turn = false;
+    const exited = t.queue.onProcessExited('crash');
+    land();
+    await expect(stopping).rejects.toThrow(STALE);
+    await exited;
+    expect(t.writes).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: true, entries: [{ content: 'waiting', state: 'queued' }] });
+  });
+
+  // The hold's deadline can win against a cancel still out: whatever that cancel then answers settles the refused Stop
+  const pastDeadline = async (cancelled: boolean) => {
+    const t = await harness({ holdAllDeadlineMs: 1 });
+    t.h.turn = true;
+    await t.queue.send('waiting');
+    const a = (await t.queue.steer('steer a', { priority: 'next' })).messageUuid;
+    await t.queue.steer('steer b', { priority: 'next' });
+    const b = binding();
+    let answer!: () => void;
+    t.h.cancelAnswer = new Promise<void>((resolve) => (answer = resolve));
+    t.h.cancelFor = () => cancelled;
+    const save = t.store.saveQueue.bind(t.store);
+    let landGiveback!: () => void;
+    const landed = new Promise<void>((resolve) => (landGiveback = resolve));
+    let gaveBack = false;
+    vi.spyOn(t.store, 'saveQueue').mockImplementation(async (id, queue) => {
+      if (!gaveBack && rowsOf(t.rows, 'giveback').length > 0) {
+        gaveBack = true; // steer b's giveback, saved once `landGiveback` is called
+        await landed;
+      }
+      await save(id, queue);
+    });
+    const written = t.writes.length; // the two steers
+    const stopping = t.queue.stop({ hold: true, stands: b.stands }, async () => {});
+    for (let i = 0; i < 200 && !gaveBack; i += 1) await new Promise((r) => setTimeout(r, 1));
+    expect(gaveBack).toBe(true);
+    expect(t.cancels).toEqual([a]);
+    b.ended();
+    t.h.turn = false;
+    await t.queue.onTurnEnded(turnEnded());
+    return { t, stopping, answer, landGiveback, sent: () => t.writes.slice(written).map((w) => w.message.content) };
+  };
+
+  it('a steer withdrawn past the hold’s deadline, before the Stop is refused, stays held: nothing is sent', async () => {
+    const { t, stopping, answer, landGiveback, sent } = await pastDeadline(true);
+    answer(); // steer a's cancel succeeds while steer b's giveback is saved
+    await flush();
+    await flush();
+    landGiveback();
+    await expect(stopping).rejects.toThrow(STALE);
+    await flush();
+    expect(sent()).toEqual([]);
+    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting', state: 'queued' }, { content: 'steer a', state: 'queued' }] });
+  });
+
+  it('a steer withdrawn after the Stop was refused stays held; one the engine had taken holds nothing, and the pause goes', async () => {
+    const held = await pastDeadline(true);
+    held.landGiveback();
+    await expect(held.stopping).rejects.toThrow(STALE);
+    held.answer();
+    await flush();
+    await flush();
+    expect(held.sent()).toEqual([]);
+    expect(held.t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'waiting' }, { content: 'steer a' }] });
+
+    const taken = await pastDeadline(false);
+    taken.landGiveback();
+    await expect(taken.stopping).rejects.toThrow(STALE);
+    expect(taken.t.queue.isPaused).toBe(true); // the withdrawal is still out
+    taken.answer();
+    await flush();
+    await flush();
+    expect(taken.t.queue.state).toMatchObject({ paused: false, pauseReason: null });
+    expect(taken.sent()).toEqual(['waiting']);
+  });
+
+  it('the last check is asked at the write', async () => {
+    const t = await harness();
+    t.h.turn = true;
+    await t.queue.steer('steer a', { priority: 'next' });
+    const b = binding();
+    let atWrite: Phase | undefined;
+    await t.queue.stop({ hold: true, stands: b.stands }, async () => void (atWrite = b.phases.at(-1)));
+    expect(b.phases).toEqual(['paused', 'held', 'held', 'write']); // before the one cancel, after the hold, at the write
+    expect(atWrite).toBe('write');
+    expect(t.queue.state).toMatchObject({ paused: true, pauseReason: 'interrupt', entries: [{ content: 'steer a' }] });
   });
 });

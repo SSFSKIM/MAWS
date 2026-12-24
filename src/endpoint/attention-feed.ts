@@ -59,7 +59,7 @@
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
-import { isMark, marksFor } from './board-mark';
+import { isMark, marksFor, viewsMarked } from './board-mark';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
 import { admitsItem, Deferral, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
@@ -439,6 +439,12 @@ export class AttentionFeeds {
     return ranks !== null && feed.placed.has(id) && feed.placed.get(id)!.every((placement) => ranks.holds(placement, 'view'));
   }
 
+  /** Whether the member views the session a blocking task marks (board-mark.ts). */
+  #viewsMark(feed: Feed, id: string): boolean {
+    const ranks = feed.ranks;
+    return ranks !== null && feed.placed.has(id) && feed.placed.get(id)!.every((placement) => viewsMarked(ranks, placement, feed.listed));
+  }
+
   /**
    * Whether the queued output still stands under the rights now: `unknown` while the ranks or a placement are read. The
    * question sheet's C6.1: a sheet item in it stands while the sheet's check admits it now, on the keeper it names
@@ -457,7 +463,7 @@ export class AttentionFeeds {
       for (const item of items) {
         const session = sheetSessionOf(item);
         if (session === null) {
-          if (!this.#views(feed, id)) stands = false;
+          if (!(isMark(item) ? this.#viewsMark(feed, id) : this.#views(feed, id))) stands = false;
           continue;
         }
         const verdict = feed.standing(session, 'view');
@@ -487,12 +493,13 @@ export class AttentionFeeds {
     const admits = this.#admits(feed);
     const held = new Set((feed.given.get(id) ?? []).map(idOf));
     const views = this.#views(feed, id);
+    const viewsMark = this.#viewsMark(feed, id);
     const kept: unknown[] = [];
     const cut: Cut = { due: null, deferred: false, heldUnjudged: false, moved: false };
     for (const item of items) {
       const session = sheetSessionOf(item);
       if (session === null) {
-        if (views) kept.push(item);
+        if (isMark(item) ? viewsMark : views) kept.push(item);
         continue;
       }
       const verdict = step(session, 'view');

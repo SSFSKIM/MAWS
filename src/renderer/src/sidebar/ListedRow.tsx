@@ -15,7 +15,7 @@ import { ListedHoverCard } from './HoverCard';
 import { openRow } from './open-row';
 import { ReachMark } from './ReachMark';
 import { RowShell, type RowProps } from './RowShell';
-import { RowTitle, useOwnersLabel } from './RowTitle';
+import { RowTitle, useOwnersLabel, useRowGreyed } from './RowTitle';
 import { useTree } from './tree';
 
 const sessionsStore = readable(useSessions);
@@ -26,6 +26,7 @@ export function ListedRow({ id, ...row }: RowProps) {
   const waits = useListing(id)?.placed.place === 'attention';
   const machine = useMachineMark(id);
   const owners = useOwnersLabel(id);
+  const greyed = useRowGreyed(id, machine.offline);
   const tree = useTree();
   const [card, setCard] = useState(false);
   if (listed === undefined) return null;
@@ -51,7 +52,7 @@ export function ListedRow({ id, ...row }: RowProps) {
         </ListedHoverCard>
       )}
     >
-      <RowTitle title={title} owners={owners} offline={machine.offline} strong={waits} />
+      <RowTitle title={title} owners={owners} offline={greyed} strong={waits} />
       <MachineChip address={id} className="max-w-[30%] shrink!" />
       <ReachMark address={id} />
     </RowShell>

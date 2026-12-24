@@ -16,7 +16,7 @@ import { sessionIdFor, summary } from '../../../test/support/index-fixture';
 import { SessionHarness } from '../../../test/support/session-harness';
 import { InvalidSideInput } from '@shared/anchor/invalid';
 import { ScreenshotRefused } from '@shared/anchor/screenshot';
-import type { MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
+import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 
 vi.mock('electron', () => {
   throw new Error('SessionService must not load Electron');
@@ -96,6 +96,11 @@ describe('side threads', () => {
     expect(h.host.launches.find((s: LaunchSpec) => s.appSessionId === kept.appSessionId)!.mawsTools).toEqual(set);
     expect(h.index.sessions.get(kept.appSessionId)!.mawsTools).toEqual(set);
     const plain = parentRecord();
+    // C7: a thread of a session MAWS never launched is a new conversation to it, served the engine's question tool
+    const found = await h.service.openSideThread(plain.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
+    expect(await h.settled(found.appSessionId)).toMatchObject({ phase: 'ready' });
+    expect(h.index.sessions.get(found.appSessionId)!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
+    h.index.sessions.setRoute(plain.appId, 'direct'); // MAWS launched it: its full set is its own (the question sheet's C7)
     const full = await h.service.openSideThread(plain.appId, { kind: 'comment', anchor, text: 'Why?', screenshot: null });
     expect(await h.settled(full.appSessionId)).toMatchObject({ phase: 'ready' });
     expect(h.host.launches.find((s: LaunchSpec) => s.appSessionId === full.appSessionId)).not.toHaveProperty('mawsTools');

@@ -6,11 +6,12 @@
 // forgotten. A held Send whose attempt this window does not know (it never made it, or a reload forgot it) is one whose
 // answer will not come, and is offered again; one waiting or in the air is waited for, whichever mount made it.
 import type { SheetPutResult } from '@shared/sheet/model';
+import type { SheetSendResult } from './host';
 
 interface Waiting {
   session: string;
-  call(): Promise<SheetPutResult>;
-  land(result: SheetPutResult): void;
+  call(): Promise<SheetSendResult>;
+  land(result: SheetSendResult): void;
 }
 const waiting = new Map<string, Waiting>();
 const flying = new Set<string>();
@@ -21,7 +22,7 @@ const WINDOW = Math.random().toString(36).slice(2, 10); // attempts of another w
 export const newAttempt = (): string => `${WINDOW}-${(made += 1)}`;
 
 /** The call an attempt makes once a memory holds it, and where its answer lands. */
-export function prepare(attempt: string, session: string, call: () => Promise<SheetPutResult>, land: (result: SheetPutResult) => void): void {
+export function prepare(attempt: string, session: string, call: () => Promise<SheetSendResult>, land: (result: SheetSendResult) => void): void {
   waiting.set(attempt, { session, call, land });
 }
 
@@ -34,7 +35,7 @@ export function launchHeld(attempt: string): void {
   if (prepared === undefined) return;
   for (const [other, entry] of waiting) if (entry.session === prepared.session) waiting.delete(other);
   flying.add(attempt);
-  let answer: Promise<SheetPutResult>;
+  let answer: Promise<SheetSendResult>;
   try {
     answer = prepared.call();
   } catch (error) {

@@ -1,6 +1,6 @@
 // A record's bodies and uploads (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §C, "Confinement",
 // "Bodies", "Uploads"): the only files of a record MAWS reads beyond `state.json` and the inbox, and the only one it
-// writes. Every path is the record's own: the record's directory and the one entered (`refs/`, `uploads/`, `texts/`, `videos/`)
+// writes. Every path is the record's own: the record's directory and the one entered (`refs/`, `uploads/`, `texts/`, `videos/`, `closed/`)
 // are checked with `lstat` to be real directories, and a body opened without following a link and checked to be a
 // regular file, as the door refuses a linked `uploads/` and a file that is not regular. A name is the caller's only
 // after the schemas held it to a pattern with no separator. An image goes to a window only as one of the four raster
@@ -72,7 +72,7 @@ export const isInboxConfined = async (record: string): Promise<boolean> => {
  * A file of the record, `<record>/<dir>/<name>`, opened as itself: the record and the directory real directories, the
  * file opened without following a link; null for anything else. Whether it is a regular file is the caller's to check.
  */
-async function openIn(record: string, dir: 'refs' | 'uploads' | 'texts' | 'videos', name: string): Promise<FileHandle | null> {
+async function openIn(record: string, dir: 'refs' | 'uploads' | 'texts' | 'videos' | 'closed', name: string): Promise<FileHandle | null> {
   if ((await kindOf(record)) !== 'directory' || (await kindOf(join(record, dir))) !== 'directory') return null;
   try {
     return await open(join(record, dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -97,6 +97,24 @@ export async function readBody(record: string, dir: 'refs' | 'uploads' | 'texts'
     return imageTypeOf(bytes) === as ? { kind: 'image', mediaType: as as SheetImageType, data: bytes.toString('base64') } : GONE;
   } catch {
     return GONE;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * A closed question's own file, `<record>/closed/<id>.json` (the question sheet's C11), parsed; null for one that is
+ * missing, linked, special, too large, not UTF-8 or not JSON. `id` is a question's id, which the caller has checked.
+ */
+export async function readClosedFile(record: string, id: string): Promise<unknown> {
+  const handle = await openIn(record, 'closed', `${id}.json`);
+  if (handle === null) return null;
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.size > BODY_MAX_BYTES) return null;
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await handle.readFile()));
+  } catch {
+    return null;
   } finally {
     await handle.close();
   }

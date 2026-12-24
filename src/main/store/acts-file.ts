@@ -13,10 +13,11 @@ import type { OrgFiles } from '../org/files';
 
 export const STORE_ACTS_FILE = 'store-acts.json';
 
-/** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when; `back`,
+/** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when; `tried`,
+ * where its lines were tried over the Mac's link as well; `over`, once the link said what became of them there; `back`,
  * while it is being taken back on this device, to which its words then return: an act the file `held`, or one `added` for
  * that alone, pressed elsewhere or before a sign-out. */
-export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; back?: 'held' | 'added' };
+export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; tried?: true; over?: true; back?: 'held' | 'added' };
 export type ActsOwner = { org: string; member: string; device: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -30,6 +31,8 @@ const isKept = (value: unknown): value is KeptAct =>
   isText(value.record) &&
   typeof value.title === 'string' &&
   isPressLines(value.lines) &&
+  (value.tried === undefined || value.tried === true) &&
+  (value.over === undefined || value.over === true) &&
   (value.back === undefined || value.back === 'held' || value.back === 'added') &&
   isText(value.at) &&
   !Number.isNaN(Date.parse(value.at));
@@ -105,17 +108,27 @@ export class ActsFile {
     if (this.#erased) throw new Error('the session ended');
   }
 
+  /** Notes of an act what `KeptAct` says of `tried` and `over`; resolved once that is on the disk. */
+  async note(press: string, note: 'tried' | 'over'): Promise<void> {
+    const act = this.#acts.get(press);
+    if (act === undefined || act[note]) return;
+    await this.#change(act, { ...act, [note]: true });
+  }
+
   /** Marks an act the file holds as being taken back here; resolved once that is on the disk, and rejected, with no mark
    * made, where it cannot be. */
   async takingBack(press: string): Promise<void> {
     const act = this.#acts.get(press);
     if (act === undefined) return;
-    const next: KeptAct = { ...act, back: act.back ?? 'held' };
-    this.#acts.set(press, next);
+    await this.#change(act, { ...act, back: act.back ?? 'held' });
+  }
+
+  async #change(act: KeptAct, next: KeptAct): Promise<void> {
+    this.#acts.set(act.press, next);
     try {
       await this.#write();
     } catch (error) {
-      if (this.#acts.get(press) === next) this.#acts.set(press, act);
+      if (this.#acts.get(act.press) === next) this.#acts.set(act.press, act);
       throw error;
     }
   }

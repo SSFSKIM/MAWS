@@ -111,6 +111,8 @@ export type HostSession = {
   catalog: Record<string, unknown>;
   /** P5 O7 M8: the status's `taskListId` (its list, as the engine names it), told only where a suite sets it. */
   taskListId?: string | null;
+  /** RW1 (turn-bound Stop): the open turn's id (null: none), which the ledger's status names; absent: not said. */
+  turnId?: string | null;
 };
 
 const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
@@ -168,9 +170,11 @@ export class FakeEngineHost {
                 : undefined,
       status: (id) => {
         const s = this.sessions.get(id);
-        return s === undefined || s.engineSessionId === null ? null : { launchId: s.launchId, engineSessionId: s.engineSessionId };
+        return s === undefined || s.engineSessionId === null ? null : { launchId: s.launchId, engineSessionId: s.engineSessionId, ...(s.turnId === undefined ? {} : { turnId: s.turnId }) };
       },
       pending: (id, requestId) => this.#pending(this.sessions.get(id), requestId),
+      // RL2's request-bound answer: the fake's listed request event is its broker item's own, and held
+      bound: (id, requestId, eventId) => this.#pending(this.sessions.get(id), requestId)?.id === eventId,
     });
     services.dispatch = (owner, name, input, client, reader) => this.dispatch(owner, name, input, client, reader);
     services.onEvent = (listener) => {

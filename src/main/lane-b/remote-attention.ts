@@ -46,16 +46,24 @@
 //   derivation, and each row whose list moved is said as its `attention.changed`, every row's removals before any row's
 //   additions, so no item is said under two rows at once; a move of the held items alone is told the notifier (`held`),
 //   which meets them there. A body in today's shape places nothing and holds nothing back.
+// - The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): what a machine's copy at
+//   the hub adds is laid over the link's items here, in the one place the two meet (`over`, by src/main/store/waits.ts,
+//   given at `join`): while the machine is greyed, its questions that wait by the later word, and which of its items can be
+//   answered all the same (`answerable`); and after it is back, a record whose answer is still under way. What the feed
+//   holds is never changed by it. While it adds nothing, everything is said as before; while it adds something the whole
+//   of the machine is said (`remote.attention`), a change of one session included.
+import { taskOfItem } from '@shared/attention/board-item';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { isSheetSession } from '@shared/sheet/model';
 import type { AttentionItem } from '@shared/graph/attention';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { codecOf } from '@shared/ipc/validate';
 import { phaseOf, showsOffline } from '@shared/machine/link-phase';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
+import type { StoredSheet, StoreWaits, Waiting } from '../store/waits';
 import type { LinkState } from '../machines/manager';
 import type { RemoteLink, Subscription } from '../machines/remote/link';
 import type { RemoteCheckoutTiming } from './remote-checkout';
@@ -81,7 +89,13 @@ export interface RemoteMachineAttention {
   readonly unplaced: readonly AttentionItem[];
   /** C6.2 (Z8): the items came in the listed shape on the current opening: only such a body makes the machine's record of questions accounted for. */
   readonly listed: boolean;
+  /** H8: of a greyed machine's items, the bare ids of those that can be answered now: they count as an awake machine's. */
+  readonly answerable?: ReadonlySet<string>;
+  /** H8: the question records whose sheet the store draws now. */
+  readonly stored?: readonly StoredSheet[];
 }
+/** H8: whether an item of the machine's is greyed: one that can be answered now is not, though its machine is offline. */
+export const isGreyed = (machine: Pick<RemoteMachineAttention, 'greyed' | 'answerable'>, item: Pick<AttentionItem, 'id'>): boolean => machine.greyed && machine.answerable?.has(item.id) !== true;
 /**
  * What changed: every session of the machine (a snapshot), one session (an `ev`), its greying, the machine left, or (the
  * question sheet's C6.2) the items no row places, or their silence, moved (`held`: for the notifier to meet them).
@@ -112,6 +126,8 @@ export interface RemoteAttention {
   onChange(listener: (change: RemoteAttentionChange) => void): () => void;
   /** The question sheet's C6.2 (Z9): the org's rows or the app's lanes moved, so every fed machine's sheet items are placed again. */
   rowsChanged(): void;
+  /** H8: what each machine's copy at the hub adds, from here on. */
+  join(waits: StoreWaits): void;
   /** Every feed closed and every link let go. */
   stop(): void;
 }
@@ -140,7 +156,8 @@ export interface RemoteAttentionDeps {
 
 /**
  * The question sheet's C6.2, Z9's table for one item of a body in the listed shape, sent in the wire group `group`: the
- * row it is said under, or null where none places it yet (held back). Only a sheet item moves: a terminal session listed
+ * row it is said under, or null where none places it yet (held back). Only a sheet item and a blocking task's mark move
+ * (H8: the mark by the session its task asks from, as the copy's is placed offline, ../store/waits.ts): a terminal session listed
  * at its engine session takes it (the machine names a terminal session's item by its index's app session, which no
  * listing carries); else the wire group's app session, where a MAWS-run session is listed there or this app holds it.
  * Every other item stays in its wire group. C8 (N21): a moved conversation's item names the session that keeps its
@@ -150,7 +167,11 @@ export interface RemoteAttentionDeps {
  */
 export function rowOfItem(item: AttentionItem, group: string, placed: { laneOf(session: string): 'A' | 'B' | null; holds(app: string): boolean }): string | null {
   const question = questionOfItem(item.id);
-  if (question === null) return group;
+  if (question === null) {
+    if (taskOfItem(item.id) === null) return group;
+    if (typeof item.sessionId === 'string' && placed.laneOf(item.sessionId) === 'A') return item.sessionId;
+    return placed.laneOf(group) === 'B' || placed.holds(group) ? group : null;
+  }
   const keeper = typeof item.sessionId === 'string' && isSheetSession(item.sessionId) ? item.sessionId : question.session;
   if (keeper !== question.session) {
     if (placed.laneOf(keeper) === 'A') return keeper;
@@ -179,11 +200,15 @@ type Feed = {
   greyed: boolean;
   /** A `remote.attention` was said for the machine: its state goes on being said. */
   said: boolean;
+  /** H8: what the store added when the machine's state was last said, as one string to compare; '' for nothing. */
+  added: string;
   /**
    * Fix wave 4: the feed's cache is the machine's items: a snapshot came on its current opening. Until then (an opening
    * after a channel with no feed), and whenever no feed follows, the streams' items are.
    */
   fed: boolean;
+  /** H8: a snapshot came since the link last came up. */
+  heard: boolean;
   /** The UX wave, U9: the phase's inputs as the roster has them: the link's state, when it entered it, its `up`s in this run. */
   state: LinkState | null;
   since: number;
@@ -198,6 +223,7 @@ const REOPENS: ReadonlySet<string> = new Set(['behind', 'unavailable']);
 const events = codecOf(REGISTRY);
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const NONE_SILENT: ReadonlySet<string> = new Set();
+const addedOf = (over: Waiting | null) => (over === null ? '' : JSON.stringify([[...over.sessions], [...over.answerable], over.stored]));
 const sameList = (a: readonly AttentionItem[] | undefined, b: readonly AttentionItem[] | undefined) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 /**
  * C6.2 (Z7): a snapshot's body by its own shape: today's array, or the listed `{items, silent}` (`silent` then the ids the
@@ -237,16 +263,45 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     return sessions;
   };
   const effective = (machine: MachineRef, feed: Feed) => (feed.fed ? feed.sessions : streamSessions(machine));
-  const viewOf = (machine: MachineRef, feed: Feed): RemoteMachineAttention => ({
-    machine, name: feed.link.name, greyed: feed.greyed, sessions: effective(machine, feed), silent: feed.fed ? feed.silent : NONE_SILENT, unplaced: feed.fed ? feed.unplaced : [], listed: feed.fed && feed.listed,
-  });
+  let waits: StoreWaits | null = null;
+  let offWaits = () => {};
+  /** H8: the link stands and has said since it came up what waits, or its channel has no feed to say it. */
+  const spoke = (feed: Feed): boolean => feed.link.state() === 'up' && (feed.heard || (feed.refusedOn !== null && feed.refusedOn === feed.link.peerCapabilities()));
+  /** H8: what the machine's copy at the hub adds to what its link says; null for nothing. */
+  const over = (machine: MachineRef, feed: Feed): Waiting | null => waits?.over(machine, { greyed: feed.greyed, up: spoke(feed), sessions: effective(machine, feed), unplaced: feed.fed ? feed.unplaced : [] }) ?? null;
+  const viewOf = (machine: MachineRef, feed: Feed): RemoteMachineAttention => {
+    const added = over(machine, feed);
+    return {
+      machine, name: feed.link.name, greyed: feed.greyed, sessions: added?.sessions ?? effective(machine, feed), silent: feed.fed ? feed.silent : NONE_SILENT, unplaced: feed.fed ? feed.unplaced : [], listed: feed.fed && feed.listed,
+      ...(added !== null && { answerable: added.answerable, stored: added.stored }),
+    };
+  };
   /** The machine's state as it stands: the feed's cache once fed, else its streams' items (fix waves 3 and 4). */
   const say = (machine: MachineRef, feed: Feed) => (feed.fed ? sayAll(machine, feed) : sayStreams(machine, feed));
 
-  /** The machine's whole state to the renderer. */
-  function sayAll(machine: MachineRef, feed: Feed): void {
+  /** The machine's whole state to the renderer: `items`, or with what the store adds in their place. */
+  function sayWhole(machine: MachineRef, feed: Feed, items: AttentionItem[]): void {
+    const added = over(machine, feed);
     feed.said = true;
-    deps.emit(machine, 'remote.attention', { machine, items: [...feed.sessions.values()].flat(), greyed: feed.greyed });
+    feed.added = addedOf(added);
+    if (added === null) return deps.emit(machine, 'remote.attention', { machine, items, greyed: feed.greyed });
+    deps.emit(machine, 'remote.attention', {
+      machine,
+      items: [...added.sessions.values()].flat(),
+      greyed: feed.greyed,
+      answerable: [...added.answerable] as AttentionId[],
+      stored: added.stored.map((sheet) => ({ ...sheet, row: sheet.row as AppSessionId })),
+    });
+  }
+  const sayAll = (machine: MachineRef, feed: Feed) => sayWhole(machine, feed, [...feed.sessions.values()].flat());
+
+  /** H8: whether a session's change is said with the whole machine: the store adds something, or did until now. */
+  const adds = (machine: MachineRef, feed: Feed) => feed.added !== '' || over(machine, feed) !== null;
+  /** H8: the machine's state said again where what the store adds is not what it was. */
+  function refresh(machine: MachineRef, feed: Feed): void {
+    if (stopped || feeds.get(machine) !== feed || addedOf(over(machine, feed)) === feed.added) return;
+    say(machine, feed);
+    changed({ machine, kind: 'greyed' });
   }
 
   /** A session's items as this build reads them, or null (logged) when they don't read. */
@@ -302,6 +357,12 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     const lost = (row: string) => [...ids(row, before)].some((id) => !ids(row, after).has(id));
     const gained = (row: string) => [...ids(row, after)].some((id) => !ids(row, before).has(id));
     // the notifier hears a row once, at its final list: a fresh item of a row that also gave one up is told after it is said
+    if (moved.length > 0 && adds(machine, feed)) {
+      sayAll(machine, feed); // H8: with what the store adds, in one word
+      for (const row of moved) changed({ machine, kind: 'session', app: row });
+      if (heldOf(feed) !== heldBefore) changed({ machine, kind: 'held' });
+      return;
+    }
     const say = (row: string, items: AttentionItem[], final: boolean) => {
       deps.emit(machine, 'attention.changed', { appSessionId: row as AppSessionId, items });
       if (final) changed({ machine, kind: 'session', app: row });
@@ -334,6 +395,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     }
     feed.greyed = false;
     feed.fed = true;
+    feed.heard = true;
     place(machine, feed);
     sayAll(machine, feed);
     changed({ machine, kind: 'snapshot' });
@@ -347,8 +409,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
    * the feed's for the page's life): its state is its sessions' streams' items, never the ended feed's emptied cache.
    */
   function sayStreams(machine: MachineRef, feed: Feed): void {
-    feed.said = true;
-    deps.emit(machine, 'remote.attention', { machine, items: deps.streamItems(machine), greyed: feed.greyed });
+    sayWhole(machine, feed, deps.streamItems(machine));
   }
 
   /** The channel has no feed: the feed's items can't be followed, so the sessions' streams speak for the machine again. */
@@ -403,7 +464,8 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
           if (!feed.listed) {
             // today's shape: the wire group is the row, said as it came
             place(machine, feed);
-            deps.emit(machine, 'attention.changed', { appSessionId: session.app as AppSessionId, items: session.items });
+            if (adds(machine, feed)) sayAll(machine, feed); // H8
+            else deps.emit(machine, 'attention.changed', { appSessionId: session.app as AppSessionId, items: session.items });
             changed({ machine, kind: 'session', app: session.app });
             return;
           }
@@ -454,6 +516,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     feed.state = state;
     feed.since = Date.now();
     if (state === 'up') feed.ups += 1;
+    feed.heard = false;
     if (feed.deadline !== null) clearTimeout(feed.deadline);
     feed.deadline = null;
     if (state === 'down' && !shownOffline(feed)) {
@@ -471,7 +534,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     if (feed.link.peerCapabilities() === null) feed.refusedOn = null;
     if (shownOffline(feed) && !feed.greyed) {
       feed.greyed = true;
-      if (feed.said || feed.sessions.size > 0) say(machine, feed); // the feed's, or (fix waves 3, 4) the streams', greyed
+      if (feed.said || feed.sessions.size > 0 || over(machine, feed) !== null) say(machine, feed); // the feed's, or (fix waves 3, 4) the streams', greyed
       changed({ machine, kind: 'greyed' });
     }
     ensure(machine, feed);
@@ -481,6 +544,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       if (feed.said) sayStreams(machine, feed);
       changed({ machine, kind: 'greyed' });
     }
+    refresh(machine, feed); // H8: a press's minute counts from the link's return
   }
 
   function close(feed: Feed): void {
@@ -498,7 +562,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     // the roster's count of the machine's `up`s is never reset (src/main/machines/manager.ts), so a link made again
     // carries the old one's: a machine that was up earlier in this run reconnects
     const feed: Feed = {
-      link, sub: null, timer: null, backoffMs: retryMs[0], refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, fed: was?.fed ?? false,
+      link, sub: null, timer: null, backoffMs: retryMs[0], refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false,
       groups: was?.groups ?? new Map(), quiet: was?.quiet ?? new Map(), listed: was?.listed ?? false, unplaced: was?.unplaced ?? [], silent: was?.silent ?? NONE_SILENT,
       state: null, since: Date.now(), ups: was?.ups ?? 0, deadline: null, off: () => {},
     };
@@ -521,6 +585,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
         attach(machine, link, feed);
         continue;
       }
+      waits?.forget(machine);
       if (feed.said || feed.sessions.size > 0) deps.emit(machine, 'remote.attention', { machine, items: [], greyed: false });
       changed({ machine, kind: 'gone' });
     }
@@ -548,7 +613,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     replay(machine, app) {
       const feed = feeds.get(machine);
       if (stopped || feed === undefined || !feed.fed) return; // the stream says its own (fix wave 5: by the same predicate)
-      deps.emit(machine, 'attention.changed', { appSessionId: app as AppSessionId, items: effective(machine, feed).get(app) ?? [] });
+      deps.emit(machine, 'attention.changed', { appSessionId: app as AppSessionId, items: [...((over(machine, feed)?.sessions ?? effective(machine, feed)).get(app) ?? [])] });
     },
     streamsChanged(machine, app) {
       const feed = feeds.get(machine);
@@ -567,10 +632,20 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     rowsChanged() {
       if (stopped) return;
       for (const [machine, feed] of feeds) if (feed.fed && feed.listed) placeAgain(machine, feed); // a body in today's shape places nothing
+      for (const [machine, feed] of feeds) refresh(machine, feed); // H8: a row the copy's questions stand on
+    },
+    join(joined) {
+      offWaits();
+      waits = joined;
+      offWaits = joined.onChanged(() => {
+        for (const [machine, feed] of feeds) refresh(machine, feed);
+      });
+      for (const [machine, feed] of feeds) refresh(machine, feed);
     },
     stop() {
       stopped = true;
       offRemote();
+      offWaits();
       for (const feed of feeds.values()) close(feed);
       feeds.clear();
       listeners.clear();

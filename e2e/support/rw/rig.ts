@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
+import { own } from '../../../test/support/rw/leftovers';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
-import { endpointEnv, hardware, outputDigest, preflight, type Client, type Hardware } from '../../../test/support/rw/paired';
+import { endpointEnv, hardware, outputDigest, preflight, routeFailure, downOnly, type Client, type Hardware } from '../../../test/support/rw/paired';
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import { startProfileDaemon } from '../profile-daemon';
@@ -11,10 +12,10 @@ import { daemonPaths } from '../../../src/shared/daemon/files';
 import { reachMachine } from '../../../src/mawsd/machine-client';
 import { currentBuildIdOf } from '../../../src/engine-host/supervisor-files';
 import { endpointOf } from '../../../test/support/rw/x2';
-import { startRemoteScene } from '../remote-scene';
+import { B_NAME, startRemoteScene } from '../remote-scene';
 import { linkOf } from '../remote-latency-page';
 import type { Native } from './native';
-import { beginPressure, calibrate } from './route';
+import { beginPressure, calibrate, link } from './route';
 import { isolated, scratchHome } from './source';
 
 export type Driver = {
@@ -31,6 +32,9 @@ export type Slot = {
   admit?:(actors?:import('../../../test/support/rw/actor-load').Actors)=>Promise<void>;
   endLoad?:()=>void;
   hardware?:(evidence:{client:Hardware;target?:Hardware;initiator?:Hardware})=>void;
+  // The small run's alone (small.ts): given, a failed route is an attempt's outcome; absent, it is refused as X1 has it.
+  started?:()=>void;
+  witnessed?:(trials:Trial[],route:string|null)=>void;
 };
 
 async function cleanup(steps:(()=>Promise<unknown>)[]) {
@@ -108,7 +112,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       writeFileSync(join(host.claudeConfigDir,'.claude.json'),JSON.stringify({
         hasCompletedOnboarding:true,projects:{[cwd]:{hasTrustDialogAccepted:true}},
       }));
-      const clientHome = scene ? mkdtempSync('/tmp/mws-') : host.sminosHome;
+      const clientHome = scene ? own(mkdtempSync('/tmp/mws-')) : host.sminosHome;
       if (scene) clean.push(async () => rmSync(clientHome,{recursive:true,force:true}));
       const devOrg = scene && route ? scene.devOrgDir(route.direct) : null;
       let responder: MawsLaunch | undefined;
@@ -155,9 +159,10 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let cut = false;
       let restored:ReturnType<NativeRoute['afterCut']> | undefined;
       let confirmed:Promise<boolean> | undefined;
+      let reader:'attached'|'detached'|undefined;
       const n:Native = {
         cell,ordinal,barrier,scratch,cwd,project,session:'',scene,route,producer,host,localHost:host,localScene:scene ?? undefined,
-        diagnostics,
+        diagnostics(d){ reader ??= d.reader; diagnostics?.(d); },
         defer(step){ clean.push(step); },
         get app(){ return app; },
         async second(){
@@ -248,18 +253,32 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       };
       await slot.admit?.();
       await n.recalibrate();
+      // For the small run, what its route did after the action is read as the paired runner reads it.
+      const subject = slot.witnessed && scene && route ? {ref:scene.b.ref,name:B_NAME} : null;
+      const meter = () => ({...route!.traffic,revision:route!.revision});
+      let origin:ReturnType<typeof meter>|undefined;
+      let final:ReturnType<typeof meter>|undefined;
+      let endLink:ReturnType<typeof link>|undefined;
+      if (subject) await expect.poll(async () => (await link(app,subject,true))?.carrier === (route!.direct ? 'direct' : 'relay'),
+        {timeout:60_000,message:'subject carrier before its action'}).toBe(true);
       // All ten barriers are registered before the train is emitted. They
       // share one matching five-ping calibration, not fifty independent pings.
       let remaining = stream.length;
       for (const [i,item] of stream.entries()) {
         item.onStart(() => {
-          const probe = sample?.() ?? {path:cell.path,ageMs:0,rtt:[]};
+          const probe = sample?.() ?? {path:cell.path,ageMs:0,rtt:[]}; // a stale one is refused before the action
+          slot.started?.();
           calibration.set(item.barrier,{...probe,barrier:item.barrier});
           bulk?.trigger();
+          if (subject) origin ??= meter();
           wire.start(i);
         });
         item.onEnd(() => {
           wire.end(i);
+          if (subject) {
+            final = meter();
+            endLink = link(app,subject).catch(() => null);
+          }
           if (remote && restored && route && scene) {
             const revision = route.revision;
             confirmed = linkOf(app.page,scene.b.ref).then(restored)
@@ -269,15 +288,27 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
           if (!remaining) slot.endLoad?.();
         });
       }
-      let returned: Executor|Executor[];
+      let returned: Executor|Executor[]|undefined;
+      let died: {error:unknown}|undefined;
       try {
         returned = await driver.run(n);
         for (const item of stream) item.stop();
         wire.audited();
+      } catch (error) {
+        // After the action this may be the route's doing; its witnesses decide below.
+        if (!subject || !stream.every(item => item.started)) throw error;
+        died = {error};
+        for (const item of stream) item.stop();
+        wire.audited();
       } finally { if (bulk) await bulk(); }
-      if (cut || (restored && !await confirmed)) throw new Error('unverified post-cut subject');
+      const recovered = restored && await confirmed === true;
+      if (cut || (!subject && recovered === false)) throw new Error('unverified post-cut subject');
+      if (subject) await n.saySide?.();
+      const failure = subject ? routeFailure(cell.path,{before:origin!,after:final!,link:await endLink ?? null,
+        downOnly:downOnly(cell.scene.id,reader),...(recovered !== undefined && {recovered})}) : null;
+      if (died && !failure) throw died.error;
       if (cell.scene.quiet && !bulk) throw new Error('missing concurrent pressure');
-      const reports = Array.isArray(returned) ? returned : [returned];
+      const reports = died ? stream.map(item => item.lost()) : Array.isArray(returned) ? returned : [returned!];
       if (reports.length !== stream.length) throw new Error('incomplete host observations');
       if (remote || reports.every(host => !('wireBytes' in host)))
         diagnostics?.({wire:await wire.diagnostics(remote ? route!.wireBytes : undefined)});
@@ -285,8 +316,9 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
         const o = stream[i];
         // Only a local independent observer can supply its own byte count.
         const executor = !remote && 'wireBytes' in host ? host : {...host,wireBytes:await wire.bytes(i)};
-        return o.finish(executor,calibration.get(o.barrier),remote ? 'real' : 'na');
+        return o.finish(executor,calibration.get(o.barrier),remote ? (subject ? 'standin' : 'real') : 'na',failure ? 'failed' : undefined);
       }));
+      slot.witnessed?.(trials,failure);
       trials.forEach((trial,i)=>timing?.observe(stream[i].startedAt,trial.end));
       timing?.collected();
       return trials;

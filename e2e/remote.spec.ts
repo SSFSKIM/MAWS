@@ -2158,7 +2158,8 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
         // B's profile under a realpathed root of its own: the replay writes the session's transcript (which B's index
         // lists, and its agents' directory with it) only into a config home that is its own real path
         root: '/tmp',
-        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1' },
+        // the question sheet's C7: B's spine serves the spawn MAWS's ask under the e2e seam alone (served-set.ts)
+        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', MAWS_E2E_SERVE_ASK: '1' },
         prepare: ({ claudeConfigDir }) => {
           writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
           writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
@@ -5376,7 +5377,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
       });
 
       if (kind === 'terminal') {
-        test(`case 4 (B3, the person’s resend), ${which}: a Send whose answer the cut way loses past the pending bound is offered again with its lines; sent again once the way is back, it carries the same key`, async () => {
+        test(`case 4 (B3, the person’s resend), ${which}: a Send whose answer the cut way loses past the pending bound is offered again with its lines, and no longer once the way is back and B’s sheet shows that it arrived`, async () => {
           const { page, b, door, scene } = s;
           const needs = await waitingRowOnA(page, s.address(resend));
           await quoting(expect(needs).toBeVisible({ timeout: 60_000 }), s.said);
@@ -5400,11 +5401,10 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
             scene.aHub.restore();
           }
           await quoting(expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 120_000, message: 'A’s link to B comes up again' }).toBe('up'), s.said);
-          await again.click();
-          await quoting(expect.poll(() => door.puts() - put, { timeout: 60_000, message: 'the door runs a second time' }).toBe(2), s.said);
-          await expect.poll(() => inboxOnB(b, resend.engine).length, { timeout: 30_000 }).toBe(2);
-          const [first, second] = inboxOnB(b, resend.engine);
-          expect([first!.id, second!.id, second!.key], 'the two lines for q1 carry one key').toEqual(['q1', 'q1', first!.key]);
+          // the rehearsal between two Macs (H8): the answer stands on B, so its card says so and nothing offers it again
+          await quoting(expect(card.getByText(SHEET_QUEUED), 'the card says the answer that arrived').toBeVisible({ timeout: 60_000 }), s.said);
+          await expect(again).toHaveCount(0);
+          expect([door.puts() - put, inboxOnB(b, resend.engine).length], 'one run of the door, one line on B').toEqual([1, 1]);
         });
 
         test(`case 7 (B8 in the app), ${which}: a question too large for a page draws its header and the sentence ahead of a small one drawn as a card; answering the small one sends one line`, async () => {

@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { addressOf, machineOf } from '../../../src/shared/machine/address';
 import { newEntry, record, windowRows, reconciled, olderEnd } from '../../../test/support/rw/observation';
-import { observeWitness, WitnessFault, cutAfterEntry, waitForSnapshot, type Terminal } from '../../../test/support/rw/x2';
+import { observeWitness, WitnessFault, cutAfterEntry, waitForSnapshot, sameSide, type Terminal } from '../../../test/support/rw/x2';
 import { addressed } from '../address';
 import { oneStrip } from '../chat';
 import { activeMainTab } from '../shell';
@@ -124,6 +124,12 @@ function pageFinish(n:Native,s:Target,host:Awaited<ReturnType<Native['producer']
     armDisk(n.scratch,n.barrier,s.id,s.engine,kind,n.ordinal,agent) : null;
   return async()=>{
     const result=await host.finish();
+    if (host.reader && prior && n.observe.started) {
+      const current=await pageReader(n,s);
+      sameSide(n.observe,host.reader,prior,typeof current==='string' ? current : null);
+      // The page still on a reader the host says closed is the rig's disagreement. Any other loss of it is the attempt's failure.
+      if (host.reader==='attached' && current===prior && result.final.fault==='ambiguous') throw new Error('page and host disagree on the kept reader');
+    }
     const read=disk??afterCurrent?.();
     const executor=read ? read(result.executor) : result.executor;
     if (n.observe.started && (kind==='long-drop' || kind==='older') &&
@@ -136,8 +142,7 @@ function pageFinish(n:Native,s:Target,host:Awaited<ReturnType<Native['producer']
       if (current===null || missing) n.observe.unproven(fresh);
       else {
         if (!result.reader || result.reader!==current) throw new Error('X2 reader not proven on this page');
-        if (prior && (kind==='switch' ? current!==prior :
-            (kind!=='short-drop' || !n.scene) && current===prior)) throw new Error('wrong X2 reader generation');
+        if (prior && !host.reader && (kind!=='short-drop' || !n.scene) && current===prior) throw new Error('wrong X2 reader generation');
       }
     }
     return {...result,executor};
@@ -597,11 +602,15 @@ async function view(n:Native,s:Target,kind:string) {
   const launch = kind==='launch' || kind==='reopen';
   const detach = kind==='reattach' || !n.scene && kind.endsWith('-drop');
   const switching = kind==='switch';
+  let kept:string|undefined;
   if (launch) {
     await composer(page).click();
     await page.keyboard.insertText('Draft for return');
   } else if (switching) {
     await goAside(n,s);
+    // Whether leaving closed the page's reader is the app's to say. Give it a second, longer than a tab takes to let go.
+    await expect(activeMainTab(page)).not.toHaveAttribute('data-tab-id','session:'+s.address,within);
+    kept=await expect.poll(()=>pageReader(n,s,null,true),{timeout:1000,intervals:[10,20,50]}).toBe(true).then(()=>undefined,()=>prior);
   } else if (detach) {
     await letGo(n,s);
     await expect.poll(()=>pageReader(n,s,null,true),within).toBe(true);
@@ -627,8 +636,12 @@ async function view(n:Native,s:Target,kind:string) {
     page = n.app.page;
   }
   const current = ['upgrade','rollback'].includes(kind) ? await pageReader(n,s) : null;
-  const sub=switching ? prior : typeof current==='string' && current!==prior ? current : undefined;
+  const sub=switching ? kept : typeof current==='string' && current!==prior ? current : undefined;
   const host = await n.producer.arm(n.barrier,s.engine,null,sub);
+  if (host.reader) {
+    if (await pageReader(n,s,null,true)!==!kept) throw new Error('the page changed sides while the switch was armed');
+    n.diagnostics?.({reader:host.reader});
+  }
   let pageRead:ReturnType<typeof armDisk>|undefined;
   return observeWitness(o, pageFinish(n,s,host,prior,undefined,()=>pageRead), async () => {
     const next = text(n.ordinal,s.size);

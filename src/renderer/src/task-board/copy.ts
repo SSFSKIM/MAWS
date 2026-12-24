@@ -3,6 +3,8 @@
 // look" give are marked by the settlement that gives them; the rest are this child's own, marked "own", for the owner to
 // see on the built board (M5). Text an agent wrote (a title, an alias, an agent's name, a tag, sminos's reason) is
 // passed in and drawn as text.
+const onMac = (mac: string | null) => (mac === null ? '' : ` on ${mac}`);
+
 export const BOARD_WORDS = {
   open: 'Open', // K2: the list's first tab, with the count of open tasks
   closed: 'Closed', // K2
@@ -25,12 +27,13 @@ export const BOARD_WORDS = {
   // K16: nothing open, two lines in the list's place
   empty: 'No open tasks on this Mac',
   emptyNote: 'A session’s tasks for you appear here when it assigns one.',
-  // K15: an act that came second, a note at the list's head until the person closes it
+  // K15: an act that came second, a note at the list's head until the person closes it; `mac` (H8), where the board draws
+  // more than one Mac's tasks, whose ids can be the same
   second: {
-    done: (id: string) => `${id} was already completed`,
-    declined: (id: string) => `${id} was already declined`,
-    withdrawn: (id: string) => `${id} was withdrawn by its session`,
-    open: (id: string) => `${id} was already reopened`, // B6's K28: a Reopen of a task already open
+    done: (id: string, mac: string | null) => `${id} was already completed${onMac(mac)}`,
+    declined: (id: string, mac: string | null) => `${id} was already declined${onMac(mac)}`,
+    withdrawn: (id: string, mac: string | null) => `${id}${onMac(mac)} was withdrawn by its session`,
+    open: (id: string, mac: string | null) => `${id} was already reopened${onMac(mac)}`, // B6's K28: a Reopen of a task already open
   },
   closeNote: 'Close', // own: the note's close button, its accessible name
   // K8: one field for the three acts
@@ -197,6 +200,7 @@ export const BOARD_WORDS = {
   offline: (mac: string) => `${mac} is offline`, // since when is not known
   offlineCopy: (mac: string, age: string | null) => `${mac} is offline · as of ${age === null ? 'just now' : `${age} ago`}`, // on a card of the Mac's
   offlineTasks: (mac: string, age: string | null) => `${mac} is offline · its tasks as of ${age === null ? 'just now' : `${age} ago`}`, // at the list's head, where it speaks of several
+  unreadCopy: (mac: string, age: string | null) => `${mac}’s tasks can’t be read just now · as of ${age === null ? 'just now' : `${age} ago`}`, // the Mac is up and its sminos is away; at the list's head and on a card
   loadingPart: (mac: string) => `Loading ${mac}’s tasks…`, // the hub's records of the Mac not all read yet
   // The hub cannot be used, by its cause: `why` leads the list's line, the card's, and the one before anything was read
   hubWhy: { unreachable: 'The hub can’t be reached', clock: 'This Mac’s clock is off, so the hub takes nothing from it', refused: 'The hub doesn’t accept this Mac’s sign-in' }, // the first is the design's; own: the other two

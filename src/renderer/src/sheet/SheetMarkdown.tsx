@@ -37,7 +37,7 @@ import { Markdown } from '../transcript/view/markdown/Markdown';
 import { pathOf as transcriptPathOf, TranscriptLink } from '../transcript/view/markdown/Link';
 import { OwnTranscriptActionsProvider, type TranscriptActions } from '../transcript/view/context';
 import { SHEET_WORDS as W } from './copy';
-import { attachedOf, useSheetFiles } from './files';
+import { attachedOf, useFilePart, useSheetFiles } from './files';
 import type { SheetHost } from './host';
 import { fileKeyOf, filesKeyOf, placedInkFor, SHEET_FILE_PROP } from './placed-ink';
 import { VideoFrame } from './VideoFrame';
@@ -136,6 +136,7 @@ const LinkScopeContext = createContext<LinkScope | null>(null);
 function Placed({ file, alt }: { file: SheetFile; alt: string }) {
   const scope = useContext(LinkScopeContext)!;
   const { generation, idOf } = useSheetFiles();
+  const read = useFilePart(file, scope.fileHost);
   const { placed } = scope;
   const key = fileKeyOf(file);
   useLayoutEffect(() => {
@@ -145,9 +146,9 @@ function Placed({ file, alt }: { file: SheetFile; alt: string }) {
   const kind = placedKindOf(file)!;
   const id = idOf(file.sha256);
   const record = useMemo(() => attachedOf(file, kind, id), [file, kind, id]);
-  const drawn = <AttachedFile key={generation} file={record} host={scope.fileHost} as="placed" alt={alt} words={W.files} />;
+  const drawn = <AttachedFile key={generation} file={record} host={read.host} as="placed" alt={alt} words={read.words} />;
   // a recording the surface reads stands in a compact frame; one it reads none of is its name and the sentence, as it was (E8)
-  return file.kind === 'video' && scope.fileHost !== null ? <VideoFrame>{drawn}</VideoFrame> : drawn;
+  return file.kind === 'video' && read.host !== null ? <VideoFrame>{drawn}</VideoFrame> : drawn;
 }
 
 // Every image of the Markdown: one the sheet's pass placed (its index among the files in `data-sheet-file`) is that file,

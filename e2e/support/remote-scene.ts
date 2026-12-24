@@ -53,6 +53,7 @@ import { pipeTo, type LoopbackPipe } from '../../test/support/loopback-pipe';
 import { startFakeSminos, type FakeSminos, type LaneAPlane, type LaneASession } from './fake-sminos';
 import { startLocalOrg, type LocalOrg } from './local-org';
 import { currentBuildIdOf } from '../../src/engine-host/supervisor-files';
+import { own } from '../../test/support/rw/leftovers';
 import { endpointOf, type Binding, type Producer } from '../../test/support/rw/x2';
 import { startProfileDaemon, type ProfileDaemon } from './profile-daemon';
 
@@ -190,7 +191,7 @@ export async function startRemoteScene(opts: {
     // so a session's cua socket and an app of B's own, whose cua socket is `<profile>/browser/cua/<session>.sock`, fit a
     // Unix socket's bound; realpathed, as the headless scene's `/tmp/mh-` is, so nothing of B's reads its profile through
     // the `/tmp` symlink)
-    const bRoot = opts.b?.root === undefined ? null : realpathSync(mkdtempSync(join(opts.b.root, 'mrb-')));
+    const bRoot = opts.b?.root === undefined ? null : own(realpathSync(mkdtempSync(join(opts.b.root, 'mrb-'))));
     const bUserData = bRoot === null ? mkdtempSync(join(tmpdir(), 'maws-rb-')) : join(bRoot, 'p');
     if (bRoot !== null) mkdirSync(bUserData);
     undo.push(() => rmSync(bRoot ?? bUserData, { recursive: true, force: true }));

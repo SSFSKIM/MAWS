@@ -47,7 +47,7 @@ export function Overview({ paneIndex, onSessionCreated, onUncover = () => {} }: 
   const sessions = useSessions(
     useShallow((s) => ({ loaded: s.loaded, records: s.records, recordsVersion: s.recordsVersion, listed: s.listed, digests: s.digests, projects: selectProjectOrder(s), indexing: s.indexing })),
   );
-  const attention = useAttention(useShallow((a) => ({ loaded: a.loaded, bySession: a.bySession, version: a.version, greyed: a.greyed })));
+  const attention = useAttention(useShallow((a) => ({ loaded: a.loaded, bySession: a.bySession, version: a.version, greyed: a.greyed, answerable: a.answerable })));
   const rows = selectNeedsYou(attention, sessions);
   const machines = useMachines((s) => s.machines);
   const sheets = useSheets(useShallow((s) => ({ summaries: s.summaries, memories: s.memories })));

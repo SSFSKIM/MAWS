@@ -97,6 +97,7 @@
 import { createHash } from 'node:crypto';
 import { actionFingerprint, type ActMessage, type RefusalReason } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act reads no status
+import { ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY, ENGINE_TURN_BOUND_STOP_CAPABILITY } from '@shared/host/socket-protocol'; // RL2's bound answer and Stop
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { ArtifactTarget, PastFloor } from './authorize';
 import { doneMessage } from './bytes';
@@ -151,6 +152,8 @@ export type ActionsContext = {
   ranks: SheetStandingContext['ranks'];
   bindings: SheetStandingContext['bindings'];
   records: SheetStandingContext['records'];
+  /** RL2's bound Stop and answer: whether the engine host's welcome lists `capability` now (EndpointServices.engineHostLists); absent: none. */
+  engineHostLists?(capability: string): boolean;
 };
 
 /** The question sheet's C6.1 (N8): the prefix of the target the services' ledger stores for a sheet act, which a query reads back. */
@@ -580,6 +583,23 @@ export class Actions {
     // taken again, once, when it moved meanwhile (authorize's own rule), `unavailable` when it moved again.
     if (decision.stands?.() === false) return this.#again(m, refuse);
     accept();
+    // RW1: a Stop bound to its turn goes only to an engine host that checks the binding, asked now, after
+    // every await; an older one would refuse the field, and nothing is sent to it unbound in its place (an artifact
+    // write's `predates` rule: accepted, then refused `unavailable`, unrun, so the device can say why)
+    if (action.action === 'session.interrupt' && isObject(read.args) && Object.hasOwn(read.args, 'presented') && this.ctx.engineHostLists?.(ENGINE_TURN_BOUND_STOP_CAPABILITY) !== true) {
+      this.ctx.log(`endpoint: the engine host does not list \`${ENGINE_TURN_BOUND_STOP_CAPABILITY}\`: a turn-bound Stop on channel ${channel.key} refused unavailable, unrun`);
+      if (!channel.closed) channel.send(doneMessage(channel, action.opId, { state: 'refused', reason: 'unavailable' }));
+      return;
+    }
+    // RL2's request-bound answer: an answer bound to the request event its window showed goes only to an
+    // engine host that compares it at its claim, asked now, after every await; an older one would refuse the field, and
+    // nothing is sent to it unbound in its place (an artifact write's `predates` rule: accepted, then refused
+    // `unavailable`, unrun, so the device can say why)
+    if (action.action === 'session.answer' && isObject(read.args) && Object.hasOwn(read.args, 'presentedEventId') && this.ctx.engineHostLists?.(ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY) !== true) {
+      this.ctx.log(`endpoint: the engine host does not list \`${ENGINE_REQUEST_BOUND_ANSWER_CAPABILITY}\`: a request-bound answer on channel ${channel.key} refused unavailable, unrun`);
+      if (!channel.closed) channel.send(doneMessage(channel, action.opId, { state: 'refused', reason: 'unavailable' }));
+      return;
+    }
     const release = this.#hold();
     try {
       const answer = await dispatch('engine-host', 'host.op', {

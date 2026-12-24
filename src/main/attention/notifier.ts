@@ -55,7 +55,7 @@ import { isActionable, waits } from '@shared/attention/kinds';
 import { isAway, placeInputOf } from '@shared/triage/place';
 import { previewLine } from '@shared/owner/preview';
 import type { emit as emitEvent, emitFrom as emitEventFrom } from '../ipc/events';
-import type { RemoteAttention, RemoteAttentionChange, RemoteMachineAttention } from '../lane-b/remote-attention';
+import { isGreyed, type RemoteAttention, type RemoteAttentionChange, type RemoteMachineAttention } from '../lane-b/remote-attention';
 import type { NotificationActions, NotificationOffer } from './actions';
 import { createRemoteQuestions, questionOf, type RemoteQuestions } from './remote-questions';
 
@@ -258,8 +258,9 @@ export function startNotifier(view: NotifierView, deps: NotifierDeps): () => voi
   const updateBadge = () => {
     let count = 0;
     for (const [id, items] of view.allAttention()) if (inNeedsYou(id) && counts(items)) count++;
-    // P5 O7 M6: each up machine's sessions with an item waiting (a listed row stands in for the record)
-    for (const machine of deps.remote?.machines() ?? []) if (!machine.greyed) for (const items of machine.sessions.values()) if (counts(items)) count++;
+    // P5 O7 M6: each up machine's sessions with an item waiting (a listed row stands in for the record), and (the hosted
+    // store's H8) an offline machine's with one that can be answered all the same
+    for (const machine of deps.remote?.machines() ?? []) for (const items of machine.sessions.values()) if (counts(items.filter((item) => !isGreyed(machine, item)))) count++;
     deps.port.badge(null, count); // no client to badge: nothing to do
   };
 

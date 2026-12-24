@@ -3,7 +3,7 @@
 // pipelined: sleeping once per packet would silently throttle the impaired profile.
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { pipeTo, type LoopbackPipe } from '../loopback-pipe';
-import { maxCalibrationAge, paths } from './scenarios';
+import { addedMs, maxCalibrationAge, paths } from './scenarios';
 
 type Profile = 'quick' | 'impaired';
 type Carrier = 'direct' | 'relay';
@@ -51,7 +51,7 @@ export class WireClock {
 
   constructor(profile: Profile) {
     this.bytesPerMs = profile === 'quick' ? 12_500 : 1_250;
-    this.latency = profile === 'quick' ? 20 : 100;
+    this.latency = addedMs[profile];
   }
 
   due(now: number, length: number) {

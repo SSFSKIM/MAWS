@@ -104,6 +104,8 @@ export type SyncContext = {
   saved(): void;
   /** A pass found the kind's stamp moved (or could not tell): the lines of its presses still owed a verdict are read. */
   stampMoved(): void;
+  /** The kind reads after a pass that could not read it, or was read anew: a press that waits on it may be judged now. */
+  readable(): void;
 };
 
 /** A file owed: `records`, each record naming it by id, at the digest it was sent at; `epoch`, the link it is tried on. */
@@ -132,6 +134,9 @@ export class KindSync {
   #stuck: { epoch: number; stamp: string | null } | null = null;
   /** A hole's file was not wanted: the hub may have lost its record, so the next pass reads. */
   #reread = false;
+  /** The last pass that asked could not read the kind. */
+  #unread = false;
+  #everRead = false;
   /** The epoch on which a want of only holes' files put a read off until the kept deadline: that read is owed. */
   #readOwed: number | null = null;
   /** The run of the queue going now (its number), or null; a run whose link ended is left to finish alone. */
@@ -267,6 +272,7 @@ export class KindSync {
       this.#timer = null;
       const stamp = await this.#stamp();
       if (!this.#live(epoch)) return;
+      if (stamp === null) this.#unread = true;
       if (stamp === null || this.#held?.stamp !== stamp) this.#ctx.stampMoved();
       if (this.#stuck !== null) {
         if (this.#stuck.epoch === epoch && this.#stuck.stamp === stamp) return;
@@ -289,9 +295,13 @@ export class KindSync {
       else {
         if (prepared === null && readDue !== null && now < readDue) return;
         prepared ??= await this.#read(stamp, epoch);
+        if (prepared === null) this.#unread = true;
         if (prepared === null || !this.#live(epoch)) return;
         body = withReadOnly(prepared.body, readOnly);
       }
+      if (stamp !== null && (this.#unread || (!fromHeld && this.#everRead))) this.#ctx.readable();
+      if (stamp !== null) this.#unread = false;
+      if (!fromHeld) this.#everRead = true;
       if (!forced && this.#sent?.epoch === epoch && this.#sent.finished && same(body, this.#sent.body)) {
         // a read that changed nothing is not made again at the next pass: its stamp is the held one
         if (!fromHeld && stamp !== null && (this.#held?.stamp !== stamp || !same(this.#held.body, body))) {

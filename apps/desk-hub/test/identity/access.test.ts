@@ -107,4 +107,15 @@ describe('the certificate source', () => {
     expect(await keys.key('k4')).toBeUndefined();
     expect(calls).toBe(2);
   });
+
+  it('fetches again after a fetch that failed', async () => {
+    let up = false;
+    const keys = certsKeySource(async () => {
+      if (!up) throw new Error('the certificate endpoint is down');
+      return { keys: [known.jwk] };
+    });
+    await expect(keys.key('k1')).rejects.toThrow('is down');
+    up = true;
+    expect(await keys.key('k1')).toBeDefined();
+  });
 });
