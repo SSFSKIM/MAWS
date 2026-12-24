@@ -179,6 +179,7 @@ export interface WakeReport {
 
 // A sync's end (`syncHere`): `failed`, it threw (the follower reports `error`)
 type SyncOutcome = 'complete' | 'interrupted' | 'absent' | 'stopped' | 'failed';
+export type SyncRecord = { seq: number; outcome: SyncOutcome };
 
 /** A holder change told to a follow (K-10), made as the call it was, in the order told and never merged (IX-14). */
 export type OwedCall = 'poke' | 'refold';
@@ -892,6 +893,11 @@ export class ChainFollower {
   private fileAbsent = false; // the last sync's stat found no file (`absent`)
   private readonly reloadCauses: ReloadCause[] = []; // each reconciled reload's cause, in order (a wake reads its own)
   private bytesRead = 0; // every byte the follower has read of the file, for a wake's `bytesRead` (`counted`)
+  // RW5: the syncs begun (each with a stat of its own), the last one to end and what it came to, and what the last that
+  // completed left read (`synced`)
+  private syncsBegun = 0;
+  private lastSync: SyncRecord | null = null;
+  private committed = { records: 0, open: false };
   private changes = 0; // moved by every change to what `footprint` counts (`revision`)
 
   // The follow's file as this follower and its cores read it: every byte any read returns is counted in `bytesRead`, the
@@ -990,6 +996,7 @@ export class ChainFollower {
       if (!sameFile(cut, after)) return 'replaced';
       if (after.size < cut.size) return 'shrunk';
     }
+    this.commitReading(); // RW5: a load leaves the reading at its cut with no sync of its own
     return {
       cause: fast ? 'fast' : 'checked', checkMs: checked - started, checkBytes,
       suffixMs: performance.now() - checked, suffixBytes: cut.size - fold.end, prefixRowBytes: 0,
@@ -1414,6 +1421,22 @@ export class ChainFollower {
     return this.bytesRead;
   }
 
+  /**
+   * RW5: the follower's reads as a sync commits them, for one that must know the file was read as it stood after a moment
+   * (Follow's seam over a follow whose reading holds nothing): `begun`, how many syncs have begun, each with a stat of its
+   * own, so a sync numbered past it stat'ed the file after it was taken; `last`, the last sync to end, numbered, and what
+   * it came to; and what the last completed sync, or a load of the stored index, left read: `records`, the records of the
+   * conversation read whole (those with a uuid: bytes and metadata lines are none), and `open`, whether the reading ends
+   * inside a line still being written. What a sync read and abandoned (an interrupted pass) is no part of either.
+   */
+  get synced(): { begun: number; last: SyncRecord | null; records: number; open: boolean } {
+    return { begun: this.syncsBegun, last: this.lastSync, ...this.committed };
+  }
+
+  private commitReading(): void {
+    this.committed = { records: this.core.rows.size, open: this.core.sealedEnd !== this.core.offset };
+  }
+
   // A reload is reading the file again now (IX-17). Not the state: one abandoned leaves it `reloading` while the rows it
   // would have replaced stand, readable and checked (B-8), until the next sync.
   get reloading(): boolean {
@@ -1537,6 +1560,18 @@ export class ChainFollower {
   // An attempt that maps rows (a reload, or bytes past the cursor) catches the agent listing up first, against its own
   // stat, when that is owed (`catchUp`).
   private async sync(flushEachPage: boolean): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
+    const seq = ++this.syncsBegun;
+    let outcome: SyncOutcome = 'failed'; // what a sync that throws came to
+    try {
+      outcome = await this.syncAttempts(flushEachPage);
+      if (outcome === 'complete') this.commitReading();
+      return outcome;
+    } finally {
+      this.lastSync = { seq, outcome };
+    }
+  }
+
+  private async syncAttempts(flushEachPage: boolean): Promise<'complete' | 'interrupted' | 'absent' | 'stopped'> {
     // a reload owed for this reading (B-8's failed check, or an interrupted pass never reconciled) is made whatever the
     // stat says, as after an interrupted attempt
     const owed = this.reloadDue() ? this.owedReload!.cause : null;

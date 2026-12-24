@@ -1,4 +1,4 @@
-// Fixed operator-installed process, one slot, one private SSH stdin/stdout.
+// Fixed operator-installed process, one slot or one restage, one private SSH stdin/stdout.
 // There is no listening control service, shell verb or general file operation.
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { prepareApp, appHost } from './app-host';
 import { depthHost, prepareDepth } from './depth-paired';
 import {
   acceptSeat, check, checkPeer, endpointEnv, fixtureRequest, hardware, identity, issueSeat,
-  matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, readManifest, readPrivate, tailAddress, withCleanup,
+  matchPair, ownedDepth, pairedEndpoint, peerBinding, preflight, producerPython, readManifest, readPrivate, tailAddress, withCleanup,
 } from './paired';
 import { actorSampler, system } from './actor-load';
 import { peerMembership } from './peer-membership';
@@ -27,6 +27,7 @@ import { startPeerRpcMeter } from './peer-rpc-meter';
 import { NativeRoute } from './route';
 import { pressureHost } from './route-transfer';
 import { roster } from './scenarios';
+import { restageTarget } from './staging';
 import { control, fixture, type Binding } from './x2';
 
 declare const __PAIRED_PIN__:string;
@@ -34,7 +35,7 @@ type Add = (step:()=>Promise<unknown>)=>void;
 const hello = z.strictObject({pair:z.unknown(),key:z.string(),ordinal:z.int().nonnegative(),
   collection:z.string().regex(/^[a-f0-9]{32}$/),peer:z.unknown().optional()});
 
-async function start(payload:unknown,add:Add) {
+async function start(payload:unknown,add:Add,python:string) {
   const {pair,key,ordinal,collection,peer} = hello.parse(payload);
   const cell = roster.find(c => c.key === key);
   check(cell && ordinal < cell.count);
@@ -62,6 +63,7 @@ async function start(payload:unknown,add:Add) {
   const scratch = join(m.roots.scratch,'run');
   mkdirSync(scratch,{mode:0o700});
   add(async () => rmSync(scratch,{recursive:true,force:true}));
+  writeFileSync(join(scratch,'pid'),String(process.pid),{mode:0o600}); // staging.ts: this slot has not ended
   const sminosHome = realpathSync(mkdtempSync('/tmp/mws-'));
   add(async () => rmSync(sminosHome,{recursive:true,force:true}));
   const claudeConfigDir = join(userData,'claude-config');
@@ -154,7 +156,7 @@ async function start(payload:unknown,add:Add) {
     await wait(200);
   }
   await request('session.list',{});
-  const x = control(spawn('python3',['-B',join(m.roots.sminos,'sminos/tests/rw2/producer.py')],{
+  const x = control(spawn(python,['-B',join(m.roots.sminos,'sminos/tests/rw2/producer.py')],{
     cwd:userData,env:{PATH:process.env.PATH,HOME:sminosHome,TMPDIR:userData,PYTHONNOUSERSITE:'1'},
   }));
   add(x.close);
@@ -224,7 +226,8 @@ async function start(payload:unknown,add:Add) {
       if (op === 'load') {
         if (input.phase === 'arm') check(await verify());
         const reading = load.read(input);
-        if (input.phase === 'finish') check(await verify());
+        // The Mac verifies its target once the attempt is kept: a hub link lost here is that attempt's failure, not a void.
+        if (input.phase === 'finish' && m.asInitiator) check(await verify());
         return {reading};
       }
       if (op === 'bulk-start') { check(pressure); return {value:await pressure.prepare()}; }
@@ -297,6 +300,14 @@ async function start(payload:unknown,add:Add) {
 const envelope = z.strictObject({id:z.int().positive(),op:z.string(),input:z.record(z.string(),z.unknown()).optional()});
 
 export async function serve() {
+  // Settled before the first frame, so a refusal opens no profile and launches no daemon.
+  let python:string;
+  try { python = producerPython(); }
+  catch (error) {
+    process.stderr.write((error as Error).message+'\n');
+    process.exitCode = 1;
+    return;
+  }
   const lines = createInterface({input:process.stdin,crlfDelay:Infinity});
   const stop = () => {lines.close();process.stdin.destroy();};
   const began = performance.now();
@@ -313,9 +324,14 @@ export async function serve() {
         const frame = envelope.parse(JSON.parse(line));
         check(frame.id === ++id);
         if (frame.op === 'close') return true;
-        if (!actor) {
-          check(frame.op === 'boot');
-          actor = await start(frame.input,add);
+        if (frame.op === 'restage') {
+          check(frame.id === 1);
+          const file = join(process.cwd(),'target.json');
+          check(readManifest(file,'target').pair.harness === __PAIRED_PIN__);
+          reply(restageTarget(file,join(process.cwd(),'maws'),frame.input));
+        } else if (!actor) {
+          check(frame.op === 'boot' && frame.id === 1);
+          actor = await start(frame.input,add,python);
           if (actor.rpc) {
             // Leave room for admission, the trigger and X2's durable audit.
             clearTimeout(timer);

@@ -285,6 +285,9 @@ export function createConnectionManager(deps: ConnectionManagerDeps): Connection
       if (machine === local) return localLink.dispatch(name, input, ctx.client);
       const entry = [...entries, ...remoteEntries.values()].find((candidate) => candidate.ref === machine && candidate.state === 'up');
       if (!entry) return { ok: false, error: ipcError('host_unavailable', `${name}: machine ${machine} is not connected`) };
+      // Only a configured socket profile can take the plain answer here. An RL2 act goes
+      // through its adapter with the original request binding or not at all.
+      if (name === 'session.answer' && entry.dir === null) return { ok: false, error: ipcError('host_unavailable', 'Not answered: open the request on its machine') };
       return entry.link.dispatch(name, input, ctx.client, ctx.session);
     },
     list,

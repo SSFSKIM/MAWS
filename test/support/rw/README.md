@@ -142,10 +142,11 @@ ordinal and row number (8 digits each), then cycle A–Z and end with LF to reac
 size. For 16 B stream additions use just the pair of numbers (stream, addition); for a key
 use one ASCII letter. Use synthetic scratch profiles and isolated projects, not a copied home.
 
-- Mac client, 10 open tabs among 20 sessions split evenly between lanes, two reachable machines,
+- Mac client, 10 sessions open (each in its own space, the ones shown last) among 20 split evenly between lanes, two reachable machines,
   one additional enrolled but silent machine and a second authorized responder. Small = 32
   records × 256 B; long = 32,768 × 256 B. Latest and older page = 32 consecutive records.
   First-open cases have ready service/link but no client content or active subscription.
+  Switch goes aside by another open session's sidebar row, and its clock starts at the press on the subject's row.
   Switch with a viewer attached; reattach after the last viewer leaves; reopen after a full
   client restart with eligible trusted recent state. Launch and restart start at process request,
   window at the first interactive shell. Preserve the selected session, anchor, draft and panels.
@@ -291,6 +292,8 @@ pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 stale'
 
 Use a producer with both peer extensions for the full `X2:` selection
 (doperpowers `e4de082a880dcc083e0e3b1c68f1e676842af115` includes both).
+`A/switch` needs `1f92076c2afef16ba3136b9fb015f4a412fd7960` or later, which
+says whether the switch found its reader open.
 These are opt-in and fail if the other source is missing. X2 first reconnects
 the supervised producer on an empty and a populated endpoint; the latter must
 deliver a **new** ordinary request on that engine's authorized watch, not
@@ -395,7 +398,7 @@ refusal is not a queue. New or unknown APIs never earn substitute results.
 
 Run only on the isolated measurement rig after external load admission. For
 local or one-Mac controls set `RW_MODE=isolated`; the direct and relay controls
-use the real channels through two shaped loopback pipes, a local test hub,
+use the real channels through two shaped loopback pipes (20 ms added each way on both quick routes), a local test hub,
 scratch homes and two real actors, not a live account, engine or network.
 A Linux path is refused. For true remote routes use explicit `RW_MODE=paired`
 and the separately staged machine bindings; never select this mode just
@@ -426,6 +429,100 @@ and unpaired hardware substitutions. It cannot create a full baseline from
 an isolated diagnostic, mixed topologies or missing peer coverage. A broken
 setup invalidates its collection; do not retry and select the better result.
 
+### The small baseline
+
+The owner's ruling of 2026-12-22 replaces the full roster, for the baseline, with 400 slots:
+`cold-long`, `switch`, `send`, `stop` and `short-drop` for A and B over `macos/direct/quick` and
+`macos/relay/quick`, 20 attempts each ([Delivery order](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-design.md#delivery-order)).
+It is its own run, `rw-small.1`. The slot command, private manifests, claims, load windows and attempt
+checks are the ones above; only these differ:
+
+```sh
+node --experimental-strip-types test/support/rw/collect.ts small-schedule   # 400 lines of {key,ordinal}, in order; with a directory, those unclaimed in it
+node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUTPUT"
+```
+
+- `header.json` says `"version":"rw-small.1"` and names in `hubSite` the one hub the collection uses: the digest that
+  is `pair.hub` in both manifests for a [separate test hub](paired.md#a-separate-test-hub), `"staging"` for shared
+  staging, or `"loopback"` for a [one-Mac run](#on-one-mac). (`hub` stays the source pin.) A slot whose manifest is staged for
+  another hub is refused before it is claimed, and the report refuses a claim made under another `hubSite`.
+- A slot outside the 400 is refused before it is claimed. Every claim carries the header, so
+  `assemble`, `freeze`, `compare` and `rw8` refuse this evidence, and `small-report` refuses theirs.
+- Run the slots in the printed order: one attempt of every cell per round of 20, the producers
+  alternating and the route changing every other slot. Over the 20 rounds each cell takes each place
+  in the round once, so drift on a machine is not charged to one cell. A partial run stops best at
+  the end of a round.
+- `small-report` reads `header.json`, `rig.json`, `builds.json` and the shards from that directory. Per
+  cell it gives the median and `p95NearWorst` (the 19th of 20 attempts, not a tail estimate) of each
+  milestone. A failed or timed-out attempt stays in `n` at X1's charge of at least 60 s and is listed
+  in `failed`.
+- A void names what it was: `no quiet admission`, the load, or a harness fault.
+- A started action whose link is down, switched, redialed, silent or not recovered at its end is such a failure, with
+  that `route` beside it. X1 refuses the slot instead. An attempt that did not succeed is written before the checks and
+  teardown after it, so neither can turn it into a void (`cleanup` says when teardown failed as well). Only its load
+  window can, and on two machines that needs the host's samples: a lost fixture channel, which would itself take the link down, stays a void.
+- A load void or a harness fault is in no figure. `invalid` gives its ordinal, the reason, whether the action had
+  `started` and, where an attempt was recorded, its outcome, route and violations. Read them, since a void can
+  otherwise hide a failure. A cell with a void that started (or whose runner died before it could say) and left no
+  outcome shows no figures at all: `withheld` lists those ordinals.
+- A switch's cell counts in `reader` how many attempts found the session still subscribed when switched back to
+  (`attached`) and how many had to subscribe again (`detached`). The app decides, not the scene. For A the page and the
+  host both have to say so, and a switch on which they differ is void; for B the page's own stream says it. A page that
+  then replaces a reader it had kept failed that attempt, which stays in `n`.
+  They are different actions: `sides` gives each one's figures, a cell with more than one side has no figure over
+  both, and a switch in `failed` names its `reader`. One that no side was read for is `unknown`, a side of its own.
+- An invalid window voids its own slot: nothing in this run is matched against another cell of it. A
+  claimed slot is still never repeated, so a void leaves its cell short and the run `incomplete`.
+- Exit 1 and `incomplete` while any slot is missing or void; exit 2 for evidence that does not belong.
+  Complete paired evidence says `small-measured`, complete one-Mac evidence `one-mac-simulated`, neither an X1
+  verdict. There is no local control, so no excess, target or speedup is judged.
+
+#### On one Mac
+
+The owner's ruling of 2026-12-23 takes this baseline on the mini alone: the app and a second MAWS profile with its own
+private mawsd, over a loopback hub and the shaped routes. The runner makes the collection in its directory on the first
+call and holds every later call to the same sources, build and Mac:
+
+```sh
+# One round, or the next <n>, on the mini. <run> names the collection; the same line goes on where it stopped.
+# rw-small-mini.sh is a copy of scripts/rw-small-mini.sh; the last argument is the queue's own limit.
+~/.local/bin/mini-run --name "<session>: small baseline" --limit 90 --alone -- /bin/bash ~/.local/share/rw-small/rw-small-mini.sh <run> <sha> 1 90
+# Its report so far
+cd ~/Developer/GitHub/MAWS/.claude/worktrees/rw-small-<run> &&
+  node --experimental-strip-types test/support/rw/collect.ts small-report ~/.local/share/rw-small/<run>/evidence
+```
+
+Elsewhere, `scripts/rw-small.sh <dir> --rounds <n> --minutes <n>` runs the same rounds from a built, clean checkout.
+
+- **Round trip.** Both routes are X1's `quick`: 20 ms added each way, so 40 ms a round trip, and 100 Mbit/s. Relay shapes
+  the app's leg to the hub; the host's own leg adds nothing. Five pings before each action confirm it, a slot with one
+  under 39 ms is refused, and the report's `roundTrip` gives what was measured. Opening a connection costs less than on a
+  real network: the pipe answers the TCP handshake itself and there is no TLS.
+- **Name.** The claim and header say `isolated`, `one-mac` and `loopback`, each attempt's `route` hop says `standin`, and
+  the report's `setting` says one Mac and simulated network. A two-machine header refuses all of it.
+- **Load.** The one Mac's quiet admission and Rule B window decide each slot, with the app, the host and the 20
+  sessions all on it.
+  Before a slot is claimed the runner waits for a load under 5, while that costs no slot.
+- **Leftovers.** A slot that hits its time limit runs no teardown, and its daemons outlive Playwright. So a slot writes
+  each scratch root it makes into `evidence/running`, and before the next one starts the runner ends every process that
+  names one of those roots (or was started with that ledger) and removes them. A process it cannot end stops the
+  call, which says which, and so does a slot whose own cleanup failed (`cleanup failed` in its line). A call killed
+  half-way leaves the ledger, and the next call does this first. Other runs on the Mac use the same `/tmp` prefixes:
+  theirs are never ended, only counted in the slot's line and listed in its cell's `beside`.
+- **Exit.** 0 when the rounds are done, or when the time left is under the 17 minutes one slot may take; 1 when a
+  slot was the harness's fault, neither a result nor a loaded Mac, or left something behind; 2 when it could not start; 3 when the Mac was too
+  loaded: it did not get quiet in the call's time, or two slots were lost to load. Two faults, or two load voids, with no
+  result between them end the call, as each uses up a slot. Each slot's Playwright output is in `evidence/logs`,
+  private as the rest.
+
+**Quiet admission is per slot.** One admission cannot cover a run of slots under the current rules, even
+with continuous sampling. Admission has to follow a slot's own setup, and every slot needs a fresh
+profile, so the next app, daemon and 20-session scene would start inside the window the admission
+opened. The host's sampler is also tied to one slot: it lives in the helper process that serves the
+slot, answers only that slot's barrier, and must arm within 30 s of its second quiet read. Sharing
+would take a reset that starts no process and is proven not to leak, a host sampler outliving the
+helper, and a load record naming the slots it covers.
+
 For the peer-sender schedule use `collect.ts peer-schedule` instead. The
 same slot entry accepts `RW_MODE=isolated` and a local peer key, e.g.
 `RW_KEY=peer/stop:local`. This requires the companion `peer_local.py` in the
@@ -454,7 +551,7 @@ hardware collection still run in isolated mode on its Mac.
 
 - [Native rig](../../../e2e/support/rw/rig.ts) and [load](../../../e2e/support/rw/journeys.ts):
   replay engines publish only their own scratch presence. The 20-session
-  workload includes ten real tabs; on browser cases background B records
+  workload keeps ten sessions open; on browser cases background B records
   stay dormant instead of launching more browsers. The silent enrollment is
   verified before stopping its daemon. Local-only and signed-out controls
   use no hub. The offline authority exception sets up an org-bound view,
@@ -504,12 +601,12 @@ changes an X1 origin, deadline or denominator.
 
 The pinned builds, installed helpers and immutable fixture corpus are
 reusable. An operator-managed enrollment may outlive a trial **only** if the
-same actor remains entitled and the profile can be reset through supported
-operations without restoring old authority, operation or replay state.
-The current paired runner requires clean, quiescent, independently staged
-profiles before a new slot. It neither re-enrolls them nor implements that
-reset; where provisioning cannot guarantee one, stop and report the gap.
-Never clone enrolled state to simulate multiple devices.
+same actor remains entitled and the reset restores no old authority, operation
+or replay state. The paired runner requires clean, quiescent, independently
+staged profiles before a new slot; [`restage`](paired.md#a-fresh-profile-for-every-slot)
+makes them for the same device and machine from a private master, and refuses
+one the org or its grants have moved past. A peer-RPC slot is still staged by hand.
+Never clone enrolled state to simulate multiple devices, and never run two copies at once.
 
 Pilot setup and reset costs before booking a block. A warm service/link,
 unrelated busy session and fixed background roster are candidates for reuse

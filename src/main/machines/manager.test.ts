@@ -381,3 +381,18 @@ describe('RL2 machines (P5 O7 M1)', () => {
     await expect(m.manager.dispatch(E, 'session.list', {}, ctx)).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
   });
 });
+
+it('dispatches plain profile answers only on a connected socket, never an RL2 action outside its adapter', async () => {
+  const remote = fakeRemote([{ ref: C, name: 'other' }]);
+  const m = manager([DIR_B], undefined, remote);
+  m.link(DIR_B).up(B, 'profile');
+  const l = remote.links.get(C)!;
+  l.carrierNow = 'relay';
+  l.up(C, 'other');
+  const input = { appSessionId: 'app-1', requestId: 'req', answer: { kind: 'permission', decision: 'deny' } };
+  expect(await m.manager.dispatch(B, 'session.answer', input, ctx)).toMatchObject({ ok: true });
+  expect(await m.manager.dispatch(C, 'session.answer', input, ctx)).toMatchObject({ ok: false });
+  expect(l.calls).toEqual([]);
+  expect(m.link(DIR_B).calls).toEqual([['session.answer', input]]);
+  m.manager.close();
+});

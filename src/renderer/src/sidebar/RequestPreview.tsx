@@ -6,7 +6,7 @@
 // C3's `session.answer` and never offer another scope (scopes are the docked card's, X4). "Explicit click" is literal:
 // the buttons stay focusable and labelled, but a click a key synthesised (Enter or Space on a focused button) answers
 // nothing, because keyboard approval belongs to the focused session pane or Overview card alone (§5.1, binding).
-import { useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { useRef, type MouseEvent, type PointerEvent } from 'react';
 import type { SessionEvent } from '@shared/graph/events';
 import { ATTENTION_HEADINGS, headingOf, type AttentionTone } from '@shared/attention/headings';
 import { isReadOnlyRequest } from '@shared/attention/read-only-tools';
@@ -14,8 +14,10 @@ import type { RequestAnswer } from '@shared/engine/answers';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import type { Slots } from '../app/slots';
 import { useNow } from '../app/use-now';
-import { answerSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
+import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { useLayout } from '../stores/layout';
+import { useAttention } from '../stores/attention'; // RW1
+import { CARD_WORDS } from '../request-card/copy'; // RW1
 import { useSessions } from '../stores/sessions';
 import { waits } from '@shared/attention/kinds';
 import { itemAge } from './derive';
@@ -62,13 +64,14 @@ function describe(request: SessionEvent): { title: string; input: string | null 
   }
 }
 
-type Delivery = 'idle' | 'sending' | 'not_delivered';
-
 export const RequestPreview: Slots['requestCard'] = ({ item, request, placement }) => {
   const record = useSessions((s) => s.records.get(item.appSessionId));
   const projectName = useSessions((s) => (record?.projectId ? (s.projects.get(record.projectId)?.name ?? null) : null));
   const now = useNow();
-  const [delivery, setDelivery] = useState<Delivery>('idle');
+  const phase = useAttention((s) => s.deliveries.get(item.id))?.phase;
+  const unconfirmed = phase === 'unconfirmed'; // RW1: main could not tell whether the answer was applied
+  const busy = phase !== undefined && phase !== 'failed'; // one answer per request, this preview's or the card's
+  const notDelivered = phase === 'failed' || phase === 'not_pending' || phase === 'closed';
 
   const heading = headingOf(item);
   const shown = request ? describe(request) : { title: item.summary, input: null };
@@ -90,10 +93,9 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
 
   const answer = async (value: RequestAnswer) => {
     if (request?.kind !== 'permission.requested') return;
-    setDelivery('sending');
-    const result = await answerSession({ ...item, request: { ...item.request, requestId: request.requestId } }, value); // the request this preview shows
-    // A delivered answer retires the item, and with it this card; anything else leaves the request where it was.
-    setDelivery(result.ok && result.value.outcome === 'delivered' ? 'idle' : 'not_delivered');
+    // the store's one delivery path, which every placement of the item reads (RW1): the exact event this preview shows goes
+    // with it, and what became of the answer, at once or late, is the item's
+    await useAttention.getState().deliver({ ...item, request: { ...item.request, requestId: request.requestId } }, value, request.id);
   };
 
   return (
@@ -140,7 +142,12 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
           {workingFolder(record).cwd}
         </p>
       )}
-      {canAnswer && <p className="m-0 text-fg-muted">Approve applies to this request only.</p>}
+      {canAnswer && !unconfirmed && <p className="m-0 text-fg-muted">Approve applies to this request only.</p>}
+      {unconfirmed && (
+        <p role="alert" className="m-0 text-warning">
+          {CARD_WORDS.unconfirmed}. {CARD_WORDS.unconfirmedReview}.
+        </p>
+      )}
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -149,13 +156,13 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
         >
           Open session
         </button>
-        {delivery === 'not_delivered' && <span className="text-danger">Not delivered</span>}
+        {notDelivered && <span className="text-danger">Not delivered</span>}
         {canAnswer && (
           <div className="ml-auto flex items-center gap-1.5">
             <Tip content={POINTER_ONLY.deny} description={POINTER_ONLY.deny}>
               <button
                 type="button"
-                disabled={delivery === 'sending'}
+                disabled={busy}
                 onPointerDown={onPointerDown}
                 onClick={(event) => byPointer(event) && void answer({ kind: 'permission', decision: 'deny' })}
                 className="rounded-sm border border-border-strong px-2.5 py-1 text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint"
@@ -166,7 +173,7 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
             <Tip content={POINTER_ONLY.approve} description={POINTER_ONLY.approve}>
               <button
                 type="button"
-                disabled={delivery === 'sending'}
+                disabled={busy}
                 onPointerDown={onPointerDown}
                 onClick={(event) => byPointer(event) && void answer({ kind: 'permission', decision: 'allow', scope: 'once' })}
                 className="rounded-sm border border-fg bg-fg px-2.5 py-1 text-bg outline-accent hover:bg-fg-muted focus-visible:outline-2 disabled:bg-fg-faint"

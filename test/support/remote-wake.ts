@@ -70,9 +70,9 @@ export interface Expected {
   stream: string | null;
 }
 
-/** §F's six: each session's stream and checkout feed, then the machine's attention and artifacts feeds. */
-export function sixSubscriptions(apps: readonly string[]): Expected[] {
-  return [...apps.flatMap((app) => [{ what: `session B:${app}`, stream: app }, { what: `feed checkout B:${app}`, stream: null }]), { what: 'feed attention', stream: null }, { what: 'feed artifacts', stream: null }];
+/** The two live panes each hold a session stream and checkout feed. This build also follows question sheets alongside attention and artifacts. */
+export function wakeSubscriptions(apps: readonly string[]): Expected[] {
+  return [...apps.flatMap((app) => [{ what: `session B:${app}`, stream: app }, { what: `feed checkout B:${app}`, stream: null }]), { what: 'feed attention', stream: null }, { what: 'feed artifacts', stream: null }, { what: 'feed sheet', stream: null }];
 }
 
 type Read = { at: number; text: string; line: CaseLine };
@@ -103,10 +103,10 @@ export function subscriptionsIn(main: readonly LogLine[], ref: string, from: num
   return held;
 }
 
-/** Each of the six the link has not answered, and each subscription it holds besides them. */
-export function sixMissing(expected: readonly Expected[], held: ReadonlyMap<string, Held>): string[] {
+/** Each expected subscription the link has not answered, and each subscription it holds besides them. */
+export function subscriptionMismatches(expected: readonly Expected[], held: ReadonlyMap<string, Held>): string[] {
   const wanted = new Set(expected.map((e) => e.what));
-  return [...expected.filter((e) => !held.has(e.what)).map((e) => `no subbed line for ${e.what}`), ...[...held.values()].filter((h) => !wanted.has(h.what)).map((h) => `a subscription besides the six: ${h.what} (${h.id})`)];
+  return [...expected.filter((e) => !held.has(e.what)).map((e) => `no subbed line for ${e.what}`), ...[...held.values()].filter((h) => !wanted.has(h.what)).map((h) => `a subscription outside the expected set: ${h.what} (${h.id})`)];
 }
 
 /** What main's log still lacks after the restore: the carrier's `up` line and a `subbed` line for each of `ids`. */
@@ -250,9 +250,9 @@ export function readWake(input: WakeInput): { record: WakeRecord; failures: stri
   const since = (from: number) => (r: { at: number }) => r.at >= from;
   const ms = (at: number, from: number = restoredAt) => at - from;
 
-  // step 1: the six, from the launch to the stall
+  // step 1: the expected subscriptions, from the launch to the stall
   const before = subscriptionsIn(input.main, ref, launchedAt, stalledAt);
-  for (const missing of sixMissing(input.expected, before)) fail(`before the stall, ${missing}`);
+  for (const missing of subscriptionMismatches(input.expected, before)) fail(`before the stall, ${missing}`);
 
   // step 3: the wake, seen by the source and by the link
   const wake = kindOf(main, 'wake').find((r) => r.at >= injectedAt && r.line.sleptMs === WAKE_CASE.sleptMs);

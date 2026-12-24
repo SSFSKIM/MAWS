@@ -13,6 +13,8 @@ The primary reader [MAWS #1195](https://github.com/SSFSKIM/MAWS/pull/1195) prece
 
 [Joint check on the merged pair](https://github.com/SSFSKIM/MAWS/actions/runs/50699708790/job/156445554302) (2026-12-21, Python 3.12.10, runner-only overlay `b1d8132e5`): all nine [functional checks](../../../test/support/rw/README.md#functional-checks-no-timing-verdict) passed without skips or flakes, followed by 37 standard remote tests. The interrupted-Send control proved a single entry, **not** successful recovery. Its X1 observation was `failed` with `ambiguous` and `text-loss`; see [the composer and reconciliation findings](2026-12-20-remote-workstation-design.md#risks--mitigations).
 
+**The small baseline's build** (`rw-small.1`, collection `base1`, 2026-12-24): MAWS [`0b381a4de6419dbcd43b8c821685f9f49cbab556`](https://github.com/SSFSKIM/MAWS/commit/0b381a4de6419dbcd43b8c821685f9f49cbab556), which is master `3bb50f9b3` with the four correctness fixes (#1214) and the harness (#1256), and sminos [`1f92076c2afef16ba3136b9fb015f4a412fd7960`](https://github.com/SSFSKIM/doperpowers/commit/1f92076c2afef16ba3136b9fb015f4a412fd7960). One Mac over a simulated network; its "after" build has to be measured the same way.
+
 These checks exercise synthetic sessions on one Mac. A passing loopback peer test does not price a two-host path. The 80 remote discovery and 400 remote project-log slots still need independent standing-link calibration. Real enrollment, repair and revocation require separate operator authority. These pins do not establish a matched hardware baseline.
 
 ## `rw-x2.2` · joint path
@@ -24,7 +26,7 @@ RW1 verifies the MAWS and doperpowers source pins and runs `python3 -B <doperpow
 | `start` | `version`, `catalog`, `sminosHome`, `userData`, `claudeConfigDir`, `rl10Path`, `machine`, `member`, remote `endpoint`, paired initiator `peerTarget` | `version`, `generation`, `cwd`, `project` | Match `rw-x2.2` and the X1 `catalog` JSON object. The first remote attachment is generation 1. Only explicit `rl10Path: null` and `member: null` together select local mode (generation 0, no daemon). |
 | `terminal` | `ordinal`, `size` | `engine`, `project`, `cwd`, `alias` | A fixture terminal with `small` or `long` X1 history; RW1 checks the actual listing and owner. |
 | `member` | `engine`, `app`, `cwd` | — | List an actual app-started engine in the fixture project under the correct owner, using `app` as its alias. |
-| `arm` | `barrier`, `engine`, `hold`, optional `opId` or `sub` | — | Bind an X1 attempt to its target before the initiating action. Hold `snapshot`, `reply` or null. Arming does not initiate work. |
+| `arm` | `barrier`, `engine`, `hold`, optional `opId` or `sub` | `A/switch` only: `reader` | Bind an X1 attempt to its target before the initiating action. Hold `snapshot`, `reply` or null. Arming does not initiate work. For a switch, `sub` names the reader the page kept and its absence says the page closed it; the host must agree, and answers `attached` or `detached`. |
 | `status` | `barrier` | `barrier`, `held`, `entered`, `normalized`, `snapshots`, `generation`, `fault` | `held` reports a reached hold, not a requested one. Count entries and snapshots, including duplicates. `normalized` counts matches missing only the final LF. |
 | `release` | `barrier` | — | Let the held work proceed; not a new attempt. |
 | `finish` | `barrier` | `executor`, `final`, `reader`, `olderComplete` | Remote: X1 host evidence without `wireBytes`; RW1 adds actual carrier bytes. Local terminal: include the measured bridge socket bytes instead. |

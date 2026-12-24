@@ -14,7 +14,7 @@ import { readAnchor } from './anchor';
 import { Index } from './index';
 import { locate } from './projects';
 import { cutPrompt, promptTitle } from './sessions';
-import type { MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
+import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 
 const LAUNCH = {
   directory: '/nowhere/launch',
@@ -569,8 +569,12 @@ describe('session records in the index', () => {
     index.sessions.upsertFromSummary(b);
     index.sessions.bindEngineId(plain.appId, sessionIdFor(86));
     expect(index.sessions.getByEngineId(b.sessionId)).not.toHaveProperty('mawsTools');
-    // discovery's own records carry none
-    expect(index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(87) })).record).not.toHaveProperty('mawsTools');
+    // discovery's own records carry none, until the first launch MAWS makes of one fixes its set, once
+    const found = index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(87) })).record;
+    expect(found).not.toHaveProperty('mawsTools');
+    index.sessions.fixMawsTools(found.appId, { ...FULL_MAWS_TOOL_SET, question: 'engine' });
+    index.sessions.fixMawsTools(found.appId, FULL_MAWS_TOOL_SET);
+    expect(index.sessions.get(found.appId)!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
   });
 
   it('bindEngineId then unbindEngineId leaves engineSessionId null and pin, title and directory as they were', () => {

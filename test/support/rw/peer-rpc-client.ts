@@ -134,7 +134,7 @@ export function matchRpcClients(cell:Cell,subject:Client,control?:Client) {
     unique([subject.pair.silent,...actors.map(x=>x.ref)]) && unique(clients.flatMap(m=>[m.alias,m.initiatorAlias])));
   if(!control) return;
   const a=subject.pair,b=control.pair;
-  check(b.calibration && a.generation!==b.generation && a.port!==b.port && a.head===b.head &&
+  check(b.calibration && a.generation!==b.generation && a.port!==b.port && a.head===b.head && a.hub===b.hub &&
     a.member===b.member && a.silent===b.silent && a.initiator?.platform===b.initiator?.platform &&
     a.product===b.product && a.harness===b.harness && a.sminos===b.sminos && subject.out===control.out &&
     subject.device!==control.device && subject.roots.scratch!==control.roots.scratch);

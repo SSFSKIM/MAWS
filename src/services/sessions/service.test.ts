@@ -26,6 +26,8 @@ import type { SessionRecord } from '@shared/graph/session'; // board ticket 421
 import type { SheetModel } from '@shared/sheet/model'; // the question sheet's C5
 import { MAWS_TOOLS_UNSUPPORTED } from './served-set'; // board ticket 421
 import { machineRouteRefusal, ROUTE_RELAY_UNSUPPORTED, ROUTE_UNSUPPORTED } from './machine-route'; // P5 O7 M9
+// The question sheet's C7: the e2e seam that serves a stored `maws` as `ask`, as before the flip (served-set.ts)
+const SERVE_ASK = { MAWS_E2E: '1', MAWS_E2E_SERVE_ASK: '1' };
 
 // The service is Electron-free (its handlers are service-register.ts's).
 vi.mock('electron', () => {
@@ -1315,7 +1317,8 @@ describe('P2-C: the to-human lane on the session service’s launches', () => {
     expect(bootstrap!.appSessionId).not.toBe(id);
     expect(bootstrap).not.toHaveProperty('appendSystemPrompt');
     expect(bootstrap!.extraSettings).toBeNull();
-    expect(launch).toMatchObject({ appSessionId: id, appendSystemPrompt: TO_HUMAN_SUPPLEMENT, extraSettings: { env: { [NATIVE_TO_HUMAN_ENV]: String(TO_HUMAN_MIRROR_VERSION) } } }); // P4-R7z: 8, MAWS offering no message tool; U2b: MAWS draws the view
+    // C7: a new session is served the engine's question tool, a sheet launch on this host, so its supplement is 5
+    expect(launch).toMatchObject({ appSessionId: id, appendSystemPrompt: TO_HUMAN_SUPPLEMENT_SHEET, extraSettings: { env: { [NATIVE_TO_HUMAN_ENV]: String(TO_HUMAN_MIRROR_VERSION) } } }); // P4-R7z: 8, MAWS offering no message tool; U2b: MAWS draws the view
     expect(launch).not.toHaveProperty('systemPromptSnapshot');
     const row = h.index.ownerChannel.session(id);
     expect(row).toMatchObject({ desired: 'external-style-plus-supplement', recorded: 'unrecorded', appended: true, snapshotOff: false, applied: 'external-style-plus-supplement' });
@@ -1379,6 +1382,8 @@ describe('P2-C: the to-human lane on the session service’s launches', () => {
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E, D1, D3, D5, D8): a set travels from
 // a create intent, seeded from the machine's default, to its record and its launch; a resume keeps the record's and a fork
 // its source's; the set an attempt serves is answered once, and a session never runs under another list than its own.
+// The question sheet's C7: under the e2e seam that serves a new session a `maws` as before the flip, which these cases
+// keep testing; the flip's own cases are below.
 describe('board ticket 421: the set of MAWS’s tools kept with the session', () => {
   const PARTIAL: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' };
   const DOCS_OFF: MawsToolSet = { ...FULL_MAWS_TOOL_SET, documents: false };
@@ -1386,7 +1391,7 @@ describe('board ticket 421: the set of MAWS’s tools kept with the session', ()
   let settings: C10Settings;
   beforeEach(async () => {
     settings = C10_SETTING_DEFAULTS;
-    h = await new SessionHarness({ settings: () => settings }).start();
+    h = await new SessionHarness({ settings: () => settings, env: SERVE_ASK }).start();
     h.trustDirectory(h.work);
   });
   afterEach(() => h.dispose());
@@ -1402,6 +1407,7 @@ describe('board ticket 421: the set of MAWS’s tools kept with the session', ()
       appSessionId, directory: h.work, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null,
       permissionMode: { requested: 'default', effective: 'default', refusal: null }, ...(set !== null && { mawsTools: set }),
     });
+    h.index.sessions.setRoute(appSessionId, C10_SETTING_DEFAULTS.gateway.defaultRoute); // as its launch recorded it
     h.index.sessions.bindEngineId(appSessionId, sessionId);
     h.writeTranscript(h.work, sessionId);
     return h.index.sessions.get(appSessionId)!;
@@ -1513,7 +1519,8 @@ describe('board ticket 421: the set of MAWS’s tools kept with the session', ()
 // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F4, F5, §R; A.h's launch): a
 // session whose record holds a sheet is resumed as a sheet launch, whatever its stored question tool, and its record keeps
 // its set; a session with no sheet, a fork of one that has a sheet, and a host without engine.questionSheet launch as
-// before. A launch of the engine's question tool names the sheet's home in its settings, the same at every start.
+// before. A launch of the engine's question tool names the sheet's home in its settings, the same at every start. C7:
+// under the e2e seam that serves a new session's `maws` as before the flip.
 describe('the question sheet’s C5: a launch with the sheet', () => {
   const SHEET_HOME = '/tmp/maws-c5-sheet-home';
   const holding = new Set<string>();
@@ -1525,7 +1532,7 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
     // a record that holds a sheet: one pending answer; any other, none
     const pending = (session: string) => ({ v: 1, session, seq: 2, open: [], hidden: [], sent: [], pending: [{ id: 'q1', key: 'k-answer-1' }], closed: {} }) as unknown as SheetModel;
     const read = async (id: string) => (asked.push(id), holding.has(id) ? { status: 'ok' as const, model: pending(id) } : { status: 'none' as const });
-    h = await new SessionHarness({ sheet: { home: async () => SHEET_HOME, read } }).start();
+    h = await new SessionHarness({ sheet: { home: async () => SHEET_HOME, read }, env: SERVE_ASK }).start();
     h.trustDirectory(h.work);
   });
   afterEach(() => h.dispose());
@@ -1538,6 +1545,7 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
       appSessionId, directory: h.work, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null,
       permissionMode: { requested: 'default', effective: 'default', refusal: null }, ...(set !== null && { mawsTools: set }),
     });
+    h.index.sessions.setRoute(appSessionId, C10_SETTING_DEFAULTS.gateway.defaultRoute); // as its launch recorded it
     h.index.sessions.bindEngineId(appSessionId, sessionId);
     h.writeTranscript(h.work, sessionId);
     return h.index.sessions.get(appSessionId)!;
@@ -1549,7 +1557,7 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
   const homeOf = (spec: { extraSettings: Record<string, unknown> | null }) => (spec.extraSettings?.env as Record<string, unknown> | undefined)?.SMINOS_HOME;
 
   it('a resume of a session set to MAWS whose record holds a sheet: the engine’s question tool and the home for that launch, its record’s set unchanged', async () => {
-    const kept = launchedRecord(null, 1); // a discovered or MAWS session at the full set: its question tool `maws`
+    const kept = launchedRecord(null, 1); // at the full set: its question tool `maws`
     holding.add(kept.engineSessionId!);
     expect(await start(kept.appId)).toMatchObject({ phase: 'ready' });
     const [launch] = launchesOf(kept.appId);
@@ -1605,6 +1613,109 @@ describe('the question sheet’s C5: a launch with the sheet', () => {
     expect(await start(engine)).toMatchObject({ phase: 'ready' });
     expect(launchesOf(engine)[0]!.mawsTools).toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
     expect(homeOf(launchesOf(engine)[0]!)).toBeUndefined();
+  });
+});
+
+// The question sheet's C7, the flip (docs/doperpowers/specs/2026-11-23-question-sheet-design.md, C7 and §9; the owner's
+// word of 2026-12-24): a new conversation is served the engine's question tool, a sheet launch on a host that lists
+// engine.questionSheet; one MAWS launched before keeps its own in a resume, a fork and after a `/clear`, so its prompt cache
+// is read; a session found on disk is new at the first launch MAWS makes of it, and keeps what that launch was served.
+describe('the question sheet’s C7: a new conversation is served no ask, one that had it keeps it', () => {
+  const SHEET_HOME = '/tmp/maws-c7-sheet-home';
+  const ENGINE: MawsToolSet = { ...FULL_MAWS_TOOL_SET, question: 'engine' };
+  const PARTIAL: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'maws' };
+  let h: SessionHarness;
+  beforeEach(async () => {
+    h = await new SessionHarness({ sheet: { home: async () => SHEET_HOME, read: async () => ({ status: 'none' as const }) } }).start();
+    h.trustDirectory(h.work);
+  });
+  afterEach(() => h.dispose());
+
+  const launchesOf = (id: string) => h.host.launches.filter((l) => l.appSessionId === id);
+  const homeOf = (spec: { extraSettings: Record<string, unknown> | null }) => (spec.extraSettings?.env as Record<string, unknown> | undefined)?.SMINOS_HOME;
+  const create = async () => (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.work } })).appSessionId;
+  const launchedRecord = (set: MawsToolSet | null, n: number): SessionRecord => {
+    const appSessionId = randomUUID() as AppSessionId;
+    const sessionId = sessionIdFor(0xc700 + n);
+    h.index.sessions.createForLaunch({
+      appSessionId, directory: h.work, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null,
+      permissionMode: { requested: 'default', effective: 'default', refusal: null }, ...(set !== null && { mawsTools: set }),
+    });
+    h.index.sessions.setRoute(appSessionId, C10_SETTING_DEFAULTS.gateway.defaultRoute); // as its launch recorded it
+    h.index.sessions.bindEngineId(appSessionId, sessionId);
+    h.writeTranscript(h.work, sessionId);
+    return h.index.sessions.get(appSessionId)!;
+  };
+  const start = async (id: AppSessionId) => {
+    await h.service.startSession(id, { message: null, options: {} });
+    return h.settled(id);
+  };
+
+  it('a new session at the factory default, or set to MAWS, is a sheet launch with the engine’s question tool, and its record holds what it was served', async () => {
+    const plain = await create();
+    const own = await create();
+    await h.service.patch(own, { mawsTools: PARTIAL });
+    for (const [id, served] of [[plain, ENGINE], [own, { ...PARTIAL, question: 'engine' }]] as const) {
+      expect(await start(id)).toMatchObject({ phase: 'ready' });
+      expect(launchesOf(id)[0]!.mawsTools).toEqual(served);
+      expect(homeOf(launchesOf(id)[0]!)).toBe(SHEET_HOME);
+      expect(h.index.sessions.get(id)!.mawsTools).toEqual(served);
+    }
+  });
+
+  it('a session served ask before the flip keeps it, its record as it was: in a resume, and in a fork', async () => {
+    for (const [stored, n] of [[null, 1], [PARTIAL, 2]] as const) {
+      const kept = launchedRecord(stored, n);
+      const servedAsBefore = (id: string) => {
+        const [launch] = launchesOf(id);
+        if (stored === null) expect(launch).not.toHaveProperty('mawsTools');
+        else expect(launch!.mawsTools).toEqual(stored);
+        expect(homeOf(launch!)).toBeUndefined();
+        expect(h.index.sessions.get(id as AppSessionId)!.mawsTools).toEqual(stored ?? undefined);
+      };
+      expect(await start(kept.appId)).toMatchObject({ phase: 'ready' });
+      servedAsBefore(kept.appId);
+      const fork = await h.service.fork(kept.appId, { kind: 'inPlace' }, { message: null, rewindTo: null });
+      expect(await h.settled(fork.appSessionId)).toMatchObject({ phase: 'ready' });
+      servedAsBefore(fork.appSessionId);
+    }
+  });
+
+  it('a session found on disk is served the engine’s at its first launch by MAWS, which its record then holds, so the next launch is served the same; a fork of one too', async () => {
+    const discovered = (n: number) => {
+      const sessionId = sessionIdFor(0xc710 + n);
+      h.writeTranscript(h.work, sessionId);
+      const appSessionId = randomUUID() as AppSessionId;
+      h.index.sessions.createForLaunch({
+        appSessionId, directory: h.work, additionalDirectories: [], worktree: null, model: { requested: null, resolved: null }, effort: null,
+        permissionMode: { requested: 'default', effective: 'default', refusal: null },
+      });
+      h.index.sessions.bindEngineId(appSessionId, sessionId); // with no route: no launch of MAWS's
+      return appSessionId;
+    };
+    const id = discovered(1);
+    expect(await start(id)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(id)[0]!.mawsTools).toEqual(ENGINE);
+    expect(homeOf(launchesOf(id)[0]!)).toBe(SHEET_HOME);
+    expect(h.index.sessions.get(id)!.mawsTools).toEqual(ENGINE);
+    const source = discovered(2);
+    const fork = await h.service.fork(source, { kind: 'inPlace' }, { message: null, rewindTo: null });
+    expect(await h.settled(fork.appSessionId)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(fork.appSessionId)[0]!.mawsTools).toEqual(ENGINE);
+    expect(h.index.sessions.get(source)).not.toHaveProperty('mawsTools');
+  });
+
+  it('on a host without engine.mawsTools: a new session and a resume at the full set as before; a resume of a set not full refused before any launch', async () => {
+    h.host.capabilities = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_MAWS_TOOLS_CAPABILITY && c !== ENGINE_QUESTION_SHEET_CAPABILITY);
+    const fresh = await create();
+    expect(await start(fresh)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(fresh)[0]).not.toHaveProperty('mawsTools');
+    const old = launchedRecord(null, 3);
+    expect(await start(old.appId)).toMatchObject({ phase: 'ready' });
+    expect(launchesOf(old.appId)[0]).not.toHaveProperty('mawsTools');
+    const partial = launchedRecord(PARTIAL, 4);
+    expect(await start(partial.appId)).toMatchObject({ phase: 'failed', outcome: { kind: 'error', message: MAWS_TOOLS_UNSUPPORTED } });
+    expect(launchesOf(partial.appId)).toEqual([]);
   });
 });
 

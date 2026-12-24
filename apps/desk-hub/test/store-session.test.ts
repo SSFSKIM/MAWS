@@ -176,6 +176,20 @@ describe('a sign-in', () => {
   });
 });
 
+describe('a member’s thirty-third session', () => {
+  it('ends their oldest, and lasts itself', async () => {
+    const member = await StoreMember.join(org, 'many@example.com');
+    const certified = await member.certify();
+    const tokens: Array<string | null> = [];
+    for (let i = 0; i < 33; i++) {
+      await member.signIn({ certified });
+      tokens.push(member.token);
+    }
+    const session = async (cookie: string | null) => (await member.browserFetch('/api/store/session', { cookie })).status;
+    expect([await session(tokens[0]!), await session(tokens[1]!), await session(tokens[32]!)]).toEqual([401, 200, 200]);
+  });
+});
+
 describe('the app’s proof', () => {
   it('is refused signed a little over a minute ago, for another path, or for another body', async () => {
     const at = new Date(Date.now() - 61_000).toISOString();

@@ -41,6 +41,8 @@ export const RECOVERED_ACTION = 'recovered';
 export type ReleaseTrigger = 'send' | 'turn_ended' | 'resume' | 'dropped' | 'hold'; // `hold`: a host sequence or steer withdrawal stopped holding the queue
 export type SteerPriority = 'now' | 'next';
 export type PauseReason = QueuePauseReason; // C7: the whole closed set the queue journals (QUEUE_PAUSE_REASONS)
+// RW1's delayed controls (experimental turn-bound Stop): where a Stop asks its binding (`stop`'s `stands`)
+export type StopPhase = 'paused' | 'held' | 'write';
 export type ExitKind = 'quit' | 'stop' | 'archive' | 'crash' | 'unknown' | 'budget' | 'idle'; // C12: a release pauses nothing, like `stop` (E10: an idle release either)
 
 export interface MessageQueueDeps {
@@ -113,6 +115,10 @@ export class MessageQueue {
   private preparing: QueueEntry | null = null; // P4-A3: the submission whose frame is being prepared (the queue is busy)
   private stopping = 0; // ticket 790: Stops whose pause, hold and interrupt (`stop`) are still running
   private stoppedTurn = false; // ticket 790: a Stop's interrupted turn had not ended when its interrupt was answered
+  // RW1 (experimental turn-bound Stop): the pause is only that of bound Stops, any of which may still be refused: none has
+  // written its interrupt or held a steer, and nobody else paused. It goes with the last of them (`endInterruptPause`)
+  private provisional = false;
+  private holding = 0; // RW1: withdrawals a hold (`holdSteers`) started and not yet settled, one past its deadline among them
   private turnEnds = 0; // ticket 790: main-lane turn ends seen, so a Stop tells the turn it interrupted from a successor
   private removing = 0; // ticket 790: removals whose save has not committed (a failed one puts its row back)
   // The question sheet's C5, M4 (§V): the host's own steers (the sheet's ring) written and not yet ended by their last
@@ -192,7 +198,7 @@ export class MessageQueue {
         this.notice(`state:corrupt:${this.deps.appSessionId}`, `This session's saved queue and grants could not be read; the file was kept at ${loaded.corrupt} and the session started without them.`);
       }
       this.settleAfterExit();
-      this.endEmptyInterruptPause(); // ticket 790: a Stop's pause another launch or build left with nothing in it
+      this.endInterruptPause(); // ticket 790: a Stop's pause another launch or build left with nothing in it
       if (prior !== null) this.journal({ event: 'queue', action: RECOVERED_ACTION }); // P2-C: the earlier launches' leftovers are on record from here
       await this.persist(); // rejects: a recovery that cannot be saved is an initialization failure
       this.deps.onPauseChange?.(this.releasePaused);
@@ -248,7 +254,7 @@ export class MessageQueue {
       // interrupted: the Stop's phase lasts until that turn ends, as it would have there. Only on the journal's word that the
       // open turn is the one interrupted: a pause that outlived its turn (it held a row) says nothing of a later turn.
       if (this.paused && this.pauseReason === 'interrupt' && evidence.interrupted === true && (this.deps.mainTurnOpen ?? this.deps.turnOpen)()) this.stoppedTurn = true;
-      this.endEmptyInterruptPause();
+      this.endInterruptPause();
       await this.persist();
       this.deps.onPauseChange?.(this.releasePaused);
     });
@@ -258,7 +264,7 @@ export class MessageQueue {
     this.checkContent(content);
     if (!this.deps.canWrite()) throw new QueueEntryError('the session is not ready');
     const entry: QueueEntry = { queueId: randomUUID(), appSessionId: this.deps.appSessionId, content, createdAt: new Date().toISOString(), state: 'queued', messageUuid: null, submittedAt: null, uncertain: false, steer: false };
-    this.endEmptyInterruptPause(); // ticket 790: saved with this entry, so a message queued behind a turn goes at its end
+    this.endInterruptPause(); // ticket 790: saved with this entry, so a message queued behind a turn goes at its end
     // Stop holds the text already waiting, not a fresh instruction written after the turn stopped. This one
     // submission may bypass that interrupt pause, without resuming the older entries. Other pauses retain FIFO.
     const interruptPauseVersion = this.releasePaused && this.pauseReason === 'interrupt' ? this.pauseVersion : undefined;
@@ -307,7 +313,7 @@ export class MessageQueue {
     } finally {
       this.removing--;
     }
-    if (this.endEmptyInterruptPause()) await this.persist().catch((error: unknown) => this.log(`the empty pause's end not saved: ${messageOf(error)}`)); // ticket 790: the last held row removed
+    if (this.endInterruptPause()) await this.persist().catch((error: unknown) => this.log(`the empty pause's end not saved: ${messageOf(error)}`)); // ticket 790: the last held row removed
   }
 
   // The composer's Resume is setPaused(false), which also submits the head when the session is not busy.
@@ -317,6 +323,7 @@ export class MessageQueue {
       const reason = this.pauseReason; // C7
       const version = ++this.pauseVersion;
       this.paused = false;
+      this.provisional = false; // RW1: the person's from here, a failed Resume's pause included
       this.pauseReason = null; // C7
       try {
         await this.persist();
@@ -336,6 +343,7 @@ export class MessageQueue {
   }
 
   async pause(reason: PauseReason): Promise<void> {
+    this.provisional = false; // RW1: an explicit pause; a bound Stop marks its own again (`stop`)
     if (this.paused) {
       ++this.pauseVersion; // a fresh Stop also holds an in-flight post-stop preparation
       return;
@@ -357,23 +365,40 @@ export class MessageQueue {
   // a steer the hold's deadline left with the engine started in the same inbound drain, which the phase does not wait
   // for). A turn that ended while the pause was saved or the steers withdrawn ended before the request, and a successor
   // started then is the one the request reaches.
-  async stop<T>(opts: { hold: boolean }, interrupt: () => Promise<T>): Promise<T> {
+  // RW1's delayed controls (experimental turn-bound Stop): `stands`, the Stop's binding to the turn it was pressed on,
+  // asked once its pause is taken (`paused`), before each cancel of the hold and the host's withdrawal and after them
+  // (`held`), and last, directly before the interrupt (`write`). A throw is a Stop that wrote nothing: nothing further is
+  // cancelled, the claims not acted on go back, and no interrupted turn is awaited. The pause bound Stops take is
+  // `provisional`, theirs together however many overlap: once the last of them is over with no interrupt written, no
+  // steer held back and no pause or Resume of anyone else's since, it is lifted and the head considered, so work a turn's
+  // end met under it is not pinned; otherwise it ends only as an empty one does. What a cancel already took is not undone
+  // or re-sent: a steer held into the app queue, however late its cancel was answered, keeps the pause, as a plain Stop's
+  // hold does, and a host steer withdrawn stays withdrawn.
+  async stop<T>(opts: { hold: boolean; stands?: (phase: StopPhase) => void }, interrupt: () => Promise<T>): Promise<T> {
     this.stopping++;
-    let endsAtRequest: number | null = null;
+    let endsAtRequest: number | null = null; // set once the interrupt is to be written
     let paused = false;
     try {
-      await this.pause('interrupt');
+      const provisional = opts.stands !== undefined && (this.provisional || !this.paused);
+      const pausing = this.pause('interrupt');
+      this.provisional = provisional; // taken synchronously, before the save
+      await pausing.catch((error: unknown) => {
+        this.provisional = false; // not a refusal: a pause that could not be saved stays, for every Stop under it
+        throw error;
+      });
       paused = true;
-      if (opts.hold) await this.holdAll();
-      await this.withdrawHostSteers(); // the question sheet's C5, M4: every Stop, whatever its options
+      opts.stands?.('paused');
+      if (opts.hold) await this.holdSteers(opts.stands);
+      opts.stands?.('held');
+      await this.withdrawHostSteers(opts.stands); // the question sheet's C5, M4: every Stop, whatever its options
+      opts.stands?.('write');
+      this.provisional = false;
       endsAtRequest = this.turnEnds;
       return await interrupt();
     } finally {
       this.stopping--;
-      if (paused) {
-        if (this.turnEnds === endsAtRequest && (this.deps.mainTurnOpen ?? this.deps.turnOpen)()) this.stoppedTurn = true; // the interrupted turn's end (onTurnEnded) ends the phase
-        else await this.settleEmptyPause();
-      }
+      if (paused && this.turnEnds === endsAtRequest && (this.deps.mainTurnOpen ?? this.deps.turnOpen)()) this.stoppedTurn = true; // the interrupted turn's end (onTurnEnded) ends the phase
+      else if (paused) await this.settleInterruptPause();
     }
   }
 
@@ -381,6 +406,11 @@ export class MessageQueue {
   // hold: `stopping` falls when the interrupt is answered, which can be before the interrupted turn ends.
   stopOwns(): boolean {
     return this.stopping > 0 || this.stoppedTurn;
+  }
+
+  // The turn a written Stop interrupted has not ended: its end is that Stop's (a Stop not yet written may be refused, RW1).
+  get awaitsStoppedTurn(): boolean {
+    return this.stoppedTurn;
   }
 
   // The question sheet's C5, M4 (§V): the engine ended the host's own steer without a turn (the tool dropped the ring).
@@ -393,15 +423,25 @@ export class MessageQueue {
   // Between a Stop's pause and its interrupt: each unstarted host steer is cancelled in the engine, under the hold's
   // deadline, so the interrupt is written promptly. One the engine withdrew is journaled `cancel` and forgotten; one it had
   // taken stays the host's until its lifecycle; a cancel that fails is logged and leaves it so.
-  private async withdrawHostSteers(): Promise<void> {
+  // RW1 (experimental): a bound Stop's `stands` asked before each cancel; once it throws no further cancel starts, the
+  // ones out settle, and the throw is rethrown.
+  private async withdrawHostSteers(stands?: (phase: StopPhase) => void): Promise<void> {
     const waiting = [...this.hostSteers].filter((uuid) => this.unended.has(uuid)); // a started one is past withdrawing
     if (waiting.length === 0 || !this.deps.canWrite()) return;
+    let refusal: { error: unknown } | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, this.deps.holdAllDeadlineMs ?? HOLD_ALL_DEADLINE_MS);
       (timer as { unref?: () => void }).unref?.();
     });
     const withdrawals = waiting.map(async (uuid) => {
+      if (refusal) return;
+      try {
+        stands?.('held');
+      } catch (error) {
+        refusal = { error };
+        return;
+      }
       this.withdrawing.add(uuid);
       try {
         if (!(await this.deps.cancel(uuid))) return;
@@ -416,11 +456,17 @@ export class MessageQueue {
     });
     await Promise.race([Promise.all(withdrawals), deadline]);
     clearTimeout(timer);
+    if (refusal) throw (refusal as { error: unknown }).error;
   }
 
-  // Ticket 790: the empty interrupt pause ended and saved, where it holds nothing now.
-  private async settleEmptyPause(): Promise<void> {
-    if (this.endEmptyInterruptPause()) await this.persist().catch((error: unknown) => this.log(`the empty pause's end not saved: ${messageOf(error)}`));
+  // Ticket 790: the interrupt pause ended and saved, where `endInterruptPause` ends it now. RW1: a provisional one may end
+  // with messages waiting, so the head is then considered under the ordinary gates (a turn that ended under it released
+  // nothing).
+  private async settleInterruptPause(): Promise<void> {
+    const refused = this.provisional;
+    if (!this.endInterruptPause()) return;
+    await this.persist().catch((error: unknown) => this.log(`the interrupt pause's end not saved: ${messageOf(error)}`));
+    if (refused) await this.releaseHead('hold').catch((error: unknown) => this.log(`release after a refused Stop failed: ${messageOf(error)}`));
   }
 
   // Steer: written at once, never entering the app queue (§4.2). On 2.1.283 `now` (the command's default)
@@ -510,6 +556,13 @@ export class MessageQueue {
   // in flight settles in the background, still appended and saved as a held entry if the engine withdraws it. It never
   // throws: the stop goes on regardless. Resolves to the entries held before the deadline.
   async holdAll(): Promise<QueueEntry[]> {
+    return this.holdSteers();
+  }
+
+  // holdAll's phase. RW1 (experimental): a bound Stop's `stands`, asked before each cancel; once it throws no further
+  // cancel starts, every claim not yet acted on is given back, and the throw is rethrown with nothing released (the Stop
+  // decides its pause and the release).
+  private async holdSteers(stands?: (phase: StopPhase) => void): Promise<QueueEntry[]> {
     const waiting = this.steers.filter((s) => !this.withdrawing.has(s.messageUuid));
     if (waiting.length === 0 || !this.deps.canWrite()) return [];
     const phase = { expired: false };
@@ -525,15 +578,20 @@ export class MessageQueue {
     await this.persist().catch((error: unknown) => this.log(`hold not announced: ${messageOf(error)}`));
     const held: QueueEntry[] = [];
     let started = 0;
+    let refusal: { error: unknown } | null = null;
     while (started < waiting.length && !phase.expired) {
-      const withdrawal = this.withdraw(waiting[started++]).catch((error: unknown) => {
-        this.log(`a waiting steer could not be held: ${messageOf(error)}`);
-        return null;
-      });
+      try {
+        stands?.('held');
+      } catch (error) {
+        refusal = { error };
+        break;
+      }
+      const withdrawal = this.withdrawForHold(waiting[started++]);
       const outcome = await Promise.race([withdrawal, deadline]);
       if (outcome === 'expired') {
-        // the queue is paused by now; the gates decide, as after a hold, should it have been resumed meanwhile
-        void withdrawal.then((entry) => (entry ? this.releaseHead('hold') : undefined)).catch((error: unknown) => this.log(`release after a late hold failed: ${messageOf(error)}`));
+        // the queue is paused by now; the gates decide, as after a hold, should it have been resumed meanwhile. RW1: one
+        // that held nothing may have been the last thing a refused Stop's pause waited for
+        void withdrawal.then((entry) => (entry ? this.releaseHead('hold') : this.settleInterruptPause())).catch((error: unknown) => this.log(`release after a late hold failed: ${messageOf(error)}`));
         break;
       }
       if (outcome) held.push(outcome);
@@ -541,11 +599,28 @@ export class MessageQueue {
     clearTimeout(timer);
     const unstarted = waiting.slice(started).map((s) => s.messageUuid);
     if (unstarted.length > 0) {
-      this.log(`the stop's hold ran out of time: ${unstarted.length} waiting steer(s) left with the engine`);
+      this.log(refusal ? `the Stop was refused: ${unstarted.length} waiting steer(s) left with the engine` : `the stop's hold ran out of time: ${unstarted.length} waiting steer(s) left with the engine`);
       await this.giveBack(unstarted);
     }
+    if (refusal) throw refusal.error;
     await this.releaseHead('hold'); // gated as ever: a stop has paused the queue first
     return held.map((entry) => structuredClone(entry));
+  }
+
+  // One withdrawal of a hold, null when it held nothing. RW1: a steer it held keeps the pause, whenever its cancel was
+  // answered; until it is, a refused Stop's pause waits for it (`holding`).
+  private async withdrawForHold(steer: PendingSteer): Promise<QueueEntry | null> {
+    this.holding++;
+    try {
+      const entry = await this.withdraw(steer);
+      if (entry) this.provisional = false;
+      return entry;
+    } catch (error) {
+      this.log(`a waiting steer could not be held: ${messageOf(error)}`);
+      return null;
+    } finally {
+      this.holding--;
+    }
   }
 
   // Named withdrawn before the cancel, so the engine's `cancelled` for it (which arrives before the answer) never reads
@@ -566,7 +641,7 @@ export class MessageQueue {
     for (const uuid of uuids) if (this.withdrawing.delete(uuid)) this.transition('giveback', { messageUuid: uuid });
     for (const uuid of uuids) if (!this.steers.some((s) => s.messageUuid === uuid)) this.unended.delete(uuid); // P2-C: the engine ended it meanwhile (its lifecycle)
     this.withdrawn = this.withdrawn.filter((u) => !gone.has(u));
-    this.endEmptyInterruptPause(); // ticket 790: a late withdrawal that held nothing
+    this.endInterruptPause(); // ticket 790: a late withdrawal that held nothing
     await this.persist().catch((error: unknown) => this.log(`withdrawal's end not saved: ${messageOf(error)}`));
   }
 
@@ -686,7 +761,7 @@ export class MessageQueue {
     }
     // flushed: the steer is the engine's now and the entry leaves the app queue
     this.entries = this.entries.filter((e) => e !== entry);
-    this.endEmptyInterruptPause(); // ticket 790: the last held row sent now
+    this.endInterruptPause(); // ticket 790: the last held row sent now
     await this.persist().catch((e: unknown) => this.log(`promoted entry's removal not saved (a restart recovers it as uncertain): ${messageOf(e)}`));
     return { messageUuid: uuid };
   }
@@ -708,7 +783,7 @@ export class MessageQueue {
       // over, as at a turn's end (onTurnEnded)
       if (this.stoppedTurn && !(this.deps.mainTurnOpen ?? this.deps.turnOpen)()) {
         this.stoppedTurn = false;
-        void this.settleEmptyPause().then(() => this.releaseThenSettled());
+        void this.settleInterruptPause().then(() => this.releaseThenSettled());
         return;
       }
       this.releaseThenSettled();
@@ -735,7 +810,7 @@ export class MessageQueue {
       const text = `The engine ${event.state} a message before starting it, so it was not answered. Re-send it if you still want an answer.`;
       this.notice(`queue:dropped:${entry.queueId}`, pause ? `${text} The queue is paused; resume it to send the next message.` : text);
       if (pause) this.pauseFor('refused'); // C7: through pauseFor
-      this.endEmptyInterruptPause(); // ticket 790: the submission the pause held back is gone
+      this.endInterruptPause(); // ticket 790: the submission the pause held back is gone
       void this.persist()
         .catch((error: unknown) => this.log(`retirement not saved: ${messageOf(error)}`)) // a stale released entry on disk retires at the next recovery
         .then(() => this.releaseHead('dropped'))
@@ -746,7 +821,7 @@ export class MessageQueue {
     if (entry.state !== 'submitting') return;
     entry.state = 'released';
     this.clearAck(entry.queueId);
-    this.endEmptyInterruptPause(); // ticket 790: an acknowledged submission is past the pause's hold
+    this.endInterruptPause(); // ticket 790: an acknowledged submission is past the pause's hold
     // a lost save leaves `submitting` on disk, which recovery treats as uncertain: the safe side
     this.persist().catch((error: unknown) => this.log(`release not saved: ${messageOf(error)}`));
   }
@@ -767,7 +842,7 @@ export class MessageQueue {
       return !done;
     });
     this.stoppedTurn = false; // ticket 790: a Stop's interrupted turn has ended, or a later one has
-    const unpaused = this.endEmptyInterruptPause();
+    const unpaused = this.endInterruptPause();
     if (this.entries.length !== before || unpaused) await this.persist().catch((error: unknown) => this.log(`turn end not saved: ${messageOf(error)}`)); // a stale entry on disk is retired at the next recovery
     if (event.origin === 'human' || event.origin === null) await this.releaseHead('turn_ended');
     else await this.releaseAfterEngineTurn();
@@ -779,20 +854,20 @@ export class MessageQueue {
   async onQuietTurnEnded(): Promise<void> {
     this.turnEnds++; // ticket 790
     this.stoppedTurn = false;
-    await this.settleEmptyPause();
+    await this.settleInterruptPause();
   }
 
   // A sequence can outlive the turn-ended callback (the writer drains inbound frames before resolving its write).
   // Reconsider the head once the hold drops, through the same paused/busy/ready checks as every ordinary release.
   async onSequenceEnded(): Promise<void> {
-    await this.settleEmptyPause(); // ticket 790: the sequence was what the empty pause still held
+    await this.settleInterruptPause(); // ticket 790: the sequence was what the empty pause still held
     await this.releaseHead('hold');
   }
 
   // Ticket 790: a host sequence dropped without releasing (it failed, or its mode restore did): an empty interrupt pause
   // it held ends now. Nothing is released, as before.
   onSequenceDropped(): Promise<void> {
-    return this.settleEmptyPause();
+    return this.settleInterruptPause();
   }
 
   // Concern 1, as ruled (the coordinator's reading of "no release at an engine turn"): nothing is released into an
@@ -830,6 +905,7 @@ export class MessageQueue {
       return Promise.resolve();
     }
     this.settleAfterExit();
+    if (reason === 'crash' || reason === 'unknown') this.provisional = false; // RW1: a bound Stop's pause is the exit's from here
     // only when something is left to hold back: a paused empty queue would silently hold the resumed session's next queue
     if ((reason === 'crash' || reason === 'unknown') && !this.paused && this.entries.length > 0) this.pauseFor('exit'); // C7: through pauseFor
     return this.persist();
@@ -978,17 +1054,22 @@ export class MessageQueue {
   // C7 end
 
   // Ticket 790: an interrupt pause that holds nothing ends (`stop`'s rule), in memory and journaled; the caller's next
-  // save carries it. A queue loaded paused that way, from a state file another launch or build left, ends it too. True
-  // when it ended.
-  private endEmptyInterruptPause(): boolean {
-    if (!this.loaded || !this.paused || !this.releasePaused || this.pauseReason !== 'interrupt') return false;
-    if (this.stopping > 0 || this.stoppedTurn || this.removing > 0 || this.withdrawing.size > 0 || this.deps.holdsSequence?.()) return false;
-    if (this.entries.some((e) => e.state === 'queued' || e.state === 'submitting')) return false; // a submission not yet acknowledged may still be held back
+  // save carries it. A queue loaded paused that way, from a state file another launch or build left, ends it too. RW1: so
+  // does a provisional one, whatever waits under it, once no withdrawal of its Stops is out. True when it ended.
+  private endInterruptPause(): boolean {
+    if (!this.loaded || !this.paused || !this.releasePaused || this.pauseReason !== 'interrupt' || this.stopping > 0) return false;
+    if (this.provisional) {
+      if (this.holding > 0) return false;
+    } else {
+      if (this.stoppedTurn || this.removing > 0 || this.withdrawing.size > 0 || this.deps.holdsSequence?.()) return false;
+      if (this.entries.some((e) => e.state === 'queued' || e.state === 'submitting')) return false; // a submission not yet acknowledged may still be held back
+    }
     ++this.pauseVersion;
     this.paused = false;
     this.releasePaused = false;
     this.pauseReason = null;
-    this.journal({ event: 'queue', action: 'resume', reason: 'empty' });
+    this.journal({ event: 'queue', action: 'resume', reason: this.provisional ? 'stop-refused' : 'empty' });
+    this.provisional = false;
     this.deps.onPauseChange?.(false);
     return true;
   }

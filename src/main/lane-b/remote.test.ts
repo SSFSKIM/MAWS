@@ -125,6 +125,14 @@ describe('routeLaneB', () => {
     for (const name of ['session.status', 'session.get', 'session.drafts.get', 'laneA.send'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(false);
   });
 
+  // RW1's delayed controls: a Stop bound to what its window showed is checked by the adapter alone, never sent unbound
+  it('refuses a bound Stop for a machine no RL2 link reaches, with nothing sent', async () => {
+    const l = lab();
+    const bound = { appSessionId: APP, cancelEngineQueued: false, presented: { launchId: 'L1', turnId: null } };
+    expect(await l.cmd('session.interrupt', bound, OTHER)).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'Not stopped: its machine isn’t connected', issues: { refusal: 'unreachable' } } });
+    expect(l.base).toEqual([]);
+  });
+
   // The project registry's M11: a harness build's e2e fixture (src/main/org/registry-fixture.ts) stands in for a machine
   // ahead of its link and step-up; what it leaves, and everything once it is removed, goes on as before.
   it('answers from a harness stand-in first, ahead of the link, and as before once it is removed', async () => {
@@ -156,12 +164,13 @@ describe('acts', () => {
   it('seals an answer with the request digest drawn from the pending request it reads; a request no longer pending answers `not_pending` with no act', async () => {
     const l = lab();
     await live(l);
+    l.link.peers.push('rl2.request-bound-answer');
     l.link.answers.set('session.pendingRequest', (input) => ({ ok: true, output: { event: input.requestId === 'req-1' ? permission : null } }));
     l.link.onAct = settleWith({ state: 'done', result: { outcome: 'delivered' } });
     const answer = { kind: 'permission', decision: 'allow', scope: 'once' };
-    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'req-1', answer })).toEqual({ ok: true, value: { outcome: 'delivered' } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, presentedEventId: permission.id, requestId: 'req-1', answer })).toEqual({ ok: true, value: { outcome: 'delivered' } });
     expect(l.link.acts[0].request).toMatchObject({ action: 'session.answer', requestDigest: requestDigestOf(APP, permission), args: { appSessionId: APP, requestId: 'req-1', answer } });
-    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: 'req-gone', answer })).toEqual({ ok: true, value: { outcome: 'not_pending' } });
+    expect(await l.cmd('session.answer', { appSessionId: APP, presentedEventId: permission.id, requestId: 'req-gone', answer })).toEqual({ ok: true, value: { outcome: 'not_pending' } });
     expect(l.link.acts).toHaveLength(1);
   });
 
@@ -369,17 +378,168 @@ describe('acts', () => {
   });
 });
 
+// RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"; the stale Stop
+// journeys in e2e/rw.journey.ts): a Stop is bound to the launch and turn the window showed when it was pressed
+// (`presented`), and is checked here before anything is acquired or sent. A Stop never wakes a process to stop it.
+describe('a Stop bound to what the window showed', () => {
+  const turnOf = (launch: string, seq: number) => ({ id: `${APP}:${launch}:${seq}:0`, origin: 'human' as const, startedAt: '2026-10-31T00:00:00.000Z', acceptedAt: '2026-10-31T00:00:00.000Z', userMessageUuids: [] });
+  const running = (launch: string, seq: number) => ({ ...statusOf(APP, launch), engineState: 'running', turn: turnOf(launch, seq) });
+  const stop = (launch: string, seq: number | null) => ({ appSessionId: APP, cancelEngineQueued: false, holdEngineQueued: true, presented: { launchId: launch, turnId: seq === null ? null : `${APP}:${launch}:${seq}:0` } });
+  const STOPPED = { state: 'done' as const, result: { stillQueued: [], cancelled: [] } };
+  const BOUND = 'rl2.turn-bound-stop'; // the turn-bound Stop's endpoint capability
+  /** A lab whose machine's endpoint lists the turn-bound Stop (`peers`: what its current channel's `h2` listed). */
+  const boundLab = (peers = ['rl2.executor.machine', BOUND]) => {
+    const l = lab();
+    l.link.peers = peers;
+    return l;
+  };
+
+  it('never resumes a session to stop it: the launch it was pressed on has exited, so nothing is acquired or sent', async () => {
+    const l = lab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: { ...statusOf(APP, 'L1'), process: 'exited' } });
+    l.link.onAct = settleWith({ state: 'done', result: { status: 'ready', appSessionId: APP, launched: true, joined: false } });
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toMatchObject({ ok: false, error: { issues: { refusal: 'stale-stop' } } });
+    // an unbound interrupt (a caller that showed nothing) starts nothing either
+    expect(await l.cmd('session.interrupt', { appSessionId: APP, cancelEngineQueued: false })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-live' } } });
+    sub.sink.ended('unavailable'); // released
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toMatchObject({ ok: false, error: { issues: { refusal: 'stale-stop' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('refuses a Stop pressed on a launch a successor has replaced, with nothing sent to the successor', async () => {
+    const l = lab();
+    const sub = await live(l);
+    sub.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
+    sub.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: running('L2', 3) });
+    l.link.onAct = settleWith(STOPPED);
+    const refused = await l.cmd('session.interrupt', stop('L1', 5));
+    expect(refused).toEqual({ ok: false, error: { code: 'internal', message: 'Not stopped: the turn you stopped had already ended on mini', issues: { refusal: 'stale-stop' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('refuses a Stop whose turn this device has seen end or give way to another in the same launch', async () => {
+    const l = lab();
+    const sub = await live(l);
+    l.link.onAct = settleWith(STOPPED);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 9) }); // another client ended turn 5 and started this one
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toMatchObject({ ok: false, error: { issues: { refusal: 'stale-stop' } } });
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: statusOf(APP, 'L1') }); // and that one ended too
+    expect(await l.cmd('session.interrupt', stop('L1', 9))).toMatchObject({ ok: false, error: { issues: { refusal: 'stale-stop' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('sends a Stop on the live turn it was pressed on with its binding, required of the endpoint at each transmission', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    l.link.onAct = settleWith(STOPPED);
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: true, value: { stillQueued: [], cancelled: [] } });
+    expect(l.link.acts.map((a) => a.request)).toEqual([{ action: 'session.interrupt', session: APP, context: { lane: 'B', launchId: 'L1', engineSessionId: `eng-${APP}` }, args: stop('L1', 5), executor: 'engine-host', sendBy: expect.any(Number), requires: BOUND }]);
+  });
+
+  it('refuses, nothing sent, a Stop pressed while no turn was open: no turn to bind it to, and never "whatever runs now"', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: { ...statusOf(APP, 'L1'), engineState: 'running' } });
+    l.link.onAct = settleWith(STOPPED);
+    expect(await l.cmd('session.interrupt', stop('L1', null))).toEqual({ ok: false, error: { code: 'internal', message: 'Not stopped: no turn had started on mini when you pressed Stop', issues: { refusal: 'no-turn' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('refuses a bound Stop with an update’s words where the endpoint does not take the binding, and never sends it unbound', async () => {
+    const l = boundLab(['rl2.executor.machine']); // an endpoint older than the binding
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    l.link.onAct = settleWith(STOPPED);
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'internal', message: 'Not stopped: update MAWS on mini and try again', issues: { refusal: 'not-offered' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('says the same of one that waited for a channel whose endpoint, once reconnected, does not take it: one act, no unbound retry', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    l.link.lose(); // no channel current: the act waits under the link's hold, its `requires` judged where it goes
+    l.link.onAct = (act) => {
+      l.link.relink(['rl2.executor.machine']); // the next channel's endpoint is older (a rollback)
+      act.settle(act.request.requires !== undefined && !l.link.peers.includes(act.request.requires) ? { state: 'refused', reason: 'not-offered' } : STOPPED); // as the act table judges it
+    };
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toMatchObject({ ok: false, error: { message: 'Not stopped: update MAWS on mini and try again', issues: { refusal: 'not-offered' } } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it('says an engine host the endpoint would not hand it to (accepted, then refused unavailable or malformed) is finishing an update', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    for (const reason of ['unavailable', 'malformed'] as const) {
+      l.link.onAct = (act) => {
+        act.move('accepted');
+        act.settle({ state: 'refused', reason });
+      };
+      expect(await l.cmd('session.interrupt', stop('L1', 5)), reason).toMatchObject({ ok: false, error: { message: 'Not stopped: the engine host on mini is finishing an update; this works once it has handed the session over', issues: { refusal: 'host-older' } } });
+    }
+    expect(l.link.acts).toHaveLength(2); // one each, none sent again unbound
+  });
+
+  // the delayed click: this device's check passed and the act went; the machine then refused it. Its refusal is not proof
+  // the turn ended (it also refuses on output not yet read, a gap, a reconnecting transport, a status that names no turn),
+  // so it is never worded as one, and the machine's own words are never shown
+  it('says a Stop the machine refused at its claim could not be confirmed as still running, never that its turn ended', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    l.link.onAct = settleWith({ state: 'refused', reason: 'context' }); // the engine host's claim: nothing it holds was touched
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'internal', message: 'Not stopped: mini couldn’t confirm the turn you stopped was still running', issues: { refusal: 'stale-stop' } } });
+  });
+
+  it('says a Stop the machine refused at its write could not be confirmed, and that the queue may hold what it held back', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 5) });
+    const REFUSED = { ok: false, error: { code: 'internal', message: 'Not stopped: mini couldn’t confirm the turn you stopped was still running; check the session’s queue for messages held back', issues: { refusal: 'stale-stop' } } };
+    // each of the engine host's refusals between its pause and its write, after which some waiting steers may be held
+    for (const said of ['the turn you stopped had already ended', 'output was lost since that turn was shown, so it may have ended', 'the session was not ready to take it', 'the engine had output not yet read, so that turn may have ended', 'the session host\'s connection was being re-established, so that turn may have ended']) {
+      l.link.onAct = settleWith({ state: 'failed', error: { code: 'internal', message: said, issues: { refusal: 'stale-stop' } } });
+      expect(await l.cmd('session.interrupt', stop('L1', 5)), said).toEqual(REFUSED);
+    }
+  });
+
+  it('still says a Stop this device refused, its turn or launch seen gone here, had already ended', async () => {
+    const l = boundLab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: running('L1', 9) });
+    expect(await l.cmd('session.interrupt', stop('L1', 5))).toEqual({ ok: false, error: { code: 'internal', message: 'Not stopped: the turn you stopped had already ended on mini', issues: { refusal: 'stale-stop' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('waits for a launch it was pressed on that is reattaching, and refuses it once another launch is the one ready', async () => {
+    const l = lab();
+    const sub = await live(l);
+    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: { ...running('L1', 5), process: 'initializing' } });
+    l.link.onAct = settleWith(STOPPED);
+    const stopping = l.cmd('session.interrupt', stop('L1', 5));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(l.link.acts).toEqual([]);
+    sub.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: running('L2', 5) });
+    expect(await stopping).toMatchObject({ ok: false, error: { issues: { refusal: 'stale-stop' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+});
+
 describe('sends', () => {
   it('sends one at a time: the next act is made only at the one before’s outcome; an interrupt and an answer never wait; past eight waiting, refused', async () => {
     const l = lab();
     await live(l);
+    l.link.peers.push('rl2.request-bound-answer');
     l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: permission } }));
     const first = l.cmd('session.send', { appSessionId: APP, content: 'one' });
     const second = l.cmd('session.steer', { appSessionId: APP, content: 'two', priority: 'next' });
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.acts.map((a) => a.request.action)).toEqual(['session.send']);
     const interrupting = l.cmd('session.interrupt', { appSessionId: APP, cancelEngineQueued: false });
-    const answering = l.cmd('session.answer', { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'deny' } });
+    const answering = l.cmd('session.answer', { appSessionId: APP, presentedEventId: permission.id, requestId: 'req-1', answer: { kind: 'permission', decision: 'deny' } });
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.acts.map((a) => a.request.action)).toEqual(['session.send', 'session.interrupt', 'session.answer']);
     l.link.acts[1].settle({ state: 'done', result: { stillQueued: [], cancelled: [] } });
@@ -482,6 +642,7 @@ describe('sends', () => {
 describe('the substitutes', () => {
   it('answers `attention.request` from `session.pendingRequest` over the link', async () => {
     const l = lab();
+    l.link.peers.push('rl2.request-bound-answer');
     l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: permission } }));
     expect(await l.cmd('attention.request', { appSessionId: APP, requestId: 'req-1' })).toEqual({ ok: true, value: { event: permission } });
     expect(l.link.calls.at(-1)).toEqual({ name: 'session.pendingRequest', input: { appSessionId: APP, requestId: 'req-1' } });
@@ -2096,4 +2257,146 @@ describe('the outside acts (`rl2.outside-files`)', () => {
     expect(l.link.calls.filter((c) => c.name.startsWith('files.'))).toEqual([]);
     expect(l.base).toEqual([]);
   });
+});
+
+// RW1 delayed approval: the event in the original card is the subject. A replacement can reuse both
+// the request id and all the input that the request digest covers.
+describe('a remote answer to the presented request', () => {
+  const bound = 'rl2.request-bound-answer';
+  const args = { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' }, presentedEventId: permission.id };
+  const delivered = { state: 'done' as const, result: { outcome: 'delivered' } };
+  const open = async () => {
+    const l = lab();
+    l.link.peers.push(bound);
+    const sub = await live(l);
+    l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: permission } }));
+    l.link.onAct = settleWith(delivered);
+    return { ...l, sub };
+  };
+
+  it('never acquires a replacement for a defunct request, even through a legacy caller', async () => {
+    const l = await open();
+    l.sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: { ...statusOf(APP, 'L1'), process: 'exited' } });
+    l.link.onAct = settleWith({ state: 'refused', reason: 'unavailable' });
+    for (const input of [args, { appSessionId: APP, requestId: args.requestId, answer: args.answer }]) {
+      expect(await l.cmd('session.answer', input)).toMatchObject({ ok: false });
+      expect(l.link.acts).toEqual([]);
+    }
+  });
+
+  it.each(['L1', 'L2'])('never approves the same input on a replacement request in %s', async (launch) => {
+    const l = await open();
+    l.sub.sink.subbed('snapshot', { epoch: launch, seq: 0 });
+    l.sub.sink.snapshot({ epoch: launch, seq: 0 }, { status: statusOf(APP, launch) });
+    const replacement = { ...permission, id: `${APP}:${launch}:42:0` as SessionEvent['id'], seq: 42 };
+    expect(requestDigestOf(APP, replacement)).toEqual(requestDigestOf(APP, permission));
+    l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: replacement } }));
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('rejects a previous launch even when the pending read would still return its old event', async () => {
+    const l = await open();
+    l.sub.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
+    l.sub.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: statusOf(APP, 'L2') });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+    expect(l.link.calls.some(c => c.name === 'session.pendingRequest')).toBe(false);
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('does not turn a delayed read of the original event into authority after a launch change', async () => {
+    const l = await open();
+    l.link.answers.set('session.pendingRequest', () => {
+      l.sub.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
+      l.sub.sink.snapshot({ epoch: 'L2', seq: 0 }, { status: statusOf(APP, 'L2') });
+      return { ok: true, output: { event: permission } };
+    });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  it('keeps the exact event, digest and launch checks on the act across reconnection', async () => {
+    const l = await open();
+    expect(await l.cmd('session.answer', args)).toEqual({ ok: true, value: delivered.result });
+    expect(l.link.acts.map(a => a.request)).toMatchObject([{ action: 'session.answer', args, context: { launchId: 'L1', engineSessionId: `eng-${APP}` }, requestDigest: requestDigestOf(APP, permission), requires: bound }]);
+  });
+
+  it('does not use an older endpoint or a different adapter for the answer', async () => {
+    const l = await open();
+    l.link.peers = ['rl2.executor.machine'];
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
+    expect(l.link.acts).toEqual([]);
+    expect(await l.cmd('session.answer', args, OTHER)).toMatchObject({ ok: false });
+    expect(l.base).toEqual([]);
+  });
+
+  it('refuses an unbound native answer rather than inferring presentation from a fresh read', async () => {
+    const l = await open();
+    expect(await l.cmd('session.answer', { appSessionId: APP, requestId: args.requestId, answer: args.answer })).toMatchObject({ ok: false, error: { issues: { refusal: 'not-presented' } } });
+    expect(l.link.acts).toEqual([]);
+  });
+
+  // The host sent the same request again under a new event id: the card holds the old one, so what it needs is the word
+  // that the request changed (it reads the request again), wherever the difference is found
+  it.each([
+    ['its claim', { state: 'refused' as const, reason: 'digest-mismatch' }],
+    ['its write', { state: 'done' as const, result: { outcome: 'not_pending' } }],
+  ])('says the request changed when the host finds the event superseded at %s', async (_at, outcome) => {
+    const l = await open();
+    l.link.onAct = (act) => {
+      l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event: { ...permission, id: `${APP}:L1:42:0` } } }));
+      act.settle(outcome);
+    };
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'request-changed' } } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it.each([permission, null])('keeps `not_pending` for a request answered elsewhere, its event still said or gone', async (event) => {
+    const l = await open();
+    l.link.onAct = (act) => {
+      l.link.answers.set('session.pendingRequest', () => ({ ok: true, output: { event } }));
+      act.settle({ state: 'done', result: { outcome: 'not_pending' } });
+    };
+    expect(await l.cmd('session.answer', args)).toEqual({ ok: true, value: { outcome: 'not_pending' } });
+  });
+
+  // The window bounds its own wait and shows the answer unconfirmed; this one stays out to the outcome, so a ledger that
+  // settles it late still reaches the card
+  it.each([
+    [{ state: 'not-sent' as const }, { ok: false, error: { code: 'host_unavailable', message: 'Not sent: mini never received it', issues: { refusal: 'not-sent' } } }],
+    [delivered, { ok: true, value: { outcome: 'delivered' } }],
+    [{ state: 'unknown' as const, reason: 'expired' }, { ok: false, error: { issues: { refusal: 'answer-unconfirmed' } } }],
+  ])('answers at the outcome, however long past the pending bound it comes', async (outcome, result) => {
+    const l = await open();
+    l.link.onAct = (act) => act.move('unknown');
+    let answered: unknown = null;
+    const answering = l.cmd('session.answer', args).then((r) => (answered = r));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(answered).toBeNull();
+    l.link.acts[0].settle(outcome);
+    await answering;
+    expect(answered).toMatchObject(result);
+    expect(l.link.acts).toHaveLength(1);
+  });
+
+  it('does not report an older host on an unaccepted endpoint refusal', async () => {
+    const l = await open();
+    l.link.onAct = settleWith({ state: 'refused', reason: 'unavailable' });
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { code: 'host_unavailable', issues: { refusal: 'unavailable' } } });
+  });
+
+  it('does not retry an accepted act unbound if the engine host lacks the check', async () => {
+    const l = await open();
+    l.link.onAct = (act) => { act.move('accepted'); act.settle({ state: 'refused', reason: 'unavailable' }); };
+    expect(await l.cmd('session.answer', args)).toMatchObject({ ok: false, error: { issues: { refusal: 'host-older' } } });
+    expect(l.link.acts).toHaveLength(1);
+  });
+});
+
+it('routes a plain answer for a socket profile to the connection manager, but never a lost RL2 binding', async () => {
+  const l = lab();
+  const plain = { appSessionId: APP, requestId: 'req-1', answer: { kind: 'permission', decision: 'deny' } };
+  expect(await l.cmd('session.answer', plain, OTHER)).toEqual({ ok: true, value: 'base' });
+  expect(await l.cmd('session.answer', { ...plain, presentedEventId: permission.id }, OTHER)).toMatchObject({ ok: false });
+  expect(l.base).toEqual(['session.answer']);
 });

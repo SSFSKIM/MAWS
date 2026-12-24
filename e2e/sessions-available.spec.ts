@@ -182,7 +182,8 @@ test.describe('sessions available on demand (P2-A)', () => {
     expect((flags.env as Record<string, unknown> | undefined)?.[FOLD_SUMMARIES_ENV], 'the launch made with the summaries’ switch off').toBe(FOLD_SUMMARIES_OFF);
     expect(writtenUsers(maws, appId).map((r) => (r.frame as { message?: { content?: unknown } }).message?.content), 'sent once').toEqual(['Reply with OK']);
     // board ticket 421 (A3): a discovered session holds no set of MAWS's tools, so it resumes at the full set, its line
-    // unchanged: MAWS's ask allowed and the native one withdrawn
+    // unchanged: MAWS's ask allowed and the native one withdrawn. The question sheet's C7 (src/services/sessions/
+    // served-set.ts): this one's transcript was begun by MAWS's own engine, so it keeps the question tool it had
     expect(resumed.flatMap((arg, k) => (arg === '--disallowedTools' ? [resumed[k + 1]] : [])), 'the full set’s line').toEqual(['AskUserQuestion']);
     expect(resumed.flatMap((arg, k) => (arg === '--allowedTools' ? [resumed[k + 1]] : []))).toEqual(['mcp__maws__ask']);
     expect(spawns(maws, appId)[0]!.frame.mawsTools, 'the spawn row records the full set').toEqual(FULL_MAWS_TOOL_SET);

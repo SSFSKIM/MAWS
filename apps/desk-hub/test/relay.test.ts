@@ -213,6 +213,24 @@ describe('channels (acceptance 3)', () => {
     app.close();
   });
 
+  it('takes a channel’s data and its close from the socket that opened it alone', async () => {
+    const endpoint = endpointOf(mini);
+    await endpoint.connect();
+    const app = await appOf('mini');
+    const other = await appOf('mini', MEMBER_B);
+    const channel = await app.openChannel();
+    other.send(channel, bytesOf(1, 4));
+    other.closeChannel(channel);
+    await other.until(() => other.closes.find((c) => c.channel === channel), 'the refusal');
+    expect(other.closes.find((c) => c.channel === channel)?.reason).toBe('unknown-channel');
+    // The channel is still its opener's, and carried nothing of the other's.
+    app.send(channel, bytesOf(2, 8));
+    await app.until(() => (app.received.get(channel)?.length ? true : undefined), 'the echo');
+    expect(app.received.get(channel)).toEqual([bytesOf(2, 8)]);
+    for (const socket of [app, other]) socket.close();
+    endpoint.close();
+  });
+
   it('closes an app’s channels when the endpoint reconnects, under a higher generation, and the channel opens again', async () => {
     const endpoint = endpointOf(mini, { reconnect: true });
     const { generation } = await endpoint.connect();
