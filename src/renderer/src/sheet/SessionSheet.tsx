@@ -31,7 +31,7 @@
 // what the presses and the copy say later is folded by the lines' keys (`reconcileStore`). Take back of an answer in a
 // waiting press cancels the press; of one handed, appended or queued in the copy, it is the retract line the sheet sends
 // today, targeting the answer's own line. Send again sends a press of unknown arrival again.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import { sheetTakes, type SheetShown } from '@shared/sheet/store-host';
 import type { SheetTooLarge } from '@shared/sheet/view';
