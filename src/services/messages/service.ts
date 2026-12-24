@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
-import { PAGE, unreadOf, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
+import { PAGE, unreadOf, wordOf, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
 import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
@@ -33,9 +33,8 @@ const questionOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string | nu
   const sheet = sheetOfSrc(src);
   return sheet === null ? (call ?? laneBQuestionOf(src)) : `sheet ${sheet.engineSessionId} ${sheet.id}`;
 };
-// What a message is marked read by, as the transcript's facts name it (`PersonFacts.words`): its call, and for one written
-// into a reply (sminos's `<row>#<n>`) the reply's row
-const keyOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string => call?.replace(/#\d+$/, '') ?? src;
+// What a message is marked read by
+const keyOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string => call ?? src;
 
 // The ask tool's result around the person's answer: `The user answered: "<question>"="<answer>", …. Read the answers …`
 const FRAMED = /^The user answered: ([\s\S]*?)\.? Read the answers carefully[\s\S]*$/;
@@ -180,7 +179,15 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
         if (unread && record !== null && entry.project === mark.project && (named === null ? entry.at <= through : named.has(entry.id))) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
       if (read.size === 0) return;
       const since = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // said since the person's last prompt, which itself reads all before it
-      for (const { entry, record } of entries) if (record !== null && !(entry.at <= Date.parse(record.person?.promptAt ?? ''))) since.get(record)?.add(keyOf(entry));
+      const rest = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // the replies of which a message is still unread
+      for (const { entry, record, unread } of entries) {
+        if (record === null || !read.has(record)) continue;
+        const key = keyOf(entry);
+        if (!(entry.at <= Date.parse(record.person?.promptAt ?? ''))) since.get(record)!.add(key).add(wordOf(key));
+        if (unread && !read.get(record)!.includes(key)) rest.get(record)!.add(wordOf(key));
+      }
+      // The app knows a reply whole: it is read there once each message in it is
+      for (const [record, keys] of read) keys.push(...keys.map(wordOf).filter((word) => !rest.get(record)!.has(word)));
       index.transaction(() => {
         for (const [record, ids] of read) index.sessions.readAhead(record.appId, ids, (id) => since.get(record)!.has(id));
       });

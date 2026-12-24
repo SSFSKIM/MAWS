@@ -51,6 +51,9 @@ const ms = (at: string | null | undefined): number => {
   return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
 };
 
+/** The word of `PersonFacts.words` that a message's key is of: its call, or for one written into a reply (sminos's `<row>#<n>`), the reply's row. */
+export const wordOf = (key: string): string => key.replace(/#\d+$/, '');
+
 type Read = Pick<SessionRecord, 'archived' | 'pinned' | 'lastSeen' | 'person' | 'readAhead'>;
 export interface Told { key: string; kind: 'message' | 'question'; at: number; answered: boolean }
 
@@ -70,5 +73,5 @@ export function unreadOf(record: Read, movedAt: number, now: number): (told: Tol
   const met = metAt(record);
   const read = new Set(record.readAhead);
   const words = new Map(record.person?.words?.map(({ id, at }) => [id, ms(at)]));
-  return ({ key, kind, at, answered }) => !read.has(key) && !(kind === 'question' && answered) && (words.get(key) ?? at) > met;
+  return ({ key, kind, at, answered }) => !read.has(key) && !(kind === 'question' && answered) && (words.get(wordOf(key)) ?? at) > met;
 }

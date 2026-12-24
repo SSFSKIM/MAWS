@@ -108,6 +108,17 @@ it('keeps a session read on the page where it stood, when it is opened in the ap
   expect(away()).toBe(true);
 });
 
+it('marks two messages of one reply apart, and the reply read in the app once both are', () => {
+  const id = session(1, words(['uuid', -10]));
+  const [first, second] = [said(1, -10, { call: 'uuid#0' }), said(1, -10, { call: 'uuid#1' })];
+  service.read({ project: P, ids: [first] });
+  expect(page().map((message) => message.id)).toEqual([second]);
+  expect(unreadInApp(id)).toBe(at(-10));
+  service.read({ project: P, ids: [second] });
+  expect(unread()).toBe(0);
+  expect(unreadInApp(id)).toBeNull();
+});
+
 it('marks a project read up to what the tab knew, and nothing said since', () => {
   session(1);
   said(1, -10);
