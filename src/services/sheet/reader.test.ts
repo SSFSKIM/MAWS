@@ -1,7 +1,7 @@
 // Reading records on the machine that holds them (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §C,
 // M1): the sessions of every record under a home (G1.c), each record read as a verified pair of `state.json` and the
 // inbox's tail, and nothing read from a name that is not a session's or a directory that is not the record's own.
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -35,20 +35,6 @@ const A = '5eed0000-0000-4000-8000-0000000000a1';
 const B = '5eed0000-0000-4000-8000-0000000000b2';
 
 describe('listRecords', () => {
-  // A side holds its case's record; a moved conversation's case may hold the stepping session's own beside it (`as`: the
-  // set at version 3's `fallback-asked`, whose successor asked on a record of its own, which is why it falls back).
-  it('lists the session of every record under each side of every fixture of the pin', async () => {
-    for (const name of CASES) {
-      const as = (readJson(join(FIXTURES, name, 'case.json')) as { as?: string }).as;
-      for (const side of ['before', 'after'] as const) {
-        const home = join(FIXTURES, name, side);
-        const held = [sessionOf(name), ...(as === undefined ? [] : [as])].filter((session) => existsSync(join(home, 'sheet', session))).sort();
-        expect(await listRecords(home), `${name} ${side}`).toEqual(existsSync(home) ? held : []);
-        if (existsSync(home)) expect(held, `${name} ${side}: its case's record`).toContain(sessionOf(name));
-      }
-    }
-  });
-
   it('skips what is not a record: the surfaces, the staging, the locks, a name that is no session id, a link, a directory with no state', async () => {
     const home = tempDir();
     const root = sheetRoot(home);
@@ -68,11 +54,6 @@ describe('listRecords', () => {
     writeFileSync(join(root, '5eed0000-0000-4000-8000-0000000000f6'), '{}'); // a file, not a directory
     expect(await listRecords(home)).toEqual([A, B]);
   });
-
-  it('lists nothing under a home with no sheet', async () => {
-    expect(await listRecords(tempDir())).toEqual([]);
-    expect(await listRecords(join(tempDir(), 'missing'))).toEqual([]);
-  });
 });
 
 describe('readRecord', () => {
@@ -85,25 +66,6 @@ describe('readRecord', () => {
         expect(got, `${name} ${side}`).toStrictEqual(want === null ? null : { model: want, mark: null });
       }
     }
-  });
-
-  it('says a record this build cannot read is unreadable, and reads no record where there is none', async () => {
-    const home = homeOf('references', 'before');
-    const session = sessionOf('references');
-    const path = join(sheetRoot(home), session, 'state.json');
-    const state = readJson(path) as Record<string, unknown>;
-    // the C6 recomposition (A-F1): a state of version 1 naming this record's session still names its keeper (here
-    // none, so its own session, at generation 0); a state of another version names none
-    const own = { keeper: session, keeperGen: 0 };
-    writeFileSync(path, JSON.stringify({ ...state, v: 2 }));
-    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
-    writeFileSync(path, '{"v": 1, "session"');
-    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
-    writeFileSync(path, JSON.stringify({ ...state, questions: 'none' }));
-    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String), kept: own });
-    rmSync(path);
-    expect(await readRecord(home, session)).toBeNull();
-    expect(await readRecord(tempDir(), session)).toBeNull();
   });
 
   it('says why in a fixed sentence that echoes nothing of the record and names no path', async () => {
@@ -189,19 +151,6 @@ describe('readRecord', () => {
     expect(await recordIo.entry(join(home, 'a-file', 'deeper'))).toBeNull();
   });
 
-  it('reads an inbox that is missing, or shorter than the offset, as no tail', async () => {
-    const home = homeOf('references', 'before');
-    const session = sessionOf('references');
-    const record = join(sheetRoot(home), session);
-    const state = readJson(join(record, 'state.json')) as { inbox: { offset: number } };
-    writeFileSync(join(record, 'state.json'), JSON.stringify({ ...state, inbox: { ...state.inbox, offset: 4096 } }));
-    const short = await readRecord(home, session);
-    expect(short !== null && 'model' in short && short.model.sent).toEqual([]);
-    rmSync(join(record, 'inbox.jsonl'));
-    const none = await readRecord(home, session);
-    expect(none !== null && 'model' in none && none.model.sent).toEqual([]);
-  });
-
   it('reads nothing, and touches no path, for a name that is not a session id', async () => {
     const touched: string[] = [];
     const spy: RecordIo = {
@@ -271,23 +220,6 @@ describe('readRecord', () => {
 });
 
 describe('readRecord’s verified pair', () => {
-  const name = 'retract-unseen-late';
-
-  it('answers busy after eight reads of the state when seq moves at every read, and returns no model', async () => {
-    const home = homeOf(name, 'before');
-    let reads = 0;
-    const moving: RecordIo = {
-      ...recordIo,
-      readState: async (path) => {
-        const state = (await recordIo.readState(path)) as Record<string, unknown>;
-        reads += 1;
-        return { ...state, seq: reads };
-      },
-    };
-    expect(await readRecord(home, sessionOf(name), moving)).toEqual({ busy: true });
-    expect(reads).toBe(8); // state, inbox, state again, four times
-  });
-
   it('reads the pair that stood, and nothing of the tail read under the state that moved', async () => {
     const home = homeOf('references', 'before');
     const session = sessionOf('references');

@@ -31,7 +31,7 @@ import { observe } from './observe';
 
 const TURN_MS = 300_000; // one model turn under a loaded machine
 // What the agent is told once, so its reply to a delivery can be matched (C2's live check's preface)
-const REPEAT = 'When answers from the human’s question sheet reach you later, reply by repeating each one: its question id, the option picked, and the human’s text word for word, and name every question dismissed. Do not read any file an answer points to. ';
+const REPEAT = 'When answers from the human’s question sheet reach you later, reply by repeating each one: its question id, the option picked, and the human’s text word for word. Do not read any file an answer points to. ';
 // the plan's step 3, with the reference named as the tool's field: a small model otherwise picks another file
 const ASK_EIGHT =
   'Put eight questions to me on your sheet in one call, about this project: one that references README.md (README.md in its references), one with three options and a recommendation, and six more of your own, each with two options. Then keep working: list this directory.';
@@ -252,7 +252,7 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       return { question: rewritten, result: call.result, revision: question(rewritten).revision };
     }, { model: true });
 
-    // ---- 7. one dismissed: no turn starts; the agent is told with its next delivery (checked at step 9) ------------
+    // ---- 7. one dismissed: no turn starts, and the agent is not told (checked at step 9) ---------------------------
     let dismissed = '';
     await step(7, 'dismissed', async () => {
       dismissed = ids.find((id) => !answered.includes(id) && id !== rewritten && id !== referencing())!;
@@ -291,9 +291,8 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       await terminals.say(pane, REWRITE(staled, 'Which days should the summer timetable cover?'));
       await callAfter(count, 'the second rewrite', (c) => (c.input.ask ?? []).some((e) => e.id === staled));
       await idle(scratch, sid);
-      // the dismissal of step 7 went to the agent with this delivery, the prompt's added context
-      const told = envelopes(rows()).filter((e) => e.blocks.some((b) => b.dismissed.includes(dismissed)));
-      expect(told.length, `${dismissed}'s dismissal delivered with the next delivery`).toBeGreaterThanOrEqual(1);
+      // nothing delivered since step 7 told the agent of its dismissal
+      expect(envelopes(rows()).filter((e) => e.blocks.some((b) => b.dismissed.length > 0)), `${dismissed}'s dismissal told to nobody`).toEqual([]);
       expect(inboxLines(scratch, sid).length, 'the held Send appended nothing').toBe(inboxBefore);
       await picture(page, '9a-held');
       writeFileSync(barrier, '');
@@ -321,7 +320,7 @@ test('the page live: a terminal session asks on its sheet and is answered on the
       await picture(page, '9c-already-answered');
       await idle(scratch, sid);
       keepPane('9-barrier');
-      return { staled, raced, cliKey, verdicts: state().verdicts, told: told.map((e) => e.kind) };
+      return { staled, raced, cliKey, verdicts: state().verdicts };
     }, { model: true });
 
     // ---- 10. the terminal closed: stopped, apart; queued, taken back, queued again; resumed: delivered, with its age -

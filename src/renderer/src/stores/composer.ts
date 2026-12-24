@@ -102,7 +102,7 @@ export interface Resubmit {
   autoSend: boolean;
   sending: boolean;
 }
-export const IDLE_RESUBMIT: Resubmit = Object.freeze({ state: 'idle', exited: false, sendFailed: false, autoSend: false, sending: false }) as Resubmit;
+const IDLE_RESUBMIT: Resubmit = Object.freeze({ state: 'idle', exited: false, sendFailed: false, autoSend: false, sending: false }) as Resubmit;
 
 // Where `#` appends (C3's `session.memoryAppend` target): the memory dialog's project or user file, or a listed path.
 export interface MemoryTarget {

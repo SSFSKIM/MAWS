@@ -217,9 +217,6 @@ export function closingOf(task: BoardTask, files = false): { how: 'done' | 'decl
   return { how: closed.how, at: actedAt(closed), text: closed.text, outcome, files: files ? (outcome?.files ?? []) : [], closer: closed.how === 'done' ? closerOf(closed) : null };
 }
 
-/** The closed tasks, newest first (K6): the board's own, beside its order (B6 moved it there for the view's sorts). */
-export { closedOrder } from '@shared/task-board/order';
-
 // The calendar day `ms` falls on, in the system's zone, written as the store writes a due date
 const dayKey = (ms: number): string => {
   const date = new Date(ms);

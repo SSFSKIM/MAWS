@@ -168,13 +168,13 @@ function stopRecords(row: Row, content: unknown): [string, string][] {
 // The outcome a run of evidence comes to, in row order: a recognized word replaces the outcome unless the outcome is
 // terminal and the word is not; an unrecognized word replaces only `raw` of an outcome there is. An expiry notice is a
 // word only for a task the folding loop holds as a monitor (`monitor`): judged here, not where it was said.
-export function fold(evidence: readonly Evidence[], outcome: Outcome, monitor?: boolean): Outcome;
-export function fold(evidence: readonly Evidence[], outcome?: Outcome | null, monitor?: boolean): Outcome | null;
+function fold(evidence: readonly Evidence[], outcome: Outcome, monitor?: boolean): Outcome;
+function fold(evidence: readonly Evidence[], outcome?: Outcome | null, monitor?: boolean): Outcome | null;
 //
 // The queue's record of a notice and the row that delivers it are one word said twice, and the second can come after the
 // agent was started again: a delivery changes nothing once a word later than its record stands, and one of a word that
 // the agent goes on keeps the time of its record. A second record in the same words is a new event.
-export function fold(evidence: readonly Evidence[], outcome: Outcome | null = null, monitor = false): Outcome | null {
+function fold(evidence: readonly Evidence[], outcome: Outcome | null = null, monitor = false): Outcome | null {
   let last = -1; // the place of the word the outcome rests on
   const records = new Map<string, number>(); // a notice's digest → the place of its latest queue record
   for (const [i, ev] of (evidence as readonly Said[]).entries()) {

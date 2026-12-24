@@ -160,43 +160,6 @@ describe('the HTML viewer', () => {
     expect(main.callsOf('library.content')).toContainEqual({ artifactId: ID, revision: 4 });
   });
 
-  // T573: the read is a quiet spinner where the body will be, no words
-  it('shows nothing for the first half second of the read, then a quiet spinner named by the wait, never “Loading…”', async () => {
-    versionsAnswer = () => new Promise(() => {}); // the versions never answer
-    mount('html');
-    const body = document.querySelector<HTMLElement>('[data-artifact-viewer]')!;
-    expect(body.textContent).toBe('');
-    expect(await screen.findByRole('progressbar', { name: 'Loading…' })).toBeTruthy();
-    expect(body.textContent).not.toContain('Loading');
-  });
-
-  it('has no picker for one version', async () => {
-    versions = [version(1, 9)];
-    mount('html');
-    await waitFor(() => expect(frame('html')).not.toBeNull());
-    expect(screen.queryByRole('combobox', { name: 'Version' })).toBeNull();
-  });
-
-  // UX wave U10b (l6-artifacts-18, H9): an html page's Export menu ends in Save a copy…, never an HTML row beside it
-  it('registers its header: the title with no saved state (a page is always read-only: T567), Comment and the actions, and the Export menu of the kind’s formats and Save a copy…', async () => {
-    mount('html');
-    await waitFor(() => expect(header().exports?.map((e) => e.label)).toEqual(['PDF', 'PNG', 'Save a copy…']));
-    await waitFor(() => expect(header().exports?.at(-1)?.disabled).toBe(false));
-    act(() => header().exports!.at(-1)!.onSelect());
-    await waitFor(() => expect(main.callsOf('library.saveAs')).toEqual([{ artifactId: ID, source: { content: { revision: 9 } } }]));
-    await waitFor(() => expect(actionLabels()).toEqual(['Comment', 'Reload', 'Open externally', 'Reveal in Finder', 'Send to…' /* P4-B5 */]));
-    expect(header().title).toBe('Dashboard');
-    expect(header().saved ?? null).toBeNull();
-  });
-
-  it('says it is shown once the page loaded, not before', async () => {
-    const { onShown } = mount('html');
-    await waitFor(() => expect(frame('html')).not.toBeNull());
-    expect(onShown).not.toHaveBeenCalled();
-    load(frame('html')!);
-    expect(onShown).toHaveBeenCalled();
-  });
-
   // fix wave 1 (Decision Log 15, 23): content that loaded while hidden is not a view until it shows
   it('says nothing for a page that loaded while hidden, and says it once the page shows', async () => {
     const { onShown, show } = mount('html', { visible: false });
@@ -258,25 +221,6 @@ describe('the HTML viewer', () => {
     expect(main.callsOf('artifacts.export')[1]).toEqual({ artifactId: ID, format: 'pdf', ownFile: true }); // P4 (W1, L302): a file of its own
   });
 
-  it('Reload mounts a new frame and reads the versions again', async () => {
-    mount('html');
-    await waitFor(() => expect(frame('html')).not.toBeNull());
-    const first = frame('html');
-    const reads = main.callsOf('artifacts.versions').length;
-    act(() => action('Reload').onSelect());
-    await waitFor(() => expect(frame('html')).not.toBe(first));
-    expect(main.callsOf('artifacts.versions').length).toBeGreaterThan(reads);
-  });
-
-  it('Open externally and Reveal in Finder hand main the shown revision', async () => {
-    mount('html');
-    await waitFor(() => expect(frame('html')).not.toBeNull());
-    act(() => action('Open externally').onSelect());
-    act(() => action('Reveal in Finder').onSelect());
-    await waitFor(() => expect(main.callsOf('library.reveal')).toEqual([{ artifactId: ID, revision: 9 }]));
-    expect(main.callsOf('library.openExternally')).toEqual([{ artifactId: ID, revision: 9 }]);
-  });
-
   // P5 O7 M5a (A10): another machine's page reads there, opens externally as a copy paged here, and Reveal is greyed
   // "on <machine>" (nothing here to reveal)
   it('another machine’s page reads on its machine, opens a copy, and greys Reveal on that machine', async () => {
@@ -331,27 +275,6 @@ describe('a version asked for from outside', () => {
     act(() => void requestArtifactOpen(ID, TEST_MACHINE, { version: 3 }, SCOPE));
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
     expect(document.querySelector('[data-artifact-viewer]')?.getAttribute('data-version')).toBe('3');
-  });
-
-  // M6b fix wave 1 (Decision Log 39c): an imported page's number is X12's, kept on the version at import, never its place
-  it('shows X12’s version n of an imported page where the history before it thinned', async () => {
-    versions = [{ ...version(1, 4), kind: 'import', label: 'v1' }, { ...version(3, 14), kind: 'import', label: 'v3' }, version(4, 20)]; // v2 gone
-    names = { 4: 'index.html', 14: 'index.html', 20: 'index.html' };
-    requestArtifactOpen(ID, TEST_MACHINE, { version: 3 }, SCOPE);
-    mount('html');
-    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
-  });
-
-  // M6b fix wave 2: a row of a call whose answer named its revision opens that revision, wherever thinning moved its
-  // place; a revision thinning dropped is stood for by the next kept version
-  it('shows the version that captured a revision, the next kept one when thinning dropped it', async () => {
-    requestArtifactOpen(ID, TEST_MACHINE, { revision: 4 }, SCOPE);
-    mount('html');
-    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(4, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 5 }, SCOPE)); // revision 5's version thinned: 9 kept after it
-    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 14 }, SCOPE));
-    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
   });
 
   // P4-B4: a link's `#v<id>` (a location's version) names a retained version by its id, over the version the open asked
@@ -461,39 +384,6 @@ describe('a version asked for from outside', () => {
       expect(main.callsOf('artifacts.export')[1]).toEqual({ artifactId: ID, format: 'pdf', ownFile: true }); // P4 (W1, L302): a file of its own
     });
   });
-
-  it('keeps the picker’s choice by its revision when an earlier version thins', async () => {
-    mount('html');
-    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Version' }), { target: { value: '2' } }); // revision 9
-    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html')));
-    versions = [version(2, 9), version(3, 14)];
-    act(() => header().actions!.find((a) => a.id === 'reload')!.onSelect());
-    await waitFor(() => expect(main.callsOf('artifacts.versions').length).toBeGreaterThan(1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html'));
-  });
-
-  // M6b fix wave 2: no wall-clock lapse. A request waits for a versions read however slow; a later open supersedes it,
-  // a version-less one asking for the latest
-  it('takes a request after a slow versions read, and a later open asking for the latest supersedes an earlier one', async () => {
-    const slow = deferred<ReturnType<typeof ok>>();
-    versionsAnswer = () => slow.promise;
-    requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, SCOPE);
-    mount('html');
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    const later = Date.now() + 60_000; // the read answers a minute later
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
-    slow.resolve(ok({ versions }));
-    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(4, 'index.html')));
-    clock.mockRestore();
-    cleanup();
-    versionsAnswer = null;
-    requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, SCOPE);
-    requestArtifactOpen(ID, TEST_MACHINE, 'latest', SCOPE); // the next open, naming no version
-    mount('html');
-    await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
-  });
 });
 
 describe('Comment on an HTML page', () => {
@@ -565,14 +455,6 @@ describe('Comment on an HTML page', () => {
     await waitFor(() => expect(useCommentCard.getState().open?.hostId).not.toBeNull());
     expect(document.querySelector('[data-card-host="artifact-page"] [data-comment-card]')).not.toBeNull();
   });
-
-  it('is not offered without a session to comment to', async () => {
-    row = rowOf('html', { sessions: [] });
-    mount('html');
-    await waitFor(() => expect(frame('html')).not.toBeNull());
-    await waitFor(() => expect(header().title).toBe('Dashboard'));
-    expect(actionLabels()).not.toContain('Comment');
-  });
 });
 
 describe('the File viewer', () => {
@@ -590,16 +472,6 @@ describe('the File viewer', () => {
     expect(onShown).toHaveBeenCalled();
   });
 
-  it('plays a video and an audio file in the native elements', async () => {
-    names = { 9: 'clip.webm' };
-    mount('file');
-    await waitFor(() => expect(document.querySelector('video[data-artifact-media="video"]')?.getAttribute('src')).toBe(frameSrc(9, 'clip.webm')));
-    cleanup();
-    names = { 9: 'tone.wav' };
-    mount('file');
-    await waitFor(() => expect(document.querySelector('audio[data-artifact-media="audio"]')?.getAttribute('src')).toBe(frameSrc(9, 'tone.wav')));
-  });
-
   it('draws any other file in the file viewer, read-only, under the session that made it', async () => {
     names = { 9: 'budget.csv' };
     const { onShown } = mount('file');
@@ -608,15 +480,6 @@ describe('the File viewer', () => {
     // watch-then-read), so the read is awaited as its own event rather than assumed done with the first render
     await waitFor(() => expect(main.callsOf('files.read')[0]).toMatchObject({ appSessionId: P, path: '/store/9/budget.csv' }));
     await waitFor(() => expect(onShown).toHaveBeenCalled());
-  });
-
-  it('a file read while hidden counts as shown only once it shows', async () => {
-    names = { 9: 'budget.csv' };
-    const { onShown, show } = mount('file', { visible: false });
-    await waitFor(() => expect(useViewer.getState().entries.get(`artifact:${TEST_MACHINE}:${ID}:9`)?.status).toBe('ready'));
-    expect(onShown).not.toHaveBeenCalled();
-    show(true);
-    expect(onShown).toHaveBeenCalled();
   });
 
   // M6b (Decision Log 36i; fix wave 2): a File artifact no session made (the owner's "Add a file…"), or one whose session

@@ -94,6 +94,14 @@ describe('the btw widget’s typed apply', () => {
     expect(useNotices.getState().notices).toEqual([]);
     expect(exchanges()).toEqual([expect.objectContaining({ id: 'local:1', question: 'What word did I ask you to remember?', state: 'pending' })]);
   });
+
+  it('asked from a session that is not the shown one: that session’s card opens, no panel takes it, a toast says where', async () => {
+    withProcess(B, 'ready');
+    await act(async () => void applyBtw(B, 'why?'));
+    expect(btwCardOf(useBtwCards.getState(), B).view).toBe('open');
+    expect(panelOf(B)?.tabs.some((t) => t.toolId === SIDE_TOOL_ID) ?? false).toBe(false);
+    expect(useNotices.getState().notices.map((n) => n.text)).toEqual([expect.stringMatching(/^Side question asked in the side chat of /)]);
+  });
 });
 
 // The architect's ruling (b): a side thread's own composer, drawn in its parent's pane, asks under the thread

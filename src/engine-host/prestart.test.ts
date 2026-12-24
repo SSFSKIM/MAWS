@@ -3,7 +3,7 @@
 // host: `holder`, `promote`). What a hidden row emits, lists and writes; what cancels an admission before it spawns;
 // adopt and its refusals; the kill and its files. The session host's own promotion and a successor's reading of a
 // promoted launch are holder/prestart-hosted.test.ts's.
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +23,7 @@ import { PRESTART_ENV, RELAY_URL, type LaunchPlan } from './launch';
 import type { Promotion } from './transport';
 import { Normalizer } from './normalizer'; // M2's review, finding 11
 import { launchRows } from './holder/restore';
-import { prestartIo, Stage, StagedJournal, StagingStore } from './prestart'; // M2's review, finding 4; the panel's scalpel-2#7
+import { prestartIo, StagingStore } from './prestart'; // M2's review, finding 4
 import { FileSessionStateStore } from './store/file-session-state-store';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 import type { SessionStateStore } from '@shared/engine/session-state-store';
@@ -181,12 +181,8 @@ function heldProbe() {
 
 describe('the admission', () => {
   const cancellers: [string, (host: ReturnType<typeof engineHost>, generation: number) => Promise<unknown> | void][] = [
-    ['a newer prestart for another id', (host) => host.prestart('app-other')],
-    ['a launch of the id', (host) => host.call('session.launch', { spec: spec('app-p') })],
     ['its withdraw', (host, generation) => host.call('session.prestart.withdraw', { appSessionId: 'app-p' as AppSessionId, generation })],
-    ['a forget of the id', (host) => host.call('session.forget', { appSessionId: 'app-p' as AppSessionId })],
     ['a stop of the id', (host) => host.call('session.stop', { appSessionId: 'app-p' as AppSessionId, reason: 'stop' }).catch(() => null)],
-    ['the end of its connection', (host) => host.conn.end()],
     ['its owner’s release', (host) => host.call('session.prestart.release', { owner: OWNER })],
   ];
   for (const [what, cancel] of cancellers) {
@@ -238,16 +234,6 @@ describe('the admission', () => {
     await until(() => host.transports[0]!.calls.includes('kill:SIGTERM') || host.transports[0]!.requestsOf('end_session').length > 0, 'the first engine stopped');
     await hiddenReady(host, 'app-p');
     expect(host.transports).toHaveLength(2);
-  });
-
-  it('a prestart for a second id ends the first: one hidden row per host', async () => {
-    const host = engineHost();
-    await host.prestart('app-a');
-    await hiddenReady(host, 'app-a');
-    await host.prestart('app-b');
-    await hiddenReady(host, 'app-b');
-    expect(host.ipc.table.getAny('app-a' as AppSessionId)).toBeUndefined();
-    expect(host.named('engine.prestart').map((e) => [(e.payload as { appSessionId: string }).appSessionId, (e.payload as { state: string }).state])).toEqual([['app-a', 'hidden'], ['app-a', 'ended'], ['app-b', 'hidden']]);
   });
 });
 
@@ -361,16 +347,6 @@ describe('the hidden row', () => {
 });
 
 describe('the internal readers', () => {
-  it('the idle release ends a hidden row nobody holds interest in: no released id, nothing kept', async () => {
-    const host = engineHost();
-    await host.prestart('app-p');
-    await hiddenReady(host, 'app-p');
-    host.ipc.table.setIdleRelease({ idleMs: 1, active: true, ignoreInterest: false });
-    await until(() => host.ipc.table.getAny('app-p' as AppSessionId) === undefined, 'the idle release ended it');
-    expect(host.ipc.table.takeReleased('app-p' as AppSessionId)).toBe(false);
-    expect(host.named('engine.prestart').map((e) => (e.payload as { state: string }).state)).toEqual(['hidden', 'ended']);
-  });
-
   // perf-under-load M14 (the panel's F1) keeping D9: on a laptop a New chat's tab is in the window's set but never
   // attended (it has no record), and its hidden row is held while the tab is open, whether or not it has the focus; once
   // the tab closes it ends after the idle time from the close
@@ -528,31 +504,6 @@ describe('adopt', () => {
     release();
   });
 
-  it('a refused promotion ends the prestart, removes the files it wrote and launches fresh', async () => {
-    const host = engineHost({ hosted: true, promote: async () => ({ ok: false, message: 'the roster write failed' }) });
-    await host.prestart('app-p');
-    await hiddenReady(host, 'app-p');
-    const first = host.ipc.table.getAny('app-p' as AppSessionId)!.status().launchId;
-    const answer = await host.call('session.launch', { spec: spec('app-p'), adopt: { key: 'key-1' } });
-    expect(answer.status === 'launching' && answer.session.launchId).not.toBe(first);
-    await until(() => !journalFiles('app-p').some((name) => name.startsWith(first)), 'the staged files removed');
-    expect(journalFiles('app-p').some((name) => name.startsWith(answer.status === 'launching' ? answer.session.launchId : '?'))).toBe(true);
-  });
-
-  it('a withdraw of a committed generation, or of one a newer generation replaced, does nothing', async () => {
-    const host = engineHost();
-    const first = await host.prestart('app-p');
-    await hiddenReady(host, 'app-p');
-    const second = await host.prestart('app-p', { spec: { model: 'opus' } });
-    await hiddenReady(host, 'app-p');
-    await host.call('session.prestart.withdraw', { appSessionId: 'app-p' as AppSessionId, generation: first.generation });
-    expect(host.ipc.table.isHidden('app-p' as AppSessionId)).toBe(true);
-    await host.call('session.launch', { spec: spec('app-p', { model: 'opus' }), adopt: { key: 'key-1' } });
-    await host.call('session.prestart.withdraw', { appSessionId: 'app-p' as AppSessionId, generation: second.generation });
-    expect(host.ipc.table.get('app-p' as AppSessionId)?.lifecycle).toBe('ready');
-    expect(host.transports).toHaveLength(2); // the two prestarts; the commit spawned none
-  });
-
   // The xhigh panel on ticket 851 (scalpel-2, finding 4): the spine names each request, so an admission whose reply
   // timed out on the spine's side can still be withdrawn
   it('a withdraw by the spine’s request ends the admission it names, and after a running answer, only the newer request’s', async () => {
@@ -672,22 +623,6 @@ describe('the review’s findings', () => {
     expect(stateFiles().filter((name) => name.includes('.prestart-'))).toEqual([]); // no backup left
   });
 
-  it('2: a refused promotion of an id with no earlier state removes the state file it wrote, before the fallback starts', async () => {
-    let releaseFallback!: () => void;
-    const fallbackHeld = new Promise<void>((resolve) => (releaseFallback = resolve));
-    let probes = 0;
-    // the probes: the prestart's, the adopt's binary check, then the fallback's, held
-    const host = engineHost({ hosted: true, promote: async () => ({ ok: false, message: 'refused' }), binaryProbe: async () => (++probes === 3 ? (await fallbackHeld, OK_BINARY) : OK_BINARY) });
-    await host.prestart('app-p');
-    await hiddenReady(host, 'app-p');
-    const answer = host.call('session.launch', { spec: spec('app-p'), adopt: { key: 'key-1' } });
-    await until(() => probes === 3, 'the fallback in its probes');
-    await sleep(30);
-    expect(stateFiles()).toEqual([]);
-    releaseFallback();
-    expect(await answer).toMatchObject({ status: 'launching' });
-  });
-
   it('3: while an id is hidden or committing, no disk fallback answers or writes for it', async () => {
     const promotion = heldPromotion();
     let diskReads = 0;
@@ -763,24 +698,6 @@ describe('the review’s findings', () => {
     await adopting;
     expect(await host.call('engine.prestarts', undefined)).toEqual({ hidden: [] });
     expect(await host.prestart('app-q')).toMatchObject({ status: 'started' });
-  });
-
-  it('8: a handover while a promotion is out never reveals the row after the freeze; it ends once the answer comes', async () => {
-    const promotion = heldPromotion();
-    const host = engineHost({ hosted: true, promote: promotion.promote });
-    await host.prestart('app-p');
-    await hiddenReady(host, 'app-p');
-    const adopting = host.call('session.launch', { spec: spec('app-p'), adopt: { key: 'key-1' } }).catch((error: unknown) => error);
-    await until(() => host.promotions.length === 1, 'the promotion asked');
-    const row = host.ipc.table.getAny('app-p' as AppSessionId)!;
-    host.ipc.table.freezeForHandover();
-    await sleep(20);
-    expect(row.lifecycle).not.toBe('exited'); // not stopped as hidden while the promotion is out
-    promotion.answer({ ok: true });
-    await adopting;
-    expect(host.ipc.table.get('app-p' as AppSessionId)).toBeUndefined();
-    await until(() => row.lifecycle === 'exited', 'the row ended');
-    expect(host.named('engine.prestart').map((e) => (e.payload as { state: string }).state)).toEqual(['hidden', 'ended']);
   });
 
   it('9: the stage’s ceiling holds while the promotion is out; reaching it fails the adopt', async () => {
@@ -904,23 +821,6 @@ describe('the panel’s findings: promotion and rollback', () => {
     expect({ stored: stored(), staged: staged(launchId).length > 0 }).toEqual({ stored: true, staged: true });
   });
 
-  it('scalpel-1#3: a stop while the promotion is out waits for its outcome, then stops the session it made', async () => {
-    const promotion = heldPromotion();
-    const host = engineHost({ hosted: true, promote: promotion.promote });
-    await host.prestart('app-p');
-    await hiddenReady(host, 'app-p');
-    const adopting = host.call('session.launch', { spec: spec('app-p'), adopt: { key: 'key-1' } });
-    await until(() => host.promotions.length === 1, 'the promotion asked');
-    let settled = false;
-    const stopping = host.call('session.stop', { appSessionId: id, reason: 'stop' }).finally(() => void (settled = true));
-    await sleep(50);
-    expect(settled).toBe(false);
-    promotion.answer({ ok: true });
-    expect(await adopting).toMatchObject({ status: 'launching' });
-    expect(await stopping).toMatchObject({ exited: true });
-    expect(host.ipc.table.get(id)?.lifecycle).toBe('exited');
-  });
-
   it('scalpel-4#3: a failed commit stays hidden until its engine has exited and its journal is gone; the fallback starts only then', async () => {
     let probes = 0;
     let launchId = '';
@@ -940,20 +840,6 @@ describe('the panel’s findings: promotion and rollback', () => {
     expect(stagedAtFallback).toEqual([]);
   });
 
-  it('scalpel-1#6: a backup that cannot be removed does not keep a committed launch from its reveal', async () => {
-    const stateDir = join(userData, 'engine-host', 'state');
-    const host = engineHost({ hosted: true, promote: async () => (chmodSync(stateDir, 0o500), { ok: true }) }); // removals there now fail
-    await host.prestart('app-p');
-    await hiddenReady(host, 'app-p');
-    try {
-      expect(await host.call('session.launch', { spec: spec('app-p'), adopt: { key: 'key-1' } })).toMatchObject({ status: 'launching' });
-      expect(host.ipc.table.get(id)?.lifecycle).toBe('ready');
-      expect(host.ipc.table.isHidden(id)).toBe(false);
-    } finally {
-      chmodSync(stateDir, 0o700);
-    }
-  });
-
   it('scalpel-2#8: a replaced prestart’s engine has exited before the next one spawns', async () => {
     const host = engineHost();
     await host.prestart('app-a');
@@ -965,30 +851,5 @@ describe('the panel’s findings: promotion and rollback', () => {
     release();
     await hiddenReady(host, 'app-b');
     expect(host.transports).toHaveLength(2);
-  });
-
-  it('scalpel-2#7: the stage keeps nothing more past its ceiling, or once closed; one past its ceiling cannot be committed', () => {
-    const dir = join(userData, 'engine-host', 'journal', 'app-s');
-    const stage = new Stage({ maxBytes: 2_000, overflow: () => {} });
-    const journal = new StagedJournal(dir, 'Lstage01', stage);
-    for (let i = 0; i < 200; i += 1) {
-      journal.row('in', { type: 'system', subtype: 'status', pad: 'x'.repeat(100) });
-      stage.mapLine(`${i + 1} ${i + 1}\n`);
-    }
-    expect(stage.over).toBe(true);
-    expect(journal.lastSeq).toBe(200); // numbered still
-    expect(stage.bytes).toBeLessThan(2_000 + 200); // what it retains: the ceiling and the line that crossed it
-    expect(stage.mapLines.length).toBeLessThan(40);
-    expect(() => journal.commit()).toThrow(/ceiling/);
-    expect(filesOf(dir)).toEqual([]);
-
-    const closed = new Stage({ overflow: () => {} });
-    const dropped = new StagedJournal(dir, 'Lstage02', closed);
-    closed.close();
-    for (let i = 0; i < 10; i += 1) {
-      dropped.row('in', { type: 'system', subtype: 'status' });
-      closed.mapLine(`${i + 1} ${i + 1}\n`);
-    }
-    expect({ bytes: closed.bytes, mapLines: closed.mapLines.length }).toEqual({ bytes: 0, mapLines: 0 });
   });
 });

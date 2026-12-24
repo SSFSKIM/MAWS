@@ -841,7 +841,7 @@ test('scene 3: q2 through the real command: applied, closed, applied again, too-
   });
 });
 
-test('scene 4: q3 dismissed in the side sheet rings nothing; it rides "go on" once (A.j)', async ({ w }) => {
+test('scene 4: q3 dismissed in the side sheet rings nothing, and "go on" carries nothing of it (A.j)', async ({ w }) => {
   await scene(w, 's4', async (note) => {
     const a = need(w, 'A');
     const n = mainRequestsOf(w, a).length;
@@ -852,7 +852,8 @@ test('scene 4: q3 dismissed in the side sheet rings nothing; it rides "go on" on
     const at = counts(w, a); // before the dismissal
     const lastN = w.stub.requests.length;
     await dismissInSheet(w, a, 'q3');
-    await until('the dismissal pending', 30_000, () => state(w, a).pending.some((p) => p.id === 'q3') || null);
+    await until('the dismissal applied', 30_000, () => state(w, a).closed.q3?.how === 'dismissed' || null);
+    expect(state(w, a).pending.filter((p) => p.id === 'q3'), 'nothing of it pending').toEqual([]);
     await say(w, a, 'QSM-S4-GO go on.');
     // the next event after the dismissal is go on's request: nothing the model was sent, and no ring, came before it
     const goOn = await until('go on’s request', TURN_MS, () => mainRequestsOf(w, a).find((r) => r.n > lastN && lastUserText(r.body).includes('QSM-S4-GO')) ?? null);
@@ -862,10 +863,8 @@ test('scene 4: q3 dismissed in the side sheet rings nothing; it rides "go on" on
     expect(ringsAtGoOn, 'no ring between the dismissal and go on').toBe(0);
     await idle(w, a);
     expect(counts(w, a).rings, 'nor after it').toBe(at.rings);
-    const dismissals = deliveriesIn(goOn.body).filter((d) => d.dismissed.includes('q3'));
-    expect(dismissals, 'the dismissal once').toHaveLength(1);
-    expect(dismissals[0]!.message, 'as context on that message').toBe(messagesOf(goOn.body).length - 1);
-    note('q3', { ringsBetween: ringsAtGoOn, requestsBetween: before.map((r) => r.n), request: goOn.n, dismissalMessage: dismissals[0]!.message, messages: messagesOf(goOn.body).length });
+    expect(deliveriesIn(goOn.body).filter((d) => d.dismissed.length > 0), 'the agent is not told of it').toEqual([]);
+    note('q3', { ringsBetween: ringsAtGoOn, requestsBetween: before.map((r) => r.n), request: goOn.n, messages: messagesOf(goOn.body).length });
   });
 });
 
@@ -1048,7 +1047,7 @@ test('scene 8a: an answer on a tool result rings nothing; a Stop at the ring’s
     await idle(w, f);
     // the third dismissed (a dismissal is in no table: nothing for the ringer to read); then go on
     await dismissInSheet(w, f, 'q3');
-    await until('the dismissal pending', 30_000, () => state(w, f).pending.some((p) => p.id === 'q3') || null);
+    await until('the dismissal applied', 30_000, () => state(w, f).closed.q3?.how === 'dismissed' || null);
     const due = ended.at + RING_STILL_MS[0] + PASS_SLACK_MS;
     if (Date.now() < due) await new Promise((resolve) => setTimeout(resolve, due - Date.now()));
     await say(w, f, 'QSM-S8A-GO go on.');
@@ -1060,7 +1059,7 @@ test('scene 8a: an answer on a tool result rings nothing; a Stop at the ring’s
     expect(counts(w, f).rings, 'and no ring after go on').toBe(atStop.rings);
     const second = deliveriesIn(goOn.body).filter((d) => d.keys.includes(keyOf(l7)));
     expect(second, 'the second once: in the stopped turn or with go on, never both').toHaveLength(1);
-    expect(deliveriesIn(goOn.body).filter((d) => d.dismissed.includes('q3')), 'go on carries the dismissal').toHaveLength(1);
+    expect(deliveriesIn(goOn.body).filter((d) => d.dismissed.length > 0), 'go on carries nothing of the dismissal').toEqual([]);
     const where = second[0]!.message === messagesOf(goOn.body).length - 1 ? 'with go on' : 'in the stopped turn';
     note('F', { firstOnResult: onResult.n, second: where, goOn: goOn.n, ended: ended.line, waitedPastEndMs: Date.now() - ended.at, betweenStopAndGoOn: between });
   });

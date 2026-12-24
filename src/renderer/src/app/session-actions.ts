@@ -34,7 +34,7 @@ export const SESSION_ACTIONS = {
   takeOver: 'Take over in MAWS',
 } as const;
 export type SessionActionId = keyof typeof SESSION_ACTIONS;
-export const SESSION_ACTION_IDS = Object.keys(SESSION_ACTIONS) as SessionActionId[];
+const SESSION_ACTION_IDS = Object.keys(SESSION_ACTIONS) as SessionActionId[];
 
 const OPENS: readonly SessionActionId[] = ['open', 'openHereMain', 'openHereSide'];
 

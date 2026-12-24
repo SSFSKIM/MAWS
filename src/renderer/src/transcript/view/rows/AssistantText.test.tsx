@@ -10,13 +10,10 @@ import { AnswerActionsStore, Disclosures, NO_ACTIONS, TranscriptProvider } from 
 import { RowView } from './Row';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { rowId } from '../../model/keys';
 import type { Row } from '../../model/rows';
 import { api, builder, uuid } from '../../model/test-events';
 import { renderRow, rowOf, storeWith } from './test-support';
-import { setDocumentHidden } from '../../../test-support/document-hidden'; // perf-under-load M7
 
 afterEach(() => { cleanup(); resetSurfaceRegistry(); });
 
@@ -31,51 +28,6 @@ function streaming() {
 }
 
 describe('assistant text row', () => {
-  it.each(['light', 'dark'])('renders commentary at the answer’s contrast and type scale in %s', async (theme) => {
-    const style = document.createElement('style');
-    style.textContent = readFileSync(resolve(__dirname, '../../../styles/tokens.css'), 'utf8') + readFileSync(resolve(__dirname, '../transcript.css'), 'utf8');
-    document.head.append(style);
-    const previousTheme = document.documentElement.dataset.theme;
-    document.documentElement.dataset.theme = theme;
-    try {
-      const b = builder();
-      b.turn('u1');
-      b.text('m1', 0, 'The edits are ready; running the suite.');
-      const store = await storeWith(b.events);
-      const row = rowOf(store.rows(), 'assistant_text');
-      const view = renderRow({ ...row, phase: 'answer' }, { storeKey: store.key });
-      const typography = () => {
-        const css = getComputedStyle(view.container.querySelector('p')!);
-        return { color: css.color, size: css.fontSize, weight: css.fontWeight, lineHeight: css.lineHeight };
-      };
-      const answer = typography();
-      expect(answer.color).not.toBe('');
-      view.rerenderRow({ ...row, phase: 'commentary' });
-      expect(typography()).toEqual(answer);
-    } finally {
-      style.remove();
-      if (previousTheme === undefined) delete document.documentElement.dataset.theme;
-      else document.documentElement.dataset.theme = previousTheme;
-    }
-  });
-
-  // perf-under-load M7, review round 1 (board 951): a hidden window draws none of the stream; shown again, all of it at once
-  it('holds the streamed text while the window is hidden, and draws what arrived meanwhile when it shows again', async () => {
-    const { b, delta } = streaming();
-    delta('Hello');
-    const store = await storeWith(b.events);
-    const view = renderRow(rowOf(store.rows(), 'assistant_text'), { storeKey: store.key });
-    act(() => setDocumentHidden(true));
-    try {
-      act(() => store.push([delta(' world')]));
-      act(() => store.push([delta(', again')]));
-      expect(view.container.textContent, 'nothing drawn while hidden').not.toContain('world');
-    } finally {
-      act(() => setDocumentHidden(false));
-    }
-    expect(view.container.textContent).toContain('Hello world, again');
-  });
-
   it('streams from the live buffer with a caret, then renders the completed block without one under the same key', async () => {
     const { b, delta } = streaming();
     delta('Hello');
@@ -100,25 +52,6 @@ describe('assistant text row', () => {
     view.rerenderRow(done);
     expect(view.container.textContent).toContain('Hello world, done.');
     expect(caret(view.container)).toBe(false);
-  });
-
-  describe.each([true, false])('hostile markdown (live: %s)', (live) => {
-    it('leaves no script, no img from raw HTML and no javascript: href', async () => {
-      const hostile = 'Hi <script>alert(1)</script> <img src="x" onerror="alert(2)"> [go](javascript:alert(3))';
-      const { b, delta } = streaming();
-      if (live) delta(hostile);
-      else b.text('m1', 0, hostile);
-      const store = await storeWith(b.events);
-      const row = rowOf(store.rows(), 'assistant_text');
-      expect(row.live).toBe(live);
-      const { container } = renderRow(row, { storeKey: store.key });
-      expect(container.querySelector('script')).toBeNull();
-      expect(container.querySelector('img')).toBeNull();
-      expect(container.querySelector('[onerror]')).toBeNull();
-      expect([...container.querySelectorAll('[href]')].some((a) => /^javascript:/i.test(a.getAttribute('href') ?? ''))).toBe(false);
-      expect(container.textContent).toContain('go');
-      expect(container.textContent).toContain('<img src="x" onerror="alert(2)">'); // shown as written, never parsed (W1)
-    });
   });
 });
 

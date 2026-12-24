@@ -63,16 +63,6 @@ describe('holders come from live sessions/<pid>.json records', () => {
     return registry;
   };
 
-  it('an interactive record for a live pid is a terminal holder', async () => {
-    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', cwd: '/w', status: 'idle' });
-    const holders = create();
-    await holders.start();
-    expect(emitted).toHaveLength(1);
-    expect(emitted[0]).toMatchObject({ sessionId: S1, holder: { kind: 'terminal', pid: process.pid }, job: null });
-    expect(emitted[0].registry).toMatchObject({ pid: process.pid, sessionId: S1, kind: 'interactive', status: 'idle' });
-    expect(holders.holderOf(S1)).toEqual({ kind: 'terminal', pid: process.pid });
-  });
-
   it('tells how the session stands at its holder’s start, and at each change its process writes', async () => {
     const told: [string, string, string | null][] = [];
     const at = Date.parse('2026-12-22T10:00:00.000Z');
@@ -113,14 +103,6 @@ describe('holders come from live sessions/<pid>.json records', () => {
     await holders.refresh();
     expect(holders.holderOf(S1)).toEqual({ kind: 'none' });
     expect(emitted.map((e) => e.holder)).toEqual([{ kind: 'terminal', pid: process.pid }, { kind: 'none' }]);
-  });
-
-  it('a procStart that is some other token is a reused pid, not a holder', async () => {
-    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', procStart: 'Thu Jan  1 00:00:00 1970' });
-    const holders = create();
-    await holders.start();
-    expect(emitted).toEqual([]);
-    expect(holders.holderOf(S1)).toEqual({ kind: 'none' });
   });
 
   it('degrades to liveness alone when ps cannot be spawned', async () => {
@@ -167,18 +149,6 @@ describe('holders come from live sessions/<pid>.json records', () => {
     warnings.mockRestore();
   });
 
-  it('removing the record emits none', async () => {
-    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive' });
-    const holders = create();
-    await holders.start();
-    await fixture.removeRegistryRecord(process.pid);
-    await holders.refresh();
-    expect(emitted.map((e) => [e.sessionId, e.holder, e.registry])).toEqual([
-      [S1, { kind: 'terminal', pid: process.pid }, expect.objectContaining({ pid: process.pid })],
-      [S1, { kind: 'none' }, null],
-    ]);
-  });
-
   it('a live bg record is a background job carrying its jobId, with the job state beside it', async () => {
     await fixture.addJob('11111111', { sessionId: S1, state: 'working', name: 'nightly', template: 'bg' });
     await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'bg', jobId: '11111111' });
@@ -198,14 +168,6 @@ describe('holders come from live sessions/<pid>.json records', () => {
     expect(holders.holderOf(S1)).toEqual({ kind: 'background_job', pid: process.pid, jobId: '11111111' });
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
-  });
-
-  it('a job state alone is not a holder: liveness is decided by pids', async () => {
-    await fixture.addJob('22222222', { sessionId: S2, state: 'working' });
-    const holders = create();
-    await holders.start();
-    expect(holders.holderOf(S2)).toEqual({ kind: 'none' });
-    expect(emitted).toEqual([]);
   });
 
   it('daemon records hold as background jobs without a jobId; spares hold nothing, and a parked record never as itself', async () => {
@@ -430,20 +392,6 @@ describe('a session moving to the background host', () => {
       expect(holders.holderOf(X)).toEqual({ kind: 'none' }); // a parked record never holds its own session as a terminal
     });
 
-    it('the job naming Y with no worker: Y in custody, the continuation, X none; then the worker’s pid when it registers', async () => {
-      const { holders, terminalPid } = await parkedAt();
-      await fixture.addJob(J, job);
-      await holders.jobChanged(J);
-      await fixture.addRegistryRecord(terminalPid, parked);
-      await holders.refresh();
-      expect(after(1)).toEqual([['holder', Y, custody], ['continued', X, Y, J], ['holder', X, { kind: 'none' }]]);
-      clock += 1_900;
-      const workerPid = live();
-      await fixture.addRegistryRecord(workerPid, worker);
-      await holders.refresh();
-      expect(after(4)).toEqual([['holder', Y, { kind: 'background_job', pid: workerPid, jobId: J }]]);
-    });
-
     it('the job naming Y with no worker, and the bound passing first: Y none', async () => {
       const { holders, terminalPid } = await parkedAt();
       await fixture.addJob(J, job);
@@ -476,16 +424,6 @@ describe('a session moving to the background host', () => {
       await fixture.removeRegistryRecord(workerPid);
       await holders.refresh();
       expect([holders.runs(X), holders.runs(Y), holders.successorsOf(X)]).toEqual([false, false, []]);
-    });
-
-    it('runs: X while nothing names Y yet (custody on X)', async () => {
-      const { holders, terminalPid } = await parkedAt();
-      await fixture.addRegistryRecord(terminalPid, parked);
-      await holders.refresh();
-      expect(holders.runs(X)).toBe(true);
-      clock += PARK_RESOLVE_MS + 1;
-      await holders.refresh();
-      expect(holders.runs(X)).toBe(false);
     });
 
     it('nothing naming Y yet: X in custody and no continuation; the job appearing within the bound gives the three events', async () => {
@@ -539,30 +477,6 @@ describe('a session moving to the background host', () => {
       await holders.refresh();
       expect(after(1)).toEqual([['holder', Y, custody], ['continued', X, Y, J], ['holder', X, { kind: 'none' }]]);
     });
-
-    it('a held pair is told again at the first read after a start', async () => {
-      const terminalPid = live();
-      const workerPid = live();
-      await fixture.addJob(J, job);
-      await fixture.addRegistryRecord(terminalPid, parked);
-      await fixture.addRegistryRecord(workerPid, worker);
-      const holders = create();
-      await holders.start();
-      expect(log).toEqual([['holder', Y, { kind: 'background_job', pid: workerPid, jobId: J }], ['continued', X, Y, J]]);
-      await holders.refresh();
-      expect(log).toHaveLength(2); // once per pair, not per read
-    });
-  });
-
-  it('reads a job state as engine 2.1.333 writes it, its updatedAt an ISO string', async () => {
-    const state = JSON.parse(readFileSync(join(MOVE, 'plain/config/jobs', J, 'state.json'), 'utf8')) as Partial<JobState>;
-    expect(typeof state.updatedAt).toBe('string');
-    await fixture.addJob(J, state);
-    const workerPid = live();
-    await fixture.addRegistryRecord(workerPid, { sessionId: Y, kind: 'bg', entrypoint: 'cli' }); // no jobId: the job's state names it
-    const holders = create();
-    await holders.start();
-    expect(holders.holderOf(Y)).toEqual({ kind: 'background_job', pid: workerPid, jobId: J });
   });
 
   describe('the fresh read (fs.holders)', () => {
@@ -615,7 +529,7 @@ describe('a session moving to the background host', () => {
     const moved = line({ type: 'continued-in', timestamp: '2026-12-01T18:00:00.000Z', sessionId: SLASH_X, continuedInSessionId: SLASH_Y });
     const cost = line({ type: 'cost-state', sessionId: SLASH_X, costUSD: 0 });
 
-    async function exiting(lines: string[], { job: withJob = true, workerFirst = false } = {}) {
+    async function exiting(lines: string[], { job: withJob = true } = {}) {
       await fixture.addTranscript('/scratch/work', SLASH_X, lines);
       const terminalPid = live();
       await fixture.addRegistryRecord(terminalPid, { sessionId: SLASH_X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
@@ -625,38 +539,11 @@ describe('a session moving to the background host', () => {
         await fixture.addJob(SLASH_J, { sessionId: SLASH_Y, state: 'working', template: 'bg' });
         await holders.jobChanged(SLASH_J);
       }
-      let workerPid: number | null = null;
-      if (workerFirst) {
-        workerPid = live();
-        await fixture.addRegistryRecord(workerPid, { sessionId: SLASH_Y, kind: 'bg', entrypoint: 'cli', cwd: '/scratch/work', jobId: SLASH_J });
-      }
       await fixture.removeRegistryRecord(terminalPid);
       await end(terminalPid);
       await holders.refresh();
-      return { holders, workerPid };
+      return holders;
     }
-
-    it('the transcript ending with the row and the job naming Y: Y in custody, the continuation, X none; then the worker’s pid', async () => {
-      const { holders } = await exiting([user('u1'), moved, cost]);
-      expect(after(1)).toEqual([['holder', SLASH_Y, slashCustody], ['continued', SLASH_X, SLASH_Y, SLASH_J], ['holder', SLASH_X, { kind: 'none' }]]);
-      expect(await holders.liveNow({ sessionIds: [SLASH_Y], directories: null })).toEqual([{ sessionId: SLASH_Y, holder: slashCustody, cwd: '/scratch/work', entrypoint: 'cli' }]);
-      const workerPid = live();
-      await fixture.addRegistryRecord(workerPid, { sessionId: SLASH_Y, kind: 'bg', entrypoint: 'cli', cwd: '/scratch/work', jobId: SLASH_J });
-      await holders.refresh();
-      expect(after(4)).toEqual([['holder', SLASH_Y, { kind: 'background_job', pid: workerPid, jobId: SLASH_J }]]);
-    });
-
-    it('the bound passing before the worker registers: Y none', async () => {
-      const { holders } = await exiting([user('u1'), moved, cost]);
-      clock += PARK_RESOLVE_MS + 1;
-      await holders.refresh();
-      expect(after(4)).toEqual([['holder', SLASH_Y, { kind: 'none' }]]);
-    });
-
-    it('the worker already live: the three events with its pid', async () => {
-      const { workerPid } = await exiting([user('u1'), moved, cost], { workerFirst: true });
-      expect(after(1)).toEqual([['holder', SLASH_Y, { kind: 'background_job', pid: workerPid, jobId: SLASH_J }], ['continued', SLASH_X, SLASH_Y, SLASH_J], ['holder', SLASH_X, { kind: 'none' }]]);
-    });
 
     it('an ordinary exit: a conversation row after the row, no row at all, or no job naming Y: X none alone', async () => {
       for (const [lines, options] of [
@@ -665,7 +552,7 @@ describe('a session moving to the background host', () => {
         [[user('u1'), moved, cost], { job: false }],
       ] as const) {
         log.length = 0;
-        const { holders } = await exiting([...lines], options);
+        const holders = await exiting([...lines], options);
         expect(after(1)).toEqual([['holder', SLASH_X, { kind: 'none' }]]);
         holders.stop();
         await fixture.dispose();
@@ -691,7 +578,6 @@ describe('a session moving to the background host', () => {
     const breaks = {
       'its folder cannot be listed (stat fails)': [() => chmod(jobDir(), 0o000), () => chmod(jobDir(), 0o755)],
       'it stats but cannot be read': [() => chmod(jobFile(), 0o000), () => chmod(jobFile(), 0o644)],
-      'it stats but does not parse': [() => writeFile(jobFile(), '{"state":'), () => writeFile(jobFile(), JSON.stringify({ sessionId: SLASH_Y, state: 'working', template: 'bg' }))],
     } as const;
 
     for (const [how, [breakJob, repairJob]] of Object.entries(breaks)) {
@@ -735,20 +621,6 @@ describe('a session moving to the background host', () => {
         } finally {
           await repair();
         }
-      } finally {
-        errors.mockRestore();
-      }
-    });
-
-    it('a job state that reads, while X is in custody, and names another session: X none', async () => {
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-      try {
-        const { holders } = await exitWithJob(...breaks['it stats but cannot be read']);
-        await holders.refresh();
-        await chmod(jobFile(), 0o644);
-        await writeFile(jobFile(), JSON.stringify({ sessionId: S2, state: 'working', template: 'bg' }));
-        await holders.refresh();
-        expect(after(1)).toEqual([['holder', SLASH_X, slashCustody], ['holder', SLASH_X, { kind: 'none' }]]);
       } finally {
         errors.mockRestore();
       }

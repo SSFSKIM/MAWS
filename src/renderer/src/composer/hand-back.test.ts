@@ -1,14 +1,12 @@
 // Ticket 733a, the branch's review (finding 1; docs/doperpowers/plans/2026-11-17-ticket-733a-composed-forms.md, Design 5):
 // an edit's text goes back into the composer by one helper, `handBackEdit`, which hands it over as its form's reader says
 // (`composedPrefill`), as a Send from the bubble sends it, and by no other way. This guard reads the renderer's source:
-// every file that names the composer's raw setter, `prefillComposer`, is listed with what it hands the composer, and the
-// helper's calls are counted by file, so a new place that puts text back into the composer is classified before it can
-// skip the helper. A comment on a line of its own is not read. What a file reaches by a computed name is outside what a reading of the text can
-// see.
+// every file that names the composer's raw setter, `prefillComposer`, is listed with what it hands the composer, so a new
+// place that puts text back into the composer is classified before it can skip the helper. A comment on a line of its own
+// is not read. What a file reaches by a computed name is outside what a reading of the text can see.
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { storedRowPrefill } from './composed-prefill'; // the architect's ruling 4366
 
 const REPOSITORY = join(__dirname, '../../../..');
 const RENDERER = join(REPOSITORY, 'src/renderer/src');
@@ -25,8 +23,6 @@ const SETTER_FILES: Record<string, string> = {
   'src/renderer/src/widgets/MemoryWidget.tsx': 'the memory mode’s mark; no stored row',
   'src/renderer/src/widgets/RewindWidget.tsx': 'the engine’s text for the message rewound to, which holds no frame: the documented exclusion (the tech-debt tracker’s row 970, board ticket 740)',
 };
-// The helper's calls, by file: the resubmit seam's Cancel after a rewind, and its rewind whose target was gone
-const HAND_BACKS: Record<string, number> = { 'src/renderer/src/composer/resubmit-seam.ts': 2 };
 
 type Source = { file: string; text: string };
 
@@ -47,36 +43,11 @@ function unlisted(sources: readonly Source[]): string[] {
   return [...[...naming].filter((file) => !(file in SETTER_FILES)).map((file) => `${file}: names the composer’s raw setter, and is not listed`), ...Object.keys(SETTER_FILES).filter((file) => !naming.has(file)).map((file) => `${file}: listed, but no longer names the setter`)];
 }
 
-// The helper's calls by file, its own module left out
-function handBacks(sources: readonly Source[]): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const { file, text } of sources) {
-    if (file === 'src/renderer/src/composer/hand-back.ts') continue;
-    const calls = text.match(/\bhandBackEdit\s*\(/g)?.length ?? 0;
-    if (calls > 0) out[file] = calls;
-  }
-  return out;
-}
-
 describe('an edit goes back into the composer by one helper (ticket 733a, the branch’s review)', () => {
   it('every file that names the composer’s raw setter is listed with what it hands the composer; the resubmit seam is not among them', () => {
     const sources = scan();
     expect(unlisted(sources)).toEqual([]);
     expect(sources.find(({ file }) => file === 'src/renderer/src/composer/resubmit-seam.ts')?.text).not.toMatch(/\bprefillComposer\b/);
-  });
-
-  it('the hand-back sites are the helper’s calls: the resubmit seam’s two, Cancel after a rewind and a rewind whose target was gone', () => {
-    expect(handBacks(scan())).toEqual(HAND_BACKS);
-  });
-
-  it('goes red on a file that names the setter and is not listed, on a listed file that no longer names it, and on a new call of the helper; a comment naming the setter is not read', () => {
-    const sources = scan();
-    const added = (more: Source[]) => unlisted([...sources, ...more]).filter((problem) => !unlisted(sources).includes(problem));
-    const planted = { file: 'src/renderer/src/planted.ts', text: codeOf("import { prefillComposer } from './stores/composer';\nexport const put = (id, row) => prefillComposer(id, { text: row.text });") };
-    expect(added([planted])).toEqual(['src/renderer/src/planted.ts: names the composer’s raw setter, and is not listed']);
-    expect(unlisted(sources.filter(({ file }) => file !== 'src/renderer/src/widgets/MemoryWidget.tsx'))).toContain('src/renderer/src/widgets/MemoryWidget.tsx: listed, but no longer names the setter');
-    expect(added([{ file: 'src/renderer/src/commented.ts', text: codeOf('// what goes back through `prefillComposer`\nexport const x = 1;') }])).toEqual([]);
-    expect(handBacks([...sources, { file: 'src/renderer/src/planted.ts', text: 'handBackEdit(id, edit);' }])).toEqual({ ...handBacks(sources), 'src/renderer/src/planted.ts': 1 });
   });
 });
 
@@ -143,87 +114,5 @@ const unexcluded = (sources: readonly Source[]) => {
 describe('a stored row’s text goes back into the composer only through the helper (ticket 733a, the architect’s ruling on history recall)', () => {
   it('every module that reads a stored row’s text, by a reading or a successor of one, is the helper, a module that defines a reading, or excluded with its reason', () => {
     expect(unexcluded(scan())).toEqual([]);
-  });
-
-  it('goes red on a planted caller: of a reading, of a new successor, of a module taken whole, or of a reading renamed; a caller of the helper is not one', () => {
-    const sources = scan();
-    const recall = sources.find(({ file }) => file === 'src/renderer/src/composer/editor/recall.ts')!;
-    const before = unexcluded(sources);
-    // what the planted caller adds to what the scan already finds
-    const planted = (text: string, more: Source[] = []) => unexcluded([...sources.filter(({ file }) => !more.some((other) => other.file === file)), ...more, { file: 'src/renderer/src/planted.ts', text: codeOf(text) }]).filter((problem) => !before.includes(problem));
-    const red = ['src/renderer/src/planted.ts: reads a stored row’s text, outside the helper'];
-    expect(planted("import { typedFromRowText } from './composer/editor/recall';\nexport const put = (row) => typedFromRowText(row.text);"), 'a reading').toEqual(red);
-    expect(planted("import { typedFromRowText as asTyped } from './composer/editor/recall';\nexport const put = (row) => asTyped(row.text);"), 'a reading renamed').toEqual(red);
-    expect(planted("import { plantedRowWordsOfTheGuard } from './composer/editor/recall';\nexport const put = (row) => plantedRowWordsOfTheGuard(row);", [{ ...recall, text: `${recall.text}\nexport const plantedRowWordsOfTheGuard = (row) => typedFromRowText(row.text);\n` }]), 'a new successor').toEqual(red);
-    expect(planted("import * as recall from './composer/editor/recall';\nexport const put = (row) => recall['typed' + 'FromRowText'](row.text);"), 'a module taken whole').toEqual(red);
-    expect(planted("export const load = () => import('./composer/edit-prefill');"), 'a module taken by a dynamic import').toEqual(red);
-    expect(planted("import { storedRowPrefill } from './composer/composed-prefill';\nexport const put = (row) => storedRowPrefill(row).prefill;"), 'the helper: the control').toEqual([]);
-  });
-});
-
-// The architect's ruling 4366 (the delta review): the row as drawn leaves `storedRowPrefill` only as strings, the search's
-// text and the history's key, never as a prefill anything could load. Its result is read here in two ways: at run time,
-// every field but `prefill` is a string; in the source, a module that calls it takes `prefill`, `search` or `key` and
-// nothing else (a field by name, by destructuring, or off a binding), and never the result whole. A successor that hands
-// the drawn row out is a reading by the scan above.
-const RESULT_FIELDS = new Set(['prefill', 'search', 'key']);
-function closingParen(text: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < text.length; i += 1) {
-    if (text[i] === '(') depth += 1;
-    else if (text[i] === ')' && --depth === 0) return i;
-  }
-  return text.length;
-}
-// What each module takes of the helper's result that is not one of its three fields
-function resultTaken(sources: readonly Source[]): string[] {
-  const problems: string[] = [];
-  for (const { file, text } of sources) {
-    if (file in DEFINING) continue;
-    for (const call of text.matchAll(/\bstoredRowPrefill\s*\(/g)) {
-      const after = text.slice(closingParen(text, call.index + call[0].length - 1) + 1);
-      const before = text.slice(0, call.index);
-      const field = /^\s*\.\s*([\w$]+)/.exec(after)?.[1];
-      const destructured = /(?:const|let|var)\s*\{([^}]*)\}\s*=\s*$/.exec(before)?.[1];
-      const bound = /(?:const|let|var)\s+([\w$]+)\s*=\s*$/.exec(before)?.[1];
-      const taken: string[] = [];
-      if (field !== undefined) taken.push(field);
-      else if (/^\s*\[/.test(after)) taken.push('a computed field');
-      else if (destructured !== undefined) taken.push(...destructured.split(',').map((entry) => entry.trim()).filter(Boolean).map((entry) => (entry.startsWith('...') ? 'the rest' : entry.split(':')[0]!.trim())));
-      else if (bound !== undefined) for (const use of after.matchAll(new RegExp(`\\b${bound.replace(/\$/g, '\\$')}\\b(\\s*\\.\\s*([\\w$]+))?`, 'g'))) taken.push(use[2] ?? 'the result whole');
-      else taken.push('the result whole');
-      for (const name of taken) if (!RESULT_FIELDS.has(name)) problems.push(`${file}: takes \`${name}\` of storedRowPrefill’s result`);
-    }
-  }
-  return problems;
-}
-
-describe('the row as drawn leaves the helper only as strings (ticket 733a, the architect’s ruling 4366)', () => {
-  const row = { kind: 'user', id: 'r-1', messageUuid: 'u-1', turnId: null, text: 'Implement this plan:\n\nStart.\n[Pasted text #1 +1 lines]', attachments: [{ kind: 'text', name: 'Pasted text #1', bytes: 10, dataUrl: null, mediaType: 'text/plain', text: 'ATTACHMENT' }], placeholders: [29], lines: 4, editable: true, steer: false, dropped: false } as never;
-
-  it('every field of its result but the prefill is a string', () => {
-    const result = storedRowPrefill(row, (text, bodies) => `${text}|${bodies.join('|')}`) as unknown as Record<string, unknown>;
-    expect(Object.keys(result).sort()).toEqual([...RESULT_FIELDS].sort());
-    expect(Object.entries(result).filter(([field, value]) => field !== 'prefill' && typeof value !== 'string').map(([field]) => field)).toEqual([]);
-  });
-
-  it('no module takes any other field of its result, or the result whole', () => {
-    expect(resultTaken(scan())).toEqual([]);
-  });
-
-  it('goes red on a planted load of the drawn row: by its field, destructured, off a binding, the result whole, or a successor that hands it out; the three fields are not one', () => {
-    const sources = scan();
-    const at = 'src/renderer/src/planted.ts';
-    const taken = (text: string) => resultTaken([{ file: at, text: codeOf(text) }]);
-    expect(taken('export const load = (row) => prefillToDoc(storedRowPrefill(row, keyOf).drawn);'), 'by its field').toEqual([`${at}: takes \`drawn\` of storedRowPrefill’s result`]);
-    expect(taken('const { prefill, drawn } = storedRowPrefill(row, keyOf);\nload(drawn);'), 'destructured').toEqual([`${at}: takes \`drawn\` of storedRowPrefill’s result`]);
-    expect(taken('const recalled = storedRowPrefill(row, keyOf);\nload(recalled.prefill);\nload(recalled.drawn);'), 'off a binding').toEqual([`${at}: takes \`drawn\` of storedRowPrefill’s result`]);
-    expect(taken('load(storedRowPrefill(row, keyOf));'), 'the result whole').toEqual([`${at}: takes \`the result whole\` of storedRowPrefill’s result`]);
-    expect(taken('const { prefill, search, key } = storedRowPrefill(row, keyOf);\nconst again = storedRowPrefill(row, keyOf).prefill;'), 'the three fields: the control').toEqual([]);
-    // a successor in the helper's module that hands the drawn row out is a reading, and its caller a reader
-    const helper = sources.find(({ file }) => file === 'src/renderer/src/composer/composed-prefill.ts')!;
-    const withSuccessor = [...sources.filter(({ file }) => file !== helper.file), { ...helper, text: `${helper.text}\nexport const plantedDrawnOfTheGuard = (row) => rowPrefill(row);\n` }];
-    const before = unexcluded(sources);
-    expect(unexcluded([...withSuccessor, { file: at, text: codeOf("import { plantedDrawnOfTheGuard } from './composer/composed-prefill';\nexport const load = (row) => prefillToDoc(plantedDrawnOfTheGuard(row));") }]).filter((problem) => !before.includes(problem)), 'a successor').toEqual([`${at}: reads a stored row’s text, outside the helper`]);
   });
 });

@@ -96,12 +96,12 @@ function ProjectName({ project, detail }: { project: ProjectRecord; detail: stri
 }
 
 // Every project the index lists, most recently active first: the sidebar's level-one order (`projectsByRecency`).
-export function recentProjects({ records, digests, projects }: { records: ReadonlyMap<AppSessionId, SessionRecord>; digests: ReadonlyMap<AppSessionId, SessionDigest>; projects: readonly ProjectRecord[]; rows?: unknown }): ProjectRecord[] {
+function recentProjects({ records, digests, projects }: { records: ReadonlyMap<AppSessionId, SessionRecord>; digests: ReadonlyMap<AppSessionId, SessionDigest>; projects: readonly ProjectRecord[]; rows?: unknown }): ProjectRecord[] {
   return projectsByRecency(records, digests, projects);
 }
 
 // Codex's search over a project: its name, its folder and its path (app-primary:154181-154183).
-export function matchesProject(project: ProjectRecord, query: string): boolean {
+function matchesProject(project: ProjectRecord, query: string): boolean {
   const q = query.trim().toLowerCase();
   return q === '' || project.name.toLowerCase().includes(q) || project.directory.toLowerCase().includes(q);
 }

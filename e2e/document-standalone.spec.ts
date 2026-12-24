@@ -2,13 +2,13 @@
 // MAWS_HARNESS=0 per launch): a document opened with no session shown, a tab of the home space, offers
 // a new comment card whose session comes from the artifact itself (H's owner-start policy). A document a session made
 // (the recorded `maws` session replayed through C3's replay transport, the host's real tool server creating it) takes
-// that session: Comment opens P2's card naming it, Side thread chosen, nothing started. The owner's own document in no
-// Space has no context: Comment shows the card's notice saying so, and Close withdraws the comment's mark. Captures:
-// `standalone-card-own-session`, `standalone-card-no-context`. No engine runs; every scratch directory is the case's own.
+// that session: Comment opens P2's card naming it, Side thread chosen, nothing started. Capture:
+// `standalone-card-own-session`. No engine runs; every scratch directory is the case's own. A document with no session
+// context is the renderer's (src/renderer/src/tools/document/comment-session.test.tsx), Start without trusting too.
 // P3-F F4 (c26, the owner's E1 mark): the owner's document in a Space linked to an untrusted folder. Comment starts a
 // session there, which meets the trust card; the notice asks in the card's place, naming the folder, with Trust and
-// start and Start without trusting and the comment's mark kept, and the owner's answer starts that session (C10's replay
-// seam: the trust bootstrap's recording first for Trust and start, then a no-turn journal on the direct route), the card
+// start and Start without trusting and the comment's mark kept, and Trust and start starts that session (C10's replay
+// seam: the trust bootstrap's recording first, then a no-turn journal on the direct route), the card
 // then opening on the same passage with Send to main chosen. Capture: `standalone-card-trust`.
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
@@ -27,9 +27,6 @@ test.describe.configure({ timeout: 120_000 });
 
 const ARTIFACTS = `${PASS3}/p1-maws-artifacts.jsonl`;
 const QUOTE = 'scheduled for Friday';
-// H's words for an artifact with no session context (src/renderer/src/artifacts/session-context.ts, NO_SESSION_CONTEXT;
-// the renderer module is not imported here, its stores being the window's)
-const NO_SESSION_CONTEXT = 'Put this artifact in a Space linked to a folder to start a session for it';
 
 // The document from the library, in an `artifact` main tab of the home space (no session is shown): no chat is on screen.
 async function openAsTab(s: Scene, title: string, artifactId: string): Promise<Locator> {
@@ -159,99 +156,70 @@ test('a document a session made, opened as its own tab with no session shown: Co
   }
 });
 
-test('the owner’s document in no Space, opened as its own tab: Comment shows the card saying why, and Close withdraws the comment', async () => {
-  await scene({ titles: ['P3-F1: no context'], label: 'f1-no-context' }, async (s) => {
-    const { artifact } = value(await invoke(s.page, 'artifacts.create', { kind: 'document', title: 'Owner notes' }));
-    const tab = await openAsTab(s, 'Owner notes', artifact.id);
-    const text = tab.locator('.ds-doc .ProseMirror');
-    await text.click();
-    await s.page.keyboard.type('The review is scheduled for Friday.');
-    await expect(text.locator('p')).toHaveText(['The review is scheduled for Friday.']);
-    await select(text, QUOTE);
-    await comment(tab);
-
-    const notice = s.page.locator('[data-comment-context]');
-    await expect(notice).toBeVisible();
-    await expect(notice).toHaveAttribute('role', 'dialog');
-    await expect(notice).toHaveAttribute('data-comment-context', 'none');
-    await expect(notice).toContainText(NO_SESSION_CONTEXT);
-    await expect(s.page.locator('[data-comment-card]'), 'no composing card without a session').toHaveCount(0);
-    await expect(marks(text).filter({ hasText: QUOTE }), 'the passage shows as commented while the card says why').toHaveCount(1);
-    await test.info().attach('standalone-card-no-context', { body: await s.page.screenshot(), contentType: 'image/png' });
-
-    await notice.getByRole('button', { name: 'Close' }).click();
-    await expect(notice).toHaveCount(0);
-    await expect(marks(text), 'the unsent comment withdrawn with its mark').toHaveCount(0);
-  });
-});
-
 // P3-F F4: the trust bootstrap the replay seam hands Trust and start's first launch (as e2e/sessions.spec.ts's case does)
 const BOOTSTRAP = `${PASS3}/trust-bootstrap-recorded.jsonl`;
 
-for (const [answer, trust] of [['Trust and start', 'accepted'], ['Start without trusting', 'declined']] as const) {
-  test(`the owner’s document in a Space linked to an untrusted folder: Comment asks for trust in the card’s place, and ${answer} opens the card on the passage`, async () => {
-    const scratch = scratchProject({ titles: [`P3-F F4: ${answer}`], label: `f4-trust-${trust}` });
-    const before = process.env.MAWS_E2E_REPLAY_FIXTURES;
+test('the owner’s document in a Space linked to an untrusted folder: Comment asks for trust in the card’s place, and Trust and start opens the card on the passage', async () => {
+  const scratch = scratchProject({ titles: ['P3-F F4: Trust and start'], label: 'f4-trust-accepted' });
+  const before = process.env.MAWS_E2E_REPLAY_FIXTURES;
+  try {
+    // C10's replay seam (MAWS_E2E_REPLAY_FIXTURES, handed through the runner's environment as e2e/browser-comment.spec.ts
+    // hands it): each launch takes the next journal. The comment's session starts with no message, so its journal is
+    // the handshake alone; the trust bootstrap runs first.
+    const journals = join(scratch.root, 'journals');
+    mkdirSync(journals, { recursive: true });
+    const session = new SideJournal(randomUUID(), scratch.repo).write(journals, 'comment-session');
+    process.env.MAWS_E2E_REPLAY_FIXTURES = [BOOTSTRAP, session].join(',');
+    let s: Scene;
     try {
-      // C10's replay seam (MAWS_E2E_REPLAY_FIXTURES, handed through the runner's environment as e2e/browser-comment.spec.ts
-      // hands it): each launch takes the next journal. The comment's session starts with no message, so its journal is
-      // the handshake alone; Trust and start's bootstrap runs first.
-      const journals = join(scratch.root, 'journals');
-      mkdirSync(journals, { recursive: true });
-      const session = new SideJournal(randomUUID(), scratch.repo).write(journals, 'comment-session');
-      process.env.MAWS_E2E_REPLAY_FIXTURES = (trust === 'accepted' ? [BOOTSTRAP, session] : [session]).join(',');
-      let s: Scene;
-      try {
-        s = await launchScene(scratch);
-      } finally {
-        if (before === undefined) delete process.env.MAWS_E2E_REPLAY_FIXTURES;
-        else process.env.MAWS_E2E_REPLAY_FIXTURES = before;
-      }
-      try {
-        // the scratch config home has no `.claude.json`, so the folder is untrusted; new sessions take the direct route
-        // (the journal verifies direct, and no relay is asked)
-        value(await invoke(s.page, 'settings.set', { gateway: { defaultRoute: 'direct' } }));
-        const { space } = value(await invoke(s.page, 'spaces.create', { name: 'Untrusted folder', linkedDir: s.repo }));
-        const { artifact } = value(await invoke(s.page, 'artifacts.create', { kind: 'document', title: 'Space notes', spaceId: space.id }));
-        const tab = await openAsTab(s, 'Space notes', artifact.id);
-        const text = tab.locator('.ds-doc .ProseMirror');
-        await text.click();
-        await s.page.keyboard.type('The review is scheduled for Friday.');
-        await expect(text.locator('p')).toHaveText(['The review is scheduled for Friday.']);
-        await select(text, QUOTE);
-        await comment(tab);
-
-        const notice = s.page.locator('[data-comment-context]');
-        await expect(notice, 'the start met the trust card').toHaveAttribute('data-comment-context', 'trust', { timeout: 30_000 });
-        await expect(notice).toContainText(s.repo);
-        await expect(notice.getByRole('button', { name: 'Trust and start', exact: true })).toBeVisible();
-        await expect(notice.getByRole('button', { name: 'Start without trusting', exact: true })).toBeVisible();
-        await expect(notice.getByRole('button', { name: 'Open session' }), 'answered here, not in another session').toHaveCount(0);
-        await expect(s.page.locator('[data-comment-card]')).toHaveCount(0);
-        await expect(marks(text).filter({ hasText: QUOTE }), 'the comment’s mark kept while the card asks').toHaveCount(1);
-        if (trust === 'accepted') await test.info().attach('standalone-card-trust', { body: await s.page.screenshot(), contentType: 'image/png' });
-
-        await notice.getByRole('button', { name: answer, exact: true }).click();
-        const card = s.page.locator('[data-comment-card]');
-        await expect(card, 'the card opens once the session is ready').toBeVisible({ timeout: 60_000 });
-        await expect(notice).toHaveCount(0);
-        await expect(card).toHaveAttribute('data-anchor-kind', 'artifact-comment');
-        await expect(card).toHaveAttribute('data-anchor-locator', QUOTE);
-        await expect(card.getByRole('checkbox', { name: 'Send to main' }), 'UX wave U5a: the surface asked for main').toBeChecked();
-        await expect(marks(text).filter({ hasText: QUOTE }), 'on the same passage, one mark').toHaveCount(1);
-        const started = bareOf((await card.locator('[data-card-parent]').getAttribute('data-card-parent'))!) as AppSessionId; // P5 O6 M2: the journal is the bare id's
-        // the owner's answer reached the engine as the composer's card sends it: attested on Trust and start, absent without
-        const initialize = s.journal(started).find((row) => row.direction === 'out' && (row.frame as { request?: { subtype?: string } }).request?.subtype === 'initialize');
-        const attested = (initialize?.frame as { request?: { workspaceTrust?: unknown } } | undefined)?.request?.workspaceTrust;
-        if (trust === 'accepted') expect(attested).toEqual({ accepted: true, directory: s.repo });
-        else expect(attested).toBeUndefined();
-      } catch (error) {
-        await s.maws.cleanup();
-        throw error;
-      }
-      await closeScene(s);
+      s = await launchScene(scratch);
     } finally {
-      rmSync(scratch.root, { recursive: true, force: true });
+      if (before === undefined) delete process.env.MAWS_E2E_REPLAY_FIXTURES;
+      else process.env.MAWS_E2E_REPLAY_FIXTURES = before;
     }
-  });
-}
+    try {
+      // the scratch config home has no `.claude.json`, so the folder is untrusted; new sessions take the direct route
+      // (the journal verifies direct, and no relay is asked)
+      value(await invoke(s.page, 'settings.set', { gateway: { defaultRoute: 'direct' } }));
+      const { space } = value(await invoke(s.page, 'spaces.create', { name: 'Untrusted folder', linkedDir: s.repo }));
+      const { artifact } = value(await invoke(s.page, 'artifacts.create', { kind: 'document', title: 'Space notes', spaceId: space.id }));
+      const tab = await openAsTab(s, 'Space notes', artifact.id);
+      const text = tab.locator('.ds-doc .ProseMirror');
+      await text.click();
+      await s.page.keyboard.type('The review is scheduled for Friday.');
+      await expect(text.locator('p')).toHaveText(['The review is scheduled for Friday.']);
+      await select(text, QUOTE);
+      await comment(tab);
+
+      const notice = s.page.locator('[data-comment-context]');
+      await expect(notice, 'the start met the trust card').toHaveAttribute('data-comment-context', 'trust', { timeout: 30_000 });
+      await expect(notice).toContainText(s.repo);
+      await expect(notice.getByRole('button', { name: 'Trust and start', exact: true })).toBeVisible();
+      await expect(notice.getByRole('button', { name: 'Start without trusting', exact: true })).toBeVisible();
+      await expect(notice.getByRole('button', { name: 'Open session' }), 'answered here, not in another session').toHaveCount(0);
+      await expect(s.page.locator('[data-comment-card]')).toHaveCount(0);
+      await expect(marks(text).filter({ hasText: QUOTE }), 'the comment’s mark kept while the card asks').toHaveCount(1);
+      await test.info().attach('standalone-card-trust', { body: await s.page.screenshot(), contentType: 'image/png' });
+
+      await notice.getByRole('button', { name: 'Trust and start', exact: true }).click();
+      const card = s.page.locator('[data-comment-card]');
+      await expect(card, 'the card opens once the session is ready').toBeVisible({ timeout: 60_000 });
+      await expect(notice).toHaveCount(0);
+      await expect(card).toHaveAttribute('data-anchor-kind', 'artifact-comment');
+      await expect(card).toHaveAttribute('data-anchor-locator', QUOTE);
+      await expect(card.getByRole('checkbox', { name: 'Send to main' }), 'UX wave U5a: the surface asked for main').toBeChecked();
+      await expect(marks(text).filter({ hasText: QUOTE }), 'on the same passage, one mark').toHaveCount(1);
+      const started = bareOf((await card.locator('[data-card-parent]').getAttribute('data-card-parent'))!) as AppSessionId; // P5 O6 M2: the journal is the bare id's
+      // the owner's answer reached the engine as the composer's card sends it: attested
+      const initialize = s.journal(started).find((row) => row.direction === 'out' && (row.frame as { request?: { subtype?: string } }).request?.subtype === 'initialize');
+      const attested = (initialize?.frame as { request?: { workspaceTrust?: unknown } } | undefined)?.request?.workspaceTrust;
+      expect(attested).toEqual({ accepted: true, directory: s.repo });
+    } catch (error) {
+      await s.maws.cleanup();
+      throw error;
+    }
+    await closeScene(s);
+  } finally {
+    rmSync(scratch.root, { recursive: true, force: true });
+  }
+});

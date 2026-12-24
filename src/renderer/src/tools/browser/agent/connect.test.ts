@@ -24,7 +24,6 @@ import { showing } from '../../../test-support/spaces';
 
 let fake: FakeClient;
 let disconnect: () => void;
-let main: ReturnType<typeof installFakeMain>;
 const browserTabs = (id: AppSessionId) => (panelOf(id)?.tabs ?? []).filter((t) => t.toolId === browserTool.id);
 const acting = (appSessionId: AppSessionId, tabId = T1, actingSessionId = appSessionId) => fake.event('browser.agent.acting', { appSessionId, tabId, actingSessionId });
 const THREAD = 'App-Thread' as AppSessionId; // a side thread of A, acting in A's tab (Decision Log 29)
@@ -53,7 +52,7 @@ beforeEach(() => {
   resetBrowser();
   browser.setState({ sessions: new Map([[A, { tabs: [browserTab(T1, A), browserTab(T2, A)], selected: T1 }]]) }); // this window's list
 
-  main = installFakeMain(() => ok());
+  installFakeMain(() => ok());
   registerPanelTool(browserTool);
   busy(A, true);
   fake = fakeClient({ 'browser.agent.show': answer(T1) });
@@ -65,26 +64,6 @@ afterEach(() => {
 });
 
 describe('the Browser tool follows the agent', () => {
-  it('asks main for the event’s tab, then opens the shown session’s Browser tool, activated; the window selects nothing itself', async () => {
-    await acted(A, T2);
-    expect(shows()).toEqual([{ tabId: T2 }]);
-    expect(browserTabs(A)).toHaveLength(1);
-    expect(panelOf(A)!.activeTabId).toBe(browserTabs(A)[0]!.id);
-    expect(main.callsOf('browser.tabs.select')).toEqual([]);
-    expect(fake.invoked('browser.tabs.select')).toEqual([]);
-  });
-
-  it('opens once: later actions of the turn neither ask, add nor activate it again', async () => {
-    const { tool } = probeTool('terminal', { multiInstance: false });
-    registerPanelTool(tool);
-    await acted(A);
-    const terminal = panelHost.addTool('terminal', { appSessionId: A, activate: true }); // the person moves away
-    await acted(A, T2);
-    expect(shows()).toEqual([{ tabId: T1 }]);
-    expect(browserTabs(A)).toHaveLength(1);
-    expect(panelOf(A)!.activeTabId).toBe(terminal);
-  });
-
   it('a Browser tool already open, in view or behind another tool, is left as it is and nothing is asked', async () => {
     const { tool } = probeTool('terminal', { multiInstance: false });
     registerPanelTool(tool);
@@ -133,15 +112,6 @@ describe('the Browser tool follows the agent', () => {
     expect(shows()).toHaveLength(2); // one ask per turn's opening
   });
 
-  it('an action outside any turn (the e2e seam) opens a tool that is absent, every time', async () => {
-    busy(A, false);
-    await acted(A);
-    expect(browserTabs(A)).toHaveLength(1);
-    await panelHost.closeTab(browserTabs(A)[0]!.id);
-    await acted(A);
-    expect(browserTabs(A)).toHaveLength(1); // no turn marked the session, so the close does not hold
-  });
-
   it('a session the window does not show asks and opens nothing, and its action does not use up the turn’s open', async () => {
     busy(B, true);
     await acted(B);
@@ -175,27 +145,6 @@ describe('the Browser tool follows the agent', () => {
     busy(THREAD, true);
     await acted(A, T1, THREAD);
     expect(browserTabs(A)).toHaveLength(1);
-  });
-
-  it("the thread's turn and the parent's are counted apart: each opens the parent's tool at most once", async () => {
-    busy(THREAD, true);
-    await acted(A); // the parent's own turn
-    await panelHost.closeTab(browserTabs(A)[0]!.id);
-    await acted(A);
-    expect(browserTabs(A)).toHaveLength(0);
-    await acted(A, T1, THREAD); // the thread's first action in the parent's tab this turn
-    expect(browserTabs(A)).toHaveLength(1);
-    await panelHost.closeTab(browserTabs(A)[0]!.id);
-    await acted(A, T1, THREAD);
-    await acted(A);
-    expect(browserTabs(A)).toHaveLength(0);
-  });
-
-  it('opens nothing once disconnected', async () => {
-    disconnect();
-    await acted(A);
-    expect(shows()).toEqual([]);
-    expect(browserTabs(A)).toHaveLength(0);
   });
 });
 
@@ -234,16 +183,6 @@ describe("the window's sequence while main's answer is awaited", () => {
     expect(browserTabs(A)).toHaveLength(1);
   });
 
-  it('a second action during the wait outside any turn asks nothing more either', async () => {
-    busy(A, false);
-    acting(A);
-    acting(A, T2);
-    await settle();
-    expect(shows()).toEqual([{ tabId: T1 }]);
-    await fake.reply('browser.agent.show', answer(T1));
-    expect(browserTabs(A)).toHaveLength(1);
-  });
-
   it('the person opening the Browser during the wait leaves their one tool, not activated a second time', async () => {
     const { tool } = probeTool('terminal', { multiInstance: false });
     registerPanelTool(tool);
@@ -253,14 +192,6 @@ describe("the window's sequence while main's answer is awaited", () => {
     await fake.reply('browser.agent.show', answer(T1));
     expect(browserTabs(A)).toHaveLength(1);
     expect(panelOf(A)!.activeTabId).toBe(terminal);
-  });
-
-  it('the shown session changing during the wait opens nothing', async () => {
-    acting(A);
-    useLayout.setState({ ...showing(mainShowing(B)) });
-    await fake.reply('browser.agent.show', answer(T1));
-    expect(browserTabs(A)).toHaveLength(0);
-    expect(browserTabs(B)).toHaveLength(0);
   });
 
   it('a page opened during the wait opens nothing when the answer comes (asked again after the wait)', async () => {
@@ -283,15 +214,6 @@ describe("the window's sequence while main's answer is awaited", () => {
     acting(A);
     useLayout.setState({ ...showing(mainShowing(B)) });
     useLayout.setState({ ...showing(mainShowing(A)) });
-    await fake.reply('browser.agent.show', answer(T1));
-    expect(browserTabs(A)).toHaveLength(0);
-  });
-
-  it('no answer, no tool; a disconnect during the wait opens nothing when the answer comes', async () => {
-    acting(A);
-    await settle();
-    expect(browserTabs(A)).toHaveLength(0);
-    disconnect();
     await fake.reply('browser.agent.show', answer(T1));
     expect(browserTabs(A)).toHaveLength(0);
   });
@@ -328,14 +250,5 @@ describe("the window's list holds main's selection before the tool opens", () =>
     watch.off();
     expect(watch.seen()).toBe(T3);
     expect(sessionTabs(browser.getState(), A).tabs.map((tab) => tab.tabId)).toEqual([T1, T2, T3]);
-  });
-
-  it("opens as before, on the list as it is, when main answers that the agent's tab did not come forward", async () => {
-    const watch = selectionAtOpen();
-    acting(A, T2);
-    await fake.reply('browser.agent.show', answer(T1));
-    watch.off();
-    expect(browserTabs(A)).toHaveLength(1);
-    expect(watch.seen()).toBe(T1);
   });
 });

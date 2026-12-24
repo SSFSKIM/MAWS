@@ -10,7 +10,7 @@ import type { WarmTarget } from './code-plugin';
 import { findBusy } from './find-busy';
 
 /** The languages warmed, in order: the ones sessions show most. */
-export const WARM_LANGUAGES = ['typescript', 'tsx', 'javascript', 'python', 'shellscript', 'json', 'diff', 'markdown', 'yaml'] as const;
+const WARM_LANGUAGES = ['typescript', 'tsx', 'javascript', 'python', 'shellscript', 'json', 'diff', 'markdown', 'yaml'] as const;
 /** The idle time a step needs before it runs. */
 export const MIN_IDLE_MS = 25;
 /** How long after the page is first visible and painted warming begins. */

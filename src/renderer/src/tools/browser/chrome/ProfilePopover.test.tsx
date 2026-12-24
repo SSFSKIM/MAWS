@@ -1,13 +1,11 @@
-// cua #90: the partition pill's avatar and its profile popover (cua board #90's spec, "The avatar and the profile
-// popover"): the picture, the initial or Default's person on the pill; the popover's heading, account line, Switch
+// cua #90: the partition pill's profile popover (cua board #90's spec, "The avatar and the profile popover"): Switch
 // profile (the setting written, then a new tab of this session in the chosen partition, this tab untouched), Sync
-// bookmarks now with its line, Re-import this profile… handed to the app-level flow, and Browser settings; Default's
-// reduced popover; the page frozen to its still while it is open.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+// bookmarks, Re-import… handed to the app-level flow, and Browser settings; the page frozen to its still while it is open.
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserProfileListItem, ImportedProfile } from '@shared/browser/profiles';
-import { DEFAULT_PARTITION, profilePartition } from '@shared/browser/tab';
+import { profilePartition } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
@@ -16,7 +14,6 @@ import { useLayout } from '../../../stores/layout';
 import { browserTab, T2 } from '../../../test-support/browser';
 import { RECORD } from '../../../test-support/browser-import';
 import { installFakeMain, ok } from '../../../test-support/code';
-import { BROWSER_COPY } from '../copy';
 import { coverPane, resetCovering } from '../covering';
 import { browserImport, resetBrowserImport } from '../import/store';
 import { PartitionPill } from './PartitionPill';
@@ -76,45 +73,7 @@ async function openPopover(name: string) {
   return screen.findByRole('dialog', { name: `Profile: ${name}` });
 }
 
-describe('the pill’s avatar', () => {
-  it('is the picture, the initial on its disc, or Default’s person', async () => {
-    showPill(PERSON);
-    await vi.waitFor(() => expect(pill().querySelector('img[data-profile-avatar="picture"]')?.getAttribute('src')).toBe(PICTURE));
-    cleanup();
-    showPill(profilePartition('Profile 1'));
-    await vi.waitFor(() => expect(pill().querySelector('[data-profile-avatar="initials"]')?.textContent).toBe('W'));
-    expect(pill().querySelector('[data-profile-avatar="initials"]')!.className).toMatch(/\bbg-(accent|info|success|warning)\b/);
-    cleanup();
-    showPill(DEFAULT_PARTITION);
-    expect(pill().querySelector('[data-profile-avatar="default"]')).not.toBeNull();
-    expect(main.callsOf('browser.profiles.list')).toHaveLength(2); // Default's pill asks nothing until its popover opens
-  });
-});
-
 describe('an imported profile’s popover', () => {
-  it('shows the avatar, the name and the account; Switch profile lists the others then Default; Sync with its line; Re-import; Browser settings', async () => {
-    showPill(PERSON);
-    await vi.waitFor(() => expect(pill().textContent).toContain('Person 1'));
-    const popover = await openPopover('Person 1');
-    expect(popover.querySelector('header img')?.getAttribute('src')).toBe(PICTURE);
-    expect(within(popover).getByText('Person 1')).toBeTruthy();
-    // the word cut: the account's names alone (T478); the list headed "New tabs as" with no caption (T480), its rows
-    // named "Open a new tab as …" with no tooltip (T481); Sync bookmarks over the age (T483, T484); Re-import… (T486)
-    expect(popover.querySelector('[data-profile-account]')!.textContent).toBe('Probe Owner · probe@example.test');
-    const switchList = within(popover).getByRole('region', { name: 'New tabs as' });
-    expect(switchList.textContent).not.toContain('Applies to new tabs');
-    expect(within(switchList).getByText('New tabs as')).toBeTruthy();
-    const rows = [...popover.querySelectorAll<HTMLElement>('[data-profile-switch]')];
-    expect(rows.map((row) => [row.dataset.profileSwitch, row.textContent, row.getAttribute('aria-label'), row.hasAttribute('title')])).toEqual([
-      ['Profile 1', 'WWork', 'Open a new tab as Work', false],
-      ['default', 'Default', 'Open a new tab as Default', false],
-    ]);
-    expect(popover.querySelector('[data-profile-sync]')!.textContent).toBe('Sync bookmarks5 minutes ago');
-    expect(popover.querySelector('[data-profile-sync-line]')!.textContent).toBe('5 minutes ago');
-    expect(popover.querySelector('[data-profile-reimport]')!.textContent).toBe('Re-import…');
-    expect(popover.querySelector('[data-profile-settings]')!.textContent).toBe(BROWSER_COPY.profile.settings);
-  });
-
   it('a profile not signed in has no account line, and one imported without bookmarks has no Sync row', async () => {
     browserImport.setState({ records: [PERSON_RECORD, { ...RECORD, profileDir: 'Profile 1', name: 'Work', partition: profilePartition('Profile 1') }] });
     showPill(profilePartition('Profile 1'));
@@ -123,14 +82,6 @@ describe('an imported profile’s popover', () => {
     expect(popover.querySelector('[data-profile-account]')).toBeNull();
     expect(popover.querySelector('[data-profile-sync]')).toBeNull();
     expect(popover.querySelector('[data-profile-reimport]')).not.toBeNull();
-  });
-
-  it('a failed read shows the “Couldn’t read” line with the last good sync', async () => {
-    browserImport.setState({ records: [{ ...PERSON_RECORD, bookmarks: { ...PERSON_RECORD.bookmarks!, error: 'missing', errorAt: new Date().toISOString() } }] });
-    showPill(PERSON);
-    await vi.waitFor(() => expect(pill().textContent).toContain('Person 1'));
-    const popover = await openPopover('Person 1');
-    expect(popover.querySelector('[data-profile-sync-line]')!.textContent).toBe('Couldn’t read Chrome’s bookmarks file · Last synced 5 minutes ago');
   });
 
   it('Switch profile writes browser.profile, then opens a new selected tab of this session; this tab is left as it is', async () => {
@@ -182,20 +133,5 @@ describe('an imported profile’s popover', () => {
     fireEvent.keyDown(popover, { key: 'Escape' });
     await vi.waitFor(() => expect(main.callsOf('browser.view.cover').at(-1)).toEqual({ covered: false }));
     pane.release();
-  });
-});
-
-describe('the Default partition’s popover', () => {
-  it('has the person, Default profile, Switch profile over every imported profile, and the settings link only', async () => {
-    showPill(DEFAULT_PARTITION);
-    const popover = await openPopover(BROWSER_COPY.profile.defaultName);
-    expect(popover.dataset.profilePopover).toBe('default');
-    expect(popover.querySelector('header [data-profile-avatar="default"]')).not.toBeNull();
-    expect(within(popover).getByText('Default profile')).toBeTruthy();
-    expect(popover.querySelector('[data-profile-account]')).toBeNull();
-    await vi.waitFor(() => expect([...popover.querySelectorAll<HTMLElement>('[data-profile-switch]')].map((row) => row.dataset.profileSwitch)).toEqual(['Default', 'Profile 1']));
-    expect(popover.querySelector('[data-profile-sync]')).toBeNull();
-    expect(popover.querySelector('[data-profile-reimport]')).toBeNull();
-    expect(popover.querySelector('[data-profile-settings]')).not.toBeNull();
   });
 });

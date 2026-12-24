@@ -7,7 +7,7 @@ doperpowers pull request #968, the set's version 12 (the hosted store's H6, dope
 task kept`, of which MAWS reads nothing yet; after B9's version 11, B10's 10 and B8's 8 and 9). The gate's runners have no sminos to read it from. Its own `README.md` says what each
 file is. MAWS's model of the board (`src/shared/task-board/model.ts`), the check of a door line
 (`src/shared/task-board/lines.ts`) and the test's stand-in for the board's verbs (`test/support/fake-sminos-board.mjs`)
-are held to it by tests that walk its directories (`src/shared/task-board/*.test.ts`,
+are held to it by tests that read its files (`src/shared/task-board/*.test.ts`,
 `test/support/fake-sminos-board.test.ts`); the live rigs read the notice by its grammar's own pattern
 (`test/support/task-notice.ts`); `src/shared/task-board/pin.test.ts` recomputes its digest and fails if one byte of it
 moves.

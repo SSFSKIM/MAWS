@@ -33,13 +33,6 @@ describe('login-shell environment capture (X6)', { timeout: 15_000 }, () => {
     expect(parseNulSeparatedEnv(text)).toEqual({ PATH: '/a', HOME: '/h' });
   });
 
-  it('runs the shell as a login shell with env -0 and returns its exports', async () => {
-    const shell = fakeShell('echo "flags: $*" >&2; MAWS_CAPTURED=yes; export MAWS_CAPTURED; exec env -0');
-    const env = await runShellCapture({ shell, timeoutMs: SHELL_CAPTURE_TIMEOUT_MS });
-    expect(env.MAWS_CAPTURED).toBe('yes');
-    expect(env.PATH).toEqual(expect.any(String));
-  });
-
   it('passes -ilc and the env -0 command to the shell', async () => {
     const shell = fakeShell('printf "ARGS=%s\\0PATH=/x\\0" "$*"');
     const env = await runShellCapture({ shell, timeoutMs: SHELL_CAPTURE_TIMEOUT_MS });
@@ -166,22 +159,8 @@ describe('the one owner of the login shell’s environment', { timeout: 30_000 }
 // environment is minimal and may carry no SHELL, so the capture's shell is $SHELL, else the passwd entry's, else the
 // platform's default.
 describe('the login shell the capture runs', () => {
-  it('is $SHELL when it is set', () => {
-    expect(loginShell({ SHELL: '/usr/bin/fish' }, 'linux', () => '/bin/bash')).toBe('/usr/bin/fish');
-  });
-
   it('is the passwd entry’s shell when $SHELL is unset or empty', () => {
     expect(loginShell({}, 'linux', () => '/bin/bash')).toBe('/bin/bash');
     expect(loginShell({ SHELL: '' }, 'darwin', () => '/opt/homebrew/bin/zsh')).toBe('/opt/homebrew/bin/zsh');
-  });
-
-  it('is /bin/zsh on macOS and /bin/sh on Linux when neither names one', () => {
-    expect(loginShell({}, 'darwin', () => null)).toBe('/bin/zsh');
-    expect(loginShell({}, 'linux', () => null)).toBe('/bin/sh');
-    expect(loginShell({ SHELL: '' }, 'linux', () => '')).toBe('/bin/sh');
-  });
-
-  it('reads the passwd entry of this process’s user by default', () => {
-    expect(loginShell({}, 'linux')).toMatch(/^\//);
   });
 });

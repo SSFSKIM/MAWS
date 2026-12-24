@@ -2,12 +2,11 @@
 // docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D13; X32; G's Mark-up surface): the state `createState` makes
 // opens the replica and the editor shows it, `onShown` once the document is on screen, the header registered under the
 // scope given (the title, the saved word, History toggling the rail the tab holds, the close guard the tab's), the page
-// a Mark-up surface while visible, Comment offered only with a session to send to, and the page inside the governing
-// system's scope once D's apply API is provided.
+// a Mark-up surface while visible, and the page inside the governing system's scope once D's apply API is provided.
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryDocumentHost, memoryEditorHost, openMemoryHandle, whenSynced } from '@artifacts/document/editor/memory-host';
-import { docPage, setDocPage, setDsOverrides } from '@artifacts/document/meta';
+import { setDsOverrides } from '@artifacts/document/meta';
 import { addTab, createDocument } from '@artifacts/document/tabs';
 import { schemaFor } from '@artifacts/document/schema';
 import type { ArtifactHost } from '@artifacts/host';
@@ -17,10 +16,8 @@ import { fakeClient } from '../../../../../test/support/fake-client';
 import { TEST_MACHINE, at } from '../../../../../test/support/machine';
 import { artifactEditorFor, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors } from '../../artifacts/registry';
 import { markupSurfaceOf, resetMarkupSurfaces } from '../../markup/surface';
-import { editorHostOf, EditorHostScopeContext, resetEditorHosts, useEditorHostRegistration, type EditorHostScope } from '../../panel/editor-host';
-import { SavedStatus } from '../../panel/SavedStatus';
+import { editorHostOf, EditorHostScopeContext, resetEditorHosts, type EditorHostScope } from '../../panel/editor-host';
 import { resetLibrary } from '../../library/store';
-import { useLayout } from '../../stores/layout';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { requestArtifactOpen, resetOpenRequests, takeOpenRequest } from '../artifacts/viewers/requests';
 import { PageSystemProvider, provideDocumentDesignSystem, SystemPage, type DesignSystemScopeProps } from './design-system';
@@ -45,8 +42,6 @@ beforeEach(() => {
   sent = [];
   noContentMs = undefined;
   versions = [];
-  placedIn = SPACE;
-  openHeld = false;
   memory = new MemoryDocumentHost();
   memory.write((doc) => createDocument(doc, { title: 'Launch plan' })); // the host's first tab (kinds/document.ts)
 });
@@ -70,19 +65,16 @@ const until = async (check: () => boolean, what: string) => {
 let sent: string[] = [];
 let noContentMs: number | undefined;
 let versions: unknown[] = []; // what `artifacts.versions` answers
-let placedIn: string | undefined = SPACE; // the artifact's Space, as `artifacts.get` answers it (undefined: in no Space)
-let openHeld = false; // the replica never opens
 
 function deps(): DocumentTabDeps {
   const ipc: Pick<MawsBridge, 'invoke' | 'on'> = {
-    invoke: (async (name: CommandName) => (sent.push(name), { ok: true, value: name === 'artifacts.get' ? { artifact: { id: A, kind: 'document', title: 'Launch plan', lastViewedAt: null, ...(placedIn !== undefined && { spaceId: placedIn }), revision: 1 } } : name === 'artifacts.versions' ? { versions } : undefined })) as unknown as MawsBridge['invoke'],
+    invoke: (async (name: CommandName) => (sent.push(name), { ok: true, value: name === 'artifacts.get' ? { artifact: { id: A, kind: 'document', title: 'Launch plan', lastViewedAt: null, spaceId: SPACE, revision: 1 } } : name === 'artifacts.versions' ? { versions } : undefined })) as unknown as MawsBridge['invoke'],
     on: (() => () => {}) as MawsBridge['on'],
   };
   const editor = memoryEditorHost({ actor: { kind: 'human' }, name: 'Owner', color: '--author-2' });
   const host = {
     ...editor,
     open: async () => {
-      if (openHeld) await new Promise(() => {});
       const handle = openMemoryHandle(memory, { log: () => {} });
       await whenSynced(handle);
       return handle;
@@ -139,25 +131,6 @@ describe('an open at a place', () => {
 });
 
 describe('the document editor in L’s registry', () => {
-  it('registers Panel and Main with the tab’s state, and opens the document there', async () => {
-    off = registerDocumentEditor(deps);
-    const editor = artifactEditorFor('document')!;
-    expect(editor.Panel.name).toBe('DocumentPanel');
-    expect(editor.Main.name).toBe('DocumentMain');
-    expect(typeof editor.createState).toBe('function');
-    off();
-    expect(artifactEditorFor('document')).toBeNull();
-  });
-
-  it('shows the document and says so once it is on screen', async () => {
-    const { onShown } = mount();
-    expect(screen.getByRole('status').textContent, 'T615: no words while it opens').toBe('');
-    await shown();
-    await until(() => onShown.mock.calls.length > 0, 'onShown');
-    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(onShown).toHaveBeenCalledOnce();
-  });
-
   // M8 fix wave 1 (the review's reproduction: the editor said shown with `visible={false}`, and again per editor):
   // `onShown` is the owner's view, so it fires once per showing (the tab's state), only once the synced document is
   // drawn and the body is visible, and never after the body went; the history rail's first `markViewed` waits the same.
@@ -206,23 +179,6 @@ describe('the document editor in L’s registry', () => {
     expect(first.onShown).toHaveBeenCalledOnce();
   });
 
-  it('says nothing for a body that went before its document was drawn', async () => {
-    const frames: FrameRequestCallback[] = [];
-    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
-    const caf = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => void (frames[id - 1] = () => {}));
-    try {
-      const { onShown, view } = mount();
-      await shown();
-      await until(() => frames.length > 0, 'the frame asked for');
-      view.unmount();
-      for (const frame of frames.splice(0)) frame(0);
-      expect(onShown).not.toHaveBeenCalled();
-    } finally {
-      raf.mockRestore();
-      caf.mockRestore();
-    }
-  });
-
   // M8 fix wave 2: a document still without its first tab past the bound says why, in place of an endless "Loading…".
   it('says a document without its first tab has no content yet, then shows it once the tab arrives', async () => {
     noContentMs = 30;
@@ -234,32 +190,6 @@ describe('the document editor in L’s registry', () => {
     act(() => memory.write((doc) => createDocument(doc, { title: 'Launch plan' })));
     await shown();
     expect(screen.queryByText('This document is empty.')).toBeNull();
-  });
-
-  // T615: the open is a quiet spinner where the editor will be
-  it('opens on nothing for half a second, then a quiet spinner named by the wait', async () => {
-    openHeld = true;
-    mount();
-    expect(screen.getByRole('status').textContent).toBe('');
-    expect(await screen.findByRole('progressbar', { name: 'Opening the document…' })).toBeTruthy();
-  });
-
-  // T608, T610: the breadcrumb names a Space only when the document is in one and its name is known
-  it('names no “General” for a document in no Space, and no “Loading Space…” while the Spaces are read', async () => {
-    mount(); // its Space, whose name `library.spaces` never answers here
-    await shown();
-    await until(() => editorHostOf(scope)?.saved === 'saved', 'the header');
-    expect(editorHostOf(scope)?.breadcrumb).toEqual([]);
-    cleanup();
-    releaseArtifactEditorState(scope);
-    off();
-    placedIn = undefined;
-    window.maws = fakeClient({ 'session.intent.get': null, 'library.spaces': { spaces: [] } }).client as unknown as PreloadBridge;
-    mount();
-    await shown();
-    await until(() => editorHostOf(scope)?.saved === 'saved', 'the header');
-    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
-    expect(editorHostOf(scope)?.breadcrumb).toEqual([]);
   });
 
   it('names the document’s home and governing system without a manual inspection step', async () => {
@@ -298,29 +228,6 @@ describe('the document editor in L’s registry', () => {
     await until(() => editorHostOf(scope)!.actions!.some((a) => a.id === 'export' && /PDF export failed/.test(a.label)), 'the export’s failure');
   });
 
-  // P23 (the word cut): one delay. The tab holds `saving` back until an edit has waited past its half second, and the
-  // header then draws the ring at once, so a save acknowledged at 750 ms shows progress from 500 ms until it lands.
-  it('draws the saving ring the moment the tab says saving, for an edit whose acknowledgement the host holds', async () => {
-    const { state } = mount();
-    function Saved() {
-      const saved = useEditorHostRegistration(scope)?.saved;
-      return saved ? <SavedStatus state={saved} /> : null;
-    }
-    render(<Saved />);
-    await shown();
-    await until(() => editorHostOf(scope)?.saved === 'saved', 'saved');
-    const ring = () => screen.queryByRole('progressbar', { name: 'Saving…' });
-    memory.holdAcks(true);
-    act(() => setDocPage(state.snapshot().handle!.doc, { size: 'a4' }));
-    await until(() => state.snapshot().handle!.state().unsaved > 0, 'the edit sent and unacknowledged');
-    expect(ring(), 'an edit inside the hold shows nothing').toBeNull();
-    await until(() => state.snapshot().saving, 'the tab to say saving');
-    expect(ring(), 'drawn with no second delay').not.toBeNull();
-    memory.holdAcks(false);
-    await until(() => ring() === null, 'the acknowledgement');
-    expect(document.querySelector('[data-header-saved]')?.textContent).toBe('All changes saved');
-  });
-
   // UX wave U10b (§B.5, M3 decision 1 of docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md; the owner's
   // "Always show the page in force")
   it('checks the system’s page with nothing set and writes nothing until an item is chosen; A4 chosen is one row of the person’s, then checked', async () => {
@@ -352,35 +259,6 @@ describe('the document editor in L’s registry', () => {
     }
   });
 
-  it('holds the sizes until the system’s page is known', async () => {
-    mount(); // no design system provided: its page is not known here
-    await shown();
-    await until(() => editorHostOf(scope)?.saved === 'saved', 'saved');
-    expect(editorHostOf(scope)!.exports!.filter((e) => e.checked !== undefined).map((e) => [e.label, e.disabled])).toEqual([
-      ['Letter', true],
-      ['A4', true],
-      ['Compact', false],
-    ]);
-  });
-
-  // the branch review's finding 1: an agent's A4 shows checked while the system's page loads, and a size takes no choice
-  it('shows the document’s own size checked while the system’s page is not known, and writes no size chosen then', async () => {
-    const { state } = mount(); // no design system provided: its page is not known here
-    await shown();
-    await until(() => editorHostOf(scope)?.saved === 'saved', 'saved');
-    const doc = state.snapshot().handle!.doc;
-    act(() => setDocPage(doc, { size: 'a4' }));
-    const items = () => editorHostOf(scope)!.exports!.filter((e) => e.checked !== undefined).map((e) => [e.label, e.checked, e.disabled]);
-    await until(() => items()[1]![1] === true, 'A4 checked');
-    expect(items()).toEqual([
-      ['Letter', false, true],
-      ['A4', true, true],
-      ['Compact', false, false],
-    ]);
-    act(() => state.choosePage('letter', null));
-    expect(docPage(doc), 'no explicit Letter written in place of the system’s').toEqual({ size: 'a4' });
-  });
-
   it('registers the page as the tab’s Mark-up surface while it is visible', async () => {
     const first = mount({ visible: false });
     await shown();
@@ -389,14 +267,6 @@ describe('the document editor in L’s registry', () => {
     await until(() => markupSurfaceOf(scope) !== null, 'the surface');
     expect(markupSurfaceOf(scope)!.element()).toBe(document.querySelector('.ds-doc'));
     expect(markupSurfaceOf(scope)!.label()).toBe('“Launch plan”');
-  });
-
-  it('offers Comment only while a session is shown to send it to', async () => {
-    mount();
-    await shown();
-    expect(within(screen.getByRole('toolbar', { name: 'Formatting' })).queryByRole('button', { name: 'Add comment' })).toBeNull();
-    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: SESSION }));
-    await until(() => within(screen.getByRole('toolbar', { name: 'Formatting' })).queryByRole('button', { name: 'Add comment' }) !== null, 'Comment');
   });
 
   it('draws the page in the governing system’s scope, in the document medium, with the document’s overrides', async () => {

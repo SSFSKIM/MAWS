@@ -8,7 +8,7 @@
 // right sidebar, and Restore split docking it with the sidebar back; and a relaunch that brings the pinned Artifacts tab back on its record
 // without ever drawing "No open tabs". Drags are Playwright's mouse over Chromium's HTML5 drag and drop. What a mouse in
 // Playwright's Electron cannot do mid-drag (Escape, a modifier at the drop: the prior art's live check 5) is covered by
-// the handler tests in src/renderer/src/shell/transfer-drag.test.tsx (C1, C2, Z2) and transfer.test.ts (C4). UX wave U8b
+// the handler tests in src/renderer/src/shell/transfer-drag.test.tsx. UX wave U8b
 // (docs/doperpowers/plans/2026-11-12-ux-wave-U8b-column-and-tabs.md, A5 and A11): the side column is a strip of tabs
 // with one in view per group; a narrow tool opens 360 px wide; a relaunch brings back one surface, or two groups with
 // their share. UX wave U6b-1 (docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces §G, A2, L6

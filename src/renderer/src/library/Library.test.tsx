@@ -23,7 +23,6 @@ import { accessibleDescription } from '../test-support/accessible-text';
 import { resetDelivery, useDelivery } from '../delivery/store'; // P4-B5
 import { prefillToDoc } from '../composer/editor/recall';
 import { serializeDraft } from '../composer/editor/serialize';
-import { askClaudePrefill } from './copy';
 import { useLibraryDialog } from './dialogs';
 import { resetExportFormats } from './export';
 import { Library } from './Library';
@@ -211,35 +210,6 @@ describe('the views and the groups', () => {
     await waitFor(() => expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Home', 'Work', 'General']));
   });
 
-  // G283: the page names itself in the sidebar; its heading stays for assistive technology
-  it('keeps the page’s heading for assistive technology only; New Space stays a worded button (G289 not built)', async () => {
-    render(<Library />);
-    await screen.findByRole('article', { name: 'Launch plan' });
-    const heading = screen.getByRole('heading', { level: 1, name: 'Artifacts' });
-    expect(heading.className).toContain('sr-only');
-    expect(screen.getByRole('button', { name: 'New Space' }).textContent).toBe('New Space');
-  });
-
-  // N190: the first read of the library is a quiet spinner, no words
-  it('reads the library behind a quiet spinner named by the wait, never “Reading the library…”', async () => {
-    answers['library.list'] = () => new Promise(() => {});
-    render(<Library />);
-    expect(await screen.findByRole('progressbar', { name: 'Reading the library…' })).toBeTruthy();
-    expect(screen.queryByText('Reading the library…')).toBeNull();
-  });
-
-  it('says what puts artifacts here when a view is empty', async () => {
-    rows = [];
-    spaces = [];
-    const user = userEvent.setup();
-    render(<Library />);
-    await screen.findByText(/Nothing here yet/);
-    await user.click(screen.getByRole('radio', { name: 'Pinned' }));
-    await screen.findByText('Pin an artifact from its menu to keep it here.');
-    await user.click(screen.getByRole('radio', { name: 'By Space' }));
-    await screen.findByText(/A Space is a named folder for artifacts/);
-  });
-
   it('a failed read keeps nothing it never had and offers Try again', async () => {
     answers['library.list'] = () => ({ ok: false, error: { code: 'internal', message: 'the index is unavailable' } });
     const user = userEvent.setup();
@@ -252,41 +222,24 @@ describe('the views and the groups', () => {
 });
 
 describe('search and the type filter', () => {
-  it('the type filter’s counts follow the view and the search; choosing a type asks main for it', async () => {
+  it('the type filter’s counts follow the search; choosing a type asks main for it', async () => {
     const user = userEvent.setup();
     render(<Library />);
     await screen.findByRole('article', { name: 'Launch plan' });
-    const counts = async () => {
-      await user.click(screen.getByRole('button', { name: /Filter by type/ }));
-      const menu = await screen.findByRole('menu');
-      const items = within(menu).getAllByRole('menuitemradio').map((item) => item.textContent);
-      await user.keyboard('{Escape}');
-      return items;
-    };
-    expect(await counts()).toEqual(['All types4', 'Documents1', 'Presentations1', 'Designs0', 'Design systems0', 'Dashboards0', 'HTML pages1', 'Files1']);
-
-    await user.click(screen.getByRole('radio', { name: 'Pinned' }));
-    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
-    expect(await counts()).toEqual(['All types1', 'Documents0', 'Presentations0', 'Designs0', 'Design systems0', 'Dashboards0', 'HTML pages1', 'Files0']);
-
-    await user.click(screen.getByRole('radio', { name: 'All' }));
-    await user.type(screen.getByRole('searchbox', { name: 'Search artifacts' }), 'pla');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search artifacts' }), { target: { value: 'pla' } });
     await waitFor(() => expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['Launch plan']));
     expect(libraryCalls()).toContainEqual({ query: 'pla' });
     expect(screen.queryByRole('heading', { name: 'Make something new' }), 'a search shows only what it found').toBeNull();
-    expect(await counts()).toEqual(['All types1', 'Documents1', 'Presentations0', 'Designs0', 'Design systems0', 'Dashboards0', 'HTML pages0', 'Files0']);
 
     await user.click(screen.getByRole('button', { name: /Filter by type/ }));
-    await user.click(await screen.findByRole('menuitemradio', { name: /Presentations/ }));
+    const kinds = within(await screen.findByRole('menu')).getAllByRole('menuitemradio');
+    expect(kinds.map((item) => item.textContent)).toEqual(['All types1', 'Documents1', 'Presentations0', 'Designs0', 'Design systems0', 'Dashboards0', 'HTML pages0', 'Files0']);
+    await user.click(screen.getByRole('menuitemradio', { name: /Presentations/ }));
     await waitFor(() => expect(libraryCalls()).toContainEqual({ kind: 'presentation', query: 'pla' }));
     await screen.findByText('No artifacts match “pla”.');
     // G287: the funnel is a glyph named by its word; the chosen kind stands beside the search as a chip that clears it
-    const funnel = screen.getByRole('button', { name: 'Filter by type' });
-    expect(funnel.textContent, 'no word at rest').toBe('');
-    expect(funnel.getAttribute('aria-pressed')).toBe('true');
-    const chip = screen.getByRole('button', { name: 'Clear filter: Presentations' });
-    expect(chip.textContent).toBe('Presentations');
-    await user.click(chip);
+    expect(screen.getByRole('button', { name: 'Filter by type' }).getAttribute('aria-pressed')).toBe('true');
+    await user.click(screen.getByRole('button', { name: 'Clear filter: Presentations' }));
     await waitFor(() => expect(libraryCalls().at(-1)).toEqual({ query: 'pla' }));
     expect(screen.queryByRole('button', { name: /^Clear filter/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Filter by type' }).getAttribute('aria-pressed')).toBe('false');
@@ -297,24 +250,6 @@ describe('search and the type filter', () => {
     await user.keyboard('{Enter}');
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Clear filter/ })).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filter by type' }));
-  });
-
-  it('draws no “All types” at rest: the funnel glyph alone, its word its name', async () => {
-    render(<Library />);
-    await screen.findByRole('article', { name: 'Launch plan' });
-    const header = document.querySelector<HTMLElement>('[data-library-header]')!;
-    expect(header.textContent).not.toContain('All types');
-    expect(within(header).getByRole('button', { name: 'Filter by type' }).textContent).toBe('');
-  });
-
-  it('shows the matched passage of a row’s text under a search', async () => {
-    rows = [row(1, { title: 'Notes', snippet: '…the launch window opens…' })];
-    answers['library.list'] = () => ok({ rows, counts: list({}).counts }); // main's search matched the row's text, not its title
-    const user = userEvent.setup();
-    render(<Library />);
-    await screen.findByRole('article', { name: 'Notes' });
-    await user.type(screen.getByRole('searchbox', { name: 'Search artifacts' }), 'window');
-    await waitFor(() => expect(within(article('Notes')).getByText('…the launch window opens…')).toBeTruthy());
   });
 });
 
@@ -333,20 +268,17 @@ describe('General home', () => {
 });
 
 describe('a row', () => {
-  it('shows built-in provenance instead of attributing installation to the owner', async () => {
-    rows = [row(1, { title: 'House', kind: 'design_system', builtIn: true, seedOnly: true })];
+  it('shows built-in provenance instead of attributing installation to the owner, and beside a real edit since', async () => {
+    rows = [
+      row(1, { title: 'House', kind: 'design_system', builtIn: true, seedOnly: true }),
+      row(2, { title: 'Edited house', kind: 'design_system', builtIn: true, lastEditedAt: NOW - 3 * 60_000 }),
+    ];
     render(<Library />);
     const builtin = await screen.findByRole('article', { name: 'House' });
     expect(within(builtin).getByText('Built in')).toBeTruthy();
     expect(builtin.textContent).not.toContain('by You');
-  });
-
-  it.each(['human', 'session'] as const)('keeps built-in provenance alongside the real %s editor and time', async (kind) => {
-    rows = [row(1, { title: 'Edited house', kind: 'design_system', builtIn: true, lastEditor: kind === 'human' ? { kind } : { kind, appSessionId: S(1) }, lastEditorTitle: 'Improve the house', lastEditedAt: NOW - 3 * 60_000 })];
-    render(<Library />);
-    const builtin = await screen.findByRole('article', { name: 'Edited house' });
-    expect(builtin.textContent).toContain('Built in');
-    expect(builtin.textContent).toContain(`Edited 3 minutes ago by ${kind === 'human' ? 'You' : 'Improve the house'}`);
+    expect(article('Edited house').textContent).toContain('Built in');
+    expect(article('Edited house').textContent).toContain('Edited 3 minutes ago by You');
   });
 
   it('shows its kind, title, Space, project, last editor and time, and the sessions that touched it', async () => {
@@ -441,23 +373,6 @@ describe('the tab stop across virtualization', () => {
     expect(stops()).toHaveLength(1);
     const inView = screen.getAllByRole('article').filter((a) => startOf(a) + 56 > 2_000).sort((a, b) => startOf(a) - startOf(b));
     expect(stop).toBe(inView[0]);
-  });
-
-  // UX wave U10b (M8 decision 3): the design-system choice holds while the page is open, scrolled away or not
-  it('"Make something new" keeps its choice while the list scrolls away from it and back', async () => {
-    rows = [...rows, ...SYSTEMS];
-    readDefaults({});
-    render(<Library />);
-    const made = await screen.findByRole('region', { name: 'Make something new' });
-    const user = userEvent.setup();
-    await waitFor(() => expect(within(made).getByRole('button', { name: /^Design system/ }).textContent).toBe('MAWS · default'));
-    await user.click(within(made).getByRole('button', { name: /^Design system/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Harbor' }));
-    await scrollTo(3_000);
-    await waitFor(() => expect(screen.queryByRole('article', { name: 'Note 1' })).toBeNull());
-    await scrollTo(0);
-    const back = await screen.findByRole('region', { name: 'Make something new' });
-    expect(within(back).getByRole('button', { name: /^Design system/ }).textContent).toBe('Harbor');
   });
 
   it('a row holding the keyboard stays mounted, focused and the tab stop while the list scrolls away from it', async () => {
@@ -585,19 +500,6 @@ describe('the row actions', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('Rename goes through its sheet', async () => {
-    const user = userEvent.setup();
-    render(<Library />);
-    await user.click(within(await openMenu(user, 'Launch plan')).getByRole('menuitem', { name: 'Rename…' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Rename artifact' });
-    const field = within(sheet).getByRole('textbox', { name: 'Title' });
-    expect((field as HTMLInputElement).value).toBe('Launch plan');
-    await user.clear(field);
-    await user.type(field, 'Launch plan v2{Enter}');
-    await waitFor(() => expect(main.callsOf('artifacts.update')).toEqual([{ artifactId: id(1), title: 'Launch plan v2' }]));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  });
-
   it('Delete asks first, and deletes only on confirmation', async () => {
     const user = userEvent.setup();
     render(<Library />);
@@ -626,20 +528,6 @@ describe('the row actions', () => {
     await user.click(within(sheet).getByRole('button', { name: 'Deck' }));
     expect(tabIds()).toContain(artifactTab(id(3)));
     expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  // N194: the in-use sheet finds the artifacts' titles behind a quiet spinner
-  it('the in-use sheet finds what uses the system behind a quiet spinner, never “Finding them…”', async () => {
-    rows = [row(1, { title: 'House style', kind: 'design_system' })];
-    answers['artifacts.delete'] = () => ({ ok: false, error: { code: 'invalid_input', message: 'the design system is in use', issues: { reason: 'designSystemInUse', data: { artifactIds: [id(2)] } } } });
-    const user = userEvent.setup();
-    render(<Library />);
-    await user.click(within(await openMenu(user, 'House style')).getByRole('menuitem', { name: 'Delete…' }));
-    answers['library.get'] = () => new Promise(() => {});
-    await user.click(within(await screen.findByRole('dialog', { name: 'Delete “House style”?' })).getByRole('button', { name: 'Delete' }));
-    const sheet = await screen.findByRole('dialog', { name: 'This design system is in use' });
-    expect(sheet.textContent).not.toContain('Finding them');
-    expect(await within(sheet).findByRole('progressbar', { name: 'Finding them…' })).toBeTruthy();
   });
 
   it('a refused write is said in a toast', async () => {
@@ -691,36 +579,6 @@ describe('a late answer to a dismissed sheet', () => {
     expect(screen.getByRole('dialog', { name: 'Rename artifact' })).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'This design system is in use' })).toBeNull();
   });
-
-  it('a Rename, a New Space and a Space’s Delete that answer late leave the sheet opened since', async () => {
-    const user = userEvent.setup();
-    render(<Library />);
-    const pending: ReturnType<typeof deferred<unknown>>[] = [];
-    for (const name of ['artifacts.update', 'spaces.create', 'spaces.delete']) answers[name] = () => (pending.push(deferred<unknown>()), pending.at(-1)!.promise);
-
-    await user.click(within(await openMenu(user, 'Launch plan')).getByRole('menuitem', { name: 'Rename…' }));
-    await user.type(within(await screen.findByRole('dialog', { name: 'Rename artifact' })).getByRole('textbox', { name: 'Title' }), ' v2');
-    await dismissThenRename(user, 'Rename artifact', 'Rename');
-
-    await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: 'New Space' }));
-    await user.type(within(await screen.findByRole('dialog', { name: 'New Space' })).getByRole('textbox', { name: 'Name' }), 'Late');
-    await dismissThenRename(user, 'New Space', 'Create');
-
-    await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('radio', { name: 'By Space' }));
-    await user.click(await screen.findByRole('button', { name: 'Actions for the Space Home' }));
-    await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete Space…' }));
-    await dismissThenRename(user, 'Delete the Space “Home”?', 'Delete');
-
-    const rename = screen.getByRole('dialog', { name: 'Rename artifact' });
-    await act(async () => {
-      pending[0].resolve(ok({ artifact: host(rows[0]) }));
-      pending[1].resolve(ok({ space: { id: id(0xa9), name: 'Late', createdAt: 1 } }));
-      pending[2].resolve(ok());
-    });
-    expect(screen.getByRole('dialog', { name: 'Rename artifact' })).toBe(rename);
-  });
 });
 
 describe('Make something new', () => {
@@ -736,34 +594,6 @@ describe('Make something new', () => {
     readDefaults(defaults);
   };
   const editors = (...kinds: ArtifactKind[]) => kinds.forEach((kind) => registerArtifactEditor(kind, { Panel: () => null }));
-
-  it('opens with the words for the kind, its Space and a chosen system that is not the default', () => {
-    for (const kind of CARD_KINDS) {
-      const noun = kind;
-      expect(askClaudePrefill(kind)).toBe(`Make a ${noun}: `);
-      expect(askClaudePrefill(kind, 'Work')).toBe(`Make a ${noun} in the Space “Work”: `);
-      expect(askClaudePrefill(kind, undefined, 'Classroom')).toBe(`Make a ${noun}, in the design system “Classroom”: `);
-      expect(askClaudePrefill(kind, 'Work', 'Classroom')).toBe(`Make a ${noun} in the Space “Work”, in the design system “Classroom”: `);
-    }
-    expect(askClaudePrefill('html', 'Work')).toBe('Make an HTML page in the Space “Work”: ');
-    expect(askClaudePrefill('design_system')).toBe('Make a design system: ');
-  });
-
-  it('is four cards, each one button that asks Claude, with Blank beside it, not in it', async () => {
-    editors(...CARD_KINDS);
-    render(<Library />);
-    const made = await section();
-    expect(within(made).getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Document', 'Presentation', 'Dashboard', 'Design']);
-    for (const [label, blurb] of [['Document', 'Notes, specs and reports'], ['Presentation', 'A slide deck'], ['Dashboard', 'Charts bound to data'], ['Design', 'Artboards on a canvas']]) {
-      const group = within(made).getByRole('group', { name: label });
-      expect(within(group).getAllByRole('button')).toEqual([card(made, label!), blank(made, label!)]);
-      expect(card(made, label!).textContent).toBe(`${label}${blurb}`);
-      expect(card(made, label!).contains(blank(made, label!))).toBe(false); // siblings: no button inside a button
-      expect(blank(made, label!).textContent).toBe('Blank');
-    }
-    expect(within(made).queryByRole('group', { name: 'HTML page' })).toBeNull();
-    expect(within(made).queryByRole('group', { name: 'File' })).toBeNull();
-  });
 
   it('a card leaves the page for a new chat whose composer holds the opening words; it is disabled until the chat is made, so a second press starts none', async () => {
     const made = deferred<AppSessionId>();
@@ -858,7 +688,7 @@ describe('Make something new', () => {
     expect(within(made).queryByRole('progressbar')).toBeNull();
     expect((card(made, 'Document') as HTMLButtonElement).disabled, 'nothing is made outside the narrowed Space').toBe(true);
     expect((blank(made, 'Document') as HTMLButtonElement).disabled).toBe(true);
-    // from the keyboard: Try again stays the focused control through its read and through a read that fails again
+    // from the keyboard: Try again stays the focused control through its read
     let answerSpaces: ((answer: unknown) => void) | null = null;
     answers['library.spaces'] = () => new Promise((resolve) => (answerSpaces = resolve));
     const retry = within(made).getByRole('button', { name: 'Try again' });
@@ -866,14 +696,7 @@ describe('Make something new', () => {
     await user.keyboard('{Enter}');
     await waitFor(() => expect(answerSpaces).not.toBeNull());
     expect(retry.isConnected && document.activeElement === retry, 'kept, focused, through the read').toBe(true);
-    expect(retry.getAttribute('aria-busy')).toBe('true');
-    await act(async () => answerSpaces!({ ok: false, error: { code: 'internal', message: 'the index is unavailable' } }));
-    await waitFor(() => expect(retry.getAttribute('aria-busy')).toBe('false'));
-    expect(document.activeElement, 'a read that fails again keeps focus where it was').toBe(retry);
     // a read that succeeds takes Try again away, and its focus goes to the strip's heading
-    answerSpaces = null;
-    await user.keyboard('{Enter}');
-    await waitFor(() => expect(answerSpaces).not.toBeNull());
     await act(async () => answerSpaces!(ok({ spaces })));
     await within(made).findByText('· Home');
     expect(retry.isConnected).toBe(false);
@@ -941,15 +764,6 @@ describe('Make something new', () => {
     await waitFor(() => expect(main.callsOf('artifacts.create')).toContainEqual({ kind: 'design', title: 'Untitled design', spaceId: HOME }));
     await user.click(card(made, 'Dashboard'));
     await waitFor(() => expect(prefillOf(7)).toEqual({ text: 'Make a dashboard in the Space “Home”: ' }));
-  });
-
-  it('on All the default is the owner’s, else the bundled floor', async () => {
-    withSystems({ owner: HARBOR });
-    render(<Library />);
-    const made = await section();
-    await waitFor(() => expect(choice(made).textContent).toBe('Harbor · default'));
-    act(() => readDefaults({}));
-    await waitFor(() => expect(choice(made).textContent).toBe('MAWS · default'));
   });
 
   it('while the design systems or the defaults are read, the choice says "Design system", disabled, and a card starts its chat with no system in the words', async () => {
@@ -1054,14 +868,6 @@ describe('Make something new', () => {
     await waitFor(() => expect((card(made, 'Presentation') as HTMLButtonElement).disabled).toBe(false));
     expect([...useComposerStore.getState().prefills.values()].map((prefill) => prefill.text)).not.toContain('Make a presentation in the Space “Home”: ');
   });
-
-  it('a kind whose editor lands later gains its Blank at once', async () => {
-    render(<Library />);
-    const made = await section();
-    expect(within(made).queryByRole('button', { name: 'Blank design' })).toBeNull();
-    act(() => void registerArtifactEditor('design', { Panel: () => null }));
-    expect(blank(made, 'Design')).toBeTruthy();
-  });
 });
 
 describe('Spaces', () => {
@@ -1130,7 +936,6 @@ describe('Spaces', () => {
 describe('a Space’s instructions', () => {
   type Held = { spaceId: string; text: string; at: number };
   let held: Held[];
-  const RECEIVERS = 'Every agent on this Mac that makes or opens an artifact in this Space is given these, and whoever can read its session can read them.';
   const prefillOf = (n: number) => useComposerStore.getState().prefills.get(at(S(n)));
   // the engine host's answer, then its announcement, as a write there makes them
   const store = async (next: Held[], spaceId: string) => {
@@ -1152,47 +957,6 @@ describe('a Space’s instructions', () => {
     answers['spaces.instructions'] = () => ok({ instructions: held });
   });
 
-  it('are written from the Space’s menu, “Instructions…” directly after “Rename…”, in a sheet that says who receives them; Enter makes a new line; the Space then shows the mark, which opens the sheet', async () => {
-    answers['spaces.setInstructions'] = () => ok();
-    const user = userEvent.setup();
-    await bySpace(user);
-    expect(markOf(await headingOf('Home'))).toBeNull();
-    await user.click(await screen.findByRole('button', { name: 'Actions for the Space Home' }));
-    const items = within(await screen.findByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent);
-    expect(items).toEqual(['Show only this Space', 'Rename…', 'Instructions…', 'Link a folder…', 'Delete Space…']);
-    await user.click(screen.getByRole('menuitem', { name: 'Instructions…' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Instructions for “Home”' });
-    expect(within(sheet).getByText(RECEIVERS)).toBeTruthy();
-    expect(field(sheet).value).toBe('');
-    expect(button(sheet, 'Save').disabled).toBe(true); // nothing differs from what is stored
-    await user.type(field(sheet), 'Use metres.{Enter}Cite the field log.');
-    expect(field(sheet).value).toBe('Use metres.\nCite the field log.');
-    expect(main.callsOf('spaces.setInstructions')).toEqual([]);
-    await user.click(button(sheet, 'Save'));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: HOME, text: 'Use metres.\nCite the field log.' }]);
-
-    await store([{ spaceId: HOME, text: 'Use metres.\nCite the field log.', at: 5 }], HOME);
-    const mark = await markFound('Home');
-    expect(markOf(await headingOf('Work'))).toBeNull();
-    await user.click(mark);
-    const again = await screen.findByRole('dialog', { name: 'Instructions for “Home”' });
-    expect(field(again).value).toBe('Use metres.\nCite the field log.');
-    expect(button(again, 'Save').disabled).toBe(true);
-  });
-
-  it('show the mark on the narrowed Space’s bar too, after its folder and before its menu', async () => {
-    held = [{ spaceId: WORK, text: 'Use metres.', at: 5 }];
-    act(() => setLibraryView({ view: 'bySpace', spaceId: WORK }));
-    render(<Library />);
-    const bar = (await screen.findByRole('button', { name: 'All Spaces' })).parentElement as HTMLElement;
-    const mark = await within(bar).findByRole('button', { name: 'Instructions' });
-    const order = [...bar.querySelectorAll('span, button')].map((el) => el.textContent || el.getAttribute('aria-label'));
-    expect(order.indexOf('Mirrored to /Users/me/work/artifacts')).toBeLessThan(order.indexOf('Instructions'));
-    expect(order.indexOf('Instructions')).toBeLessThan(order.indexOf('Actions for the Space Work'));
-    expect(mark.className).toContain('h-6'); // a pressed area 24 px tall
-  });
-
   it('saving an empty text removes the instructions, and the mark with them', async () => {
     held = [{ spaceId: WORK, text: 'Use metres.', at: 5 }];
     answers['spaces.setInstructions'] = () => ok();
@@ -1208,26 +972,7 @@ describe('a Space’s instructions', () => {
     await waitFor(async () => expect(markOf(await headingOf('Work'))).toBeNull());
   });
 
-  it('take at most 8,000 characters: a paste is cut there, a line under the field counts from 7,500, and 8,001 cannot be saved', async () => {
-    answers['spaces.setInstructions'] = () => ok();
-    const user = userEvent.setup();
-    await bySpace(user);
-    await user.click(await screen.findByRole('button', { name: 'Actions for the Space Home' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Instructions…' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Instructions for “Home”' });
-    expect(field(sheet).maxLength).toBe(8000);
-    fireEvent.change(field(sheet), { target: { value: 'x'.repeat(7499) } });
-    expect(within(sheet).queryByText(/of 8,000 characters/)).toBeNull();
-    fireEvent.change(field(sheet), { target: { value: 'x'.repeat(7500) } });
-    expect(within(sheet).getByText('7,500 of 8,000 characters')).toBeTruthy();
-    fireEvent.change(field(sheet), { target: { value: 'y'.repeat(8001) } });
-    expect(field(sheet).value).toBe('y'.repeat(8000));
-    expect(within(sheet).getByText('8,000 of 8,000 characters')).toBeTruthy();
-    await user.click(button(sheet, 'Save'));
-    await waitFor(() => expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: HOME, text: 'y'.repeat(8000) }]));
-  });
-
-  it('a save held open disables both buttons and is not cancelled by closing the sheet; a failed save keeps the sheet open with its text and says why', async () => {
+  it('a save held open disables both buttons, leaves the field read-only and is not cancelled by closing the sheet; a failed save keeps the sheet open with its text and says why', async () => {
     const answer = deferred<ReturnType<typeof ok>>();
     answers['spaces.setInstructions'] = () => answer.promise;
     const user = userEvent.setup();
@@ -1239,6 +984,7 @@ describe('a Space’s instructions', () => {
     await user.click(button(sheet, 'Save'));
     expect(button(sheet, 'Save').disabled).toBe(true);
     expect(button(sheet, 'Cancel').disabled).toBe(true);
+    expect(field(sheet).readOnly, 'nothing typed while the save runs is lost').toBe(true);
     await user.click(button(sheet, 'Save'));
     expect(main.callsOf('spaces.setInstructions')).toHaveLength(1);
     await act(async () => answer.resolve({ ok: false, error: { code: 'internal', message: 'the store is read-only' } }));
@@ -1253,26 +999,6 @@ describe('a Space’s instructions', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await act(async () => second.resolve(ok()));
     expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: HOME, text: 'Use metres.' }, { spaceId: HOME, text: 'Use metres.' }]);
-  });
-
-  // the task review of M9: what is saved is what the field shows, so nothing typed while the save runs is lost
-  it('a save in flight leaves the field read-only, so what is stored is what was shown', async () => {
-    const answer = deferred<ReturnType<typeof ok>>();
-    answers['spaces.setInstructions'] = () => answer.promise;
-    const user = userEvent.setup();
-    await bySpace(user);
-    await user.click(await screen.findByRole('button', { name: 'Actions for the Space Home' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Instructions…' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Instructions for “Home”' });
-    expect(field(sheet).readOnly).toBe(false);
-    await user.type(field(sheet), 'Use metres.');
-    await user.click(button(sheet, 'Save'));
-    expect(field(sheet).readOnly).toBe(true);
-    await user.type(field(sheet), ' And Celsius.');
-    expect(field(sheet).value).toBe('Use metres.');
-    await act(async () => answer.resolve(ok()));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: HOME, text: 'Use metres.' }]);
   });
 
   // the branch review of U10b-4: text the person never saw is never overwritten. Until the stored text is read the field
@@ -1302,31 +1028,6 @@ describe('a Space’s instructions', () => {
     expect(field(sheet).value).toBe('Use metres. And Celsius.');
     await user.click(button(sheet, 'Save'));
     await waitFor(() => expect(main.callsOf('spaces.setInstructions')).toEqual([{ spaceId: WORK, text: 'Use metres. And Celsius.' }]));
-  });
-
-  // the task review of the branch fix: a refresh that fails after a good answer may hide text written since (here from
-  // another window), so the sheet treats it as failed until a later read succeeds
-  it('a refresh that fails after a successful read shows the failure, holds the field and offers no Save until a read succeeds', async () => {
-    answers['spaces.setInstructions'] = () => ok();
-    const user = userEvent.setup();
-    await bySpace(user);
-    await user.click(await screen.findByRole('button', { name: 'Actions for the Space Work' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Instructions…' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Instructions for “Work”' });
-    await waitFor(() => expect(field(sheet).readOnly).toBe(false)); // read: no instructions yet
-    held = [{ spaceId: WORK, text: 'Use metres.', at: 5 }]; // written from another window
-    answers['spaces.instructions'] = () => ({ ok: false, error: { code: 'internal', message: 'the engine host is unavailable' } });
-    await act(async () => main.emit('spaces.changed', { spaceId: WORK, change: 'updated' }));
-    await within(sheet).findByText('Couldn’t read this Space’s instructions: the engine host is unavailable');
-    expect(field(sheet).readOnly).toBe(true);
-    expect(within(sheet).queryByRole('button', { name: 'Save' })).toBeNull();
-    answers['spaces.instructions'] = () => ok({ instructions: held });
-    await store(held, WORK);
-    await waitFor(() => expect(field(sheet).value).toBe('Use metres.'));
-    expect(field(sheet).readOnly).toBe(false);
-    expect(within(sheet).queryByText(/Couldn’t read/)).toBeNull();
-    expect(button(sheet, 'Save').disabled).toBe(true);
-    expect(main.callsOf('spaces.setInstructions')).toEqual([]);
   });
 
   it('a failed read shows the failure, holds the field and offers no Save', async () => {

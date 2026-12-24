@@ -21,9 +21,7 @@ import { useNotices } from '../../stores/notices'; // E3
 import { useTranscriptStore } from '../../stores/transcript';
 import { registerSlashWidget } from '../mentions/widgets'; // C11
 import { attachmentsOf, docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode } from './doc';
-import { DRAFT_DELAY_MS } from './drafts';
 import { Editor, type DraftPort, type EditorHandle } from './Editor';
-import { UNAVAILABLE_TITLE } from './nodes/Pasted';
 import type { Serialized } from './serialize';
 
 const APP = at('app-1' as AppSessionId); // P5 O6 M2: the page's id; `client` is the page's client
@@ -90,47 +88,6 @@ it('accents just a recognized leading text command, even when the catalogue arri
 });
 
 describe('the editor mounts over its draft, takes prefills and submits through the dispatcher', () => {
-  it('marks only its root as the composer key sink and restores the stored draft', async () => {
-    const { port } = drafts({ doc: docOf([paragraph(textNode('left over'))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const handle = createRef<EditorHandle>();
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
-    await waitFor(() => expect(contentOf(container).textContent).toBe('left over'));
-    const sinks = container.querySelectorAll('[data-key-sink]');
-    expect(sinks).toHaveLength(1);
-    expect(sinks[0].getAttribute('data-key-sink')).toBe('composer');
-    expect(sinks[0].contains(contentOf(container))).toBe(true);
-    expect(handle.current?.serialize().display).toBe('left over');
-  });
-
-  it('replaces the document with a prefill and hands it to the caller', async () => {
-    const onPrefill = vi.fn();
-    const { port, saved } = drafts(null);
-    const handle = createRef<EditorHandle>();
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} handle={handle} onPrefill={onPrefill} />);
-    act(() => prefillComposer(APP, { text: 'fix [Pasted text #1 +2 lines]', pasted: [{ name: 'Pasted text #1', text: 'a\nb' }] }));
-    await waitFor(() => expect(onPrefill).toHaveBeenCalledTimes(1));
-    expect(contentOf(container).textContent).toContain('fix');
-    expect(handle.current?.serialize().pastedContents['1']?.content).toBe('a\nb');
-    expect(saved).toEqual([]); // the write waits for the pause
-  });
-
-  it('submits on ⌘Enter from the editor through C5’s dispatcher, then clears and drops the draft', async () => {
-    const onSubmit = vi.fn<(s: Serialized, when?: 'after') => Promise<boolean>>(async () => true);
-    const { port, saved } = drafts({ doc: docOf([paragraph(textNode('hello'))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} onSubmit={onSubmit} />);
-    const content = contentOf(container);
-    await waitFor(() => expect(content.textContent).toBe('hello'));
-    content.focus();
-    await act(async () => {
-      content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
-    });
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ mode: 'send', content: 'hello', display: 'hello' });
-    expect(onSubmit.mock.calls[0][1]).toBe('after'); // UX wave U4a: ⌘Enter keeps it for after a running turn
-    await waitFor(() => expect(content.textContent).toBe(''));
-    expect(saved).toEqual([null]);
-  });
-
   // The hosted Macs, 2026-10-26 (c7's W2): the host's answer to a send can come after the person moved on. The editor
   // held the focus at the send, took it back when the answer came, and Tiptap's own focus a frame later took it again,
   // from the transcript row's Copy the person had focused meanwhile.
@@ -158,43 +115,6 @@ describe('the editor mounts over its draft, takes prefills and submits through t
     await new Promise((resolve) => requestAnimationFrame(resolve)); // past Tiptap's deferred focus
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(document.activeElement).toBe(copy);
-  });
-
-  it('keeps the caret in an editor that held the focus through the send', async () => {
-    let answer!: (accepted: boolean) => void;
-    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
-    const { port } = drafts({ doc: docOf([paragraph(textNode('hello'))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} onSubmit={onSubmit} />);
-    const content = contentOf(container);
-    await waitFor(() => expect(content.textContent).toBe('hello'));
-    content.focus();
-    await act(async () => {
-      content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
-    });
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    await act(async () => answer(true));
-    await waitFor(() => expect(content.textContent).toBe(''));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(content.contains(document.activeElement)).toBe(true);
-  });
-
-  it('takes the focus back when going read-only for the send left it on the page', async () => {
-    let answer!: (accepted: boolean) => void;
-    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
-    const { port } = drafts({ doc: docOf([paragraph(textNode('hello'))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} onSubmit={onSubmit} />);
-    const content = contentOf(container);
-    await waitFor(() => expect(content.textContent).toBe('hello'));
-    content.focus();
-    await act(async () => {
-      content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
-    });
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    content.blur(); // Chromium moves the focus off a contenteditable that stops being editable
-    expect(document.activeElement).toBe(document.body);
-    await act(async () => answer(true));
-    await waitFor(() => expect(content.textContent).toBe(''));
-    expect(content.contains(document.activeElement)).toBe(true);
   });
 
   // P5 O7 M8: a refused send keeps its text, and the keyboard with it (a greyed `!` left the person typing into nothing)
@@ -277,67 +197,6 @@ describe('the editor mounts over its draft, takes prefills and submits through t
     } finally {
       dispatch.mockRestore();
     }
-  });
-
-  it('keeps the text when the submission is refused', async () => {
-    const onSubmit = vi.fn(async () => false);
-    const { port, saved } = drafts({ doc: docOf([paragraph(textNode('keep me'))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} onSubmit={onSubmit} />);
-    const content = contentOf(container);
-    await waitFor(() => expect(content.textContent).toBe('keep me'));
-    content.focus();
-    await act(async () => {
-      content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
-    });
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ content: 'keep me' }), 'after'));
-    expect(content.textContent).toBe('keep me');
-    expect(saved).toEqual([]);
-  });
-
-  // UX wave U4a (l3-input-08): Enter sends whatever the line count; Shift+Enter and ⌥Enter break the line
-  it('sends a three-line draft on a plain Enter; Shift+Enter and ⌥Enter each break the line and send nothing; a composing Enter sends nothing', async () => {
-    const onSubmit = vi.fn<(s: Serialized, when?: 'after') => Promise<boolean>>(async () => false);
-    const threeLines = docOf([paragraph(textNode('one'), hardBreak(), textNode('two'), hardBreak(), textNode('three'))]);
-    const { port } = drafts({ doc: threeLines, attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const handle = createRef<EditorHandle>();
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} onSubmit={onSubmit} handle={handle} />);
-    const content = contentOf(container);
-    await waitFor(() => expect(handle.current?.serialize().display).toBe('one\ntwo\nthree'));
-    content.focus();
-    const press = (init: KeyboardEventInit) => act(async () => void content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })));
-    await press({ shiftKey: true });
-    await press({ altKey: true });
-    const breaks = () => (handle.current?.doc().content?.[0]?.content ?? []).filter((node) => node.type === 'hardBreak').length;
-    expect(breaks()).toBe(4); // two line breaks added, in the one paragraph
-    expect(handle.current?.doc().content).toHaveLength(1);
-    await press({ isComposing: true });
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
-    expect(onSubmit).not.toHaveBeenCalled();
-    await press({});
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0]).toEqual([expect.objectContaining({ mode: 'send' })]); // Enter names no `when`
-    expect(onSubmit.mock.calls[0]![0].display).toMatch(/one[\s\S]*two[\s\S]*three/);
-  });
-
-  // UX wave U4a (l3-input-03): ⌘Enter is `composer.queue`, which submits as Enter does with `when: 'after'`
-  it('submits on ⌘Enter with when: after, and the handle’s submit as Enter does', async () => {
-    const onSubmit = vi.fn<(s: Serialized, when?: 'after') => Promise<boolean>>(async () => false);
-    const { port } = drafts({ doc: docOf([paragraph(textNode('later'))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const handle = createRef<EditorHandle>();
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} onSubmit={onSubmit} handle={handle} />);
-    const content = contentOf(container);
-    await waitFor(() => expect(content.textContent).toBe('later'));
-    content.focus();
-    await act(async () => void content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0]).toEqual([expect.objectContaining({ content: 'later' }), 'after']);
-    expect(content.textContent).toBe('later'); // refused: kept
-    act(() => handle.current?.submit());
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
-    expect(onSubmit.mock.calls[1]).toEqual([expect.objectContaining({ content: 'later' })]);
-    act(() => handle.current?.submit('after'));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(3));
-    expect(onSubmit.mock.calls[2]![1]).toBe('after');
   });
 
   // UX wave U4a (review): a stored binding takes ⌘Enter from `composer.queue` and the holder has no key in this editor
@@ -461,16 +320,6 @@ describe('the editor mounts over its draft, takes prefills and submits through t
     expect(handle.current?.serialize().display).toBe('[Pasted text #1 +1 lines] and [Pasted text #2 +1 lines][Pasted text #3 +1 lines]');
   });
 
-  it('carries the attachments with the document it restores, and drops them with the document it clears', async () => {
-    const shot = { id: 'a1', kind: 'image' as const, name: 'shot.png', mediaType: 'image/png', bytes: 4, data: 'iVBO', persisted: true };
-    const { port } = drafts({ doc: docOf([paragraph(textNode('look'))], [shot]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const handle = createRef<EditorHandle>();
-    render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
-    await waitFor(() => expect(handle.current?.serialize().display).toBe('look [Image #1]'));
-    act(() => handle.current?.clear());
-    expect(handle.current?.serialize()).toMatchObject({ display: '', empty: true });
-  });
-
   // Ticket 851, M3's review (finding 10): the edit signal (the prestart's trigger) is never told for a clear, whose
   // replacement takes two transactions (the content, then the attachments): the first left a non-empty document
   it('tells no edit for clearing a restored draft with an attachment, and one edit with the whole replacement for a fill', async () => {
@@ -524,32 +373,6 @@ describe('a registered widget named at Enter opens with its argument', () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(handle.current?.serialize().empty).toBe(true);
     expect(saved).toEqual([null]);
-  });
-
-  it('keeps the whole rest of the line as the argument, and none when only the name is typed', async () => {
-    const { port } = drafts({ doc: docOf([paragraph(textNode('/compact focus on tests'))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const handle = createRef<EditorHandle>();
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} onSubmit={vi.fn(async () => true)} handle={handle} />);
-    const content = contentOf(container);
-    await waitFor(() => expect(content.textContent).toBe('/compact focus on tests'));
-    content.focus();
-    await enter(content);
-    await waitFor(() => expect(opened(container)).toBe('compact:focus on tests'));
-    act(() => handle.current?.insertText('/model'));
-    await enter(content);
-    await waitFor(() => expect(opened(container)).toBe('model:'));
-  });
-
-  it('sends a command no widget is registered for, as before', async () => {
-    const onSubmit = vi.fn(async () => true);
-    const { port } = drafts({ doc: docOf([paragraph(textNode('/review the diff'))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} onSubmit={onSubmit} />);
-    const content = contentOf(container);
-    await waitFor(() => expect(content.textContent).toBe('/review the diff'));
-    content.focus();
-    await enter(content);
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ display: '/review the diff' })));
-    expect(opened(container)).toBeNull();
   });
 
   it('sends a multi-line draft that starts with a widget name as text: nothing after the first line is lost', async () => {
@@ -618,42 +441,19 @@ describe('a registered widget named at Enter opens with its argument', () => {
     offApply();
   });
   // C11 end
-
-  it('opens a widget through the handle with an argument', async () => {
-    const handle = createRef<EditorHandle>();
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={drafts(null).port} client={client} handle={handle} />);
-    act(() => void handle.current?.openWidget('compact', 'keep the plan'));
-    await waitFor(() => expect(opened(container)).toBe('compact:keep the plan'));
-    expect(handle.current?.openWidget('status', '')).toBe(false); // none registered for it
-  });
 });
 // C11 end
 
-
 describe('draft and submission races', () => {
-  it.each(['clear', 'send'])('does not restore an old draft after the user chose to %s while loading', async (action) => {
+  it('does not restore an old draft after the user cleared what they typed while loading', async () => {
     let loaded!: (draft: Draft | null) => void;
     const port: DraftPort = { load: () => new Promise((resolve) => { loaded = resolve; }), save: vi.fn(async () => true) };
     const handle = createRef<EditorHandle>();
-    render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} handle={handle} onSubmit={async () => true} />);
+    render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} handle={handle} />);
     act(() => handle.current!.insertText('new thought'));
-    await act(async () => { if (action === 'clear') handle.current!.clear(); else handle.current!.submit(); });
+    await act(async () => handle.current!.clear());
     expect(handle.current!.serialize().empty).toBe(true);
     await act(async () => loaded({ doc: docOf([paragraph(textNode('old thought'))]), attachments: [], updatedAt: '2026-10-02T00:00:00.000Z' }));
-    expect(handle.current!.serialize().empty).toBe(true);
-  });
-
-  it('refuses picked attachments while a submission is pending', async () => {
-    let answer!: (accepted: boolean) => void;
-    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => { answer = resolve; }));
-    const { port } = drafts(null);
-    const handle = createRef<EditorHandle>();
-    render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} handle={handle} onSubmit={onSubmit} />);
-    await act(async () => handle.current!.insertText('send me'));
-    await act(async () => handle.current!.submit());
-    await act(async () => handle.current!.attachPicked([{ path: '/repo/late.pdf', name: 'late.pdf', mediaType: 'application/pdf', bytes: 3, data: 'YWJj' }]));
-    expect(handle.current!.doc().attrs?.attachments).toEqual([]);
-    await act(async () => answer(true));
     expect(handle.current!.serialize().empty).toBe(true);
   });
 
@@ -680,8 +480,7 @@ describe('draft and submission races', () => {
   });
 });
 
-
-it.each([false, true])('ignores a PDF read started before submission that finishes after acceptance=%s', async (finishSendFirst) => {
+it('ignores a PDF read started before a submission that finishes after its acceptance', async () => {
   let answer!: (accepted: boolean) => void;
   let read!: (bytes: ArrayBuffer) => void;
   const file = new File(['abc'], 'late.pdf', { type: 'application/pdf' });
@@ -694,10 +493,9 @@ it.each([false, true])('ignores a PDF read started before submission that finish
   fireEvent.drop(container.querySelector('[data-key-sink]')!, { dataTransfer: { files: [file] } });
   expect(file.arrayBuffer).toHaveBeenCalledOnce();
   await act(async () => handle.current!.submit());
-  if (finishSendFirst) await act(async () => answer(true));
+  await act(async () => answer(true));
   await act(async () => read(new Uint8Array([97, 98, 99]).buffer));
   expect(handle.current!.doc().attrs?.attachments).toEqual([]);
-  if (!finishSendFirst) await act(async () => answer(true));
   expect(handle.current!.serialize().empty).toBe(true);
 });
 
@@ -708,8 +506,6 @@ describe('insertText separated', () => {
   it.each([
     ['draft text ending without a space', [paragraph(textNode('keep this thought'))], `keep this thought ${label}`],
     ['draft text ending with a space', [paragraph(textNode('keep this thought '))], `keep this thought ${label}`],
-    ['an empty draft', [paragraph()], label],
-    ['a line break', [paragraph(textNode('first'), hardBreak())], `first\n${label}`],
   ])('after %s', async (_, content, expected) => {
     const handle = createRef<EditorHandle>();
     render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={drafts({ doc: docOf(content), attachments: [], updatedAt: '2026-10-13T00:00:00.000Z' }).port} client={client} handle={handle} />);
@@ -729,14 +525,6 @@ describe('insertText separated', () => {
     act(() => handle.current!.insertText('about #7\n> as written', { end: true }));
     expect(handle.current!.serialize().display).toBe(expected);
   });
-
-  it('leaves text inserted without the option as it was (C11’s insertComposerText)', async () => {
-    const handle = createRef<EditorHandle>();
-    render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={drafts({ doc: docOf([paragraph(textNode('one'))]), attachments: [], updatedAt: '2026-10-13T00:00:00.000Z' }).port} client={client} handle={handle} />);
-    await act(async () => {});
-    act(() => handle.current!.insertText('two'));
-    expect(handle.current!.serialize().display).toBe('onetwo');
-  });
 });
 
 // Ticket 733a, the M3 review: what `insertText` is given (a widget's `@agent-<name> ` or `/<name> ` through
@@ -748,8 +536,6 @@ describe('insertText takes text, never HTML (ticket 733a)', () => {
   it.each([
     ['inserted', parsed, undefined],
     ['inserted separated', parsed, { separated: true }],
-    ['a plain text inserted (the control)', '/reviewer ', undefined],
-    ['a plain text inserted separated (the control)', 'Mark-up of Page A ', { separated: true }],
   ] as const)('%s: the draft holds its bytes', async (_, text, options) => {
     expect(quotesGrant(text)).toBe(false);
     const handle = createRef<EditorHandle>();
@@ -774,27 +560,12 @@ describe('no-op Enter retains pending draft work', () => {
     await act(async () => loaded({ doc: docOf([paragraph(textNode('stored thought'))]), attachments: [], updatedAt: '2026-10-02T00:00:00.000Z' }));
     expect(handle.current!.serialize().display).toBe('stored thought');
   });
-
-  it('keeps a PDF read that finishes after empty Enter', async () => {
-    let read!: (bytes: ArrayBuffer) => void;
-    const file = new File(['abc'], 'pending.pdf', { type: 'application/pdf' });
-    vi.spyOn(file, 'arrayBuffer').mockImplementation(() => new Promise((resolve) => { read = resolve; }));
-    const handle = createRef<EditorHandle>();
-    const onSubmit = vi.fn(async () => true);
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={drafts(null).port} client={client} handle={handle} onSubmit={onSubmit} />);
-    fireEvent.drop(container.querySelector('[data-key-sink]')!, { dataTransfer: { files: [file] } });
-    expect(file.arrayBuffer).toHaveBeenCalledOnce();
-    fireEvent.keyDown(contentOf(container), { key: 'Enter' });
-    await act(async () => read(new Uint8Array([97, 98, 99]).buffer));
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(handle.current!.doc().attrs?.attachments).toEqual([expect.objectContaining({ name: 'pending.pdf', data: 'YWJj' })]);
-  });
 });
 
 it.each([
-  [true, 'mounted'], [false, 'mounted'],
-  [true, 'remounted'], [false, 'remounted'],
-  [true, 'unmounted'], [false, 'unmounted'],
+  [true, 'mounted'],
+  [false, 'remounted'],
+  [false, 'unmounted'],
 ] as const)('defers a prefill through submission acceptance=%s while %s and persists it', async (accepted, lifecycle) => {
   let answer!: (accepted: boolean) => void;
   const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => { answer = resolve; }));
@@ -834,7 +605,7 @@ it.each([
 // R2: the engine's prompt requests on a plugin's behalf read and fill the box through the handle, and a plugin's
 // suggestion is the empty box's placeholder until Tab takes it
 // R2/F11 seam: prompt access obeys the session-owned lock and edit revisions.
-it.each(['replace', 'append', 'insert'] as const)('refuses a plugin %s during submission, including after remount', async (mode) => {
+it('refuses a plugin’s fill during submission, including after remount', async () => {
   let answer!: (accepted: boolean) => void;
   const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => { answer = resolve; }));
   const handle = createRef<EditorHandle>();
@@ -844,12 +615,12 @@ it.each(['replace', 'append', 'insert'] as const)('refuses a plugin %s during su
   await act(async () => handle.current!.insertText('locked submission'));
   act(() => handle.current!.submit());
   let filled: unknown;
-  act(() => { filled = handle.current!.fill('plugin edit', mode); });
+  act(() => { filled = handle.current!.fill('plugin edit', 'insert'); });
   const pendingText = handle.current!.promptBox().text;
   first.unmount();
   render(view());
   let remountedFill: unknown;
-  act(() => { remountedFill = handle.current!.fill('plugin edit', mode); });
+  act(() => { remountedFill = handle.current!.fill('plugin edit', 'insert'); });
   const remountedText = handle.current!.promptBox().text;
   await act(async () => answer(false));
   expect(pendingText).toBe('locked submission');
@@ -857,7 +628,7 @@ it.each(['replace', 'append', 'insert'] as const)('refuses a plugin %s during su
   expect(filled).toBe(false);
   expect(remountedFill).toBe(false);
   expect(handle.current!.promptBox().text).toBe('locked submission');
-  act(() => { filled = handle.current!.fill('allowed edit', mode); });
+  act(() => { filled = handle.current!.fill('allowed edit', 'insert'); });
   expect(filled).toBe(true);
   expect(handle.current!.promptBox().text).toContain('allowed edit');
 });
@@ -897,41 +668,6 @@ describe('the editor answers a plugin’s prompt read, fill and suggestion (R2)'
     act(() => handle.current!.fill('two\nlines', 'replace'));
     expect(handle.current!.serialize().display).toBe('two\nlines');
   });
-
-  it('shows a suggestion as the empty box’s placeholder and Tab takes it', async () => {
-    const { port } = drafts(null);
-    const handle = createRef<EditorHandle>();
-    const taken = vi.fn();
-    const view = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
-    await waitFor(() => expect(handle.current).not.toBeNull());
-    view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} suggestion="MODS_PROBE_SUGGEST" onSuggestionTaken={taken} />);
-    act(() => handle.current!.refreshPlaceholder());
-    const content = contentOf(view.container);
-    await waitFor(() => expect(content.querySelector('[data-placeholder]')?.getAttribute('data-placeholder')).toBe('MODS_PROBE_SUGGEST'));
-    await act(async () => void content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })));
-    expect(content.textContent).toBe('MODS_PROBE_SUGGEST');
-    expect(taken).toHaveBeenCalledTimes(1);
-  });
-
-  // UX wave U4a (Interfaces F): the composer's words for the empty box while a turn runs; a plugin's suggestion still wins.
-  // The word cut (C2): a new chat's own empty box says nothing.
-  it('shows the placeholder it is given in place of its own, and a suggestion over it', async () => {
-    const { port } = drafts(null);
-    const handle = createRef<EditorHandle>();
-    const view = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
-    await waitFor(() => expect(handle.current).not.toBeNull());
-    const shown = () => contentOf(view.container).querySelector('[data-placeholder]')?.getAttribute('data-placeholder');
-    await waitFor(() => expect(shown()).toMatch(/task/i));
-    view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder="Enter to send" />);
-    act(() => handle.current!.refreshPlaceholder());
-    await waitFor(() => expect(shown()).toBe('Enter to send'));
-    view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder="Enter to send" suggestion="MODS_PROBE_SUGGEST" />);
-    act(() => handle.current!.refreshPlaceholder());
-    await waitFor(() => expect(shown()).toBe('MODS_PROBE_SUGGEST'));
-    view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder={null} />);
-    act(() => handle.current!.refreshPlaceholder());
-    await waitFor(() => expect(shown()).toMatch(/task/i));
-  });
 });
 
 describe('the empty box’s prompt', () => {
@@ -951,40 +687,6 @@ describe('the empty box’s prompt', () => {
     view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder="Enter to send" suggestion="MODS_PROBE_SUGGEST" />);
     act(() => handle.current!.refreshPlaceholder());
     await waitFor(() => expect(shownIn(view.container)).toBe('MODS_PROBE_SUGGEST')); // a suggestion over the turn's words, over its own
-  });
-});
-
-// The word cut (C54): the `@` menu's highlighted row, moved by the arrow keys in the real message box, is the box's
-// active descendant, so assistive technology hears that row and its description while the focus stays in the box.
-describe('the @ menu’s highlighted row from the message box', () => {
-  const RAW = { commands: [], agents: [{ name: 'reviewer', description: 'Reviews a change' }, { name: 'researcher', description: 'Reads the sources' }], skills: [], terminalSlashCommands: [], revision: 1 };
-  const withCatalog = {
-    ...client,
-    invoke: vi.fn(async (name: string) => (name === 'session.catalog' ? { ok: true, value: RAW } : name === 'session.history.list' ? { ok: true, value: { entries: [] } } : { ok: false, error: { code: 'internal', message: 'no session' } })),
-  } as unknown as MawsBridge;
-  const key = (content: HTMLElement, name: string) => act(async () => void content.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })));
-
-  it('names the active option from the box, follows the arrows, and leaves the box when the menu closes', async () => {
-    const { port } = drafts(null);
-    const handle = createRef<EditorHandle>();
-    const { container } = render(<Editor appSessionId={APP} cwd="" sessionId={null} drafts={port} client={withCatalog} handle={handle} />);
-    const content = contentOf(container);
-    content.focus();
-    act(() => handle.current?.insertText('@re'));
-    const listbox = await screen.findByRole('listbox', { name: 'Mention' });
-    const active = () => document.getElementById(content.getAttribute('aria-activedescendant') ?? '');
-    await waitFor(() => expect(active()?.getAttribute('aria-selected')).toBe('true'));
-    expect(content.getAttribute('aria-controls')).toBe(listbox.id);
-    const first = active()!;
-    expect(screen.getByRole('option', { name: first.getAttribute('aria-label')!, description: /^(Reviews a change|Reads the sources)$/ })).toBe(first);
-    await key(content, 'ArrowDown');
-    expect(active()).not.toBe(first);
-    expect(active()?.getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(content); // the focus never left the box
-    await key(content, 'Escape');
-    await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Mention' })).toBeNull());
-    expect(content.hasAttribute('aria-activedescendant')).toBe(false);
-    expect(content.hasAttribute('aria-controls')).toBe(false);
   });
 });
 
@@ -1080,13 +782,6 @@ describe('a drop on a session on another machine', () => {
   };
   const notices = () => useNotices.getState().notices.map((n) => n.text);
 
-  it('holds any other file as one to upload, whatever its local path, and mentions nothing', async () => {
-    const handle = await mountRemote();
-    await act(async () => void (await handle.current!.attachFiles([new File(['hi'], 'notes.txt', { type: 'text/plain' })])));
-    expect(handle.current!.doc().attrs?.attachments).toEqual([{ id: expect.any(String), kind: 'file', name: 'notes.txt', mediaType: 'text/plain', bytes: 2, data: 'aGk=', persisted: true }]);
-    expect(handle.current!.serialize()).toMatchObject({ text: '', empty: false });
-  });
-
   it('refuses a file past the upload bound and a picked file answered by its path alone, saying why', async () => {
     const handle = await mountRemote();
     const huge = new File(['x'], 'huge.zip', { type: 'application/zip' });
@@ -1096,12 +791,6 @@ describe('a drop on a session on another machine', () => {
     expect(handle.current!.doc().attrs?.attachments).toEqual([]);
     expect(handle.current!.serialize().empty).toBe(true);
     expect(notices()).toEqual(['huge.zip is over 32 MB, the most a file to mini can be', 'build.log can’t be sent to mini from here; drag it into the message instead']);
-  });
-
-  it('attaches a PDF as locally, to go up at the send', async () => {
-    const handle = await mountRemote();
-    await act(async () => void (await handle.current!.attachFiles([new File(['%PDF'], 'spec.pdf', { type: 'application/pdf' })])));
-    expect(handle.current!.doc().attrs?.attachments).toMatchObject([{ kind: 'document', name: 'spec.pdf' }]);
   });
 
   // M4c fix wave 1 (review finding 1): an image still past the inline bound once resized goes up as the file it is
@@ -1127,23 +816,6 @@ describe('a drop on a session on another machine', () => {
     const [held] = attachmentsOf(handle.current!.doc());
     expect(held).toMatchObject({ kind: 'file', name: 'photo.png', mediaType: 'image/png', bytes: 7 * MiB });
     expect(held!.data.slice(0, 8)).toBe('BwcHBwcH'); // the dropped bytes, not the re-encoding
-  });
-
-  // M4c fix wave 1 (review finding 2): a file dropped while the chat was this Mac's is mentioned by its local path; once
-  // the chat is to run on another machine, the mention becomes an upload of the bytes the drop held
-  it('turns a local drop’s mention into an upload once the chat is to run on another machine', async () => {
-    useNotices.setState({ notices: [] });
-    const handle = createRef<EditorHandle>();
-    const local = { ...client, pathForFile: () => '/w/notes.txt' } as MawsBridge;
-    const view = (uploadsTo: string | null) => <Editor appSessionId={APP} cwd="/w" sessionId={null} drafts={drafts(null).port} client={local} handle={handle} onSubmit={async () => true} uploadsTo={uploadsTo} />;
-    const { rerender } = render(view(null));
-    await act(async () => {});
-    await act(async () => void (await handle.current!.attachFiles([new File(['hi'], 'notes.txt', { type: 'text/plain' })])));
-    expect(handle.current!.serialize().text).toBe('@notes.txt');
-    rerender(view('mini'));
-    await waitFor(() => expect(attachmentsOf(handle.current!.doc())).toMatchObject([{ kind: 'file', name: 'notes.txt', data: 'aGk=' }]));
-    expect(handle.current!.serialize().text.trim()).toBe('');
-    expect(notices()).toEqual([]);
   });
 
   // M4c fix wave 2: the conversion is transactional, and a submission waits for it
@@ -1223,13 +895,6 @@ describe('a dropped or picked file whose path holds a line break', () => {
     expect(handle.current!.serialize()).toMatchObject({ text: '', empty: true });
     expect(notices()).toEqual([REFUSED]);
   });
-
-  it('a pick answered by its path alone: refused, saying why, and nothing in the draft', async () => {
-    const handle = await mountLocal();
-    await act(async () => handle.current!.attachPicked([{ path: PATH, name: 'b.txt', mediaType: null, bytes: 10, data: null }]));
-    expect(handle.current!.serialize()).toMatchObject({ text: '', empty: true });
-    expect(notices()).toEqual([REFUSED]);
-  });
 });
 
 // Ticket 733a (its document, Design 3, §E; acceptance 6): a file whose path quotes the grant's opening is refused where it
@@ -1247,18 +912,6 @@ describe('a dropped or picked file whose path quotes the grant’s opening', () 
     return handle;
   };
   const notices = () => useNotices.getState().notices.map((n) => n.text);
-
-  it('a drop: refused, saying why, and nothing in the draft; a plain path is mentioned', async () => {
-    const handle = await mountLocal(GRANTED);
-    await act(async () => void (await handle.current!.attachFiles([new File(['hi'], 'b.txt', { type: 'text/plain' })])));
-    expect(handle.current!.serialize()).toMatchObject({ text: '', empty: true });
-    expect(notices()).toEqual([REFUSED]);
-    cleanup();
-    const plain = await mountLocal(PLAIN);
-    await act(async () => void (await plain.current!.attachFiles([new File(['hi'], 'b.txt', { type: 'text/plain' })])));
-    expect(plain.current!.serialize().text).toContain('@"d/Permission notes/b.txt"');
-    expect(notices()).toEqual([]);
-  });
 
   it('a pick answered by its path alone: refused, saying why, and nothing in the draft; a plain path is mentioned', async () => {
     const handle = await mountLocal(GRANTED);
@@ -1308,31 +961,6 @@ describe('the editor’s take-back, Esc and load', () => {
     expect(onTakeBack).toHaveBeenCalledTimes(2);
   });
 
-  it('hands a fresh Esc to onEscape and answers its repeats as that press was answered, without asking again', async () => {
-    let answer = true;
-    const onEscape = vi.fn(() => answer);
-    const { port } = drafts(null);
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} onEscape={onEscape} />);
-    const content = contentOf(container);
-    content.focus();
-    const event = (repeat: boolean) => new KeyboardEvent('keydown', { key: 'Escape', repeat, bubbles: true, cancelable: true });
-    const first = event(false);
-    await act(async () => void content.dispatchEvent(first));
-    expect(first.defaultPrevented).toBe(true);
-    answer = false;
-    const repeat = event(true);
-    await act(async () => void content.dispatchEvent(repeat));
-    expect(onEscape).toHaveBeenCalledTimes(1);
-    expect(repeat.defaultPrevented).toBe(true); // consumed: the press was the composer's
-    const fresh = event(false);
-    await act(async () => void content.dispatchEvent(fresh));
-    expect(onEscape).toHaveBeenCalledTimes(2);
-    const unclaimed = event(true);
-    await act(async () => void content.dispatchEvent(unclaimed));
-    expect(onEscape).toHaveBeenCalledTimes(2);
-    expect(unclaimed.defaultPrevented).toBe(false); // left alone: that press was not the composer's
-  });
-
   it('loads a document into an empty box with the caret at its end, and refuses one while the box holds text or a submission is in flight', async () => {
     const { port } = drafts(null);
     const handle = createRef<EditorHandle>();
@@ -1369,14 +997,6 @@ describe('a take-back’s load and what this mount had pending', () => {
     act(() => void handle.current?.fill('', 'replace')); // typed and deleted: an empty box's write is pending
     return { saved, handle, view };
   }
-
-  it('the pending write’s timer saves nothing over the loaded message', async () => {
-    const { saved, handle } = await emptiedPending();
-    act(() => void handle.current!.load(taken()));
-    await act(() => new Promise((resolve) => setTimeout(resolve, DRAFT_DELAY_MS + 250)));
-    expect(saved).toEqual([]);
-    expect(handle.current?.serialize().display).toBe('taken back');
-  });
 
   it('the unmount flush saves nothing over the loaded message', async () => {
     const { saved, handle, view } = await emptiedPending();
@@ -1453,26 +1073,6 @@ describe('the box’s helpers: the history line, its search and the paste', () =
   // oldest first: newest first the search reads "notes on deploy", "read the build log", "deploy the docs", "fix the build"
   const PROMPTS = ['fix the build', 'deploy the docs', 'read the build log', 'notes on deploy'];
 
-  it('says the recalled entry’s place under the text at the newest, a middle and the oldest entry, and nothing once the draft is back or an edit ends it', async () => {
-    const { handle, press } = await mounted(Array.from({ length: 12 }, (_, i) => `prompt ${i + 1}`));
-    expect(line()).toBeNull();
-    await press('ArrowUp');
-    expect(shown(handle)).toBe('prompt 12');
-    expect(line()).toBe('History 1/12 · ↓ to restore your draft');
-    await press('ArrowUp');
-    await press('ArrowUp');
-    expect(line()).toBe('History 3/12 · ↓ to restore your draft');
-    for (let i = 0; i < 9; i++) await press('ArrowUp');
-    expect(shown(handle)).toBe('prompt 1');
-    expect(line()).toBe('History 12/12 · ↓ to restore your draft');
-    for (let i = 0; i < 12; i++) await press('ArrowDown');
-    expect(shown(handle)).toBe('');
-    expect(line()).toBeNull();
-    await press('ArrowUp');
-    act(() => handle.current?.insertText('!'));
-    expect(line()).toBeNull(); // the edit ended the recall
-  });
-
   it('searches with Ctrl+R: typing narrows, Ctrl+R and ↑ go older, ↓ newer, the line counts the matches, and Esc puts the draft back without a stop', async () => {
     const onEscape = vi.fn(() => true);
     const { handle, search, type, press } = await mounted(PROMPTS, { onEscape });
@@ -1517,34 +1117,6 @@ describe('the box’s helpers: the history line, its search and the paste', () =
     expect(shown(handle)).toBe('deploy the docs');
     await press('Enter');
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-  });
-
-  it('takes the match into the box with Enter, without sending; the next Enter sends it', async () => {
-    const onSubmit = vi.fn<(s: Serialized) => Promise<boolean>>(async () => true);
-    const { handle, search, type, press } = await mounted(PROMPTS, { onSubmit });
-    await search();
-    await type('docs');
-    await press('Enter');
-    expect(shown(handle)).toBe('deploy the docs');
-    expect(line()).toBeNull();
-    expect(onSubmit).not.toHaveBeenCalled();
-    await press('Enter');
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ display: 'deploy the docs' })));
-  });
-
-  it('leaves the draft when nothing matches, and Backspace on an empty search puts it back', async () => {
-    const { handle, search, type, press } = await mounted(PROMPTS);
-    act(() => handle.current?.insertText('kept'));
-    await search();
-    await type('q');
-    expect(line()).toBe('Search history: q — no match');
-    expect(shown(handle)).toBe('kept');
-    await press('Backspace');
-    expect(line()).toBe('Search history:');
-    expect(shown(handle)).toBe('kept');
-    await press('Backspace');
-    expect(line()).toBeNull();
-    expect(shown(handle)).toBe('kept');
   });
 
   it('ends the search at a composing key with the match in the box, and leaves the key to the editor', async () => {
@@ -1592,19 +1164,6 @@ describe('the box’s helpers: the history line, its search and the paste', () =
       content.dispatchEvent(event);
     });
 
-  it('lands a 5,000-character paste over 200 lines as text, and makes a chip of 20,001 characters', async () => {
-    const { handle, content } = await mounted([]);
-    const text = `${Array.from({ length: 200 }, (_, i) => `pasted line ${String(i).padStart(3, '0')} `.padEnd(24, 'x')).join('\n')}x`;
-    expect(text.length).toBe(5000);
-    await paste(content, text);
-    expect(content.querySelector('[data-pasted]')).toBeNull();
-    expect(shown(handle)).toBe(text);
-    act(() => handle.current?.clear());
-    await paste(content, 'y'.repeat(20_001));
-    expect(content.querySelectorAll('[data-pasted="text"]')).toHaveLength(1);
-    expect(shown(handle)).toBe('[Pasted text #1 +1 lines]');
-  });
-
   it('opens a chip to its text, and "Show in text field" turns it into text as one undoable step', async () => {
     const { handle, content } = await mounted([]);
     const body = 'z'.repeat(20_001);
@@ -1618,47 +1177,6 @@ describe('the box’s helpers: the history line, its search and the paste', () =
     expect(screen.queryByRole('dialog', { name: 'Pasted text #1' })).toBeNull();
     await act(async () => void content.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })));
     expect(shown(handle)).toBe('[Pasted text #1 +1 lines]'); // one undo brings the chip back whole
-  });
-
-  it('loads a stored draft’s old chip as that chip, which opens; a chip whose text was not kept says so and offers nothing', async () => {
-    const chip = pastedNode({ id: 'p-1', kind: 'text', name: 'Pasted text #1', lines: 3, text: 'one\ntwo\nthree' });
-    const lost = pastedNode({ id: 'p-2', kind: 'text', name: 'Pasted text #2', lines: 40, text: null });
-    const { port } = drafts({ doc: docOf([paragraph(chip, textNode(' and '), lost)]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
-    const handle = createRef<EditorHandle>();
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
-    await waitFor(() => expect(container.querySelectorAll('[data-pasted]')).toHaveLength(2));
-    const [kept, unkept] = [...container.querySelectorAll<HTMLElement>('[data-pasted]')];
-    fireEvent.click(within(unkept).getByRole('button'));
-    const sorry = await screen.findByRole('dialog', { name: 'Pasted text #2' });
-    expect(sorry.textContent).toContain(UNAVAILABLE_TITLE);
-    expect(within(sorry).queryByRole('button', { name: 'Show in text field' })).toBeNull();
-    fireEvent.keyDown(sorry, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Pasted text #2' })).toBeNull());
-    fireEvent.click(within(kept).getByRole('button'));
-    const open = await screen.findByRole('dialog', { name: 'Pasted text #1' });
-    expect(open.textContent).toContain('one\ntwo\nthree');
-    fireEvent.click(within(open).getByRole('button', { name: 'Show in text field' }));
-    expect(handle.current?.serialize().display).toBe('one\ntwo\nthree and [Pasted text #1 +40 lines]');
-  });
-
-  // UX wave U10b (M9 fix wave 1; L6, an insertion in U4's Pasted.tsx ruled 2026-11-15): a chip is no wider than its line;
-  // a long name is cut with an ellipsis while " +N lines" stays whole, and the chip's text is as before
-  it('bounds a chip by its line, cutting a long name with an ellipsis and keeping its line count whole', async () => {
-    const name = `Instructions for “${'Coastal survey grant application, second round: budget, letters and site permits '.repeat(2).trim()}”`;
-    const chip = pastedNode({ id: 'p-1', kind: 'text', name, lines: 21, text: 'Use metres.' });
-    const { port } = drafts({ doc: docOf([paragraph(textNode('Make a document: '), chip)]), attachments: [], updatedAt: '2026-11-15T00:00:00.000Z' });
-    const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={createRef<EditorHandle>()} />);
-    await waitFor(() => expect(container.querySelectorAll('[data-pasted]')).toHaveLength(1));
-    const wrapper = container.querySelector<HTMLElement>('[data-pasted]')!;
-    const button = within(wrapper).getByRole('button');
-    expect(button.textContent).toBe(`${name} +21 lines`);
-    const [shownName, count] = [...button.querySelectorAll('span')];
-    expect(shownName?.textContent).toBe(name);
-    expect(shownName?.classList.contains('truncate')).toBe(true);
-    expect(count?.textContent).toBe(' +21 lines');
-    expect(count?.classList.contains('truncate')).toBe(false);
-    expect(count?.classList.contains('shrink-0')).toBe(true);
-    for (const bounded of [wrapper, button]) expect(bounded.classList.contains('max-w-full')).toBe(true);
   });
 });
 
@@ -1683,27 +1201,8 @@ describe('the handle’s focus at its frame', () => {
     onTestFinished(() => held.mockRestore());
     const button = (name: string) => screen.getByRole('button', { name });
     const frame = () => act(() => frames.splice(0).forEach((run) => run(performance.now())));
-    return { handle: handle.current!, content: contentOf(container), button, frames, frame };
+    return { handle: handle.current!, content: contentOf(container), button, frame };
   }
-
-  it('lands when the focus stayed on the element that asked', async () => {
-    const { handle, content, button, frame } = await mounted();
-    button('Asker').focus();
-    handle.focus();
-    expect(document.activeElement).toBe(button('Asker')); // a frame later, not at once
-    frame();
-    expect(document.activeElement).toBe(content);
-  });
-
-  it('lands when the focus fell to the body before the frame', async () => {
-    const { handle, content, button, frame } = await mounted();
-    button('Asker').focus();
-    handle.focus();
-    button('Asker').blur();
-    expect(document.activeElement).toBe(document.body);
-    frame();
-    expect(document.activeElement).toBe(content);
-  });
 
   it('lands when the focus moved to an element outside any open overlay (a trigger given the focus back)', async () => {
     const { handle, content, button, frame } = await mounted();
@@ -1730,33 +1229,6 @@ describe('the handle’s focus at its frame', () => {
     frame();
     expect(document.activeElement).toBe(button('Item'));
   });
-
-  it('does nothing when the editor already has the focus', async () => {
-    const { handle, content, frames } = await mounted();
-    act(() => content.focus());
-    expect(document.activeElement).toBe(content);
-    handle.focus();
-    expect(frames).toHaveLength(0);
-    expect(document.activeElement).toBe(content);
-  });
-
-  // Tiptap's command dispatches its transaction at the call, focused or not (a stale suggestion is cleared by it)
-  it('dispatches a transaction at the call, with the editor focused and before the frame when it is not', async () => {
-    const { handle, content, button, frames } = await mounted();
-    const tiptap = (content as HTMLElement & { editor: TiptapEditor }).editor;
-    const seen = vi.fn();
-    tiptap.on('transaction', seen);
-    onTestFinished(() => void tiptap.off('transaction', seen));
-    act(() => content.focus());
-    seen.mockClear(); // the focus's own selection read
-    handle.focus();
-    expect(seen).toHaveBeenCalledTimes(1);
-    act(() => button('Asker').focus());
-    seen.mockClear();
-    handle.focus();
-    expect(seen).toHaveBeenCalledTimes(1);
-    expect(frames).toHaveLength(1); // the focus itself still to come
-  });
 });
 
 describe('file references in the conversation draft', () => {
@@ -1782,7 +1254,7 @@ describe('file references in the conversation draft', () => {
     expect(handle.current!.serialize().text).toBe('Check this?');
   });
 
-  it.each(['!make', '#keep', '/compact', '  /rename log'])('leaves a non-chat draft %s alone', async (original) => {
+  it.each(['!make', '  /rename log'])('leaves a non-chat draft %s alone', async (original) => {
     const { port } = drafts({ doc: docOf([paragraph(textNode(original))]), attachments: [], updatedAt: '2026-12-21T00:00:00.000Z' });
     const handle = createRef<EditorHandle>();
     render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);

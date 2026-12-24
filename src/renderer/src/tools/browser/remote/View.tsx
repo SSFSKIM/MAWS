@@ -63,7 +63,7 @@ export function useMachineName(appSessionId: AppSessionId): string {
 }
 
 /** What the agent's browser reads when it has no tab to list; null while it lists tabs. `seen`: it was shown here before. */
-export function remoteStatus(view: RemoteViewState, inventory: BrowserInventory | null, machine: string, seen = false): string | null {
+function remoteStatus(view: RemoteViewState, inventory: BrowserInventory | null, machine: string, seen = false): string | null {
   switch (view.kind) {
     case 'live':
       return inventory !== null && inventory.state === 'ready' && inventory.tabs.length > 0 ? null : C.noTabs;

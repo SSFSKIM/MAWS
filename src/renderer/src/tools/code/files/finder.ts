@@ -179,7 +179,7 @@ export function keyboardBefore(): HTMLElement | null {
 // ---- the action -------------------------------------------------------------------------------------------------------
 
 /** Decision 11 (R5): a session for the side column, no Settings dialog, no Overview; and no modal keeps the keyboard (Decision Log 16). */
-export function canGoToFile(state: LayoutState): boolean {
+function canGoToFile(state: LayoutState): boolean {
   return surfaceSession(state) !== null && state.settings === null && !state.overviewOpen && !modalKeepsKeyboard();
 }
 
@@ -219,7 +219,7 @@ export function connectGoToFile(): () => void {
 // ---- the search (M2) ----------------------------------------------------------------------------------------------------
 
 export const FINDER_ASK = 200; // git.lsFiles' limit, the command's most
-export const FINDER_LIMIT = 50; // the files shown
+const FINDER_LIMIT = 50; // the files shown
 export const FINDER_WAIT_MS = 80; // after the last keystroke, the `@` menu's
 export const FINDER_AGAIN_MS = 10_500; // a refresh's later ask: just past the ten seconds the daemon keeps a folder's list (CACHE_MS, src/services/git/ls-files.ts)
 const QUERY_MAX = 256; // the schema's bound on git.lsFiles' query

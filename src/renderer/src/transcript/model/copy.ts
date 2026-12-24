@@ -222,7 +222,7 @@ export const thinkingLabel = (live: boolean, durationMs: number | null) => (live
 // block has run, from 10, 20, 30 and 45 s (`Mo`, `Co`, `Io`, `_o` at :521212, chosen by `Lo` at :521223-521233), then
 // the elapsed time. The word cut (T37): the CLI's ` with {effort} effort` is left out, the model chip's and menu's.
 const THINKING_TIERS: readonly (readonly [number, string])[] = [[45_000, 'Deep in thought'], [30_000, 'Thinking some more'], [20_000, 'Thinking more'], [10_000, 'Still thinking']];
-export const thinkingTier = (elapsedMs: number) => THINKING_TIERS.find(([from]) => elapsedMs >= from)?.[1] ?? 'Thinking';
+const thinkingTier = (elapsedMs: number) => THINKING_TIERS.find(([from]) => elapsedMs >= from)?.[1] ?? 'Thinking';
 export const liveThinkingLabel = (elapsedMs: number) => `${thinkingTier(elapsedMs)} · ${duration(elapsedMs)}`;
 // How far the label has turned to the CLI's warning yellow (`--thinking-warm`): not before 10 s, wholly from 20 s, in eighths (the spinner's
 // thinking intensity, `Tn` at :521172-521179, which colours its thinking text toward the theme's warning by `pC`'s

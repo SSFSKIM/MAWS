@@ -24,7 +24,7 @@ export const TASK_KIND = STORE_KINDS.task;
  */
 export const TASK_PROJECTION = 4;
 /** A closed task's thirty days, as its Mac keeps it. */
-export const TASK_KEPT_MS = 30 * 86_400_000;
+const TASK_KEPT_MS = 30 * 86_400_000;
 /** The reader's set from which a record names its files (T3): an older reader has no `sminos task file` to read one by. */
 export const TASK_FILES_SET = 7;
 /** What a notice's line and a stub's title are cut to (`isStoreNotice`, `isStoreStub`): UTF-16 units. */

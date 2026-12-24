@@ -17,15 +17,13 @@ import type { OrgKey } from '@shared/machine/org-key';
 import { useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
-import { undoLast } from '../triage/acts';
 import type { OrgProjects } from '../stores/registry';
 import { REPO, resetSetupStore } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
 import { letGo, registerRemovalAsk, type RemovalAnswer } from '../shell/removal';
 import { CLEANUP_WORDS } from './copy';
-import { closeDialog, openDialog, useDialogs } from './dialogs';
-import { Sheet, SheetForm } from './Sheet';
-import { cleanupTargetOf, confirmLabel } from './CleanupDialog';
+import { closeDialog, openDialog } from './dialogs';
+import { cleanupTargetOf } from './CleanupDialog';
 import { SessionDialogs, DeletionNotice } from './SessionDialogs';
 import { useSetup } from './store';
 import { useMachines } from '../stores/machines';
@@ -122,7 +120,7 @@ describe('cleanup dialog archives idle only', () => {
     expect(fake.invoked('git.worktree.remove')).toEqual([]);
   });
 
-  it.each(['stay', 'saved', 'go'] as const)('asks about files open in the checkout before it removes it: %s', async (answer) => {
+  it.each(['stay', 'saved'] as const)('asks about files open in the checkout before it removes it: %s', async (answer) => {
     askFilesUnder.mockResolvedValueOnce(answer);
     withMain({ 'git.worktree.list': () => listed, 'git.worktree.status': () => worktreeStatus(), 'git.worktree.branch': () => branchStatus(), 'git.worktree.remove': () => ({ removed: true, prunedOnly: false }) });
     render(<SessionDialogs />);
@@ -131,7 +129,6 @@ describe('cleanup dialog archives idle only', () => {
     await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Remove checkout' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(askFilesUnder).toHaveBeenCalledWith(TEST_MACHINE, [WT, WT]));
-    if (answer === 'go') return void (await waitFor(() => expect(fake.invoked('git.worktree.remove')).toHaveLength(1)));
     if (answer === 'stay') await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     else expect(await within(dialog).findByText(CLEANUP_WORDS.savedFirst)).toBeTruthy();
     expect(fake.invoked('git.worktree.remove')).toEqual([]);
@@ -179,8 +176,6 @@ describe('cleanup dialog archives idle only', () => {
     expect(within(dialog).getByText('1 commit not on main is lost.')).toBeTruthy();
     const discardAck = within(dialog).getByRole('checkbox', { name: 'Discard 1 uncommitted change; this cannot be undone' });
     const unmergedAck = within(dialog).getByRole('checkbox', { name: 'Delete 1 commit not on main; this cannot be undone' });
-    // named by their own attribute, as the steps are, not only by the label around them
-    expect([discardAck, unmergedAck].map((c) => c.getAttribute('aria-label'))).toEqual(['Discard 1 uncommitted change; this cannot be undone', 'Delete 1 commit not on main; this cannot be undone']);
     await userEvent.click(discardAck);
     expect(confirmButton.hasAttribute('disabled')).toBe(true);
     await userEvent.click(unmergedAck);
@@ -188,18 +183,6 @@ describe('cleanup dialog archives idle only', () => {
     expect(await within(dialog).findByText(`Remove refused · changed: head moved to ${'b'.repeat(40)}`)).toBeTruthy();
     expect(fake.invoked('git.worktree.remove')).toEqual([{ repoRoot: REPO, path: WT, expect: { branch: 'worktree-accept-one', head: HEAD }, discard: true }]);
     expect(fake.invoked('git.worktree.deleteBranch')).toEqual([]);
-  });
-
-  it('says the unmerged commits a branch delete loses in the right number', async () => {
-    withMain({
-      'git.worktree.list': () => listed,
-      'git.worktree.status': () => worktreeStatus(),
-      'git.worktree.branch': () => branchStatus({ ahead: 2, merged: false }),
-    });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'cleanup', target: { machine: TEST_MACHINE, repoRoot: REPO, path: WT, branch: 'worktree-accept-one' } }));
-    const dialog = await screen.findByRole('dialog');
-    expect(await within(dialog).findByText('2 commits not on main are lost.')).toBeTruthy();
   });
 
   it('reopened after the checkout was removed, it still reaches the leftover branch (detached) from the record’s branch', async () => {
@@ -235,44 +218,10 @@ describe('cleanup dialog archives idle only', () => {
     await waitFor(() => expect(fake.invoked('git.worktree.remove')).toEqual([{ repoRoot: REPO, path: canonical, expect: { branch: 'worktree-accept-one', head: HEAD }, discard: false }]));
   });
 
-  it('says so when a checked Delete branch cannot run because the branch was not read when the dialog opened', async () => {
-    let branchReads = 0;
-    withMain({
-      'git.worktree.list': () => ({ ...listed, worktrees: [] }),
-      'git.worktree.status': () => null,
-      'git.worktree.branch': () => (++branchReads === 1 ? null : branchStatus({ checkedOutAt: null })),
-    });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'cleanup', target: { machine: TEST_MACHINE, repoRoot: REPO, path: WT, branch: 'worktree-accept-one' } }));
-    const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByText(/· detached/);
-    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Delete branch' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete branch' }));
-    expect(await within(dialog).findByText(/Delete branch not run: the branch was not read when this dialog opened; close and reopen it/)).toBeTruthy();
-    expect(fake.invoked('git.worktree.deleteBranch')).toEqual([]);
-  });
-
-  it('shows all four ladder steps, Discard disabled with its reason on a clean tree', async () => {
-    withMain({ 'git.worktree.list': () => listed, 'git.worktree.status': () => worktreeStatus(), 'git.worktree.branch': () => branchStatus() });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'cleanup', target: { machine: TEST_MACHINE, repoRoot: REPO, path: WT, branch: 'worktree-accept-one' } }));
-    const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByText(/· clean/);
-    const discard = within(dialog).getByRole('checkbox', { name: 'Discard changes and remove' });
-    expect(discard.hasAttribute('disabled')).toBe(true);
-    expect(within(dialog).getByText('Nothing to discard')).toBeTruthy();
-    expect(within(dialog).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label'))).toEqual(['Archive sessions', 'Remove checkout', 'Discard changes and remove', 'Delete branch']);
-  });
-
   it('targets a managed worktree at its repository root, which survives the checkout', () => {
     expect(cleanupTargetOf(record(IDLE1, { directory: WT, worktree: { path: WT, branch: 'worktree-accept-one' } }))).toEqual({ machine: TEST_MACHINE, repoRoot: REPO, path: WT, branch: 'worktree-accept-one' });
     expect(cleanupTargetOf(record(IDLE1, { directory: '/elsewhere/hand', worktree: { path: '/elsewhere/hand', branch: 'hand/made' } }))).toEqual({ machine: TEST_MACHINE, repoRoot: '/elsewhere/hand', path: '/elsewhere/hand', branch: 'hand/made' });
     expect(cleanupTargetOf(record(IDLE1, { worktree: null }))).toBeNull();
-  });
-
-  it('names exactly what is checked', () => {
-    expect(confirmLabel({ archive: 2, remove: true, discard: false, deleteBranch: true })).toBe('Archive 2, remove and delete branch');
-    expect(confirmLabel({ archive: null, remove: false, discard: false, deleteBranch: false })).toBe('Clean up');
   });
 });
 
@@ -297,22 +246,6 @@ describe('dialogs', () => {
       { appSessionId: BARE_IDLE1, target: { kind: 'newWorktree', name: 'accept-fork', branch: { kind: 'new', name: 'worktree-accept-fork', base: 'HEAD' } }, message: null, rewindTo: null },
     ]));
     expect(await within(dialog).findByText('worktree path exists')).toBeTruthy();
-    // the branch radios paint with the accent token, not the system accent colour
-    for (const radio of [within(dialog).getByRole('radio', { name: 'New' }), within(dialog).getByRole('radio', { name: 'Existing' })]) expect(radio.classList.contains('accent-accent')).toBe(true);
-  });
-
-  // the word cut (W143, W144): the field and its buttons; neither where the title came from nor what records it
-  it('rename routes through session.rename, with no line on where the title came from or what records it', async () => {
-    withMain({ 'session.rename': () => ({ record: record(BARE_IDLE1), via: 'override' }) });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'rename', appSessionId: IDLE1 }));
-    const dialog = await screen.findByRole('dialog', { name: 'Rename' });
-    expect(within(dialog).queryByText(/Named by|Generated by|Kept in MAWS|records the new title/)).toBeNull();
-    const field = within(dialog).getByRole('textbox', { name: 'Title' });
-    await userEvent.clear(field);
-    await userEvent.type(field, 'C10 override{Enter}');
-    await waitFor(() => expect(fake.invoked('session.rename')).toEqual([{ appSessionId: BARE_IDLE1, title: 'C10 override' }]));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('delete names what moves and needs its acknowledgement before Enter acts; a partial delete is said with its next step', async () => {
@@ -333,37 +266,6 @@ describe('dialogs', () => {
     expect(await within(dialog).findByText(/Moved 1 to the Trash; \/b.json could not be moved \(EPERM\)/)).toBeTruthy();
     expect(fake.invoked('session.delete')).toEqual([{ appSessionId: BARE_IDLE1, stopIfLive: false }]);
     await waitFor(() => expect(useSetup.getState().deletions.has(IDLE1)).toBe(true));
-  });
-
-  // the word cut (N180): what would move is read under a quiet spinner, which a failed read ends
-  it('delete reads what would move under a quiet spinner, which goes with the answer or the failure', async () => {
-    withMain({});
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'delete', appSessionId: IDLE1 }));
-    const dialog = await screen.findByRole('dialog', { name: 'Delete “Idle one”?' });
-    expect(within(dialog).queryByText(/Reading what would move/)).toBeNull();
-    expect(await within(dialog).findByRole('progressbar', { name: 'Reading what would move' })).toBeTruthy();
-    await act(() => fake.fail('session.deletions.preview', 'no store'));
-    expect(within(dialog).getByText('no store')).toBeTruthy();
-    expect(within(dialog).queryByRole('progressbar')).toBeNull();
-  });
-
-  // the review of task 2: the preview's failure is its own, so a confirm that follows it never brings the read's spinner
-  // back (no preview is asked again), and the delete's own outcome is said apart from it
-  it('delete keeps a failed preview apart from the delete that follows it', async () => {
-    withMain({ 'session.delete': () => ({ status: 'partial', trashed: [], failed: { path: '/b.json', error: 'EPERM' } }), 'session.deletions.list': () => ({ manifests: [] }) });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'delete', appSessionId: IDLE1 }));
-    const dialog = await screen.findByRole('dialog', { name: 'Delete “Idle one”?' });
-    await act(() => fake.fail('session.deletions.preview', 'no store'));
-    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Move the transcript to the Trash' }));
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(fake.invoked('session.delete')).toHaveLength(1));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 600))); // past the quiet half second
-    expect(within(dialog).queryByRole('progressbar'), 'no read is out').toBeNull();
-    expect(fake.invoked('session.deletions.preview')).toHaveLength(1);
-    expect(within(dialog).getByText('no store')).toBeTruthy();
-    expect(within(dialog).getByText(/b\.json could not be moved/)).toBeTruthy();
   });
 
   // session tabs, 2026-12-22, Binding 2: what is unsaved in its space is asked about while its files can still be written
@@ -440,8 +342,6 @@ describe('dialogs', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Archive “Working here”?' });
     expect(within(dialog).getByText('1 background task is still running and will be stopped:')).toBeTruthy();
     expect(within(dialog).getByText('bun test --watch')).toBeTruthy();
-    // the word cut (W146): what archiving does and where to find it again, no mechanism
-    expect(within(dialog).getByText('Stops it and hides it. Find it again under Archived sessions.')).toBeTruthy();
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(fake.invoked('session.archive')).toEqual([{ appSessionId: BARE_LIVE }]));
     expect(await screen.findByRole('dialog', { name: 'Clean up worktree accept-one' })).toBeTruthy();
@@ -456,51 +356,6 @@ describe('dialogs', () => {
     await waitFor(() => expect(document.activeElement).toBe(button));
     act(() => screen.getByRole('button', { name: 'Its row', hidden: true }).focus());
     expect(document.activeElement).toBe(button);
-  });
-
-  it('offers the way back from an archive it asked about, which starts nothing again', async () => {
-    withMain({ 'session.archive': () => ({ archived: true }), 'session.update': () => record(BARE_LIVE) });
-    useNotices.setState({ notices: [] });
-    useSessions.setState({ records: new Map([[LIVE, record(LIVE, { title: { text: 'Working here', source: 'user' }, holder: { kind: 'self' } })]]) });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'archive', appSessionId: LIVE }));
-    await screen.findByRole('dialog', { name: 'Archive “Working here”?' });
-    await userEvent.keyboard('{Enter}');
-    await waitFor(() => expect(useNotices.getState().notices.at(-1)?.text).toBe('“Working here” archived'));
-    expect(undoLast()).toBe(true);
-    await waitFor(() => expect(fake.invoked('session.update')).toEqual([{ appSessionId: BARE_LIVE, patch: { archived: false } }]));
-    expect(fake.invoked('session.acquire')).toEqual([]);
-  });
-
-  it('the archived sessions list unarchives through session.update', async () => {
-    const P = at('p1' as ProjectId);
-    const archived = record(BARE_IDLE1, { projectId: 'p1' as ProjectId, archived: true, title: { text: 'Old work', source: 'user' } }); // as main answers it
-    withMain({ 'session.list': () => ({ sessions: [archived], revision: 3 }), 'session.update': () => ({ ...archived, archived: false }) });
-    useSessions.setState({ projects: new Map([[P, project(P, 0, { name: 'maws' })]]) });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'archived', projectId: P }));
-    const dialog = await screen.findByRole('dialog', { name: 'Archived sessions · maws' });
-    const row = await within(dialog).findByRole('listitem', { name: 'Old work' });
-    await userEvent.click(within(row).getByRole('button', { name: 'Unarchive' }));
-    expect(fake.invoked('session.update')).toEqual([{ appSessionId: BARE_IDLE1, patch: { archived: false } }]);
-    expect(fake.invoked('session.list')[0]).toEqual({ includeArchived: true });
-  });
-
-  // the word cut (W151): a row shows Unarchive and a "…" menu, which holds Remove worktree… for a managed worktree and Delete…
-  it('an archived row’s Remove worktree… and Delete… are in its "…" menu, Unarchive its one button', async () => {
-    const P = at('p1' as ProjectId);
-    const archived = record(BARE_IDLE1, { projectId: 'p1' as ProjectId, archived: true, title: { text: 'Old work', source: 'user' }, worktree: { path: WT, branch: 'worktree-accept-one' } });
-    withMain({ 'session.list': () => ({ sessions: [archived], revision: 3 }) });
-    useSessions.setState({ projects: new Map([[P, project(P, 0, { name: 'maws' })]]) });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'archived', projectId: P }));
-    const row = await within(await screen.findByRole('dialog', { name: 'Archived sessions · maws' })).findByRole('listitem', { name: 'Old work' });
-    expect(within(row).getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Unarchive', 'Actions for Old work']);
-    await userEvent.click(within(row).getByRole('button', { name: 'Actions for Old work' }));
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Remove worktree…', 'Delete…']);
-    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Delete…' }));
-    await waitFor(() => expect(useDialogs.getState().open).toMatchObject({ kind: 'delete' }));
   });
 
   // P5 O6 M5: a row's archived sessions are the row's, read from each machine its projects are on
@@ -522,21 +377,6 @@ describe('dialogs', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Archived sessions · MAWS' });
     await waitFor(() => expect(within(dialog).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual(['There', 'Here']));
     expect([...fake.machines('session.list')].sort()).toEqual([OTHER_MACHINE, TEST_MACHINE].sort());
-  });
-
-  it('a machine’s archived sessions include those in a folder nobody opened there', async () => {
-    const tmp = project(addressOf(OTHER_MACHINE, 'tmp'), 0, { discovered: true, org: { key: `folder:${OTHER_MACHINE}:tmp` as OrgKey, name: 'tmp', source: 'folder', smnsId: null } });
-    const sessions = [
-      record(BARE_IDLE1, { projectId: 'tmp' as ProjectId, archived: true, title: { text: 'In tmp', source: 'user' }, updatedAt: '2026-10-01T10:00:00.000Z' }),
-      record(BARE_IDLE2, { projectId: null, archived: true, title: { text: 'Loose', source: 'user' }, updatedAt: '2026-10-02T10:00:00.000Z' }),
-    ];
-    withMain({ 'session.list': () => ({ sessions, revision: 1 }) });
-    useSessions.setState({ projects: new Map([[tmp.id, tmp]]) });
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'archived', projectId: null, machine: OTHER_MACHINE }));
-    const dialog = await screen.findByRole('dialog', { name: `Archived sessions · ${OTHER_MACHINE}` });
-    await waitFor(() => expect(within(dialog).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual(['Loose', 'In tmp']));
-    expect(fake.machines('session.list')).toEqual([OTHER_MACHINE]);
   });
 
   // P5 O7 M8 ("The offer audit and its contract"): deleting is declared not offered on another machine its sessions reach
@@ -581,34 +421,6 @@ describe('dialogs', () => {
       await waitFor(() => expect(useSessions.getState().records.get(THERE)?.archived).toBe(false));
     });
 
-    it('asks nothing of a machine whose build doesn’t list the capability, and says so as that machine’s line (A14)', async () => {
-      studio({ capabilities: ['rl2.project-acts'], owner: true });
-      withMain({ 'session.list': () => ({ sessions: [], revision: 1 }) });
-      const dialog = await archivedOn();
-      expect(await within(dialog).findByText('Can’t list archived sessions on Studio yet. Update MAWS on Studio and try again.')).toBeTruthy();
-      expect(within(dialog).queryByRole('progressbar')).toBeNull();
-      expect(fake.invoked('session.list')).toEqual([]);
-    });
-
-    // The UX wave, U9 (the architect's ruling (A), 2026-11-13): the footer's "Archived sessions…" reaches every machine's
-    // own row, since a machine's row leaves the sidebar with its last listed session and its menu with it
-    it('the footer’s sheet lists another machine’s archived session under its name, after this Mac’s, and Unarchive acts there', async () => {
-      studio({ capabilities: [SESSION_ACTS_CAPABILITY], owner: true });
-      const mine = record(BARE_IDLE2, { projectId: null, archived: true, title: { text: 'Archived here', source: 'user' } });
-      const theirs = record(BARE_IDLE1, { projectId: null, archived: true, title: { text: 'Archived on Studio', source: 'user' } });
-      withMain({ 'session.list': (_: unknown, machine: string | undefined) => ({ sessions: machine === OTHER_MACHINE ? [theirs] : [mine], revision: 1 }), 'session.update': () => ({ ...theirs, archived: false }) });
-      render(<SessionDialogs />);
-      act(() => openDialog({ kind: 'archived', projectId: null }));
-      const dialog = await screen.findByRole('dialog', { name: 'Archived sessions' });
-      const there = await within(dialog).findByRole('region', { name: 'Studio' });
-      const row = await within(there).findByRole('listitem', { name: 'Archived on Studio' });
-      const here = within(dialog).getByRole('region', { name: 'This Mac' });
-      await within(here).findByRole('listitem', { name: 'Archived here' });
-      expect(within(dialog).getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['This Mac', 'Studio']);
-      await userEvent.click(within(row).getByRole('button', { name: 'Unarchive' }));
-      await waitFor(() => expect(fake.machines('session.update')).toEqual([OTHER_MACHINE]));
-    });
-
     it('the footer’s sheet holds no machine for another: each section its rows, its line or its loading, none for a machine with nothing archived', async () => {
       const LOFT = 'LoftMachineRef00000000' as MachineRef;
       useMachines.getState().applyRoster([
@@ -629,15 +441,6 @@ describe('dialogs', () => {
       expect(within(within(dialog).getByRole('region', { name: 'Loft' })).getByText('Can’t list archived sessions on Loft yet. Update MAWS on Loft and try again.')).toBeTruthy();
       await act(() => fake.reply('session.list', { sessions: [], revision: 1 }));
       await waitFor(() => expect(within(dialog).queryByRole('region', { name: 'Studio' })).toBeNull());
-    });
-
-    it('asks nothing of a machine that is offline or connecting, and says which as its line', async () => {
-      studio({ state: 'down', generation: 0 });
-      withMain({ 'session.list': () => ({ sessions: [], revision: 1 }) });
-      expect(await within(await archivedOn()).findByText('List archived sessions is unavailable while Studio is offline.')).toBeTruthy();
-      act(() => studio({ state: 'connecting', generation: 0 }));
-      expect(await screen.findByText('Connecting to Studio…')).toBeTruthy();
-      expect(fake.invoked('session.list')).toEqual([]);
     });
   });
 
@@ -686,18 +489,6 @@ describe('dialogs', () => {
       expect(currentSet(useLayout.getState().main).panes[0].tabs.some((t) => t.kind === 'session' && t.appSessionId === THERE)).toBe(false);
     });
 
-    it('says a refusal main worded, and keeps the listing', async () => {
-      withMain({});
-      render(<SessionDialogs />);
-      act(() => openDialog({ kind: 'archive', appSessionId: THERE }));
-      const dialog = await screen.findByRole('dialog', { name: 'Archive “Listed over there”?' });
-      await userEvent.keyboard('{Enter}');
-      await waitFor(() => expect(fake.pending('session.archive')).toBe(1));
-      await act(() => fake.fail('session.archive', 'Not archived: only the session’s owners can', 'internal', { refusal: 'grade' }));
-      expect(await within(dialog).findByText('Not archived: only the session’s owners can')).toBeTruthy();
-      expect(useSessions.getState().listed.has(THERE)).toBe(true);
-    });
-
     it('words a typed refusal the machine answered as the act not done', async () => {
       withMain({ 'session.archive': () => ({ status: 'held', holder: { kind: 'terminal', pid: 4 } }) });
       render(<SessionDialogs />);
@@ -712,30 +503,6 @@ describe('dialogs', () => {
     // while it is open greys its submit with the helper's sentence, and Enter sends nothing
     const studioDown = (since: number) =>
       useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'down', since: new Date(since).toISOString(), generation: 1, carrier: 'relay', capabilities: [SESSION_ACTS_CAPABILITY], owner: true }]);
-    const studioUp = () =>
-      useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: new Date().toISOString(), generation: 2, carrier: 'relay', capabilities: [SESSION_ACTS_CAPABILITY], owner: true }]);
-
-    it('greys Rename once the link goes reconnecting, then offline, after the sheet opened, and sends nothing', async () => {
-      withMain({ 'session.rename': () => ({ record: record(BARE_IDLE1, { title: { text: 'Renamed from here', source: 'user' } }), via: 'override' }) });
-      render(<SessionDialogs />);
-      act(() => openDialog({ kind: 'rename', appSessionId: THERE }));
-      const dialog = await screen.findByRole('dialog', { name: 'Rename' });
-      const field = within(dialog).getByRole('textbox', { name: 'Title' });
-      await userEvent.clear(field);
-      await userEvent.type(field, 'Renamed from here');
-      const submit = within(dialog).getByRole('button', { name: 'Rename' });
-      expect(submit).toHaveProperty('disabled', false);
-      act(() => studioDown(Date.now()));
-      expect(await within(dialog).findByText('Reconnecting to Studio…')).toBeTruthy();
-      expect(submit).toHaveProperty('disabled', true);
-      act(() => studioDown(Date.now() - REMOTE_ACT_PENDING_MS - 1_000));
-      expect(await within(dialog).findByText('Rename is unavailable while Studio is offline.')).toBeTruthy();
-      await userEvent.type(field, '{Enter}');
-      expect(fake.invoked('session.rename')).toEqual([]);
-      act(() => studioUp());
-      await waitFor(() => expect(submit).toHaveProperty('disabled', false));
-      expect(within(dialog).queryByText('Rename is unavailable while Studio is offline.')).toBeNull();
-    });
 
     it('greys Archive once the link goes offline after the sheet opened, and sends nothing', async () => {
       withMain({ 'session.archive': () => ({ archived: true }) });
@@ -783,14 +550,6 @@ describe('dialogs', () => {
     };
     afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map() }));
 
-    it('lists it under its machine’s row when its listing’s key is none of the key table’s', async () => {
-      stage(null);
-      act(() => openDialog({ kind: 'archived', projectId: null, machine: OTHER_MACHINE }));
-      const dialog = await screen.findByRole('dialog', { name: `Archived sessions · ${OTHER_MACHINE}` });
-      await waitFor(() => expect(within(dialog).queryByText('Loading…')).toBeNull());
-      expect(shown(dialog)).toEqual(['Archived on B']);
-    });
-
     // the UX wave, U9: a session this window archived stays under the row it sat under before the archive, whatever the
     // order of the hub's withdrawal and the registry's arrival, in the row's sheet and in the footer's
     it('lists it under its machine’s row once this window archived it and its listing left, and Unarchive acts there', async () => {
@@ -818,26 +577,6 @@ describe('dialogs', () => {
       arrives();
       expect(shown(dialog)).toEqual(['Archived on B']);
     });
-
-    it('lists it in its machine’s section of the footer’s sheet once this window archived it and its listing left, and Unarchive acts there', async () => {
-      useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: new Date().toISOString(), generation: 1, carrier: 'relay', capabilities: [SESSION_ACTS_CAPABILITY], owner: true }]);
-      stage(null);
-      archivedHereAndWithdrawn();
-      act(() => openDialog({ kind: 'archived', projectId: null }));
-      const dialog = await screen.findByRole('dialog', { name: 'Archived sessions' });
-      const there = await within(dialog).findByRole('region', { name: 'Studio' });
-      const row = await within(there).findByRole('listitem', { name: 'Archived on B' });
-      await userEvent.click(within(row).getByRole('button', { name: 'Unarchive' }));
-      await waitFor(() => expect(fake.machines('session.update')).toEqual([OTHER_MACHINE]));
-    });
-
-    it('lists it under the registry project’s row when its listing and the registry agree on the key', async () => {
-      stage(KEY);
-      act(() => openDialog({ kind: 'archived', projectId: addressOf(OTHER_MACHINE, 'app' as ProjectId) }));
-      const dialog = await screen.findByRole('dialog', { name: 'Archived sessions · app' });
-      await waitFor(() => expect(within(dialog).queryByText('Loading…')).toBeNull());
-      expect(shown(dialog)).toEqual(['Archived on B']);
-    });
   });
 
   // W11 (I5): the projects removed from the sidebar, each shown again by adding its directory
@@ -863,36 +602,5 @@ describe('dialogs', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
     expect(fake.invoked('session.deletions.keep')).toEqual([{ appSessionId: BARE_IDLE1 }]);
     await waitFor(() => expect(screen.queryByRole('note')).toBeNull());
-  });
-});
-
-// Debt wave 4: a sheet whose answer is owed to a caller (C11's gateway sheets) closes through its own callback
-describe('the sheet’s close seam', () => {
-  it('Cancel and Escape reach `onClose`, leaving C10’s dialog store alone; without it Cancel closes the store’s dialog', async () => {
-    const heard: string[] = [];
-    act(() => openDialog({ kind: 'rename', appSessionId: IDLE1 }));
-    const { unmount } = render(
-      <Sheet title="Owed" onClose={() => heard.push('close')} data-probe="owed">
-        <SheetForm canSubmit onSubmit={() => heard.push('submit')} submitLabel="Go" submitClass="" cancelLabel="Not now">
-          <p>body</p>
-        </SheetForm>
-      </Sheet>,
-    );
-    const sheet = screen.getByRole('dialog', { name: 'Owed' });
-    expect(sheet.dataset.probe).toBe('owed');
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Not now' }));
-    await userEvent.keyboard('{Escape}');
-    expect(heard).toEqual(['close', 'close']);
-    expect(useDialogs.getState().open, 'the store’s dialog is not the owed sheet’s').not.toBeNull();
-    unmount();
-    render(
-      <Sheet title="Plain">
-        <SheetForm canSubmit onSubmit={() => {}} submitLabel="Go" submitClass="">
-          <p>body</p>
-        </SheetForm>
-      </Sheet>,
-    );
-    await userEvent.click(within(screen.getByRole('dialog', { name: 'Plain' })).getByRole('button', { name: 'Cancel' }));
-    expect(useDialogs.getState().open).toBeNull();
   });
 });

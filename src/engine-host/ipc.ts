@@ -18,10 +18,10 @@ import { OpLedger } from '@shared/host/op-ledger'; // P5 O10 M7
 import type { HandlerContext } from '@shared/ipc/client'; // P5 O10 M7
 import { captureShellEnvironment, shellEnvironment, SHELL_CAPTURE_GRACE_MS, SHELL_CAPTURE_TIMEOUT_MS } from '@shared/host/shell-env';
 import type { CommandInput, CommandName, CommandOutput } from '@shared/ipc/schema';
-import type { C3_ENGINE_COMMANDS, O10_ENGINE_COMMANDS /* P5 O10 */ } from '@shared/ipc/schema/engine';
+import type { C3_ENGINE_COMMANDS } from '@shared/ipc/schema/engine';
 import type { SessionEvent } from '@shared/graph/events'; // UX wave, ticket 777
 import { utf8Length } from '@shared/graph/history-window'; // UX wave, ticket 777
-import type { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS /* P5 O10 M8 */, O7M8_SESSION_COMMANDS /* P5 O7 M8 */, R2_SESSION_COMMANDS, TELL_SESSION_COMMANDS /* the direct tell */, U4A_SESSION_COMMANDS /* UX wave U4a */, EventsSnapshot } from '@shared/ipc/schema/session';
+import type { C3_SESSION_COMMANDS, R2_SESSION_COMMANDS, EventsSnapshot } from '@shared/ipc/schema/session';
 import type { PresentedStop } from '@shared/ipc/schema/session'; // RW1
 import { notAskedMessage, RENDER_SITE_ONLY, SURFACE_CLIENT_ID, type ClientAddress } from '@shared/engine/surface'; // R2
 import { binaryInfoOf, createBinaryProbe, PROBE_BOUND_MS, type BinaryCheck } from './binary-info';
@@ -145,24 +145,10 @@ export const R2_DEADLINE_SHAPES: Record<R2Command, DeadlineShape> = {
 // component against this list where the ask runs; anything else is refused before it reaches the engine.
 export const RENDER_SITE_COMPONENTS: readonly string[] = RENDER_SITE_ONLY;
 
-// E8: `session.reloadSkills`, an operation like its plugins sibling. The `plugins.*` and `marketplaces.*` reads are one
-// CLI run each under the bridge's 10 s deadline (accepted, E8 M1); their mutations are operations of the plugin runner.
-export const E8_DEADLINE_SHAPES: Record<(typeof E8_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.reloadSkills': 'operation' };
-// UX wave U4a: Send now is one `interrupt { send_now }` round trip, bounded as the steer cancel is
-export const U4A_DEADLINE_SHAPES: Record<(typeof U4A_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.steer.sendNow': 'bounded' };
-// The direct tell: one checked mcp_call of the built-in mod's tool, bounded as a control round trip is
-export const TELL_DEADLINE_SHAPES: Record<(typeof TELL_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.tellAgent': 'bounded' };
-// P5 O10 M8: the broker's items, answered from the session's own list; every session's at once, from each session's
-export const O10_DEADLINE_SHAPES: Record<(typeof O10_SESSION_COMMANDS)[number] | (typeof O10_ENGINE_COMMANDS)[number], DeadlineShape> = { 'session.pendingItems': 'immediate', 'engine.pendingItems': 'immediate' };
-// P5 O7 M8: the operations' outcomes, answered from the OperationTable at once
-export const O7M8_DEADLINE_SHAPES: Record<(typeof O7M8_SESSION_COMMANDS)[number], DeadlineShape> = { 'session.operations': 'immediate' };
-// E1: the `maws` tool server's commands (P1 ledger §5), each immediate: answered from the host's table or at the
-// answer's flushed write
+// E1: the `maws` tool server's commands (P1 ledger §5), answered from the host's table or at the answer's flushed write
 type MawsCommand = keyof typeof MawsCommands;
-export const MAWS_DEADLINE_SHAPES: Record<MawsCommand, DeadlineShape> = { 'maws.asks.list': 'immediate', 'maws.ask.answer': 'immediate', 'maws.pane.answer': 'immediate', 'maws.artifact.captured': 'immediate' /* E2 */, 'maws.download.recorded': 'bounded' /* E13 */, 'maws.artifact.exported': 'immediate' /* P3-A M7 */, 'maws.artifact.datasetRefreshed': 'immediate' /* E3 */ };
 // E3: the side-question log's commands (P1 ledger §5), each answered from the host's log at once
 type SideHostCommand = { [N in keyof typeof SideCommands]: (typeof SideCommands)[N]['owner'] extends 'engine-host' ? N : never }[keyof typeof SideCommands];
-export const SIDE_DEADLINE_SHAPES: Record<SideHostCommand, DeadlineShape> = { 'side.question.list': 'immediate', 'side.question.clear': 'immediate' };
 // E11: the supervisor's own commands (E10; registered by Supervision.register): three answer at once, `host.stopAll` is
 // engine.shutdown's body (the ladder's cap and the plugin runner's kill), bounded as engine.shutdown is
 type HostHostCommand = { [N in keyof typeof HostCommands]: (typeof HostCommands)[N]['owner'] extends 'engine-host' ? N : never }[keyof typeof HostCommands];
@@ -260,7 +246,7 @@ export const ADOPTION_READ_WAIT_MS = 8_000;
 
 // A bounded handler: the host's own deadline reaches the renderer as `timeout`, never as the router's; so does a
 // `#` append refused because its budget ran out before the write (M5 review).
-export async function bounded<T>(run: () => Promise<T>): Promise<T> {
+async function bounded<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {

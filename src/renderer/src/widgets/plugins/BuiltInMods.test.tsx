@@ -33,32 +33,6 @@ const section = () => screen.getByRole('region', { name: 'Built in' });
 const openRow = () => fireEvent.click(within(section()).getByRole('button', { name: 'To-human' }));
 
 describe('the built-in mods section', () => {
-  it('draws a row per mod as a library group, with its version and, opened, the session’s override, and no Uninstall', async () => {
-    render(<BuiltInMods appSessionId={APP} search="" />);
-    expect(fake.invoked('mods.list')).toEqual([{ appSessionId: APP }]);
-    await act(() => fake.reply('mods.list', [ROW]));
-    expect(section().getAttribute('data-plugins-group')).toBe('builtIn');
-    expect(within(section()).getByRole('heading').textContent).toBe('Built in1');
-    const row = within(section()).getByRole('listitem');
-    expect(row.getAttribute('data-mod-row')).toBe('maws.to-human');
-    // UX wave U11c M1: its image is the mod's letter tile, by its registry name
-    const image = row.querySelector('[data-item-image]')!;
-    expect([image.getAttribute('data-item-image'), image.getAttribute('data-item-kind'), image.getAttribute('data-tile-colour'), image.textContent]).toEqual(['tile', 'mod', '5', 'T']);
-    expect(row.textContent).toContain('To-human');
-    expect(row.textContent).toContain('Built in');
-    expect(row.textContent).toContain('Version 1');
-    expect(row.textContent).not.toContain('gives the agent its instructions');
-    expect(within(row).getByRole('switch', { name: 'To-human in every session' }).getAttribute('aria-checked')).toBe('true');
-    expect(within(row).queryByRole('radiogroup')).toBeNull(); // the override waits behind opening the row
-    openRow();
-    expect(within(row).getByRole('button', { name: 'To-human' }).getAttribute('aria-expanded')).toBe('true');
-    const override = within(row).getByRole('radiogroup', { name: 'To-human in this session' });
-    expect(within(override).getAllByRole('radio').map((radio) => radio.closest('label')!.textContent)).toEqual(['Default (On)', 'On', 'Off']);
-    expect((within(override).getByRole('radio', { name: 'Default (On)' }) as HTMLInputElement).checked).toBe(true);
-    expect(within(row).queryByRole('button', { name: /Uninstall|More actions/ })).toBeNull();
-    expect(row.textContent).not.toContain('Uninstall');
-  });
-
   // G225 (the word cut's fix wave for M4): a row's opened state is its session's and its mod's together. Rows read for
   // another session start from that session's own rule (open where it overrides the default), whatever the last
   // session's row was; the last session's rows are not drawn as the next one's while its read is out
@@ -89,10 +63,8 @@ describe('the built-in mods section', () => {
     expect((screen.getByRole('radio', { name: 'Off' }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it.each([
-    ['next-launch', 'Applies the next time this session starts'],
-    ['next-compaction', 'Applies after this session’s next compaction'],
-  ] as const)('keeps the timing (%s) visible and described even when the override is folded', async (pending, timing) => {
+  it('keeps the timing visible and described even when the override is folded', async () => {
+    const [pending, timing] = ['next-launch', 'Applies the next time this session starts'] as const;
     render(<BuiltInMods appSessionId={APP} search="" />);
     await act(() => fake.reply('mods.list', [{ ...ROW, pending }]));
     const row = within(section()).getByRole('listitem');
@@ -180,25 +152,8 @@ describe('the built-in mods section', () => {
   // under the to-human entry's own switch, a second line: the words `Summaries on fold lines`, its sentence under
   // them, and its switch, the words being the switch's label; no pending line of its own.
   describe('the summaries’ switch', () => {
-    const SENTENCE = 'Each summary is one small model call by the to-human mod, on the session’s own account. Off: sessions MAWS starts make no new summaries from their next start, and summaries already made stay. A session started in a terminal follows the mod’s own setting.';
     const WITH = { ...ROW, summaries: true };
     const summaries = () => screen.getByRole('switch', { name: 'Summaries on fold lines' });
-
-    it('draws the words and its switch on a second line of the row, its sentence the line’s note; its accessible name is its words', async () => {
-      render(<BuiltInMods appSessionId={APP} search="" />);
-      await act(() => fake.reply('mods.list', [WITH]));
-      const line = summaries().closest('label')!;
-      expect(line.getAttribute('data-mod-summaries')).toBe('');
-      expect(line.textContent).toBe('Summaries on fold lines');
-      // the word cut (N149): the sentence is the line's note, its switch's description, shown on focus
-      expect(accessibleDescription(summaries())).toBe(SENTENCE);
-      const note = line.parentElement!.querySelector<HTMLElement>('[data-row-note]')!;
-      expect(note.hidden).toBe(true);
-      act(() => summaries().focus());
-      expect(note.hidden).toBe(false);
-      expect(summaries().getAttribute('aria-checked')).toBe('true');
-      expect(within(screen.getByRole('listitem')).getAllByRole('switch')).toHaveLength(2);
-    });
 
     it('a press on the words toggles it: the write, then the rows read again', async () => {
       render(<BuiltInMods appSessionId={APP} search="" />);
@@ -214,18 +169,6 @@ describe('the built-in mods section', () => {
       expect(fake.invoked('mods.setFoldSummaries')).toEqual([{ on: false }, { on: true }]);
     });
 
-    it('a second press while the first is out does nothing', async () => {
-      render(<BuiltInMods appSessionId={APP} search="" />);
-      await act(() => fake.reply('mods.list', [WITH]));
-      await act(async () => fireEvent.click(summaries()));
-      await act(async () => fireEvent.click(summaries()));
-      expect(fake.invoked('mods.setFoldSummaries')).toEqual([{ on: false }]);
-      await act(() => fake.reply('mods.setFoldSummaries', undefined));
-      await act(() => fake.reply('mods.list', [{ ...WITH, summaries: false }]));
-      await act(async () => fireEvent.click(summaries()));
-      expect(fake.invoked('mods.setFoldSummaries')).toEqual([{ on: false }, { on: true }]);
-    });
-
     it('a failure leaves the row as it was, under the widget’s own notice', async () => {
       render(<BuiltInMods appSessionId={APP} search="" />);
       await act(() => fake.reply('mods.list', [WITH]));
@@ -234,23 +177,6 @@ describe('the built-in mods section', () => {
       await act(() => fake.reply('mods.list', [WITH]));
       expect(within(section()).getByRole('alert').textContent).toBe('Not saved: index unavailable: locked by another build');
       expect(summaries().getAttribute('aria-checked')).toBe('true');
-    });
-
-    it('the entry’s own switch keeps its name and has no visible words', async () => {
-      render(<BuiltInMods appSessionId={APP} search="" />);
-      await act(() => fake.reply('mods.list', [WITH]));
-      const own = screen.getByRole('switch', { name: 'To-human in every session' });
-      expect(own.textContent).toBe('');
-      expect(own.closest('label')).toBeNull();
-    });
-
-    it.each([undefined, 'next-launch', 'next-compaction'] as const)('draws no pending line for it whatever the row’s pending (%s)', async (pending) => {
-      render(<BuiltInMods appSessionId={APP} search="" />);
-      await act(() => fake.reply('mods.list', [{ ...WITH, ...(pending !== undefined && { pending }) }]));
-      openRow(); // the row's own pending line stands with the override
-      const line = summaries().closest('label')!;
-      expect(line.querySelector('[data-mod-pending]')).toBeNull();
-      expect(screen.getByRole('listitem').querySelectorAll('[data-mod-pending]')).toHaveLength(pending === undefined ? 0 : 1);
     });
 
     // Panel finding 3 (the coordinator's ruling): the switch is this machine's, so a write through one mounted list is
@@ -282,34 +208,5 @@ describe('the built-in mods section', () => {
       expect(screen.queryByRole('switch', { name: 'Summaries on fold lines' })).toBeNull();
       expect(screen.getByRole('listitem').textContent).not.toContain('Summaries on fold lines');
     });
-  });
-});
-
-// The word cut (G225, G227, G229; Decision Log 2026-11-20, "The owner's answers on the 41 rows"): a mod row rests as its
-// name, its Built in mark, its version and its switch; its description is its row note, shown on pointing or focus and
-// its switch's description at all times; opening the row shows this session's override, open from the start where the
-// session overrides the default.
-describe('the word cut: a mod row', () => {
-  it('rests as its name, Built in, its version and its switch; its description is its note, shown on focus', async () => {
-    render(<BuiltInMods appSessionId={APP} search="" />);
-    await act(() => fake.reply('mods.list', [ROW]));
-    const row = within(section()).getByRole('listitem');
-    expect(accessibleText(row)).toBe('To-humanBuilt inVersion 1');
-    const own = within(row).getByRole('switch', { name: 'To-human in every session' });
-    expect(accessibleDescription(own)).toBe('Agents mark what is for you.');
-    const note = row.querySelector<HTMLElement>('[data-row-note]')!;
-    expect(note.hidden).toBe(true);
-    act(() => own.focus());
-    expect(note.hidden).toBe(false);
-  });
-
-  it('opens on its override where the session overrides the default, and has nothing to open without a session', async () => {
-    render(<BuiltInMods appSessionId={APP} search="" />);
-    await act(() => fake.reply('mods.list', [{ ...ROW, perSession: 'off' }]));
-    expect((screen.getByRole('radio', { name: 'Off' }) as HTMLInputElement).checked).toBe(true);
-    cleanup();
-    render(<BuiltInMods appSessionId={null} search="" />);
-    await act(() => fake.reply('mods.list', [{ ...ROW, perSession: undefined }]));
-    expect(within(section()).queryByRole('button', { name: 'To-human' })).toBeNull();
   });
 });

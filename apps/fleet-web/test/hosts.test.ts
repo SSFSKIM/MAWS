@@ -1,7 +1,8 @@
 // The two store hosts over the store layer, through the site's Worker on workerd (docs/doperpowers/plans/2026-12-04-
 // fleet-view-fv1-fleet-web.md, M7a; the hosted store's H7, Z7's two tables). The page's own modules run here against
 // the real hub behind the real site's Worker, in a browser this suite plays (support/browser.ts), with H1's scripted
-// machine, as test/session.test.ts runs them (a press sent again, an upload and a cancel are that suite's): a press through
+// machine, as test/session.test.ts runs them (an upload and a cancel are that suite's; a press sent again is
+// src/shared/store-client/press.test.ts's and apps/desk-hub/test/store-inbox.test.ts's): a press through
 // the board's host, followed in its part's presses by this page and by another of the member's; a file's bytes at the
 // route the host gives; and a Send of the sheet's host, bound to what the sheet drew of the machine's record.
 import { createHash } from 'node:crypto';

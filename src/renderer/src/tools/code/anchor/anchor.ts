@@ -1,11 +1,9 @@
 // The composer seam (E5 execution document, Interfaces *The comment gutter and the anchor seam*; P1 spec §3 C and X10):
 // what a comment is about, as E5 produces it, and the one call that opens the comment composer for it. The composer is
-// E3's (the shared component and its destination control); E3 registers it here and E5 never re-implements it. Until
-// then the editor's placeholder sheet shows the anchor. No CodeMirror here: the seam is in the main chunk.
-import { sha256Hex } from '@shared/composer/sha256';
+// E3's (the shared component and its destination control); E3 registers it here and E5 never re-implements it. No
+// CodeMirror here: the seam is in the main chunk.
 import { anchorField, type Anchor, type FileLineAnchor } from '@shared/anchor/anchor';
 import type { AppSessionId } from '@shared/graph/ids';
-import { showAnchor } from '../editor/EditorDialogs';
 
 // X10's file-line anchor, as E5 produces it: since E3 a member of the shared union (`@shared/anchor/anchor`), which the
 // composer seam takes whole so E6's, E4's and E2's producers call the same opener.
@@ -57,49 +55,16 @@ export const fileLineAnchor = (path: string, line: number): FileLineAnchor => ({
 // UX wave U5b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md, Interfaces §A): a line of one
 // commit's diff. `path` is the path as that commit's diff names the file, relative to the repository; `side` is always
 // given (the old side is the commit's first parent's); `commit` the whole object id. The label is `<file name>:<line> ·
-// <sha7>`, the file name fitted to X10's label rule as a PR line's path is; the locator `<path>#L<line>@<hash>`.
+// <sha7>`, the file name fitted to X10's label rule; the locator `<path>#L<line>@<hash>`.
 export const commitLineAnchor = (path: string, line: number, side: 'old' | 'new', commit: string): FileLineAnchor => {
   const suffix = `:${line} · ${commit.slice(0, 7)}`;
   return { kind: 'file-line', locator: `${path}#L${line}@${commit}`, label: `${anchorField(basename(path), LABEL_MAX - suffix.length, { control: 'mark', keep: 'tail' })}${suffix}`, path, line, side, commit };
 };
 
-// X10's pr-line anchor, as E6 produces it (E6 execution document, Design §9): a line of a pull request's diff.
-export interface PrLineAnchor {
-  kind: 'pr-line';
-  locator: string; // the line's own address on the PR's files page: `<pageUrl>#diff-<sha256 hex of path><L|R><line>`
-  label: string; // `<path>:<line> · PR #<prNumber>`, fitted to X10's label rule (prLineLabel)
-  pageUrl: string; // the PR's files page, `<prUrl>/files`
-  path: string; // repository-relative, as the PR's diff names the file
-  line: number; // 1-based, on `side`
-  side: 'old' | 'new';
-  prNumber: number;
-}
-
 // X10's label rule (E3's AnchorSchema): at most 200 characters, no control characters. Git allows both in a path, so
-// the label shows a control character as U+FFFD and elides a long path from its start, keeping the path's end, the
-// line and the PR number (X10's `anchorField`); `path` and `locator` stay exact.
+// the label shows a control character as U+FFFD and elides a long path from its start, keeping the path's end and the
+// line (X10's `anchorField`); `path` and `locator` stay exact.
 const LABEL_MAX = 200;
-const prLineLabel = (path: string, line: number, prNumber: number): string => {
-  const suffix = `:${line} · PR #${prNumber}`;
-  return `${anchorField(path, LABEL_MAX - suffix.length, { control: 'mark', keep: 'tail' })}${suffix}`;
-};
-
-// GitHub addresses a diff line by the SHA-256 of the file's repository-relative path and the side's letter (L the old
-// file, R the new one), the `id` its files page gives the line's cell; GitHub documents none of it.
-export const prLineAnchor = (input: { prUrl: string; prNumber: number; path: string; line: number; side: 'old' | 'new' }): PrLineAnchor => {
-  const { prUrl, prNumber, path, line, side } = input;
-  const pageUrl = `${prUrl}/files`;
-  return {
-    kind: 'pr-line',
-    locator: `${pageUrl}#diff-${sha256Hex(path)}${side === 'old' ? 'L' : 'R'}${line}`,
-    label: prLineLabel(path, line, prNumber),
-    pageUrl,
-    path,
-    line,
-    side,
-    prNumber,
-  };
-};
 
 // E11 (W-C): each mounted code view's comment on its cursor's line, by tab, for the "Comment on this line" action
 // (`file.commentLine`): the gutter's keyboard and screen-reader twin. The latest view of a tab wins; a disposer
@@ -129,9 +94,7 @@ export function registerCommentComposer(open: CommentComposerOpener): () => void
   };
 }
 
-// The registered composer, else the placeholder sheet naming the anchor (which ignores the placement).
+// Opens the registered composer; the app registers E3's at start (`connectSide`).
 export function openCommentComposer(anchor: Anchor, context: CommentContext): void {
-  const registration = registrations.at(-1);
-  if (registration) registration.open(anchor, context);
-  else showAnchor(anchor, context.appSessionId);
+  registrations.at(-1)?.open(anchor, context);
 }

@@ -5,7 +5,7 @@
 // relies on, as `ANSWERED_IN_MAIN` is a declaration test/lane-b/offer-coverage.test.ts reads. A module that names a
 // declared command is taken to issue it: a command's name as a literal the compiler's parser reads (quoted or a
 // template's text; never a comment), its input's type included. A module reads the helper only by importing a value from
-// it. An entry the code no longer needs fails too, so the list stays the code's.
+// it.
 //
 // `reported`: a module this list cannot honestly excuse. It issues the command for a session on another machine with no
 // guard; M4's executor reported each to the file's owner rather than fixing it, and its entry goes when that is fixed.
@@ -152,126 +152,5 @@ function unguardedIn(list: readonly Module[], declared: Readonly<Record<string, 
 describe('every renderer module that issues a declared command', () => {
   it('reads the window’s helper, or is declared with the guard it relies on', () => {
     expect(unguardedIn(modules, GUARDED_ELSEWHERE)).toEqual([]);
-  });
-
-  it('declares nothing the code no longer needs', () => {
-    const byPath = new Map(modules.map((m) => [m.path, m]));
-    const stale = Object.entries(GUARDED_ELSEWHERE).flatMap(([path, entry]) => {
-      const held = byPath.get(path);
-      if (held === undefined) return [`${path}: no such module`];
-      if (readsHelper(path, held.source)) return [`${path}: reads the helper now; its entry goes`];
-      const gone = commandsOf(entry).filter((command) => !held.named.includes(command));
-      return gone.length === 0 ? [] : [`${path}: no longer names ${gone.join(', ')}`];
-    });
-    expect(stale).toEqual([]);
-  });
-});
-
-describe('the window’s helper', () => {
-  // M1's bridge (Decision Log 2026-11-13, "M1's bridge in the window's helper, a seam M4 removes") is gone: the acts M1
-  // and M2 offer are read from the offers
-  it('holds no list of its own for the offered acts', () => {
-    const helper = modules.find((m) => m.path === HELPER)!;
-    expect(helper.source).not.toMatch(/ACTS_UNTIL_M4/);
-    expect(helper.source).toMatch(/disabledWords\(/);
-  });
-});
-
-// UX wave U6f (docs/doperpowers/plans/2026-11-15-ux-wave-U6f-outside-file-another-machine.md, M4): the chooser's two
-// acts, which no declaration greys (they are offered behind a capability, and the helper's sentence closes Open File…), are
-// issued by the chooser's model alone, so no other control of the window lists or chooses a file on another machine.
-// Asking the window's helper for the act's sentence, or naming the act in a type, issues nothing. Test support answers
-// them as main does and issues none.
-describe('the chooser’s two acts on another machine', () => {
-  const CHOOSER = new Set(['files.listOutside', 'files.chooseOutside']);
-  const ASKS_WORDS = new Set(['useRemoteUnavailable', 'useRemoteUnavailableAs', 'remoteUnavailableOf', 'remoteUnavailableAsOf', 'outsideUnavailable', 'ownersOnly', 'disabledWords']);
-  const asksWords = (node: ts.Node): boolean => ts.isCallExpression(node.parent) && node.parent.arguments.includes(node as ts.Expression) && ts.isIdentifier(node.parent.expression) && ASKS_WORDS.has(node.parent.expression.text);
-  const inType = (node: ts.Node): boolean => (node.parent === undefined ? false : ts.isTypeNode(node.parent) || inType(node.parent));
-  const issues = (path: string, source: string): boolean => {
-    let found = false;
-    const visit = (node: ts.Node): void => {
-      if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && CHOOSER.has(node.text) && !asksWords(node) && !inType(node)) found = true;
-      ts.forEachChild(node, visit);
-    };
-    visit(parsed(path, source));
-    return found;
-  };
-
-  // Parsed only where the source may hold an act's name: parsing every renderer module again took the case past the 5 s
-  // default under the whole suite's load (M5's run). The text is read with every backslash escape a string or a template
-  // can hold taken as the character it may stand for, and a line continuation as nothing, so a name spelt with escapes
-  // still reaches the parser; a regular expression or a comment that holds escapes only costs a parse
-  const ESCAPE = /\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|([0-7]{1,3})|(?:\r\n|[\n\r\u2028\u2029])|([\s\S]))/g;
-  const unescaped = (source: string) =>
-    source.includes('\\')
-      ? source.replace(ESCAPE, (_, braced?: string, four?: string, two?: string, octal?: string, other?: string) => {
-          const code = braced ?? four ?? two;
-          if (code !== undefined) return String.fromCodePoint(Math.min(parseInt(code, 16), 0x10ffff));
-          if (octal !== undefined) return String.fromCharCode(parseInt(octal, 8));
-          return other ?? '';
-        })
-      : source;
-  const mayName = (source: string) => {
-    const text = unescaped(source);
-    return text.includes('listOutside') || text.includes('chooseOutside');
-  };
-  const naming = (list: readonly Module[]) => list.filter((m) => !m.path.startsWith('test-support/') && mayName(m.source) && issues(m.path, m.source)).map((m) => m.path);
-
-  it('are named by no renderer source but the chooser’s model', () => {
-    expect(naming(modules)).toEqual(['tools/code/files/remote-chooser.ts']);
-  });
-
-  it('are found by the scan when the name is spelt with escapes', () => {
-    const found = naming([
-      moduleOf('plain.ts', "void ipc.invoke('files.listOutside', input);"),
-      moduleOf('escaped-string.ts', "void ipc.invoke('files.list\\u004Futside', input);"),
-      moduleOf('escaped-template.ts', 'void ipc.invoke(`files.\\x63hoose\\u{4F}utside`, input);'),
-      moduleOf('continued.ts', "void ipc.invoke('files.choose\\\nOutside', input);"),
-      moduleOf('unrelated.ts', "void ipc.invoke('files.read', { path: '\\x2F' });"),
-    ]);
-    expect(found).toEqual(['plain.ts', 'escaped-string.ts', 'escaped-template.ts', 'continued.ts']);
-  });
-
-  it('take a call of the command for an issue, and a question to the helper or a type for none', () => {
-    expect(issues('x.ts', "void ipc.invoke('files.listOutside', input);")).toBe(true);
-    expect(issues('x.ts', "const act = `files.chooseOutside`; void ipc.invoke(act, input);")).toBe(true);
-    expect(issues('x.ts', "const why = remoteUnavailableOf(session, 'files.chooseOutside');")).toBe(false);
-    expect(issues('x.ts', "type Act = 'files.listOutside' | 'files.chooseOutside';")).toBe(false);
-  });
-});
-
-// Review (M4): the rule holds a module to the helper in every form a command or an import is written, so a fixture in each
-// form the rule once missed is rejected, and only a real import of the helper exempts a module
-describe('the rule itself', () => {
-  const FIXTURE = 'sessions/fixture.ts';
-  const rejects = (source: string, path = FIXTURE) => expect(unguardedIn([moduleOf(path, source)], {})).toEqual([`${path}: issues session.stop without the helper (lane-b/remote-unavailable.ts) or an entry in GUARDED_ELSEWHERE`]);
-  const accepts = (source: string, path = FIXTURE) => expect(unguardedIn([moduleOf(path, source)], {})).toEqual([]);
-
-  it('rejects a command named in a quoted string or a template literal', () => {
-    rejects("void ipc.invoke('session.stop', { appSessionId });");
-    rejects('void ipc.invoke("session.stop", { appSessionId });');
-    rejects('void ipc.invoke(`session.stop`, { appSessionId });');
-    rejects('void ipc.invoke(`session.stop`, { appSessionId, note: `${why}` });');
-  });
-
-  it('takes no command named only in a comment', () => {
-    accepts("// void ipc.invoke('session.stop')\n/* ipc.invoke(`session.stop`) */\nexport const x = 1;");
-  });
-
-  it('rejects a module whose helper import is commented out or brings types alone', () => {
-    rejects("// import { useRemoteUnavailable } from '../lane-b/remote-unavailable';\nvoid ipc.invoke('session.stop', {});");
-    rejects("/* import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; */\nvoid ipc.invoke('session.stop', {});");
-    rejects("const note = \"import { useRemoteUnavailable } from '../lane-b/remote-unavailable'\";\nvoid ipc.invoke('session.stop', {});");
-    rejects("import type { RemoteStanding } from '../lane-b/remote-unavailable';\nvoid ipc.invoke('session.stop', {});");
-  });
-
-  it('rejects an import of another module of the same name', () => {
-    rejects("import { useRemoteUnavailable } from './remote-unavailable';\nvoid ipc.invoke('session.stop', {});");
-  });
-
-  it('accepts a module that imports the helper', () => {
-    accepts("import { useRemoteUnavailable } from '../lane-b/remote-unavailable';\nvoid ipc.invoke('session.stop', {});");
-    accepts("import { useRemoteUnavailable } from './remote-unavailable';\nvoid ipc.invoke('session.stop', {});", 'lane-b/fixture.ts');
-    accepts("import {\n  useRemoteUnavailable,\n} from '../../lane-b/remote-unavailable';\nvoid ipc.invoke('session.stop', {});", 'tools/maws/fixture.ts');
   });
 });

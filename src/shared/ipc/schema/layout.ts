@@ -556,7 +556,7 @@ export const LAYOUT_DEFAULTS: { regions: LayoutRegions; main: Strip; panelPinned
 // `panel.` namespace on purpose: C5's hydration reads every `panel.<x>` key as a session's list.
 // P3-L (M6b): E2's `deliverables` section is the `artifacts` section from the cutover; a value stored before it reads
 // its collapsed `deliverables` as `artifacts`, keeping version 1.
-export const SUMMARY_SECTIONS = ['environment', 'push', 'subagents', 'background', 'sources', 'plugins' /* R1 */, 'artifacts' /* E2's deliverables; P3-L */] as const;
+const SUMMARY_SECTIONS = ['environment', 'push', 'subagents', 'background', 'sources', 'plugins' /* R1 */, 'artifacts' /* E2's deliverables; P3-L */] as const;
 export type SummarySection = (typeof SUMMARY_SECTIONS)[number];
 const renameDeliverablesSection = (value: unknown): unknown =>
   isRecord(value) && Array.isArray(value.collapsed) ? { ...value, collapsed: (value.collapsed as unknown[]).map((section) => (section === 'deliverables' ? 'artifacts' : section)) } : value;
@@ -571,7 +571,7 @@ export type SummarySections = z.infer<typeof SummarySectionsSchema>;
 export const AttachTabSchema = z.strictObject({ tabId: z.string(), appSessionId: AppSessionIdSchema, jobId: z.string() });
 export type AttachTab = z.infer<typeof AttachTabSchema>;
 // P5 O6 M2: version 2's `appSessionId`s are addresses; version 1 reads lifted with the local machine.
-export const AttachTabsSchema = z.strictObject({ version: z.literal(2), tabs: z.array(AttachTabSchema) });   // key `sessions.attachTabs`
+const AttachTabsSchema = z.strictObject({ version: z.literal(2), tabs: z.array(AttachTabSchema) });   // key `sessions.attachTabs`
 export const storedAttachTabsSchema = (local: MachineRef) => {
   const lift = liftingWith(local);
   return z.union([

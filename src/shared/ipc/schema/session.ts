@@ -255,7 +255,6 @@ const c3Events = {
 } as const;
 
 export const C3_SESSION_COMMANDS = Object.keys(c3Commands) as (keyof typeof c3Commands)[];
-export const C3_SESSION_EVENTS = Object.keys(c3Events) as (keyof typeof c3Events)[];
 // C3 end
 
 // C4 start ------------------------------------------------------------------------------------------------------------

@@ -48,7 +48,7 @@ export function lastSeen(view: LocationView, machine: MachineRef): string | null
   return Number.isFinite(at) ? formatDayTime(at) : null;
 }
 
-export function locationState(location: OrgProjectLocation, view: LocationView): LocationState {
+function locationState(location: OrgProjectLocation, view: LocationView): LocationState {
   const machine = view.machine(location.machine);
   if (machine.offline ?? !machine.up) { // the UX wave, U9 (O-39): by the link's phase, as the row's line reads it
     const since = lastSeen(view, location.machine);

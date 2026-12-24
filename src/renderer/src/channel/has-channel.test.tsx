@@ -1,5 +1,5 @@
 // UX wave U11a M5 (S-10; Interfaces §F, "The Channel's entries"; the execution document's M5, "Has a channel"): one rule
-// for whether a project has a channel, `channelOfRow` and `channelProjects`, held equal to what the sidebar's two menus
+// for whether a project has a channel, `channelOfRow`, held equal to what the sidebar's two menus
 // answer today on the same rows: a project row's menu (`project:<id>`) and a registry row's (`registry:<id>`) offer
 // Channel, and open the channel of the project they name, exactly where the rule answers that project; every other row's
 // menu, a machine's own row's included, offers no Channel. `sidebar/menus.tsx` keeps its own inline reading.
@@ -23,7 +23,7 @@ import { useSessions } from '../stores/sessions';
 import { openInSidebar, resetShellStores } from '../test-support/shell-stores';
 import { Sidebar } from '../sidebar/Sidebar';
 import { CHANNEL } from './copy';
-import { channelOfRow, channelProjects } from './project';
+import { channelOfRow } from './project';
 import { showing } from '../test-support/spaces';
 
 const NORTH = '1f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
@@ -112,15 +112,6 @@ describe('has a channel: one rule, the sidebar menus’ answer', () => {
     expect(Object.fromEntries(rows.map(({ key }) => [key, channelOfRow(key, index)]))).toEqual(answers);
     // the cases, named: Channel where the project is the hub's or a .smns project's, and nowhere else
     expect(answers).toMatchObject({ [`smns:${NORTH}`]: NORTH, [`smns:${HUB}`]: HUB, [`id:${SEEN}`]: SEEN, [`smns:${LOCAL}`]: null, [`id:${QUIET}`]: null });
-  });
-
-  it('lists the projects whose rows’ menus offer Channel, each once', () => {
-    const index = selectOrgIndex(useSessions.getState(), TEST_MACHINE);
-    expect(channelProjects(index)).toEqual([
-      { project: NORTH, name: 'northwind' },
-      { project: HUB, name: 'Orchard' },
-      { project: SEEN, name: 'Reports' },
-    ]);
   });
 });
 

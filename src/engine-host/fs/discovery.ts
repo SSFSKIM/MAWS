@@ -204,26 +204,6 @@ export class Discovery {
     else if (read.status === 'absent') this.sidecarTitles.delete(sidecar);
     return this.sidecarTitles.get(sidecar) ?? null;
   }
-
-  // Summaries of `files`, most recently modified first, at most 16 reads in flight, yielded as they complete. A file
-  // that vanished between listing and reading is skipped, and so, with a log line, is one that cannot be read.
-  async *summarizeAll(files: readonly ListedTranscript[]): AsyncIterable<TranscriptSummary> {
-    const ordered = [...files].sort((a, b) => b.mtimeMs - a.mtimeMs);
-    const summarizeLogged = (file: ListedTranscript) =>
-      this.summarizeOne(file.path).catch((error: unknown) => {
-        console.error(`[fs] cannot summarise ${file.path}:`, error instanceof Error ? error.message : error);
-        return null;
-      });
-    for await (const summary of mapConcurrent(ordered, SUMMARY_CONCURRENCY, summarizeLogged)) {
-      if (summary !== null) yield summary;
-    }
-  }
-
-  // Every listed transcript whose `(size, mtimeMs)` does not match `known`, summarised.
-  async *scan(known: Map<SessionId, { size: number; mtimeMs: number }>): AsyncIterable<TranscriptSummary> {
-    const files = await this.list();
-    yield* this.summarizeAll(files.filter((file) => !matchesKnown(file, known.get(file.sessionId))));
-  }
 }
 
 export function matchesKnown(file: { size: number; mtimeMs: number }, known: { size: number; mtimeMs: number } | undefined): boolean {

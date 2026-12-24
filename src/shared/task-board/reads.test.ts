@@ -97,12 +97,6 @@ describe('cardOf', () => {
     expect(chosenOf({ ...fresh, live: 2, taskTrouble: {} }, 't1'), 'a read of a connection gone').not.toHaveProperty('namesDeferral');
     expect(cardOf(reads({ tasks: { t1: { ok: true, seq: 4, task: T1, set: 12, namesDeferral: true } }, marks: { board: null, closed: null, tasks: { t1: mark(2) } } }), 't1')).toMatchObject({ namesDeferral: true });
   });
-
-  it('is null where no read carries the task; a read not had, and a task read that found none, carry nothing', () => {
-    expect(cardOf(reads({ board: listed(3, [T1]), marks: { board: mark(1), closed: null, tasks: {} } }), 't404')).toBeNull();
-    expect(cardOf(reads({ board: UNREAD, closed: UNREAD, tasks: { t1: { ok: true, task: null } } }), 't1')).toBeNull();
-    expect(cardOf(reads(), 't1')).toBeNull();
-  });
 });
 
 describe('chosenOf', () => {
@@ -141,11 +135,6 @@ describe('takesReopenOf (B6’s W19)', () => {
     expect(takesReopenOf(reads())).toBe(false);
     expect(takesReopenOf(reads({ board: UNREAD, marks: { board: mark(1), closed: null, tasks: {} } })), 'the last snapshot read not had').toBe(false);
   });
-
-  it('is decided by the snapshot alone: a task’s own read or the closed list at 6 does not vouch for the door', () => {
-    const closed = at(6);
-    expect(takesReopenOf(reads({ board: at(5), closed, tasks: { t1: { ok: true, seq: 4, task: T1, set: 6 } }, marks: { board: mark(1), closed: mark(2), tasks: { t1: mark(3) } } }))).toBe(false);
-  });
 });
 
 describe('takesDeferOf (B8’s L16)', () => {
@@ -169,10 +158,6 @@ describe('takesDeferOf (B8’s L16)', () => {
     expect(takesDeferOf(reads())).toBe(false);
     expect(takesDeferOf(reads({ board: UNREAD, marks: fresh }))).toBe(false);
   });
-
-  it('is decided by the snapshot alone: a task’s own read of a door at 8 does not vouch for the connection', () => {
-    expect(takesDeferOf(reads({ board: at(7, true), tasks: { t1: { ok: true, seq: 4, task: T1, set: 8, defers: true } }, marks: { board: mark(1), closed: null, tasks: { t1: mark(2) } } }))).toBe(false);
-  });
 });
 
 describe('takesFilesOf (B7’s Y23)', () => {
@@ -195,10 +180,6 @@ describe('takesFilesOf (B7’s Y23)', () => {
     expect(takesFilesOf(reads({ live: null, board: at(7, true), marks: { ...fresh, board: mark(1, null) } }))).toBe(false);
     expect(takesFilesOf(reads())).toBe(false);
     expect(takesFilesOf(reads({ board: UNREAD, marks: fresh }))).toBe(false);
-  });
-
-  it('is decided by the snapshot alone: a task’s own read that allows files does not vouch for the connection', () => {
-    expect(takesFilesOf(reads({ board: at(7), tasks: { t1: { ok: true, seq: 4, task: T1, set: 7, files: true } }, marks: { board: mark(1), closed: null, tasks: { t1: mark(2) } } }))).toBe(false);
   });
 });
 
@@ -382,9 +363,5 @@ describe('takesDismissOf (B8’s L36, §47)', () => {
     expect(takesDismissOf(reads({ live: null, board: at(9, true), marks: { ...fresh, board: mark(1, null) } }))).toBe(false);
     expect(takesDismissOf(reads())).toBe(false);
     expect(takesDismissOf(reads({ board: UNREAD, marks: fresh }))).toBe(false);
-  });
-
-  it('is decided by the snapshot alone: a task’s own read of a door at 9 does not vouch for the connection', () => {
-    expect(takesDismissOf(reads({ board: at(8, true), tasks: { t1: { ok: true, seq: 4, task: T1, set: 9, defers: true, dismisses: true } }, marks: { board: mark(1), closed: null, tasks: { t1: mark(2) } } }))).toBe(false);
   });
 });

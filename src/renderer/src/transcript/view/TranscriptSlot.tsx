@@ -71,7 +71,7 @@ const RemoteAgentTranscript = lazy(() => import('../../lane-a/view/RemoteAgentTr
 // UX wave U2b (M2; card 4, "This app's switch"): the lane the to-human view follows, from one of three sources: the
 // session's owner channel when it answers; for a session on another machine, whose channel cannot be read over the
 // machine link, this app's own switch (`mods.toHuman.enabled`); else off. A child's transcript has none.
-export function viewLaneOf(owner: Pick<OwnerChannelState, 'lane'> | null, elsewhere: boolean, appSwitch: boolean): boolean {
+function viewLaneOf(owner: Pick<OwnerChannelState, 'lane'> | null, elsewhere: boolean, appSwitch: boolean): boolean {
   if (owner !== null) return owner.lane.on;
   return elsewhere && appSwitch;
 }

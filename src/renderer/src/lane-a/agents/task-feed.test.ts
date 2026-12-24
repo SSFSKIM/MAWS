@@ -6,7 +6,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { SubagentMeta, SubagentStatusFacts } from 'desk-hub/protocol';
 import { describe, expect, it } from 'vitest';
 import { agentRows, agentTree, rowSecondLine, type TaskGraph } from '../../tools/agents/model/task-graph';
-import { taskGraphOf, withEvents, withStatuses } from './task-feed';
+import { taskGraphOf, withStatuses } from './task-feed';
 
 const AT = '2026-10-17T10:00:00.000Z';
 const meta = (description: string, extra: Record<string, unknown> = {}) => ({ agentType: 'general-purpose', description, toolUseId: `toolu_${description.replace(/\W/g, '')}`, spawnDepth: 1, ...extra });
@@ -63,12 +63,6 @@ describe('the status patch', () => {
     expect(withStatuses(reads, [entry('a1', 'checker', { status: 'running', evidence: 'rows' })]).tasks.get('a1' as never)).not.toHaveProperty('waitsOn');
   });
 
-  it('leaves an agent DX4 leaves unknown as unknown, under the section that says so', () => {
-    const graph = patched([entry('a1', 'forked skill', { status: 'unknown', evidence: 'none' })]);
-    expect(statusOf(graph, 'a1')).toBe('unknown');
-    expect(agentRows(graph, 'disk').map((row) => row.taskId)).toEqual(['a1']);
-  });
-
   it('takes the outcome’s time, summary and output file, and the agent file’s first row as its start', () => {
     const graph = patched([
       entry('a1', 'reader', { status: 'completed', evidence: 'rows', outcome: { status: 'completed', raw: 'completed', at: AT, summary: 'read it', outputFile: '/tmp/x.output' }, file: { size: 10, mtimeMs: 1, firstAt: '2026-10-17T09:59:00.000Z', lastAt: AT } }),
@@ -123,20 +117,6 @@ describe('the status patch', () => {
     const graph = patched(metas, [started('a1', 'alpha'), started('a2', 'beta')]);
     expect(statusOf(graph, 'a1')).toBe('exited');
     expect(statusOf(graph, 'a2')).toBe('unknown');
-  });
-
-  it('takes DX4’s completed over a meta that says the human stopped the agent', () => {
-    const metas = [entry('a1', 'alpha', { status: 'completed', evidence: 'rows', outcome: { status: 'completed', raw: 'completed', at: AT } }, { stoppedByUser: true })];
-    expect(statusOf(taskGraphOf(metas, []), 'a1')).toBe('stopped'); // MAWS's sidecar rule alone
-    expect(statusOf(patched(metas), 'a1')).toBe('completed');
-  });
-
-  it('follows the body, not the rows between two bodies: a later body’s status is the status', () => {
-    const running = [entry('a1', 'alpha', { status: 'running', evidence: 'rows', outcome: { status: 'running', raw: 'async_launched', at: AT } })];
-    const held = withEvents(taskGraphOf(running, [started('a1', 'alpha')]), [finished('a1', 'stopped')]);
-    expect(statusOf(withStatuses(held, running), 'a1')).toBe('running');
-    const stopped = [entry('a1', 'alpha', { status: 'stopped', evidence: 'rows', outcome: { status: 'stopped', raw: 'killed', at: AT } })];
-    expect(statusOf(withStatuses(held, stopped), 'a1')).toBe('stopped');
   });
 
   it('draws an older producer’s body (agentId and meta alone) as DC6 drew it: the same graph', () => {

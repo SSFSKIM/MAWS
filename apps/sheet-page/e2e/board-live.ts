@@ -3,7 +3,7 @@
 // plugins installed at user scope from a doperpowers clone's own marketplace, so a session the door wakes in the
 // background loads them as the first one does, with no --plugin-dir; the proof that a woken process ran inside that
 // scratch; the reads of the store, the project's log and a session's transcript. What is decided without running
-// anything is test/support/board-live.ts's, held by its unit tests. Nothing here names a machine, an account or a home.
+// anything is test/support/board-live.ts's. Nothing here names a machine, an account or a home.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';

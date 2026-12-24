@@ -51,7 +51,7 @@ const valueOf = <N extends CommandName>(result: CommandResult<N>) => {
   return result.value;
 };
 
-export function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
+function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
   return {
     subagents: async (appSessionId) => valueOf(await bridge.invoke('fs.subagents', { appSessionId })).agents,
     workflows: async (appSessionId) => valueOf(await bridge.invoke('fs.workflows', { appSessionId })).runs,

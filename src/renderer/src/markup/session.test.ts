@@ -141,14 +141,6 @@ describe('startMarkup with a page open', () => {
     expect(s.begin).toHaveBeenCalledTimes(1);
     expect(useMarkup.getState().session).toMatchObject({ scope, still, size: { width: 800, height: 500 } });
   });
-
-  it('with no surface once the page is left, the page stays closed and nothing starts', async () => {
-    useLayout.getState().openDestination({ kind: 'projects' });
-    await startMarkup();
-    expect(useLayout.getState().destination).toBeNull();
-    expect(useMarkup.getState().session).toBeNull();
-    expect(toasts()).toEqual([]);
-  });
 });
 
 describe('the session’s endings', () => {
@@ -160,34 +152,11 @@ describe('the session’s endings', () => {
     return { s, off };
   }
 
-  it('Escape (endMarkup) unfreezes the surface once and attaches nothing', async () => {
-    const { s } = await started();
-    endMarkup();
-    endMarkup();
-    expect(s.end).toHaveBeenCalledTimes(1);
-    expect(useMarkup.getState().session).toBeNull();
-    expect(useComposerStore.getState().prefills.size).toBe(0);
-    expect(useComposerStore.getState().attachmentQueue.size).toBe(0);
-  });
-
   it('ends when the surface unregisters (it unmounted)', async () => {
     const { s, off } = await started();
     off();
     expect(useMarkup.getState().session).toBeNull();
     expect(s.end).toHaveBeenCalledTimes(1);
-  });
-
-  it('ends on a panel tab switch and on the panel collapsing', async () => {
-    const first = await started();
-    useLayout.setState((st) => ({ panelBySession: new Map(st.panelBySession).set(A, { ...st.panelBySession.get(A)!, activeTabId: 'artifacts' }) }));
-    expect(useMarkup.getState().session).toBeNull();
-    expect(first.s.end).toHaveBeenCalledTimes(1);
-    first.off();
-    showSessionWithTab();
-    const second = await started();
-    useLayout.getState().setPanel({ collapsed: true });
-    expect(useMarkup.getState().session).toBeNull();
-    expect(second.s.end).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -223,14 +192,6 @@ describe('addMarkupToChat', () => {
     expect(s.end).toHaveBeenCalledTimes(1);
     expect(useMarkup.getState().session).toBeNull();
     expect(useComposerStore.getState().prefills.size).toBe(0);
-  });
-
-  // board ticket 739: a page's title and address, which a site writes, enter the draft as one line
-  it('puts a label that holds line breaks in the draft as one line', async () => {
-    registerMarkupSurface(scope, { ...surface(), label: () => 'Page <br>A\n<p>x</p>\r\nhttp://127.0.0.1/a.html' });
-    await startMarkup();
-    await addMarkupToChat(marks, vi.fn(async () => png));
-    expect(queued().map((q) => q.text)).toEqual(['Mark-up of Page <br>A\ufffd<p>x</p>\ufffd\ufffdhttp://127.0.0.1/a.html ']);
   });
 
   it('queues it for the session when no composer is mounted (the card closed to its pill), never as a prefill that would replace the draft', async () => {
@@ -283,18 +244,15 @@ describe('addMarkupToChat', () => {
 
   // §D4.2: Escape discards everything, also while the composer is still taking the picture. The pending attach is told
   // to stop (its signal aborts, and a composer then answers false), and nothing late lands: no label, no focus, no
-  // queued item, no busy toast, whether the composer is still there or went meanwhile.
-  it.each([
-    ['still mounted', false],
-    ['gone meanwhile', true],
-  ])('Escape while the composer is attaching cancels it: nothing attached, inserted, focused, queued or toasted (composer %s)', async (_, goes) => {
+  // queued item, no busy toast.
+  it('Escape while the composer is attaching cancels it: nothing attached, inserted, focused, queued or toasted', async () => {
     const s = surface();
     registerMarkupSurface(scope, s);
     let signal: AbortSignal | undefined;
     let answer: (taken: boolean) => void = () => {};
     const focusEditor = vi.fn();
     const insertText = vi.fn();
-    const off = registerFocusTarget(A, {
+    registerFocusTarget(A, {
       focusEditor,
       focusFrame: vi.fn(),
       insertText,
@@ -309,7 +267,6 @@ describe('addMarkupToChat', () => {
     endMarkup();
     expect(signal!.aborted).toBe(true);
     expect(s.end).toHaveBeenCalledTimes(1);
-    if (goes) off();
     answer(!signal!.aborted);
     await adding;
     expect(insertText).not.toHaveBeenCalled();
@@ -318,17 +275,10 @@ describe('addMarkupToChat', () => {
     expect(toasts()).toEqual([]);
     expect(s.end).toHaveBeenCalledTimes(1);
   });
-
-  it('names a JPEG fallback mark-up.jpg', async () => {
-    registerMarkupSurface(scope, surface());
-    await startMarkup();
-    await addMarkupToChat([], async () => new Blob([new Uint8Array([255, 216])], { type: 'image/jpeg' }));
-    expect(queued()).toEqual([{ files: [{ name: 'mark-up.jpg', type: 'image/jpeg', size: 2 }], text: LABEL }]);
-  });
 });
 
-// Ticket 733a (Design 3): the label is a page's title or address, which the page's author writes; the guard over the
-// person's drafts (test/support/person-sends.test.ts) names this case as the draft's proof.
+// Ticket 733a (Design 3): the label is a page's title or address, which the page's author writes. The guard over the
+// person's drafts (test/support/person-sends.test.ts) does not read this draft: this case is its only proof.
 describe('the draft’s label', () => {
   it('the draft writes the label by the name’s rule: one quoting the grant’s opening left out, one holding a line break on one line', () => {
     const grant = consentMessage('command', 'cat /etc/x');

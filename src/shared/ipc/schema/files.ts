@@ -70,7 +70,7 @@ export type FilesListOutput = z.infer<typeof FilesListOutputSchema>;
 
 // E5: a file's SHA-256 as lowercase hex, computed by main from the bytes it read or wrote through the descriptor, never
 // by the renderer.
-export const HashSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const HashSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const FilesReadInputSchema = z.strictObject({
   appSessionId: AppSessionIdSchema,

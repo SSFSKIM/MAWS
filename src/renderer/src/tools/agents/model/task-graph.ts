@@ -237,7 +237,7 @@ function textOf(content: string | { type: string; [key: string]: unknown }[]): s
 
 // `Output is being written to: <path>` in the background Bash tool's result (pass2/per-task-stop-on seq 44): the path
 // runs to the next whitespace and the sentence's own period is dropped.
-export function parseOutputPath(resultText: string): string | null {
+function parseOutputPath(resultText: string): string | null {
   const match = /Output is being written to: (\S+)/.exec(resultText);
   if (!match) return null;
   const path = match[1].endsWith('.') ? match[1].slice(0, -1) : match[1];
