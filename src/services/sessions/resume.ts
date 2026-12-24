@@ -22,8 +22,7 @@ import { exitFailure, heldOutcome, HeldFailure, launchCeiling, messageOf, RelayF
 import { trustStateOf } from './trust';
 import { ownerChannelLaunch, ownerChannelLaunched } from '../owner/launch'; // P2-C (2026-10-09)
 import { launchScopeOf } from './artifact-scope'; // P2-E1
-import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
-import { resumeSheetLaunch } from './served-set'; // board ticket 421; the question sheet's C5 and C8: the set, the override and the home
+import { resumeSheetLaunch, wantedOf } from './served-set'; // board ticket 421; the question sheet's C5, C7 and C8: the set, the override and the home
 
 export const PAUSED_READY_MS = 15_000; // W14: a resume over a paused terminal CLI is ready within this, or rolled back
 
@@ -46,7 +45,8 @@ export async function runResume(
     // before the bootstrap and the handover. The question sheet's C5 (F5): a record whose sheet holds anything is served
     // with the engine's question tool for this launch, its stored set unchanged; F4: and its launch names the sminos home.
     // C8 (N22): a predecessor's launch names none, whatever its set
-    const served = await resumeSheetLaunch(s, record.mawsTools ?? FULL_MAWS_TOOL_SET, record.engineSessionId);
+    const wanted = wantedOf(s.sessions, record);
+    const served = await resumeSheetLaunch(s, wanted, record.engineSessionId);
     if ('refused' in served) throw new SetupFailure('launching', served.refused);
     const { sminosHome } = served;
     const trust = await trustStateOf(record.directory, { git: s.git, env: s.env });
@@ -104,6 +104,8 @@ export async function runResume(
       if (answer.status === 'relay_unreachable') throw new RelayFailure(answer.health);
       if (answer.status === 'refused') throw new SetupFailure('launching', `${answer.reason}: ${answer.message}`);
       launched = true;
+      // the question sheet's C7: the first launch MAWS makes of a session found on disk fixes its set, as a new session's does
+      if (wanted.kind === 'new') s.sessions.fixMawsTools(appSessionId, served.set);
       input.onLaunched?.(); // MAWS #974: the held reader counts each process its start launched, a retry's too
       previousLaunchId = answer.session.launchId;
       ownerChannelLaunched(s, decided.record, { launchId: answer.session.launchId, at: s.now(), launchedAt: answer.session.launchedAt /* U2b */ }); // P2-C (2026-10-09)

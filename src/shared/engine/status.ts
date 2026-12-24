@@ -133,9 +133,9 @@ export const EngineSessionStatusSchema = z.strictObject({
   tell: z.literal(true).optional(),
   // The question sheet's C7, the flip (additive X6; docs/doperpowers/specs/2026-11-23-question-sheet-design.md, C7): the
   // set of MAWS's tools this launch is served, the one its `maws` server lists by (a launch's from its spec, an adoption's
-  // from its spawn row), the full set included; absent from an older host. A resume whose sheet holds questions, and under
-  // the flip (held, 2026-12-23) every launch, is served the engine's question tool whatever the session's set says, so this may
-  // differ from the set its record keeps (D1), and toSessionRecordPatch does not copy it.
+  // from its spawn row), the full set included; absent from an older host. A resume whose sheet holds questions is
+  // served the engine's question tool whatever the session's set says, so this may differ from the set its record keeps
+  // (D1), and toSessionRecordPatch does not copy it.
   mawsTools: MawsToolSetSchema.optional(),
 });
 export type EngineSessionStatus = z.infer<typeof EngineSessionStatusSchema>;
