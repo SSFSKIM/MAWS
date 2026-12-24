@@ -17,7 +17,8 @@ import { connectLibrary, resetLibrary, watchLibraryRow } from '../../library/sto
 import { editorHostOf, registerEditorHost, useEditorHost, type EditorHostScope } from '../../panel/editor-host';
 import { connectPanelHost, instanceOf, panelHost, registerPanelTool, resetPanelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
-import { persistLayout, useLayout } from '../../stores/layout';
+import { useLayout } from '../../stores/layout';
+import { persistLayout } from '../../stores/layout-persist';
 import { allTabs } from '../../stores/layout-model';
 import { fail, installFakeMain, ok } from '../../test-support/code';
 import { A, B, heldBridge, hydrateHeld, panelOf, persisted, resetPanelStores, TestHost } from '../../test-support/panel';

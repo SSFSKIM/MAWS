@@ -35,7 +35,7 @@ import { connectTerminalAttach } from './tools/terminal/attach'; // UX wave U6b-
 import { connectZoom } from './stores/zoom'; // UX wave U6b-5b: the window's zoom
 import { connectVisibility } from './session/visibility';
 import { connectWindowFocus } from './app/window-active'; // ticket 979
-import { persistLayout } from './stores/layout';
+import { persistLayout } from './stores/layout-persist';
 import { useSettings } from './stores/settings';
 import { LookHost } from './look/LookHost'; // mod client repair, U6
 import { usePeople } from './stores/people'; // P5 O8 M5

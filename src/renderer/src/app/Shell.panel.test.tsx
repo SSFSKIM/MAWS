@@ -14,7 +14,8 @@ import { connectPanelHost, instanceIds, panelHost, pendingAdds, registerPanelToo
 import { PanelHost } from '../panel/PanelHost';
 import type { PanelTool } from '../panel/tool';
 import { surfaceSession } from '../panel/surface-model';
-import { createLayoutStore, persistLayout, useLayout } from '../stores/layout';
+import { createLayoutStore, useLayout } from '../stores/layout';
+import { persistLayout } from '../stores/layout-persist';
 import { activeTab, currentSet, sessionOfTab } from '../stores/layout-model';
 import { useSessions } from '../stores/sessions';
 import {

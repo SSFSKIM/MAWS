@@ -5,11 +5,11 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { addressOf } from '@shared/machine/address';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout, quietly, storedLayout, type LayoutState } from './layout';
+import { createLayoutStore, quietly, storedLayout, type LayoutState } from './layout';
 import { sideGroups } from '../panel/surface-model'; // UX wave U8b
 import { buildFSchemaOf } from '../../../../test/support/layout-build-f'; // UX wave U8b
 import { allTabs } from './layout-model';
-import { writeAgain } from './layout-persist';
+import { LAYOUT_WRITE_DELAY_MS, persistLayout, writeAgain } from './layout-persist';
 import { READ_AGAIN_MS, type ReadOptions } from './layout-read';
 import { HOME, stripOfSpace, type SpaceKey } from './spaces';
 
