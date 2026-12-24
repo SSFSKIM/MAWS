@@ -45,7 +45,7 @@ Decided after one adversarial read (2026-12-24), which broke the first form of t
 - `src/services/messages/service.ts`: `overview()`, `project(id, {unread, before})`, `read(project, …)` and `open(session)` over the index (counted again only when the journal or the index moved), on the spine's root as `messages`, in process as `taskBoard` is.
 - `src/mawsd/sheet-page/`: `messages-access.ts` and `messages-routes.ts`; five routes that meet the page's three checks in their order: `/messages` and under it (the shell), `GET /api/messages`, `GET /api/messages/project/<id>`, `POST /api/messages/read`, `POST /api/messages/open`. The reads refuse another's Origin, the writes require the page's, all four data routes require the credential, and each write asks again that the browser is paired once its body has come. Answers are JSON alone, so the fourth rule holds with nothing added.
 - `apps/sheet-page/src/messages/`: the store and the view.
-- `messages.openSession`, one machine event to this machine's own app, which brings its window forward and shows the session by the road a pressed notification takes.
+- `attention.showAsked`, one event of the spine to this machine's own app, which brings its window forward and shows the session by the road a pressed notification takes.
 
 **The page's clock.** The tab reads the overview every five seconds while Messages is on screen and the document is visible, as the board's tab reads its own, and a project again only when the overview says it moved. The live connection's protocol does not change.
 
