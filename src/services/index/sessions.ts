@@ -373,8 +373,10 @@ interface ReaderRow {
 const UNSEEN: ReaderRow = { pinned: 0, last_seen_uuid: null, last_seen_at: null, unread: 0 };
 
 // The record as a member reads it: their own state in place of the session row's, which is the machine owners'.
-function readAs({ readAhead: _owners, ...record }: SessionRecord, state: ReaderRow = UNSEEN): SessionRecord {
-  return { ...record, pinned: state.pinned === 1, lastSeen: { messageUuid: state.last_seen_uuid as MessageUuid | null, at: state.last_seen_at }, unread: state.unread === 1 };
+function readAs(record: SessionRecord, state: ReaderRow = UNSEEN): SessionRecord {
+  const own = { ...record, pinned: state.pinned === 1, lastSeen: { messageUuid: state.last_seen_uuid as MessageUuid | null, at: state.last_seen_at }, unread: state.unread === 1 };
+  delete own.readAhead;
+  return own;
 }
 
 // The facts of the person a row holds, while they are of the transcript as the row has it.

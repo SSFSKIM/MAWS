@@ -63,6 +63,7 @@ async function opened(page: Page, mawsd: Mawsd): Promise<void> {
     if (!existsSync(join(mawsd.profile, 'index.sqlite'))) return false;
     const db = new DatabaseSync(join(mawsd.profile, 'index.sqlite'), { readOnly: true });
     try {
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'sessions'").get() === undefined) return false; // the daemon is still making it
       return (db.prepare('SELECT count(*) AS n FROM sessions WHERE engine_session_id IN (?, ?)').get(A, B) as { n: number }).n === 2;
     } finally {
       db.close();
