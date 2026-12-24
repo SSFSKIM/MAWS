@@ -174,7 +174,7 @@ export async function planPr(sources: PlanSources, input: Omit<ScmPrPlanInput, '
   const branch = status.branch;
   if (branch === null) return refusal('detached', 'HEAD is detached; check out the branch to open a pull request from');
   const gh = await sources.gh();
-  if (gh.state === 'missing') return refusal('gh_missing', gh.unread === undefined ? 'The GitHub CLI (gh) is not installed' : gh.unread === 'shell' ? 'MAWS is still reading your shell’s settings. Try again in a moment.' : 'The GitHub CLI (gh) did not answer in time. Try again.');
+  if (gh.state === 'missing') return refusal('gh_missing', gh.unsure === undefined ? 'The GitHub CLI (gh) is not installed' : gh.unsure === 'shell' ? 'MAWS is still reading your shell’s settings. Try again in a moment.' : 'The GitHub CLI (gh) did not answer in time. Try again.');
   if (gh.state === 'unauthenticated') return refusal('gh_unauthenticated', gh.detail);
   const upstream = await upstreamOf(sources);
   const unpushed = notPushed(status, upstream, branch);

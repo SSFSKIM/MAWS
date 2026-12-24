@@ -423,15 +423,15 @@ export class ScmService {
     const value = (async (): Promise<ScmGhState> => {
       const captured = await this.deps.captured();
       // a gh not had without the shell's own answer proves nothing: its PATH may hold one, its variables the sign-in
-      const unread: ScmGhState | null = this.deps.shellAnswered?.() === false ? { state: 'missing', unread: 'shell' } : null;
+      const unsure: ScmGhState | null = this.deps.shellAnswered?.() === false ? { state: 'missing', unsure: 'shell' } : null;
       const path = await ghProgram(childEnvironment(captured, 'remote'), this.deps.env);
-      if (path === null) return unread ?? { state: 'missing' };
+      if (path === null) return unsure ?? { state: 'missing' };
       const [version, auth] = await Promise.all([
         this.collect(path, ['--version'], GH_PROBE_CWD, captured),
         this.collect(path, ['auth', 'status', '--active'], GH_PROBE_CWD, captured),
       ]);
       const read = readGhProbe(path, version, auth);
-      return read.state === 'ready' ? read : (unread ?? read);
+      return read.state === 'ready' ? read : (unsure ?? read);
     })();
     const probe = { at: this.now(), value };
     this.ghProbe = probe;

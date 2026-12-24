@@ -22,7 +22,6 @@ import { Index } from '../index/index';
 import type { HostEvents } from '../sessions/context';
 import { ownerChannelLaunch } from './launch';
 import { startOwnerChannel, type OwnerChannel } from './register';
-import { knownShell } from '../../../test/support/known-shell';
 
 const AT = '2026-11-16T10:00:00.000Z';
 
@@ -63,7 +62,7 @@ describe('the daemon stops between the send and the bind', () => {
     const channel = startOwnerChannel({
       index,
       settings,
-      shell: knownShell(env()),
+      engineEnv: () => Promise.resolve(env()),
       onEvent: ((name: string, listener: (payload: unknown) => void) => {
         listeners.set(name, [...(listeners.get(name) ?? []), listener]);
         return () => listeners.set(name, (listeners.get(name) ?? []).filter((l) => l !== listener));

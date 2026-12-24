@@ -27,7 +27,7 @@ export const prStateKey = (appSessionId: AppSessionId, checkout: string) => [...
 
 export const PR_STATE_POLL = { staleTime: 60_000, refetchInterval: 120_000, refetchIntervalInBackground: false } as const; // main keeps an answer 60 s
 const GH_AGAIN_MS = 5_000; // while whether gh is there is not known: its machine has not read its shell's settings, or gh was too slow
-const ghUnread = (answer: ScmStatus | ScmPrState | undefined) => answer?.gh.state === 'missing' && answer.gh.unread !== undefined;
+const ghUnsure = (answer: ScmStatus | ScmPrState | undefined) => answer?.gh.state === 'missing' && answer.gh.unsure !== undefined;
 
 // The scm queries of the sessions `which` picks, every one of `prefixes` (both reads by default).
 export function invalidateScmQueries(which: (appSessionId: AppSessionId) => boolean, prefixes: readonly (readonly unknown[])[] = [SCM_STATUS_QUERIES, PR_STATE_QUERIES]): void {
@@ -101,7 +101,7 @@ export async function refreshPrState(appSessionId: AppSessionId, checkout: strin
 // session's setup records trust.
 export function useScmStatus(appSessionId: AppSessionId) {
   // nothing else asks again for one that could not be answered, or not of gh
-  return useCommand('scm.status', { appSessionId }, { refetchInterval: (query) => (ghUnread(query.state.data) ? GH_AGAIN_MS : againWhenBusy(query)) });
+  return useCommand('scm.status', { appSessionId }, { refetchInterval: (query) => (ghUnsure(query.state.data) ? GH_AGAIN_MS : againWhenBusy(query)) });
 }
 
 // Something to ask gh about: a branch of a trusted checkout with a remote.
@@ -130,7 +130,7 @@ export function usePrState(appSessionId: AppSessionId, { checkout, branch, scm }
       return result.value;
     },
     ...PR_STATE_POLL,
-    refetchInterval: (asked) => (ghUnread(asked.state.data) ? GH_AGAIN_MS : PR_STATE_POLL.refetchInterval),
+    refetchInterval: (asked) => (ghUnsure(asked.state.data) ? GH_AGAIN_MS : PR_STATE_POLL.refetchInterval),
     enabled,
   });
   const answer = query.data;

@@ -278,7 +278,7 @@ describe('scm service', () => {
       let answered = false;
       const scm = service({ shellAnswered: () => answered });
       captured = { ...captured, PATH: join(root, 'nowhere') };
-      expect((await scm.status(ID)).gh).toEqual({ state: 'missing', unread: 'shell' });
+      expect((await scm.status(ID)).gh).toEqual({ state: 'missing', unsure: 'shell' });
       answered = true;
       expect((await scm.status(ID)).gh).toEqual({ state: 'missing' });
     });

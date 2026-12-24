@@ -10,11 +10,11 @@ export const GH_INSTALL_URL = 'https://cli.github.com';
 export const GH_SIGN_IN = 'gh auth login';
 export const INLINE_LINK = 'rounded-sm text-accent outline-accent hover:underline focus-visible:outline-2';
 
-export type GhUnread = NonNullable<Extract<ScmGhState, { state: 'missing' }>['unread']>;
+export type GhUnsure = NonNullable<Extract<ScmGhState, { state: 'missing' }>['unsure']>;
 export type PrLine =
   | { kind: 'hidden' } // nothing to say yet, or nothing to ask about (no remote; the first row hides on a detached head)
   | { kind: 'untrusted' }
-  | { kind: 'gh_unread'; why: GhUnread } // whether it is there, or signed in, is not known yet
+  | { kind: 'gh_unsure'; why: GhUnsure } // whether it is there, or signed in, is not known yet
   | { kind: 'gh_missing' }
   | { kind: 'gh_unauthenticated'; detail: string }
   | { kind: 'no_pr'; branch: string }
@@ -41,7 +41,7 @@ export function prLine({ branch, scm, pr }: { branch: string; scm: Answer<ScmSta
   if (answer?.error === 'untrusted') return current(scm.data, answer) ? { kind: 'untrusted' } : { kind: 'hidden' };
   if (scm.data.remotes.length === 0 || (answer?.error != null && NOTHING_TO_ASK.has(answer.error))) return { kind: 'hidden' };
   const gh = newerGh(scm.data, answer);
-  if (gh.state === 'missing') return gh.unread === undefined ? { kind: 'gh_missing' } : { kind: 'gh_unread', why: gh.unread };
+  if (gh.state === 'missing') return gh.unsure === undefined ? { kind: 'gh_missing' } : { kind: 'gh_unsure', why: gh.unsure };
   if (gh.state === 'unauthenticated') return { kind: 'gh_unauthenticated', detail: gh.detail };
   if (!answer) return pr.error === undefined ? { kind: 'hidden' } : { kind: 'unavailable', reason: pr.error };
   // gh is ready by the newer scm.status, and the older PR state still says it was not: it is asked again (prStateBehind)

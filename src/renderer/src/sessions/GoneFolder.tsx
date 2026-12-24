@@ -98,7 +98,7 @@ export function GonePulls({ appSessionId, record, gone, sayNone = false }: { app
   if (gone.branch === null || answer === undefined) return null;
   if (answer.pr !== null) return <p data-testid="gone-pull" className="m-0 text-ui-sm text-fg-muted">{link(answer.pr.number, answer.pr.url, prDetails(answer.pr))}</p>;
   if (!sayNone || (answer.error !== null && answer.error !== 'gh_missing' && answer.error !== 'gh_unauthenticated')) return null;
-  if (answer.gh.state === 'missing' && answer.gh.unread !== undefined) return null;
+  if (answer.gh.state === 'missing' && answer.gh.unsure !== undefined) return null;
   const words = answer.error === null ? SUMMARY_COPY.noPr(gone.branch) : answer.error === 'gh_missing' ? SUMMARY_COPY.ghMissing : SUMMARY_COPY.ghSignedOut;
   return <p className="m-0 text-ui-sm text-fg-muted">{words}</p>;
 }

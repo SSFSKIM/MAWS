@@ -12,7 +12,7 @@ const run = (over: Partial<CollectedRun>): CollectedRun => ({ exitCode: 0, signa
 
 describe('scm pr state parses gh answers', () => {
   it('takes no sign-in from a gh too slow to say whether it is signed in', () => {
-    expect(readGhProbe('/gh', run({ stdout: 'gh version 2.97.0' }), run({ exitCode: null, failure: 'timed out after 30 s' }))).toEqual({ state: 'missing', unread: 'gh' });
+    expect(readGhProbe('/gh', run({ stdout: 'gh version 2.97.0' }), run({ exitCode: null, failure: 'timed out after 30 s' }))).toEqual({ state: 'missing', unsure: 'gh' });
   });
 
   describe('pr view', () => {

@@ -1,6 +1,7 @@
 // The machine's listing (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §5; M1's "the service, with a fake
 // clock"): when a read runs, held and not, over a clock this suite moves and reads it controls. What one run of the
 // command answers, over a scripted command, is ./command.test.ts's.
+import type { ShellSource } from '@shared/host/shell-env';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPeersListingService, type ListingRead, type PeersClock, type PeersListingService, type RawRow } from './service';
 import { busyShell, knownShell } from '../../../test/support/known-shell';
