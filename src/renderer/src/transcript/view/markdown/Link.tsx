@@ -50,7 +50,7 @@ export function pathOf(href: string): { path: string; line: number | undefined }
 // link) for a surface that takes the click before it. U6d (decision 16): one tooltip, true wherever the click lands; the
 // word cut (N125): the shortcut alone, since a click on the mention says it opens the artifact. Ticket 815: a tip the
 // keyboard reaches, as the path link's path and a web link's address are, never the system tooltip.
-export const ARTIFACT_LINK_TITLE = '⌘-click opens it in a tab';
+const ARTIFACT_LINK_TITLE = '⌘-click opens it in a tab';
 
 // UX wave U6d (Interfaces §F): what a click on a mention opens, the one rule of both click sites (this component, and a
 // mod's surface, engine-surface/SurfaceTree.tsx, which takes the click before it). With no session (a Markdown surface

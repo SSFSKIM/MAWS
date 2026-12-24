@@ -8,7 +8,7 @@ import { BROWSER_COPY } from '../copy';
 
 // The theme's accent palette, as tokens: an initial's disc takes one by its profile directory, so a profile keeps its
 // colour across launches and windows.
-export const AVATAR_TONES = ['bg-accent', 'bg-info', 'bg-success', 'bg-warning'] as const;
+const AVATAR_TONES = ['bg-accent', 'bg-info', 'bg-success', 'bg-warning'] as const;
 
 export function avatarTone(profileDir: string): (typeof AVATAR_TONES)[number] {
   let hash = 0x811c9dc5; // FNV-1a, 32 bit

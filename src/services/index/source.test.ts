@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
-import { stat, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,7 @@ import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
-import { UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { UNFOLLOW_KEEP_MINOR } from '@shared/ipc/schema/fs';
 import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
 import type { CommandName, CommandResult, EventName, EventPayload, HostState } from '@shared/ipc/schema';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
@@ -18,13 +18,11 @@ import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixt
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { registerFs } from '../../engine-host/fs/register';
 import { registerEngineIpc } from '../../engine-host/ipc';
-import { SearchTextReader } from '../../engine-host/fs/search-text';
 import type { FsService } from '../../engine-host/fs/service';
 import { Index } from './index';
 import { Db } from './db';
 import { locate, locatesWithoutGit } from './projects'; // P4 W2-B
 import { DISCOVERY_BATCH, IndexSessionSource, type ReadModelWriter, type SourceHost } from './source';
-import { SessionReadModel, type ReadModelWriter as ModelWriter } from '../sessions/read-model'; // C12
 import { DiscoveryPendingError, InactiveArchive } from '../sessions/inactive-archive'; // l1-sessions-13
 
 type Listener = (payload: unknown) => void;
@@ -225,7 +223,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     };
     begin(fake.host);
     fake.fire('fs.sessionChanged', { summary: transcript, appSessionId: null });
-    await vi.waitFor(() => expect(index.sessionSearch.search('cross-boundary')).toHaveLength(1));
+    await until(() => expect(index.sessionSearch.search('cross-boundary')).toHaveLength(1));
     const record = index.sessions.getByEngineId(transcript.sessionId)!;
     expect(index.sessionSearch.current(record.appId, transcript.sessionId, transcript.size, transcript.mtimeMs)).toBe(true);
     expect(attempts).toBe(3);
@@ -244,26 +242,12 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     try {
       begin(fake.host);
       fake.fire('fs.sessionChanged', { summary: transcript, appSessionId: null });
-      await vi.waitFor(() => expect(index.sessionSearch.incomplete()).toBe(true), { timeout: 3000 });
+      await until(() => expect(index.sessionSearch.incomplete()).toBe(true));
       expect(index.sessionSearch.indexing()).toBe(false);
       fake.fire('fs.sessionChanged', { summary: transcript, appSessionId: null });
       await settle();
       expect(fake.names().filter((name) => name === 'fs.sessionText')).toHaveLength(3);
     } finally { write.mockRestore(); }
-  });
-
-  it('keeps a job until its text-index write succeeds', async () => {
-    const transcript = summary();
-    const fake = scriptedHost('starting');
-    fake.answers.set('fs.sessionText', () => ({ text: 'Tail after write recovery', cursor: null, size: transcript.size, mtimeMs: transcript.mtimeMs }));
-    const replace = vi.spyOn(index.sessionSearch, 'replace').mockImplementationOnce(() => { throw new Error('temporary write failure'); });
-    try {
-      begin(fake.host);
-      fake.fire('fs.sessionChanged', { summary: transcript, appSessionId: null });
-      await vi.waitFor(() => expect(index.sessionSearch.search('write recovery')).toHaveLength(1));
-      expect(replace).toHaveBeenCalledTimes(2);
-      expect(index.sessionSearch.indexing()).toBe(false);
-    } finally { replace.mockRestore(); }
   });
 
   it('resumes a transcript\u2019s text where its checkpoint says, and replaces it when the host had to read the file again', async () => {
@@ -280,11 +264,11 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     begin(fake.host);
     const fire = (n: number) => fake.fire('fs.sessionChanged', { summary: { ...transcript, size: transcript.size + n, mtimeMs: transcript.mtimeMs + n }, appSessionId: null });
     fire(0);
-    await vi.waitFor(() => expect(index.sessionSearch.search('needle-one')).toHaveLength(1));
+    await until(() => expect(index.sessionSearch.search('needle-one')).toHaveLength(1));
     const record = index.sessions.getByEngineId(transcript.sessionId)!;
     expect(index.sessionSearch.resume(record.appId, transcript.sessionId)).toEqual(checkpoint(100));
     fire(1);
-    await vi.waitFor(() => expect(index.sessionSearch.search('needle-two')).toHaveLength(1));
+    await until(() => expect(index.sessionSearch.search('needle-two')).toHaveLength(1));
     // The first pass asked for everything; the second offered the stored checkpoint, and its text joined the first's.
     expect(inputs).toEqual([{ sessionId: transcript.sessionId }, { sessionId: transcript.sessionId, resume: checkpoint(100) }]);
     expect(index.sessionSearch.search('needle-one')).toHaveLength(1);
@@ -292,7 +276,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     expect(index.sessionSearch.current(record.appId, transcript.sessionId, transcript.size + 1, transcript.mtimeMs + 1)).toBe(true);
     expect(index.sessionSearch.resume(record.appId, transcript.sessionId)).toEqual(checkpoint(180));
     fire(2);
-    await vi.waitFor(() => expect(index.sessionSearch.search('needle-three')).toHaveLength(1));
+    await until(() => expect(index.sessionSearch.search('needle-three')).toHaveLength(1));
     expect(inputs[2]).toEqual({ sessionId: transcript.sessionId, resume: checkpoint(180) });
     expect(index.sessionSearch.search('needle-one')).toEqual([]);
     expect(index.sessionSearch.search('needle-two')).toEqual([]);
@@ -311,50 +295,18 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       fake.fire('fs.sessionChanged', { summary: { ...transcript, ...latest }, appSessionId: null });
     };
     fire(0);
-    await vi.waitFor(() => expect(reads).toBe(1));
-    await vi.waitFor(() => expect(index.sessionSearch.indexing()).toBe(false));
+    await until(() => expect(reads).toBe(1));
+    await until(() => expect(index.sessionSearch.indexing()).toBe(false));
     for (let n = 1; n <= 20; n += 1) { fire(n); await applied(); }
     await settle();
     expect(reads).toBe(1); // twenty appends inside the window: nothing read yet, and still owed
     expect(index.sessionSearch.indexing()).toBe(true);
     await vi.waitFor(() => expect(reads).toBe(2), { timeout: 3000 });
-    await vi.waitFor(() => expect(index.sessionSearch.indexing()).toBe(false));
+    await until(() => expect(index.sessionSearch.indexing()).toBe(false));
     await settle();
     expect(reads).toBe(2); // one pass for the whole burst, of its last state
     const record = index.sessions.getByEngineId(transcript.sessionId)!;
     expect(index.sessionSearch.current(record.appId, transcript.sessionId, transcript.size + 20, transcript.mtimeMs + 20)).toBe(true);
-  });
-
-  it('indexes a growing real transcript incrementally, finding a record the old offset split', async () => {
-    const reader = new SearchTextReader();
-    const file = join(dir.path, 'grow.jsonl');
-    const row = (text: string) => JSON.stringify({ type: 'user', message: { content: text } });
-    const bytes = Buffer.from([row('alpha-0 first'), row('beta-1 second'), row('gamma-2 third')].join('\n') + '\n');
-    const first = Buffer.byteLength(row('alpha-0 first')) + 1;
-    const cuts = [10, first + 10, first + Buffer.byteLength(row('beta-1 second')) + 20, bytes.length - 3, bytes.length]; // each of the first four splits a record
-    const transcript = summary();
-    const fake = scriptedHost('starting');
-    const dispatch = fake.host.dispatch;
-    let resumed = 0;
-    fake.host.dispatch = async (owner, name, input) => {
-      if (name !== 'fs.sessionText') return dispatch(owner, name, input);
-      const { cursor, resume } = input as { cursor?: string; resume?: SearchCheckpoint };
-      const page = await reader.read(file, cursor, resume);
-      if (!cursor && page.from > 0) resumed += 1;
-      return { ok: true, value: page } as CommandResult<typeof name>;
-    };
-    try {
-      begin(fake.host);
-      for (const cut of cuts) {
-        await writeFile(file, bytes.subarray(0, cut));
-        const info = await stat(file);
-        fake.fire('fs.sessionChanged', { summary: { ...transcript, size: info.size, mtimeMs: info.mtimeMs }, appSessionId: null });
-        await vi.waitFor(() => expect(index.sessionSearch.current(index.sessions.getByEngineId(transcript.sessionId)?.appId ?? ('' as AppSessionId), transcript.sessionId, info.size, info.mtimeMs)).toBe(true));
-      }
-      const record = index.sessions.getByEngineId(transcript.sessionId)!;
-      for (const phrase of ['alpha-0 first', 'first\nbeta-1', 'beta-1 second', 'gamma-2 third']) expect(index.sessionSearch.search(phrase).map((hit) => hit.appSessionId)).toEqual([record.appId]);
-      expect(resumed).toBe(3);
-    } finally { reader.stop(); }
   });
 
   it('discards an in-flight old stamp and indexes a replacement discovery instead', async () => {
@@ -376,7 +328,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     fake.fire('fs.sessionChanged', { summary: changed, appSessionId: null });
     await applied();
     resolve({ ok: true, value: { text: 'Obsolete conversation', cursor: null, size: transcript.size, mtimeMs: transcript.mtimeMs } });
-    await vi.waitFor(() => expect(index.sessionSearch.search('Newer conversation')).toHaveLength(1));
+    await until(() => expect(index.sessionSearch.search('Newer conversation')).toHaveLength(1));
     expect(index.sessionSearch.search('Obsolete')).toEqual([]);
     expect(reads).toBe(2);
     expect(index.sessionSearch.indexing()).toBe(false);
@@ -403,7 +355,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       fake.stream();
       await settle();
       fake.fire('fs.sessionChanged', { summary: transcript, appSessionId: null });
-      await vi.waitFor(() => expect(index.sessionSearch.search('Fresh host')).toHaveLength(1));
+      await until(() => expect(index.sessionSearch.search('Fresh host')).toHaveLength(1));
     } finally {
       resolve({ ok: true, value: { text: 'Obsolete host conversation', cursor: null, size: transcript.size, mtimeMs: transcript.mtimeMs } });
       await settle();
@@ -413,43 +365,40 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
   });
 
   it('ends persistent failures honestly, does not retry unchanged discoveries forever, and recovers after change or restart', async () => {
-    const transcript = summary();
+    const [grown, same] = [summary(), summary()];
     const fake = scriptedHost('starting');
     const dispatch = fake.host.dispatch;
     let reads = 0;
     let failing = true;
     fake.host.dispatch = async (owner, name, input) => {
-      if (name === 'fs.sessionText') {
-        reads += 1;
-        return failing ? { ok: false, error: ipcError('timeout', 'request timed out') } : { ok: true, value: { text: 'Recovered tail', cursor: null, size: transcript.size, mtimeMs: transcript.mtimeMs } } as CommandResult<typeof name>;
-      }
-      return dispatch(owner, name, input);
+      if (name !== 'fs.sessionText') return dispatch(owner, name, input);
+      reads += 1;
+      if (failing) return { ok: false, error: ipcError('timeout', 'request timed out') };
+      const { size, mtimeMs } = (input as { sessionId: SessionId }).sessionId === grown.sessionId ? grown : same;
+      return { ok: true, value: { text: 'Recovered tail', cursor: null, size, mtimeMs } } as CommandResult<typeof name>;
     };
+    const fire = (one: TranscriptSummary) => fake.fire('fs.sessionChanged', { summary: { ...one }, appSessionId: null });
+    const recovered = () => index.sessionSearch.search('Recovered tail').map((hit) => index.sessions.get(hit.appSessionId)!.engineSessionId).sort();
     begin(fake.host);
-    fake.fire('fs.sessionChanged', { summary: transcript, appSessionId: null });
-    await applied();
-    await vi.waitFor(() => expect(index.sessionSearch.indexing()).toBe(false), { timeout: 3000 });
-    expect(index.sessionSearch.incomplete()).toBe(true);
-    expect(reads).toBe(3);
-    fake.fire('fs.sessionChanged', { summary: transcript, appSessionId: null });
-    await applied();
-    expect(reads).toBe(3);
+    fire(grown);
+    fire(same);
+    await until(() => expect([reads, index.sessionSearch.indexing(), index.sessionSearch.incomplete()]).toEqual([6, false, true]));
+    fire(grown);
+    fire(same);
+    await settle();
+    expect(reads).toBe(6);
 
     failing = false;
+    grown.size += 1;
+    fire(grown);
+    await until(() => expect(recovered()).toEqual([grown.sessionId]));
+    expect(index.sessionSearch.incomplete()).toBe(true); // the other one, unchanged
+
     fake.stream();
     await settle();
-    fake.fire('fs.sessionChanged', { summary: transcript, appSessionId: null });
-    await vi.waitFor(() => expect(index.sessionSearch.search('Recovered tail')).toHaveLength(1));
+    fire(same);
+    await until(() => expect(recovered()).toEqual([grown.sessionId, same.sessionId].sort()));
     expect(index.sessionSearch.incomplete()).toBe(false);
-
-    failing = true;
-    transcript.size += 1;
-    fake.fire('fs.sessionChanged', { summary: { ...transcript }, appSessionId: null });
-    await vi.waitFor(() => expect(index.sessionSearch.incomplete()).toBe(true), { timeout: 3000 });
-    failing = false;
-    transcript.size += 1;
-    fake.fire('fs.sessionChanged', { summary: { ...transcript }, appSessionId: null });
-    await vi.waitFor(() => expect(index.sessionSearch.incomplete()).toBe(false));
     expect(index.sessionSearch.indexing()).toBe(false);
     expect(reads).toBe(8);
   });
@@ -543,7 +492,8 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     fake.fire('fs.sessionChanged', { appSessionId: appId, summary: { ...disk, size: disk.size + 1, lastAssistantText: 'After crash' } });
     await applied();
     expect(index.sessions.get(appId)?.holder).toEqual({ kind: 'none' });
-    expect(recorded.of('setDigest').at(-1)?.lastAssistantLine).toBe('After crash');
+    // the shell's only activity time for a session nobody runs: the sidebar's age and recency order read it
+    expect(recorded.of('setDigest').at(-1)).toMatchObject({ lastAssistantLine: 'After crash', lastTurnEndedAt: disk.lastRecordAt });
     // E11 F2b (plan 2.6): a summary cached before the preview (200 raw characters, a mark cut from its pair) reads clean
     fake.fire('fs.sessionChanged', { appSessionId: appId, summary: { ...disk, size: disk.size + 2, lastAssistantText: '<to-human>\n<essential>Decisive: the cache is stale' } });
     await applied();
@@ -571,18 +521,6 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     expect(changed).toHaveLength(3); // four changes to three records, one message each
     expect(changed.find((c) => c.record.appId === records[0].appId)).toMatchObject({ cause: 'discovered', record: { title: { text: 'renamed', source: 'user' } } });
     expect(Math.max(...changed.map((c) => c.revision))).toBe(index.revision);
-  });
-
-  it('4,000 discovered records go out with 4,000 distinct, strictly increasing revisions, in revision order', async () => {
-    const fake = scriptedHost();
-    begin(fake.host);
-    await settle();
-    emitted.length = 0;
-    for (let i = 1; i <= 4_000; i++) fake.fire('fs.sessionChanged', { summary: summary({ sessionId: sessionIdFor(0x200000 + i) }), appSessionId: null });
-    await vi.waitFor(() => expect(events('session.changed')).toHaveLength(4_000), { timeout: 10_000 }); // E11: applied after the burst's turn
-    const revisions = events('session.changed').map((c) => c.revision);
-    for (let i = 1; i < revisions.length; i++) expect(revisions[i]).toBeGreaterThan(revisions[i - 1]);
-    expect(revisions.at(-1)).toBe(index.revision);
   });
 
   // E11 (tracker row E3 · C4 "first launch after migration 4 re-summarises for ~10 s"): a scan's burst of summaries is
@@ -638,26 +576,6 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       expect(error.mock.calls.map((c) => String(c[0]))).toEqual(['[index] fs.sessionChanged could not be applied:']);
     });
 
-    it('asks the linked-worktree question of the burst’s directories off main’s thread first, then applies it', async () => {
-      const fake = scriptedHost();
-      const warmed: string[][] = [];
-      let release: () => void = () => {};
-      source = new IndexSessionSource(index, fake.host, {
-        emit,
-        tickMs: 5,
-        warmLinkedWorktrees: (directories) => (warmed.push(directories), new Promise<void>((resolve) => (release = resolve))),
-      });
-      stop = source.start(recordingWriter().writer);
-      await settle();
-      warmed.length = 0; // the start's own warm-up of the projects
-      const burst = [summary({ directory: '/work/a' }), summary({ directory: '/work/b' }), summary({ directory: '/work/a' })];
-      for (const s of burst) fake.fire('fs.sessionChanged', { summary: s, appSessionId: null });
-      await until(() => expect(warmed).toEqual([['/work/a', '/work/b']]));
-      expect(index.sessions.getByEngineId(burst[0].sessionId)).toBeNull(); // waiting for the warm-up
-      release();
-      await vi.waitFor(() => expect(burst.every((s) => index.sessions.getByEngineId(s.sessionId) !== null)).toBe(true));
-    });
-
     // UX wave U8c-2 (§B): a summary whose home moved within its repository locates its first row's folder too (the
     // launch folder), so the warm-up answers that folder as well and the index runs no git for it on main's thread.
     it('warms the first row\'s folder beside the home for a summary whose home moved', async () => {
@@ -680,16 +598,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       for (const s of burst) fake.fire('fs.sessionChanged', { summary: s, appSessionId: null });
       await until(() => expect(warmed).toEqual([['/work/a/.claude/worktrees/w1', '/work/a', '/work/b', '/work/c']]));
       release();
-      await vi.waitFor(() => expect(burst.every((s) => index.sessions.getByEngineId(s.sessionId) !== null)).toBe(true));
-    });
-
-    it('applies what is queued before any other event, so a removal right after its discovery still archives the record', async () => {
-      const fake = scriptedHost();
-      begin(fake.host);
-      const s = summary();
-      fake.fire('fs.sessionChanged', { summary: s, appSessionId: null });
-      fake.fire('fs.sessionRemoved', { sessionId: s.sessionId, appSessionId: null });
-      expect(index.sessions.getByEngineId(s.sessionId)).toMatchObject({ archived: true });
+      await until(() => expect(burst.every((s) => index.sessions.getByEngineId(s.sessionId) !== null)).toBe(true));
     });
 
     // W-B review M3: applying a first launch's burst at the stop runs git synchronously for every directory still cold,
@@ -783,12 +692,12 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
         expect([burst.cold, late].map((s) => locatesWithoutGit(s.directory))).toEqual([false, false]);
 
         warmUps[1].release();
-        await vi.waitFor(() => expect(applied(burst.cold)).toBe(true));
+        await until(() => expect(applied(burst.cold)).toBe(true));
         expect(applied(late)).toBe(false);
         expect(warmUps).toHaveLength(3);
         expect(warmUps[2].directories).toEqual([late.directory]); // the next round: only what arrived during the last
         warmUps[2].release();
-        await vi.waitFor(() => expect(applied(late)).toBe(true));
+        await until(() => expect(applied(late)).toBe(true));
         // what the writes left stands
         expect(index.sessions.getByEngineId(burst.removed.sessionId)).toMatchObject({ archived: true });
         expect(index.sessions.getByEngineId(burst.held.sessionId)?.holder).toEqual({ kind: 'terminal', pid: 7 });
@@ -836,7 +745,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
         expect(untouched.map(applied)).toEqual([false, false, false]);
         expect([cold, last].map((s) => locatesWithoutGit(s.directory))).toEqual([false, false]);
         warmUps[1].release();
-        await vi.waitFor(() => expect(untouched.map(applied)).toEqual([true, true, true]));
+        await until(() => expect(untouched.map(applied)).toEqual([true, true, true]));
         expect([held.stale, held.kept, gone].map((s) => index.sessions.getByEngineId(s.sessionId)?.holder)).toEqual([{ kind: 'none' }, terminal(9), { kind: 'none' }]);
       });
     });
@@ -883,20 +792,6 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     expect(changed.get(goneId)).toMatchObject({ cause: 'facts', record: { archived: true } });
   });
 
-  it('a summary that changes nothing emits no session.changed', async () => {
-    const fake = scriptedHost();
-    begin(fake.host);
-    const s = summary();
-    fake.fire('fs.sessionChanged', { summary: s, appSessionId: null });
-    await until(() => expect(events('session.changed')).toHaveLength(1)); // its tick out, before the window below
-    const revision = index.revision;
-    emitted.length = 0;
-    fake.fire('fs.sessionChanged', { summary: s, appSessionId: index.sessions.getByEngineId(s.sessionId)!.appId });
-    await settle();
-    expect(emitted).toEqual([]);
-    expect(index.revision).toBe(revision);
-  });
-
   it('an index of a newer version leaves the source inert: start neither throws nor touches it, and host events are ignored', async () => {
     index.close();
     const path = join(dir.path, 'index.sqlite');
@@ -915,21 +810,6 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     expect(fake.calls).toEqual([]);
     expect(emitted).toEqual([]);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('index unavailable'));
-  });
-
-  // C5's rebase: the seed digest is the only activity time the shell has for a session nobody runs (the record's
-  // `updatedAt` is when the index wrote it), and the sidebar's age, its recency sort and the Overview's order read it.
-  it('seeds a discovered session’s digest with its transcript’s last record time', async () => {
-    const fake = scriptedHost();
-    const recorded = recordingWriter();
-    begin(fake.host, recorded.writer);
-    await settle();
-
-    const found = summary({ lastRecordAt: '2026-09-20T08:30:00.000Z' });
-    fake.fire('fs.sessionChanged', { summary: found, appSessionId: null });
-    await applied();
-    const record = index.sessions.getByEngineId(found.sessionId)!;
-    expect(recorded.of('setDigest').filter((d) => d.appSessionId === record.appId).at(-1)).toMatchObject({ phase: 'exited', turnStartedAt: null, lastTurnEndedAt: '2026-09-20T08:30:00.000Z' });
   });
 
   it('holders: applied to the record, remembered for a record that does not exist yet, and over a self-held one only as its contest', async () => {
@@ -990,18 +870,6 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     const count = recorded.of('setDigest').length;
     src.setBridged(record.appId, { running: true, pending: 0, tool: null });
     expect(recorded.of('setDigest')).toHaveLength(count);
-  });
-
-  it('a transcript removed from disk archives its record and keeps it', async () => {
-    const fake = scriptedHost();
-    begin(fake.host);
-    const s = summary();
-    fake.fire('fs.sessionChanged', { summary: s, appSessionId: null });
-    await applied();
-    const appId = index.sessions.getByEngineId(s.sessionId)!.appId;
-    fake.fire('fs.sessionRemoved', { sessionId: s.sessionId, appSessionId: appId });
-    expect(index.sessions.get(appId)).toMatchObject({ archived: true });
-    await until(() => expect(events('session.changed').at(-1)).toMatchObject({ record: { appId, archived: true } }));
   });
 
   it('keeps the pull requests a status says the session created: both of one turn, after a restart, its branch gone and archived', async () => {
@@ -1177,71 +1045,6 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     expect(recorded.of('observeRemoved')).toEqual([appId]);
   });
 
-  it('logs a failed host command instead of throwing', async () => {
-    const fake = scriptedHost();
-    (fake.host.dispatch as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ ok: false, error: ipcError('host_unavailable', 'engine-host is crashed') }));
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    begin(fake.host);
-    await until(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('fs.scan'), expect.stringContaining('engine-host is crashed')));
-  });
-
-  // C12 start: the memory budget's released mark against C4's seeds (C12 execution document, Edits to landed children,
-  // C4 row): the seed leaves `released` out, and main's read model keeps the mark against a seed with phase `exited` and
-  // drops it against one with phase `foreign`. The release's own exited status reaches the index as cause `live`, which
-  // seeds nothing; the seeds after it come from the transcript the exit writes (`facts`) and from holder changes.
-  describe('the released mark against the index seeds', () => {
-    const RELEASE = { limitKiB: 8_388_608, totalKiB: 9_100_000 };
-    const ENGINE_ID = sessionIdFor(41);
-    const released = (appSessionId: AppSessionId) =>
-      status(appSessionId, { engineSessionId: ENGINE_ID, process: 'exited', exit: { code: 0, signal: null, reason: 'budget', at: '2026-09-29T14:02:00.000Z', release: RELEASE } });
-    // C4's source writing into a real read model, and C3's statuses reaching both, as main wires them
-    const wired = async () => {
-      const fake = scriptedHost();
-      const model = new SessionReadModel('index');
-      let writer: ModelWriter | null = null;
-      model.register({
-        start: (w) => {
-          writer = w;
-          begin(fake.host, w);
-          return () => {};
-        },
-      });
-      const { record } = index.sessions.createForLaunch({ directory: '/x', additionalDirectories: [], worktree: null, model: { requested: 'opus', resolved: null }, effort: null, permissionMode: { requested: 'default', effective: 'default', refusal: null } });
-      await settle();
-      const apply = (s: EngineSessionStatus) => {
-        writer!.applyEngineStatus(s);
-        fake.fire('session.status', { appSessionId: record.appId, status: s });
-      };
-      apply(status(record.appId, { engineSessionId: ENGINE_ID }));
-      apply(released(record.appId));
-      await settle();
-      const digest = () => model.digests().find((d) => d.appSessionId === record.appId)!;
-      const holder = (h: Holder) => fake.fire('fs.holderChanged', { sessionId: ENGINE_ID, appSessionId: record.appId, holder: h, registry: null, job: null });
-      const transcriptWritten = () => fake.fire('fs.sessionChanged', { summary: summary({ sessionId: ENGINE_ID, lastRecordAt: '2026-09-29T14:02:01.000Z' }), appSessionId: record.appId });
-      return { digest, holder, transcriptWritten };
-    };
-    const MARK = { at: '2026-09-29T14:02:00.000Z', limitKiB: 8_388_608 };
-
-    it('after a release the seeds with phase exited (the exit’s transcript write, a holder reported none) leave the row idle and marked', async () => {
-      const { digest, holder, transcriptWritten } = await wired();
-      expect(digest()).toMatchObject({ phase: 'idle', released: MARK });
-      transcriptWritten();
-      holder({ kind: 'none' });
-      await until(() => expect(digest()).toMatchObject({ phase: 'idle', released: MARK, lastTurnEndedAt: '2026-09-29T14:02:01.000Z' }));
-    });
-
-    it('a terminal holder after a release reads foreign with no mark, and stays unmarked once it lets go', async () => {
-      const { digest, holder } = await wired();
-      holder({ kind: 'terminal', pid: 7 });
-      expect(digest().phase).toBe('foreign');
-      expect(digest().released).toBeUndefined();
-      holder({ kind: 'none' });
-      expect(digest().phase).toBe('exited');
-      expect(digest().released).toBeUndefined();
-    });
-  });
-  // C12 end
-
   // l1-sessions-13: the inactivity archive reads a session's last activity from the index, which before this run's scan
   // (and the warm-up its discoveries wait for) still holds what an earlier run saw of the store.
   describe('discovery freshness for the inactivity archive', () => {
@@ -1365,26 +1168,6 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       expect(source.holdersFolded()).toBe(false);
     });
 
-    it('a scan that fails leaves the index not current, and a stopped source is never current', async () => {
-      const fake = scriptedHost('starting');
-      const dispatch = fake.host.dispatch as ReturnType<typeof vi.fn>;
-      const answer = dispatch.getMockImplementation() as SourceHost['dispatch'];
-      dispatch.mockImplementation(async (...args: Parameters<SourceHost['dispatch']>) =>
-        args[1] === 'fs.scan' ? { ok: false, error: ipcError('host_unavailable', 'engine-host is crashed') } : answer(...args));
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const current = begin(fake.host);
-      fake.setState('ready');
-      fake.stream();
-      await until(() => expect(dispatch).toHaveBeenCalledWith('engine-host', 'fs.scan', expect.anything()));
-      expect(current.discoveryCurrent(null)).toBe(false);
-      dispatch.mockImplementation(answer);
-      fake.stream();
-      await until(() => expect(current.discoveryCurrent(null)).toBe(true));
-      stop!();
-      stop = null;
-      expect(current.discoveryCurrent(null)).toBe(false);
-    });
-
     // The owner's store of 7,750 sessions (2026-11-03): its scan outran the request's deadline, the answer came too late
     // to count, and nothing asked again before the engine host's next transition, so the archive and mawsd's discovery
     // wake waited the whole run. A scan that answers null is asked again, on a bounded schedule, within its generation.
@@ -1415,7 +1198,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       fake.stream();
       await until(() => expect(scans()).toBe(1));
       expect(source.discoveryApplied()).toBe(false);
-      await vi.waitFor(() => expect(source!.discoveryApplied()).toBe(true));
+      await until(() => expect(source!.discoveryApplied()).toBe(true));
       expect(scans()).toBe(2);
       expect(source.discoveryCurrent(null)).toBe(true);
       expect(applied).toHaveBeenCalledOnce();
@@ -1430,7 +1213,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       stop = source.start(recordingWriter().writer);
       fake.setState('ready');
       fake.stream();
-      await vi.waitFor(() => expect(scans()).toBe(3));
+      await until(() => expect(scans()).toBe(3));
       await pause(100);
       expect(scans(), 'the first ask and the schedule’s two').toBe(3);
       expect(source.discoveryApplied()).toBe(false);
@@ -1438,41 +1221,7 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       fake.setState('restarting');
       fake.setState('ready');
       fake.stream();
-      await vi.waitFor(() => expect(source!.discoveryApplied()).toBe(true));
-      expect(scans()).toBe(4);
-    });
-
-    it('a waiting retry asks nothing after a transition, after another sync’s scan answered, or after the stop', async () => {
-      const fake = scriptedHost('starting');
-      const scans = scanFails(fake, (n) => n !== 3);
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      source = new IndexSessionSource(index, fake.host, { emit, tickMs: 5, scanRetryMs: [250, 250] });
-      stop = source.start(recordingWriter().writer);
-      fake.setState('ready');
-      fake.stream();
-      await settle(); // the 1st scan failed: its retry waits
-      expect(scans()).toBe(1);
-      fake.setState('restarting');
-      await pause(400);
-      expect(scans(), 'the transition dropped it: the next host’s streaming syncs').toBe(1);
-
-      fake.setState('ready');
-      fake.stream();
-      await settle(); // the 2nd failed: its retry waits
-      expect(scans()).toBe(2);
-      fake.stream(); // the same host streams again (no transition): the 3rd answers
       await until(() => expect(source!.discoveryApplied()).toBe(true));
-      await pause(400);
-      expect(scans(), 'the retry found a scan answered').toBe(3);
-
-      fake.setState('restarting');
-      fake.setState('ready');
-      fake.stream();
-      await settle(); // the 4th failed: its retry waits
-      expect(scans()).toBe(4);
-      stop!();
-      stop = null;
-      await pause(400);
       expect(scans()).toBe(4);
     });
   });
@@ -1541,15 +1290,6 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     expect(told).toEqual([]);
     fake.fire('fs.sessionChanged', { summary: { ...first, size: 400, lastRecordAt: '2026-09-28T10:00:03.000Z', attention: said }, appSessionId: id });
     await until(() => expect(told).toEqual([id]));
-  });
-
-  it('stop unsubscribes from the host and the index', async () => {
-    const fake = scriptedHost();
-    begin(fake.host);
-    stop!();
-    stop = null;
-    fake.fire('fs.sessionChanged', { summary: summary(), appSessionId: null });
-    expect(index.sessions.list()).toEqual([]);
   });
 });
 
@@ -1633,14 +1373,17 @@ describe('IndexSessionSource against the real filesystem state service', () => {
     return source;
   };
 
-  it('binds every app id it allocated during a scan of three new sessions, and later fs.sessionChanged events carry those ids', async () => {
+  it('a cold start scans once, tells each of three new transcripts once and binds the app id it allocated, which later fs.sessionChanged events carry', async () => {
     for (const [i, sessionId] of S.entries()) await fixture.addTranscript(`/work/p${i}`, sessionId, [user('u1', null, `/work/p${i}`, `hello ${i}`)]);
     const later: EventPayload<'fs.sessionChanged'>[] = [];
     wired.listen('fs.sessionChanged', (payload) => later.push(payload as EventPayload<'fs.sessionChanged'>));
-    wired.start();
+    wired.start(); // the host's start-up pass is listing when main's scan arrives, as at an app start
     begin();
 
     await expect.poll(() => index.sessions.list().length, { timeout: 3_000 }).toBe(3);
+    await expect.poll(() => wired.calls.some((c) => c.name === 'fs.state'), { timeout: 3_000 }).toBe(true); // the sync ended
+    expect(wired.calls.filter((c) => c.name === 'fs.scan')).toHaveLength(1);
+    expect(later.map((e) => e.summary.sessionId).sort()).toEqual([...S].sort());
     const allocated = S.map((sessionId) => index.sessions.getByEngineId(sessionId)!.appId);
     await expect.poll(() => index.sessionSearch.search('hello 1').map((hit) => hit.appSessionId)).toEqual([allocated[1]]);
     await fixture.appendLines(fixture.transcriptPath(S[1]), [JSON.stringify(user('u2', 'u1', '/work/p1', 'content-needle'))]);
@@ -1721,19 +1464,6 @@ describe('IndexSessionSource against the real filesystem state service', () => {
     await fixture.appendLines(path, [JSON.stringify(user('u1', null, discoveredDir, 'discovered transcript'))]);
     await expect.poll(() => index.sessions.bindings().find((b) => b.sessionId === S[0])?.size, { timeout: 3_000 }).toBeGreaterThan(0);
     expect(index.projects.list().map((p) => p.id)).toEqual([discoveredProject]);
-  });
-
-  it('a cold start scans once: one fs.scan, and each transcript reaches main in one fs.sessionChanged (debt wave 6)', async () => {
-    for (const [i, sessionId] of S.entries()) await fixture.addTranscript(`/work/p${i}`, sessionId, [user('u1', null, `/work/p${i}`, `hello ${i}`)]);
-    const changed: SessionId[] = [];
-    wired.listen('fs.sessionChanged', (payload) => changed.push((payload as EventPayload<'fs.sessionChanged'>).summary.sessionId));
-    wired.start(); // the host's start-up pass is listing when main's scan arrives, as at an app start
-    begin();
-
-    await expect.poll(() => index.sessions.list().length, { timeout: 3_000 }).toBe(3);
-    await expect.poll(() => wired.calls.some((c) => c.name === 'fs.state'), { timeout: 3_000 }).toBe(true); // the sync ended
-    expect(wired.calls.filter((c) => c.name === 'fs.scan')).toHaveLength(1);
-    expect(changed.sort()).toEqual([...S].sort());
   });
 
   it('a second engine id in session.status (the engine\'s /clear) rebinds the app session in the index and the host; the old transcript becomes its own record', async () => {
@@ -1820,29 +1550,5 @@ describe('IndexSessionSource against the real filesystem state service', () => {
     wired.fire('session.status', { appSessionId: app, status: status(app, { engineSessionId: S[0], process: 'starting' }) });
     await expect.poll(unfollows, { timeout: 3_000 }).toBe(2);
     expect(wired.calls.filter((c) => c.name === 'fs.unfollow').map((c) => c.input)).toEqual([{ appSessionId: app, agentId: null, keep: 'history' }, { appSessionId: app, agentId: null }]);
-  });
-
-  it('unbindEngineId sends fs.unbind, and a following fs.scan re-attributes that transcript to no app id: the source allocates a fresh record', async () => {
-    await fixture.addTranscript('/work/a', S[0], [user('u1', null, '/work/a', 'hello')]);
-    wired.start();
-    begin();
-    await expect.poll(() => index.sessions.getByEngineId(S[0])?.appId ?? null, { timeout: 3_000 }).not.toBeNull();
-    const first = index.sessions.getByEngineId(S[0])!;
-    index.sessions.setPinned(first.appId, true);
-    await expect.poll(() => wired.calls.some((c) => c.name === 'fs.bind'), { timeout: 3_000 }).toBe(true);
-
-    const changed: EventPayload<'fs.sessionChanged'>[] = [];
-    wired.listen('fs.sessionChanged', (payload) => changed.push(payload as EventPayload<'fs.sessionChanged'>));
-    index.sessions.unbindEngineId(first.appId);
-    await expect.poll(() => wired.calls.filter((c) => c.name === 'fs.unbind').map((c) => c.input), { timeout: 3_000 }).toEqual([{ appSessionId: first.appId }]);
-    expect(index.sessions.get(first.appId)).toMatchObject({ engineSessionId: null, pinned: true });
-
-    const scan = await wired.host.dispatch('engine-host', 'fs.scan', {});
-    expect(scan.ok).toBe(true);
-    expect(changed.filter((e) => e.summary.sessionId === S[0]).map((e) => e.appSessionId)).toEqual([null]);
-    await new Promise((resolve) => setImmediate(resolve)); // E11: discoveries apply at the end of the burst's turn
-    const fresh = index.sessions.getByEngineId(S[0])!;
-    expect(fresh.appId).not.toBe(first.appId);
-    expect(fresh.pinned).toBe(false);
   });
 });

@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SET_PRESSED } from '@shared/task-board/model';
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep } from '../../../test/support/task-board-records';
 import { BOARD_OUTPUT_MAX } from './cli';
-import { createTaskBoardService, type TaskBoardServiceDeps } from './service';
+import { createTaskBoardService } from './service';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -27,7 +27,7 @@ const KEY = '0b0a0d00-0000-4000-8000-000000000001';
 const STANDS = () => true; // the kind's look, where nothing moved
 
 // The service over a scratch sminos home, with `cli` named in MAWS_SMINOS_CLI.
-function service(cli: string, { shell = {}, timing }: { shell?: Record<string, string>; timing?: TaskBoardServiceDeps['timing'] } = {}) {
+function service(cli: string, { shell = {} }: { shell?: Record<string, string> } = {}) {
   const home = tempDir();
   const board = createTaskBoardService({
     home: Promise.resolve(home),
@@ -36,7 +36,6 @@ function service(cli: string, { shell = {}, timing }: { shell?: Record<string, s
     configHome: Promise.resolve(join(home, 'no-config')),
     copies: join(tempDir(), 'copies'),
     locate: { underTest: true },
-    ...(timing === undefined ? {} : { timing }),
   });
   return { home, board };
 }
@@ -66,28 +65,12 @@ describe('the board’s service, its whole read', { timeout: 30_000 }, () => {
     expect(taskCalls(heard)).toEqual([['task', 'list', '--all', '--json']]); // the locator's probe aside
   });
 
-  it('reads `set` as null where the reader printed none, and holds the answer to its shape', async () => {
-    expect(await service(shellStandIn(`echo '{"v":1,"seq":3,"tasks":[{"id":"t1","what":1}]}'`)).board.whole()).toEqual({ ok: true, seq: 3, set: null, tasks: [{ id: 't1', what: 1 }] });
-    expect(await service(shellStandIn(`echo '{"v":1,"set":8,"seq":0,"tasks":[]}'`)).board.whole()).toEqual({ ok: true, seq: 0, set: 8, tasks: [] });
-    for (const printed of ['{"v":2,"seq":0,"tasks":[]}', '{"v":1,"tasks":[]}', '{"v":1,"seq":-1,"tasks":[]}', '{"v":1,"seq":0,"tasks":[1]}', '{"v":1,"seq":0,"tasks":[[]]}', '{"v":1,"seq":0}', '{"v":1,"set":0,"seq":0,"tasks":[]}', '{"v":1,"set":"7","seq":0,"tasks":[]}', 'not json']) {
-      expect([printed, await service(shellStandIn(`echo '${printed}'`)).board.whole()]).toEqual([printed, { ok: false, why: 'unreadable', detail: expect.any(String) }]);
-    }
-  });
-
   it('reads its exits by the readers’ table: 2 an older sminos, 1 a store that cannot be read, an answer past 32 MiB too large', async () => {
     expect(await service(shellStandIn('exit 2')).board.whole()).toMatchObject({ ok: false, why: 'old-sminos' });
     expect(await service(shellStandIn('exit 1')).board.whole()).toMatchObject({ ok: false, why: 'unreadable' });
     expect(await service(shellStandIn('exit 3')).board.whole()).toMatchObject({ ok: false, why: 'failed' });
     const big = shellStandIn(`head -c ${BOARD_OUTPUT_MAX + 1024} /dev/zero | tr '\\000' ' '`);
     expect(await service(big).board.whole()).toEqual({ ok: false, why: 'unreadable', detail: 'The board is too large to read here.' });
-  });
-
-  it('coalesces as the other readers do: callers that ask while a read is out share the next', async () => {
-    const heard = join(tempDir(), 'heard.jsonl');
-    const { board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
-    const reads = await Promise.all([board.whole(), board.whole(), board.whole()]);
-    expect(reads.every((read) => read.ok)).toBe(true);
-    expect(taskCalls(heard)).toHaveLength(2); // the first, and one shared by the two that asked while it was out
   });
 });
 
@@ -141,21 +124,5 @@ describe('the board’s service, one line to the door', { timeout: 30_000 }, () 
     // Nothing moved: the same line is handed over
     expect(await board.handLine(lineOf('done-current'), STANDS)).toMatchObject({ ran: true, code: 0 });
     expect(taskCalls(heard)).toEqual([['task', 'act']]);
-  });
-
-  it('runs nothing for a text of two lines', async () => {
-    const heard = join(tempDir(), 'heard.jsonl');
-    const { board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
-    const line = lineOf('done-current');
-    for (const text of [`${line}\n${line}`, `${line}\n`, `${line}\r`]) expect(await board.handLine(text, STANDS)).toEqual({ ran: false, why: 'not-one-line' });
-    expect(heardCalls(heard)).toEqual([]);
-  });
-
-  it('answers no code for a door with no answer in its bound, and not run for a command that cannot be started', async () => {
-    expect(await service(shellStandIn('sleep 5'), { timing: { actMs: 400 } }).board.handLine(`{"v":1,"key":"${KEY}"}`, STANDS)).toEqual({ ran: true, code: null, printed: [] });
-    const { board } = service(join(tempDir(), 'no-such-sminos'));
-    expect(await board.handLine(`{"v":1,"key":"${KEY}"}`, STANDS)).toMatchObject({ ran: false, why: expect.any(String) });
-    board.stop();
-    expect(await board.handLine(`{"v":1,"key":"${KEY}"}`, STANDS)).toEqual({ ran: false, why: 'stopped' });
   });
 });

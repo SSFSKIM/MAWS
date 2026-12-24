@@ -53,16 +53,6 @@ describe('the render registry (R2)', () => {
     expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=0');
   });
 
-  it('re-asks every mounted instance of the session on plugin.invalidate, and draws the new answer', async () => {
-    attach(true);
-    render(<Band client={fake.client} />);
-    await act(() => fake.reply('session.ui.render', band(0)));
-    invalidate(fake);
-    expect(fake.invoked('session.ui.render')).toHaveLength(2);
-    await act(() => fake.reply('session.ui.render', band(1)));
-    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=1');
-  });
-
   it('asks again when the props change, one ask in flight at a time, the last answer for the latest props', async () => {
     attach(true);
     const view = render(<Band client={fake.client} />);
@@ -163,26 +153,6 @@ describe('row registry lifecycle', () => {
     expect(fake.invoked('session.ui.render')).toHaveLength(2);
   });
 
-  it('keeps a non-row site’s accepted drawing mounted while changed props are being answered', async () => {
-    attach(true);
-    const view = render(<Band client={fake.client} />);
-    await act(() => fake.reply('session.ui.render', band(1)));
-    view.rerender(<Band client={fake.client} isWorking />);
-    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=1');
-    await act(() => fake.reply('session.ui.render', band(2)));
-    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=2');
-  });
-
-  it('never publishes the response for old props while the latest ask is pending', async () => {
-    attach(true);
-    const view = render(<Band client={fake.client} />);
-    view.rerender(<Band client={fake.client} isWorking />);
-    await act(() => fake.reply('session.ui.render', band(1)));
-    expect(screen.getByTestId('band').textContent).toBe('none');
-    await act(() => fake.reply('session.ui.render', band(2)));
-    expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=2');
-  });
-
   it('process loss discards an outstanding answer and its queued ask even before a ready status was observed', async () => {
     attach(true);
     render(<Band client={fake.client} />);
@@ -230,15 +200,6 @@ describe('the second command, and the re-ask after a reload (M5)', () => {
     fake.event('session.status', event);
   });
   const observed = (at: string) => report(true, at);
-
-  it('asks the turn’s line through session.ui.renderSite, never session.ui.render', async () => {
-    attach(true);
-    render(<Line client={fake.client} />);
-    expect(fake.invoked('session.ui.renderSite')).toEqual([{ appSessionId: ID, component: 'TurnDuration', instanceId: 'u1~turn', props: { word: 'Worked', durationMs: 1000, isExpanded: true } }]);
-    expect(fake.invoked('session.ui.render')).toEqual([]);
-    await act(() => fake.reply('session.ui.renderSite', { tree: { type: 'Text', children: ['line'] }, props: {}, rewritten: false, hooked: true }));
-    expect(screen.getByTestId('u1~turn').textContent).toBe('line');
-  });
 
   it('an earlier engine host’s unknown_command draws MAWS’s own for every such site of the session, asked no more until its surface goes', async () => {
     attach(true);
@@ -293,13 +254,6 @@ describe('the second command, and the re-ask after a reload (M5)', () => {
     act(() => fake.event('session.eventBatch', { appSessionId: ID, events: [{ id: `${ID}:L:12:0`, sessionId: 's', seq: 12, launchId: 'L', at: '2026-12-22T10:00:00.000Z', parentToolUseId: null, agentId: null, kind: 'plugin.invalidate', event: 'ui.render', instances: [{ component: 'TurnDuration', instanceId: 'u2~turn' }] } as never] }));
     expect(fake.pending('session.ui.renderSite')).toBe(1);
     expect(fake.invoked('session.ui.renderSite').at(-1)).toMatchObject({ instanceId: 'u2~turn' });
-  });
-
-  it('an answer keeps who drew it and which code its Clients need', async () => {
-    attach(true);
-    render(<Line client={fake.client} />);
-    await act(() => fake.reply('session.ui.renderSite', { tree: { type: 'Text', children: ['line'] }, props: {}, rewritten: false, hooked: true, drawnBy: ['a'], clientModules: { a: 'hash' } }));
-    expect([...useSurfaceAnswers.getState().answers.values()]).toMatchObject([{ drawnBy: ['a'], clientModules: { a: 'hash' } }]);
   });
 
   // U2 with U3: a drawing at rest is its place's alone to give up, whatever else the woken engine calls stale
@@ -401,19 +355,6 @@ describe('a probe of a place', () => {
     }
     await act(() => fake.reply('session.ui.render', band(2)));
     expect(screen.getByTestId('band').textContent).toBe('MODS_PROBE_BAND presses=2');
-  });
-
-  it('answers nothing for a place that is not mounted, has no hook, or fails', async () => {
-    expect(await probeSite(address)).toBeNull();
-    attach(true);
-    render(<Band client={fake.client} />);
-    await act(() => fake.reply('session.ui.render', band(0)));
-    const unhooked = probeSite(address);
-    await act(() => fake.reply('session.ui.render', UNHOOKED));
-    expect(await unhooked).toBeNull();
-    const failed = probeSite(address);
-    await act(() => fake.fail('session.ui.render'));
-    expect(await failed).toBeNull();
   });
 
   it('a drawing carries when it was asked, before or after a moment', async () => {

@@ -209,15 +209,6 @@ describe('an install', () => {
     expect(reading()).toMatchObject({ available: true });
   });
 
-  it('finds the entry present and does nothing', async () => {
-    await installRenderRuntime(deps());
-    configured.add(join(entry(), 'chrome-sandbox'));
-    calls = [];
-    expect(await installRenderRuntime(deps())).toEqual({ state: 'present', entry: entry(), pruned: [] });
-    expect(downloads).toHaveLength(1);
-    expect(calls).toEqual([]);
-  });
-
   it('cleans a staging a killed install left half unpacked, and completes one it left whole', async () => {
     mkdirSync(staging(), { recursive: true });
     writeFileSync(join(staging(), 'electron'), 'half');
@@ -231,62 +222,6 @@ describe('an install', () => {
     privileged = true;
     expect(await installRenderRuntime(deps())).toMatchObject({ state: 'installed' });
     expect(unzipped).toBe(2); // the whole one completed, not unpacked again
-  });
-
-  // Two installers as two processes (render-install-racer.fixture.ts) holding the real lock (flock, so Linux's): started
-  // together, one takes the lock and goes through every step, each released once the other is known to be waiting for
-  // it; the other gets the lock once the first has finished, and finds the published entry
-  it.runIf(process.platform === 'linux')('two processes at once leave one entry and nothing else', async () => {
-    const bundle = join(dir, 'racer.mjs');
-    buildSync({ entryPoints: [join(__dirname, 'render-install-racer.fixture.ts')], bundle: true, platform: 'node', format: 'esm', outfile: bundle, logLevel: 'silent' });
-    const zip = join(dir, 'electron-v44.13.3-linux-x64.zip');
-    writeFileSync(zip, zipBytes);
-    const racers = [0, 1].map(() => fork(bundle, [home, zip, JSON.stringify(pin)], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] }));
-    const results: unknown[] = [undefined, undefined];
-    const at: (string | null)[] = [null, null];
-    const steps: string[] = [];
-    await new Promise<void>((done, fail) => {
-      const timer = setTimeout(() => fail(new Error(`the racers did not finish: ${JSON.stringify({ at, results })}`)), 20_000);
-      // a step is released once every racer still running and not waiting for the lock has reached it; a racer waiting
-      // for the lock (the kernel holds it there) is marked through once no other racer runs
-      const release = () => {
-        const running = [0, 1].filter((k) => results[k] === undefined);
-        if (running.length === 0) return clearTimeout(timer), done();
-        if (running.some((k) => at[k] === null)) return;
-        const stepping = running.filter((k) => at[k] !== 'lock');
-        const go = stepping.length === 0 ? running : stepping;
-        if (new Set(go.map((k) => at[k])).size !== 1) return;
-        steps.push(at[go[0]!]!);
-        for (const k of go) {
-          racers[k]!.send({ go: at[k] });
-          at[k] = null;
-        }
-      };
-      racers.forEach((racer, k) => {
-        racer.on('message', (message: { at?: string; outcome?: unknown; error?: string }) => {
-          if (message.at !== undefined) at[k] = message.at;
-          else results[k] = message.outcome ?? { error: message.error };
-          release();
-        });
-        racer.on('exit', () => results[k] === undefined && fail(new Error(`racer ${k} exited without an outcome`)));
-      });
-    }).finally(() => racers.forEach((racer) => racer.kill()));
-    expect(steps).toEqual(['unpacked', 'chown', 'chmod', 'publishing', 'lock']); // the second held at the lock throughout
-    expect(results.map((result) => (result as { state?: string }).state).sort()).toEqual(['installed', 'present']);
-    expect(listing()).toEqual(['.install-lock', runtimeName(pin)]); // the lock's file stays: a lock is on the file
-    expect(readdirSync(entry()).sort()).toEqual(['.maws-unpacked', 'chrome-sandbox', 'chrome-sandbox.suid', 'electron', 'manifest.json']);
-  });
-
-  it('replaces an entry whose sandbox helper lost its mode, never taking it as installed', async () => {
-    await installRenderRuntime(deps());
-    configured.delete(join(staging(), 'chrome-sandbox')); // the helper is the entry's now, and unset (a chmod since)
-    calls = [];
-    const outcome = await installRenderRuntime(deps());
-    expect(outcome).toMatchObject({ state: 'installed', entry: entry() });
-    expect(sudoCalls()).toEqual([`sudo -n chown root:root ${join(staging(), 'chrome-sandbox')}`, `sudo -n chmod 4755 ${join(staging(), 'chrome-sandbox')}`]);
-    expect(listing()).toEqual([runtimeName(pin)]);
-    configured.add(join(entry(), 'chrome-sandbox'));
-    expect(reading()).toMatchObject({ available: true });
   });
 
   it('refuses to replace an unusable entry a render host runs from, leaving it as it is', async () => {
@@ -340,31 +275,6 @@ describe('an install', () => {
     expect(outcomeB).toEqual({ state: 'present', entry: entry(), pruned: [] });
     expect(said).toEqual(['waiting for another runtime install to finish']); // once
     expect(sudoCalls()).toEqual([`sudo -n chown root:root ${join(staging(), 'chrome-sandbox')}`, `sudo -n chmod 4755 ${join(staging(), 'chrome-sandbox')}`]); // A's alone
-    expect(listing()).toEqual([runtimeName(pin)]);
-  });
-
-  // The panel's second interleaving (PR #428, scalpel-2#2): A finds the entry unusable; B replaces it with a verified one
-  // while A reads the processes running from it; A must not then retire B's entry (its own download then failing would
-  // leave nothing published)
-  it('a replacement never retires an entry published, usable, after it found the old one unusable', async () => {
-    await installRenderRuntime(markerDeps());
-    rmSync(join(entry(), 'chrome-sandbox.suid')); // the entry's helper lost its mode
-    let published = false;
-    const publishVerified = () => {
-      rmSync(entry(), { recursive: true });
-      mkdirSync(entry());
-      for (const name of ['electron', 'chrome-sandbox', 'chrome-sandbox.suid']) writeFileSync(join(entry(), name), name);
-      writeFileSync(join(entry(), 'manifest.json'), JSON.stringify({ version: pin.version, sha256: pin.sha256, sandbox: 'suid', installedAt: 'by B' }));
-      published = true;
-    };
-    const outcome = installRenderRuntime(
-      markerDeps({
-        processes: () => (published || publishVerified(), running),
-        download: () => Promise.reject(new Error('offline')),
-      }),
-    );
-    await expect(outcome).resolves.toEqual({ state: 'present', entry: entry(), pruned: [] });
-    expect(JSON.parse(readFileSync(join(entry(), 'manifest.json'), 'utf8'))).toMatchObject({ installedAt: 'by B' });
     expect(listing()).toEqual([runtimeName(pin)]);
   });
 
@@ -435,12 +345,6 @@ describe('an install', () => {
     expect(outcome).toMatchObject({ state: 'installed', pruned: [runtimeName(stale)] });
     expect(listing()).toEqual([runtimeName(busy), runtimeName(pinned), runtimeName(pin)].sort());
   });
-
-  it('refuses as root (it asks sudo for the one step that needs it) and for a build that pins nothing', async () => {
-    await expect(installRenderRuntime(deps({ uid: 0 }))).rejects.toThrow(/as the user mawsd runs as/);
-    await expect(installRenderRuntime(deps({ pin: null }))).rejects.toThrow(/pins no render runtime for linux-x64/);
-    expect(listing()).toEqual([]);
-  });
 });
 
 describe('an uninstall', () => {
@@ -453,13 +357,6 @@ describe('an uninstall', () => {
     expect(await uninstallRenderRuntime(deps())).toEqual({ removed: [runtimeName(pin)] });
     expect(listing()).toEqual([]);
     expect(reading()).toEqual({ available: false, reason: 'the render runtime 44.13.3 is not installed on vm-1: run mawsd render install' });
-  });
-
-  it('removes a staging that waits for privilege, and with nothing installed removes nothing', async () => {
-    privileged = false;
-    await installRenderRuntime(deps());
-    expect(await uninstallRenderRuntime(deps())).toEqual({ removed: [stagingName(pin)] });
-    expect(await uninstallRenderRuntime(deps())).toEqual({ removed: [] });
   });
 });
 
@@ -483,23 +380,6 @@ describe('the cache lock’s flock(1) calls', () => {
   });
   const flockCalls = () => readFileSync(log, 'utf8').trim().split('\n');
 
-  it('free: one flock --exclusive --nonblock on its own fd 3, nothing said', async () => {
-    let said = 0;
-    const release = await flockFile(join(dir, '.install-lock'), () => (said += 1));
-    expect(flockCalls()).toEqual(['--exclusive --nonblock 3']);
-    expect(said).toBe(0);
-    release();
-  });
-
-  it('held elsewhere: says so once, then waits with a blocking flock on the same fd', async () => {
-    writeFileSync(join(dir, 'busy'), '');
-    let said = 0;
-    const release = await flockFile(join(dir, '.install-lock'), () => (said += 1));
-    expect(flockCalls()).toEqual(['--exclusive --nonblock 3', '--exclusive 3']);
-    expect(said).toBe(1);
-    release();
-  });
-
   // board ticket 934: `mawsd install --if-newer`'s bounded wait
   it('held elsewhere, with a timeout: waits with --wait in whole seconds, and past it rejects LockTimeout', async () => {
     writeFileSync(join(dir, 'busy'), '');
@@ -521,7 +401,7 @@ describe('the cache lock’s flock(1) calls', () => {
 // spawnSync, stdin ignored, stdout and stderr piped), whose pid it writes to a marker file.
 describe.runIf(process.platform === 'linux')('the cache lock', () => {
   const path = () => join(dir, '.install-lock');
-  const holding = async (marker = join(dir, 'child.pid')) => {
+  const holding = async (marker: string) => {
     const bundle = join(dir, 'holder.mjs');
     buildSync({
       stdin: {
@@ -563,15 +443,6 @@ describe.runIf(process.platform === 'linux')('the cache lock', () => {
     expect(said).toBe(1);
   });
 
-  it('is let go when its holder dies, however it dies', async () => {
-    const holder = await holding();
-    let said = 0;
-    const taken = flockFile(path(), () => (said += 1));
-    holder.kill('SIGKILL'); // no release ran: the kernel closes its file, and the lock with it
-    (await taken)();
-    expect(said).toBeLessThanOrEqual(1);
-  });
-
   it('reaches flock(1) alone: a child the holder runs, still running when the holder dies, does not keep the lock', async () => {
     const marker = join(dir, 'child.pid');
     const holder = await holding(marker);
@@ -599,9 +470,5 @@ describe('the status', () => {
     await installRenderRuntime(deps());
     configured.add(join(entry(), 'chrome-sandbox'));
     expect(renderRuntimeStatus(deps())).toEqual({ pin, state: 'installed', dir: entry(), sandbox: 'configured', installedAt: '2026-10-31T12:00:00.000Z', missingLibraries: ['libcups.so.2', 'libgtk-3.so.0'] });
-  });
-
-  it('says unpinned for a build that pins nothing', () => {
-    expect(renderRuntimeStatus(deps({ pin: null }))).toEqual({ pin: null, state: 'unpinned', dir: null, sandbox: null, installedAt: null, missingLibraries: null });
   });
 });

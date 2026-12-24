@@ -23,7 +23,7 @@ export interface ReplayDiagnosticsStore {
   control(appSessionId: AppSessionId, change: { action?: 'pause' | 'resume' | 'stop'; speed?: Speed }): Promise<void>;
 }
 
-export function createReplayDiagnosticsStore(client: MawsBridge) {
+function createReplayDiagnosticsStore(client: MawsBridge) {
   return create<ReplayDiagnosticsStore>()((set, get) => ({
     fixtures: [],
     runs: {},

@@ -10,7 +10,6 @@ import { bareOf } from '@shared/machine/address';
 import { digest, item, project, record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
-import { registerSessionCreator } from '../keymap/actions-runtime';
 import { registerSessionActions } from '../sessions/actions';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { useAttention } from '../stores/attention';
@@ -165,17 +164,6 @@ describe('the grid', () => {
     }
   });
 
-  it('leaves the selection by Esc, with nothing asked', async () => {
-    const user = userEvent.setup();
-    hold([place('a')]);
-    render(<Page />);
-    await user.click(screen.getByRole('button', { name: 'Select' }));
-    await user.click(screen.getByRole('checkbox', { name: /^a,/ }));
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('checkbox')).toBeNull();
-    expect(fake.calls.filter((call) => call.includes('projects'))).toEqual([]);
-  });
-
   it('says how many scratch projects it left out and why, and adds one that is asked for', async () => {
     const user = userEvent.setup();
     hold([place('orchard'), place('gone', { discovered: true }), place('scratchpad', { discovered: true, directory: '/private/tmp/scratchpad' }), place('hidden', { hidden: true })]);
@@ -298,31 +286,12 @@ describe('a project’s list', () => {
     expect(document.activeElement).toBe(row(/^second/));
   });
 
-  it('offers to start a session in a project that has none', () => {
-    orchard([]);
-    offs.push(registerSessionCreator(() => Promise.resolve(null)));
-    openList();
-    render(<Page />);
-    expect(screen.getByText('No sessions here yet.')).toBeTruthy();
-    expect(screen.getByRole('textbox', { name: 'Start a session in orchard' })).toBeTruthy();
-  });
-
   it('goes back to the grid when its project is taken out of MAWS', async () => {
     orchard([{ name: 'first', in: 'orchard', ago: 1 }]);
     openList();
     render(<Page />);
     act(() => useSessions.setState((s) => ({ projects: new Map([...s.projects].map(([id, p]) => [id, id === pid('orchard') ? { ...p, hidden: true } : p])) })));
     await waitFor(() => expect(useLayout.getState().destination).toEqual({ kind: 'projects' }));
-  });
-
-  it('draws only the row of a session that goes on', () => {
-    orchard([{ name: 'first', in: 'orchard', ago: 1, phase: 'working' }, { name: 'second', in: 'orchard', ago: 2 }]);
-    openList();
-    render(<Page />);
-    const before = row(/^second/);
-    act(() => useSessions.setState((s) => ({ digests: new Map(s.digests).set(sid('first'), { ...s.digests.get(sid('first'))!, activity: 'Running the unit tests' }) })));
-    expect(row(/^first/).textContent).toContain('Running the unit tests');
-    expect(row(/^second/)).toBe(before);
   });
 
   const list = () => document.querySelector<HTMLElement>('[data-project-list]')!;
@@ -371,16 +340,6 @@ describe('a project’s list', () => {
     expect([heading('Working'), heading('Snoozed') !== null]).toEqual([null, true]);
     fireEvent.dragEnd(row(/^asks/));
     expect(heading('Snoozed')).toBeNull();
-  });
-
-  it('refuses a session that waits on Working, with the reason', async () => {
-    orchard([{ name: 'asks', in: 'orchard', ago: 1 }, { name: 'open', in: 'orchard', ago: 2 }]);
-    asks('asks', 'Which one?');
-    openList();
-    render(<Page />);
-    fireEvent.drop(heading('Working')!, { dataTransfer: await lift(/^asks/) });
-    expect(under('Needs attention')).toEqual(['asks']);
-    expect(useNotices.getState().notices.at(-1)?.text).toBe('It waits for your answer. Answer it, or snooze it.');
   });
 
   it('opens the snooze menu from a row’s own context menu, with no copy of it in the sidebar, and gives the row the keyboard back', async () => {

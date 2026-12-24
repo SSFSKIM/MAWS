@@ -94,7 +94,7 @@ const TEXT_BUTTON =
 
 // The word cut (W22, W23): an empty main area draws its two ways in, which say what to do (the pane's tabpanel is named "No
 // open tabs" for a screen reader), and Overview's chord waits in its tooltip, which focus reaches.
-export function EmptyPane() {
+function EmptyPane() {
   const canCreate = useSessionCreatorRegistered();
   const canOverview = useActionEnabled('tab.overview');
   const chord = useChordHint('tab.overview');

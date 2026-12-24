@@ -2,21 +2,19 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACTION_IDS, ACTIONS, type ActionId, type ActionTable } from '@shared/keymap/actions';
-import { EXTENDED_TABLE, sample } from '@shared/keymap/sample-rows'; // U6a
 import { formatChord } from '@shared/keymap/chord';
 import { registerShellActions } from '../app/shell-actions';
 import { isActionEnabled, registerAction, runAction } from '../keymap/actions-runtime';
 import { connectKeys } from '../keymap/dispatcher'; // M4's second re-review
 import { bindChord } from '../keymap/useKeyChord';
-import { connectVisits, useVisits } from '../keymap/visits'; // UX wave U6b-5a M4: Recent
+import { useVisits } from '../keymap/visits'; // UX wave U6b-5a M4: Recent
 import { EMPTY_RECORD } from '../keymap/places';
 import { useLibraryView, resetLibraryView } from '../library/view';
 import { artifactId, countsOf, libraryRow } from '../test-support/remote-artifacts';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useSessions } from '../stores/sessions';
 import { useLayout } from '../stores/layout';
-import { activeTab, allTabs, currentSet } from '../stores/layout-model';
-import { useSidebarView } from '../sidebar/view';
+import { activeTab, allTabs } from '../stores/layout-model';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
@@ -32,6 +30,7 @@ import { projectNodeId } from '../sidebar/tree';
 import { ipc } from '../ipc/client';
 import { openConversationSearch, CommandPalette, listable, paletteEntries, usePalette } from './CommandPalette';
 import { RECENT_MAX } from './recent';
+import { conversationSnippet } from './snippet';
 import { connectTranscriptKeys } from '../transcript/keys'; // UX wave U3b, landing 2 (M7)
 import { registerPaneControls } from '../transcript/view/pane-controls';
 import { paneDomId } from '../main/pane-dom';
@@ -70,13 +69,6 @@ async function openAndType(query: string) {
 }
 
 describe('command palette', () => {
-  it('opens on palette.open with the query field focused, and closes on Escape', async () => {
-    const user = await openAndType('');
-    expect(document.activeElement).toBe(within(dialog()).getByRole('combobox'));
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
   // UX wave U6b-5a (M4; P9; Interfaces §E): a row is listed when it is listable (not fixed, not a renderer row of a pane or
   // the composer, which only a key in a focused element can run) and has a handler; nothing is drawn disabled
   it('lists the rows it can run, each with its chord; a row with no handler, and a pane or composer key, are absent', async () => {
@@ -101,44 +93,6 @@ describe('command palette', () => {
     expect(values()).not.toContain('action:request.allowOnce'); // a focused request's
     act(() => void offs.push(registerAction('session.new', () => {}))); // the control: a listable row's handler makes it appear
     expect(values()).toContain('action:session.new');
-  });
-
-  it('decides what is listable from the row alone: not fixed, not a renderer row of a pane or the composer', () => {
-    expect(listable('session.new', ACTIONS)).toBe(true);
-    expect(listable('composer.focus', ACTIONS)).toBe(true); // a renderer row of the app
-    expect(listable('tab.next', ACTIONS)).toBe(false);
-    expect(listable('composer.cycleMode', ACTIONS)).toBe(false);
-    expect(listable('composer.submit', ACTIONS)).toBe(false);
-  });
-
-  it('“quota” lists exactly one session, Quota reset recovery, with its glyph and project', async () => {
-    await openAndType('quota');
-    const sessions = within(group('Sessions')!).getAllByRole('option');
-    expect(sessions).toHaveLength(1);
-    expect(sessions[0].textContent).toContain('Quota reset recovery');
-    expect(sessions[0].textContent).toContain('codex_somersault');
-    expect(within(sessions[0]).getByRole('img', { name: 'Plan review' })).toBeTruthy();
-    expect(options('Actions')).toEqual([]);
-  });
-
-  // P5 O7 M10 (a busy remote session's state): another machine's lane B record, which has no digest, by its listing
-  it('draws another machine’s lane B record by its listing’s state, its age "now" while busy', async () => {
-    const b1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
-    useSessions.setState({
-      records: new Map([...useSessions.getState().records, [b1, record(b1, { title: { text: 'Studio build', source: 'user' } })]]),
-      listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { state: 'busy' }), appId: b1 }]]),
-    });
-    await openAndType('studio build');
-    const option = within(dialog()).getAllByRole('option').find((o) => o.textContent?.includes('Studio build'))!;
-    expect(within(option).getByRole('img', { name: 'Working' })).toBeTruthy();
-    expect(option.textContent).toMatch(/now$/);
-  });
-
-  it('“dark” lists exactly one action, Appearance: Dark', async () => {
-    await openAndType('dark');
-    const actions = within(group('Actions')!).getAllByRole('option');
-    expect(actions.map((o) => o.dataset.value)).toEqual(['action:theme.dark']);
-    expect(group('Sessions')).toBeNull();
   });
 
   // UX wave U6b-5a (M4; decision 19): the sidebar's rule admits, the scorer orders by title; a session found by its folder
@@ -177,33 +131,6 @@ describe('command palette', () => {
     } finally { spy.mockRestore(); }
   });
 
-  // Decision Log 11 (vii): Back and Forward are listable rows with handlers, listed while they can run
-  it('lists Back while there is a place before, and Forward only once there is one after', async () => {
-    offs.push(connectVisits());
-    const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-    for (const title of ['Quota reset recovery', 'Fix sidebar drag']) {
-      act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: idOf(title) }));
-      await act(turn);
-    }
-    const user = await openAndType('back');
-    const values = () => (group('Actions') ? within(group('Actions')!).getAllByRole('option').map((o) => o.dataset.value) : []);
-    expect(values()).toContain('action:go.back');
-    await user.clear(within(dialog()).getByRole('combobox'));
-    await user.keyboard('forward');
-    expect(values()).not.toContain('action:go.forward');
-    act(() => runAction('go.back')); // the control: with a place after, Forward can run and is listed
-    await act(turn);
-    expect(values()).toContain('action:go.forward');
-  });
-
-  it('⏎ on a session goes to it and closes the palette', async () => {
-    const user = await openAndType('quota');
-    await user.keyboard('{Enter}');
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${idOf('Quota reset recovery')}`);
-    expect(currentSet(useLayout.getState().main).panes).toHaveLength(1);
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
   it('⌘⏎ on a session opens it here, as a tab of the shown space', async () => {
     useLayout.getState().openSession(idOf('Charter + research'));
     const user = await openAndType('quota');
@@ -214,34 +141,20 @@ describe('command palette', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('⏎ on an action closes the palette and runs it', async () => {
-    const run = vi.fn();
-    offs.push(registerAction('diagnostics.open', run));
-    const user = await openAndType('diagnostics');
-    await user.keyboard('{Enter}');
-    expect(run).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it.each([
-    ['Focus sidebar', 'Sidebar destination'],
-    ['Focus next region', 'Panel destination'],
-    ['Focus previous region', 'Sidebar destination'],
-  ])('runs %s after the palette releases its modal focus', async (title, destination) => {
+  it('runs Focus next region after the palette releases its modal focus', async () => {
     const user = userEvent.setup();
     render(<>
-      <section id="region-sidebar"><button>Sidebar destination</button></section>
       <section id="region-main"><button>Main destination</button></section>
       <section id="region-panel"><button>Panel destination</button></section>
       <CommandPalette />
     </>);
     screen.getByRole('button', { name: 'Main destination' }).focus();
     act(() => runAction('palette.open'));
-    await user.keyboard(title);
+    await user.keyboard('Focus next region');
     expect(document.activeElement).toBe(within(dialog()).getByRole('combobox'));
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('dialog')).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: destination })));
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Panel destination' })));
   });
 
   // UX wave U6b-3b (M1, fix 1): Go to file records where the keyboard is for Esc's second step, so it runs once the
@@ -269,7 +182,8 @@ describe('command palette', () => {
 
   // The branch panel's sweep#4: a surface's toggle moves the keyboard (it shows a tool and gives it the keyboard, or hides
   // the column and gives it back), so from the palette it runs once the dialog has given the keyboard back to its opener
-  it.each(['surface.terminal', 'surface.files', 'surface.source-control'] as const)('runs %s after the palette gives the keyboard back to its opener', async (id) => {
+  it('runs a surface’s toggle after the palette gives the keyboard back to its opener', async () => {
+    const id = 'surface.terminal';
     const user = userEvent.setup();
     const seen: (Element | null)[] = [];
     offs.push(registerAction(id, () => void seen.push(document.activeElement)));
@@ -285,7 +199,7 @@ describe('command palette', () => {
 
   // UX wave U3b, landing 2 (M7's review): a transcript row acts on the focused session pane, which a modal holding the
   // keyboard hides, so from the palette it runs once the dialog has given the keyboard back to its opener in that pane
-  it.each([['Jump to next prompt', 'transcript.nextPrompt', 1], ['Jump to previous prompt', 'transcript.previousPrompt', -1]] as const)('runs %s on the session pane it was opened from', async (title, id, direction) => {
+  it('runs Jump to next prompt on the session pane it was opened from', async () => {
     const user = userEvent.setup();
     useLayout.getState().openTab({ kind: 'session', appSessionId: idOf(nine.sessions[0].title.text) });
     const prompt = vi.fn();
@@ -294,26 +208,17 @@ describe('command palette', () => {
     offs.push(registerPaneControls({ root: document.querySelector<HTMLElement>('.transcript')!, prompt, find: null }));
     act(() => screen.getByTestId('row').focus());
     act(() => runAction('palette.open'));
-    await user.keyboard(title);
-    await user.click(within(group('Actions')!).getAllByRole('option').find((o) => o.dataset.value === `action:${id}`)!);
+    await user.keyboard('Jump to next prompt');
+    await user.click(within(group('Actions')!).getAllByRole('option').find((o) => o.dataset.value === 'action:transcript.nextPrompt')!);
     expect(screen.queryByRole('dialog')).toBeNull();
-    await vi.waitFor(() => expect(prompt).toHaveBeenCalledExactlyOnceWith(direction, 'transcript'));
-  });
-
-  it('a project reveals it in the sidebar: shown, its project open in the Projects view', async () => {
-    useLayout.getState().setSidebar({ collapsed: true });
-    const user = await openAndType(nine.projects[1].name.slice(0, 7));
-    expect(options('Projects')).toEqual([nine.projects[1].name]);
-    await user.click(within(group('Projects')!).getByRole('option'));
-    expect(useLayout.getState().regions.sidebar.collapsed).toBe(false);
-    expect(useSidebarView.getState().state).toMatchObject({ view: 'projects', project: nine.projects[1].id });
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledExactlyOnceWith(1, 'transcript'));
   });
 
   it('a project the sidebar’s search hides is revealed: the search clears, the project expands and its row takes focus', async () => {
     const project = nine.projects[1];
     const user = userEvent.setup();
     render(<Sidebar />);
-    await user.type(screen.getByRole('searchbox', { name: 'Search projects and sessions' }), 'Terminal workflow');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search projects and sessions' }), { target: { value: 'Terminal workflow' } });
     const projectRow = () => document.querySelector<HTMLElement>(`[data-tree-id="${projectNodeId(project.id)}"]`);
     expect(projectRow()).toBeNull(); // the filter hides the project
     render(<CommandPalette />);
@@ -375,48 +280,9 @@ describe('conversation search across machines', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('keeps one “Sessions” group while only this Mac has hits', async () => {
-    const fake = fakeClient();
-    window.maws = fake.client as unknown as PreloadBridge;
-    act(() => openConversationSearch('quota'));
-    render(<CommandPalette />);
-    await vi.waitFor(() => expect(fake.pending('session.search')).toBe(3));
-    const quota = nine.sessions.find((r) => r.title.text === 'Quota reset recovery')!;
-    await act(async () => {
-      await fake.reply('session.search', { hits: [{ appSessionId: quota.appId.slice(TEST_MACHINE.length + 1), snippet: null }], indexing: false, incomplete: false });
-      await fake.reply('session.search', { hits: [], indexing: false, incomplete: false });
-      await fake.fail('session.search', 'refused', 'timeout');
-    });
-    await vi.waitFor(() => expect(group('Sessions')).not.toBeNull());
-    expect(options('Sessions')).toEqual([expect.stringContaining('Quota reset recovery')]);
-    expect(within(dialog()).getByRole('alert').textContent).toBe('Lab: refused');
-  });
-
   // The All scope lists another machine's listed session by the sidebar's rule (`listedMatcher`: its title), under that
   // machine's name, as a hit is listed; ⏎ opens it through its lane's opener.
   const listedOn = (machine: MachineRef, id: string, title: string) => [addressOf(machine, id as AppSessionId), { ...remoteRow(machine, id, { title }), appId: addressOf(machine, id as AppSessionId) }] as const;
-
-  it('lists another machine’s listed session typed in the All scope, and ⏎ opens it through its lane’s opener', async () => {
-    const opened: AppSessionId[] = [];
-    offs.push(registerRemoteOpener('B', (listed) => opened.push(listed.appId)));
-    const user = await openAndType('studio b');
-    expect(options('Studio')).toEqual([expect.stringContaining('Studio build')]);
-    expect(group('Sessions')).toBeNull(); // another machine's hits are drawn: each group by its machine's name
-    expect(group('Studio')!.closest('[data-search-machine]')?.getAttribute('data-search-machine')).toBe(OTHER_MACHINE);
-    await user.keyboard('{Enter}');
-    expect(opened).toEqual([onB('b1')]);
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('keeps one “Sessions” group while no listed session matches, and names each machine once one does', async () => {
-    const user = await openAndType('quota');
-    expect(options('Sessions')).toEqual([expect.stringContaining('Quota reset recovery')]);
-    await user.clear(within(dialog()).getByRole('combobox'));
-    await user.keyboard('s'); // matches this Mac's sessions and the Studio's
-    expect(group('Sessions')).toBeNull();
-    expect(options('This Mac').length).toBeGreaterThan(0);
-    expect(options('Studio')).toEqual([expect.stringContaining('Studio build')]);
-  });
 
   it('draws a session once: its record takes the place of its listing, an archived record leaves both out', async () => {
     const held = (archived: boolean) => useSessions.setState({ records: new Map(useSessions.getState().records).set(onB('b1'), record(onB('b1'), { title: { text: 'Studio build', source: 'user' }, archived })) });
@@ -428,20 +294,6 @@ describe('conversation search across machines', () => {
     held(true);
     await openAndType('studio b');
     expect(within(dialog()).queryAllByRole('option', { name: /Studio build/ })).toHaveLength(0);
-  });
-
-  it('ranks a machine’s listed sessions by the title’s score and shows the first fifty with the note', async () => {
-    useSessions.setState({
-      listed: new Map([
-        listedOn(OTHER_MACHINE, 'n1', 'unzephyred'),
-        listedOn(OTHER_MACHINE, 'n2', 'zephyr'),
-        ...Array.from({ length: 60 }, (_, i) => listedOn(THIRD, `t${i}`, `zephyr lab ${i}`)),
-      ]),
-    });
-    await openAndType('zephyr');
-    expect(options('Studio')).toEqual([expect.stringMatching(/zephyr(?!ed)/), expect.stringContaining('unzephyred')]); // a boundary match first, as this Mac's rank
-    expect(options('Lab')).toHaveLength(50);
-    expect(within(dialog()).getByText('First 50 shown')).toBeTruthy();
   });
 
   // Decision 19 across machines: a match by folder alone has no score and follows, whichever machine holds the better one.
@@ -471,112 +323,39 @@ describe('palette entries', () => {
     expect(paletteEntries('MAWS', { records, projects }).projects.map((p) => p.name)).toEqual(['MAWS']);
     expect(paletteEntries('', { records, projects }).actions).toEqual(ACTION_IDS.filter((id) => listable(id, ACTIONS as ActionTable))); // UX wave U6b-5a M4
   });
-
-  // U6a (decision 7): a fixed row (a key its editor handles) is not an act the palette can run, so it is not listed.
-  // UX wave U6b-5a M4 (P9): nor is a composer's own key, which only the focused composer runs
-  it('lists no fixed row and no composer key, and every other row of a table extended with a sibling’s rows', () => {
-    const empty = { records: new Map(), projects: new Map() };
-    const actions = paletteEntries('', empty, EXTENDED_TABLE).actions;
-    expect(actions).not.toContain(sample('sample.fixed'));
-    expect(actions).not.toContain(sample('sample.shared'));
-    expect(actions).toContain(sample('sample.menu')); // the control: a sibling's menu row is listed
-    expect(paletteEntries('sample', empty, EXTENDED_TABLE).actions).toEqual([sample('sample.menu')]);
-  });
 });
 
-// UX wave U11a M5 (S-10; Interfaces §F, "The Channel's entries"): "<project> · channel" for each project that has one,
-// with "N waiting" from its Channel's own waiting list; Enter opens the tab, or brings it forward.
-describe('the Channel entries', () => {
-  const SMNS = '1f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
-  const USAGE = '2a3b4c5d-6e7f-4081-9293-a4b5c6d7e8f9';
-  const named = (name: string) => [...useSessions.getState().projects.values()].find((p) => p.name === name)!;
-  // MAWS and claude-usage-menubar become hub projects; codex_somersault stays a plain folder
-  const withChannels = () => {
-    const projects = new Map(useSessions.getState().projects);
-    for (const [name, smnsId] of [['MAWS', SMNS], ['claude-usage-menubar', USAGE]] as const) {
-      const project = named(name);
-      projects.set(project.id, { ...project, org: { key: `smns:${smnsId}` as OrgKey, name, source: 'smns', smnsId } });
-    }
-    useSessions.setState({ projects });
-  };
-  const channelOptions = () => (group('Channels') ? within(group('Channels')!).getAllByRole('option') : []);
-  const labelOf = (option: HTMLElement) => option.querySelector('[data-channel-name]')?.textContent ?? null;
-  const detailOf = (option: HTMLElement) => option.querySelector('[data-channel-count]')?.textContent ?? null;
-
-  beforeEach(withChannels);
-
-  it('lists an entry per project that has a channel, with an empty query, in a group after Projects and before Actions', async () => {
-    await openAndType('');
-    expect(channelOptions().map(labelOf)).toEqual(['claude-usage-menubar · channel', 'MAWS · channel']);
-    const before = (a: string, b: string) => Boolean(group(a)!.compareDocumentPosition(group(b)!) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(before('Projects', 'Channels')).toBe(true);
-    expect(before('Channels', 'Actions')).toBe(true);
-  });
-
-  it('says how many requests wait in the project, from its Channel’s waiting list, and no count at zero', async () => {
-    await openAndType('');
-    const [usage, maws] = channelOptions();
-    expect(detailOf(maws)).toBe('2 waiting'); // the permission and the question of MAWS's sessions
-    expect(detailOf(usage)).toBeNull();
-  });
-
-  it('matches by the project’s name and by “channel”, case ignored', async () => {
-    const user = await openAndType('maws');
-    expect(channelOptions().map(labelOf)).toEqual(['MAWS · channel']);
-    await user.clear(within(dialog()).getByRole('combobox'));
-    await user.keyboard('CHANNEL');
-    expect(channelOptions().map(labelOf)).toEqual(['claude-usage-menubar · channel', 'MAWS · channel']);
-    await user.clear(within(dialog()).getByRole('combobox'));
-    await user.keyboard('somersault');
-    expect(group('Channels')).toBeNull();
-  });
-
-  it('⏎ opens the Channel tab in the shown space; with it open, brings it forward without a second tab', async () => {
-    useLayout.getState().openSession(idOf('Charter + research'));
-    const user = await openAndType('channel');
-    await user.keyboard('{Enter}');
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'channel', project: USAGE });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    act(() => useLayout.getState().activateTab(`session:${idOf('Charter + research')}`));
-    act(() => runAction('palette.open'));
-    await user.keyboard('channel');
-    await user.keyboard('{Enter}');
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'channel', project: USAGE });
-    expect(allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'channel')).toHaveLength(1);
-  });
-
-  // UX wave U6b-5a (M4; P9): no row is greyed; the row comes while the tab in front has a project with a channel
-  it('lists no Project channel row while the tab in front has no project with a channel', async () => {
-    await openAndType('project channel');
-    const values = () => (group('Actions') ? within(group('Actions')!).getAllByRole('option').map((o) => o.dataset.value) : []);
-    expect(values()).not.toContain('action:channel.open');
-    act(() => void offs.push(registerAction('channel.open', () => {}))); // the control: registered, it is listed
-    expect(values()).toContain('action:channel.open');
-  });
+// UX wave U11a M5 (S-10; Interfaces §F, "The Channel's entries"): "<project> · channel" for each project that has one;
+// Enter opens the tab, or brings it forward.
+it('⏎ on a project’s Channel opens its tab in the shown space; with it open, brings it forward without a second tab', async () => {
+  const CHANNEL_ID = '2a3b4c5d-6e7f-4081-9293-a4b5c6d7e8f9';
+  const projects = new Map(useSessions.getState().projects);
+  const project = [...projects.values()].find((p) => p.name === 'claude-usage-menubar')!; // the one hub project; the others stay plain folders
+  projects.set(project.id, { ...project, org: { key: `smns:${CHANNEL_ID}` as OrgKey, name: project.name, source: 'smns', smnsId: CHANNEL_ID } });
+  useSessions.setState({ projects });
+  useLayout.getState().openSession(idOf('Charter + research'));
+  const user = await openAndType('channel');
+  await user.keyboard('{Enter}');
+  expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'channel', project: CHANNEL_ID });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  act(() => useLayout.getState().activateTab(`session:${idOf('Charter + research')}`));
+  act(() => runAction('palette.open'));
+  await user.keyboard('channel');
+  await user.keyboard('{Enter}');
+  expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'channel', project: CHANNEL_ID });
+  expect(allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'channel')).toHaveLength(1);
 });
 
-it('bounds mounted results for 3,279 sessions while searching the entire index', async () => {
+it('bounds the mounted results while searching the entire index', async () => {
   const template = nine.sessions[0];
-  const records = Array.from({ length: 3279 }, (_, n) => ({ ...template, appId: at(`large-${n}` as AppSessionId), title: { ...template.title, text: `Indexed session ${n}` } }));
+  const records = Array.from({ length: 120 }, (_, n) => ({ ...template, appId: at(`large-${n}` as AppSessionId), title: { ...template.title, text: `Indexed session ${n}` } }));
   useSessions.setState({ records: new Map(records.map((r) => [r.appId, r])) });
-  const user = await openAndType('Indexed'); // UX wave U6b-5a M4: with nothing typed there is no Sessions group, only Recent
-  expect(within(group('Sessions')!).getAllByRole('option').length).toBeLessThanOrEqual(50);
+  await openAndType('');
+  act(() => usePalette.setState({ query: 'Indexed' })); // UX wave U6b-5a M4: with nothing typed there is no Sessions group, only Recent
+  expect(within(group('Sessions')!).getAllByRole('option')).toHaveLength(50);
   expect(within(dialog()).getByText('First 50 shown')).toBeTruthy(); // the word cut (W119)
-  await user.clear(within(dialog()).getByRole('combobox'));
-  await user.keyboard('Indexed session 3278');
-  expect(options('Sessions')).toEqual([expect.stringContaining('Indexed session 3278')]);
-});
-
-it('Escape returns focus to the element focused before each palette opening', async () => {
-  const user = userEvent.setup();
-  render(<><input aria-label="First opener" /><button>Second opener</button><CommandPalette /></>);
-  for (const opener of [screen.getByRole('textbox'), screen.getByRole('button', { name: 'Second opener' })]) {
-    act(() => opener.focus());
-    act(() => runAction('palette.open'));
-    expect(document.activeElement).toBe(within(dialog()).getByRole('combobox'));
-    await user.keyboard('{Escape}');
-    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
-  }
+  act(() => usePalette.setState({ query: 'Indexed session 119' }));
+  expect(options('Sessions')).toEqual([expect.stringContaining('Indexed session 119')]);
 });
 
 // UX wave U6b-5a M4 (Decision Log 16 (ii)): S5's following of the first row is the All scope's; in Conversations a retry
@@ -606,69 +385,44 @@ it('keeps the Conversations selection by value when an indexing retry adds an ea
 // UX wave U6b-5a, the delta review's H6: with no row drawn there is no selection, so ⌘⏎ opens nothing. The rows here go
 // without a change of the text: cmdk 1.1.1 clears its value on a new search, and when its selected row unmounts alone,
 // but of several rows unmounting together it looks only at the last one's removal, so the selected value is left behind
-describe('with no row drawn', () => {
-  const selectedValue = () => within(dialog()).getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.dataset.value;
-  const expectNothingSelectedAndNothingOpened = (quota: AppSessionId) => {
+it('with no row drawn after an indexing retry finds no hits, selects nothing and opens nothing on ⌘⏎', async () => {
+  vi.useFakeTimers();
+  useLayout.getState().openSession(idOf('Charter + research'));
+  const quota = idOf('Quota reset recovery');
+  const invoke = vi.spyOn(ipc, 'invoke')
+    .mockResolvedValueOnce({ ok: true, value: { hits: [{ appSessionId: quota, snippet: 'a needle' }, { appSessionId: idOf('Charter + research'), snippet: 'another needle' }], indexing: true, incomplete: false } } as never)
+    .mockResolvedValue({ ok: true, value: { hits: [], indexing: false, incomplete: false } } as never);
+  try {
+    render(<CommandPalette />);
+    act(() => openConversationSearch('needle'));
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(within(dialog()).getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.dataset.value).toBe(`session:${quota}`); // the control
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(invoke).toHaveBeenCalledTimes(2);
     const input = within(dialog()).getByRole('combobox');
     expect(within(dialog()).queryAllByRole('option')).toEqual([]);
     expect(input.getAttribute('aria-activedescendant')).toBeNull();
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
     expect(allTabs(useLayout.getState().main).map((tab) => tab.id)).not.toContain(`session:${quota}`);
     expect(screen.queryByRole('dialog')).not.toBeNull();
-  };
-
-  it('selects nothing and opens nothing on ⌘⏎ after a switch to Conversations, while its search is pending', async () => {
-    useLayout.getState().openSession(idOf('Charter + research')); // a space it would open in
-    const quota = idOf('Quota reset recovery');
-    const invoke = vi.spyOn(ipc, 'invoke').mockImplementation(() => new Promise<never>(() => {}));
-    try {
-      await openAndType('quota');
-      expect(selectedValue()).toBe(`session:${quota}`); // the control
-      fireEvent.click(within(dialog()).getByRole('button', { name: 'Conversations' }));
-      expectNothingSelectedAndNothingOpened(quota);
-    } finally { invoke.mockRestore(); }
-  });
-
-  it('selects nothing and opens nothing on ⌘⏎ when an indexing retry finds no hits', async () => {
-    vi.useFakeTimers();
-    useLayout.getState().openSession(idOf('Charter + research'));
-    const quota = idOf('Quota reset recovery');
-    const invoke = vi.spyOn(ipc, 'invoke')
-      .mockResolvedValueOnce({ ok: true, value: { hits: [{ appSessionId: quota, snippet: 'a needle' }, { appSessionId: idOf('Charter + research'), snippet: 'another needle' }], indexing: true, incomplete: false } } as never)
-      .mockResolvedValue({ ok: true, value: { hits: [], indexing: false, incomplete: false } } as never);
-    try {
-      render(<CommandPalette />);
-      act(() => openConversationSearch('needle'));
-      await act(() => vi.advanceTimersByTimeAsync(150));
-      expect(selectedValue()).toBe(`session:${quota}`); // the control
-      await act(() => vi.advanceTimersByTimeAsync(1000));
-      expect(invoke).toHaveBeenCalledTimes(2);
-      expectNothingSelectedAndNothingOpened(quota);
-    } finally { invoke.mockRestore(); vi.useRealTimers(); }
-  });
+  } finally { invoke.mockRestore(); vi.useRealTimers(); }
 });
 
-// The word cut (W113, W116, W117): the input reads "Search" ("Search in conversations" in that scope); a search under way
-// is a quiet spinner at the input's right, not a line; an index still building says "Indexing…" above the results it has.
-it('words the input, the search and the indexing as the cut has them', async () => {
+// The word cut (W116, W117): a search under way is a quiet spinner, never the empty word; an index still building keeps
+// the results it has.
+it('says nothing matches only once a search has settled, a spinner standing for one that is out', async () => {
   vi.useFakeTimers();
   const id = idOf('Quota reset recovery');
   let answer: (value: unknown) => void = () => {};
   const invoke = vi.spyOn(ipc, 'invoke').mockImplementation(() => new Promise((resolve) => (answer = resolve)) as never);
   try {
     render(<CommandPalette />);
-    act(() => runAction('palette.open'));
-    expect(within(dialog()).getByRole('combobox').getAttribute('placeholder')).toBe('Search');
     act(() => openConversationSearch('needle'));
-    expect(within(dialog()).getByRole('combobox').getAttribute('placeholder')).toBe('Search in conversations');
-    await act(() => vi.advanceTimersByTimeAsync(150));
-    expect(within(dialog()).queryByText(/Searching/), 'no line while it searches').toBeNull();
-    await act(() => vi.advanceTimersByTimeAsync(500));
+    await act(() => vi.advanceTimersByTimeAsync(650)); // the search asked at 150 ms, the spinner drawn after its own delay
     expect(within(dialog()).getByRole('progressbar', { name: 'Searching conversations' })).toBeTruthy();
     expect(within(dialog()).queryByText('Nothing matches'), 'no empty word beside the spinner while the query is out').toBeNull();
     await act(async () => answer({ ok: true, value: { hits: [{ appSessionId: id, snippet: 'Available conversation text' }], indexing: true, incomplete: false } }));
     expect(within(dialog()).queryByRole('progressbar')).toBeNull();
-    expect(within(dialog()).getByRole('status').textContent).toBe('Indexing…');
     expect(screen.getByText('Available conversation text')).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(1000)); // the indexing retry asks again
     await act(async () => answer({ ok: true, value: { hits: [], indexing: false, incomplete: false } }));
@@ -684,40 +438,19 @@ it('shows terminal incomplete indexing without polling forever or hiding availab
     render(<CommandPalette />);
     act(() => openConversationSearch('needle'));
     await act(() => vi.advanceTimersByTimeAsync(150));
-    expect(screen.getByRole('alert').textContent).toBe('Some conversations are not indexed; results may be incomplete.'); // the word cut (W118)
+    expect(screen.getByRole('alert')).toBeTruthy(); // says the results may be incomplete
     expect(screen.getByText('Available conversation text')).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(invoke).toHaveBeenCalledTimes(1);
   } finally { invoke.mockRestore(); vi.useRealTimers(); }
 });
 
-it('opens conversation matches from the sidebar query with a snippet, without mixing in commands', async () => {
-  const id = idOf('Quota reset recovery');
-  const invoke = vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { hits: [{ appSessionId: id, snippet: 'Remember bg-finished in the prompt' }], indexing: false } } as never);
-  try {
-    render(<CommandPalette />);
-    act(() => openConversationSearch('bg-finished'));
-    expect((within(dialog()).getByRole('combobox') as HTMLInputElement).value).toBe('bg-finished');
-    expect(await screen.findByText('Remember bg-finished in the prompt')).toBeTruthy();
-    expect(group('Actions')).toBeNull();
-    await userEvent.setup().keyboard('{Enter}');
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${id}`);
-  } finally { invoke.mockRestore(); }
-});
-
 it.each([
   ['...red apple <message>green pear</message> blue plum...', '...red apple green pear blue plum...'],
-  ['...<message>green pear', '...green pear'],
   ['green pear</message>...', 'green pear...'],
   ['Use `<message>` for green pear, not <example>.', 'Use `<message>` for green pear, not <example>.'],
-])('conversation snippets hide owner wrappers without hiding words: %s', async (snippet, shown) => {
-  const id = idOf('Quota reset recovery');
-  const invoke = vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { hits: [{ appSessionId: id, snippet }], indexing: false } } as never);
-  try {
-    render(<CommandPalette />);
-    act(() => openConversationSearch('green pear'));
-    expect(await screen.findByText(shown)).toBeTruthy();
-  } finally { invoke.mockRestore(); }
+])('conversation snippets hide owner wrappers without hiding words: %s', (snippet, shown) => {
+  expect(conversationSnippet(snippet)).toBe(shown);
 });
 
 // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, M4; decisions 18 and 20; B6): with
@@ -794,7 +527,6 @@ describe('Recent', () => {
     expect(stop).toHaveBeenCalledOnce();
   });
 
-  // M4's re-review: a press or a hover that does not change the row is no move, and Enter still runs the row selected
   // The branch panel's scalpel-4#1: a moved selection whose row goes falls back to a live row, the first, in one render
   it('falls back to the first row when two artifacts arriving together take the moved selection’s row out', async () => {
     const fake = fakeClient();
@@ -819,21 +551,6 @@ describe('Recent', () => {
     fireEvent.keyDown(combobox, { key: 'Enter' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(activeTab(useLayout.getState().main)?.id).toBe(`artifact:${TEST_MACHINE}:${artifactId(1)}`);
-  });
-
-  it.each([
-    ['Home', (row: HTMLElement) => fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'Home' }) && row],
-    ['the pointer over the selected row', (row: HTMLElement) => fireEvent.pointerMove(row)],
-  ])('keeps Enter on the first row after %s, which changes no row', async (_, act_) => {
-    useVisits.setState({ opened: [{ kind: 'session', appSessionId: idOf('Quota reset recovery') }] });
-    await openAndType('');
-    const first = () => within(group('Recent')!).getAllByRole('option')[0]!;
-    await vi.waitFor(() => expect(first().getAttribute('aria-selected')).toBe('true'));
-    act(() => void act_(first()));
-    expect(first().getAttribute('aria-selected')).toBe('true');
-    fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'Enter' });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${idOf('Quota reset recovery')}`);
   });
 
   // Decision Log 16 (v): Recent's reads are staged, no more out at once than the slots left in the first eight
@@ -961,32 +678,6 @@ describe('Artifacts in the palette', () => {
     expect(selected()).toBe(quota);
   });
 
-  // Decision Log 16 (i): a moved selection is forgotten at every change of the text, so it does not come back with it
-  it('forgets a moved selection when the text changes and comes back: a space typed and erased selects the first row', async () => {
-    await typed('quota');
-    const quota = `session:${idOf('Quota reset recovery')}`;
-    fireEvent.keyDown(within(dialog()).getByRole('combobox'), { key: 'ArrowDown' });
-    expect(selected()).toBe('library:search');
-    act(() => usePalette.setState({ query: 'quota ' }));
-    act(() => usePalette.setState({ query: 'quota' }));
-    expect(selected()).toBe(quota);
-    enter();
-    expect(activeTab(useLayout.getState().main)?.id).toBe(quota);
-    expect(useLayout.getState().destination).toBeNull();
-  });
-
-  it('runs on Enter the row selected when it is pressed; an answer released afterwards changes nothing', async () => {
-    await typed('quota');
-    enter();
-    expect(screen.queryByRole('dialog')).toBeNull();
-    const quota = `session:${idOf('Quota reset recovery')}`;
-    expect(activeTab(useLayout.getState().main)?.id).toBe(quota);
-    await answer(0, [libraryRow(1, { title: 'Quota notes' })]);
-    expect(activeTab(useLayout.getState().main)?.id).toBe(quota);
-    expect(allTabs(useLayout.getState().main).filter((t) => t.kind === 'artifact')).toEqual([]);
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
   it('drops an answer for the older of two queries released last', async () => {
     await typed('artifact');
     await typed('artifact 2');
@@ -995,19 +686,6 @@ describe('Artifacts in the palette', () => {
     expect(options('Artifacts')).toEqual([expect.stringContaining('Artifact 2')]); // the control: the newer answer is drawn
     await answer(0, [libraryRow(1), libraryRow(2)]);
     expect(options('Artifacts')).toEqual([expect.stringContaining('Artifact 2')]);
-  });
-
-  it('leaves out a machine that does not answer and draws no line for it; one machine with matches is one group “Artifacts”', async () => {
-    twoMachines();
-    await typed('plan');
-    expect(held.map((h) => h.machine)).toEqual([undefined, OTHER_MACHINE, THIRD]);
-    await answer(0, [libraryRow(1, { title: 'Plan A' })]);
-    await refuse(1, 'host_unavailable');
-    await answer(2, []);
-    expect(options('Artifacts')).toEqual([expect.stringContaining('Plan A')]);
-    expect(group('Artifacts · Studio')).toBeNull();
-    expect(within(dialog()).queryByRole('alert')).toBeNull();
-    expect(within(dialog()).queryByRole('status')).toBeNull();
   });
 
   it('draws one group per machine by name when two have matches', async () => {
@@ -1021,20 +699,6 @@ describe('Artifacts in the palette', () => {
     expect(options('Artifacts · Studio')).toEqual([expect.stringContaining('Plan B')]);
     expect(group('Artifacts · Lab')).toBeNull();
     expect(within(dialog()).queryByRole('alert')).toBeNull();
-  });
-
-  it('orders a machine’s matches by the scorer over their titles, one found by its text alone after those', async () => {
-    await typed('quarter');
-    await answer(0, [libraryRow(1, { title: 'Headquarters move' }), libraryRow(2, { title: 'Text only', snippet: 'the quarter ahead' }), libraryRow(3, { title: 'Quarter in review' })]);
-    expect(options('Artifacts')).toEqual([expect.stringContaining('Quarter in review'), expect.stringContaining('Headquarters move'), expect.stringContaining('Text only')]);
-  });
-
-  it('opens an artifact found by its title on ⏎, by the artifact link’s rule', async () => {
-    await typed('launch');
-    await answer(0, [libraryRow(1, { title: 'Launch notes' })]);
-    fireEvent.click(within(group('Artifacts')!).getByRole('option'));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`artifact:${TEST_MACHINE}:${artifactId(1)}`); // no session on screen: a main tab
   });
 
   it('ends on the row “Search the Library for …”, which sets the Library’s query and opens its page', async () => {

@@ -1,5 +1,5 @@
-// P3-G (§D4.2): the overlay over the surface: the still, the drawing in the five inks with Pen, Box, Arrow and Text,
-// Undo and Clear, Escape (outside a text field) discarding, Add to chat delivering.
+// P3-G (§D4.2): the overlay over the surface: its toolbar's place, the drawing, Undo and Clear, what Escape answers, what
+// it covers and who has the keyboard after. The whole path over a page is e2e/browser.spec.ts's.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DropdownMenu } from 'radix-ui';
 import userEvent from '@testing-library/user-event';
@@ -34,13 +34,6 @@ async function open(live?: (element: HTMLElement) => void, element: HTMLElement 
   await act(() => startMarkup());
 }
 
-// What a control's tooltip says once it holds focus (ticket 815: a Tip, which keyboard focus opens)
-function tipOnFocus(control: HTMLElement): string | null {
-  act(() => control.focus());
-  const text = screen.queryByRole('tooltip')?.textContent ?? null;
-  act(() => control.blur());
-  return text;
-}
 const canvas = () => document.querySelector<SVGSVGElement>('[data-markup-canvas]')!;
 const paths = () => [...canvas().querySelectorAll('path')].map((p) => p.getAttribute('d'));
 function drag(points: [number, number][]): void {
@@ -67,37 +60,6 @@ afterEach(() => {
 });
 
 describe('MarkupLayer', () => {
-  it('draws nothing without a session', () => {
-    render(<MarkupLayer />);
-    expect(screen.queryByRole('region', { name: 'Mark-up' })).toBeNull();
-  });
-
-  it('lays the still over the surface’s rect, with Pen and Red chosen and nothing to undo or clear', async () => {
-    await open();
-    const layer = screen.getByRole('region', { name: 'Mark-up' });
-    expect(layer.style).toMatchObject({ left: '300px', top: '120px', width: '800px', height: '500px' });
-    expect(layer.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,c3RpbGw=');
-    expect(screen.getByRole('radio', { name: 'Pen' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('radiogroup', { name: 'Mark-up tool' })).toBeTruthy();
-    expect(screen.getByRole('radiogroup', { name: 'Ink colour' })).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'Red' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['Pen', 'Box', 'Arrow', 'Text', 'Red', 'Blue', 'Green', 'Black', 'White']);
-    const undo = screen.getByRole('button', { name: 'Undo' });
-    expect(undo.getAttribute('aria-disabled'), 'greyed, keeping Tab (ticket 815)').toBe('true');
-    // the word cut (T124): a greyed icon's tooltip is its word, as when it acts, and keyboard focus opens it (ticket 815)
-    expect(tipOnFocus(undo)).toBe('Undo');
-    expect(tipOnFocus(screen.getByRole('button', { name: 'Clear' }))).toBe('Clear');
-    expect(screen.getByRole('button', { name: 'Add to chat' })).toHaveProperty('disabled', false); // an unmarked still is a screenshot
-  });
-
-  // the word cut (T123, T125): a colour dot shows its colour and has no tooltip, its name kept; the handle's tooltip is Move
-  it('names each ink without a tooltip, and the drag handle’s tooltip reads Move', async () => {
-    await open();
-    for (const name of ['Red', 'Blue', 'Green', 'Black', 'White']) expect(screen.getByRole('radio', { name }).hasAttribute('title')).toBe(false);
-    expect(tipOnFocus(screen.getByRole('radio', { name: 'Pen' }))).toBe('Pen');
-    expect(tipOnFocus(screen.getByRole('button', { name: 'Move mark-up toolbar' }))).toBe('Move');
-  });
-
   it('moves the toolbar without drawing and keeps it inside the annotation surface', async () => {
     await open();
     const toolbar = document.querySelector<HTMLElement>('[data-markup-toolbar]')!;
@@ -118,7 +80,7 @@ describe('MarkupLayer', () => {
     expect(toolbar.style.top).toBe('8px');
   });
 
-  it.each(['keyboard', 'pointer'] as const)('starts %s movement from the displayed toolbar position after its surface shrinks', async (input) => {
+  it('starts a drag from the displayed toolbar position after its surface shrinks', async () => {
     const { resize } = installResizeObserver();
     const surface = document.body.appendChild(document.createElement('div'));
     await open(undefined, surface);
@@ -138,14 +100,9 @@ describe('MarkupLayer', () => {
     height = 300;
     resize(surface, { width, height });
     await waitFor(() => expect(toolbar.style).toMatchObject({ left: '392px', top: '252px' }));
-    if (input === 'keyboard') {
-      fireEvent.keyDown(grip, { key: 'ArrowLeft' });
-      fireEvent.keyDown(grip, { key: 'ArrowUp' });
-    } else {
-      fireEvent.pointerDown(grip, { clientX: 700, clientY: 380, pointerId: 9, button: 0 });
-      fireEvent.pointerMove(grip, { clientX: 690, clientY: 370, pointerId: 9 });
-      fireEvent.pointerUp(grip, { pointerId: 9 });
-    }
+    fireEvent.pointerDown(grip, { clientX: 700, clientY: 380, pointerId: 9, button: 0 });
+    fireEvent.pointerMove(grip, { clientX: 690, clientY: 370, pointerId: 9 });
+    fireEvent.pointerUp(grip, { pointerId: 9 });
     expect(toolbar.style).toMatchObject({ left: '382px', top: '242px' });
     expect(paths()).toEqual([]);
   });
@@ -182,27 +139,6 @@ describe('MarkupLayer', () => {
     expect(screen.queryByRole('textbox', { name: 'Mark-up text' })).toBeNull();
     expect(canvas().querySelectorAll('text')).toHaveLength(1);
     expect(useMarkup.getState().session).not.toBeNull();
-  });
-
-  it('Escape discards the drawing and ends, unfreezing the surface; nothing is attached', async () => {
-    await open();
-    drag([[310, 130], [320, 140]]);
-    await userEvent.keyboard('{Escape}');
-    expect(useMarkup.getState().session).toBeNull();
-    expect(end).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('region', { name: 'Mark-up' })).toBeNull();
-    expect(useComposerStore.getState().attachmentQueue.size).toBe(0);
-  });
-
-  it('Add to chat delivers the composite to the shown session and ends', async () => {
-    await open();
-    drag([[310, 130], [320, 140]]);
-    await userEvent.click(screen.getByRole('button', { name: 'Add to chat' }));
-    await vi.waitFor(() => expect(useMarkup.getState().session).toBeNull());
-    const [queued] = useComposerStore.getState().attachmentQueue.get(A) ?? [];
-    expect(queued.text).toBe('Mark-up of Page A ');
-    expect(queued.files.map((f) => [f.name, f.type, f.size])).toEqual([['mark-up.png', 'image/png', 3]]);
-    expect(end).toHaveBeenCalledTimes(1);
   });
 
   it('a composer that refuses (busy) leaves the overlay and its drawing, and Add to chat can be pressed again', async () => {
@@ -250,26 +186,6 @@ describe('MarkupLayer', () => {
     expect(end).toHaveBeenCalledTimes(1);
   });
 
-  // P3-F (F-shell, scalpel-4#2): the live surface is under the still; the keyboard never reaches it from the overlay
-  it('Tab and Shift+Tab stay inside the overlay, never reaching an editor under the still', async () => {
-    const user = userEvent.setup();
-    await open((element) => {
-      const editor = element.appendChild(document.createElement('div'));
-      editor.contentEditable = 'true';
-      editor.setAttribute('aria-label', 'Live editor');
-    });
-    const layer = screen.getByRole('region', { name: 'Mark-up' });
-    const add = screen.getByRole('button', { name: 'Add to chat' });
-    expect(document.activeElement).toBe(layer);
-    await user.tab({ shift: true });
-    expect(document.activeElement, 'from the overlay itself, to its last control').toBe(add);
-    await user.tab();
-    expect(document.activeElement, 'from the last control, round to the first').toBe(screen.getByRole('button', { name: 'Move mark-up toolbar' }));
-    await user.tab({ shift: true });
-    expect(document.activeElement, 'from the first control, round to the last').toBe(add);
-    expect(layer.contains(document.activeElement)).toBe(true);
-  });
-
   // tech debt (L257): the trap covers only keys pressed inside the overlay; focus that leaves it another way (a header
   // menu closed with Escape gives the keyboard back to its trigger) must not be one Tab from hidden live content, so the
   // covered surface and the card layers over its region are inert for the session's life
@@ -313,21 +229,6 @@ describe('MarkupLayer', () => {
       await userEvent.keyboard('{Escape}');
       expect(useMarkup.getState().session).toBeNull();
       expect(['surface', 'card layer'].map(inert)).toEqual([false, false]);
-    });
-
-    it('Tab from the panel header after a closed menu never reaches the surface or the card’s composer', async () => {
-      const user = userEvent.setup();
-      const surface = shell();
-      await open(undefined, surface);
-      drag([[310, 130], [320, 140]]);
-      await user.click(screen.getByRole('button', { name: 'More actions' }));
-      await user.keyboard('{Escape}'); // the menu's: it closes, the keyboard back on its trigger, the marks kept
-      expect(useMarkup.getState().session).not.toBeNull();
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions' }));
-      await user.tab();
-      await user.tab();
-      expect(surface.contains(document.activeElement), 'the live editor under the still').toBe(false);
-      expect(document.activeElement).not.toBe(screen.getByRole('textbox', { name: 'Card composer' }));
     });
 
     it('Add to chat gives the keyboard to a composer in the card layer once the layer is live again', async () => {

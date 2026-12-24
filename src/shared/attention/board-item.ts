@@ -17,7 +17,7 @@ import { TASK_MARK } from '../task-board/counts';
 import { isDeferred, isTaskId, type BoardSnapshot } from '../task-board/model';
 import type { AttentionTone } from './headings';
 
-export const BOARD_ITEM_PREFIX = 'board:';
+const BOARD_ITEM_PREFIX = 'board:';
 
 /** The task a board item stands for (`t7`), of a bare id or an address; null for any other item. */
 export function taskOfItem(id: string): string | null {

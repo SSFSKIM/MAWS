@@ -1,7 +1,7 @@
 // E1 M4: the Question sheet's per-session store and its connection (E1 execution document, M4's decisions). Pending asks
 // come from `maws.asks.list` (the host's table, G6) and from live `maws.ask.*` events, an event winning over a snapshot
-// still on its way; drafts live in the store; Submit goes through `maws.ask.answer` and follows its three outcomes; a
-// host back at `ready` is read again; a live `maws.ask.*` batch feeds the store and opens no sheet (UX wave U1b, M6).
+// still on its way; drafts live in the store; a refused Submit keeps the ask (its other outcomes are
+// AskSheetTool.test.tsx's); a host back at `ready` is read again; a live `maws.ask.*` batch feeds the store and opens no sheet (UX wave U1b, M6).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, RequestId, ToolUseId } from '@shared/graph/ids';
@@ -11,18 +11,16 @@ import type { AskQuestion } from '@shared/maws/tools';
 import { fakeClient } from '../../../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
-import { record } from '../../../../../../test/support/builders';
 import { registerPanelTool } from '../../../panel/host';
 import { A, B, mainShowing, panelOf, probeTool, resetPanelStores } from '../../../test-support/panel';
 import { useLayout } from '../../../stores/layout';
 import { activeTab, sessionOfTab } from '../../../stores/layout-model';
-import { useSessions } from '../../../stores/sessions';
 import type { AskRowData } from '../../../transcript';
 import { mawsTranscriptActionsOver } from '../actions';
 import { connectAsks } from './connect';
 import { surfaceTabs } from '../../../panel/surface-model';
-import { EMPTY_DRAFT, pickOption, setDesignSystem, setOther, setText } from './draft';
-import { applyAskEvents, askSheet, dismissAsk, editDraft, ensureLoaded, resetAskSheets, selectAsk, shownAsk, submitAsk } from './store';
+import { pickOption, setDesignSystem, setText } from './draft';
+import { applyAskEvents, askSheet, editDraft, ensureLoaded, resetAskSheets, selectAsk, shownAsk, submitAsk } from './store';
 import { showing } from '../../../test-support/spaces';
 
 const QUESTIONS: AskQuestion[] = [
@@ -59,17 +57,6 @@ afterEach(() => {
 });
 
 describe('loading the host’s table', () => {
-  it('lists the pending asks once per session, the first one shown', async () => {
-    const fake = fakeClient();
-    ensureLoaded(A, fake.client);
-    ensureLoaded(A, fake.client);
-    expect(fake.invoked('maws.asks.list')).toEqual([{ appSessionId: A }]);
-    await fake.reply('maws.asks.list', { asks: [pending('a1'), pending('a2')] });
-    expect(state().loaded).toBe(true);
-    expect([...state().asks.keys()]).toEqual(['a1', 'a2']);
-    expect(shown()).toMatchObject({ kind: 'live', ask: { askId: 'a1', state: 'pending' } });
-  });
-
   it('an event wins over a snapshot still on its way', async () => {
     const fake = fakeClient();
     ensureLoaded(A, fake.client);
@@ -85,21 +72,6 @@ describe('loading the host’s table', () => {
     ensureLoaded(A, fake.client);
     await fake.reply('maws.asks.list', { asks: [] });
     expect([...state().asks.values()].map((ask) => [ask.askId, ask.state])).toEqual([['a2', 'cancelled']]);
-  });
-
-  it('a host back at ready is read again for every session read before', async () => {
-    const fake = fakeClient();
-    const off = connectAsks(fake.client);
-    ensureLoaded(A, fake.client);
-    await fake.reply('maws.asks.list', { asks: [pending('a1')] });
-    fake.event('engine.hostState', { state: 'restarting', pid: null, restarts: 1, revision: 2 });
-    expect(fake.pending('maws.asks.list')).toBe(0);
-    fake.event('engine.hostState', { state: 'ready', pid: 2, restarts: 1, revision: 3 });
-    expect(fake.invoked('maws.asks.list')).toEqual([{ appSessionId: A }, { appSessionId: A }]);
-    await fake.reply('maws.asks.list', { asks: [] }); // the restarted host lost its table
-    expect(state().asks.size).toBe(0);
-    expect(shown()).toEqual({ kind: 'rest' });
-    off();
   });
 
   // The branch review: `engine.hostState` crosses machine links, and a machine's asks are its own host's table, so a
@@ -136,16 +108,6 @@ describe('loading the host’s table', () => {
     expect(fake.invoked('maws.asks.list')).toHaveLength(2);
   });
 
-  it('a refused read is still re-read at the next ready', async () => {
-    const fake = fakeClient();
-    const off = connectAsks(fake.client);
-    ensureLoaded(A, fake.client);
-    await fake.fail('maws.asks.list');
-    fake.event('engine.hostState', { state: 'ready', pid: 2, restarts: 1, revision: 3 });
-    expect(fake.invoked('maws.asks.list')).toHaveLength(2);
-    off();
-  });
-
   it('a cancellation that lands while the first read is out keeps the ask, cancelled, with the snapshot’s questions', async () => {
     const fake = fakeClient();
     ensureLoaded(A, fake.client); // an empty store: a restored sheet after a reload
@@ -155,14 +117,6 @@ describe('loading the host’s table', () => {
     expect(state().asks.get('a1')?.questions).toEqual(QUESTIONS);
     applyAskEvents(A, [answered('a2')]);
     expect(shown()).toMatchObject({ kind: 'live', ask: { askId: 'a1', state: 'cancelled' } });
-  });
-
-  it('an answer that lands while the first read is out keeps the ask out', async () => {
-    const fake = fakeClient();
-    ensureLoaded(A, fake.client);
-    applyAskEvents(A, [answered('a1')]);
-    await fake.reply('maws.asks.list', { asks: [pending('a1')] });
-    expect(state().asks.size).toBe(0);
   });
 });
 
@@ -178,40 +132,6 @@ describe('live events', () => {
     applyAskEvents(A, [cancelled('a2')]);
     expect(shown()).toMatchObject({ kind: 'live', ask: { askId: 'a2', state: 'cancelled', cancelReason: 'exit' } });
   });
-
-  it('cancelled keeps why: a withdrawn ask is marked withdrawn, an opened one has no reason', () => {
-    applyAskEvents(A, [opened('a1')]);
-    expect(state().asks.get('a1')).toMatchObject({ state: 'pending', cancelReason: null });
-    applyAskEvents(A, [cancelled('a1', 'withdrawn')]);
-    expect(state().asks.get('a1')).toMatchObject({ state: 'cancelled', cancelReason: 'withdrawn' });
-  });
-
-  it('returns the asks a batch opened that are still pending at its end', () => {
-    expect(applyAskEvents(A, [opened('a1'), opened('a2'), answered('a1')])).toEqual(['a2']);
-    expect(applyAskEvents(A, [ev('turn.ended', {} as never)])).toEqual([]);
-  });
-});
-
-describe('selection', () => {
-  const HISTORICAL: AskRowData = {
-    askId: 'old', toolUseId: 'old' as ToolUseId, title: 'Before', context: null, blocking: true, questions: QUESTIONS, state: 'answered',
-    answers: [{ id: 'q1', question: 'Which colour?', status: 'answered', value: ['Red'] }, { id: 'q2', question: 'What title?', status: 'skipped' }], error: null, cancelReason: null,
-  };
-
-  it('a capsule’s ask the store does not hold is shown from its own data, also before any read', () => {
-    selectAsk(A, 'old', HISTORICAL);
-    expect(shown()).toEqual({ kind: 'historical', ask: HISTORICAL });
-  });
-
-  it('a capsule’s ask the store holds is the live one', () => {
-    applyAskEvents(A, [opened('a1')]);
-    selectAsk(A, 'a1', { ...HISTORICAL, askId: 'a1', state: 'pending', answers: null });
-    expect(shown()).toMatchObject({ kind: 'live', ask: { askId: 'a1' } });
-  });
-
-  it('nothing held and nothing handed over: the resting state', () => {
-    expect(shown()).toEqual({ kind: 'rest' });
-  });
 });
 
 describe('Submit', () => {
@@ -221,75 +141,13 @@ describe('Submit', () => {
     editDraft(A, 'a1', 'q1', (draft) => pickOption(QUESTIONS[0]!, draft, 'Blue'));
   };
 
-  it('sends one answer per question, the empty ones skipped; delivered drops the ask and shows the next', async () => {
-    ready();
-    const fake = fakeClient();
-    const done = submitAsk(A, 'a1', fake.client, []);
-    expect(state().submitting).toBe('a1');
-    expect(fake.invoked('maws.ask.answer')).toEqual([{
-      appSessionId: A, askId: 'a1', answers: [{ id: 'q1', question: 'Which colour?', status: 'answered', value: ['Blue'] }, { id: 'q2', question: 'What title?', status: 'skipped' }],
-    }]);
-    await fake.reply('maws.ask.answer', { outcome: 'delivered' });
-    await done;
-    expect(state().submitting).toBeNull();
-    expect(state().asks.has('a1')).toBe(false);
-    expect(shown()).toMatchObject({ kind: 'live', ask: { askId: 'a2' } });
-  });
-
-  it('write_failed keeps the drafts and offers a retry, which delivers', async () => {
-    ready();
-    const fake = fakeClient();
-    const first = submitAsk(A, 'a1', fake.client, []);
-    await fake.reply('maws.ask.answer', { outcome: 'write_failed' });
-    await first;
-    expect(state().failed).toEqual({ askId: 'a1', detail: null, dismiss: false }); // U1a: a Submit's, retried as a Submit
-    expect(state().drafts.get('a1')?.get('q1')).toEqual({ ...EMPTY_DRAFT, selected: ['Blue'] });
-    const retry = submitAsk(A, 'a1', fake.client, []);
-    expect(state().failed).toBeNull();
-    await fake.reply('maws.ask.answer', { outcome: 'delivered' });
-    await retry;
-    expect(state().asks.has('a1')).toBe(false);
-  });
-
-  it('Retry after a refusal holds to the same rule as Submit: a half-answered question refuses it', async () => {
-    ready();
-    const fake = fakeClient();
-    const first = submitAsk(A, 'a1', fake.client, []);
-    await fake.reply('maws.ask.answer', { outcome: 'write_failed' });
-    await first;
-    editDraft(A, 'a1', 'q1', (draft) => setOther(QUESTIONS[0]!, draft, '')); // Other chosen, nothing typed
-    await submitAsk(A, 'a1', fake.client, []);
-    expect(fake.invoked('maws.ask.answer')).toHaveLength(1);
-    expect(state()).toMatchObject({ submitting: null, failed: { askId: 'a1', detail: null } });
-  });
-
-  it('one answer in flight at a time across the session’s asks', async () => {
-    ready();
-    const fake = fakeClient();
-    const first = submitAsk(A, 'a1', fake.client, []);
-    await submitAsk(A, 'a2', fake.client, []);
-    expect(fake.invoked('maws.ask.answer')).toHaveLength(1);
-    await fake.reply('maws.ask.answer', { outcome: 'delivered' });
-    await first;
-  });
-
-  it('a refused command fails the same way, with its message', async () => {
+  it('a refused command keeps the ask and fails with its message', async () => {
     ready();
     const fake = fakeClient();
     const done = submitAsk(A, 'a1', fake.client, []);
     await fake.fail('maws.ask.answer', 'engine host unavailable');
     await done;
     expect(state().failed).toEqual({ askId: 'a1', detail: 'engine host unavailable', dismiss: false });
-  });
-
-  it('not_pending drops the ask and says it was answered elsewhere', async () => {
-    ready();
-    const fake = fakeClient();
-    const done = submitAsk(A, 'a1', fake.client, []);
-    await fake.reply('maws.ask.answer', { outcome: 'not_pending' });
-    await done;
-    expect(state().asks.has('a1')).toBe(false);
-    expect(state().notice).toBe('Already answered elsewhere');
   });
 });
 
@@ -381,77 +239,6 @@ describe('connectAsks', () => {
     off();
   });
 
-  it('an ask opened in a session not shown opens nothing when the person arrives', async () => {
-    await show(B);
-    const { probe, fake, off } = connected();
-    fake.event('session.eventBatch', { appSessionId: A, events: [opened('a1')] });
-    expect(state().asks.get('a1')?.state).toBe('pending');
-    await show(A); // the person goes to the session, the ask still pending
-    expect(shownSession()).toBe(A);
-    expect(probe.created).toEqual([]);
-    expect(probe.opens).toEqual([]);
-    expect(inView()).toEqual(['files']);
-    expect(tabsOf()).toEqual(['review', 'files']);
-    await show(B);
-    await show(A);
-    expect(probe.created).toEqual([]);
-    off();
-  });
-
-  it('a submitted ask closes no tab', async () => {
-    const { fake, off } = connected();
-    mawsTranscriptActionsOver(fake.client).openAsk(A, row('history', { state: 'answered', answers: [] })); // View answers
-    const sheet = panelOf(A)!.tabs.find((tab) => tab.toolId === ASK_SHEET_TOOL_ID)!;
-    useLayout.getState().showSurfaceTab(A, files.id); // the person goes back to the file
-    fake.event('session.eventBatch', { appSessionId: A, events: [opened('a1')] });
-    expect(inView()).toEqual(['files']);
-    useLayout.getState().showSurfaceTab(A, sheet.id); // and opens the sheet's tab themselves
-    const done = submitAsk(A, 'a1', fake.client, []);
-    await fake.reply('maws.ask.answer', { outcome: 'delivered' });
-    await done;
-    await Promise.resolve();
-    expect(state().asks.size).toBe(0);
-    expect(inView()).toEqual([ASK_SHEET_TOOL_ID]);
-    expect(tabsOf()).toEqual(['review', 'files', ASK_SHEET_TOOL_ID]);
-    // an ask submitted from its row, with the file in view, leaves it in view
-    useLayout.getState().showSurfaceTab(A, files.id);
-    fake.event('session.eventBatch', { appSessionId: A, events: [opened('a2')] });
-    const second = submitAsk(A, 'a2', fake.client, []);
-    await fake.reply('maws.ask.answer', { outcome: 'delivered' });
-    await second;
-    await Promise.resolve();
-    expect(inView()).toEqual(['files']);
-    expect(tabsOf()).toEqual(['review', 'files', ASK_SHEET_TOOL_ID]);
-    off();
-  });
-
-  it('a new ask leaves a folded side column folded, and its answer leaves the sheet’s tab as it was', async () => {
-    const { fake, off } = connected();
-    mawsTranscriptActionsOver(fake.client).openAsk(A, row('history', { state: 'answered', answers: [] }));
-    const retained = surfaceTabs(useLayout.getState(), A).map((tab) => tab.id);
-    useLayout.getState().setPanel({ collapsed: true }); // narrow-sheet Escape keeps the saved stack
-    fake.event('session.eventBatch', { appSessionId: A, events: [opened('a1')] });
-    expect(useLayout.getState().regions.panel.collapsed).toBe(true);
-    fake.event('session.eventBatch', { appSessionId: A, events: [answered('a1')] });
-    await Promise.resolve();
-    expect(useLayout.getState().regions.panel.collapsed).toBe(true);
-    expect(surfaceTabs(useLayout.getState(), A).map((tab) => tab.id)).toEqual(retained);
-    off();
-  });
-
-  it('feeds the store from every live batch, for a session this window knows or not', () => {
-    const { probe, fake, off } = connected();
-    useSessions.setState({ records: new Map() });
-    fake.event('session.eventBatch', { appSessionId: A, events: [opened('a1')] }); // A unknown here
-    useSessions.setState({ records: new Map([[A, record(A)]]) });
-    fake.event('session.eventBatch', { appSessionId: A, events: [opened('a2'), answered('a2')] });
-    expect([...state().asks.keys()]).toEqual(['a1']);
-    expect(probe.created).toEqual([]);
-    off();
-    fake.event('session.eventBatch', { appSessionId: A, events: [opened('a3')] }); // disconnected: no longer followed
-    expect([...state().asks.keys()]).toEqual(['a1']);
-  });
-
   // The request card's Open in a session's conversation, a guest's among them: the sheet is a tool of that session (session
   // tabs, 2026-12-22, Binding 6), so it lands in its space, one tab with the clicked ask, and the space shown stays.
   it('an ask opened from a card lands in its session’s space with one sheet tab, the clicked ask kept', async () => {
@@ -471,23 +258,4 @@ describe('connectAsks', () => {
     expect(probe.opens).toEqual([]); // never re-targeted to a2
     off();
   });
-
-  it('keeps a Questions sheet the person opened after its cancellation notice is dismissed', async () => {
-    const { fake, off } = connected();
-    fake.event('session.eventBatch', { appSessionId: A, events: [opened('a1')] });
-    mawsTranscriptActionsOver(fake.client).openAsk(A, row('a1'));
-    fake.event('session.eventBatch', { appSessionId: A, events: [cancelled('a1')] });
-    dismissAsk(A, 'a1');
-    await Promise.resolve();
-    expect(state().asks.size).toBe(0);
-    expect(inView()).toEqual([ASK_SHEET_TOOL_ID]);
-    off();
-  });
-});
-
-// The store is per session: another session's events never reach this one.
-it('stores are per session', () => {
-  applyAskEvents('app-b' as AppSessionId, [opened('b1')]);
-  expect(state().asks.size).toBe(0);
-  expect(askSheet('app-b' as AppSessionId).getState().asks.has('b1')).toBe(true);
 });

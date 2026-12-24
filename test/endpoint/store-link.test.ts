@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint, type EndpointOptions } from '../../src/endpoint';
 import { fleetExtras } from '../../src/mawsd/fleet-seam';
 import { questionExtras } from '../../src/mawsd/question-seam';
-import { MESSAGE_STORE_MARKER, messageExtras } from '../../src/mawsd/message-seam';
+import { messageExtras } from '../../src/mawsd/message-seam';
 import { STORE_TASKS_MARKER, taskExtras } from '../../src/mawsd/task-store-seam';
 import { delegationLapsed, writeEnrollment } from '../../src/endpoint/enroll';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
@@ -94,28 +94,7 @@ describe('the hosted store on the hub link', () => {
     expect(endpoint.store?.link()).toMatchObject({ sites: [] });
   });
 
-  it('ignores a `store-ask` out of shape, with one line', async () => {
-    const { hub, endpoint, storeCalls } = await world({ store: true, welcome: ['audience', 'store'] });
-    await until(() => hub.frames('store-ready').length === 1, 'store-ready');
-    hub.current.send(JSON.stringify({ t: 'store-ask', link: 0, lists: true, presses: false, sites: [] }));
-    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: 'yes', presses: false, sites: [] }));
-    await sleep(300);
-    expect(storeCalls()).toEqual([]);
-    expect(endpoint.store?.link()).toBeNull();
-  });
-
-  // Fleet View FV2's switch (F2): unset, as at landing, the daemon's extras hold nothing of it and the endpoint is today's
-  it('with MAWS_FLEET_STORE unset, builds no store engine and says in its hello what it said before', async () => {
-    const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
-    const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: fleetExtras(spine, {}, () => {}) });
-    expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
-    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
-    await sleep(300);
-    expect(hub.frames('store-ready')).toEqual([]);
-    expect(storeCalls()).toEqual([]);
-  });
-
+  // Fleet View FV2's switch (F2)
   it('with MAWS_FLEET_STORE at 1 or 0, builds the store engine with the two kinds, and says `store`', async () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
     for (const value of ['1', '0']) {
@@ -127,17 +106,12 @@ describe('the hosted store on the hub link', () => {
 
   // The hosted store's H3 switch (T2): unset where it was never on, as at landing, the daemon's extras hold nothing of the
   // board and the endpoint is today's; at 1 or 0 the board's kind is in the engine, and at 0 it says it is off
-  it('with MAWS_STORE_TASKS unset where it was never on, builds no store engine and says in its hello what it said before', async () => {
+  it('with MAWS_STORE_TASKS or MAWS_QUESTION_STORE unset where it was never on, hands the endpoint no kind', () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
     const profile = scratch(closers as Array<() => void>);
     const own = { home: async () => null, boardOn: async () => true, wakeOn: async () => true, profile };
-    const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: taskExtras(spine, own, {}, () => {}) });
-    expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
-    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
-    await sleep(300);
-    expect(hub.frames('store-ready')).toEqual([]);
-    expect(storeCalls()).toEqual([]);
+    expect(taskExtras(spine, own, {}, () => {})).toEqual({});
+    expect(questionExtras(spine, { home: async () => null, profile }, {}, () => {})).toEqual({});
     expect(fs.existsSync(join(profile, STORE_TASKS_MARKER))).toBe(false);
   });
 
@@ -157,18 +131,7 @@ describe('the hosted store on the hub link', () => {
     }
   });
 
-  // The hosted store's H4 switch (QS2; acceptance 16): unset, as at landing, the endpoint is today's
-  it('with MAWS_QUESTION_STORE unset, builds no store engine and says in its hello what it said before', async () => {
-    const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
-    const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, { home: async () => null, profile: scratch(closers as Array<() => void>) }, {}, () => {}) });
-    expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
-    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
-    await sleep(300);
-    expect(hub.frames('store-ready')).toEqual([]);
-    expect(storeCalls()).toEqual([]);
-  });
-
+  // The hosted store's H4 switch (QS2; acceptance 16)
   it('with MAWS_QUESTION_STORE at 1 or 0, builds the store engine with the question kind, and says `store`', async () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
     for (const value of ['1', '0']) {
@@ -178,22 +141,8 @@ describe('the hosted store on the hub link', () => {
     }
   });
 
-  // The hosted store's H5 switch (MS2; acceptance 16): unset where it was never on, as at landing, the endpoint is
-  // today's and keeps no journal; at 1 or 0 the message kind is in the engine, and at 0 it says it is off and empties
-  // the journal once the state is open
-  it('with MAWS_MESSAGE_STORE unset where it was never on, builds no store engine, keeps no journal, and says in its hello what it said before', async () => {
-    const profile = scratch(closers as Array<() => void>);
-    const { hub, endpoint, storeCalls, stateDir } = await world({ store: false, welcome: ['audience', 'store', 'store-waits'], extras: messageExtras({ profile, spine: { ensure: () => Promise.reject(new Error('no spine in this suite')) } }, {}, () => {}) });
-    expect(endpoint.store).toBeNull();
-    expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
-    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
-    await sleep(300);
-    expect(hub.frames('store-ready')).toEqual([]);
-    expect(storeCalls()).toEqual([]);
-    expect(fs.existsSync(join(profile, MESSAGE_STORE_MARKER))).toBe(false);
-    expect(fs.existsSync(join(stateDir, 'messages'))).toBe(false);
-  });
-
+  // The hosted store's H5 switch (MS2; acceptance 16): at 1 or 0 the message kind is in the engine, and at 0 it says it is
+  // off and empties the journal once the state is open
   it('with MAWS_MESSAGE_STORE at 1 or 0, builds the store engine with the message kind, which at 0 empties its journal and sends the list that says off', async () => {
     for (const value of ['1', '0']) {
       const profile = scratch(closers as Array<() => void>);

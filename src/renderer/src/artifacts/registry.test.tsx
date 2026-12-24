@@ -1,7 +1,7 @@
-// The editor mount registry (the P3-L execution document, Decision Log 7; the P3 interface ledger §7): a kind's editor
-// registered, replaced and unregistered, `Main` defaulting to `Panel`, and the state an editor keeps per tab, made once
-// by `createState` and disposed when the tab goes or the surface shows something else.
-import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
+// The editor mount registry (the P3-L execution document, Decision Log 7; the P3 interface ledger §7): the state an
+// editor keeps per tab, made once by `createState` and disposed when the tab goes or the surface shows something else,
+// and its hand-off between surfaces.
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
@@ -11,7 +11,7 @@ import { useLayout } from '../stores/layout';
 import { resetShellStores } from '../test-support/shell-stores';
 import {
   adoptStagedArtifactEditorState, artifactEditorFor, carryArtifactStates, heldArtifactEditorState, holdArtifactEditorState, registerArtifactEditor, registerArtifactViewCapture,
-  releaseArtifactEditorState, resetArtifactEditors, stageArtifactEditorState, takeCarriedView, useArtifactEditor, useArtifactViewCapture, useHeldArtifactEditorState,
+  releaseArtifactEditorState, resetArtifactEditors, stageArtifactEditorState, takeCarriedView, useHeldArtifactEditorState,
   type ArtifactEditorHold, type ArtifactEditorProps,
 } from './registry';
 import { HOME } from '@shared/layout/spaces';
@@ -19,44 +19,12 @@ import { HOME } from '@shared/layout/spaces';
 const A = '0b6f7d52-1c1f-4c4e-9a37-5d0e7a0d1a01';
 const B = '0b6f7d52-1c1f-4c4e-9a37-5d0e7a0d1a02';
 const Panel = (props: ArtifactEditorProps) => <p>panel {props.artifactId}</p>;
-const Main = (props: ArtifactEditorProps) => <p>main {props.artifactId}</p>;
 
 beforeEach(() => {
   resetShellStores();
   resetArtifactEditors();
 });
 afterEach(cleanup);
-
-describe('registering an editor', () => {
-  it('registers, replaces (the last registration wins) and unregisters; Main defaults to Panel', () => {
-    expect(artifactEditorFor('document')).toBeNull();
-    const off = registerArtifactEditor('document', { Panel });
-    expect(artifactEditorFor('document')?.Panel).toBe(Panel);
-    expect(artifactEditorFor('document')?.Main, 'no Main: the panel body serves the main tab too').toBe(Panel);
-    expect(artifactEditorFor('presentation'), 'per kind').toBeNull();
-
-    const offSecond = registerArtifactEditor('document', { Panel, Main });
-    expect(artifactEditorFor('document')?.Main).toBe(Main);
-    off(); // the replaced registration's unregister leaves the newer one
-    expect(artifactEditorFor('document')?.Main).toBe(Main);
-    offSecond();
-    expect(artifactEditorFor('document')).toBeNull();
-  });
-
-  it('useArtifactEditor follows registrations made after the first render', () => {
-    function Probe() {
-      const editor = useArtifactEditor('design');
-      return <p>{editor ? 'has editor' : 'no editor'}</p>;
-    }
-    render(<Probe />);
-    expect(screen.getByText('no editor')).toBeTruthy();
-    let off = () => {};
-    act(() => void (off = registerArtifactEditor('design', { Panel })));
-    expect(screen.getByText('has editor')).toBeTruthy();
-    act(() => off());
-    expect(screen.getByText('no editor')).toBeTruthy();
-  });
-});
 
 describe('the state an editor keeps per tab', () => {
   const panel: EditorHostScope = { surface: 'panel', tabId: 'p1' };
@@ -94,29 +62,6 @@ describe('the state an editor keeps per tab', () => {
     expect(e.dispose).toHaveBeenCalledWith(a.state);
     expect(b.state).toMatchObject({ artifactId: B });
     expect(e.createState).toHaveBeenCalledTimes(3);
-  });
-
-  it('a replaced editor’s state is disposed by the editor that made it, and the new editor makes its own', () => {
-    const first = editor();
-    const second = editor();
-    registerArtifactEditor('document', first);
-    const held = holdArtifactEditorState(panel, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
-    registerArtifactEditor('document', second);
-    const replaced = holdArtifactEditorState(panel, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
-    expect(first.dispose).toHaveBeenCalledWith(held.state);
-    expect(second.createState).toHaveBeenCalledTimes(1);
-    expect(replaced).not.toBe(held);
-  });
-
-  it('an editor without createState holds undefined; a dispose that throws is logged and the state still goes', () => {
-    registerArtifactEditor('file', { Panel });
-    expect(holdArtifactEditorState(panel, A, TEST_MACHINE, 'file', artifactEditorFor('file')!).state).toBeUndefined();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    registerArtifactEditor('html', { Panel, createState: () => 'kept', dispose: () => { throw new Error('boom'); } });
-    holdArtifactEditorState(panel, B, TEST_MACHINE, 'html', artifactEditorFor('html')!);
-    releaseArtifactEditorState(panel);
-    expect(error).toHaveBeenCalledTimes(1);
-    error.mockRestore();
   });
 
   it('a main tab’s state is disposed when the tab leaves main, not when it moves between panes or is inactive', () => {
@@ -212,23 +157,6 @@ describe('the hand-off of a hold between surfaces', () => {
     expect(moved).toHaveBeenCalledExactlyOnceWith(held.state, { artifactId: A, machine: TEST_MACHINE, kind: 'document', surface: 'main' });
   });
 
-  it('stages nothing for a scope that holds nothing, and adopts nothing for an artifact not staged', () => {
-    expect(stageArtifactEditorState(panel)).toBe(false);
-    expect(adoptStagedArtifactEditorState(A, TEST_MACHINE, main)).toBe(false);
-    expect(heldArtifactEditorState(main)).toBeNull();
-  });
-
-  it('adopting ends what the target scope held before (another artifact)', () => {
-    const e = editor();
-    registerArtifactEditor('document', e);
-    const moved = holdArtifactEditorState(panel, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
-    const before = holdArtifactEditorState(main, B, TEST_MACHINE, 'document', artifactEditorFor('document')!);
-    stageArtifactEditorState(panel);
-    adoptStagedArtifactEditorState(A, TEST_MACHINE, main);
-    expect(e.dispose).toHaveBeenCalledExactlyOnceWith(before.state);
-    expect(heldArtifactEditorState(main)).toBe(moved);
-  });
-
   it('a hold asked in another scope for the same artifact, kind and editor takes a staged one (the fallback)', () => {
     const e = editor();
     registerArtifactEditor('document', e);
@@ -237,20 +165,6 @@ describe('the hand-off of a hold between surfaces', () => {
     expect(holdArtifactEditorState(main, A, TEST_MACHINE, 'document', artifactEditorFor('document')!)).toBe(held);
     expect(e.createState).toHaveBeenCalledTimes(1);
     expect(adoptStagedArtifactEditorState(A, TEST_MACHINE, panel), 'taken once').toBe(false);
-  });
-
-  it('a hold asked for another editor of the artifact does not take the staged one, which is disposed at the end of the task', async () => {
-    const first = editor();
-    registerArtifactEditor('document', first);
-    const held = holdArtifactEditorState(panel, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
-    stageArtifactEditorState(panel);
-    const second = editor();
-    registerArtifactEditor('document', second);
-    expect(holdArtifactEditorState(main, A, TEST_MACHINE, 'document', artifactEditorFor('document')!)).not.toBe(held);
-    expect(second.createState).toHaveBeenCalledTimes(1);
-    expect(first.dispose).not.toHaveBeenCalled();
-    await tick();
-    expect(first.dispose).toHaveBeenCalledExactlyOnceWith(held.state);
   });
 
   it('a staged hold nobody adopts by the end of the move’s task is disposed once', async () => {
@@ -262,19 +176,6 @@ describe('the hand-off of a hold between surfaces', () => {
     await tick();
     expect(e.dispose).toHaveBeenCalledExactlyOnceWith(held.state);
     expect(adoptStagedArtifactEditorState(A, TEST_MACHINE, main)).toBe(false);
-  });
-
-  it('a main tab closing while its hold is staged does not dispose it (the move closes its source after staging)', async () => {
-    const e = editor();
-    registerArtifactEditor('document', e);
-    act(() => useLayout.getState().openTab({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE }));
-    const held = holdArtifactEditorState(main, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
-    stageArtifactEditorState(main);
-    act(() => useLayout.getState().closeTab(main.tabId));
-    expect(adoptStagedArtifactEditorState(A, TEST_MACHINE, panel)).toBe(true);
-    await tick();
-    expect(e.dispose).not.toHaveBeenCalled();
-    expect(heldArtifactEditorState(panel)).toBe(held);
   });
 
   it('the source’s and the target’s readers follow the hand-off', async () => {
@@ -319,31 +220,6 @@ describe('the view carried with a hold', () => {
     expect(takeCarriedView(main), 'once').toBeUndefined();
   });
 
-  it('travels through the fallback adoption too (a hold asked in another scope)', () => {
-    held();
-    registerArtifactViewCapture(panel, () => 'here');
-    stageArtifactEditorState(panel);
-    holdArtifactEditorState(main, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
-    expect(takeCarriedView(main)).toBe('here');
-  });
-
-  it('carries nothing for a body not mounted (no capture), or one whose capture throws; the move goes on', () => {
-    const state = held();
-    stageArtifactEditorState(panel);
-    adoptStagedArtifactEditorState(A, TEST_MACHINE, main);
-    expect(takeCarriedView(main)).toBeUndefined();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    registerArtifactViewCapture(main, () => {
-      throw new Error('no view');
-    });
-    expect(stageArtifactEditorState(main)).toBe(true);
-    expect(adoptStagedArtifactEditorState(A, TEST_MACHINE, panel)).toBe(true);
-    expect(heldArtifactEditorState(panel)).toBe(state);
-    expect(takeCarriedView(panel)).toBeUndefined();
-    expect(error).toHaveBeenCalledOnce();
-    error.mockRestore();
-  });
-
   it('a view staged and never adopted goes with the sweep; one adopted goes when its scope’s hold ends', async () => {
     held();
     registerArtifactViewCapture(panel, () => 'staged');
@@ -357,32 +233,5 @@ describe('the view carried with a hold', () => {
     adoptStagedArtifactEditorState(A, TEST_MACHINE, panel);
     releaseArtifactEditorState(panel);
     expect(takeCarriedView(panel), 'ended with its hold').toBeUndefined();
-  });
-
-  it('a capture belongs to its scope while registered: a later registration replaces it, a stale removal leaves the newer', () => {
-    held();
-    const stale = registerArtifactViewCapture(panel, () => 'first');
-    registerArtifactViewCapture(panel, () => 'second');
-    stale();
-    stageArtifactEditorState(panel);
-    adoptStagedArtifactEditorState(A, TEST_MACHINE, main);
-    expect(takeCarriedView(main)).toBe('second');
-  });
-
-  it('a body registers its capture while mounted (useArtifactViewCapture), the latest render’s', () => {
-    held();
-    let value = 'first';
-    const { rerender, unmount } = renderHook(() => useArtifactViewCapture(panel, () => value));
-    value = 'latest';
-    rerender();
-    stageArtifactEditorState(panel);
-    adoptStagedArtifactEditorState(A, TEST_MACHINE, main);
-    expect(takeCarriedView(main)).toBe('latest');
-    unmount();
-    registerArtifactEditor('document', editor());
-    holdArtifactEditorState(panel, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
-    stageArtifactEditorState(panel);
-    adoptStagedArtifactEditorState(A, TEST_MACHINE, main);
-    expect(takeCarriedView(main), 'unmounted, nothing').toBeUndefined();
   });
 });

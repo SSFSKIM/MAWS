@@ -138,13 +138,12 @@ export function reloadAsks(client: MawsBridge, machine: MachineRef): void {
 
 // ---- live events ---------------------------------------------------------------------------------------------------------
 
-// Applies a batch's `maws.ask.*` events; answers the asks it opened that are still pending at its end.
-export function applyAskEvents(appSessionId: AppSessionId, events: readonly SessionEvent[]): string[] {
+// Applies a batch's `maws.ask.*` events.
+export function applyAskEvents(appSessionId: AppSessionId, events: readonly SessionEvent[]): void {
   const relevant = events.filter((event) => event.kind === 'maws.ask.opened' || event.kind === 'maws.ask.answered' || event.kind === 'maws.ask.cancelled');
-  if (relevant.length === 0) return [];
+  if (relevant.length === 0) return;
   const store = askSheet(appSessionId);
   const read = reads.get(appSessionId);
-  const opened: string[] = [];
   for (const event of relevant) {
     read?.touched.set(event.askId, event.kind === 'maws.ask.opened' ? 'opened' : event.kind === 'maws.ask.answered' ? 'answered' : { cancelled: event.reason });
     const state = store.getState();
@@ -153,7 +152,6 @@ export function applyAskEvents(appSessionId: AppSessionId, events: readonly Sess
         const { askId, toolUseId, requestId, blocking, title, context, questions, at } = event;
         const asks = new Map(state.asks).set(askId, { askId, toolUseId, requestId, blocking, title, context, questions, openedAt: at, state: 'pending', cancelReason: null });
         store.setState({ asks });
-        opened.push(askId);
         break;
       }
       case 'maws.ask.answered':
@@ -169,8 +167,6 @@ export function applyAskEvents(appSessionId: AppSessionId, events: readonly Sess
       }
     }
   }
-  const { asks } = store.getState();
-  return opened.filter((askId) => asks.get(askId)?.state === 'pending');
 }
 
 // ---- the person's moves --------------------------------------------------------------------------------------------------

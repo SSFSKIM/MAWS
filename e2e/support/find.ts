@@ -1,10 +1,8 @@
 // The session find's scenes' shared reads (UX wave U3b, landing 2, M11; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-
 // transcript-rows-find.md, acceptance 16 to 18, 22 to 24 and 26): the bar and its count as drawn and spoken, the current
-// match's rectangle against everything that clips it (and a target's, before find brings it in), and the five transcript keys
-// fired in the product as a key fires them (an accelerator, which main sends only to the app page that holds the keyboard)
-// or as a pick from the menu (a click, which goes to the focused window's page and acts on its active session pane).
-// A scene's keys never reach the macOS menu (`./menu.ts`), so a key is its menu item clicked with the event an
-// accelerator gives; the harness's transcript has no menu and runs the same handler through `__maws_harness.key`.
+// match's rectangle against everything that clips it (and a target's, before find brings it in), and a transcript
+// row picked from the product's menu (a click, which goes to the focused window's page and acts on its active session
+// pane). The harness's transcript has no menu and runs the same handler through `__maws_harness.key`.
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 
 export type TranscriptKey = 'transcript.find' | 'transcript.findNext' | 'transcript.findPrevious' | 'transcript.previousPrompt' | 'transcript.nextPrompt';
@@ -177,35 +175,6 @@ export async function hiddenBefore(page: Page, target: string): Promise<string[]
 export const markedTexts = (page: Page, name: 'transcript-find' | 'transcript-find-current'): Promise<string[]> =>
   page.evaluate((n) => [...((CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get(n) ?? [])].map((range) => range.toString()), name);
 
-// ---- the five keys in the product ------------------------------------------------------------------------------------
-
-// The window's own page given the keyboard, as a person's click into the window does, and checked: main sends a key's
-// row only to the app page that holds the keyboard (M7's gate).
-export async function focusWindowPage(app: ElectronApplication): Promise<void> {
-  await app.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows().find((w) => w.isVisible()) ?? BrowserWindow.getAllWindows()[0];
-    win.focus();
-    win.webContents.focus();
-  });
-  await expect.poll(() => app.evaluate(({ BrowserWindow, webContents }) => {
-    const focused = webContents.getFocusedWebContents();
-    return focused !== null && BrowserWindow.getAllWindows().some((w) => w.webContents === focused);
-  }), { message: 'the window’s own page holds the keyboard (main sends a key’s transcript row only to it)' }).toBe(true);
-}
-
-// A transcript row fired as its key fires it: the menu item clicked with an accelerator's event, so main's gate decides
-// where it goes as for the real key (nowhere while a guest page or nothing holds the keyboard). The caller gives the
-// keyboard first (`focusWindowPage`, or a guest's focus for the case that asserts nothing happens).
-export async function pressTranscriptKey(app: ElectronApplication, id: TranscriptKey): Promise<void> {
-  const fired = await app.evaluate(({ Menu, BrowserWindow, webContents }, id) => {
-    const item = Menu.getApplicationMenu()?.getMenuItemById(id);
-    if (!item?.enabled) return false;
-    item.click({ triggeredByAccelerator: true }, BrowserWindow.getFocusedWindow() ?? undefined, webContents.getFocusedWebContents() ?? undefined);
-    return true;
-  }, id);
-  expect(fired, `the menu item ${id} exists and is enabled`).toBe(true);
-}
-
 // A transcript row picked from the menu with the pointer: a click (no accelerator), which goes to the focused window's
 // app page marked as picked and acts on the layout's active session pane wherever the focus sat.
 export async function pickTranscriptRow(app: ElectronApplication, id: TranscriptKey): Promise<void> {
@@ -216,46 +185,4 @@ export async function pickTranscriptRow(app: ElectronApplication, id: Transcript
     return true;
   }, id);
   expect(fired, `the menu item ${id} exists and is enabled`).toBe(true);
-}
-
-// ---- what a key moved ----------------------------------------------------------------------------------------------------
-
-// Every row frame that takes the prompt jump's tint (`data-tint`, set for about a second) from now on, counted in the page,
-// so a scene that asserts no jump came can read zero after the tint would have gone; `tintsSeen` answers the count.
-export async function watchTints(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const w = window as unknown as { __findTints?: { count: number; observer: MutationObserver } };
-    w.__findTints?.observer.disconnect();
-    const state = { count: 0, observer: new MutationObserver((records) => {
-      for (const record of records) if (record.target instanceof Element && record.target.hasAttribute('data-tint')) state.count += 1;
-    }) };
-    state.observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-tint'] });
-    w.__findTints = state;
-  });
-}
-export const tintsSeen = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __findTints?: { count: number } }).__findTints?.count ?? 0);
-
-// The pane's transcript list's offset (its scroller's scrollTop).
-export const listOffset = (pane: Locator): Promise<number> => pane.locator('[data-transcript-scroller]').first().evaluate((element) => element.scrollTop);
-
-// The active element, described (its tag, its role or name, and the region it stands in), for a focus assertion's message.
-export const activeElementOf = (page: Page): Promise<string> =>
-  page.evaluate(() => {
-    const active = document.activeElement;
-    if (active === null || active === document.body) return 'body';
-    const region = active.closest('[data-region]')?.getAttribute('data-region') ?? (active.closest('#region-panel') ? 'panel' : 'none');
-    return `${active.tagName.toLowerCase()}${active.getAttribute('aria-label') ? `[${active.getAttribute('aria-label')}]` : ''} in ${region}`;
-  });
-
-// No session pane draws a find bar, after the half second a key's row takes to reach the page and the bar's chunk to load
-// (a negative needs that wait; each scene follows its negatives with a positive case of the same path).
-export async function expectNoSessionBar(page: Page, message: string): Promise<void> {
-  await page.waitForTimeout(500);
-  await expect(page.locator('[data-region="main"] [data-transcript-find]'), message).toHaveCount(0);
-}
-
-// The app made the active one, as a person's click into its window makes it, for a launch that is not in the foreground
-// (a quiet group's): macOS gives no contents of an inactive app the keyboard, and main's gate reads which one holds it.
-export async function activateApp(app: ElectronApplication): Promise<void> {
-  await app.evaluate(({ app: electron }) => electron.focus({ steal: true }));
 }

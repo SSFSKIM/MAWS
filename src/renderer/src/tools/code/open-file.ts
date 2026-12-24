@@ -30,7 +30,7 @@
 // so the tab's read waits for it; an open the agent asked for never follows. The source is held in memory alone: nothing
 // of it reaches the layout or a tab's params (UC-14).
 import type { AppSessionId } from '@shared/graph/ids';
-import { clickTarget, normalizeLexically, resolveRelative } from '@shared/files/named';
+import { clickTarget, normalizeLexically } from '@shared/files/named';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { machineFor } from '../../ipc/machine';
 import { panelHost, shownSession } from '../../panel/host';
@@ -43,10 +43,9 @@ import { follow, type LinkSource } from './follow'; // UX wave U6b-4c
 import { fileKey, fileOfTab, FILES_TOOL_ID, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
 import { useViewer } from './viewer/viewer-store';
 
-// `normalizeLexically` and `resolveRelative` live in the rule of a file the transcript names (UX wave U6c, U6b-4c:
-// `src/shared/files/named.ts`), so the daemon's check reads a path, and resolves a Markdown file's relative link, as the
-// click does; exported here as before.
-export { normalizeLexically, resolveRelative };
+// `normalizeLexically` lives in the rule of a file the transcript names (UX wave U6c, U6b-4c: `src/shared/files/named.ts`),
+// so the daemon's check reads a path as the click does; exported here as before.
+export { normalizeLexically };
 
 export interface OpenFileOptions {
   main?: boolean; // ⌘-click: in the main area, a tab of Files that holds the file moved there
@@ -236,7 +235,7 @@ export function resetKeptOpens(): void {
 
 // The session a turn belongs to, for a call outside a click: the transcript store key whose state holds the turn, the
 // session's own (`<appSessionId>`) or a child agent's (`<appSessionId>:<agentId>`), when the session is known.
-export function sessionOfTurn(turnId: TurnId): AppSessionId | null {
+function sessionOfTurn(turnId: TurnId): AppSessionId | null {
   const { entries } = useTranscriptStore.getState();
   const { records } = useSessions.getState();
   for (const key of Object.keys(entries)) {

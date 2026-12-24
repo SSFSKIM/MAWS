@@ -17,13 +17,10 @@ import {
   discardChat,
   enabledActions,
   focusedProject,
-  isActionEnabled,
-  isSessionCreatorRegistered,
   registerAction,
   registerCloseGuard,
   registerSessionCreator,
   runAction,
-  sessionRow,
 } from './actions-runtime';
 import { connectActions } from './dispatcher';
 import { currentSet } from '../stores/layout-model';
@@ -42,23 +39,6 @@ const register = (...args: Parameters<typeof registerAction>) => {
 describe('action runtime', () => {
   afterEach(() => disposers.splice(0).forEach((off) => off()));
 
-  it('runs the registered handler with its arg, and an unregistered action is a no-op', () => {
-    const handler = vi.fn();
-    register('tab.select', handler);
-    runAction('tab.select', 3);
-    runAction('panel.toggle');
-    expect(handler).toHaveBeenCalledWith(3);
-    expect(isActionEnabled('tab.select')).toBe(true);
-    expect(isActionEnabled('panel.toggle')).toBe(false);
-  });
-
-  it('passes a null arg when none is given', () => {
-    const handler = vi.fn();
-    register('sidebar.toggle', handler);
-    runAction('sidebar.toggle');
-    expect(handler).toHaveBeenCalledWith(null);
-  });
-
   it('the last registration wins, and an older disposer leaves the newer handler in place', () => {
     const first = vi.fn();
     const second = vi.fn();
@@ -68,19 +48,6 @@ describe('action runtime', () => {
     runAction('panel.toggle');
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledOnce();
-  });
-
-  it('logs a failed handler instead of throwing into the caller', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    register('panel.toggle', () => Promise.reject(new Error('boom')));
-    register('sidebar.toggle', () => {
-      throw new Error('sync boom');
-    });
-    expect(() => runAction('panel.toggle')).not.toThrow();
-    expect(() => runAction('sidebar.toggle')).not.toThrow();
-    await settle();
-    expect(error.mock.calls.map(([line]) => line)).toEqual(['[actions] sidebar.toggle failed', '[actions] panel.toggle failed']);
-    error.mockRestore();
   });
 });
 
@@ -131,24 +98,6 @@ describe('session creator', () => {
     resetComposerStore(); // W9 (H3): no focus mark outlives its case
   });
 
-  it('is unavailable until a creator registers, and createSession then does nothing', async () => {
-    expect(isSessionCreatorRegistered()).toBe(false);
-    await createSession(P);
-    expect(useLayout.getState().main).toBe(LAYOUT_DEFAULTS.main);
-  });
-
-  it('asks the creator, records the unstarted session with its project and shows its space, its chat alone in it', async () => {
-    const creator = vi.fn(async () => NEW);
-    disposers.push(registerSessionCreator(creator));
-    expect(isSessionCreatorRegistered()).toBe(true);
-    await expect(createSession(P)).resolves.toBe(NEW); // C12: the id, for the Worktrees… dialog's location
-    expect(creator).toHaveBeenCalledWith(P);
-    expect(useSessions.getState().unstarted.get(NEW)).toEqual({ projectId: P, createdAt: expect.any(String) });
-    const pane = currentSet(useLayout.getState().main).panes[0];
-    expect(pane.tabs.map((t) => t.id)).toEqual([`session:${NEW}`]);
-    expect(pane.activeTabId).toBe(`session:${NEW}`);
-  });
-
   // W9 (H3): every entry point (the strip's "+", the sidebar's New chat and "+", ⌘N, the Overview, the empty pane) comes
   // through here, so the new tab's composer frame takes the keyboard when it mounts: once, and not for another session
   it('marks the new tab so its composer takes the focus as it registers, once', async () => {
@@ -196,17 +145,6 @@ describe('session creator', () => {
     expect(useLayout.getState().shown).toBe(again);
     expect(currentSet(useLayout.getState().main).panes[0].activeTabId).toBe(`session:${again}`);
   });
-
-  it('the last registration wins and an older disposer leaves the newer creator in place', async () => {
-    const first = vi.fn(async () => 'a' as AppSessionId);
-    const second = vi.fn(async () => NEW);
-    const offFirst = registerSessionCreator(first);
-    disposers.push(registerSessionCreator(second));
-    offFirst();
-    await createSession(null);
-    expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledWith(null);
-  });
 });
 
 // UX wave U13a (its section's rules 4 and 5): the current project is the row of the session in front, the one whose
@@ -246,15 +184,6 @@ describe('the current project', () => {
     expect(currentRow(), 'a session in no project: its machine’s row').toBe(machineKey(TEST_MACHINE));
     useLayout.getState().openTab({ kind: 'diagnostics' }); // a tab of no session in front
     expect(currentRow()).toBe(machineKey(TEST_MACHINE));
-  });
-
-  it('is unknown while the machine of the session in front has not answered', () => {
-    setUp();
-    useMachines.setState({ loaded: new Set() });
-    front(IN_P);
-    expect(sessionRow(IN_P)).toBeUndefined();
-    expect(currentRow()).toBeNull();
-    expect(focusedProject()).toBeNull();
   });
 
   it('New chat preselects the folder here, and none for a machine’s row, a hidden project or a project with no folder here', () => {

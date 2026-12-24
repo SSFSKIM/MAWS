@@ -114,7 +114,7 @@ export function loadTranscriptFixture(name: string): TranscriptRecord[] {
 // in X8 row format under test/fixtures/transcript/ and X1 event lists under test/fixtures/transcript/events/
 // (C4's TRANSCRIPT_FIXTURE_DIR above is test/fixtures/transcripts/, a different directory).
 
-export const SYNTHETIC_TRANSCRIPT_DIR = join(TEST_FIXTURE_DIR, 'transcript');
+const SYNTHETIC_TRANSCRIPT_DIR = join(TEST_FIXTURE_DIR, 'transcript');
 
 export function listSyntheticJournals(): string[] {
   return readdirSync(SYNTHETIC_TRANSCRIPT_DIR)

@@ -163,7 +163,7 @@ export interface ScheduledRow {
 
 export const PROMPT_COLUMNS = 80; // the TUI's cut
 
-export function promptLine(prompt: string): string {
+function promptLine(prompt: string): string {
   const first = prompt.split('\n', 1)[0]!.trimEnd();
   const chars = Array.from(first);
   return chars.length > PROMPT_COLUMNS ? `${chars.slice(0, PROMPT_COLUMNS - 1).join('')}…` : first;

@@ -181,7 +181,7 @@ describe('the handover and the park', () => {
 // whose front forwards them to the host that raised each request: the draining host while it drains, a successor for its
 // own; one whose raising host is gone is answered host_unavailable at once and is no need (nothing woken, held or
 // launched). The front admits these names from main's local link; the remote endpoint offers only a pane's answer, as an
-// act whose `host.op` goes by the same route (UX wave U9; test/endpoint/drain-replies.test.ts).
+// act whose `host.op` goes by the same route (UX wave U9).
 describe('the completions of the old host’s calls', () => {
   const PANE = (requestId: string) => ({ appSessionId: 'app-1', requestId, pane: 'terminal', target: null, line: null });
   const ANSWER = (requestId: string) => ({ appSessionId: 'app-1', requestId, result: { ok: false, error: 'closed' } });

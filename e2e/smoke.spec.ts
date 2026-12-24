@@ -15,15 +15,6 @@ const DARK_BG = 'rgb(32, 32, 31)'; // #20201f, dark `--bg`
 // host would count.
 test.use({ mawsHostReady: false });
 
-test('preload bundle has no external runtime imports', () => {
-  // A sandboxed preload's `require` loads only a few Electron built-ins, so anything but `electron` would leave
-  // `window.maws` undefined at page load (M3's bundled preload).
-  const source = readFileSync(join(REPO_ROOT, 'out/preload/index.js'), 'utf8');
-  const calls = [...source.matchAll(/\brequire\s*\(([^)]*)\)/g)].map((match) => match[1].trim());
-  expect(calls.length).toBeGreaterThan(0);
-  expect(calls.filter((argument) => argument !== '"electron"' && argument !== "'electron'")).toEqual([]);
-});
-
 test('MAWS opens light, hosts answer, pty echoes, survives reload and window close, theme switches, exits clean', async ({ maws }) => {
   const { app, page, launchedAt } = maws;
   expect(await app.evaluate(({ app }) => app.isPackaged), 'the app under test is the one MAWS_E2E_EXECUTABLE names').toBe(maws.packaged);

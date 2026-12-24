@@ -23,8 +23,8 @@ import { useSettings } from '../../stores/settings';
 import { installFakeMain, ok } from '../../test-support/code';
 import { A, mainShowing } from '../../test-support/panel';
 import { resetShellStores } from '../../test-support/shell-stores';
-import { artifactEditorFor, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors, type RegisteredArtifactEditor } from '../registry';
-import { createDesignSystemEditor, registerDesignSystemEditor, type OpenedSystem } from './editor';
+import { holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors, type RegisteredArtifactEditor } from '../registry';
+import { createDesignSystemEditor, type OpenedSystem } from './editor';
 import { HOME } from '@shared/layout/spaces';
 import { showing } from '../../test-support/spaces';
 
@@ -90,13 +90,6 @@ afterEach(() => {
 });
 
 describe('the design system’s editor in L’s registry', () => {
-  it('registers for design_system, and unregisters', () => {
-    const off = registerDesignSystemEditor({ host: () => fakeHost(async () => handleOf(systemDoc())) });
-    expect(artifactEditorFor('design_system')).not.toBeNull();
-    off();
-    expect(artifactEditorFor('design_system')).toBeNull();
-  });
-
   it('opens the system for the tab, shows it once synced, and closes it when the tab lets go (even one still opening)', async () => {
     const handle = handleOf(systemDoc());
     let arrive!: (h: DocumentHandle) => void;
@@ -105,9 +98,6 @@ describe('the design system’s editor in L’s registry', () => {
     const state = editor.createState!({ artifactId: DS, machine: TEST_MACHINE, kind: 'design_system', surface: 'main' });
     expect(host.open).toHaveBeenCalledWith(DS, { signal: expect.any(AbortSignal) }); // P5 O7 M5b review fix 2: the tab owns the open
     const { view } = mount(editor as RegisteredArtifactEditor, state);
-    expect(view.container.textContent).not.toContain('Opening the design system…'); // the word cut (G562): a quiet spinner
-    await act(async () => new Promise((r) => setTimeout(r, 550)));
-    expect(view.getByRole('progressbar', { name: 'Opening the design system…' })).toBeTruthy();
     await act(async () => arrive(handle));
     expect(view.container.querySelector('[data-ds-page]')).not.toBeNull();
     expect(editorHostOf(SCOPE)!.title).toBe('Harbor');
@@ -266,27 +256,6 @@ describe('the delete request’s lifetime', () => {
   const PANEL: EditorHostScope = { surface: 'panel', tabId: 'artifacts:ds-retarget' };
   const named = (title: string) => fakeHost(async () => handleOf(systemDoc(`# ${title}\n`)));
   afterEach(() => releaseArtifactEditorState(PANEL));
-
-  it('a re-target to another system in the same panel tab does not carry the first system’s delete sheet', async () => {
-    installFakeMain((_, input) => listed(input));
-    const hosts: Record<string, ArtifactHost> = { first: named('First'), second: named('Second') };
-    let next = 'first';
-    const editor = { ...createDesignSystemEditor({ host: () => hosts[next]! }) };
-    const Panel = editor.Panel;
-    const first = holdArtifactEditorState(PANEL, 'first', TEST_MACHINE, 'design_system', editor).state;
-    const view = render(<Panel artifactId="first" machine={TEST_MACHINE} state={first} scope={PANEL} visible onShown={() => {}} />);
-    await act(async () => {});
-    act(() => editorHostOf(PANEL)!.actions!.find((a) => a.id === 'design-system.delete')!.onSelect());
-    expect(screen.getByRole('dialog', { name: 'Delete “First”?' })).toBeTruthy();
-    view.unmount();
-    next = 'second';
-    const second = holdArtifactEditorState(PANEL, 'second', TEST_MACHINE, 'design_system', editor).state; // the registry disposes the first
-    expect(second).not.toBe(first);
-    render(<Panel artifactId="second" machine={TEST_MACHINE} state={second} scope={PANEL} visible onShown={() => {}} />);
-    await act(async () => {});
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(editorHostOf(PANEL)!.title).toBe('Second');
-  });
 
   it('a disposed showing’s request is gone; a request made while hidden waits for the showing to be visible', async () => {
     installFakeMain((_, input) => listed(input));

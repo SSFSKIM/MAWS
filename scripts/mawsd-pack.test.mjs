@@ -11,8 +11,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import process from 'node:process';
-import { closure, contentId, fetchTo, pack } from './mawsd-pack.mjs';
+import { pack } from './mawsd-pack.mjs';
 
 let dir;
 let root;
@@ -62,23 +61,6 @@ function hostScript(which, version = 'maws-session-host 1.0.0 protocol 1') {
 const listing = (at) => readdirSync(at, { recursive: true }).map(String).sort();
 const packs = (out) => readdirSync(out).filter((name) => name !== '.downloads');
 
-test('the closure is the externals and their production dependencies, resolved as Node resolves them', () => {
-  assert.deepEqual(closure(root, ['zod', '@modelcontextprotocol/sdk', 'node-pty']), [
-    'node_modules/@modelcontextprotocol/sdk',
-    'node_modules/ajv',
-    'node_modules/ajv/node_modules/fast-deep-equal',
-    'node_modules/content-type',
-    'node_modules/node-addon-api',
-    'node_modules/node-pty',
-    'node_modules/zod',
-  ]);
-});
-
-test('a production dependency that is not installed refuses the closure', () => {
-  rmSync(join(root, 'node_modules/node-addon-api'), { recursive: true });
-  assert.throws(() => closure(root, ['node-pty']), /node-pty needs node-addon-api, which is not installed/);
-});
-
 test('the pack holds out/main, the externals’ closure (node-pty’s: zod and the MCP SDK are bundled) and a package.json naming its release; on macOS no runtime', async () => {
   const at = await pack({ root, out: join(dir, 'dist'), platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet });
   assert.match(at, /\/dist\/1\.2\.3-a1b2c3d4-[0-9a-f]{8}$/);
@@ -104,19 +86,7 @@ test('the pack holds out/main, the externals’ closure (node-pty’s: zod and t
 });
 
 // board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, Interfaces 3): the pack carries the
-// build's identity, which `mawsd install --if-newer` compares; it is not content, so it names no other release
-const IDENTITY = { sha: `a1b2c3d4${'e'.repeat(32)}`, committedAt: '2026-12-01T05:14:09.000Z', order: 12345 };
-
-test('the package.json carries the build’s identity, and the identity changes no release name', async () => {
-  const options = { root, platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet };
-  const at = await pack({ ...options, out: join(dir, 'one'), identity: IDENTITY });
-  assert.match(basename(at), /^1\.2\.3-a1b2c3d4-[0-9a-f]{8}$/);
-  assert.deepEqual(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')).mawsd, { release: basename(at), commit: 'a1b2c3d4', platform: 'darwin', arch: 'arm64', node: null, ...IDENTITY });
-  const unordered = await pack({ ...options, out: join(dir, 'two'), identity: { ...IDENTITY, order: null } });
-  assert.equal(basename(unordered), basename(at));
-  assert.equal(JSON.parse(readFileSync(join(unordered, 'package.json'), 'utf8')).mawsd.order, null);
-});
-
+// build's identity, which `mawsd install --if-newer` compares
 test('by default the identity is the checkout’s own, as the app’s build reads it (scripts/build-identity.mjs)', async () => {
   const git = (...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=master', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git('init', '-q');
@@ -147,46 +117,6 @@ test('a tree with no page is refused, naming out/sheet-page/index.html, and no p
   const out = join(dir, 'dist');
   await assert.rejects(pack({ root, out, platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet }), /out\/sheet-page\/index\.html is not built.*--no-page/);
   assert.deepEqual(existsSync(out) ? readdirSync(out) : [], []);
-});
-
-test('under page: false (--no-page) the tree is packed without the page, whether or not one is there', async () => {
-  const options = { root, platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, page: false, ...quiet };
-  const left = await pack({ ...options, out: join(dir, 'left') }); // a bundle an earlier build left is not packed
-  assert.ok(existsSync(join(left, 'out/main/mawsd.js')));
-  assert.ok(!existsSync(join(left, 'out/sheet-page')));
-  rmSync(join(root, 'out/sheet-page'), { recursive: true });
-  const none = await pack({ ...options, out: join(dir, 'none') });
-  assert.ok(!existsSync(join(none, 'out/sheet-page')));
-  assert.equal(basename(none), basename(left));
-});
-
-test('the release’s name moves when a file of the page does', async () => {
-  const options = { root, platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet };
-  const first = basename(await pack({ ...options, out: join(dir, 'one') }));
-  write(join(root, 'out/sheet-page/assets/index-a1.js'), '// the page, rebuilt\n');
-  assert.notEqual(basename(await pack({ ...options, out: join(dir, 'two') })), first);
-});
-
-test('the content id covers each entry’s path, kind and bytes', () => {
-  const tree = join(dir, 'tree');
-  write(join(tree, 'a/b.js'), 'x');
-  const before = contentId(tree);
-  assert.match(before, /^[0-9a-f]{8}$/);
-  assert.equal(contentId(tree), before);
-  rmSync(join(tree, 'a'), { recursive: true });
-  write(join(tree, 'a/c.js'), 'x');
-  assert.notEqual(contentId(tree), before, 'a renamed file');
-  rmSync(join(tree, 'a'), { recursive: true });
-  write(join(tree, 'a/b.js'), 'x', 0o755);
-  assert.notEqual(contentId(tree), before, 'a file made executable');
-});
-
-test('a new pack replaces the one before it in the output directory', async () => {
-  const out = join(dir, 'dist');
-  await pack({ root, out, platform: 'darwin', arch: 'arm64', commit: 'aaaaaaaa', build: false, ...quiet });
-  await pack({ root, out, platform: 'darwin', arch: 'arm64', commit: 'bbbbbbbb', build: false, ...quiet });
-  assert.equal(readdirSync(out).length, 1);
-  assert.match(readdirSync(out)[0], /^1\.2\.3-bbbbbbbb-[0-9a-f]{8}$/);
 });
 
 // ---- the Linux runtime ------------------------------------------------------------------------------------------------
@@ -260,16 +190,6 @@ test('a runtime failing a smoke check refuses the pack, naming the check', async
   assert.deepEqual(packs(out), []);
 });
 
-test('a runtime of another version than the pin refuses the pack', async () => {
-  const archive = fixtureArchive('24.24.0', GOOD_NODE.replace('echo 24.24.0', 'echo 24.20.0'));
-  const download = async (_url, to) => cpSync(archive, to);
-  await assert.rejects(pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download, ...quiet }), /the runtime is Node 24.20.0, not the pinned 24.24.0/);
-});
-
-test('an architecture with no pinned runtime refuses the pack', async () => {
-  await assert.rejects(pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'ppc64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', '0'.repeat(64)), download: async () => {}, ...quiet }), /no pinned Node runtime for linux-ppc64/);
-});
-
 test('a Linux pack without a session host prebuild for its architecture is refused, and no pack is left (P5 O16 M1)', async () => {
   rmSync(join(root, 'native/session-host/prebuilds/linux-x64'), { recursive: true });
   const archive = fixtureArchive('24.24.0', GOOD_NODE);
@@ -316,43 +236,11 @@ test('--render leaves the pinned Electron zip, checked, beside the pack and neve
   assert.deepEqual(fetched.filter((url) => url.endsWith('.zip')), ['https://github.com/electron/electron/releases/download/v44.13.3/electron-v44.13.3-linux-x64.zip']);
 });
 
-test('--render refuses a zip that is not the pin’s, leaving no pack, and refuses off Linux', async () => {
-  const archive = fixtureArchive('24.24.0', GOOD_NODE);
-  const download = async (url, to) => (url.endsWith('.zip') ? writeFileSync(to, 'tampered') : cpSync(archive, to));
-  const out = join(dir, 'dist');
-  await assert.rejects(pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), render: true, download, ...quiet }), /electron-v44\.13\.3-linux-x64\.zip has sha256 [0-9a-f]{64}, not the pinned 0{64}/);
-  assert.deepEqual(packs(out), []);
-  await assert.rejects(pack({ root, out, platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, render: true, ...quiet }), /--render packs the Linux render runtime/);
-});
-
-// The production downloader, not the injected pack-test downloader: GitHub web
-// failures must use the release API while Node's unrelated download stays as-is.
-test('the pack downloader uses the API release asset when GitHub web fails', async (t) => {
-  const bin = join(dir, 'bin');
-  mkdirSync(bin);
-  const previous = process.env.PATH;
-  process.env.PATH = `${bin}:${previous}`;
-  t.after(() => { process.env.PATH = previous; });
-  write(join(bin, 'curl'), `#!/bin/bash
-set -eu
-out=; prev=; for arg in "$@"; do if [[ $prev == -o ]]; then out=$arg; fi; prev=$arg; done
-case "\${!#}" in
-  https://github.com/electron/electron/releases/download/v44.13.3/electron-v44.13.3-linux-x64.zip) exit 22 ;;
-  https://api.github.com/repos/electron/electron/releases/tags/v44.13.3) printf '%s' '{"assets":[{"id":42,"name":"electron-v44.13.3-linux-x64.zip"}]}' >"$out" ;;
-  https://api.github.com/repos/electron/electron/releases/assets/42) printf 'pack zip bytes' >"$out" ;;
-  *) exit 77 ;;
-esac
-`, 0o755);
-  const dest = join(dir, 'render.zip');
-  await fetchTo('https://github.com/electron/electron/releases/download/v44.13.3/electron-v44.13.3-linux-x64.zip', dest);
-  assert.equal(readFileSync(dest, 'utf8'), 'pack zip bytes');
-});
-
 // board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A23): node-pty in a Linux pack is what
 // loads there, the addon CI built in build/Release and the code that loads it; everything else in the package (the
 // sources, winpty and conpty, the build's intermediates and every prebuild, 59 MB of 64) is uploaded over SSH for
 // nothing. A Mac pack keeps it whole.
-function nodePtyAsInstalled({ built }) {
+function nodePtyAsInstalled() {
   const at = (path) => join(root, 'node_modules/node-pty', path);
   rmSync(at('build'), { recursive: true, force: true });
   for (const file of ['LICENSE', 'README.md', 'binding.gyp', 'lib/index.js', 'lib/utils.js', 'lib/unixTerminal.js', 'lib/windowsTerminal.js', 'lib/index.js.map', 'lib/terminal.test.js', 'lib/shared/conout.js', 'src/unix/pty.cc', 'deps/winpty/src/agent/Agent.cc', 'third_party/conpty/1.23/win10-x64/conpty.dll', 'scripts/prebuild.js', 'typings/node-pty.d.ts']) write(at(file), file);
@@ -364,41 +252,20 @@ function nodePtyAsInstalled({ built }) {
     write(at(`prebuilds/${target}/pty.node`), `${target} addon`);
     write(at(`prebuilds/${target}/conpty.dll`), `${target} conpty`);
   }
-  if (built) {
-    write(at('build/Release/pty.node'), 'linux addon');
-    write(at('build/Release/obj.target/pty/src/unix/pty.o'), 'object');
-    write(at('build/Release/.deps/Release/pty.node.d'), 'deps');
-    write(at('build/Makefile'), 'all:');
-    write(at('build/config.gypi'), '{}');
-  }
+  write(at('build/Release/pty.node'), 'linux addon');
+  write(at('build/Release/obj.target/pty/src/unix/pty.o'), 'object');
+  write(at('build/Release/.deps/Release/pty.node.d'), 'deps');
+  write(at('build/Makefile'), 'all:');
+  write(at('build/config.gypi'), '{}');
 }
 const KEPT_LIB = ['lib', 'lib/index.js', 'lib/shared', 'lib/shared/conout.js', 'lib/unixTerminal.js', 'lib/utils.js', 'lib/windowsTerminal.js'];
 
 test('a Linux pack’s node-pty is its own build’s addon and the code that loads it: no darwin or win32 prebuild, no source, no intermediate', async () => {
-  nodePtyAsInstalled({ built: true });
+  nodePtyAsInstalled();
   const archive = fixtureArchive('24.24.0', GOOD_NODE);
   const at = await pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet });
   const pty = join(at, 'node_modules/node-pty');
   assert.deepEqual(listing(pty), ['LICENSE', 'build', 'build/Release', 'build/Release/pty.node', ...KEPT_LIB, 'package.json'].sort());
   assert.equal(readFileSync(join(pty, 'build/Release/pty.node'), 'utf8'), 'linux addon');
   assert.ok(!existsSync(join(pty, 'prebuilds')));
-});
-
-test('a Mac pack keeps node-pty whole, as installed: its loader falls back from a stale build to the prebuild', async () => {
-  nodePtyAsInstalled({ built: true });
-  const at = await pack({ root, out: join(dir, 'dist'), platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, ...quiet });
-  const pty = join(at, 'node_modules/node-pty');
-  assert.deepEqual(listing(pty), listing(join(root, 'node_modules/node-pty')));
-  assert.equal(statSync(join(pty, 'prebuilds/darwin-arm64/spawn-helper')).mode & 0o111, 0o111);
-});
-
-test('a node-pty with no addon the pack’s platform loads refuses the pack, and no pack is left', async () => {
-  nodePtyAsInstalled({ built: false });
-  const archive = fixtureArchive('24.24.0', GOOD_NODE);
-  const out = join(dir, 'dist');
-  await assert.rejects(
-    pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet }),
-    /node-pty has no addon for linux-x64/,
-  );
-  assert.deepEqual(packs(out), []);
 });

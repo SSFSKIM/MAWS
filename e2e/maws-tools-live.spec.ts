@@ -1,9 +1,9 @@
 // E1's live sitting (docs/doperpowers/plans/2026-10-05-e1-tool-server.md, M5; P1 spec §9 E1): the product app, built
 // as MAWS ships it, with the installed Claude Code (never patched, D-1) under a scratch CLAUDE_CONFIG_DIR under /tmp
 // (`settings.json` `{}`, a `.claude.json` that trusts the scratch repository), through ClaudeUsage's relay, on Haiku in
-// default permission mode. M2's prompts run in a session each, the async one asking for a foreground command so its
-// answer folds into the running turn. Board ticket 848 retired `send_file`: its session and step are gone, G1's check of
-// the init moved to the blocking ask's session, and the init lists no `send_file`. The tool-choice plan's M6 (board
+// default permission mode, a session each: M2's blocking ask, whose session also carries G1's check of the init (board
+// ticket 848 retired `send_file`, which it does not list). The async ask answered in its row and show_pane are
+// e2e/maws-tools.spec.ts's, over the recorded sessions. The tool-choice plan's M6 (board
 // tickets 421 and 420, docs/doperpowers/plans/2026-11-23-tool-choice.md) adds two sessions, each in the permission mode a
 // new chat has (auto): one with Question "Default", whose set lists no `ask`, so the engine's built-in AskUserQuestion
 // asks and is answered in its call's row; one with MAWS's ask, told only of a question it can work past, which passes
@@ -21,7 +21,6 @@
 // In the gate it is the live group e2e:tools-live (`ci-gate.sh --live`), its cap and its directory under test-results/
 // in its script.
 import { addressed } from './support/address';
-import { surface } from './support/shell';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
@@ -34,7 +33,6 @@ import type { JournalRow } from '@shared/wire/journal';
 import type { AskQuestion } from '@shared/maws/tools';
 import type { MawsToolSet } from '@shared/maws/tool-set';
 import type { PermissionMode } from '@shared/graph/enums';
-import { TOOL_ERRORS } from '../src/shared/maws/tools';
 import { FULL_MAWS_TOOL_SET } from '../src/shared/maws/tool-set';
 import { launchDefaults } from '../src/shared/composer/launch-defaults';
 import { RELAY_URL } from '../src/engine-host/launch';
@@ -59,9 +57,6 @@ const TURN_MS = 300_000;
 const PROMPTS = {
   blocking:
     'Use the maws ask tool (blocking) to ask me five questions, with these ids and modalities: q1 choice single with options Red, Green, Blue ("Which colour?"); q2 choice multi with options Mon, Tue, Wed ("Which days?"); q3 text ("What should the title be?"); q4 folder ("Which folder holds the assets?"); q5 repository ("Which repository is this for?"). Then reply with one line per question: id, then the answer or SKIPPED or DECIDE.',
-  // M2's async prompt, asking for the command in the foreground so the answer folds into the running turn (Surprises)
-  async: 'Use the maws ask tool with blocking false to ask me one choice question with id q1 and options Yes, No ("Proceed?"). Then, without waiting, run the Bash command `sleep 15; echo WAITED` in the foreground, never in the background, and report its output. When my answer arrives, reply with ANSWER: followed by it.',
-  showPane: 'Call the maws show_pane tool three times: first with pane "terminal", then with pane "artifact" and target "none", then with pane "nope". Reply with one line per call: the pane name and the result status or error text.', // P3-L M6b: E2's `deliverable` pane renamed
   // the tool-choice plan's M6: a session whose question tool is the engine's own (no `ask` listed)
   engineQuestion: 'Use your AskUserQuestion tool to ask me one question, "Proceed?", with the options Yes and No. When I have answered, reply with ANSWER: followed by my answer.',
   // ... and one with MAWS's ask, told of a question it can work past and nothing of `blocking`
@@ -249,7 +244,7 @@ const sectionFor = (sheet: Locator, question: AskQuestion) => sheet.locator(`sec
 
 // ---- the sitting -----------------------------------------------------------------------------------------------------
 
-test('the live sitting: a blocking ask, an async ask folded into its turn, show_pane, the engine’s question under Question Default, an ask that keeps working', async () => {
+test('the live sitting: a blocking ask, the engine’s question under Question Default, an ask that keeps working', async () => {
   mkdirSync(EVIDENCE, { recursive: true });
   let relay = relaySkipReason(RELAY_URL);
   if (relay !== null) {
@@ -260,7 +255,7 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
   const engine = installedEngine();
   expect(engine.version).toMatch(/^\d+\.\d+\.\d+$/);
   const before = a15();
-  const sc = scratch(['E1 sitting: blocking ask', 'E1 sitting: async ask', 'E1 sitting: show_pane', 'E1 sitting: Question Default', 'E1 sitting: ask and keep working']);
+  const sc = scratch(['E1 sitting: blocking ask', 'E1 sitting: Question Default', 'E1 sitting: ask and keep working']);
   const openLog = join(sc.root, 'open.txt');
   note(`E1 live sitting (M5), ${new Date().toISOString()}`);
   note(`engine: ${engine.bin.replace(homedir(), '~')} (${engine.version}), unmodified, through ClaudeUsage's relay ${RELAY_URL} (GET /api/hello 200), Haiku, default permission mode, the sitting's cap US$${CAP_USD} (MAWS_E1_LIVE_MAX_USD), each session launched with what is left of it as maxBudgetUsd`);
@@ -286,7 +281,7 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
         return ids.every((id) => id !== '');
       }, { timeout: 30_000 })
       .toBe(true);
-    const [blockingId, asyncId, showPaneId, engineQuestionId, keepWorkingId] = ids as [string, string, string, string, string];
+    const [blockingId, engineQuestionId, keepWorkingId] = ids as [string, string, string];
 
     await test.step('2 a blocking ask: the init lists the maws tools without send_file; the capsule with its form in its row, five modalities, no sheet opened, the attention item, Submit, the reply', async () => {
       const session = await begin(s, 'blocking ask', blockingId, PROMPTS.blocking);
@@ -371,82 +366,10 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
       await end(s, session, before);
     });
 
-    await test.step('3 an async ask: acknowledged at once, answered while the foreground command runs, folded into the turn', async () => {
-      const session = await begin(s, 'async ask', asyncId, PROMPTS.async);
-      await drive(s, session, 'the async ask', async () => ofKind(await s.events(session.id), 'maws.ask.opened').length > 0);
-      const [opened] = ofKind(await s.events(session.id), 'maws.ask.opened');
-      expect(opened!.blocking).toBe(false);
-      const capsule = capsuleOf(s);
-      await expect(capsule).toHaveAttribute('data-ask-state', 'asked');
-      await expect(capsule.locator('[data-ask-chip]')).toHaveText('Asked, answer when ready');
-      // the model keeps working: its Bash call starts, then the answer goes from the row's form while it runs
-      await drive(s, session, 'the Bash call', async () => ofKind(await s.events(session.id), 'tool.use').some((e) => e.toolName === 'Bash'));
-      await page.waitForTimeout(2_000);
-      const form = formOf(s);
-      await expect(form).toHaveAttribute('data-hover-ask', opened!.askId);
-      await form.getByRole('radio', { name: 'Yes' }).click();
-      await clearToasts(page);
-      await form.getByRole('button', { name: 'Submit', exact: true }).click();
-      await drive(s, session, 'the reply', async () => ofKind(await s.events(session.id), 'maws.ask.answered').length > 0 && (await idleNow(s, session.id)));
-      await expect(capsule).toHaveAttribute('data-ask-state', 'answered');
-      const rows = journal(session.journalPath);
-      const steer = rows.find((r) => r.direction === 'out' && (r.frame as { type?: string; priority?: string }).type === 'user' && (r.frame as { priority?: string }).priority === 'next');
-      expect(((steer!.frame as { message: { content: string } }).message.content)).toMatch(new RegExp(`^\\[MAWS ask ${opened!.askId}\\]`));
-      const results = mainResults(rows);
-      const firstResult = results[0]!;
-      const folded = results.length === 1 && steer!.seq < firstResult.seq;
-      const replies = mainTurnsEnded(await s.events(session.id)).map((t) => t.resultText ?? '');
-      // the tool's acknowledgement, written before the answer's steer
-      const askCall = mcpCalls(rows).find((c) => c.name === 'ask')!;
-      expect(JSON.parse(resultText(mcpResultOf(rows, askCall.requestId)!))).toEqual({ status: 'asked', askId: opened!.askId });
-      const ack = rows.find((r) => r.direction === 'out' && (r.frame as { type?: string; response?: { request_id?: string } }).type === 'control_response' && (r.frame as { response: { request_id: string } }).response.request_id === askCall.requestId)!;
-      expect(ack.seq, 'the acknowledgement before the answer').toBeLessThan(steer!.seq);
-      // the answer's steer written inside the Bash call's span: after its tool_use, before its tool_result
-      const blocks = (r: (typeof rows)[number]) => (((r.frame as Frame).message as { content?: unknown } | undefined)?.content ?? []) as { type?: string; id?: string; name?: string; tool_use_id?: string }[];
-      const bashUse = rows.find((r) => r.direction === 'in' && (r.frame as Frame).type === 'assistant' && Array.isArray(blocks(r)) && blocks(r).some((b) => b.type === 'tool_use' && b.name === 'Bash'));
-      const bashId = bashUse && blocks(bashUse).find((b) => b.type === 'tool_use' && b.name === 'Bash')!.id;
-      const bashResult = rows.find((r) => r.direction === 'in' && (r.frame as Frame).type === 'user' && Array.isArray(blocks(r)) && blocks(r).some((b) => b.type === 'tool_result' && b.tool_use_id === bashId));
-      const duringBash = bashUse !== undefined && bashResult !== undefined && bashUse.seq < steer!.seq && steer!.seq < bashResult.seq;
-      note(`G4: maws.ask.opened blocking false; the acknowledgement {status: "asked", askId} written at seq ${ack.seq}, before the answer's steer; the capsule read "Asked, answer when ready"; the steer (priority next, seq ${steer!.seq}) ${duringBash ? `went while Bash ran (its tool_use at seq ${bashUse!.seq}, its result at seq ${bashResult!.seq})` : `did not land inside Bash's span (tool_use seq ${bashUse?.seq ?? 'none'}, result seq ${bashResult?.seq ?? 'none'})`}, and ${folded ? `folded into the running turn (one main result, seq ${firstResult.seq})` : `did not fold: ${results.length} main results at seqs ${JSON.stringify(results.map((r) => r.seq))}`}; replies ${JSON.stringify(replies)}`);
-      expect.soft(duringBash, 'the answer went from the row’s form while Bash ran').toBe(true);
-      // the steer names a pick by its place, `option <k>`, never by its label (board ticket 711, `picksOf` in src/shared/maws/ask.ts):
-      // the model may report the answer as the place it read or as the label it maps to
-      expect(replies.some((r) => /ANSWER:\s*(?:"?Yes\b|option 1\b)/i.test(r)), `the answer reached the model\n${replies.join('\n---\n')}`).toBe(true);
-      expect.soft(folded, 'the answer folded into the running turn').toBe(true);
-      await end(s, session, before);
-    });
-
-    // E2 landed the Deliverables tool after E1's sitting, so the pane exists and target "none" names nothing (the replay
-    // spec's expectation, maws-tools.spec.ts); E1's build answered "not available in this build". P3-L M6b: the
-    // `artifact` pane and the Artifacts tool. UX wave U6d (O-44): the pane is retired; the engine still sends the call (a
-    // pane outside the listed enum reaches the server, pass3/p1-maws-show-pane's `nope`), the host refuses it with the
-    // sentence that teaches the link and asks no window
-    await test.step('4 show_pane: the Terminal opens, the retired artifact pane and an unknown pane are error cells', async () => {
-      const session = await begin(s, 'show_pane', showPaneId, PROMPTS.showPane);
-      await drive(s, session, 'the turn end', async () => ofKind(await s.events(session.id), 'turn.ended').some((e) => e.parentToolUseId === null) && (await idleNow(s, session.id)));
-      const shown = ofKind(await s.events(session.id), 'maws.pane.shown');
-      expect(shown.map((e) => [e.pane, e.opened?.kind ?? null, e.error])).toEqual([
-        ['terminal', 'panel-tool', null],
-        ['artifact', null, TOOL_ERRORS.artifactPaneRetired],
-      ]);
-      await expect(surface(s.page, 'terminal')).toBeVisible();
-      const divider = s.pane.locator('[data-kind="divider"]').last().locator('button[aria-expanded]').first();
-      if ((await divider.getAttribute('aria-expanded')) === 'false') await divider.click();
-      // the cells' own labels, since the model's reply may quote the same words (a live run's read "opened Terminal panel")
-      const cell = (text: string | RegExp) => s.pane.locator('.transcript-cell-label').filter({ hasText: text });
-      await expect(cell(/^Opened Terminal$/)).toBeVisible();
-      await expect(cell(/^Could not open pane: MAWS no longer opens an artifact for the user\./)).toBeVisible();
-      await expect(cell(/^Could not open pane: unknown pane "nope"/)).toBeVisible();
-      await shoot(s, 'pane');
-      const reply = mainTurnsEnded(await s.events(session.id)).at(-1)?.resultText ?? '';
-      note(`G5: maws.pane.shown ${JSON.stringify(shown.map((e) => ({ pane: e.pane, opened: e.opened, error: e.error })))}; the Terminal tab opened in the panel; the cells read "Opened Terminal", "Could not open pane: MAWS no longer opens an artifact for the user. …", "Could not open pane: unknown pane "nope"…"; reply ${JSON.stringify(reply)}`);
-      await end(s, session, before);
-    });
-
     // The tool-choice plan's M6 (A2 on a real engine; P3, `uxwave-421-native-ask`, recorded it in default mode): Question
     // "Default" lists no `ask` and passes neither ask flag, so the engine offers its built-in AskUserQuestion, whose call
     // raises MAWS's question in the call's row; the answer given there is the tool's result.
-    await test.step('5 Question Default, in auto mode: the built-in AskUserQuestion asks in its call’s row and the answer reaches the agent', async () => {
+    await test.step('3 Question Default, in auto mode: the built-in AskUserQuestion asks in its call’s row and the answer reaches the agent', async () => {
       const set: MawsToolSet = { ...FULL_MAWS_TOOL_SET, question: 'engine' };
       const session = await begin(s, 'Question Default', engineQuestionId, PROMPTS.engineQuestion, { permissionMode: 'auto', mawsTools: set });
       const spawn = journal(session.journalPath).find((r) => r.direction === 'meta' && (r.frame as { event?: string }).event === 'spawn')!.frame as { args: string[]; mawsTools?: unknown };
@@ -471,7 +394,7 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
       expect(Object.values(answered!.answers)).toEqual(['Yes']);
       expect(ofKind(await s.events(session.id), 'maws.ask.opened'), 'no MAWS ask').toEqual([]);
       const reply = mainTurnsEnded(await s.events(session.id)).at(-1)?.resultText ?? '';
-      note(`G6: Question Default (${JSON.stringify(set)}) in auto mode: the spawn row's args hold neither ask flag; session.init lists AskUserQuestion and no mcp__maws__ask; question.requested ${JSON.stringify(requested!.questions.map((q) => [q.question, q.options.map((o) => o.label)]))}; answered in the call's row ${JSON.stringify(answered!.answers)}; reply ${JSON.stringify(reply)}`);
+      note(`G4: Question Default (${JSON.stringify(set)}) in auto mode: the spawn row's args hold neither ask flag; session.init lists AskUserQuestion and no mcp__maws__ask; question.requested ${JSON.stringify(requested!.questions.map((q) => [q.question, q.options.map((o) => o.label)]))}; answered in the call's row ${JSON.stringify(answered!.answers)}; reply ${JSON.stringify(reply)}`);
       expect(reply).toMatch(/ANSWER:\s*"?Yes\b/i);
       await end(s, session, before);
     });
@@ -479,13 +402,13 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
     // The tool-choice plan's M6 (A10 on a real engine): MAWS's ask, whose `blocking` is required and whose description
     // steers it to false unless the answer is needed before the next step; the prompt names a question the agent can work
     // past and says nothing of `blocking`.
-    await test.step('6 an ask the agent can work past, in auto mode: it passes blocking false itself, keeps working, and takes the answer as a message', async () => {
+    await test.step('4 an ask the agent can work past, in auto mode: it passes blocking false itself, keeps working, and takes the answer as a message', async () => {
       const session = await begin(s, 'ask and keep working', keepWorkingId, PROMPTS.keepWorking, { permissionMode: 'auto' });
       await drive(s, session, 'the ask', async () => ofKind(await s.events(session.id), 'maws.ask.opened').length > 0);
       expect((await statusOf(s, session.id)).permissionMode, 'the case runs in auto, the mode a new chat has').toMatchObject({ requested: 'auto', effective: 'auto' });
       const [opened] = ofKind(await s.events(session.id), 'maws.ask.opened');
       const askCall = mcpCalls(journal(session.journalPath)).find((c) => c.name === 'ask')!;
-      note(`G7: the ask's arguments ${JSON.stringify(askCall.args)}`);
+      note(`G5: the ask's arguments ${JSON.stringify(askCall.args)}`);
       expect(askCall.args.blocking, 'the agent passed blocking: false of itself').toBe(false);
       expect(opened!.blocking).toBe(false);
       // it keeps working: its Bash call starts while the ask waits, and the answer goes from the row's form meanwhile
@@ -537,7 +460,7 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
       expect(bashResult.is_error ?? false, `the Bash call ran: ${JSON.stringify(bashResult.content)}`).toBe(false);
       expect(JSON.stringify(bashResult.content ?? ''), 'the command ran to its output').toContain('WORKED');
       const replies = textsAfter(rows, steer.seq).filter((reply) => ANSWERED.test(reply.text));
-      note(`G7: maws.ask.opened blocking false, acknowledged {status: "asked"} at seq ${ack.seq}; Bash ${JSON.stringify(bashBlock.input?.command ?? null)} called at seq ${bashUse!.seq} and answered at seq ${bashResultRow!.seq} without error; the answer's message (option ${teaPlace}) at seq ${steer.seq}; the reply naming it at seq ${replies[0]!.seq}: ${JSON.stringify(replies[0]!.text)}`);
+      note(`G5: maws.ask.opened blocking false, acknowledged {status: "asked"} at seq ${ack.seq}; Bash ${JSON.stringify(bashBlock.input?.command ?? null)} called at seq ${bashUse!.seq} and answered at seq ${bashResultRow!.seq} without error; the answer's message (option ${teaPlace}) at seq ${steer.seq}; the reply naming it at seq ${replies[0]!.seq}: ${JSON.stringify(replies[0]!.text)}`);
       await end(s, session, before);
     });
   } finally {
@@ -553,5 +476,5 @@ test('the live sitting: a blocking ask, an async ask folded into its turn, show_
   }
   // after the finally, so a failed step's own error is the one reported
   checkA15('after the run', before, a15(), [sc.root, maws.userData]);
-  expect(readdirSync(join(sc.root, 'journals'))).toHaveLength(5); // a session each (board ticket 848: four before send_file's left; the tool-choice plan's M6: two more)
+  expect(readdirSync(join(sc.root, 'journals'))).toHaveLength(3); // a session each
 });

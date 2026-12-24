@@ -748,7 +748,7 @@ Two branches are in flight. #940 (`ux-wave/continued-session`) changes `src/engi
 
 ### M2 — The render-count gate
 
-**At its end:** a unit test, in class 1a, mounts the shell's surfaces over the real stores, streams synthetic batches for three sessions, and fails if any surface commits more often than its recorded ceiling; a second test fails when a renderer file the React Compiler compiled at this head stops compiling.
+**At its end:** a unit test, in class 1a, mounts the shell's surfaces over the real stores, streams synthetic batches for three sessions, and fails if any surface commits more often than its recorded ceiling; a second test fails when a renderer file the React Compiler compiled at this head stops compiling (the test purge of 2026-12-24 took the second test).
 
 **Touches:** new `test/support/render-count.tsx`; new `src/renderer/src/perf/render-count.test.tsx` (the `renderer-compiled` vitest project, since production runs the compiler); new `test/support/render-budget.ts`; new `src/renderer/src/perf/compiler-coverage.test.ts`.
 

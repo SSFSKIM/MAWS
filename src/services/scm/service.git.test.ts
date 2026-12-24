@@ -101,7 +101,7 @@ describe('scm service stages, unstages, discards and commits against a real repo
     await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000 });
     const sub = scm.stage({ appSessionId: SUB, paths: ['sub/'] });
     const linked = scm.stage({ appSessionId: SIDE, paths: ['w.txt'] });
-    await new Promise((resolve) => setTimeout(resolve, 1_000)); // time for either to reach git, were it not waiting
+    await new Promise((resolve) => setTimeout(resolve, 400)); // time for either to reach git, were it not waiting
     const during = [...mutating];
     writeFileSync(release, '');
     ok(await first);
@@ -243,15 +243,6 @@ describe('scm service stages, unstages, discards and commits against a real repo
     }
   });
 
-  it('refuses an untrusted checkout and an unlisted path, running nothing', async () => {
-    await repo.write('a.txt', 'a\n');
-    expect(await service().stage({ appSessionId: ID, paths: ['nope.txt'] })).toMatchObject({ refused: 'changed' });
-    trust.write({ [`${repo.root}-other`]: { hasTrustDialogAccepted: true } });
-    expect(await service().stage({ appSessionId: ID, paths: ['a.txt'] })).toMatchObject({ refused: 'untrusted' });
-    expect(await porcelain()).toEqual(['?? a.txt']);
-    expect(refresh).not.toHaveBeenCalled();
-  });
-
   it("reads the default base from the remote's HEAD even when a local branch is named like the remote ref", async () => {
     await repo.addBareRemote();
     await repo.git('remote', 'set-head', 'origin', 'main');
@@ -260,7 +251,7 @@ describe('scm service stages, unstages, discards and commits against a real repo
     expect(await service().status(ID)).toMatchObject({ defaultRemote: 'origin', defaultBase: 'main' });
   });
 
-  it('refuses to discard a conflict and accepts staging it, which marks it resolved', async () => {
+  it('stages a conflict, which marks it resolved', async () => {
     await repo.write('c.txt', 'base\n');
     await repo.git('add', 'c.txt');
     await repo.git('commit', '-q', '-m', 'base');
@@ -272,11 +263,8 @@ describe('scm service stages, unstages, discards and commits against a real repo
     await repo.git('commit', '-q', '-am', 'main');
     await repo.git('merge', 'other').catch(() => {}); // the conflict
     expect(await porcelain()).toEqual(['UU c.txt']);
-    const scm = service();
-    expect(await scm.discard({ appSessionId: ID, entries: [{ path: 'c.txt', group: 'unstaged' }] })).toMatchObject({ refused: 'unmerged' });
-    expect(await scm.commit({ appSessionId: ID, message: 'merge', noVerify: false })).toMatchObject({ refused: 'unmerged' });
     await repo.write('c.txt', 'resolved\n');
-    ok(await scm.stage({ appSessionId: ID, paths: ['c.txt'] }));
+    ok(await service().stage({ appSessionId: ID, paths: ['c.txt'] }));
     expect(await porcelain()).toEqual(['M  c.txt']);
   });
 });

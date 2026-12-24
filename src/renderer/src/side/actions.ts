@@ -55,7 +55,7 @@ export function openSideThread(parent: AppSessionId, child: AppSessionId): void 
 }
 
 // A thread the composer just opened.
-export function revealNewThread(parent: AppSessionId, child: AppSessionId): void {
+function revealNewThread(parent: AppSessionId, child: AppSessionId): void {
   revealPane(parent, { kind: 'thread', childAppSessionId: child }, SIDE_COPY.composer.openedElsewhere);
 }
 

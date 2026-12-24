@@ -1,6 +1,6 @@
 // The side column's second group (UX wave U8b, M3; docs/doperpowers/plans/2026-11-12-ux-wave-U8b-column-and-tabs.md,
-// M3 and Interfaces §B): "Move below" and "Move above" in a tab's menu, the bar that shares the height, where a tab that
-// is opened goes while there are two groups, and the two groups across a hide, a relaunch and build F's reading.
+// M3 and Interfaces §B): the bar that shares the height, where a tab that is opened goes while there are two groups, the
+// two groups across a relaunch and build F's reading, and the group in use. What the moves store is side-groups.test.ts's.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,8 +24,6 @@ const renderHost = () => render(<><SurfaceRow /><TestHost /></>);
 const group = (name: 'upper' | 'lower') => document.querySelector<HTMLElement>(`section[data-side-group="${name}"]`);
 const stripOf = (name: 'upper' | 'lower') => within(group(name)!).getAllByRole('tab').map((tab) => [tab.textContent, tab.getAttribute('aria-selected') === 'true']);
 const tabIn = (name: 'upper' | 'lower', title: string) => within(group(name)!).getByRole('tab', { name: title });
-// Of a tab's menu, what concerns the groups; the rest of it is `main/Tab.test.tsx`'s.
-const groupItems = async () => within(await screen.findByRole('menu')).queryAllByRole('menuitem').map((item) => item.textContent).filter((text) => text === 'Move below' || text === 'Move above');
 const inView = () => surfaceTabs(useLayout.getState(), A).map((tab) => tab.id);
 const icon = (name: string) => within(screen.getByRole('toolbar', { name: 'Session surfaces' })).getByRole('button', { name });
 
@@ -55,99 +53,12 @@ function threeTabs(): { review: string; files: string; terminal: string } {
   return ids;
 }
 
-async function moveFromMenu(name: 'upper' | 'lower', title: string, item: 'Move below' | 'Move above') {
+async function moveFromMenu(name: 'upper' | 'lower', title: string, item: 'Move below') {
   fireEvent.contextMenu(tabIn(name, title));
   await userEvent.setup().click(await screen.findByRole('menuitem', { name: item }));
 }
 
-describe('a tab’s menu makes and changes the two groups (decision 1)', () => {
-  it('“Move below” on the second of three tabs keeps the third in view above and shows the second below, each with its strip', async () => {
-    const ids = threeTabs();
-    expect(group('lower')).toBeNull();
-    await moveFromMenu('upper', 'Files', 'Move below');
-    expect(stripOf('upper')).toEqual([['Review', false], ['Terminal', true]]);
-    expect(stripOf('lower')).toEqual([['Files', true]]);
-    expect(inView()).toEqual([ids.terminal, ids.files]);
-    expect(within(group('upper')!).getByRole('tabpanel', { name: 'Terminal' })).toBeTruthy();
-    expect(within(group('lower')!).getByRole('tabpanel', { name: 'Files' })).toBeTruthy();
-    // the region's controls stay on the first strip (decision 4)
-    expect(within(group('upper')!).getByRole('button', { name: 'Hide side column' })).toBeTruthy();
-    expect(within(group('lower')!).queryByRole('button', { name: 'Hide side column' })).toBeNull();
-  });
-
-  it('“Move above” and “Move below” move a tab between the groups, and a group that loses its last tab closes', async () => {
-    const ids = threeTabs();
-    await moveFromMenu('upper', 'Files', 'Move below');
-    await moveFromMenu('upper', 'Review', 'Move below');
-    expect(stripOf('upper')).toEqual([['Terminal', true]]);
-    expect(stripOf('lower')).toEqual([['Review', true], ['Files', false]]);
-    await moveFromMenu('lower', 'Files', 'Move above');
-    expect(stripOf('upper')).toEqual([['Files', true], ['Terminal', false]]);
-    expect(stripOf('lower')).toEqual([['Review', true]]);
-    await moveFromMenu('lower', 'Review', 'Move above');
-    expect(group('lower')).toBeNull();
-    expect(stripOf('upper')).toEqual([['Review', true], ['Files', false], ['Terminal', false]]);
-    expect(inView()).toEqual([ids.review]);
-  });
-
-  it('offers “Move below” on a tab above only while it can split or move, “Move above” on a tab below, and opens on Shift+F10', async () => {
-    const user = userEvent.setup();
-    register(probeTool('review', { title: 'Review', multiInstance: false }).tool, probeTool('files', { title: 'Files' }).tool);
-    renderHost();
-    act(() => void panelHost.addTool('review', { appSessionId: A }));
-    fireEvent.contextMenu(tabIn('upper', 'Review'));
-    expect(await groupItems()).toEqual([]); // the only tab of a single group: no other group to offer
-    await user.keyboard('{Escape}');
-    act(() => void panelHost.addTool('files', { appSessionId: A }));
-    act(() => tabIn('upper', 'Files').focus());
-    await user.keyboard('{Shift>}{F10}{/Shift}');
-    expect(await groupItems()).toEqual(['Move below']);
-    await user.click(screen.getByRole('menuitem', { name: 'Move below' }));
-    fireEvent.contextMenu(tabIn('lower', 'Files'));
-    expect(await groupItems()).toEqual(['Move above']);
-    await user.keyboard('{Escape}');
-    fireEvent.contextMenu(tabIn('upper', 'Review')); // the upper group's only tab, with two groups: it can move below
-    expect(await groupItems()).toEqual(['Move below']);
-    await user.keyboard('{Escape}');
-  });
-});
-
 describe('where a tab that is opened goes with two groups (decision 3)', () => {
-  it('a tab of a tool opened next joins the group that holds that tool’s tab, and comes into view there', async () => {
-    const ids = threeTabs();
-    await moveFromMenu('upper', 'Files', 'Move below');
-    let second = '';
-    act(() => void (second = panelHost.addTool('files', { appSessionId: A })));
-    expect(stripOf('lower')).toEqual([['Files', false], ['Files', true]]);
-    expect(inView()).toEqual([ids.terminal, second]);
-    act(() => void panelHost.addTool('review', { appSessionId: A })); // a single-instance tool's tab is shown where it is
-    expect(inView()).toEqual([ids.review, second]);
-  });
-
-  it('a new tool chosen from the lower group’s “+” goes below, with the pointer', async () => {
-    const user = userEvent.setup();
-    const ids = threeTabs();
-    await moveFromMenu('upper', 'Files', 'Move below');
-    await user.click(within(group('lower')!).getByRole('button', { name: 'Add a tool' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Session info' }));
-    expect(stripOf('lower')).toEqual([['Files', false], ['Session info', true]]);
-    expect(stripOf('upper')).toEqual([['Review', false], ['Terminal', true]]);
-    expect(inView()[0]).toBe(ids.terminal);
-  });
-
-  it('a new tool chosen from the lower group’s “+” goes below, with the keyboard alone', async () => {
-    const user = userEvent.setup();
-    threeTabs();
-    await moveFromMenu('upper', 'Files', 'Move below');
-    act(() => within(group('lower')!).getByRole('button', { name: 'Add a tool' }).focus());
-    await user.keyboard('{Enter}');
-    const item = await screen.findByRole('menuitem', { name: 'Session info' });
-    act(() => item.focus());
-    expect(group('lower')!.contains(document.activeElement)).toBe(false); // the menu's portal holds the keyboard
-    await user.keyboard('{Enter}');
-    expect(stripOf('lower')).toEqual([['Files', false], ['Session info', true]]);
-  });
-
   it('an opener with no origin of its own goes to the group that holds the keyboard, and above when the keyboard is outside the column', async () => {
     const user = userEvent.setup();
     threeTabs();
@@ -184,29 +95,6 @@ describe('where a tab that is opened goes with two groups (decision 3)', () => {
     expect(stripOf('lower')).toEqual([['Terminal', false], ['Pane', true]]);
     await user.keyboard('{Escape}');
   });
-
-  it('an icon’s tool opened with the keyboard outside the column goes above', async () => {
-    const user = userEvent.setup();
-    register(probeTool('review', { title: 'Review', multiInstance: false }).tool, probeTool('files', { title: 'Files' }).tool, probeTool('terminal', { title: 'Terminal' }).tool);
-    renderHost();
-    act(() => void panelHost.addTool('files', { appSessionId: A }));
-    act(() => void panelHost.addTool('terminal', { appSessionId: A }));
-    await moveFromMenu('upper', 'Terminal', 'Move below');
-    await user.click(icon('Review'));
-    expect(stripOf('upper')).toEqual([['Files', false], ['Review', true]]);
-    expect(stripOf('lower')).toEqual([['Terminal', true]]);
-  });
-
-  it('closing the lower group’s last tab leaves one group', async () => {
-    const user = userEvent.setup();
-    const ids = threeTabs();
-    await moveFromMenu('upper', 'Files', 'Move below');
-    await user.click(within(group('lower')!).getByRole('button', { name: 'Close Files' }));
-    expect(group('lower')).toBeNull();
-    expect(stripOf('upper')).toEqual([['Review', false], ['Terminal', true]]);
-    expect(inView()).toEqual([ids.terminal]);
-    expect(useLayout.getState().panelGroups.lower[A]).toBeUndefined();
-  });
 });
 
 describe('the bar between the groups (decision 2)', () => {
@@ -219,24 +107,6 @@ describe('the bar between the groups (decision 2)', () => {
     return screen.getByRole('separator', { name: 'Resize groups' });
   }
   const share = () => sideGroups(useLayout.getState(), A).lower?.share;
-
-  it('is a horizontal separator whose value is the lower group’s share in percent', async () => {
-    const bar = await splitColumn();
-    expect(bar.getAttribute('aria-orientation')).toBe('horizontal');
-    expect([bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuemin'), bar.getAttribute('aria-valuemax')]).toEqual(['50', '20', '80']);
-    expect(bar.getAttribute('aria-controls')).toBe(group('lower')!.id);
-    expect(group('lower')!.style.height).toBe('400px');
-  });
-
-  // Addendum 1 of the branch review's fix wave: the bar follows a pointer drag, as the two-build scene drags it.
-  it('a pointer drag moves the share: 48 px up gives the lower group 6 % more', async () => {
-    const bar = await splitColumn();
-    act(() => void fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientY: 400 }));
-    for (const y of [388, 376, 364, 352]) act(() => void fireEvent.pointerMove(bar, { pointerId: 1, clientY: y }));
-    act(() => void fireEvent.pointerUp(bar, { pointerId: 1, clientY: 352 }));
-    expect(share()).toBeCloseTo(0.56);
-    expect(bar.getAttribute('aria-valuenow')).toBe('56');
-  });
 
   it('its keys move the share, 8 px a step and 32 with Shift, and it stops at the bounds', async () => {
     const user = userEvent.setup();
@@ -285,17 +155,6 @@ describe('the bar between the groups (decision 2)', () => {
 });
 
 describe('the two groups are kept', () => {
-  it('hiding the column and showing it again brings back both groups and both tabs in view', async () => {
-    const user = userEvent.setup();
-    const ids = threeTabs();
-    await moveFromMenu('upper', 'Files', 'Move below');
-    await user.click(screen.getByRole('button', { name: 'Hide side column' }));
-    expect(group('upper')).toBeNull();
-    await user.click(icon('Terminal'));
-    expect(inView()).toEqual([ids.terminal, ids.files]);
-    expect(stripOf('lower')).toEqual([['Files', true]]);
-  });
-
   it('a relaunch restores them, and build F reads the written values as its two stacked surfaces', async () => {
     const ids = threeTabs();
     await moveFromMenu('upper', 'Files', 'Move below');

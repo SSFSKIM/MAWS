@@ -177,7 +177,7 @@ describe('the board’s page and a task’s files', () => {
 });
 
 // The Task Board's B7 (§37, Y23, Y35; M7's Proves, Z.l): the person attaches only where a read of the link's present
-// generation carried the set's version 7 and the service's word that it takes files (stores/task-board.test.ts).
+// generation carried the set's version 7 and the service's word that it takes files (src/shared/task-board/reads.test.ts).
 describe('the board’s page and the person’s files', () => {
   const attach = () => screen.queryByRole('button', { name: 'Attach' });
 

@@ -219,18 +219,18 @@ describe('the PPTX mapping: the exports-capture panel', () => {
     const grid = body.elements.find((e) => e.id === 'grid')!;
     const edge = { width: 2, style: 'solid', color: 'rgb(204, 204, 204)' };
     const whiteText = grid.rows!.map((row) => ({ ...row, fill: null, cells: row.cells.map((cell) => ({ ...cell, text: { ...cell.text, paragraphs: cell.text.paragraphs.map((p) => ({ ...p, runs: p.runs.map((r) => ({ ...r, color: 'rgb(255, 255, 255)' })) })) } })) }));
-    const dark: MeasuredElement = { ...grid, paint: { ...NO_PAINT, fill: 'rgb(31, 41, 55)', borders: [edge, edge, edge, edge], shadow: { x: 0, y: 4, blur: 12, color: 'rgba(0, 0, 0, 0.25)' } }, rows: whiteText };
+    const dark: MeasuredElement = { ...grid, paint: { ...NO_PAINT, fill: 'rgb(31, 41, 55)', borders: [edge, edge, edge, edge], radius: 40, shadow: { x: 0, y: 4, blur: 12, color: 'rgba(0, 0, 0, 0.25)' } }, rows: whiteText };
     const out = onBody(dark);
     expect(out.map((o) => [o.kind, o.name])).toEqual([['shape', 'grid:fill'], ['table', 'grid'], ['shape', 'grid:border']]);
-    // the fill and the shadow under the table, over its whole box
-    expect(out[0]).toMatchObject({ shape: 'rect', options: { objectName: 'grid:fill', x: inches(128), y: inches(229), w: inches(400), h: inches(120), fill: { color: '1F2937', transparency: 0 }, shadow: { type: 'outer', color: '000000' } } });
+    // the fill and the shadow under the table, over its whole box, with its radius
+    expect(out[0]).toMatchObject({ shape: 'roundRect', options: { objectName: 'grid:fill', x: inches(128), y: inches(229), w: inches(400), h: inches(120), rectRadius: inches(40), fill: { color: '1F2937', transparency: 0 }, shadow: { type: 'outer', color: '000000' } } });
     expect(out[0]!.options).not.toHaveProperty('line');
     // the cells' white text on it
     const table = out[1]!;
     if (table.kind !== 'table') throw new Error('a table');
     expect(table.rows.flat().map((cell) => (cell.text as { options?: { color?: string } }[])[0]!.options?.color)).toEqual(['FFFFFF', 'FFFFFF', 'FFFFFF', 'FFFFFF']);
-    // the outline over it, unfilled, unshadowed, its stroke inside the box
-    expect(out[2]).toMatchObject({ options: { objectName: 'grid:border', fill: { type: 'none' }, line: { color: 'CCCCCC', width: 1 }, x: inches(129), y: inches(230), w: inches(398), h: inches(118) } });
+    // the outline over it, unfilled, unshadowed, its stroke inside the box and square: a collapsed border is never rounded
+    expect(out[2]).toMatchObject({ shape: 'rect', options: { objectName: 'grid:border', fill: { type: 'none' }, line: { color: 'CCCCCC', width: 1 }, x: inches(129), y: inches(230), w: inches(398), h: inches(118) } });
     expect(out[2]!.options).not.toHaveProperty('shadow');
 
     // a gradient: the window's picture of the table's own paint (its cells hidden) under the native table

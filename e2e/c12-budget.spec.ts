@@ -3,7 +3,7 @@
 // host's side exactly as it would reach main: the `engine.budget` states and the released session's exited status
 // (reason `budget`). Main's read model folds the release onto the digest, so what the test observes is the product's
 // own path from there: the released mark on the row and the card with no Needs-you item, Send offering to resume (the
-// resume itself is C10's and needs launch mode index, so M3's live spec proves it),
+// resume itself is C10's and needs launch mode index),
 // Session info's two lines, the banner once the host's flag is up, the blocked sessions sheet and the stop sheet with
 // C10's disclosure; and the banner going when the flag clears. Each state is photographed in both themes, into the
 // evidence pack under MAWS_C12_SHOTS=1 and into the test's output otherwise. Run by `pnpm e2e:c12`

@@ -1427,7 +1427,7 @@ const ANCHOR_READ_WORK_PER_CHAR = 16;
 const ANCHOR_WRITE_WORK_PER_CHAR = 16; // each of the write-back's two calls (charged what it counts): the assembly; the last pass, the compare and the tag search
 const CLAIM_WORK_PER_CHAR = GRANT_TEST_WORK_PER_CHAR; // the costliest reader of the forms' list, the grant's test, by the longer of text and fold
 export const OWN_TEXT_MAX_CHARS = STRETCH_MAX / Math.max(ANCHOR_READ_WORK_PER_CHAR, ANCHOR_WRITE_WORK_PER_CHAR);
-export const OWN_WORK_PER_CHAR = 70;
+const OWN_WORK_PER_CHAR = 70;
 const OWN_WORK_FLOOR_CHARS = 128; // the readers' constant work on a short text, in characters' worth
 const PASTE_OPENING = '<pasted_content id="'; // the head of the opener `framePasted` writes (composer/pasted-content.ts)
 
@@ -1487,7 +1487,7 @@ export interface OwnRead {
   refused: 'length' | 'budget' | null;
 }
 
-function* ownTexts(content: unknown, workPerChar = OWN_WORK_PER_CHAR, seen?: { meter?: Meter }): Steps<OwnRead> {
+function* ownTexts(content: unknown, workPerChar = OWN_WORK_PER_CHAR): Steps<OwnRead> {
   const none: OwnRead = { texts: [], refused: null };
   const first = yield* firstTextOf(content);
   if (first === null) return none;
@@ -1498,7 +1498,6 @@ function* ownTexts(content: unknown, workPerChar = OWN_WORK_PER_CHAR, seen?: { m
   if (folded > OWN_TEXT_MAX_CHARS) return { texts: [], refused: 'length' };
   const n = first.length;
   const m: Meter = { work: 0, budget: workPerChar * (Math.max(n, folded) + OWN_WORK_FLOOR_CHARS), pause: SCAN_STEP_CHARS };
-  if (seen) seen.meter = m;
   try {
     charge(m, n + folded + 1); // the fold
     for (const claims of CLAIMED) if (yield* inOneCall(m, CLAIM_WORK_PER_CHAR * Math.max(n, folded) + 2, (work) => claims(first, work))) return none;
@@ -1537,23 +1536,13 @@ function* ownTexts(content: unknown, workPerChar = OWN_WORK_PER_CHAR, seen?: { m
   }
 }
 
-// The reading of the person's own text with its meter's count (the closing wave's item 3; named-own.test.ts): the
-// work, the most of it between two pauses (the start and the end counted as pauses) and the pauses; `workPerChar`
-// lowers the budget so a test can run the refusal.
-export function ownTextWork(content: unknown, workPerChar = OWN_WORK_PER_CHAR): OwnRead & { work: number; longest: number; pauses: number } {
-  const seen: { meter?: Meter } = {};
-  const steps = ownTexts(content, workPerChar, seen);
-  let longest = 0;
-  let last = 0;
-  let pauses = 0;
+// The reading of the person's own text at once, with why it was refused, for named-own.test.ts; `workPerChar` lowers the
+// budget so a test can run the refusal.
+export function ownTextRead(content: unknown, workPerChar = OWN_WORK_PER_CHAR): OwnRead {
+  const steps = ownTexts(content, workPerChar);
   for (;;) {
     const step = steps.next();
-    const work = seen.meter?.work ?? 0;
-    if (step.done) return { ...step.value, work, longest: Math.max(longest, work - last), pauses };
-    if (step.value !== PAUSE) continue;
-    pauses += 1;
-    longest = Math.max(longest, work - last);
-    last = work;
+    if (step.done) return step.value;
   }
 }
 

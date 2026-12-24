@@ -1,5 +1,5 @@
 // The reader's computation (C2's I4, steps 2 to 7): the model of a record from its `state.json`, the inbox's tail and
-// (the set's version 4) the press file's tail, held to the pinned set's `show.*.json` (read.test.ts, press.test.ts) and
+// (the set's version 4) the press file's tail, held to the pinned set's `show.*.json` (read.test.ts) and
 // ported from sminos's own reader (`model`, `queued_lines`, `line_error`, `press_error`, `bound_meets`, `pick_error`,
 // `bounded` in sminos_sheet.py at the pin). Step 1, reading the snapshot, is the caller's (src/services/sheet/reader.ts).
 // Pure: no Node builtin, no DOM.

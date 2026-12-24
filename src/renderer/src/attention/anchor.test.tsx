@@ -1,8 +1,7 @@
 // P2-C (M6): the owner channel's two kinds on the attention surfaces. A question an agent left or a must-read opens at
 // its mark: the session in the focused pane, the report view, the jump to the text its anchor names once the tab's
 // transcript has its history (a notification's click, ⌘⇧J, the Needs-you row, the Overview card's Open session). The
-// Needs-you row reads the item's summary; the Overview card offers Mark read for a must-read and answers nothing; the
-// composer neither docks nor shows a notice for either.
+// Needs-you row reads the item's summary; the Overview card offers Mark read for a must-read and answers nothing.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -19,7 +18,6 @@ import { leaveRl2, overRl2 } from '../test-support/code-disk'; // ticket 627
 import { markRead } from '../owner/report/answering'; // ticket 627
 import { item } from '../../../../test/support/builders';
 import { ipc } from '../ipc/client';
-import { noticeOf } from '../composer/docked/swap';
 import { RequestCard } from '../request-card/RequestCard';
 import { Sidebar } from '../sidebar/Sidebar';
 import { useAttention } from '../stores/attention';
@@ -185,12 +183,12 @@ describe('the surfaces', () => {
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Open session']);
   });
 
-  it.each(['envelope', 'reject'] as const)('the Overview card’s Mark read that failed says so on the card, which keeps it (%s)', async (how) => {
+  it('the Overview card’s Mark read whose invoke was rejected says so on the card, which keeps it', async () => {
     window.maws = {
       ...fake.client,
       invoke: (name: string, input: unknown, ...rest: unknown[]) =>
         name !== 'ownerChannel.markRead' ? (fake.client.invoke as unknown as (...a: unknown[]) => Promise<never>)(name, input, ...rest)
-          : how === 'reject' ? Promise.reject(new Error('the bridge is gone')) : Promise.resolve({ ok: false, error: { code: 'internal', message: 'the bridge is gone' } }),
+          : Promise.reject(new Error('the bridge is gone')), // main's failure envelope: owner/report/answering.test.tsx
     } as unknown as PreloadBridge;
     render(<RequestCard item={owner('essential_unread', 'Must read — Mind the migration.')} request={null} placement="card" paneIndex={0} />);
     fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
@@ -215,10 +213,5 @@ describe('the surfaces', () => {
     }
     expect(fake.invoked('ownerChannel.markRead')).toEqual([]);
     leaveRl2();
-  });
-
-  it('the composer shows no notice for either kind', () => {
-    const items = [owner('async_input', 'Question — Which backend?'), owner('essential_unread', 'Must read — x', '2026-09-28T08:01:00.000Z')];
-    expect(noticeOf(items)).toBeNull();
   });
 });

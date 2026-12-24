@@ -133,6 +133,17 @@ describe('the agent’s tabs on another machine’s session', () => {
     expect(document.querySelector('[data-remote-browser] canvas')?.className).toContain('opacity-40');
   });
 
+  it('a button let go past the picture is released at its edge, so the page is left in no drag', async () => {
+    await shown();
+    act(() => main.emit('browser.remote.frame', frameOf(1)));
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: C.takeControl }));
+    await settle();
+    fireEvent.pointerDown(surfaceOf()!, { button: 0, buttons: 1, clientX: 200, clientY: 200, pointerId: 1 });
+    fireEvent.pointerUp(surfaceOf()!, { button: 0, buttons: 0, clientX: 200, clientY: 20, pointerId: 1 }); // the letterbox above it
+    expect(main.callsOf('browser.remote.input').map((call) => call.event).at(-1)).toMatchObject({ kind: 'pointer', type: 'up', x: 640, y: 0, button: 'left' });
+  });
+
   it('takes control only at the person’s gesture; then a click inside the image reaches the page at the viewport’s point, and keys and text go once', async () => {
     await shown();
     act(() => main.emit('browser.remote.frame', frameOf(1)));

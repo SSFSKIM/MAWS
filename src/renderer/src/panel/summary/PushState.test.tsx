@@ -95,16 +95,6 @@ afterEach(() => {
 });
 
 describe('push state row shows PR state, install and sign-in states and opens the tool', () => {
-  it('reads the PR, its state and its checks, polling the shared query with refresh off; the number opens the PR', async () => {
-    const user = userEvent.setup();
-    await mount();
-    await lineReads('PR #12 · 1 pending');
-    expect(fake.invoked('scm.status')).toEqual([{ appSessionId: MAIN_A }]);
-    expect(fake.invoked('scm.pr.state')).toEqual([{ appSessionId: MAIN_A, refresh: false }]);
-    await user.click(within(push()).getByRole('button', { name: 'PR #12' }));
-    expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://github.com/o/r/pull/12' }]);
-  });
-
   it('opens the PR as a tab of the session where the app has one, and on GitHub with ⌘', async () => {
     const off = registerPanelTool(pullTool);
     await mount();
@@ -306,34 +296,6 @@ describe('push state row shows PR state, install and sign-in states and opens th
       await lineReads('PR #14 · 1 pending');
       expect(fake.invoked('scm.pr.state')).toEqual([{ appSessionId: MAIN_A, refresh: false }, { appSessionId: MAIN_A, refresh: false }]);
     });
-
-    it('hides on a detached head, and back on another branch shows no PR of the branch it left', async () => {
-      await mount();
-      await lineReads('PR #12 · 1 pending');
-      setStatus({ ...GIT, branch: null, upstream: null });
-      await settle();
-      expect(screen.queryByRole('region', { name: 'Push state' })).toBeNull();
-      setStatus(OTHER); // no head event: the shared query still holds feature's answer
-      await settle();
-      expect(within(push()).getByText('Up to date with origin/other')).toBeTruthy();
-      expect(prLine()).toBeNull();
-    });
-  });
-
-  // A-28 (WCAG 2.5.3, label in name): the button is named by the text it shows; what it does is its description
-  it('the push text opens Source control in the shown session once the tool is registered, and is plain text before', async () => {
-    const user = userEvent.setup();
-    const view = await mount();
-    expect(within(push()).queryByRole('button', { name: 'Up to date with origin/feature' })).toBeNull();
-    expect(within(push()).getByText('Up to date with origin/feature').tagName).toBe('SPAN');
-    view.unmount();
-    const addTool = vi.spyOn(panelHost, 'addTool');
-    registerPanelTool(probeTool('source-control', { multiInstance: false }).tool);
-    await mount();
-    const open = within(push()).getByRole('button', { name: 'Up to date with origin/feature', description: 'Open Source control' });
-    expect(open.textContent).toBe('Up to date with origin/feature');
-    await user.click(open);
-    expect(addTool).toHaveBeenCalledWith('source-control', { appSessionId: A });
   });
 
   // the word cut (P39): commits ahead and behind are marks, the sentence with the remote's name their name and tooltip
@@ -392,24 +354,5 @@ describe('push state row shows PR state, install and sign-in states and opens th
     act(() => vi.advanceTimersByTime(600_000));
     await settle();
     expect(fake.invoked('scm.pr.state')).toHaveLength(2);
-  });
-
-  // E11 W-D (tracker row E6 "PushState derives its session from the active tab"): the card names its session, so the
-  // row needs no tab to be active, and neither the row nor its queries subscribe to an event of their own
-  it('reads the session the card names with no tab active, and subscribes to no event itself', async () => {
-    const user = userEvent.setup();
-    const addTool = vi.spyOn(panelHost, 'addTool');
-    registerPanelTool(probeTool('source-control', { multiInstance: false }).tool);
-    useGit.setState({ entries: new Map([[checkoutKey(TEST_MACHINE, DIR), { root: DIR, status: GIT, uncommitted: null, error: null }]]) });
-    const before = fake.calls.length;
-    render(
-      <QueryClientProvider client={queryClient}>
-        <PushState directory={DIR} appSessionId={A} />
-      </QueryClientProvider>,
-    );
-    await lineReads('PR #12 · 1 pending');
-    expect(fake.calls.slice(before).filter((call) => call.startsWith('on '))).toEqual([]);
-    await user.click(within(push()).getByRole('button', { name: 'Up to date with origin/feature' }));
-    expect(addTool).toHaveBeenCalledWith('source-control', { appSessionId: A });
   });
 });

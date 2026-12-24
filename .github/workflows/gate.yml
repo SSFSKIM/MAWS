@@ -122,11 +122,10 @@ env:
   # The groups whose specs call Poppler's CLI, the measured ones too: a spec that starts to call it puts its group here.
   POPPLER_E2E: dashboard design design-scale presentations
   # The paid live groups, each one spec that skips itself unless its run flag is `1` (MAWS_LIBRARY_LIVE for library-live,
-  # MAWS_LIVE_DOCUMENT for document-live and document-provisional-live (P4-A2, the edit seen as it is written on the installed
-  # engine), MAWS_LIVE for the rest (presentations-provisional-live among them: P4-A2 G2, a slide's publish seen as it is
-  # written)) and caps its own spend. A `Live: yes` run sets the flags on the e2e job and takes these groups alone, since
-  # `default`'s bare `pnpm e2e` collects every one of their specs; any other run refuses them, since a group whose script
-  # sets its own flag would spend and the rest would build and skip (Decision Log 75). tool-time-heavy-live
+  # MAWS_LIVE_DOCUMENT for document-live, MAWS_LIVE for the rest (presentations-provisional-live among them: P4-A2 G2, a
+  # slide's publish seen as it is written)) and caps its own spend. A `Live: yes` run sets the flags on the e2e job and
+  # takes these groups alone, since `default`'s bare `pnpm e2e` collects every one of their specs; any other run refuses
+  # them, since a group whose script sets its own flag would spend and the rest would build and skip (Decision Log 75). tool-time-heavy-live
   # (P4-A2, X34) is the tool-time guard's heavy-case fixture, a vitest file of the `live` project that sets MAWS_LIVE in
   # its script and spends nothing; LIVE_GUARD_E2E adds it to every live run, so every gate that runs the live specs holds
   # the heaviest known cases under the guard's bound.
@@ -145,7 +144,7 @@ env:
   # (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md): the app built from the head, driven by Playwright's
   # Electron over a scratch with the plugins installed, its sessions MAWS's own, skipped unless MAWS_LIVE is 1, its spend
   # under the run's own cap through a model stand-in, its evidence under test-results/board-app-live.
-  LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live board-live board-app-live
+  LIVE_E2E: library-live document-live presentations-live presentations-provisional-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live board-live board-app-live
   LIVE_GUARD_E2E: tool-time-heavy-live
   # The live groups a run that is not live may take: run with no run flag they call no model. board-live's dry run
   # (BOARD_LIVE_DRY=1, which the e2e job's env sets for its group) does everything the live run does but start a session, and its
@@ -187,9 +186,6 @@ env:
   # prestart-engine (D14 (b)) is its acceptance on the pinned engine (provisioned below, as for discover) with three
   # 200 ms SessionStart hooks, against the loopback Messages stand-in: one launch, no timing read, nothing spent. Both run
   # in the foreground: a covered window never draws the frame the paint is read through.
-  # prestart-engine also runs what a release costs (perf-under-load M16, e2e/release-cost.spec.ts): the same engine and
-  # stand-in, resumed after the idle release at 1 MB and 100 MB, five times each, recorded with no bound in
-  # test-results/release-cost.json (about 10 more minutes).
   # load, load-stress, load-ab, load-ab-idle and load-ab-stream (perf-under-load M1, e2e/load.spec.ts under
   # MAWS_LOAD_PERF) are the measured load scene: ten live sessions' CPU, footprint and frames sampled over its windows and
   # recorded with no bound, the -ab groups comparing the base build, this tree and the base again in one job
@@ -546,8 +542,7 @@ jobs:
       # The whole `pnpm build` (verify's step) is class 1a's proof that the renderer and the apps build; it ran in unit
       # until 2026-10-21, where it held the critical path (unit builds main and the preloads alone now).
       # The gate scripts' own tests (gate-plan, e2e-default-specs, ci-gate-alerts) have no lane of their own: vitest
-      # collects no .github/ file, and e2e-default-specs pins default's own specs at the head, so a branch that adds a spec
-      # or a group without moving the pin goes red here rather than unseen (P3-HD's 73 against the tree's 74, 2026-10-17).
+      # collects no .github/ file.
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |

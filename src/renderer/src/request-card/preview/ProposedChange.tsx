@@ -26,8 +26,8 @@ const EditDiff = lazy(() => import('../../transcript/view/cells/EditDetail').the
 // `.transcript-diff`'s own 240 px: transcript.css declares that outside any cascade layer, where it outranks every normal
 // (layered) utility, so the card lifts it with important utilities, scoped to this region; the transcript's own drawing
 // is untouched.
-export const COLLAPSED_LINES = 12;
-export const LIFTS_INNER_BOUND = '[&_.transcript-diff]:max-h-none! [&_.transcript-diff]:overflow-visible!';
+const COLLAPSED_LINES = 12;
+const LIFTS_INNER_BOUND = '[&_.transcript-diff]:max-h-none! [&_.transcript-diff]:overflow-visible!';
 
 function Diff({ request, hunks, change }: { request: PermissionEvent; hunks: Hunk[]; change: 'create' | 'update' }) {
   const [whole, setWhole] = useState(false);

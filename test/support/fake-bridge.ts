@@ -44,7 +44,6 @@ export interface FakeBridgeOptions {
   lane?: 'match' | 'mismatch' | 'unresolved';
   readyWaitMs?: number; // how long GET /events waits for readiness before its 503 (the child's SMINOS_BRIDGE_READY_WAIT)
   sessionInfo?: Record<string, unknown>;
-  reportsAgents?: boolean; // false: a bridge older than its agent reports, whose snapshot carries no `agents`
 }
 
 // Where a moved session went, as the bridge says it once known (`moveFields`).
@@ -209,7 +208,7 @@ export async function startFakeBridge(options: FakeBridgeOptions): Promise<FakeB
 
   const snapshot = () => ({
     type: 'snapshot', session, protocol: 1, pid: options.pid ?? 4242, sessionInfo: moved === null ? sessionInfo : { ...sessionInfo, moved },
-    turns: [...turns.values()], streaming: [...streaming.values()], ...(options.reportsAgents !== false && { agents: [...agents.values()] }), usage, override, capabilities,
+    turns: [...turns.values()], streaming: [...streaming.values()], agents: [...agents.values()], usage, override, capabilities,
     ...(catalog !== null && { catalog }), cut: { main: null }, namedBlocks: true,
     pending: [...pending.values()], settled: [...settled.values()],
   });

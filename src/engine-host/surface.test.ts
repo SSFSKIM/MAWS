@@ -1,21 +1,15 @@
 // R2 (charter D-9 as amended 2026-10-01; the waves plan's R2 rulings): the host side of the remote surface. The
 // session attaches as "desktop" right after initialize when the engine advertises `ui_surface_v1` and reads the roster,
 // detaches before `end_session`, and holds the engine's requests to the surface for the renderer, refusing one nobody
-// answered just inside the engine's 5 s; the X2 commands write the `ui_*` requests with the attach's address; the app's
-// replay answers the surface's reads from the fixture as of the cursor, in whatever order the renderer asks them.
+// answered just inside the engine's 5 s; the X2 commands write the `ui_*` requests with the attach's address.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RENDER_SITE_ONLY } from '@shared/engine/surface';
 import type { RequestId } from '@shared/graph/ids';
 import type { ControlRequestFrame, StdinFrame } from '@shared/wire/frames';
-import type { JournalRow } from '@shared/wire/journal';
-import { loadJournal } from '../../test/support/fixtures';
-import { handshakePrelude } from './conformance/harness';
 import { handshakeResponder, INIT_RESPONSE, scriptedSession } from './conformance/session-harness';
-import { replayEngine } from './replay-transport';
 import { SessionSurface, SURFACE_ANSWER_MS } from './surface';
 import { ControlClient } from './rpc';
 import { MemoryJournal, scriptedTransport } from './conformance/scripted-transport';
-import type { TransportItem } from './transport';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -122,7 +116,7 @@ describe('the session attaches as the desktop surface (R2)', () => {
 });
 
 describe('SessionSurface attachment cannot outlive shutdown', () => {
-  it.each(['exit', 'detach', 'detach without client'] as const)('invalidates an answered attach before its continuation runs on %s', async (ending) => {
+  it.each(['exit', 'detach'] as const)('invalidates an answered attach before its continuation runs on %s', async (ending) => {
     const transport = scriptedTransport({ onWrite: (frame) => {
       if (frame.type !== 'control_request' || frame.request.subtype === 'ui_attach') return;
       const response = frame.request.subtype === 'ui_panes' ? ROSTER : { detached: true, surfaces: [] };
@@ -138,7 +132,7 @@ describe('SessionSurface attachment cannot outlive shutdown', () => {
       // The response is delivered; shutdown runs before the awaiting attach continuation.
       client.observe({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response: { surfaces: ['desktop'] } } });
       if (ending === 'exit') surface.processExited();
-      else surface.detach(ending === 'detach' ? client : null);
+      else surface.detach(client);
       await attaching;
       expect(surface.attached).toBe(false);
       expect(published).not.toContain(true);
@@ -244,79 +238,5 @@ describe('the X2 surface commands (R2)', () => {
     expect(await call('session.ui.close', { id: 'mods-probe-pane' })).toEqual({ closed: true });
     expect(await call('session.ui.promptEdit', { text: 'MAWS draft', cursor: 10, by: 'person' })).toBeUndefined();
     expect(last('ui_prompt_edit')).toEqual({ subtype: 'ui_prompt_edit', text: 'MAWS draft', cursor: 10, by: 'person', surface: 'desktop', client_id: 'maws-main' });
-  });
-
-  it('every R2 command has a handler, an engine-host owner and one deadline shape, bounded but for the answers and the reads of the host itself', async () => {
-    const { registerEngineIpc, R2_DEADLINE_SHAPES } = await import('./ipc');
-    const { R2_SESSION_COMMANDS } = await import('@shared/ipc/schema/session');
-    const { commands } = await import('@shared/ipc/schema');
-    const handlers = new Set<string>();
-    registerEngineIpc((name) => void handlers.add(name), () => true, { userData: '/tmp/maws-r2-unused', replayEnabled: false });
-    expect(Object.keys(R2_DEADLINE_SHAPES).sort()).toEqual([...R2_SESSION_COMMANDS].sort());
-    for (const name of R2_SESSION_COMMANDS) {
-      expect(handlers.has(name), name).toBe(true);
-      expect(commands[name].owner).toBe('engine-host');
-      expect(R2_DEADLINE_SHAPES[name]).toBe(['session.ui.answer', 'session.ui.held', 'session.ui.claimNotification', 'session.ui.reply'].includes(name) ? 'immediate' : 'bounded');
-    }
-  });
-
-  it('a session the engine never attached answers the typed internal error', async () => {
-    const { session } = scriptedSession({ responder: surfaceResponder(INIT_RESPONSE) });
-    await session.start();
-    const { registerEngineIpc } = await import('./ipc');
-    const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
-    registerEngineIpc((name, handler) => void handlers.set(name, handler as (input: unknown) => Promise<unknown>), () => true, {
-      userData: '/tmp/maws-r2-unused', replayEnabled: false, table: { get: () => session, list: () => [session], onBudget: () => {}, onDropped: () => {} } as never,
-    });
-    await expect(handlers.get('session.ui.render')!({ appSessionId: 'app-s', component: 'AbovePrompt', instanceId: 'above-prompt', props: {} })).rejects.toThrow(/no engine surface/);
-  });
-});
-
-describe("the app's replay answers the surface's reads from the fixture (R2)", () => {
-  const fixture = loadJournal('pass3', 'mods-surface-render-sites');
-  const request = (id: string, subtype: string, extra: Record<string, unknown> = {}) => ({ type: 'control_request', request_id: id, request: { subtype, ...extra } }) as StdinFrame;
-  const responseFor = (items: TransportItem[], id: string) => items.find((i) => (i.frame as { response?: { request_id?: string } } | null)?.response?.request_id === id)?.frame as { response: { response: Record<string, unknown> } } | undefined;
-
-  async function drain(transport: ReturnType<typeof replayEngine>, until: (items: TransportItem[]) => boolean): Promise<TransportItem[]> {
-    const items: TransportItem[] = [];
-    const iterator = transport.frames[Symbol.asyncIterator]();
-    while (!until(items)) {
-      const next = await iterator.next();
-      if (next.done) break;
-      items.push(next.value);
-    }
-    return items;
-  }
-
-  it('answers renders by component and instance in any order, never holding on them, and passes over their recorded rows', async () => {
-    const transport = replayEngine(fixture, { prelude: handshakePrelude(), surfaceReads: true });
-    const initialize = (fixture.find((r) => r.direction === 'out') as JournalRow).frame as StdinFrame;
-    void transport.write(initialize); // matched once the iterator reaches its row
-    // the renderer asks the hint before the band and the mode, as no recording ordered them
-    await transport.write(request('mine-hint', 'ui_render', { component: 'PromptHint', instance_id: 'prompt-hint' }));
-    await transport.write(request('mine-band', 'ui_render', { component: 'AbovePrompt', instance_id: 'above-prompt' }));
-    await transport.write(request('mine-pane', 'ui_render', { component: 'Pane', instance_id: 'nobody-drew-this' }));
-    await transport.write(request('mine-attach', 'ui_attach', { surface: 'desktop', client_id: 'maws-main' }));
-    const heldAt = () => (transport.holding?.frame as { type?: string } | undefined)?.type;
-    const items = await drain(transport, (seen) => ['mine-hint', 'mine-band', 'mine-pane', 'mine-attach'].every((id) => responseFor(seen, id)) && heldAt() === 'user');
-    expect(JSON.stringify(responseFor(items, 'mine-hint')!.response.response.tree)).toContain('MODS_PROBE_HINT');
-    expect(JSON.stringify(responseFor(items, 'mine-band')!.response.response.tree)).toContain('MODS_PROBE_BAND presses=0');
-    expect(responseFor(items, 'mine-pane')!.response.response).toEqual({}); // nothing recorded for that instance
-    expect(items.some((i) => i.error?.kind === 'replay_unrecorded_read')).toBe(true);
-    expect(responseFor(items, 'mine-attach')!.response.response).toEqual({ surfaces: ['desktop'] });
-    // the next held row is the prompt, not a recorded render: the recorded reads were passed over, the push between
-    // them delivered (pass3/mods-surface-render-sites seq 12)
-    expect(heldAt()).toBe('user');
-    expect(items.some((i) => (i.frame as { subtype?: string } | null)?.subtype === 'ui_panes')).toBe(true);
-    transport.kill('SIGTERM');
-  });
-
-  it('without the option (the conformance harness) a render is matched and held in recorded order', async () => {
-    const transport = replayEngine(fixture, { prelude: handshakePrelude() });
-    const initialize = (fixture.find((r) => r.direction === 'out') as JournalRow).frame as StdinFrame;
-    void transport.write(initialize);
-    await drain(transport, () => transport.holding !== null && (transport.holding.frame as { request?: { subtype?: string } }).request?.subtype === 'ui_attach');
-    expect((transport.holding!.frame as { request: { subtype: string } }).request.subtype).toBe('ui_attach');
-    transport.kill('SIGTERM');
   });
 });

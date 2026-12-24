@@ -273,7 +273,6 @@ export const EDITOR_COPY = {
     linked: 'The file that links this one is read-only in this conversation.',
   },
   comment: (line: number) => `Comment on line ${line}`,
-  anchorTitle: (label: string) => `Comment on ${label}`, close: 'Close', // the word cut (T352): the placeholder sheet has no build-plan sentence
   // M5: the quit-when-idle banner's part (the quit question's own words are main's, in quit-guard.ts)
   unsavedFilesPart: (n: number) => `${n} unsaved ${n === 1 ? 'file' : 'files'}`,
   // UX wave U6e (§D, decision 18): an outside save's failure, after "Could not save: "

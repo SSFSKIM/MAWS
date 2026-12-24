@@ -250,7 +250,7 @@ function overflowing(root: Element): string[] {
 }
 
 /** An action lies inside its Setting row. */
-const ROW: ActionEntry = { selector: '[role="group"]', name: 'its row', probe: 'role="group"' };
+const ROW: ActionEntry = { selector: '[role="group"]', name: 'its row' };
 
 test.skip(!HARNESS_BUILT, "the seeded Org page needs a harness build's main (pnpm e2e:settings)");
 

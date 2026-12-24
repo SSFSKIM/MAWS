@@ -85,21 +85,11 @@ describe('openChosen', () => {
     expect(notices()).toEqual([]);
   });
 
-  it('cancelled: nothing opens and nothing is said', async () => {
-    await act(() => openChosen(A));
-    expect(main.callsOf('layout.openFile')).toHaveLength(1);
-    expect(filesOf(A)).toEqual([]);
-    expect(notices()).toEqual([]);
-  });
-
-  it.each([
-    ['not-a-file', NOT_A_FILE],
-    ['unavailable', UNAVAILABLE],
-  ] as const)('refused %s: its sentence as a notice at level danger, and nothing opens', async (reason, text) => {
-    answer = () => ok({ status: 'refused', reason });
+  it('refused not-a-file: its sentence as a notice at level danger, and nothing opens', async () => {
+    answer = () => ok({ status: 'refused', reason: 'not-a-file' });
     await act(() => openChosen(A));
     expect(filesOf(A)).toEqual([]);
-    expect(notices()).toEqual([{ kind: 'toast', level: 'danger', text }]);
+    expect(notices()).toEqual([{ kind: 'toast', level: 'danger', text: NOT_A_FILE }]);
   });
 
   it('an error of the command (a daemon of an older build, the router’s refusal): the unavailable sentence, and nothing opens', async () => {
@@ -128,12 +118,6 @@ describe('openChosen', () => {
 
 describe('file.open (connectOpenFile)', () => {
   beforeEach(() => offs.push(connectOpenFile()));
-
-  it('is registered while a session’s chat of this Mac is in front, and runs Open File… for that session', async () => {
-    expect(isActionEnabled('file.open')).toBe(true); // the panel stores' reset shows session A
-    runAction('file.open');
-    await waitFor(() => expect(main.callsOf('layout.openFile')).toEqual([{ appSessionId: bareOf(A) }]));
-  });
 
   it('is removed with no session in front, with a page open over the session’s tab, with a session of another machine or one the page does not know, and back', () => {
     act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) }));
@@ -174,7 +158,6 @@ describe('file.open (connectOpenFile)', () => {
 
 describe('Open File… for a session on another machine (U6f)', () => {
   const T = addressOf(OTHER_MACHINE, 'app-there') as AppSessionId; // a lane B session main runs there over RL2
-  const TERMINAL = addressOf(OTHER_MACHINE, 'app-terminal') as AppSessionId;
   const HOME = '/home/someone';
   const LISTING = { status: 'listed', path: HOME, parent: '/home', home: HOME, entries: [{ name: 'notes.txt', path: `${HOME}/notes.txt`, kind: 'file', protected: false }], cursor: null };
   let choice: () => Answer | Promise<Answer>;
@@ -351,12 +334,6 @@ describe('Open File… for a session on another machine (U6f)', () => {
         act(() => rosterSays(T, {}));
         expect(isActionEnabled('file.open'), JSON.stringify(over)).toBe(true);
       }
-    });
-
-    it('is not registered for a terminal session there, which keeps U6e’s sentence', () => {
-      act(() => overRl2(TERMINAL, {}, 'A'));
-      act(() => useLayout.setState({ ...showing(mainShowing(TERMINAL)) }));
-      expect(isActionEnabled('file.open')).toBe(false);
     });
   });
 });

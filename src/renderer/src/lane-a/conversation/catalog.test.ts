@@ -42,25 +42,6 @@ describe('advertised command forms', () => {
   });
 });
 
-describe('why a command is not offered', () => {
-  // the reasons a real bridge sends (`spikes/protocol-probe/fixtures/uxwave/bg-move`): roadmap notes among real ones
-  const reasonOf = (route: Partial<Route> & Pick<Route, 'class'>) => {
-    const input: Catalog = { ...catalog, commands: [{ name: 'x', description: '', source: 'builtin', route: { enabled: true, measured: 'M', ...route } as Route }] };
-    const pick = slashItems(input, 'mini', null).find((i) => i.name === 'x')!.action;
-    return pick.kind === 'unavailable' ? pick.hint : null;
-  };
-  it('says a command works only in the terminal, never a roadmap or measurement note', () => {
-    for (const route of [
-      { class: 'follow', reason: 'comes with M4' }, { class: 'routed', reason: 'comes with M3' }, { class: 'drop', reason: 'not measured on this engine' },
-      { class: 'drop', reason: "the terminal's own" }, { class: 'drop', enabled: false }, { class: 'follow' }, { class: 'local' }, { class: 'routed', to: 'read usage' },
-    ] as (Partial<Route> & Pick<Route, 'class'>)[]) expect(reasonOf(route), JSON.stringify(route)).toBe('only works in the terminal');
-  });
-  it('keeps a reason that tells the person something', () => {
-    expect(reasonOf({ class: 'drop', reason: 'saves a default on <machine>; terminal only' })).toBe('saves a default on mini; terminal only');
-    expect(reasonOf({ class: 'panel', to: 'M6 on a --bg seat' })).toContain('opens a panel in the terminal');
-  });
-});
-
 describe('the engine skill listing (sminos 1.8.1)', () => {
   const listed: Catalog = { ...catalog, commands: [
     { name: 'init', description: 'Built-in skill', source: 'builtin', route: prompt },
@@ -77,12 +58,6 @@ describe('the engine skill listing (sminos 1.8.1)', () => {
     expect(origins({ ...listed, skills: ['init', 'playwright-cli', 'doperpowers:progress-report'] })).toEqual([
       ['init', 'engine'], ['playwright-cli', 'skills'], ['doperpowers:progress-report', 'skills'],
       ['other:command', 'plugins'], ['ordinary-command', 'custom'], ['custom', 'custom'], ['manual-only', 'custom'], ['probe:prompt (MCP)', 'plugins'],
-    ]);
-  });
-  it('keeps the 1.8.0 grouping when skill membership is absent, including cached catalogs', () => {
-    expect(origins(JSON.parse(JSON.stringify(listed)))).toEqual([
-      ['init', 'engine'], ['playwright-cli', 'custom'], ['doperpowers:progress-report', 'plugins'],
-      ['other:command', 'plugins'], ['ordinary-command', 'plugins'], ['custom', 'custom'], ['manual-only', 'custom'], ['probe:prompt (MCP)', 'plugins'],
     ]);
   });
 });

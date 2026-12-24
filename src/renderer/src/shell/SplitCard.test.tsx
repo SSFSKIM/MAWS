@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { useEffect, useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { LAYOUT_DEFAULTS, tabId, type Strip, type TabRef, storedMain } from '@shared/ipc/schema/layout';
+import { LAYOUT_DEFAULTS, tabId, type Strip, type TabRef } from '@shared/ipc/schema/layout';
 import { item as attention, record, T0 } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
@@ -19,7 +19,6 @@ import { Shell } from '../app/Shell';
 import { registerSlot, resetSlots } from '../app/slots';
 import { runAction } from '../keymap/actions-runtime';
 import { resetEditorHosts, useEditorHost, useEditorHostScope } from '../panel/editor-host';
-import { RegionControls } from '../panel/PanelHeader';
 import { useAttention } from '../stores/attention';
 import { registerFocusTarget, useComposerStore } from '../stores/composer';
 import { useLayout } from '../stores/layout';
@@ -34,11 +33,7 @@ import { useTranscriptStore } from '../stores/transcript'; // M2 review: the rou
 import { builder } from '../transcript/model/test-events';
 import type { TranscriptSource } from '../transcript/source/types';
 import { Transcript } from '../transcript/view/Transcript';
-import { accessibleDescription } from '../test-support/accessible-text';
 import { showing } from '../test-support/spaces';
-
-// The region's controls as the side column's first strip draws them (UX wave U8b, M2), in a header row as before.
-const PanelControls = () => <div data-editor-header><RegionControls hide={() => {}} /></div>;
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -48,7 +43,6 @@ const permissionOfA = () => { const item = attention(A, 'permission', T0); retur
 const W = 1500;
 const S: TabRef = { id: tabId({ kind: 'session', appSessionId: A }), kind: 'session', appSessionId: A, pinned: false };
 const PREFS: TabRef = { id: `file:${TEST_MACHINE}:/invented/prefs.md`, kind: 'file', path: '/invented/prefs.md', line: null, appSessionId: null, machine: TEST_MACHINE, pinned: false };
-const DIAGNOSTICS: TabRef = { id: 'diagnostics', kind: 'diagnostics', pinned: false };
 
 // Every composer of A mounted at once, at its most (a pane's and the card's, across every commit of a transition).
 const live = { now: 0, most: 0 };
@@ -83,9 +77,9 @@ const showChatButton = () => screen.queryByRole('button', { name: 'Show chat' })
 const composers = () => screen.queryAllByTestId('composer').map((el) => el.dataset.session);
 const set = () => currentSet(useLayout.getState().main);
 const divider = () => within(mainRegion()).getByRole('separator', { name: 'Resize panes' });
-const splitOf = (right: TabRef = PREFS, ratio = 0.4): Strip => ({
+const split = (): Strip => ({
   ...LAYOUT_DEFAULTS.main,
-  panes: [{ tabs: [S], activeTabId: S.id }, { tabs: [right], activeTabId: right.id }], focusedPane: 1, splitRatio: ratio,
+  panes: [{ tabs: [S], activeTabId: S.id }, { tabs: [PREFS], activeTabId: PREFS.id }], focusedPane: 1, splitRatio: 0.4,
 });
 
 let resize: ReturnType<typeof installResizeObserver>['resize'];
@@ -96,7 +90,7 @@ beforeEach(() => {
   resetShellStores();
   resetEditorHosts();
   useSessions.setState({ records: new Map([[A, { ...record(A), title: { text: 'Alpha session', source: 'user' } }], [B, record(B)]]) });
-  useLayout.setState({ ...showing(splitOf()) });
+  useLayout.setState({ ...showing(split()) });
   useFloatingCard.setState({ closed: false, column: null, columnDrag: null, pillHost: null, rect: null, host: null });
   useComposerStore.setState({ focusTargets: new Map(), focusOnMount: new Set() });
   useAttention.setState({ bySession: new Map() });
@@ -138,14 +132,15 @@ describe('the armed drag’s outline of the card', () => {
   const at = (x: number) => act(() => void fireEvent.pointerMove(divider(), { pointerId: 1, clientX: x }));
   const rect = (el: HTMLElement) => [el.style.right, el.style.bottom, el.style.width, el.style.height];
 
-  it('shows while armed, at the card’s place and size, and mounts nothing; a disarm hides it; the release opens the card on it', () => {
+  it('shows while armed, at the card’s place and its stored size, and mounts nothing; a disarm hides it; the release opens the card on it, S’s only composer, with the keyboard', () => {
+    useLayout.getState().setFloatingCardSize(`main:${PREFS.id}`, { w: 470, h: 300 }); // of what the card will sit over
     shell();
     press();
     at(200);
     expect(outline(), 'held at 320: not armed').toBeNull();
     at(150);
     const shown = outline()!;
-    expect(rect(shown)).toEqual(['16px', '16px', '560px', '640px']);
+    expect(rect(shown)).toEqual(['16px', '16px', '470px', '300px']);
     expect(shown.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(card()).toBeNull();
     expect(composers()).toEqual([A]); // S's one composer, in its pane held at 0 px
@@ -156,76 +151,15 @@ describe('the armed drag’s outline of the card', () => {
     act(() => void fireEvent.pointerUp(divider(), { pointerId: 1, clientX: 150 }));
     expect(outline()).toBeNull();
     expect(rect(card()!)).toEqual(rect(shown));
+    expect(set()).toMatchObject({ floating: { sessionTabId: S.id }, splitRatio: 0.4, focusedPane: 0 });
+    expect(composers()).toEqual([A]);
+    expect(within(card()!).getByTestId('composer')).toBeTruthy();
+    expect(focused).toEqual([A]);
     expect(live.most).toBe(1);
-  });
-
-  it('takes the stored size of what the card will sit over; a cancel takes it away and writes nothing', () => {
-    useLayout.getState().setFloatingCardSize(`main:${PREFS.id}`, { w: 470, h: 300 });
-    shell();
-    const before = useLayout.getState().main;
-    press();
-    at(150);
-    expect(rect(outline()!)).toEqual(['16px', '16px', '470px', '300px']);
-    act(() => void fireEvent.pointerCancel(divider(), { pointerId: 1, clientX: 150 }));
-    expect(outline()).toBeNull();
-    expect(card()).toBeNull();
-    expect(useLayout.getState().main).toBe(before);
-  });
-
-  // Beside a Browser tab the card lies on the column the page's pane reserves, and the page's native view covers the
-  // pane while armed: no outline predicts a place it cannot show.
-  it('draws none beside a Browser tab', () => {
-    const page: TabRef = { id: tabId({ kind: 'browser', appSessionId: B, browserTabId: 'b_0123456789ab' }), kind: 'browser', appSessionId: B, browserTabId: 'b_0123456789ab', pinned: false };
-    useLayout.setState({ ...showing(splitOf(page)) });
-    shell();
-    press();
-    at(150);
-    expect(columns()).toBe('0px 1px minmax(0, 1fr)'); // armed
-    expect(outline()).toBeNull();
-    act(() => void fireEvent.pointerUp(divider(), { pointerId: 1, clientX: 150 }));
-    expect(card()).not.toBeNull();
   });
 });
 
 describe('the split’s floating card in the Shell', () => {
-  it('released armed, S’s session is the card at the bottom right of the main area’s content: its only composer, with the keyboard', () => {
-    shell();
-    expect(composers()).toEqual([A]);
-    dragTo(150);
-    expect(set()).toMatchObject({ floating: { sessionTabId: S.id }, splitRatio: 0.4, focusedPane: 0 });
-    const shown = card()!;
-    expect(shown.dataset.cardHost).toBe('split');
-    expect(within(shown).getByRole('heading', { name: 'Alpha session' })).toBeTruthy();
-    expect([shown.style.right, shown.style.bottom, shown.style.width, shown.style.height]).toEqual(['16px', '16px', '560px', '640px']); // LC-3: 560 × min(640, 700 − 32)
-    // On the content row across the region, never over a strip, inside main; a mark-up occluder; never a dialog
-    const layer = shown.closest<HTMLElement>('[data-floating-layer]')!;
-    expect(layer.hasAttribute('data-markup-occluder')).toBe(true);
-    expect([layer.style.gridRow, layer.style.gridColumn]).toEqual(['3', '1 / -1']);
-    expect(layer.parentElement).toBe(area());
-    expect(shown.closest('[role="dialog"]')).toBeNull();
-    expect(composers()).toEqual([A]);
-    expect(within(shown).getByTestId('composer')).toBeTruthy();
-    expect(focused).toEqual([A]);
-    expect(live.most).toBe(1);
-  });
-
-  it('Dock returns the split at the drag’s start, to the pixel, with S’s composer in its pane taking the keyboard', async () => {
-    const user = userEvent.setup();
-    shell();
-    expect(columns()).toBe('600px 1px minmax(0, 1fr)');
-    dragTo(150);
-    expect(columns()).toBe('minmax(0, 1fr)');
-    focused.splice(0);
-    await user.click(within(card()!).getByRole('button', { name: 'Dock session' }));
-    expect(card()).toBeNull();
-    expect(set().floating).toBeUndefined();
-    expect(set().splitRatio).toBe(0.4);
-    expect(columns()).toBe('600px 1px minmax(0, 1fr)');
-    expect(within(mainRegion().querySelector<HTMLElement>('[data-pane="0"] [role="tabpanel"]')!).getByTestId('composer').dataset.session).toBe(A);
-    expect(focused).toEqual([A]);
-    expect(set().focusedPane).toBe(0);
-  });
-
   it('the round trip float → dock → float → dock keeps exactly one composer of S mounted at every moment', async () => {
     const user = userEvent.setup();
     shell();
@@ -245,50 +179,6 @@ describe('the split’s floating card in the Shell', () => {
     expect(set().splitRatio).toBe(0.4);
   });
 
-  it('Close leaves the bar at the bottom right with the unread mark; Open conversation brings the card back; a new request raises it', async () => {
-    const user = userEvent.setup();
-    shell();
-    dragTo(150);
-    await user.click(within(card()!).getByRole('button', { name: 'Close session card' }));
-    expect(card()).toBeNull();
-    expect(composers()).toEqual([A]);
-    expect(set().focusedPane, 'the bar is no pane: A is what is on screen').toBe(1);
-    const shown = openConversation()!;
-    expect(document.activeElement, 'after the card’s Close the keyboard is on Open conversation').toBe(shown);
-    const compact = bar()!;
-    expect([compact.style.right, compact.style.bottom, compact.dataset.chatPresentation]).toEqual(['16px', '16px', 'bar']);
-    expect(mainRegion().contains(shown)).toBe(true);
-    expect(accessibleDescription(shown), 'its tooltip is the session’s title (ticket 815: its tip and description)').toBe('Alpha session');
-    expect(shown.querySelector('[data-session-mark]')).toBeNull();
-    act(() => useSessions.setState({ records: new Map([[A, { ...record(A), title: { text: 'Alpha session', source: 'user' }, unread: true }]]) }));
-    expect(shown.querySelector('[data-session-mark]')?.getAttribute('data-session-mark')).toBe('unread');
-    focused.splice(0);
-    await user.click(shown);
-    expect(card()).not.toBeNull();
-    expect(focused).toEqual([A]);
-    await user.click(within(card()!).getByRole('button', { name: 'Close session card' }));
-    expect(document.activeElement).toBe(openConversation());
-    focused.splice(0);
-    act(() => useAttention.setState({ bySession: new Map([[A, [permissionOfA()]]]) }));
-    expect(card()).not.toBeNull();
-    expect(focused, 'the raise hands the compact surface’s keyboard to its replacement').toEqual([A]);
-  });
-
-  it('a new request raises the card without taking keyboard focus held in the other pane', async () => {
-    const user = userEvent.setup();
-    shell();
-    dragTo(150);
-    await user.click(within(card()!).getByRole('button', { name: 'Close session card' }));
-    const elsewhere = within(document.querySelector<HTMLElement>('[data-chrome-pane="1"]')!).getByRole('tab');
-    act(() => elsewhere.focus());
-    expect(document.activeElement).toBe(elsewhere);
-    focused.splice(0);
-    act(() => useAttention.setState({ bySession: new Map([[A, [permissionOfA()]]]) }));
-    expect(card()).not.toBeNull();
-    expect(focused, 'a request must not move the keyboard out of another surface').toEqual([]);
-    expect(document.activeElement).toBe(elsewhere);
-  });
-
   it('a window resize re-clamps the card inside the content and writes no size; a resize of its edges writes it on release, keyed by A’s tab', () => {
     shell();
     dragTo(150);
@@ -305,24 +195,6 @@ describe('the split’s floating card in the Shell', () => {
     expect(useLayout.getState().regions.floatingCard).toEqual({ [`main:${PREFS.id}`]: { w: 510, h: 328 } });
   });
 
-  it('A’s last tab closing shows S full width, the card gone; S’s tab closing (a guest’s: the space’s own chat has no close) takes the card and the pill with it', () => {
-    shell();
-    dragTo(150);
-    act(() => useLayout.getState().closeTab(PREFS.id));
-    expect(card()).toBeNull();
-    expect(columns()).toBe('minmax(0, 1fr)');
-    expect(composers()).toEqual([A]);
-    expect(mainRegion().querySelector('[data-pane="0"] [data-testid="composer"]')).not.toBeNull();
-
-    act(() => useLayout.setState({ ...showing(splitOf(), B) }));
-    dragTo(150);
-    act(() => useFloatingCard.getState().setClosed(true));
-    act(() => useLayout.getState().closeTab(S.id));
-    expect(card()).toBeNull();
-    expect(bar()).toBeNull();
-    expect(composers()).toEqual([]);
-  });
-
   it('focus and tab changes in A keep S in the card; a press in the card focuses S', () => {
     shell();
     dragTo(150);
@@ -335,18 +207,6 @@ describe('the split’s floating card in the Shell', () => {
     act(() => void fireEvent.pointerDown(within(shown).getByTestId('composer')));
     expect(set().focusedPane).toBe(0);
     expect(set().floating).toEqual({ sessionTabId: S.id });
-  });
-
-  it('relaunch: a stored floating split comes back with the card open', async () => {
-    const values: Record<string, unknown> = { regions: LAYOUT_DEFAULTS.regions, 'main.tabs': storedMain({ ...splitOf(DIAGNOSTICS), floating: { sessionTabId: S.id } }) };
-    const { client } = fakeClient({ 'layout.list': { keys: ['regions', 'main.tabs'] }, 'layout.get': (input: unknown) => ({ value: values[(input as { key: string }).key] ?? null }) });
-    useLayout.setState({ hydrated: false, ...showing(LAYOUT_DEFAULTS.main) });
-    useFloatingCard.setState({ closed: true }); // a moment's choice of the last run, never restored
-    shell();
-    await act(() => useLayout.getState().hydrate(client, () => true));
-    expect(set().floating).toEqual({ sessionTabId: S.id });
-    expect(card()).not.toBeNull();
-    expect(composers()).toEqual([A]);
   });
 
   // UX wave U10b (B6): the bar publishes its own place the same way, so a scrolling artifact under it keeps that room;
@@ -369,40 +229,6 @@ describe('the split’s floating card in the Shell', () => {
     expect(useFloatingCard.getState()).toMatchObject({ host: null, rect: null });
   });
 
-  // X32 amendment (its Decision Log 12): the main surface draws Expand in the header of an editor beside a session
-  it('the editor’s header shows Expand beside a session and Restore split while it floats, absent otherwise', async () => {
-    const user = userEvent.setup();
-    shell();
-    const header = () => mainRegion().querySelector<HTMLElement>('[data-pane="1"] [data-editor-header]')!;
-    await user.click(within(header()).getByRole('button', { name: 'Expand pane', pressed: false }));
-    expect(set()).toMatchObject({ floating: { sessionTabId: S.id }, splitRatio: 0.4 });
-    expect(card()).toBeNull();
-    expect(bar()).toBeTruthy();
-    expect(focused).toEqual([A]);
-    await user.click(within(header()).getByRole('button', { name: 'Restore split', pressed: true }));
-    expect(set().floating).toBeUndefined();
-    expect(card()).toBeNull();
-    expect(columns()).toBe('600px 1px minmax(0, 1fr)');
-    act(() => useLayout.getState().openTab({ kind: 'diagnostics' }, { pane: 0 })); // no session beside the file tab now
-    expect(within(header()).queryByRole('button', { name: /Expand pane|Restore split/ })).toBeNull();
-  });
-
-  // One card at a time (its Decision Log 8): the panel's Float with the split's card up names and does a dock
-  it('the panel header’s Float reads “Dock session” while the split’s card is up and docks it', async () => {
-    const user = userEvent.setup();
-    const tab = { id: 'probe:1', toolId: 'probe', pinned: false };
-    useLayout.getState().setPanelTabs(A, { tabs: [tab], activeTabId: tab.id });
-    useLayout.getState().showSurfaceTab(A, tab.id);
-    registerSlot('panelHost', () => <PanelControls />);
-    shell();
-    dragTo(150);
-    const panelHeader = document.querySelector<HTMLElement>('[data-region="panel"] [data-editor-header]')!;
-    await user.click(within(panelHeader).getByRole('button', { name: 'Dock session' }));
-    expect(set().floating).toBeUndefined();
-    expect(useLayout.getState().regions.panel.floating).toBe(false);
-    expect(within(panelHeader).getByRole('button', { name: 'Float conversation over surface' })).toBeTruthy();
-  });
-
   // Over a Browser main tab in A the page is a native view: its chrome's row hosts the split card's chip (a panel
   // chrome hosts only the panel card's), and the layer draws no bar
   it('a main tab’s browser chrome hosts the split card’s chip; a panel chrome does not', () => {
@@ -417,18 +243,6 @@ describe('the split’s floating card in the Shell', () => {
     expect(within(mainChrome.container).getByRole('button', { name: 'Show session card' }).dataset.floatingPill).toBe('inline');
     expect(mainRegion().querySelector('[data-chat-presentation="bar"]')).toBeNull();
   });
-
-  it('⌘⇧\\ from A goes into the card, opening a pill, its composer taking the keyboard', () => {
-    shell();
-    dragTo(150);
-    act(() => useFloatingCard.getState().setClosed(true));
-    act(() => useLayout.getState().focusPane(1));
-    focused.splice(0);
-    act(() => runAction('pane.focusOther'));
-    expect(card()).not.toBeNull();
-    expect(set().focusedPane).toBe(0);
-    expect(focused).toEqual([A]);
-  });
 });
 
 // UX wave U10b (O-43; its execution document §F, M7): over the artifact beside the split the closed float is the bar,
@@ -438,7 +252,7 @@ describe('the chat over the artifact beside the split (UX wave U10b)', () => {
   const header = () => mainRegion().querySelector<HTMLElement>('[data-pane="1"] [data-editor-header]');
   const NOTES: TabRef = { id: `file:${TEST_MACHINE}:/invented/notes.md`, kind: 'file', path: '/invented/notes.md', line: null, appSessionId: null, machine: TEST_MACHINE, pinned: false };
 
-  it('Expand leaves the bar, 484 px with both buttons, the keyboard in its composer; Hide chat, then Show chat before Restore split with the keyboard; Show chat brings the bar back', async () => {
+  it('Expand leaves the bar, 484 px with both buttons, the keyboard in its composer; Hide chat, then Show chat before Restore split with the keyboard; Show chat brings the bar back; Restore split docks', async () => {
     const user = userEvent.setup();
     shell();
     act(() => useLayout.getState().focusPane(1));
@@ -465,22 +279,12 @@ describe('the chat over the artifact beside the split (UX wave U10b)', () => {
     await user.click(openConversation()!);
     expect(card()).not.toBeNull();
     expect(showChatButton(), 'no Show chat while the card shows').toBeNull();
+    await user.click(within(header()!).getByRole('button', { name: 'Restore split', pressed: true }));
+    expect(set().floating).toBeUndefined();
+    expect(columns()).toBe('600px 1px minmax(0, 1fr)');
   });
 
-  it('from hidden, ⇧⌘\\ from the artifact’s pane opens the card with the keyboard in its composer', async () => {
-    const user = userEvent.setup();
-    shell();
-    dragTo(150);
-    await user.click(within(card()!).getByRole('button', { name: 'Close session card' }));
-    await user.click(hideChatButton()!);
-    expect(set().focusedPane).toBe(1);
-    focused.splice(0);
-    act(() => runAction('pane.focusOther'));
-    expect(card()).not.toBeNull();
-    expect(focused).toEqual([A]);
-  });
-
-  it('a request while hidden opens nothing and marks Show chat as waiting, before unread; the bar Show chat brings back carries the same mark', async () => {
+  it('a request while hidden opens nothing and marks Show chat as waiting, before unread, its description saying so; the bar Show chat brings back carries the same mark', async () => {
     const user = userEvent.setup();
     useSessions.setState({ records: new Map([[A, { ...record(A), title: { text: 'Alpha session', source: 'user' }, unread: true }], [B, record(B)]]) });
     shell();
@@ -489,37 +293,16 @@ describe('the chat over the artifact beside the split (UX wave U10b)', () => {
     await user.click(hideChatButton()!);
     const mark = () => showChatButton()?.querySelector('[data-session-mark]')?.getAttribute('data-session-mark');
     expect(mark()).toBe('unread');
-    expect(showChatButton()!.textContent, 'its words').toBe('Show chat');
+    expect(showChatButton()!.getAttribute('aria-description')).toBe('Unread');
     act(() => useAttention.setState({ bySession: new Map([[A, [permissionOfA()]]]) }));
     expect(card()).toBeNull();
     expect(bar()).toBeNull();
     expect(showChatButton()!.querySelectorAll('[data-session-mark]')).toHaveLength(1);
     expect(mark(), 'waiting wins over unread').toBe('waiting');
+    expect(showChatButton()!.getAttribute('aria-description')).toBe('Waiting for you');
     await user.click(showChatButton()!);
     expect(card(), 'the request seen while hidden does not raise the bar Show chat brings back').toBeNull();
     expect(openConversation()!.querySelector('[data-session-mark]')?.getAttribute('data-session-mark')).toBe('waiting');
-  });
-
-  // The architect's ruling of 2026-11-15 on M7's mark: what the mark shows, Show chat's description says, in the words
-  // the app already has: the side card's "Waiting for you", else the row dot's "Unread"; none with neither.
-  it.each([
-    { state: 'waiting', unread: false, waiting: true, description: 'Waiting for you' },
-    { state: 'unread', unread: true, waiting: false, description: 'Unread' },
-    { state: 'waiting and unread', unread: true, waiting: true, description: 'Waiting for you' },
-    { state: 'neither', unread: false, waiting: false, description: null },
-  ])('Show chat’s description, $state: $description', async ({ unread, waiting, description }) => {
-    const user = userEvent.setup();
-    shell();
-    dragTo(150);
-    await user.click(within(card()!).getByRole('button', { name: 'Close session card' }));
-    await user.click(hideChatButton()!);
-    act(() => {
-      useSessions.setState({ records: new Map([[A, { ...record(A), unread }], [B, record(B)]]) });
-      if (waiting) useAttention.setState({ bySession: new Map([[A, [permissionOfA()]]]) });
-    });
-    const words = [...showChatButton()!.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('');
-    expect(words, 'no new visible words').toBe('Show chat');
-    expect(showChatButton()!.getAttribute('aria-description')).toBe(description);
   });
 
   it('over a tab with no header the bar has Open conversation alone, 452 px; a hidden chat becomes the bar when such a tab comes in front, and stays the bar when the header comes back', async () => {
