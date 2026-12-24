@@ -129,7 +129,7 @@ describe('a blocking task’s mark (MAWS #994)', () => {
     expect(await list(a)).toEqual([permission('app-1', 'r1'), mark('app-1', 't1', TITLE), mark('app-2', 't2')]);
   });
 
-  it('of a terminal session, whose record is lane A’s, goes to the same owner where the device places items by their session, and to nobody else', async () => {
+  it('of a terminal session, whose record is lane A’s, goes to the same owner and to nobody else, and to no device that places no item by its session', async () => {
     const m = await machine();
     // the index holds the terminal session under an app session of its own, which no listing names
     m.f.spine.set('app-t', TERMINAL, { appId: 'app-t' });
@@ -138,15 +138,17 @@ describe('a blocking task’s mark (MAWS #994)', () => {
     const theirs = { ...mark('app-t', 't9'), sessionId: TERMINAL };
     m.seed('app-t', [theirs]);
     const a = await openRemote(m.f, org.a1, org.A, { capabilities });
-    expect(await list(a)).toEqual(listed ? [theirs] : []);
-    expect(await attentionFeed(a)).toEqual(snap(listed ? [theirs] : []));
+    expect(await list(a)).toEqual([theirs]);
+    expect(await attentionFeed(a)).toEqual(snap([theirs]));
+    const older = await openRemote(m.f, org.a1, org.A, { capabilities: [] });
+    expect(await list(older)).toEqual([]);
     const b = await openRemote(m.f, org.b1, org.B, { capabilities });
     expect(await list(b)).toEqual([]);
     expect(await attentionFeed(b)).toEqual(snap([]));
     m.set('app-t', []);
-    if (listed) await until(() => evs(a, 'att').length === 1, 'the owner told that the task is closed');
+    await until(() => evs(a, 'att').length === 1, 'the owner told that the task is closed');
     await settle();
-    expect(evs(a, 'att').map((e) => e.body)).toEqual(listed ? [change('app-t', [])] : []);
+    expect(evs(a, 'att').map((e) => e.body)).toEqual([change('app-t', [])]);
     expect(evs(b, 'att')).toEqual([]);
   });
 

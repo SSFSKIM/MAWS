@@ -4,7 +4,10 @@
 // only of bytes whose first bytes are the kind asked, within its bound. A read whose signal ends, or whose pages disagree,
 // asks for nothing more and makes no URL.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addressOf } from '@shared/machine/address';
+import type { AppSessionId } from '@shared/graph/ids';
 import { fakeClient } from '../../../../../test/support/fake-client';
+import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { A as SHOWN } from '../../test-support/panel';
 import { appSheetHost } from './host';
 
