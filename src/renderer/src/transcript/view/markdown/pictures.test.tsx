@@ -74,6 +74,12 @@ describe('the pictures a message links', () => {
     expect(root.querySelectorAll('[data-chip="path"]')).toHaveLength(2);
   });
 
+  it('are drawn once the transcript file holds the message, which is a moment after it is shown', async () => {
+    readPicture.mockResolvedValueOnce(null);
+    const root = draw(<MessageView text="[chart](/elsewhere/chart.png)" />);
+    await waitFor(() => expect(drawnIn(root)).toEqual(['/elsewhere/chart.png']), { timeout: 5000 });
+  });
+
   it('come from the message in a text and not from the words around it', async () => {
     const text = 'I drew [a draft](/work/draft.png).\n\n<message>\nHere it is: [the chart](/work/chart.png)\n</message>';
     const root = draw(assistantPresentation(text)!.render({ live: false }));

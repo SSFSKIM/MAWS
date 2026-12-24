@@ -48,6 +48,7 @@ import { numbersReadBack, type JournalPosition } from './journal'; // P5 O15 M2b
 import { launchRows, OutstandingSet, type Outstanding } from './holder/restore'; // P5 O16 M3
 import { UnsettledFold } from './prompt-history'; // P5 O16 M3
 import { resolveStorePaths, slugOf } from './fs/paths'; // P5 O16 M3: the reseed's transcript
+import { relayedOfRow } from '@shared/owner/relayed';
 import { cancelledCallOf, readMcpMessage, toolCallOf } from '@shared/maws/rpc'; // P5 O16 M3: the barrier and the disposal
 import { Normalizer, type NormalizerWarning, type QuietTurnEnd } from './normalizer';
 import { JournalClosed, OutboundWriter, type WriteOptions } from './outbound-writer';
@@ -2092,7 +2093,8 @@ export class EngineSession {
   }
 
   // Holder design §3.3 (D23): output lost from the session host's ring is the conversation's, restored from the engine's
-  // own transcript: its main-lane `user` and `assistant` records after the last message the journal holds, journaled as
+  // own transcript: its main-lane `user` and `assistant` records, and the rows a plugin keeps of a subagent's message to
+  // the person (`@shared/owner/relayed`), after the last message the journal holds, journaled as
   // one `transcript_reseed` row the normaliser maps as the disk reader does. True when the transcript was read from that
   // message (the rows may be none); false when it could not be (no message, no file, the message not in it).
   private reseed(): boolean {
@@ -2128,7 +2130,7 @@ export class EngineSession {
       this.log(`the gap's transcript does not hold message ${after}; nothing is reseeded`);
       return false;
     }
-    const rows = records.slice(from + 1).filter((r) => (r.type === 'user' || r.type === 'assistant') && r.isSidechain !== true && typeof r.uuid === 'string');
+    const rows = records.slice(from + 1).filter((r) => (r.type === 'user' || r.type === 'assistant' || relayedOfRow(r) !== null) && r.isSidechain !== true && typeof r.uuid === 'string');
     if (rows.length > 0) this.record('meta', { event: 'transcript_reseed', rows }); // its row moves lastMessageUuid (noteMessage)
     return true;
   }

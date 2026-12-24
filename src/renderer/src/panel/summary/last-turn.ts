@@ -122,7 +122,8 @@ const errorOf = (rows: readonly Row[]): string | null => {
   return row === undefined ? null : (row.text.split('\n').map((line) => line.trim()).find((line) => line !== '') ?? null);
 };
 
-// The newest words to the person. A message to them is one wherever it stands; the text that ended a turn is one where
+// The newest words to the person. A message to them is one wherever it stands, but a subagent's gives way to the text its
+// turn ended with after it, since a subagent does not answer for the turn; the text that ended a turn is one where
 // the turn sent none; and what a turn still writes is not, while an earlier turn has either. A session whose loaded turns
 // hold neither gives the last text it wrote, which is said to be no more than that.
 function lastSaid(state: TranscriptState): Said | null {
@@ -159,11 +160,15 @@ function relayedIn(event: SessionEvent, turnId: TurnId): Said | null {
 
 function messageIn(turn: TurnState): Said | null {
   const results = new Map<string, { isError: boolean }>(); // read before its call, the events being walked back
+  let answered = false; // the turn wrote on after here, and ended
+  let relayed: Said | null = null; // a subagent's before that
   for (let i = turn.events.length - 1; i >= 0; i -= 1) {
     const event = turn.events[i]!;
     if (event.parentToolUseId !== null) continue;
-    const relayed = relayedIn(event, turn.id);
-    if (relayed !== null) return relayed;
+    const from = relayedIn(event, turn.id);
+    if (from !== null && !answered) return from;
+    relayed ??= from;
+    if (turn.state === 'closed' && event.kind === 'assistant.block.complete') answered ||= plainWords(finishedTextOf(event)?.text ?? '') !== null;
     if (event.kind === 'tool.result') {
       results.set(event.toolUseId, event);
       continue;
@@ -171,7 +176,7 @@ function messageIn(turn: TurnState): Said | null {
     if (event.kind === 'tool.use') {
       const message = messageOfCall(event, results.get(event.toolUseId));
       const text = message?.state === 'sent' ? plainWords(message.text) : null;
-      if (text !== null) return { text, at: event.at, toPerson: true, row: rowId.toHuman(event.toolUseId), turnId: turn.id };
+      if (text !== null) return relayed ?? { text, at: event.at, toPerson: true, row: rowId.toHuman(event.toolUseId), turnId: turn.id };
     }
   }
   return null;

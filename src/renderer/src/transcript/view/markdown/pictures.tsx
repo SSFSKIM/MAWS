@@ -55,6 +55,9 @@ const MAX_HEIGHT = 360;
 const MAX_PIXELS = 64_000_000; // a small file can hold a picture no window should paint unasked
 const READS = 2; // at once: the daemon searches a transcript for one path at a time and lets few wait
 const HELD_MAX = 48 * 1024 * 1024; // characters of the sources kept across mounts
+// The daemon lets a message read a file outside the session's folders once the transcript file holds the message, which the
+// engine writes a moment after it sends it: a read refused is asked again after each of these
+const AGAIN_MS = [500, 2500];
 const NONE_FOR_MS = 30_000; // a file not there yet, or a machine out of reach, is asked for again after this
 
 interface Picture { src: string; width: number; height: number }
@@ -63,6 +66,7 @@ const held = new Map<string, Picture>();
 const none = new Map<string, number>();
 const reading = new Map<string, Promise<Picture | null>>();
 let heldSize = 0;
+let forgotten = 0; // how often every picture was forgotten, which ends the asking under way
 
 const waiting: (() => void)[] = [];
 let running = 0;
@@ -105,10 +109,19 @@ function pictureOf(key: string, session: AppSessionId, path: string, read: Read)
   const known = held.get(key) ?? reading.get(key);
   if (known !== undefined) return Promise.resolve(known);
   if (Date.now() - (none.get(key) ?? Number.NEGATIVE_INFINITY) < NONE_FOR_MS) return Promise.resolve(null);
-  const found = inTurn(async () => {
-    const src = await read(session, path);
+  const since = forgotten;
+  const sourceOf = () => inTurn(() => read(session, path)).catch(() => null);
+  const found = (async () => {
+    let src = await sourceOf();
+    for (const wait of AGAIN_MS) {
+      if (src !== null) break;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (since !== forgotten) return null;
+      src = await sourceOf();
+    }
     return src === null ? null : measured(src);
-  }).catch(() => null).then((picture) => {
+  })().then((picture) => {
+    if (since !== forgotten) return null;
     reading.delete(key);
     if (picture === null) none.set(key, Date.now());
     else keep(key, picture);
@@ -124,6 +137,7 @@ export function forgetPictures(): void {
   none.clear();
   reading.clear();
   heldSize = 0;
+  forgotten += 1;
 }
 
 export function MessagePictures({ pictures = '[]' }: { pictures?: string }) {

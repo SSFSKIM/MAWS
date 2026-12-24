@@ -12,9 +12,9 @@ import { dataUrl, isInlineImage } from './viewer/kinds';
 
 const FIRST = 1024 * 1024; // most pictures whole; it says a larger one's size before that is read
 
-// The folders macOS asks the person about before an app reads them (`PROTECTED_FOLDERS`, @shared/machine/home-folders): a
-// message drawn is no reason to ask, so a picture there stays its link unless the session itself works in that folder
-const ASKED_ABOUT = /^(\/Users\/[^/]+\/(?:Desktop|Documents|Downloads|Pictures|Movies|Music|Library))\//i;
+// What macOS asks the person about before an app reads it (`PROTECTED_FOLDERS`, @shared/machine/home-folders, and other
+// volumes): a message drawn is no reason to ask, so a picture there stays its link unless the session itself works there
+const ASKED_ABOUT = /^(\/Users\/[^/]+\/(?:Desktop|Documents|Downloads|Pictures|Movies|Music|Library)|\/Volumes\/[^/]+)\//i;
 function wouldAsk(appSessionId: AppSessionId, path: string): boolean {
   const folder = ASKED_ABOUT.exec(path)?.[1];
   if (folder === undefined) return false;

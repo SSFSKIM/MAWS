@@ -1326,5 +1326,9 @@ describe('a subagent’s message to the person', () => {
     expect(told(feed(make(), [started, call('m1', 'Two are off.'), answered('m1'), row('p1', 'Two are off.')]))).toHaveLength(1);
     expect(told(feed(make(), [started, call('m1', 'Two are off.'), row('p1', 'Two are off.'), answered('m1')]))).toHaveLength(1);
     expect(told(feed(make(), [started, call('m1', 'Off.'), answered('m1'), row('p1', 'Off.'), call('m2', 'Off.'), answered('m2')]))).toHaveLength(2);
+    // told by one route alone, the other's copy lost or long past, and sent again after the main conversation went on
+    const goesOn = inRow({ type: 'assistant', uuid: 'a-on', session_id: 'sess-1', parent_tool_use_id: null, message: { id: 'msg_on', model: 'm', role: 'assistant', content: [{ type: 'text', text: 'Noted.' }] } });
+    expect(told(feed(make(), [started, row('p1', 'Off.'), goesOn, call('m2', 'Off.'), answered('m2')]))).toHaveLength(2);
+    expect(told(feed(make(), [started, call('m1', 'Off.'), answered('m1'), goesOn, row('p2', 'Off.')]))).toHaveLength(2);
   });
 });

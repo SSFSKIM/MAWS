@@ -99,8 +99,10 @@ export interface NormalizerState {
   // handful per launch.
   subagentMawsUses: Set<ToolUseId>;
   // A subagent's message to the person (`@shared/owner/relayed`): its calls of the message tool whose result is not in,
-  // what each agent was called, and how often each message was told by one route and not yet met on the other: the
-  // subagent's own accepted call on the wire, or the plugin's row of it, which only a gap's reseed reads
+  // what each agent was called, and how often each message was told by one route where the other can still tell it: the
+  // subagent's own accepted call on the wire, or the plugin's row of it, which only a gap's reseed reads. A reseed reads
+  // on from the last main-lane message, so what was told live before that is forgotten there; what a reseed told can come
+  // on the wire until the first main-lane message it did not read
   subagentMessages: Map<ToolUseId, string>;
   agentTasks: Map<AgentId, string>;
   relayed: { live: Map<string, number>; reseeded: Map<string, number> };
@@ -256,6 +258,10 @@ export class Normalizer {
     // lane's frames map as today
     const uuid = (frame as { uuid?: unknown }).uuid;
     if ((frame.type === 'assistant' || frame.type === 'user') && typeof uuid === 'string' && this.state.reseeded.has(uuid)) return; // P5 O16 M3: shown by its reseed
+    if (lane === null && (frame.type === 'assistant' || frame.type === 'user') && typeof uuid === 'string') {
+      this.state.relayed.live.clear();
+      this.state.relayed.reseeded.clear();
+    }
     const arrivals = lane === null ? readFrame(this.state.arrivals, row.frame) : [];
     const sessionId = (frame as { session_id?: unknown }).session_id;
     if (typeof sessionId === 'string' && sessionId.length > 0) this.state.sessionId = sessionId as SessionId;
@@ -895,6 +901,7 @@ export class Normalizer {
   private userOut(frame: UserInputFrame, out: Emitter, main: Attribution): void {
     const uuid = (frame.uuid ?? null) as MessageUuid | null;
     const content = frame.message.content;
+    if (uuid !== null) this.state.relayed.live.clear();
     if (uuid !== null) this.state.pendingHumanUuids.add(uuid);
     if (frame.shouldQuery === false) {
       this.state.pendingEcho = uuid;
@@ -1024,6 +1031,7 @@ export class Normalizer {
           restamp(recordToEvents(parsed.data, ctx));
         }
         restamp(releaseHeldRing(ctx, (uuid) => this.state.sheet.rings.has(uuid as MessageUuid))); // the question sheet's C5, M5: a ring whose context is past the gap's rows
+        this.state.relayed.live.clear();
         this.state.arrivals.open = ctx.arrivals; // UX wave U3
         for (const [lane, current] of this.state.streaming) if (current.apiMessageId === null || !this.state.reseededMessages.has(current.apiMessageId)) this.state.streaming.delete(lane);
         return;

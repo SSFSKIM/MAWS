@@ -52,6 +52,16 @@ describe('what a session said and did last', () => {
     expect(saidAndDone(reduce(b.events)).said).toMatchObject({ text: 'Two are off.', toPerson: true, row: rowId.relayed(sent.id), turnId: TURN('u1') });
   });
 
+  it('a subagent’s message gives way to the answer its turn ended with after it', () => {
+    const b = builder();
+    b.turn('u1');
+    b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as AgentId, toAgentId: null, task: 'Count the gauges', text: 'Two are off.' });
+    b.text('a1', 0, 'Both gauges are fixed.');
+    expect(saidAndDone(reduce(b.events)).said).toMatchObject({ text: 'Two are off.' }); // until it ends, those are its working words
+    b.end(['u1']);
+    expect(saidAndDone(reduce(b.events)).said).toMatchObject({ text: 'Both gauges are fixed.', toPerson: true });
+  });
+
   it('a message that was refused told nobody anything', () => {
     const b = builder();
     b.turn('u1');

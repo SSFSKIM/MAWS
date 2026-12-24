@@ -46,6 +46,7 @@ describe('the file of a message’s picture', () => {
   it('is not asked for in a folder macOS asks the person about, unless the session works in it', async () => {
     const reads = main(file(900));
     expect(await readPicture(A, '/Users/someone/Downloads/chart.png')).toBeNull();
+    expect(await readPicture(A, '/Volumes/Disk/chart.png')).toBeNull();
     expect(reads()).toEqual([]);
     useSessions.setState({ records: new Map([[A, record(A, { directory: '/Users/someone/Downloads/site' })]]) });
     expect(await readPicture(A, '/Users/someone/Downloads/chart.png')).not.toBeNull();
