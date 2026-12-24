@@ -9,7 +9,8 @@ import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { registerShellActions } from '../app/shell-actions';
 import { runAction } from '../keymap/actions-runtime';
 import { useComposerStore } from '../stores/composer';
-import { persistLayout, useLayout } from '../stores/layout';
+import { useLayout } from '../stores/layout';
+import { persistLayout } from '../stores/layout-persist';
 import { useNotices } from '../stores/notices'; // P3-F wave S (F6)
 import { mainShowing } from '../test-support/panel';
 import { resetShellStores } from '../test-support/shell-stores';

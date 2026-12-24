@@ -2,7 +2,8 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS, type PanelTabRef, storedMain } from '@shared/ipc/schema/layout';
-import { createLayoutStore, persistLayout, registerElsewhere, storedLayout, useLayout } from '../stores/layout';
+import { createLayoutStore, registerElsewhere, storedLayout, useLayout } from '../stores/layout';
+import { persistLayout } from '../stores/layout-persist';
 import { activeTab } from '../stores/layout-model';
 import { useSessions } from '../stores/sessions';
 import {
