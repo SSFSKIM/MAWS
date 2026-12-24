@@ -85,7 +85,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 // C12 start: the memory budget beside the process tree (§4.4: "visible in Session info"): the sum of the live trees
 // against the limit with the live sessions counted, and for a released session when and why. W7: with the budget off,
 // the sum and the count without a limit.
-export function budgetRows(budget: BudgetState | null, digest: SessionDigest | null): InfoRow[] {
+function budgetRows(budget: BudgetState | null, digest: SessionDigest | null): InfoRow[] {
   const sessions = budget === null ? 0 : budget.blocked.length + budget.settling + budget.candidates;
   const line = (b: BudgetState) => (b.enabled ? BUDGET.budgetLine(b.totalKiB, b.limitKiB, sessions) : BUDGET.budgetOffLine(b.totalKiB, sessions));
   const rows: InfoRow[] = [{ label: BUDGET.budgetLabel, value: budget === null ? NONE : line(budget) }];
@@ -104,7 +104,7 @@ export function browserTabsRow({ loaded, memoryKiB }: SessionInfoInput['browserT
 
 // W7: who holds the session, read through the same derivation as the glyph and the tab (§5.7).
 // P5 O9 M5: `bridged`, MAWS drives the foreign holder through its bridge, which the note says in place of read-only.
-export function heldByRow(record: SessionRecord, { bridged = false }: { bridged?: boolean } = {}): InfoRow {
+function heldByRow(record: SessionRecord, { bridged = false }: { bridged?: boolean } = {}): InfoRow {
   const contest = contestLine(record);
   if (contest !== null) return { label: INFO.heldBy, value: INFO.contested(contest), note: INFO.contestedNote };
   const foreign = holderLine(record);

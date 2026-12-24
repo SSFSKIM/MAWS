@@ -202,7 +202,7 @@ test('credentialed groups and local live/owner launches never enable raw process
   const env = Object.fromEntries(['LIVE_E2E', 'LIVE_GUARD_E2E', 'MAC_SECRET_E2E'].map((key) => [key, new RegExp(`^  ${key}: (.+)$`, 'm').exec(workflow)[1]]));
   const replay = { syntheticEngineBin: '/scratch/replay-engine', env: { MAWS_E2E: '1', MAWS_E2E_ENGINE_BIN: '/scratch/replay-engine' } };
   for (const group of Object.values(env).join(' ').split(/\s+/)) assert.equal(captureAllowed({ ...replay, file: 'ordinary.spec.ts', env: { ...replay.env, ...env, MAWS_E2E_GROUP: group } }), false, group);
-  for (const file of ['tools-live.spec.ts', 'document-provisional-live.spec.ts', 'connectors-oauth.spec.ts', 'discover.spec.ts']) assert.equal(captureAllowed({ ...replay, file }), false, file);
+  for (const file of ['tools-live.spec.ts', 'document-live.spec.ts', 'connectors-oauth.spec.ts', 'discover.spec.ts']) assert.equal(captureAllowed({ ...replay, file }), false, file);
   assert.equal(captureAllowed({ ...replay, file: 'ordinary.spec.ts', realEngine: true }), false);
   assert.equal(captureAllowed({ ...replay, file: 'ordinary.spec.ts', ownerConfigHome: true }), false);
   assert.equal(captureAllowed({ ...replay, file: 'ordinary.spec.ts', env: { ...replay.env, MAWS_LIVE_DOCUMENT: '1' } }), false);

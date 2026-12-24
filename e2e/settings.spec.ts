@@ -654,7 +654,7 @@ test('settings: the regrouped page; each note one line where the body has its 76
 // dialog stays, and the next Esc, in the empty field, closes the dialog (the wave architect's ruling on the first Mac run). "usage" finds Usage's row
 // (O-47); it also finds Gateway's "Direct login", whose line holds the word, so the step asks that Usage's result is
 // among the results. The narrow form (the field a first row, its results a list under it) was reached through a split;
-// no window reaches it in the dialog, and `SettingsSearch.test.tsx` keeps it.
+// no window reaches it in the dialog.
 test('settings: Search settings finds rows by their words; a choice lands under its heading; the list scrolls with the index; Esc in the dialog', async () => {
   test.setTimeout(150_000);
   const maws = await launchMaws();

@@ -38,10 +38,10 @@ export interface StackRow {
 }
 
 // The diff view's row at its 12 px font (`diffViewFontSize` in the body), for a body not measured yet.
-export const ESTIMATED_ROW_PX = 20;
+const ESTIMATED_ROW_PX = 20;
 
 // A body not measured yet, by its line count alone; at least one row ("Binary file", a note, Loading).
-export const estimatedBody = (lines: number): number => Math.max(1, lines) * ESTIMATED_ROW_PX;
+const estimatedBody = (lines: number): number => Math.max(1, lines) * ESTIMATED_ROW_PX;
 
 // A body's lines: its hunks' when they are loaded (each `@@` header a row, as the library draws it where a gap precedes
 // a hunk), else its counts' (a scope past its cap before the file is read).

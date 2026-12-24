@@ -198,7 +198,7 @@ function takesKeyboard(tabId: string, group: SideGroupName): boolean {
 // ---- a strip too narrow for its tabs (UX wave U8b, M2, decision 5) ------------------------------------------------------
 
 export const ICON_TAB_PX = 28; // a tab drawn as its icon alone
-export const MIN_TAB_PX = 72; // the tab in view is never cut below this (the strip scrolls instead)
+const MIN_TAB_PX = 72; // the tab in view is never cut below this (the strip scrolls instead)
 const TAB_GAP_PX = 2; // the tablist's gap-0.5
 
 export interface TabFit { icons: ReadonlySet<string>; shownMax: number | null }
@@ -207,7 +207,7 @@ const WHOLE: TabFit = { icons: new Set(), shownMax: null };
 // What fits in `room` px of tabs whose whole widths are given in strip order: the tabs not in view become icons, the
 // rightmost first, until the row fits; with all of them icons, the tab in view is cut to what is left, down to
 // MIN_TAB_PX, below which the row scrolls.
-export function fitTabs(room: number, tabs: readonly { id: string; whole: number }[], shownId: string | null): TabFit {
+function fitTabs(room: number, tabs: readonly { id: string; whole: number }[], shownId: string | null): TabFit {
   let total = tabs.reduce((sum, tab) => sum + tab.whole, 0) + TAB_GAP_PX * Math.max(0, tabs.length - 1);
   if (total <= room) return WHOLE;
   const icons = new Set<string>();

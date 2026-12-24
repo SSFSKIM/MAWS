@@ -975,7 +975,8 @@ describe('files saves outside the folders', () => {
   // The service as the daemon composes it (spine-root.ts), each evidence asked through a counting spy
   function outsideOptions(extra: Partial<FilesServiceOptions> = {}): Partial<FilesServiceOptions> {
     return {
-      named: async (id, path) => (asked.transcript.push(id), naming.get(id)?.[path] ?? false),
+      // the transcript is located at once, which gives a follow its place back as the search does (`named`'s `located`)
+      named: async (id, path, _signal, located) => (located?.(), asked.transcript.push(id), naming.get(id)?.[path] ?? false),
       grants: { add: (id, real) => grants.add(id, real), has: (id, real) => ((asked.grants += 1), grants.has(id, real)) },
       sent: async (id, real) => ((asked.sent += 1), sentBy.get(id)?.includes(real) ?? false),
       admitted: async (id, real) => ((asked.library += 1), library.get(id)?.includes(real) ?? false),

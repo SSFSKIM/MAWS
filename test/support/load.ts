@@ -2,16 +2,14 @@
 // its windows, the summary's contract and arithmetic, the machine's load rule, the probe's counters per window, the
 // counted readings and their budget, the validity checks every arm must pass before any of its numbers count, the
 // baseline, and the refusal of a comparison whose product is not the pinned one. e2e/load.spec.ts and
-// e2e/support/load-scene.ts drive the app and read the processes; everything here is pure, so it is pinned by
-// test/support/load.test.ts on any machine. The stop rule itself is scripts/load-compare.mjs's, re-exported here.
+// e2e/support/load-scene.ts drive the app and read the processes; everything here is pure, so test/support/load.test.ts
+// holds on any machine what would let a measurement or a bound pass on something it did not read. The stop rule itself
+// is scripts/load-compare.mjs's.
 //
 // Nothing here is a sampled bound. A measured run asserts its validity and nothing about a sampled value; a counted run
 // asserts its validity and LOAD_COUNT_BUDGET. A reading no head produces yet is pending, with the milestone or run that
 // will first produce it, and is never read as zero.
-import { verdict as stopRule } from '../../scripts/load-compare.mjs';
 import type { CpuTimes } from './daemon-idle';
-
-export const verdict = stopRule;
 
 // ---- windows ---------------------------------------------------------------------------------------------------------
 
@@ -26,7 +24,7 @@ export interface PlannedWindow extends LoadWindow {
 }
 
 // Design §1's table. `floor` runs before the load is built, `settle` right after it.
-export const MEASURED_WINDOWS: readonly LoadWindow[] = [
+const MEASURED_WINDOWS: readonly LoadWindow[] = [
   { name: 'floor', seconds: 180 },
   { name: 'settle', seconds: 120 },
   { name: 'idle', seconds: 240 },
@@ -39,7 +37,7 @@ export const MEASURED_WINDOWS: readonly LoadWindow[] = [
 ];
 
 // The counted scene: `settle`, then a minute of each window it counts (Design §1).
-export const COUNTED_WINDOWS: readonly LoadWindow[] = [
+const COUNTED_WINDOWS: readonly LoadWindow[] = [
   { name: 'settle', seconds: 120 },
   { name: 'idle', seconds: 60 },
   { name: 'idle.panel-hidden', seconds: 60 },
@@ -55,7 +53,7 @@ export const COUNTED_WINDOWS: readonly LoadWindow[] = [
  * windows see the scene aged as the whole scene's did (an engine released, a hidden tab suspended after so long). The
  * `floor` runs before the load is built and ages nothing of it, so it is played only when named.
  */
-export function windowPlan(mode: 'measured' | 'counted', only = ''): PlannedWindow[] {
+function windowPlan(mode: 'measured' | 'counted', only = ''): PlannedWindow[] {
   const all = mode === 'measured' ? MEASURED_WINDOWS : COUNTED_WINDOWS;
   const named = only.split(',').map((name) => name.trim()).filter(Boolean);
   const unknown = named.filter((name) => !all.some((w) => w.name === name));
@@ -375,7 +373,7 @@ export const TIMEOUT_MARGIN_MINUTES = 10;
 export const AB_SPARE_MINUTES = 20;
 // The longest wait before a take of `stream.burst`: the background and untabbed streamers' gap between directives stays
 // far under their 15-minute idle release.
-export const BURST_WAIT_MS = 2 * 60_000;
+const BURST_WAIT_MS = 2 * 60_000;
 // A retake's edges besides its clock: the directive started, closed and its burst read.
 const RETAKE_EDGE_MS = 30_000;
 const MAX_RETAKES = 1;
@@ -725,7 +723,7 @@ const LANDING2_READ = '8a2b626b1';
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
 // a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
 // no head has produced it. Shares and rates are per minute or per cent as countReadings states.
-export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
+const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // Acceptance 3: no status for a session whose state did not change, in `idle` (M10)
   'status.out.unchanged': { window: 'idle', target: 0, max: 0, since: LANDING2_READ },
   // Acceptance 4, H0: each streaming session's frames reach the engine host as its stub emitted them
@@ -751,7 +749,7 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
 // Counted readings reported and never bounded, by reading: the window each is read in and why it has no bound. H1 to H3,
 // an unshown session's batches as a share of the shown session's (Acceptance 4): M11, which would have bounded them, was
 // cut (DL-50), and equal frame totals do not make equal batch counts in a sampled window, so a share can pass 100%.
-export const LOAD_COUNT_REPORTED: Record<string, { window: string; why: string }> = {
+const LOAD_COUNT_REPORTED: Record<string, { window: string; why: string }> = {
   'h1.unshown-share': { window: 'stream', why: 'DL-50' },
   'h2.unshown-share': { window: 'stream', why: 'DL-50' },
   'h3.unshown-share': { window: 'stream', why: 'DL-50' },

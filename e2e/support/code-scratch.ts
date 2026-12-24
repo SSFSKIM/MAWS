@@ -16,39 +16,12 @@ const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPh
 export const SVG_TEXT = 'Ünïcødé — 日本語';
 const LABEL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="40" viewBox="0 0 240 40"><text x="4" y="26" font-size="18">${SVG_TEXT}</text></svg>\n`;
 
-export const GENERATED_LINES = 40_000;
-export const GENERATED_LINE_BYTES = 55; // with its newline
-export const MARKER_LINE = 30_000;
-// Line i of src/generated.ts, padded to exactly 54 characters (55 bytes with the newline).
-export function generatedLine(i: number): string {
-  const line = i === MARKER_LINE ? `export const MARKER_${i} = 'target'; //` : `export const v${i} = '`;
-  const close = i === MARKER_LINE ? '' : "';";
-  return `${line}${'x'.repeat(GENERATED_LINE_BYTES - 1 - line.length - close.length)}${close}`;
-}
-
 // src/app.ts as committed (30 lines), and the three lines inserted so the new file's lines 5, 14 and 25 are added.
 const APP_LINES = Array.from({ length: 30 }, (_, i) => (i % 5 === 0 ? `export function f${i + 1}(): number {` : i % 5 === 4 ? '}' : `  const v${i + 1} = ${i + 1};`));
-export const APP_INSERTED = { 5: '// added at line 5', 14: '// added at line 14', 25: '// added at line 25' } as const;
+const APP_INSERTED = { 5: '// added at line 5', 14: '// added at line 14', 25: '// added at line 25' } as const;
 
-// E5 start: conflicts/merge.ts, ten lines holding one conflict block with a diff3 base, committed with the first commit
-// so no working-tree count moves (E5 execution document, Interfaces *Scratch additions*).
-export const CONFLICT_BLOCK = { mine: "export const value = 'mine';", base: "export const value = 'base';", theirs: "export const value = 'theirs';" } as const;
-export const MERGE_LINES = [
-  'export const before = 1;',
-  '<<<<<<< HEAD',
-  CONFLICT_BLOCK.mine,
-  '||||||| base',
-  CONFLICT_BLOCK.base,
-  '=======',
-  CONFLICT_BLOCK.theirs,
-  '>>>>>>> feature',
-  'export const after = 2;',
-  'export const last = 3;',
-];
-// E5 end
-
-const README =['# Scratch readme', '', 'A list:', '', '- one', '- two', '', '```ts', 'export const answer: number = 42;', '```', ''].join('\n');
-export const BIG_LOG_BYTES = 20 * 1024 * 1024;
+const README = ['# Scratch readme', '', 'A list:', '', '- one', '- two', '', '```ts', 'export const answer: number = 42;', '```', ''].join('\n');
+const BIG_LOG_BYTES = 20 * 1024 * 1024;
 
 export interface CodeScratch {
   root: string; // the temporary directory holding everything below (a realpath)
@@ -57,7 +30,6 @@ export interface CodeScratch {
   openLog: string; // MAWS_E2E_OPEN_LOG
   appSessionId: string; // the *Charter + research* record's id
   outsideFile: string; // the target of `link-out`, outside the repository
-  siblingFile: string; // a file in a sibling directory whose name starts with the repository's
   path(relative: string): string; // a path in the repository
   git(...args: string[]): string;
   gitEnv: NodeJS.ProcessEnv; // UX wave U6b-3a: the environment every git command of the scratch runs with
@@ -93,15 +65,12 @@ export function buildCodeScratch(options: { gitHome?: boolean } = {}): CodeScrat
     git(dir, 'config', 'core.excludesFile', noGlobalIgnores);
   }
   write('src/app.ts', `${APP_LINES.join('\n')}\n`);
-  write('src/generated.ts', Array.from({ length: GENERATED_LINES }, (_, i) => `${generatedLine(i + 1)}\n`).join(''));
   write('README.md', README);
   write('notes/guide.md', '# Guide\n\nRead the readme first.\n');
   write('img/dot.png', Buffer.from(DOT_PNG, 'base64'));
   write('img/label.svg', LABEL_SVG);
   write('doc.pdf', '%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
-  write('data.bin', Buffer.from([0x4d, 0x41, 0x00, 0x57, 0x53, 0x00, 0x01, 0x02, 0x00, 0xff, 0xfe, 0x00]));
   write('.editorconfig', 'root = true\n'); // a dotfile, which the tree shows
-  write('conflicts/merge.ts', `${MERGE_LINES.join('\n')}\n`); // E5
   git(dir, 'add', '-A');
   git(dir, 'commit', '--quiet', '-m', 'scratch');
   write('notes/guide.md', '# Guide\n\nRead the readme first, then the notes.\n');
@@ -123,10 +92,6 @@ export function buildCodeScratch(options: { gitHome?: boolean } = {}): CodeScrat
   const outsideFile = join(outside, 'secret.txt');
   writeFileSync(outsideFile, 'outside the repository\n');
   symlinkSync(outsideFile, join(dir, 'link-out'));
-  const sibling = join(root, 'repo-sibling');
-  mkdirSync(sibling);
-  const siblingFile = join(sibling, 'x.txt');
-  writeFileSync(siblingFile, 'a look-alike sibling\n');
 
   const scenario = panelScenario(root, dir);
   const record = (JSON.parse(readFileSync(scenario, 'utf8')) as { sessions: { appId: string; title: { text: string } }[] }).sessions.find((s) => s.title.text === CHARTER)!;
@@ -138,7 +103,6 @@ export function buildCodeScratch(options: { gitHome?: boolean } = {}): CodeScrat
     openLog,
     appSessionId: record.appId,
     outsideFile,
-    siblingFile,
     path: (relative) => join(dir, relative),
     git: (...args) => git(dir, ...args),
     gitEnv,

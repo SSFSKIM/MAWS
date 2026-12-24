@@ -217,7 +217,7 @@ describe('waitingFor', () => {
 });
 
 // UX wave U11a M5 (S-10; Interfaces §F, "The Channel's entries"): the projects that have a channel, as the sidebar's menus
-// answer it (has-channel.test.tsx holds the two equal on the sidebar itself).
+// answer it (has-channel.test.tsx holds `channelOfRow`, which it is built from, equal to them on the sidebar itself).
 describe('channelProjects', () => {
   const HUB = '2a3b4c5d-6e7f-4081-9293-a4b5c6d7e8f9';
   const LOCAL = '3b4c5d6e-7f80-4192-a3a4-b5c6d7e8f9a0';

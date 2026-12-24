@@ -12,7 +12,7 @@ import { anchoredMessage, commentsMessage } from '@shared/anchor/message';
 import { wrapPasted } from '@shared/composer/pasted-framing';
 import { askSteerText } from '@shared/maws/ask';
 import { withLinkedReads } from '../../engine-host/linked-reads';
-import { OWN_TEXT_MAX_CHARS, ownTextWork, rowClaim } from './named';
+import { OWN_TEXT_MAX_CHARS, ownTextRead, rowClaim } from './named';
 
 const P = '/work/out/notes.md';
 const LINK = `[the notes](${P})`;
@@ -126,7 +126,7 @@ describe('the person’s own text: the readers’ work is bounded', () => {
     expect(at.length).toBe(OWN_TEXT_MAX_CHARS);
     expect(both(at)).toEqual([NAMES, NAMES]);
     expect(both(`${at}a`)).toEqual([OTHER, OTHER]);
-    expect(ownTextWork(`${at}a`).refused).toBe('length');
+    expect(ownTextRead(`${at}a`).refused).toBe('length');
   });
 
   // the architect's ruling on NFKC: the bound holds for the folded text too, decided before any reader that folds runs
@@ -137,12 +137,12 @@ describe('the person’s own text: the readers’ work is bounded', () => {
     expect(wide.length).toBe(OWN_TEXT_MAX_CHARS);
     expect(WIDE_FOLD).toBeGreaterThan(1);
     expect(both(wide)).toEqual([OTHER, OTHER]);
-    expect(ownTextWork(wide).refused).toBe('length');
+    expect(ownTextRead(wide).refused).toBe('length');
   });
 
   it('the over-budget branch runs and fails closed', () => {
-    expect(ownTextWork(`Fix ${LINK}`)).toMatchObject({ texts: [`Fix ${LINK}`], refused: null });
-    expect(ownTextWork(`Fix ${LINK}`, 1)).toMatchObject({ texts: [], refused: 'budget' });
+    expect(ownTextRead(`Fix ${LINK}`)).toMatchObject({ texts: [`Fix ${LINK}`], refused: null });
+    expect(ownTextRead(`Fix ${LINK}`, 1)).toMatchObject({ texts: [], refused: 'budget' });
   });
 
   it('a paste opener with no closer makes the text not count', () => {

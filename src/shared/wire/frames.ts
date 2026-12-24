@@ -471,16 +471,6 @@ export const StreamEventFrameSchema = z.looseObject({
 });
 export type StreamEventFrame = z.infer<typeof StreamEventFrameSchema>;
 
-// `event.type === 'message_delta'` may carry `delta.safeguard_results`, loose beyond `status.tool_uses[id].outcome`.
-export const SafeguardResultSchema = z.looseObject({
-  type: z.string(),
-  status: z.looseObject({
-    type: z.string(),
-    tool_uses: z.record(z.string(), z.looseObject({ type: z.string(), outcome: z.string().optional() })).optional(),
-  }),
-});
-export type SafeguardResult = z.infer<typeof SafeguardResultSchema>;
-
 export const ToolProgressFrameSchema = z.looseObject({
   type: z.literal('tool_progress'),
   tool_use_id: z.string(),

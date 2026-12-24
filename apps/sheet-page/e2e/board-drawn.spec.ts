@@ -136,7 +136,7 @@ test.describe('the list and the card (B.a, K1, K18)', () => {
   });
 });
 
-test.describe('the board follows the store (B.b, B.g)', () => {
+test.describe('the board follows the store (B.b)', () => {
   test.use({ boardOptions: { store: 'assign-a-second', side: 'before', targets: { [ASKER]: RUNNING } } });
 
   test('a task added by a replace of the store is drawn within two seconds, with no reload', async ({ page, board }) => {

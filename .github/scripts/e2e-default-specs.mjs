@@ -86,7 +86,7 @@ const pool = async (jobs, width) => {
 // cache can leave one without a spec's source map, so the same test reports its compiled position. The identity is the JSON
 // array of the title components, so two tests share one only when their arrays are equal; Playwright's own check (empty
 // describe titles dropped, then joined) is coarser and reports that as a duplicate title, which listSelection throws on.
-export function collected(report, root) {
+function collected(report, root) {
   const specs = new Map();
   const walk = (suite, titles, tests) => {
     for (const spec of suite.specs ?? []) tests.add(JSON.stringify([...titles, spec.title]));
@@ -102,7 +102,7 @@ export function collected(report, root) {
 
 // Runs `playwright test --list` for one selection and returns collected(its report). Throws when the listing fails or
 // reports an error.
-export async function listSelection(root, { env, args }) {
+async function listSelection(root, { env, args }) {
   const dir = mkdtempSync(join(tmpdir(), 'e2e-default-'));
   const output = join(dir, 'list.json');
   try {

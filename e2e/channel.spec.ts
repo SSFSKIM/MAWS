@@ -301,7 +301,7 @@ async function expectSameEdges(a: Locator, b: Locator, message: string): Promise
 }
 
 /** An action lies inside its entry, or its card. */
-const ENTRY: ActionEntry = { selector: '[data-channel-entry], [data-channel-card]', name: 'its entry', probe: 'data-channel-entry="probe"' };
+const ENTRY: ActionEntry = { selector: '[data-channel-entry], [data-channel-card]', name: 'its entry' };
 
 test.skip(!HARNESS_BUILT, "the seeded channel needs a harness build's main (pnpm e2e:settings)");
 

@@ -2,8 +2,8 @@
 // 2026-11-28-task-board-b2-local-page.md, M5) decides without a browser, an engine or a daemon: its variables, the
 // checks that it is pointed at no real home, how it reads a process's environment, the plugins' listing, the project's
 // log by identity and a transcript, the spend its cap watches, the bounds of its timed steps and step 9's evidence.
-// Pure, so the unit project holds each to a test (board-live.test.ts); the rig and its support
-// (apps/sheet-page/e2e/board-live.ts) do the running, and board-live-lifecycle.ts decides about its processes.
+// Pure, so board-live.test.ts holds, in the unit project, those whose wrong answer would be silent and costly; the rig and
+// its support (apps/sheet-page/e2e/board-live.ts) do the running, and board-live-lifecycle.ts decides about its processes.
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
@@ -17,7 +17,7 @@ export const DOPERPOWERS_SOURCE = 'https://github.com/SSFSKIM/doperpowers.git';
 export const MARKETPLACE = 'doperpowers';
 export const PLUGINS = ['sminos@doperpowers', 'task@doperpowers'] as const;
 /** Never the default daemon's port (47590) nor the sheet's live run's default (47591). */
-export const DEFAULT_PORT = 47592;
+const DEFAULT_PORT = 47592;
 /** launch.ts's GATEWAY_AUTH_TOKEN (D-19): a non-secret marker the relay replaces with the real token. */
 export const RELAY_TOKEN = 'claudeusage-local-gateway';
 
@@ -28,7 +28,7 @@ export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 
 /** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, 20 to 29 B7's, 30 to 37 B8's M3's, 38 to 45 its M6's, 46 B10's and 47 to 54 B9's M3's, the dry run's alone. */
 export const LAST_STEP = 54;
 /** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
-export const LIVE_LAST_STEP = 11;
+const LIVE_LAST_STEP = 11;
 
 /** Whether a run that stops after `until` stops short of its kind's last step: a dry run's `last.dry`, a live one's `last.live`. */
 export const partialOf = (until: number, dry: boolean, last: { live: number; dry: number }): boolean => until < (dry ? last.dry : last.live);
@@ -974,7 +974,7 @@ export const dayInZone = (now: number, hours: number): string => new Date(now + 
 export const msToZoneMidnight = (now: number, hours: number): number => 86_400_000 - ((((now + hours * 3_600_000) % 86_400_000) + 86_400_000) % 86_400_000);
 
 /** The calendar day after `day` (YYYY-MM-DD). */
-export const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 /**
  * The day's turn at `now` (L22): the date under each zone, and the day the deferral names, the day after the first
@@ -1066,7 +1066,7 @@ export interface ShellDeferral {
  * answered `open` (exit 3), a revise by the asker printing its revision, then `defer` at the read revision answered
  * `stale` at the new one, and a past day answered `until-past`.
  */
-export const shellDeferrals = (task: string, until: string, title: string): ShellDeferral[] => [
+const shellDeferrals = (task: string, until: string, title: string): ShellDeferral[] => [
   { name: 'defer', args: ['task', 'defer', `${task}@1`, '--until', until], asAsker: false, exit: 0, verdict: { act: 'defer', verdict: 'applied', task } },
   { name: 'undefer', args: ['task', 'undefer', task], asAsker: false, exit: 0, verdict: { act: 'undefer', verdict: 'applied', task } },
   { name: 'undefer-again', args: ['task', 'undefer', task], asAsker: false, exit: 3, verdict: { act: 'undefer', verdict: 'open', task } },
@@ -1076,7 +1076,7 @@ export const shellDeferrals = (task: string, until: string, title: string): Shel
 ];
 
 /** What a command of the terminal step answered that it should not have: its exit, then its verdict's members or its printed line. */
-export function shellDeferralProblems(want: ShellDeferral, got: { status: number | null; stdout: string; stderr: string }): string[] {
+function shellDeferralProblems(want: ShellDeferral, got: { status: number | null; stdout: string; stderr: string }): string[] {
   const problems: string[] = [];
   if (got.status !== want.exit) problems.push(`${want.name}: exit ${got.status}, not ${want.exit}${got.stderr.trim() === '' ? '' : ` (${got.stderr.trim().split('\n').at(-1)})`}`);
   if (want.printed !== undefined && got.stdout.trim().split('\n').at(-1) !== want.printed) problems.push(`${want.name}: printed ${JSON.stringify(got.stdout.trim())}, not ${JSON.stringify(want.printed)}`);
@@ -1160,7 +1160,7 @@ export interface CloserOutcome extends DeferOutcome {
 }
 
 /** A task as `show --json` gives it at the set's version 9, as far as how it closed and who closed it. */
-export interface ClosedStoreTask {
+interface ClosedStoreTask {
   id: string;
   state: string;
   revision: number;
@@ -1250,12 +1250,12 @@ export function showClosedProblems(text: string, want: { who: string; note: stri
 }
 
 /** The outcome keys `after` holds that `before` did not, task by task (what an act made). */
-export function newOutcomeKeys(before: Sendings, after: Sendings): { task: string; key: string }[] {
+function newOutcomeKeys(before: Sendings, after: Sendings): { task: string; key: string }[] {
   return Object.entries(after).flatMap(([task, outcomes]) => Object.keys(outcomes).filter((key) => before[task]?.[key] === undefined).map((key) => ({ task, key })));
 }
 
 /** What moved of what was sent for the outcomes `before` held: one gone, or its send, showing or retelling changed. [] for none. */
-export function movedSendingProblems(before: Sendings, after: Sendings): string[] {
+function movedSendingProblems(before: Sendings, after: Sendings): string[] {
   return Object.entries(before).flatMap(([task, outcomes]) =>
     Object.entries(outcomes).flatMap(([key, sent]) => {
       const now = after[task]?.[key];
@@ -1354,9 +1354,8 @@ export function startSentenceProblems(text: string, head: string, named: readonl
   return problems;
 }
 
-/** The start line's sentences for other sessions' acts (§44), as sminos writes them. */
+/** The start line's sentence for other sessions' dones (§44), as sminos writes it. */
 export const OTHERS_DONE = 'Other sessions marked tasks you assigned done: ';
-export const OTHERS_REOPENED = 'Other sessions reopened tasks you assigned: ';
 
 /**
  * M6's terminal step (Concrete Steps' 8), the same in both rigs: the human's `dismiss` of the task reopened at revision

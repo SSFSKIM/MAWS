@@ -18,8 +18,6 @@ import { registerDesignSystemReads } from './reads';
 import { seedDefaults, type SeedDeps } from './seed';
 import { seedReadiness } from './seed-gate';
 
-export { DESIGN_SYSTEMS_DEADLINE_SHAPES } from './reads';
-
 export interface DesignSystems {
   /** The default chain over the store, registered in it; null while the store is unavailable. */
   readonly chain: DesignSystemChain | null;

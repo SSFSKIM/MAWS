@@ -12,7 +12,7 @@ import { useEditorHostScope } from '../../panel/editor-host';
 import { coverAcknowledged, holdCover } from './covering';
 
 // The anchor's label: `"<title>" — <url>`, the title left out when the page has none.
-export const browserMarkupLabel = ({ title, url }: Pick<BrowserTab, 'title' | 'url'>): string => (title.trim() === '' ? url : `"${title}" — ${url}`);
+const browserMarkupLabel = ({ title, url }: Pick<BrowserTab, 'title' | 'url'>): string => (title.trim() === '' ? url : `"${title}" — ${url}`);
 
 export function browserMarkupSurface(tabId: string, element: () => HTMLElement | null, label: () => string, client: MawsBridge = ipc): MarkupSurface {
   let release: (() => void) | null = null;

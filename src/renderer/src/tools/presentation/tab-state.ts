@@ -20,7 +20,6 @@ import type { HistoryApi } from '@artifacts/document/editor/history/api';
 import type { ArtifactHost, DocumentHandle, DocumentState } from '@artifacts/host';
 import { ProvisionalLayers } from '@artifacts/provisional';
 import { DeckSession } from '@artifacts/slides/editor/session';
-import { deckCommentCounts } from '@artifacts/slides/comment-counts';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ArtifactEditorTarget } from '../../artifacts/registry';
 import { commentDraftOf } from '../document/comment-drafts'; // P4-B2; UX wave U5a: the pass's
@@ -55,8 +54,6 @@ export interface DeckTabSnapshot {
   /** The replica's state as of its last change of phase, sync or read-only. */
   document: DocumentState | null;
   saving: boolean;
-  /** M7, WR 49: the deck's live-target open threads, from the store the toolbar's Comments badge reads (the header draws no count since the word cut's G404). */
-  unresolved: number;
   /** P4-A2 G2.3: the replica's provisional layers (an agent's publish as it streams), listening while the tab holds it. */
   provisional: ProvisionalLayers | null;
 }
@@ -83,7 +80,7 @@ export class DeckTabState {
   private viewedBefore: number | null = null; // M8: the owner's last view before this showing
   private resolveShown: () => void = () => {};
   private readonly whenShown = new Promise<void>((resolve) => (this.resolveShown = resolve));
-  private current: DeckTabSnapshot = { failed: null, handle: null, session: null, document: null, saving: false, unresolved: 0, provisional: null };
+  private current: DeckTabSnapshot = { failed: null, handle: null, session: null, document: null, saving: false, provisional: null };
   private readonly listeners = new Set<() => void>();
   private readonly stops: (() => void)[] = [];
   private disposed = false;
@@ -146,18 +143,13 @@ export class DeckTabState {
     const session = new DeckSession(handle.doc, this.openedAt, { holdRemote: (on) => handle.holdRemote(on), presence: { awareness: handle.awareness, name, color }, readOnly: () => handle.state().readOnly });
     session.timings.syncedAt = performance.now();
     const provisional = new ProvisionalLayers(handle); // P4-A2 G2.3
-    const comments = deckCommentCounts(handle.doc);
     this.stops.push(
       provisional.attach(),
       handle.subscribe((document) => this.follow(handle, document)),
       handle.onRestored(() => session.undo.clear()),
       () => this.stopSavingTimer(),
-      comments.subscribe(() => {
-        const unresolved = comments.getSnapshot().total;
-        if (unresolved !== this.current.unresolved) this.set({ unresolved });
-      }), // M7
     );
-    this.set({ handle, session, document: handle.state(), unresolved: comments.getSnapshot().total, provisional });
+    this.set({ handle, session, document: handle.state(), provisional });
   }
 
   // M8: the owner's last view as the artifact's row holds it before this showing records its own (L's `onShown`, after

@@ -1,5 +1,5 @@
 // The Org page's e2e fixture (P5 O8 M4a Task 8, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Decision Log
-// "M4a gains Task 8"): e2e/org-page.spec.ts photographs the page over an org with real-world variety, which no one real
+// "M4a gains Task 8"): e2e/org-page.spec.ts draws the page over an org with real-world variety, which no one real
 // session holds at once (a refusal that names no attempt is the key file refused at load, which leaves this Mac unable to
 // run a pairing). Under MAWS_E2E=1, in a build that is not packaged, with MAWS_E2E_ORG_PAGE naming a JSON file of
 // `{status, view, grants?, holdGrantSave?, provisioningSecret?}` that the `org.*` schemas admit, main answers `org.status`,

@@ -130,7 +130,7 @@ export function machineProject(machine: MachineRef, name: string): OrgProject {
 
 // The row a session sits under (null: nowhere, its project being hidden). `alsoListed` names keys the sidebar lists
 // for the moment though no checkout lists them (its project filter).
-export function rowOfSession(index: OrgIndex, projects: ReadonlyMap<ProjectId, ProjectRecord>, record: SessionRecord, alsoListed?: ReadonlySet<RowKey>): RowKey | null {
+function rowOfSession(index: OrgIndex, projects: ReadonlyMap<ProjectId, ProjectRecord>, record: SessionRecord, alsoListed?: ReadonlySet<RowKey>): RowKey | null {
   const project = record.projectId === null ? undefined : projects.get(record.projectId);
   if (project === undefined) return machineKey(machineOf(record.appId));
   if (project.hidden) return null;

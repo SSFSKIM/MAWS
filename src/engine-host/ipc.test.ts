@@ -11,7 +11,7 @@ import { createHostRuntime, HostCommandError, type HostEmit, type HostOn, type H
 import type { CommandInput, CommandName, CommandOutput, EventName } from '@shared/ipc/schema';
 import { C3_ENGINE_COMMANDS, O10_ENGINE_COMMANDS } from '@shared/ipc/schema/engine';
 import { commands as mawsCommands } from '@shared/ipc/schema/maws';
-import { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS, O7M8_SESSION_COMMANDS, TELL_SESSION_COMMANDS, U4A_SESSION_COMMANDS } from '@shared/ipc/schema/session';
+import { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS, O7M8_SESSION_COMMANDS, R2_SESSION_COMMANDS, TELL_SESSION_COMMANDS, U4A_SESSION_COMMANDS } from '@shared/ipc/schema/session';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import type { BinaryCheck } from './binary-info';
 import { autoResponder, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
@@ -105,7 +105,7 @@ describe('the commands registerEngineIpc owns', () => {
   it('each has a handler', () => {
     const { handlers } = engineHost();
     const owned = [
-      ...C3_SESSION_COMMANDS, ...E8_SESSION_COMMANDS, ...O10_SESSION_COMMANDS, ...O7M8_SESSION_COMMANDS, ...U4A_SESSION_COMMANDS, ...TELL_SESSION_COMMANDS,
+      ...C3_SESSION_COMMANDS, ...E8_SESSION_COMMANDS, ...O10_SESSION_COMMANDS, ...O7M8_SESSION_COMMANDS, ...U4A_SESSION_COMMANDS, ...TELL_SESSION_COMMANDS, ...R2_SESSION_COMMANDS,
       ...C3_ENGINE_COMMANDS, ...O10_ENGINE_COMMANDS, ...Object.keys(mawsCommands), 'side.question.list', 'side.question.clear',
     ];
     expect(owned.filter((name) => !handlers.has(name))).toEqual([]);

@@ -2,7 +2,7 @@
 // daemon in this process (test/support/mawsd-scene.ts: stand-in hosts on real sockets) over its real `machine.sock`, and
 // fake unit managers (test/support/fake-units.ts) in a scratch home: what each command prints and exits with, the daemon
 // up and down, and the secret-reading commands' path (stdin or a prompt, never argv; sent as `secret`; never logged or
-// printed), `enroll`'s here, which `endpoint provision` shares.
+// printed), `enroll`'s here, which `endpoint provision` shares but for its own wait.
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -269,6 +269,27 @@ describe('mawsd enroll, keys and endpoint, through an endpoint module', () => {
     expect((await cli(['enroll', '--name'])).code).toBe(1);
     expect((await cli(['endpoint', 'enroll', '--token=CODE-SECRET-5'])).code).toBe(1);
     expect(endpoint.calls).toEqual([]);
+  });
+
+  // `endpoint provision` (P5 O14 M1) reads its code as `enroll` does; given no `--wait`, its module waits 300 s by itself,
+  // so the request must outlast the 10 s of any other endpoint command
+  it('endpoint provision sends its code from piped stdin as `secret`, with its flags, waits past the request’s default with no --wait, and nothing logs the code', async () => {
+    const endpoint = new FakeEndpoint();
+    endpoint.answer = { code: 0, out: 'provisioned: d1_vm in o, certified under the delegation d1' };
+    await scene.start({ endpoint });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      endpoint.held = new Promise<void>((done) => setTimeout(done, REQUEST_TIMEOUT_MS + 1_500));
+      const ran = cli(['endpoint', 'provision', '--name', 'd1_vm', '--json'], { stdin: { isTTY: false, read: async () => 'PROVISION-SECRET-1\n', prompt: async () => 'wrong' } });
+      await vi.waitFor(() => expect(endpoint.calls).toHaveLength(1));
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 2_500);
+      const { code, out, err } = await ran;
+      expect({ code, out }).toEqual({ code: 0, out: 'provisioned: d1_vm in o, certified under the delegation d1\n' });
+      expect(endpoint.calls).toEqual([['provision', ['--name', 'd1_vm', '--json'], 'PROVISION-SECRET-1']]);
+      expect(`${out}${err}${scene.logs.join('\n')}`).not.toContain('PROVISION-SECRET-1');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keys and any endpoint command pass through to the module', async () => {

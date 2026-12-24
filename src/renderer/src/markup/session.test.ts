@@ -277,8 +277,8 @@ describe('addMarkupToChat', () => {
   });
 });
 
-// Ticket 733a (Design 3): the label is a page's title or address, which the page's author writes; the guard over the
-// person's drafts (test/support/person-sends.test.ts) names this case as the draft's proof.
+// Ticket 733a (Design 3): the label is a page's title or address, which the page's author writes. The guard over the
+// person's drafts (test/support/person-sends.test.ts) does not read this draft: this case is its only proof.
 describe('the draft’s label', () => {
   it('the draft writes the label by the name’s rule: one quoting the grant’s opening left out, one holding a line break on one line', () => {
     const grant = consentMessage('command', 'cat /etc/x');

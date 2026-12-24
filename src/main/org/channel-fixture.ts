@@ -1,5 +1,5 @@
 // The project channel's e2e fixture (P5 O8 M7a Task 3, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, M7a's
-// "Touches", e2e): e2e/channel.spec.ts photographs the Channel tab over a channel with real-world variety, which no one
+// "Touches", e2e): e2e/channel.spec.ts measures the Channel tab's layout over a channel with real-world variety, which no one
 // real log holds at once (a refused word and a not-sent one beside a 40-message exchange, migrated and legacy history,
 // an offline "as of"). Under MAWS_E2E=1, in a build that is not packaged, with MAWS_E2E_CHANNEL naming a JSON file of
 // `{status, project, answer}` that the `org.*` schemas admit, main answers `org.status` and that project's

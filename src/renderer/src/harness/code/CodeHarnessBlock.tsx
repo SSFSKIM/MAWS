@@ -7,7 +7,7 @@
 // source re-keyed to 'A', as the document first planned) would start its key over with no history. Review reads the
 // turn under 'A' all the same: the column hands off A explicitly, and C8a attached the
 // same player under 'A'. The block loads, plays and tears down nothing: C8a's page owns the lifecycle.
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { useSlot } from '../../app/slots';
 import { useLayout } from '../../stores/layout';
@@ -38,10 +38,6 @@ const subscribeLoads = (listener: () => void) =>
   });
 const currentSession = () => shown;
 
-// The key the column's Transcript renders over, while it is mounted (the harness's `transcriptKey()`).
-const mounted: { key: string | null } = { key: null };
-export const transcriptKey = (): string | null => mounted.key;
-
 export function CodeHarnessBlock({ fallback }: { fallback: ReactNode }) {
   const tab = useLayout((s) => activeTab(s.main));
   const session = useSyncExternalStore(subscribeLoads, currentSession);
@@ -68,10 +64,6 @@ function DiffTab({ tab }: { tab: Extract<TabRef, { kind: 'diff' }> }) {
 }
 
 function ColumnTranscript({ source }: { source: TranscriptSource }) {
-  useEffect(() => {
-    mounted.key = source.key ?? null;
-    return () => void (mounted.key = null);
-  }, [source]);
   return (
     <div data-code-harness-transcript className="flex h-full w-full min-w-0 flex-col self-stretch">
       <Transcript source={source} variant="session" actions={columnActions} className="min-h-0 flex-1" />

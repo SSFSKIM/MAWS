@@ -220,7 +220,7 @@ export const SPAWN_WORDS = {
 } as const;
 
 /** A spawn's error in words: the machine's and the link's refusals named, main's own words as they are. */
-export function spawnErrorWords(error: Pick<IpcError, 'code' | 'message' | 'issues'>, machine: string, home = false): string {
+function spawnErrorWords(error: Pick<IpcError, 'code' | 'message' | 'issues'>, machine: string, home = false): string {
   const refusal = (error.issues as { refusal?: unknown } | undefined)?.refusal;
   switch (refusal) {
     case 'step-up-cancelled':

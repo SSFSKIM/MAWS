@@ -616,7 +616,7 @@ function exportAnswer(answer: unknown): MawsArtifactExportAnswer {
 }
 
 // What the render host's exit before its ready says (src/render-host/host.ts's exit codes; the entry's 70)
-export function exitReason(code: number | null, signal: string | null, line: string | null): string {
+function exitReason(code: number | null, signal: string | null, line: string | null): string {
   const said = line?.replace(/^\[render-host\]\s*(cannot start:\s*|failed:\s*)?/, '') ?? null;
   if (signal !== null) return `the render host was ended by ${signal}${said ? ` (${said})` : ''}`;
   switch (code) {

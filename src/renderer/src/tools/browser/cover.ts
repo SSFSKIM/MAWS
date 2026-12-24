@@ -35,7 +35,7 @@ const DIALOG = '[role="dialog"], [role="alertdialog"]';
 const TOAST_VIEWPORT = '[data-toast-viewport]';
 const INERT = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'LINK', 'META', 'NOSCRIPT']);
 
-export function classifyLayer(element: Element): LayerKind {
+function classifyLayer(element: Element): LayerKind {
   if (element.matches(POPPER)) return element.querySelector('[role="tooltip"]') ? 'never' : 'measured';
   if (element.matches(DIALOG) || element.querySelector(DIALOG)) return 'modal';
   if (element.id === 'root' || element.matches('[data-radix-focus-guard]') || INERT.has(element.tagName)) return 'never';

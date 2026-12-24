@@ -76,40 +76,10 @@ interface Seam {
     board(artifactId: string, boardId: string): Promise<BoardIR>;
     tabs(artifactId: string): TabView[];
     threads(artifactId: string): Promise<SeamThread[]>; // M4
-    derivedId(artifactId: string, from: string, to: string, elementId: string): Promise<string>; // M4
-    frameProbe: { arm(artifactId: string, surface: string, model: FrameProbeModel, dom: FrameProbeDom[]): string; result(probe: string): FrameProbeResult | null; disarm(probe: string): void }; // M6
     layoutProbe: { arm(artifactId: string, surface: string, options?: LayoutProbeOptions): string; result(probe: string): { armedAt: number; scopeAt: number | null; layouts: Record<string, number[]> }; disarm(probe: string): void }; // M6; DL39's options
   };
 }
 
-// ---- M6: the within-a-frame probe (src/renderer/src/tools/design/e2e-seam.ts)
-export type FrameProbeModel = { kind: 'frame'; boardId: string; key: 'x' | 'y' | 'w' | 'h'; value: number } | { kind: 'style'; boardId: string; elementId: string; prop: string; value: string };
-export interface FrameProbeDom {
-  selector: string;
-  style: string;
-  equals: string;
-}
-export interface FrameProbeResult {
-  surface: string;
-  inbound: number;
-  startedAt: number;
-  domObservedMs: number | null;
-  sentinelMs: number;
-  atSentinel: { selector: string; style: string; value: string | null; ok: boolean }[];
-  withinFrame: boolean;
-}
-export const armFrameProbe = (page: Page, id: string, surface: 'main' | 'panel', model: FrameProbeModel, dom: FrameProbeDom[]) =>
-  page.evaluate(([a, s, m, d]) => (window as unknown as Seam).__maws_design.frameProbe.arm(a, s, m, d), [id, surface, model, dom] as const);
-/** The probe's result once the edit's sentinel ran; disarmed either way (a probe that never resolves throws). */
-export async function frameProbeResult(page: Page, probe: string, timeout = 10_000): Promise<FrameProbeResult> {
-  let result: FrameProbeResult | null = null;
-  try {
-    await expect.poll(async () => (result = await page.evaluate((p) => (window as unknown as Seam).__maws_design.frameProbe.result(p), probe)) !== null, { timeout, message: 'the edit reached the receiving replica and its sentinel frame ran' }).toBe(true);
-  } finally {
-    await page.evaluate((p) => (window as unknown as Seam).__maws_design.frameProbe.disarm(p), probe);
-  }
-  return result!;
-}
 /** DL39: a mark per layout (`<mark>:layout:<board>:<n>`) and one when `scope`'s token stands (`<mark>:scope`), for a trace's reader. */
 export interface LayoutProbeOptions {
   mark?: string;
@@ -125,7 +95,6 @@ export const boardsOf = (page: Page, id: string) => page.evaluate((a) => (window
 export const boardOf = (page: Page, id: string, boardId: string) => page.evaluate(([a, b]) => (window as unknown as Seam).__maws_design.board(a, b), [id, boardId] as const);
 export const tabsOf = (page: Page, id: string) => page.evaluate((a) => (window as unknown as Seam).__maws_design.tabs(a), id);
 export const threadsOf = (page: Page, id: string) => page.evaluate((a) => (window as unknown as Seam).__maws_design.threads(a), id); // M4
-export const derivedIdOf = (page: Page, id: string, from: string, to: string, elementId: string) => page.evaluate(([a, f, t, e]) => (window as unknown as Seam).__maws_design.derivedId(a, f, t, e), [id, from, to, elementId] as const); // M4
 export const filesOf = (page: Page, id: string) => page.evaluate((a) => (window as unknown as Seam).__maws_design.files(a), id); // M4
 
 // ---- M4: the host's design seam (src/engine-host/designs/history-seam.ts), an agent session's writes in the product
@@ -221,14 +190,6 @@ export async function toggleComments(page: Page, region: 'main' | 'panel' = 'mai
   const count = page.locator(`[data-region="${region}"] [data-editor-header]`).getByRole('button', { name: /^\d+ open comments?$/ });
   if (await count.isVisible()) return count.click();
   await headerAction(page, 'Comments', region);
-}
-
-/** M6: an Export entry by its label, from the header's Export menu, or from More actions where a narrow header folds it. */
-export async function exportEntry(page: Page, label: string, region: 'main' | 'panel' = 'main'): Promise<void> {
-  const header = page.locator(`[data-region="${region}"] [data-editor-header]`);
-  const button = header.getByRole('button', { name: 'Export', exact: true });
-  await ((await button.isVisible()) ? button : header.getByRole('button', { name: 'More actions', exact: true })).click();
-  await page.getByRole('menuitem', { name: label, exact: true }).click();
 }
 
 /** M6: what a surface's evidence records beside its screenshot: the editor and its chrome, measured. */

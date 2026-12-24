@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { PRESS_ENDS, PRESS_REFUSALS } from 'org-protocol';
 import type { PressStanding, StorePress } from '@shared/store-host/host';
-import { deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine } from '@shared/task-board/lines';
+import { commentLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardOutcome } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 import { appliedInCopy, drawnPress, notAppliedWhy, standingWords, type ShownTask } from './press-words';

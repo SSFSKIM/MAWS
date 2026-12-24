@@ -40,7 +40,7 @@ function endedReason(node: TaskNode): string {
   return disabled.finished;
 }
 
-export function relayDisabledReason({ node, status, relay, session }: { node: TaskNode | undefined; status: EngineSessionStatus | null; relay: Relay | undefined; session: string }): DisabledReason | null {
+function relayDisabledReason({ node, status, relay, session }: { node: TaskNode | undefined; status: EngineSessionStatus | null; relay: Relay | undefined; session: string }): DisabledReason | null {
   const reason = (text: string, tooltip: string | null = null) => ({ text, tooltip });
   const { disabled } = RELAY_COPY;
   if (node?.status === 'unknown') return reason(disabled.diskOnly);
