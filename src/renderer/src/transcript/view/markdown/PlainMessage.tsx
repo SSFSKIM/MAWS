@@ -29,9 +29,12 @@ function MessageImage({ alt }: ComponentProps<'img'> & ExtraProps) {
   return <span data-message-image="">{alt ?? ''}</span>;
 }
 
+// Bold is a span of Streamdown's own (`data-streamdown="strong"`), no `strong` element
+const ASK = '[&_em_[data-streamdown=strong]]:rounded-[2px] [&_em_[data-streamdown=strong]]:bg-accent-soft [&_[data-streamdown=strong]_em]:rounded-[2px] [&_[data-streamdown=strong]_em]:bg-accent-soft';
+
 export function PlainMessage({ text, diagrams = true }: { text: string; diagrams?: boolean }) {
   return (
-    <div data-plain-message="" className="min-w-0 [&_em_strong]:rounded-[2px] [&_em_strong]:bg-accent-soft [&_strong_em]:rounded-[2px] [&_strong_em]:bg-accent-soft">
+    <div data-plain-message="" className={`min-w-0 ${ASK}`}>
       <Markdown markdown={text} live={false} link={MessageLink} image={MessageImage} diagrams={diagrams} cache />
     </div>
   );

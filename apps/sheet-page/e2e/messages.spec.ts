@@ -90,7 +90,9 @@ test('lists the projects with their unread counts, draws a project’s messages 
     const messages = page.locator('[data-message]');
     await expect(messages).toHaveCount(4);
     await expect(messages.first().getByRole('button', { name: 'Winter timetable import' })).toBeVisible();
-    await expect(messages.first().locator('em strong, strong em')).toHaveText('Should I delete it now, or after the winter table is in?');
+    const ask = messages.first().locator('em [data-streamdown="strong"]');
+    await expect(ask).toHaveText('Should I delete it now, or after the winter table is in?');
+    await expect(ask).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)'); // it stands out as an ask
     await shot(page, '2-unread');
 
     // the first one's end was on screen a second; the ones further down were not
