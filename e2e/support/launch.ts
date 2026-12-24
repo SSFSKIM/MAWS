@@ -12,6 +12,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { _electron, test as base, type ElectronApplication, type Page } from '@playwright/test';
 import { writeReplayEngine } from '../../test/support/replay-engine';
 import { writeScratchShellHome } from '../../test/support/shell-home';
+import { own } from '../../test/support/rw/leftovers';
 import { writeDiscoverScratch, type DiscoverScratch, type DiscoverScratchOptions } from './discover-scratch'; // P4-AGG M1
 import { untilHostReady, untilSpineReady } from './host-ready'; // P5 O3-B; P5 O3-D M5b: the spine's line
 import { endProfileProcesses, killProfileProcessesNow, processesNaming, shellsUnder, untilExited } from './processes';
@@ -170,7 +171,7 @@ export async function launchMaws(opts: ShellLaunchOptions = {}): Promise<MawsLau
   // E11 W-E (Decision Log 22): the runner's environment without its CLAUDE* variables or the dev-server and Node
   // switches, with the e2e mark, the profile, the empty engine store (C4) and no ClaudeUsage data (C7):
   // scratch-env.ts's launchEnvironment, pinned by its unit test. A test's `env` may name a CLAUDE* variable on purpose.
-  const sminosHome = mkdtempSync('/tmp/mws-'); // P5 O9 M5: short, so a bridge's socket path fits 103 bytes
+  const sminosHome = own(mkdtempSync('/tmp/mws-')); // P5 O9 M5: short, so a bridge's socket path fits 103 bytes
   const env = launchEnvironment(process.env, userData, sminosHome, opts.runnerEnv);
   if (engine) env.MAWS_E2E_ENGINE_BIN = engine.bin; // P4-AGG M1: the real engine, never the replay stub
   // FX4: replay launch gates need a version, not an installed engine. Live specs explicitly pass ENGINE_BIN;

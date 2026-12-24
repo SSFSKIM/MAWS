@@ -3,12 +3,12 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { arch, cpus, release, totalmem } from 'node:os';
-import { lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isIPv4, isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { canonicalize } from 'org-protocol';
+import { canonicalize, LISTING_GONE } from 'org-protocol';
 import { MachineRefSchema } from '../../../src/shared/machine/ref.ts';
 import { paths } from './scenarios.ts';
 import { verifyPin, type control } from './x2.ts';
@@ -22,7 +22,9 @@ export function tailAddress(ip:string) {
   return (isIPv4(ip) && ip.startsWith('100.') && +ip.split('.')[1] >= 64 && +ip.split('.')[1] < 128) ||
     (isIPv6(ip) && ip.startsWith('fd7a:115c:a1e0:'));
 }
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const common = z.strictObject({
+  hub:sha256.optional(), // digest of the separate test hub's file (stagedHub); absent, the pinned staging.json
   initiator:machine.optional(), silent:MachineRefSchema.optional(), calibration:z.literal(true).optional(),
   generation:z.string().regex(/^[a-f0-9]{32}$/),
   harness:pin, product:pin, sminos:pin,
@@ -35,7 +37,8 @@ const common = z.strictObject({
 const base = {
   version:z.literal('rw-paired.1'), pair:common,
   roots:z.strictObject({scratch,harness:root,product:root,sminos:root}),
-  out:z.string().regex(/^[a-f0-9]{64}$/),
+  out:sha256,
+  hub:root.optional(),
 };
 const client = z.strictObject({...base,role:z.literal('client'),alias:z.string().regex(/^rw-[a-z0-9][-a-z0-9]{1,48}$/),
   old:z.strictObject({root,pin,out:base.out}).optional(),
@@ -43,17 +46,51 @@ const client = z.strictObject({...base,role:z.literal('client'),alias:z.string()
 const target = z.strictObject({...base,role:z.literal('target'),asInitiator:z.literal(true).optional()});
 export type Client = z.infer<typeof client>;
 export type Target = z.infer<typeof target>;
-type Manifest = Client | Target;
+export type Manifest = Client | Target;
 type Pair = Manifest['pair'];
-type Stage = {host:string;org:{id:string};orgGenesis:string};
+export type Stage = {host:string;org:{id:string};orgGenesis:string};
 
 export function check(ok:unknown):asserts ok {
   if (!ok) throw new Error('paired scratch binding refused');
 }
-function privatePath(file:string,dir=false) {
+export function privatePath(file:string,dir=false) {
   const s = lstatSync(file);
   check(isAbsolute(file) && file === realpathSync(file) && s.uid === process.getuid!() && (s.mode & 0o077) === 0 &&
     (dir ? s.isDirectory() : s.isFile() && s.nlink === 1));
+}
+// A separate, temporary test hub: a private file each actor holds, bound by its digest in the pair.
+// Only the host is written, so https on its own origin is all it can mean.
+const testHub = z.strictObject({
+  host:z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/), worker:z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  org:id, orgGenesis:z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+const deployment = z.object({host:z.string(),worker:z.string(),org:z.object({id:z.string()}),orgGenesis:z.string()});
+
+export function stagedHub(m:Manifest,harness:string):Stage {
+  const deployed = (name:string):unknown => JSON.parse(readFileSync(join(harness,'apps/desk-hub/deploy',name+'.json'),'utf8'));
+  if (!m.hub && !m.pair.hub) return deployed('staging') as Stage;
+  try {
+    check(m.hub && m.pair.hub);
+    privatePath(m.hub);
+    for (let dir = dirname(m.hub);;dir = dirname(dir)) {
+      check(!existsSync(join(dir,'.git')));
+      if (dir === dirname(dir)) break;
+    }
+    const bytes = readFileSync(m.hub);
+    check(createHash('sha256').update(bytes).digest('hex') === m.pair.hub);
+    const {host,worker,org,orgGenesis} = testHub.parse(JSON.parse(bytes.toString('utf8')));
+    check(host.split('.')[0] === worker);
+    for (const name of ['config','staging']) {
+      const shared = deployment.parse(deployed(name));
+      // `<alias>-<worker>` is a preview alias, which reaches that Worker's own objects.
+      check(host !== shared.host && worker !== shared.worker && !worker.endsWith('-' + shared.worker) &&
+        org !== shared.org.id && orgGenesis !== shared.orgGenesis);
+    }
+    return {host,org:{id:org},orgGenesis};
+  } catch {
+    // Fixed text: the file's path and names stay private.
+    throw new Error('expected a private test hub, separate from production and staging, with its digest in the pair');
+  }
 }
 export function readPrivate(file:string):unknown {
   privatePath(file);
@@ -92,14 +129,27 @@ export function identity(m:Manifest) {
   return m.pair;
 }
 
+// Synchronous org-protocol stateHash on the complete state.
+export const stateDigest = (state:unknown) => createHash('sha256').update(canonicalize(state)).digest('base64url');
+
+// The sessions a machine's earlier slots left listed at the hub (staging.ts carries them), this machine's own only.
+export function machineListings(raw:unknown,org:string,ref:string) {
+  return z.record(z.string(),z.looseObject({record:z.looseObject({body:z.looseObject({
+    org:z.literal(org),machine:z.literal(ref),fields:z.looseObject({state:z.string()}),
+  })})})).parse(raw);
+}
+export const withdrawn = ({record}:{record:{body:{fields:{state:string}}}}) => record.body.fields.state === LISTING_GONE;
+
+export type Profile = 'p'|'control'|'responder';
 // Only enrollment/registration at entry: no supervisor, app cache, layout, replay executable or symlinks.
-export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responder'='p') {
+// `root` is the scratch root, or a master snapshot (staging.ts), which is bound to no generation.
+export function checkProfile(m:Manifest,stage:Stage,role:Profile='p',root=m.roots.scratch) {
   try {
-    const {pair,roots} = m;
+    const {pair} = m;
     const actor = identity(m);
-    const p = join(roots.scratch,role);
-    privatePath(roots.scratch,true);
-    check(isDeepStrictEqual(readPrivate(join(roots.scratch,'binding.json')),{generation:pair.generation,role:m.role}));
+    const p = join(root,role);
+    privatePath(root,true);
+    if (root === m.roots.scratch) check(isDeepStrictEqual(readPrivate(join(root,'binding.json')),{generation:pair.generation,role:m.role}));
     privatePath(p,true);
     safeTree(p);
     const hub = 'https://' + stage.host;
@@ -110,10 +160,8 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       name:z.string(),ref:z.string(),pub:z.string(),owners:z.union([z.literal('org'),z.array(z.string())]),
     }))})});
     const owned = (record:unknown,device?:string) => {
-      // Synchronous org-protocol stateHash on the complete state, before
-      // parsing a subset. The app can advance a stale anchor at startup.
-      const {state} = z.object({state:z.unknown()}).parse(record);
-      check(createHash('sha256').update(canonicalize(state)).digest('base64url') === pair.head);
+      // The complete state, before parsing a subset. The app can advance a stale anchor at startup.
+      check(stateDigest(z.object({state:z.unknown()}).parse(record).state) === pair.head);
       const {machines,members:roster} = members.parse(record).state;
       const owner = roster.find(item => item.id === pair.member);
       check(owner);
@@ -158,7 +206,8 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       check(isDeepStrictEqual(readdirSync(join(p,'mawsd')),['endpoint']));
       z.object({ref:z.literal(actor.ref)}).parse(readPrivate(join(p,'machine.json')));
       const endpoint = join(p,'mawsd','endpoint');
-      const inert = ['org.json','enrollment.json','machine-key.json','grants.json','legacy.json','policy.json','records-authority.json'];
+      const inert = ['org.json','enrollment.json','machine-key.json','grants.json','legacy.json','policy.json','records-authority.json',
+        'listings.json','notified.json'];
       check(readdirSync(endpoint).every(name => inert.includes(name)));
       const read = (name:string) => readPrivate(join(endpoint,name+'.json'));
       z.object({state:z.literal('org-listed'),hub:z.literal(hub),org:z.literal(org),ref:z.literal(actor.ref),
@@ -175,6 +224,7 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       owned(head);
       privatePath(join(endpoint,'machine-key.json'));
       privatePath(join(endpoint,'grants.json'));
+      if (existsSync(join(endpoint,'listings.json'))) machineListings(read('listings'),org,actor.ref);
     }
     return p;
   } catch {
@@ -206,7 +256,7 @@ export function preflight(m:Manifest,harness:string) {
     verifyPin(m.roots[key],m.pair[key]);
   }
   check(outputDigest(m.roots.product) === m.out);
-  const stage:Stage = JSON.parse(readFileSync(join(harness,'apps/desk-hub/deploy/staging.json'),'utf8'));
+  const stage = stagedHub(m,harness);
   const userData = checkProfile(m,stage);
   if (m.role === 'client') {
     if (m.old) {
@@ -230,6 +280,22 @@ export function verifyAttempt(path:string,before:Meter,after:Leg,direction:'up'|
     (direction === 'down' || after.up > before.up) && (direction === 'up' || after.down > before.down));
   return after.up + after.down - before.up - before.down;
 }
+
+// What the subject's route did between the action and its last observation, or null. `recovered` is given only after a
+// deliberate cut or relaunch, where a new generation is the expected recovery and `false` an unconfirmed one.
+export function routeFailure(path:string,{before,after,link,recovered,downOnly=false}:{
+  before:Meter;after:Meter;link:{carrier:string|null;stable:boolean;switched:boolean}|null;recovered?:boolean;downOnly?:boolean;
+}) {
+  if (!link) return 'link down';
+  if (link.switched || link.carrier !== path.split('/')[1]) return 'carrier switched';
+  if (recovered === false) return 'recovery unconfirmed';
+  if (recovered === undefined && (!link.stable || after.revision !== before.revision)) return 'redialed';
+  const carried = (downOnly || after.up > before.up) && after.down > before.down && (!recovered || after.revision > before.revision);
+  return carried ? null : 'no traffic';
+}
+
+// A switch back to a reader the app kept open sends nothing: it only has its update come down, as settle's observer does.
+export const downOnly = (scene:string,reader?:'attached'|'detached') => scene.endsWith('/switch') && reader === 'attached';
 
 export function verifySettle(path:string,observer:Meter,paint:Leg,responder:Meter,answer:Leg) {
   return verifyAttempt(path,observer,paint,'down') + verifyAttempt(path,responder,answer,'up');
@@ -276,6 +342,22 @@ export function checkPeer(scene:string,ordinal:number,params:unknown) {
 export function ownedDepth(input:Record<string,unknown>,seats:Set<string>,apps:Set<string>) {
   if (input.op === 'arm' || input.op === 'bind')
     check(typeof input.session === 'string' && (input.op === 'bind' ? apps : seats).has(input.session));
+}
+
+// The producer is Python 3.12, and puts its interpreter's directory first on its children's PATH, so
+// each candidate is a `python3`. The names are fixed (the helper PATH's own, then on macOS the python.org
+// install); no manifest or control frame can supply one.
+export function producerPython(candidates: readonly string[] = ['python3',
+  ...(process.platform === 'darwin' ? ['/Library/Frameworks/Python.framework/Versions/3.12/bin/python3'] : [])]) {
+  for (const python of candidates) {
+    try {
+      const version = execFileSync(python,['-I','-B','-S','-c','import sys;print(*sys.version_info[:2])'],
+        {encoding:'utf8',env:{PATH:process.env.PATH},stdio:['ignore','pipe','ignore'],timeout:10_000});
+      if (version.trim() === '3 12') return python;
+    } catch { /* Absent or failing: only the next fixed candidate. */ }
+  }
+  // Fixed text: the control channel carries no private paths or device details.
+  throw new Error('paired target needs Python 3.12: no usable interpreter');
 }
 
 // No ambient SSH configuration, DNS fallback to an unconfigured alias, agent

@@ -15,7 +15,7 @@ import { CanUseToolRequestSchema, PermissionUpdateSchema, type PermissionUpdate 
 import { ControlRequestFrameSchema, type ControlRequestFrame } from '@shared/wire/frames';
 import { toolCallOf } from '@shared/maws/rpc';
 import { isEngineConfirm } from '@shared/engine/engine-confirm'; // board ticket 1120: settled at its write
-import { CLEAR_AND_IMPLEMENT_MESSAGE } from './normalizer-controls';
+import { CLEAR_AND_IMPLEMENT_MESSAGE, sameRequest } from './normalizer-controls';
 import type { ControlClient } from './rpc';
 
 // The dialog kinds `initialize` declares (§4.1): we render exactly these, so a request for any other kind is never
@@ -71,6 +71,14 @@ interface Entry extends BrokerItem {
   // listed only if that write fails, or one held until `hold` fires (then listed pending as any other)
   quiet?: boolean;
   hold?: ReturnType<typeof setTimeout>;
+  // RL2's request-bound answer: the journal row whose frame this item is, the row its
+  // `*.requested` event's id names (`origin`); moved to the row of the same request sent again unchanged (the stream's
+  // pending event is the latest), and null once it came again changed (`accept`) or arrived where no row is known, so no
+  // event is this item's. A bound answer is written only on the item of the event it names (`answer`'s `origin`).
+  origin: number | null;
+  // RL2's request-bound answer: restored by an adopter's fold and not yet listed by its re-initialize's answer nor sent
+  // again, so the engine is not yet known to hold it (D49's `stale` is that answer's omission)
+  unconfirmed?: boolean;
 }
 
 type Frame = Record<string, unknown> & { type?: unknown };
@@ -82,6 +90,7 @@ export class PermissionBroker {
   private readonly now: () => string;
   private restoringAt: string | null = null; // P5 O16 M3: a journal row being folded (its time), when nothing is told
   private redeliveryFrom: string | null = null; // P5 O16 M3a fix wave 1: the adopted re-initialize, whose answer lists what the engine holds
+  private redeliveryAsked = false; // RL2's request-bound answer: the adopted re-initialize was issued, so a request sent from here on is the engine's now
   private sealed = false; // board ticket 1120: from the handover's freeze or the process's exiting on, no quiet item is listed
 
   constructor(private readonly deps: BrokerDeps) {
@@ -93,16 +102,16 @@ export class PermissionBroker {
   // requests and their answers as the old manager journaled them, so the items the human had not answered are pending
   // here again (the engine's redelivery at the re-initialize is a re-delivery, ignored by id), with no meta row written
   // and no attention published. An answer the journal holds delivered its item, as its flushed row did live.
-  restore(row: { direction: string; at: string; frame: unknown }): void {
+  restore(row: { direction: string; at: string; frame: unknown; seq?: number }): void {
     this.restoringAt = row.at;
     try {
       const f = (row.frame ?? {}) as Frame & { request_id?: unknown; response?: { request_id?: unknown } };
       if (row.direction === 'in') {
         if (f.type === 'control_request') {
           const parsed = ControlRequestFrameSchema.safeParse(f);
-          if (parsed.success) this.accept(parsed.data);
+          if (parsed.success) this.accept(parsed.data, row.seq === undefined ? {} : { origin: row.seq });
         }
-        this.observe(f);
+        this.observe(f, row.seq);
       } else if (row.direction === 'out' && f.type === 'control_response') {
         const entry = this.items.get(String(f.response?.request_id));
         if (entry?.attention.state === 'pending') {
@@ -118,8 +127,12 @@ export class PermissionBroker {
 
   // P5 O16 M3a fix wave 1 (D49): the adopted re-initialize `requestId`; its answer's `pending_*_requests` name the
   // requests the engine still holds, and every pending item held before the answer that they omit becomes stale.
+  // RL2's request-bound answer: every item pending now is unconfirmed until that answer lists it or the engine sends it
+  // again (an item the ring's replay raised included).
   awaitRedelivery(requestId: string): void {
     this.redeliveryFrom = requestId;
+    this.redeliveryAsked = true;
+    for (const entry of this.items.values()) if (entry.attention.state === 'pending') entry.unconfirmed = true;
   }
 
   // Pending items and delivered ones: what process exit would lose (`EngineSessionStatus.pendingRequests`); a quiet item
@@ -148,6 +161,15 @@ export class PermissionBroker {
     return this.items.get(requestId);
   }
 
+  // RL2's request-bound answer: the journal row of the request event a bound answer to
+  // `requestId` must name, for a listed item pending with no answer in flight that the engine is known to hold (neither
+  // restored and unconfirmed nor stale); else null, and no bound answer runs on it.
+  boundOrigin(requestId: RequestId): number | null {
+    const entry = this.items.get(requestId);
+    if (!entry || entry.attention.state !== 'pending' || entry.answering || entry.quiet === true || entry.stale === true || entry.unconfirmed === true) return null;
+    return entry.origin;
+  }
+
   retiredReason(requestId: RequestId): RetiredReason | null {
     return this.tombstones.get(requestId) ?? null;
   }
@@ -158,11 +180,22 @@ export class PermissionBroker {
   }
 
   // An inbound request that needs a human. Hook callbacks and unknown subtypes are not broker items; a request id
-  // seen before (a re-delivery) is ignored. Board ticket 1120: `quiet`, a request MAWS answers itself at once: it is
+  // seen before (a re-delivery) is ignored, unless it asks something else than the restored item pending under it, which no
+  // engine evidence confirmed (`unconfirmed`): the engine holds this request, not that one, so a new item takes its place,
+  // with this frame's content and origin. Any other held item sent again changed keeps its first content, and no event is
+  // its any more (`origin`). Board ticket 1120: `quiet`, a request MAWS answers itself at once: it is
   // listed nowhere (no list is published for it) unless that answer's write fails, when it waits for the person as any
   // other; `holdMs`, one waiting quietly for that long for MAWS's answer, listed pending once the hold ends unanswered.
-  accept(req: ControlRequestFrame, opts: { quiet?: boolean; holdMs?: number } = {}): void {
-    if (this.items.has(req.request_id) || this.tombstones.has(req.request_id)) return;
+  // RL2's request-bound answer: `origin`, the journal row the frame arrived in (absent: none known); `unconfirmed`, an
+  // adopter's request from before its re-initialize (one the fold restores is so already).
+  accept(req: ControlRequestFrame, opts: { quiet?: boolean; holdMs?: number; origin?: number; unconfirmed?: boolean } = {}): void {
+    if (this.tombstones.has(req.request_id)) return;
+    const held = this.items.get(req.request_id);
+    if (held !== undefined) {
+      if (sameRequest(held.request.request, req.request)) return;
+      held.origin = null;
+      if (held.unconfirmed !== true || held.attention.state !== 'pending' || held.answering) return;
+    }
     const shaped = shapeOf(req);
     if (!shaped) return;
     const at = this.now();
@@ -174,7 +207,9 @@ export class PermissionBroker {
         request: { requestId, toolUseId: shaped.toolUseId, taskId: null, agentId }, summary: shaped.summary, createdAt: at, state: 'pending', stateChangedAt: at, expiresAt: null,
       },
       request: req, kind: shaped.kind, toolUseId: shaped.toolUseId, deliveredAt: null, confirmedAt: null, retiredReason: null, answering: false,
+      origin: opts.origin ?? null,
       ...(opts.quiet === true || opts.holdMs !== undefined ? { quiet: true } : {}),
+      ...(this.restoringAt !== null || opts.unconfirmed === true ? { unconfirmed: true } : {}),
     };
     this.items.set(requestId, entry);
     if (this.deps.isExiting?.()) {
@@ -195,10 +230,13 @@ export class PermissionBroker {
 
   // Writes the human's answer. `delivered` once the bytes reached the process; `not_pending` for an unknown id or an
   // item that is no longer pending (or has an answer in flight); `write_failed` leaves the item pending (a quiet one is
-  // listed from then on). `preface`: meta rows journaled with the flushed answer, just before its row.
-  async answer(requestId: RequestId, answer: RequestAnswer, opts: { preface?: Record<string, unknown>[] } = {}): Promise<'delivered' | 'not_pending' | 'write_failed'> {
+  // listed from then on). `preface`: meta rows journaled with the flushed answer, just before its row. RL2's
+  // request-bound answer: `origin`, the journal row of the event a bound answer names, written only on an
+  // item whose `boundOrigin` it is (else `not_pending`, nothing written and no grant kept).
+  async answer(requestId: RequestId, answer: RequestAnswer, opts: { preface?: Record<string, unknown>[]; origin?: number } = {}): Promise<'delivered' | 'not_pending' | 'write_failed'> {
     const entry = this.items.get(requestId);
     if (!entry || entry.attention.state !== 'pending' || entry.answering) return 'not_pending';
+    if (opts.origin !== undefined && this.boundOrigin(requestId) !== opts.origin) return 'not_pending';
     if (answerKindOf(entry.kind) !== answer.kind && !isQuestionSkip(entry.kind, answer)) throw new BrokerAnswerMismatch(`request ${requestId} is a ${entry.kind} request; a ${answer.kind} answer cannot resolve it`);
     if (entry.kind === 'dialog' && !DECLARED_DIALOG_KINDS.includes(String(entry.request.request.dialog_kind))) {
       throw new BrokerAnswerMismatch(`request ${requestId} asks for a "${String(entry.request.request.dialog_kind)}" dialog, which MAWS did not declare; it cannot be answered`);
@@ -240,7 +278,8 @@ export class PermissionBroker {
 
   // Every stdout frame, after the session journaled it: confirmation by tool-use id, abort, elicitation completion,
   // the turn's end, and the re-delivered requests a control_response envelope may carry.
-  observe(frame: unknown): void {
+  // RL2's request-bound answer: `seq`, the frame's journal row (absent: none known).
+  observe(frame: unknown, seq?: number): void {
     const f = (frame ?? {}) as Frame;
     const at = this.now();
     let changed = false;
@@ -255,7 +294,14 @@ export class PermissionBroker {
         break;
       case 'control_request': {
         const redelivered = this.items.get(String(f.request_id));
-        if (redelivered?.stale === true && this.restoringAt === null) redelivered.stale = false; // D49: the engine delivered it again, so it holds it
+        const again = redelivered === undefined ? null : ControlRequestFrameSchema.safeParse(f);
+        if (redelivered !== undefined && again?.success) {
+          if (sameRequest(redelivered.request.request, again.data.request)) {
+            if (this.restoringAt === null) redelivered.stale = false; // D49: the engine delivered it again, so it holds it
+            if (this.restoringAt === null && this.redeliveryAsked) delete redelivered.unconfirmed;
+            redelivered.origin = seq ?? null; // RL2's request-bound answer: its event is the latest one sent for it
+          } else this.accept(again.data, { origin: seq, unconfirmed: !this.redeliveryAsked }); // here, at its own row's event, whenever the session dispatches it
+        }
         const request = (f.request ?? {}) as { subtype?: unknown; tool_use_id?: unknown; input?: { tool_use_id?: unknown }; message?: unknown };
         if (request.subtype === 'hook_callback') changed = this.confirm(request.tool_use_id ?? request.input?.tool_use_id, at);
         // E1 M5: an SDK MCP server's `tools/call` names the tool use it runs, so the engine acted on the allow; a
@@ -295,13 +341,17 @@ export class PermissionBroker {
             const parsed = ControlRequestFrameSchema.safeParse(raw);
             if (!parsed.success) continue;
             listed.add(parsed.data.request_id);
-            this.accept(parsed.data);
+            this.accept(parsed.data, seq === undefined ? {} : { origin: seq }); // its event is this row's (the normaliser's inboundResponse)
           }
         }
         // P5 O16 M3a fix wave 1 (D49): the adopted re-initialize's answer: what it omits the engine may no longer hold
         if (this.redeliveryFrom !== null && envelope.request_id === this.redeliveryFrom) {
           this.redeliveryFrom = null;
-          for (const entry of this.items.values()) if (entry.attention.state === 'pending' && !listed.has(String(entry.attention.request.requestId))) entry.stale = true;
+          for (const entry of this.items.values()) {
+            if (entry.attention.state !== 'pending') continue;
+            if (listed.has(String(entry.attention.request.requestId))) delete entry.unconfirmed; // RL2's request-bound answer: the engine holds it
+            else entry.stale = true;
+          }
         }
         return; // accept emitted already
       }

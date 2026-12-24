@@ -924,6 +924,7 @@ export class Endpoint implements EndpointModule {
       ranks, // the question sheet's C6.1: a sheet act's standing check
       bindings: sheetBindings,
       records: recordSource,
+      engineHostLists: (capability) => this.#services?.engineHostLists(capability) ?? false, // a turn-bound Stop, a request-bound answer
       now: this.deps.now,
       log,
     });

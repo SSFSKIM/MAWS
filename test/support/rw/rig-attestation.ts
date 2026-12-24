@@ -7,8 +7,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { requireEvidence } from './evidence.ts';
 import { hardwareSchema } from './paired.ts';
-import { headerSchema } from './run.ts';
-import type { Cell } from './scenarios.ts';
+import { headerSchema, slotHeaderSchema } from './run.ts';
+import { smallRoster, smallVersion, type Cell } from './scenarios.ts';
 
 const machine = hardwareSchema.omit({out:true,oldOut:true});
 const digest = hardwareSchema.shape.out;
@@ -22,7 +22,7 @@ const buildsSchema = headerSchema.pick({collection:true,rig:true,maws:true}).ext
 });
 
 export function readRig(dir:string,raw:unknown) {
-  const header=headerSchema.parse(raw);
+  const header=slotHeaderSchema.parse(raw);
   const fixture=readFileSync(join(dir,'rig.json'));
   const rigPin=createHash('sha1').update('blob '+fixture.length+'\0').update(fixture).digest('hex');
   requireEvidence(rigPin===header.rig,'wrong fixture manifest');
@@ -35,11 +35,11 @@ export function readRig(dir:string,raw:unknown) {
 }
 
 type Slot = {collection:string;cell:Cell;ordinal:number};
-type Pins = {harness:string;product:string;sminos:string;oldMaws?:string};
+type Pins = {harness:string;product:string;sminos:string;oldMaws?:string;hub?:string};
 type Rig = ReturnType<typeof readRig>;
 
 export function admission(s:Slot,raw:unknown,mode:'isolated'|'paired',pins:Pins,{rig,builds,buildPin}:Rig) {
-  const header=headerSchema.parse(raw);
+  const header=slotHeaderSchema.parse(raw);
   requireEvidence(header.collection===s.collection && header.provider==='replay' && header.session==='mod-standin' &&
     header.maws===pins.product && header.mawsd===pins.product && header.sminos===pins.sminos &&
     header.harness===pins.harness && builds.maws===header.maws && builds.rig===header.rig &&
@@ -47,6 +47,11 @@ export function admission(s:Slot,raw:unknown,mode:'isolated'|'paired',pins:Pins,
   requireEvidence((header.kind==='hardware' && header.topology==='paired') ||
     (header.kind==='isolated' && header.topology==='one-mac'),'wrong rig class');
   requireEvidence((header.kind==='hardware' && s.cell.path.includes('/')) === (mode==='paired'),'unmatched hardware route');
+  requireEvidence(header.version!==smallVersion || smallRoster.some(c=>c.key===s.cell.key && s.ordinal<c.count),
+    'slot outside the small baseline');
+  // The pair's digest is what both actors compared, so a slot staged for another hub stops here, before its claim.
+  requireEvidence(header.version!==smallVersion || header.hubSite===(mode==='isolated' ? 'loopback' : pins.hub ?? 'staging'),
+    'slot staged for another hub than its collection names');
   const {scene,path}=s.cell;
   const prior=/\/(upgrade|rollback)$/.test(scene.id) || (scene.id==='B/old-peer' && path==='local');
   if (prior || pins.oldMaws!==undefined)
@@ -86,18 +91,29 @@ const remoteSchema=z.strictObject({
   control:z.strictObject({target:loadSchema,initiator:loadSchema}).optional(),
 });
 
-export function attest(s:Slot,raw:unknown,rig:Rig,record:unknown,remote?:unknown) {
-  const header=headerSchema.parse(raw);
-  const parsed=sidecarSchema.safeParse(record);
-  requireEvidence(parsed.success && record && typeof record==='object' && 'claim' in record,'invalid or missing load window');
-  const {window,claim}=parsed.data;
+const claimSchema=z.object({claim:sidecarSchema.shape.claim});
+/** The claim this header, rig and slot admit, which a sidecar has to carry whether or not its attempt was valid. */
+export function matchClaim(s:Slot,raw:unknown,rig:Rig,record:unknown) {
+  const header=slotHeaderSchema.parse(raw);
+  const parsed=claimSchema.safeParse(record);
   const paired=header.kind==='hardware' && s.cell.path.includes('/');
-  const expected=admission(s,header,paired?'paired':'isolated',{
+  const expected=parsed.success && admission(s,header,paired?'paired':'isolated',{
     harness:header.harness,product:header.maws,sminos:header.sminos,
-    oldMaws:claim.hardware.client.oldOut ? header.oldMaws : undefined,
+    oldMaws:parsed.data.claim.hardware.client.oldOut ? header.oldMaws : undefined,
+    hub:header.version===smallVersion && header.hubSite!=='staging' ? header.hubSite : undefined,
   },rig);
-  requireEvidence(window.end>=window.start && isDeepStrictEqual(record.claim,expected),'unmatched shard');
-  if (!paired) return;
+  requireEvidence(expected && isDeepStrictEqual((record as {claim:unknown}).claim,expected),'unmatched shard');
+  return expected;
+}
+
+export function attest(s:Slot,raw:unknown,rig:Rig,record:unknown,remote?:unknown) {
+  const header=slotHeaderSchema.parse(raw);
+  const parsed=sidecarSchema.safeParse(record);
+  requireEvidence(parsed.success,'invalid or missing load window');
+  const {window}=parsed.data;
+  const expected=matchClaim(s,header,rig,record);
+  requireEvidence(window.end>=window.start,'unmatched shard');
+  if (expected.mode!=='paired') return;
   const audit=remoteSchema.safeParse(remote);
   requireEvidence(audit.success && audit.data.collection===s.collection && audit.data.key===s.cell.key &&
     audit.data.ordinal===s.ordinal && isDeepStrictEqual(audit.data.window,window) &&

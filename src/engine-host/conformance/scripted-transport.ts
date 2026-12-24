@@ -4,32 +4,7 @@
 import type { StdinFrame } from '@shared/wire/frames';
 import type { JournalDirection, JournalRow } from '@shared/wire/journal';
 import type { SessionJournal } from '../session';
-import { TransportClosed, type EngineTransport, type StderrItem, type TransportItem } from '../transport';
-
-class Queue<T> implements AsyncIterable<T> {
-  private readonly items: T[] = [];
-  private readonly waiters: ((r: IteratorResult<T>) => void)[] = [];
-  private done = false;
-  push(item: T): void {
-    if (this.done) return;
-    const w = this.waiters.shift();
-    if (w) w({ value: item, done: false });
-    else this.items.push(item);
-  }
-  end(): void {
-    this.done = true;
-    for (const w of this.waiters.splice(0)) w({ value: undefined, done: true });
-  }
-  [Symbol.asyncIterator](): AsyncIterator<T> {
-    return {
-      next: () => {
-        if (this.items.length > 0) return Promise.resolve({ value: this.items.shift()!, done: false });
-        if (this.done) return Promise.resolve({ value: undefined, done: true });
-        return new Promise((r) => this.waiters.push(r));
-      },
-    };
-  }
-}
+import { AsyncQueue, TransportClosed, type EngineTransport, type StderrItem, type TransportItem } from '../transport';
 
 export interface ScriptedTransport extends EngineTransport {
   readonly writes: StdinFrame[];
@@ -50,8 +25,8 @@ export interface ScriptedTransport extends EngineTransport {
 export function scriptedTransport(
   opts: { onWrite?: (frame: StdinFrame, t: ScriptedTransport) => void; failWrites?: boolean; failWrite?: (frame: StdinFrame) => boolean; holdWrite?: (frame: StdinFrame) => Promise<void> | null; pid?: number; holder?: EngineTransport['holder'] /* P5 O16 M2: a hosted process */ } = {},
 ): ScriptedTransport {
-  const frames = new Queue<TransportItem>();
-  const stderr = new Queue<StderrItem>();
+  const frames = new AsyncQueue<TransportItem>();
+  const stderr = new AsyncQueue<StderrItem>();
   let exited = false;
   let resolveExited!: (v: { code: number | null; signal: NodeJS.Signals | null }) => void;
   const exitedPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((r) => (resolveExited = r));

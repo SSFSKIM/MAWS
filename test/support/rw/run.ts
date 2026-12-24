@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { attempts, roster, version, deadline, streamMarkers, type Cell } from './scenarios.ts';
+import { attempts, roster, smallVersion, version, deadline, streamMarkers, type Cell } from './scenarios.ts';
 import { applicability, hostMarks, EvidenceError, attemptSchema, readAttempt, requireEvidence, type Attempt } from './evidence.ts';
 import { score } from './score.ts';
 
@@ -13,6 +13,13 @@ export const headerSchema = z.strictObject({
   load: z.literal('valid'), baseline: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
 });
 type Header = z.infer<typeof headerSchema>;
+// `hubSite`: the one hub its slots use: shared staging, a separate test hub by its file's digest (paired.md), or one
+// Mac's own loopback hub. (`hub` is X1's source pin and says nothing of where a slot ran.)
+export const smallHeaderSchema = headerSchema.extend({
+  version: z.literal(smallVersion), hubSite: z.union([z.enum(['staging', 'loopback']), z.string().regex(/^[0-9a-f]{64}$/)]),
+});
+// What a private slot can be claimed for. The X1 evaluator and assembler take headerSchema alone.
+export const slotHeaderSchema = z.union([headerSchema, smallHeaderSchema]);
 const absent = z.strictObject({ key: z.string(), absent: z.literal('capability-missing') });
 const packet = z.strictObject({ key: z.string(), trials: z.array(z.unknown()) });
 export const packetSchema = z.union([absent, packet.extend({ trials: z.array(attemptSchema).max(attempts) })]);

@@ -7,7 +7,7 @@ import type { PipeRequest } from './loopback-pipe';
 import type { LogLine } from './main-log';
 import { CHECKPOINT_ROWS as STREAM_CHECKPOINT_ROWS } from '../../src/engine-host/session-stream';
 import { PAGE_EVENTS } from '../../src/shared/host/stream-catchup';
-import { besideOutcome, boundMissMessage, CHANNEL_CLOSED_WITHIN_MS, historySeen, historyReadsBeside, CHECKPOINT_ROWS, INJECT_AFTER_STALL_MS, PAST_RESUME_MARGIN_MS, PING_MS, RESUME_MS, RESUME_PAGE_EVENTS, lastPageIn, linkPending, markersNotOnce, placeOfEvent, readWake, ruleBContext, sixMissing, sixSubscriptions, subscriptionsIn, unavailableSummary, VOID_LOAD, wakeMisses, wakeSummary, wakeTimingSummary, wakeVerdict, type LoadRead, type WakeInput, type WakeRecord } from './remote-wake';
+import { besideOutcome, boundMissMessage, CHANNEL_CLOSED_WITHIN_MS, historySeen, historyReadsBeside, CHECKPOINT_ROWS, INJECT_AFTER_STALL_MS, PAST_RESUME_MARGIN_MS, PING_MS, RESUME_MS, RESUME_PAGE_EVENTS, lastPageIn, linkPending, markersNotOnce, placeOfEvent, readWake, ruleBContext, subscriptionMismatches, wakeSubscriptions, subscriptionsIn, unavailableSummary, VOID_LOAD, wakeMisses, wakeSummary, wakeTimingSummary, wakeVerdict, type LoadRead, type WakeInput, type WakeRecord } from './remote-wake';
 
 const REF = 'Bref0123456789abcdef';
 const APPS = ['app-1', 'app-2'];
@@ -16,10 +16,10 @@ const at = (s: number) => T0 + Math.round(s * 1_000);
 const line = (s: number, text: string): LogLine => ({ at: at(s), text });
 const m = (s: number, text: string) => line(s, `[machines] ${REF}: ${text}`);
 
-// launch at 0 s, the six answered at 5 s, the stall at 10 s, the inject at 80 s, the restore at 82 s (the hub's at 84 s
-// on the direct launch); ids s1/s2 the streams, c1/c2 the checkout feeds, at/ar the machine's feeds
-const IDS: Record<string, string> = { 'session B:app-1': 's1', 'session B:app-2': 's2', 'feed checkout B:app-1': 'c1', 'feed checkout B:app-2': 'c2', 'feed attention': 'at', 'feed artifacts': 'ar' };
-const FEEDS = ['feed checkout B:app-1', 'feed checkout B:app-2', 'feed attention', 'feed artifacts'];
+// launch at 0 s, the subscriptions answered at 5 s, the stall at 10 s, the inject at 80 s, the restore at 82 s (the hub's at 84 s
+// on the direct launch); ids s1/s2 the streams, c1/c2 the checkout feeds, at/ar/sh the machine's feeds
+const IDS: Record<string, string> = { 'session B:app-1': 's1', 'session B:app-2': 's2', 'feed checkout B:app-1': 'c1', 'feed checkout B:app-2': 'c2', 'feed attention': 'at', 'feed artifacts': 'ar', 'feed sheet': 'sh' };
+const FEEDS = ['feed checkout B:app-1', 'feed checkout B:app-2', 'feed attention', 'feed artifacts', 'feed sheet'];
 function passing(carrier: 'direct' | 'relay'): WakeInput {
   const restored = 82;
   const hub = carrier === 'direct' ? 84 : restored;
@@ -62,20 +62,21 @@ function passing(carrier: 'direct' | 'relay'): WakeInput {
   const held = { 'app-1': 'L1:310:4', 'app-2': 'L2:312:2' };
   // each resume page's rows on B past its cursor, through its look-ahead row: 6,591 after 309, 6,639 after 311
   const pageRows = { 'app-1': 6_591, 'app-2': 6_639 };
-  return { carrier, ref: REF, expected: sixSubscriptions(APPS), held, pageRows, main, endpoint, host, launchedAt: at(0), stalledAt: at(10), injectedAt: at(80), restoredAt: at(restored), hubRestoredAt: at(hub), requests };
+  return { carrier, ref: REF, expected: wakeSubscriptions(APPS), held, pageRows, main, endpoint, host, launchedAt: at(0), stalledAt: at(10), injectedAt: at(80), restoredAt: at(restored), hubRestoredAt: at(hub), requests };
 }
 const without = (lines: readonly LogLine[], part: string) => lines.filter((l) => !l.text.includes(part));
 const failuresOf = (input: WakeInput) => readWake(input).failures;
 
-describe('the six', () => {
-  it('are each session’s stream and checkout feed and the machine’s two feeds', () => {
-    expect(sixSubscriptions(APPS)).toEqual([
+describe('the wake subscriptions', () => {
+  it('are each session’s stream and checkout feed and the machine’s three feeds', () => {
+    expect(wakeSubscriptions(APPS)).toEqual([
       { what: 'session B:app-1', stream: 'app-1' },
       { what: 'feed checkout B:app-1', stream: null },
       { what: 'session B:app-2', stream: 'app-2' },
       { what: 'feed checkout B:app-2', stream: null },
       { what: 'feed attention', stream: null },
       { what: 'feed artifacts', stream: null },
+      { what: 'feed sheet', stream: null },
     ]);
   });
 
@@ -84,14 +85,14 @@ describe('the six', () => {
     const held = subscriptionsIn(input.main, REF, input.launchedAt, input.stalledAt);
     expect([...held.keys()].sort()).toEqual(Object.keys(IDS).sort());
     expect(held.get('session B:app-1')).toMatchObject({ id: 's1', mode: 'snapshot', position: 'L1:310:-' });
-    expect(sixMissing(input.expected, held)).toEqual([]);
-    expect(sixMissing(input.expected, subscriptionsIn(input.main, REF, input.launchedAt, at(4)))).toEqual(input.expected.map(({ what }) => `no subbed line for ${what}`));
+    expect(subscriptionMismatches(input.expected, held)).toEqual([]);
+    expect(subscriptionMismatches(input.expected, subscriptionsIn(input.main, REF, input.launchedAt, at(4)))).toEqual(input.expected.map(({ what }) => `no subbed line for ${what}`));
     expect(subscriptionsIn(input.main, 'another-ref-000000', input.launchedAt).size).toBe(0);
   });
 
   it('a subscription beside them is named', () => {
     const held = subscriptionsIn([...passing('direct').main, m(6, 'subscription x9 feed browser.inventory B:app-1: subbed snapshot at e:1:-, asked from none')], REF, at(0), at(10));
-    expect(sixMissing(sixSubscriptions(APPS), held)).toEqual(['a subscription besides the six: feed browser.inventory B:app-1 (x9)']);
+    expect(subscriptionMismatches(wakeSubscriptions(APPS), held)).toEqual(['a subscription outside the expected set: feed browser.inventory B:app-1 (x9)']);
   });
 });
 
@@ -150,6 +151,19 @@ describe('a run', () => {
     const main = input.main.map((l) => (l.at === at(82.2) ? m(82.2, 'up over the relay carrier') : l));
     expect(failuresOf({ ...input, main })).toEqual(['direct: the link came up over the relay carrier after the restore, not the direct']);
     expect(failuresOf({ ...input, main: without(input.main, 'up over the direct carrier').concat(m(4, 'up over the direct carrier')) })).toEqual(['direct: no up over the direct carrier line after the restore']);
+  });
+
+  it('requires the sheet feed before the stall and counts its answer toward the same one-second bound', () => {
+    const input = passing('direct');
+    const before = without(input.main, 'subscription sh feed sheet: subbed snapshot at e:1');
+    expect(failuresOf({ ...input, main: before })).toContain('direct: before the stall, no subbed line for feed sheet');
+    const missing = without(input.main, 'subscription sh feed sheet: subbed snapshot at e:2');
+    expect(failuresOf({ ...input, main: missing })).toEqual(['direct: subscription sh (feed sheet) has no subbed line after the restore']);
+    const main = missing.concat(m(83.001, 'subscription sh feed sheet: subbed snapshot at e:2:-, asked from none'));
+    const late = readWake({ ...input, main });
+    expect(late.failures).toEqual([]);
+    expect(late.record.lastSubbedMs).toBe(1001);
+    expect(wakeMisses(late.record)).toEqual(['direct: subscription sh (feed sheet) answered 1001 ms after the restore, over 1000 ms']);
   });
 
   it('names a subscription not answered after the restore, or answered during the stall', () => {
@@ -274,7 +288,7 @@ describe('a run', () => {
     expect(failuresOf({ ...input, main: early })).toEqual(["direct: [org-feed] connected came 1000 ms before the hub's restore"]);
   });
 
-  it('names a six that was not six before the stall', () => {
+  it('names a missing subscription before the stall', () => {
     const input = passing('direct');
     expect(failuresOf({ ...input, main: without(input.main, 'subscription at feed attention: subbed snapshot at e:1') })[0]).toBe('direct: before the stall, no subbed line for feed attention');
   });

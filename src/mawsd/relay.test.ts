@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { HostPort } from '@shared/host/runtime';
+import type { SocketClients } from '@shared/host/socket-server';
 import { Relay, type RelayOptions } from './relay';
 
 function upstream() {
@@ -58,6 +59,22 @@ describe('a relay’s app between its socket and the count', () => {
     drained();
     expect(r.relay.between()).toBe(false);
     expect(r.told).toEqual([true, false]);
+  });
+
+  it('a departed app’s drain, ending, closes its side, and never a new app’s that took the socket meanwhile', () => {
+    let drained!: () => void;
+    let closed = 0;
+    const r = relay({ drain: { start: (done) => void (drained = done), boundMs: 60_000 } });
+    r.relay.bind({ closeClient: async () => void (closed += 1) } as unknown as SocketClients);
+    r.relay.serve(port());
+    r.relay.ended();
+    drained();
+    expect(closed).toBe(1);
+    r.relay.serve(port());
+    r.relay.ended();
+    r.relay.serve(port()); // relaunched within the drain
+    drained();
+    expect(closed).toBe(1);
   });
 });
 

@@ -23,7 +23,7 @@ import { PRESTART_ENV, RELAY_URL, type LaunchPlan } from './launch';
 import type { Promotion } from './transport';
 import { Normalizer } from './normalizer'; // M2's review, finding 11
 import { launchRows } from './holder/restore';
-import { prestartIo, Stage, StagedJournal } from './prestart'; // M2's review, finding 4; the panel's scalpel-2#7
+import { prestartIo, Stage, StagedJournal, StagingStore } from './prestart'; // M2's review, finding 4; the panel's scalpel-2#7
 import { FileSessionStateStore } from './store/file-session-state-store';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 import type { SessionStateStore } from '@shared/engine/session-state-store';
@@ -638,6 +638,21 @@ describe('the review’s findings', () => {
     releaseKeep();
     expect(await adopting).toMatchObject({ status: 'launching' });
     expect(specAtPromotion).toMatchObject({ appSessionId: 'app-p' });
+  });
+
+  it('1: a state saved while the commit writes the held ones lands after them', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const id = 'app-p' as AppSessionId;
+    const memory = new MemorySessionStateStore();
+    const store = new StagingStore(Object.assign(Object.create(memory) as SessionStateStore, { saveKeep: async (of: AppSessionId, keep: boolean) => (await held, memory.saveKeep(of, keep)) }));
+    await store.saveKeep(id, true);
+    await store.saveEngineSessionIds(id, ['engine-1']);
+    const committing = store.commit(id);
+    const saving = store.saveEngineSessionIds(id, ['engine-1', 'engine-2']);
+    release();
+    await Promise.all([committing, saving]);
+    expect(await store.loadEngineSessionIds(id)).toEqual(['engine-1', 'engine-2']);
   });
 
   it('2: a refused promotion leaves no state behind: the earlier state file restored, and the fallback reads no discarded lineage', async () => {
