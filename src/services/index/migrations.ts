@@ -358,7 +358,7 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
 // A table added without moving `user_version` (P5 O8 M7b; the spec's Decision Log, the architect's rulings on M7b Task
 // 1's report), for the reason ADDED_COLUMNS gives: the build before still opens the file, and a table it does not know
 // costs it nothing. Only a table no earlier build reads qualifies. Its SQL creates it and its indexes `IF NOT EXISTS`; the
-// opener runs it, after the migrations and the added columns, on any file that lacks the table, at any version. One is
+// opener runs it, after the migrations and before the added columns (one of which may be on such a table), on any file that lacks the table, at any version. One is
 // never dropped or renamed; anything else is a migration.
 export interface AddedTable {
   table: string;

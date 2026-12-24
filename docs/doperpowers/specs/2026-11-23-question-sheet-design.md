@@ -474,6 +474,8 @@ A frame opens no window: on the page its policy gives it no popups (B7's R25, as
 
 The same page server also serves the Task Board, at `/tasks`, behind its own switch (the Task Board's B2, `docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md`): views in the same page, under the same pairing and the same live connection, its routes held to the same three checks in the same order and to the four rules above. That document owns the board's rules; nothing of this section changes for the sheet, and the outline remains the sheet's one way to a card.
 
+It serves a third place as well, the Messages page, at `/messages` ([its design](2026-12-24-messages-page-design.md)): what this Mac's sessions told the owner, by project, with one read state for the page and the app. Its routes are held to the same three checks and four rules; nothing of this section changes for the sheet.
+
 The page's memory (§8's drafts, and what was seen) is the browser's storage for the page's origin: a draft survives a reload and shows in a second tab, and is dropped after 30 days untouched.
 
 #### 8.3 The terminal

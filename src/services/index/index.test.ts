@@ -211,7 +211,7 @@ describe('the index opens, migrates and refuses what it cannot own', () => {
     });
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(columnsOf(db)).toEqual([...v1Columns, 'lineage', 'lineage_source', 'root_uuid', 'transcript_birthtime_ms', 'launched_by', 'gateway_route', 'gateway_observed', 'launch_folder', 'agent_folder', 'maws_tools', 'described_session_id', 'person_facts', 'pull_requests'].sort()); // v4 adds four; P5 O7 M4 adds launched_by at any version (ADDED_COLUMNS), P5 O7 M9 the gateway's route and observed, UX wave U8c-2 the record's two facts, board ticket 421 the set of MAWS's tools, board 940 the described transcript, the attention sidebar the facts of the person
+      expect(columnsOf(db)).toEqual([...v1Columns, 'lineage', 'lineage_source', 'root_uuid', 'transcript_birthtime_ms', 'launched_by', 'gateway_route', 'gateway_observed', 'launch_folder', 'agent_folder', 'maws_tools', 'described_session_id', 'person_facts', 'pull_requests', 'read_ahead'].sort()); // v4 adds four; P5 O7 M4 adds launched_by at any version (ADDED_COLUMNS), P5 O7 M9 the gateway's route and observed, UX wave U8c-2 the record's two facts, board ticket 421 the set of MAWS's tools, board 940 the described transcript, the attention sidebar the facts of the person, the Messages page its marks
       const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sessions'").all() as { name: string }[]).map((i) => i.name);
       expect(indexes).toContain('sessions_project');
     } finally {
@@ -495,6 +495,7 @@ describe('the index opens, migrates and refuses what it cannot own', () => {
       const reference = join(dir.path, 'reference.sqlite');
       const raw = new DatabaseSync(reference);
       for (const migration of MIGRATIONS) raw.exec(migration.sql);
+      for (const { sql } of ADDED_TABLES) raw.exec(sql);
       for (const { table, column, definition } of ADDED_COLUMNS) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`); // P5 O7 M4
       raw.close();
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
