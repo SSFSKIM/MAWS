@@ -542,9 +542,9 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
     const panel = await PanelPage.open(maws);
     const info = await panel.call('addTool', 'session-info', { pin: true });
     const body = panel.region.locator(`[data-session-info="${await addressed(panel.page, 'A')}"]`);
-    // the word cut (T249, T252): each group folds to its head, Permissions open; the cost is not reported here, so Usage has nothing to hold
-    await expect(body.locator('[data-info-unknown]')).toContainText('cost');
-    for (const title of ['Engine', 'Model', 'Gateway', 'Permissions', 'Hooks and MCP']) await expect(body.getByRole('region', { name: title })).toBeVisible();
+    // the word cut (T249, T252): each group folds to its head, Permissions open; what is not reported here stands in one line, and its groups are not drawn
+    await expect(body.locator('[data-info-unknown]')).toContainText(/cost, hooks, MCP servers/);
+    for (const title of ['Engine', 'Model', 'Gateway', 'Permissions']) await expect(body.getByRole('region', { name: title })).toBeVisible();
     await unfoldInfoGroup(body, 'Gateway');
     const route = body.getByRole('term').filter({ hasText: /^Route$/ }).locator('xpath=following-sibling::dd[1]');
     // W2 (C3): the Direct⇄gateway switch is the Route row's action, its button text part of the row's. The word cut

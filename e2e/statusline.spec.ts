@@ -52,7 +52,7 @@ async function noWindowsInSessionInfo(page: Page, title: string): Promise<void> 
   await expect(page.locator('[data-region="main"]').getByRole('tabpanel').getByRole('group', { name: 'Session status' })).toHaveCount(0);
   await openSurface(page, 'Session info');
   const info = surface(page, 'session-info').locator('[data-session-info]');
-  await expect(info.locator('[data-info-unknown]')).toContainText('cost'); // not reported in this scene, and named as such
+  await expect(info.locator('[data-info-unknown]')).toBeVisible(); // the session never ran: what is not known stands in one line
   await expect(info.locator('dt', { hasText: /^Usage$/ })).toHaveCount(0);
 }
 // The usage ring's popover (UX wave U7b, O-47): each Claude account by its email, its limit rows a meter and a reset.
