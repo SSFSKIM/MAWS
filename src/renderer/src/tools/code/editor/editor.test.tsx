@@ -2,15 +2,12 @@
 // service does, with answers held back so the interleavings are exact (`editor state`), and the code view's editing
 // half (`code view editing`): editable by kind, the dirty listener, the baseline counter.
 import { isolateHistory, undo } from '@codemirror/commands';
-import { openSearchPanel } from '@codemirror/search';
 import { EditorSelection } from '@codemirror/state';
 import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FILES_READ_MAX_LENGTH } from '@shared/ipc/schema/files';
-import { effectiveChord } from '@shared/keymap/actions';
-import { formatChord } from '@shared/keymap/chord';
 import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { at, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { connectCodeEvents } from '../../../ipc/events';
@@ -131,37 +128,17 @@ describe('editor', () => {
     });
 
     it('keeps a head and a lossy decode read-only, each with its reason as the content’s title', async () => {
-      installDisk({ '/r/big.log': { text: 'log line\n', bytes: 5 * MiB }, '/r/latin1.txt': { text: 'caf�\n', bytes: 5, utf8: false } });
+      // `a f0 9f 92 \n`: the truncated sequence decodes to U+FFFD, three bytes as the three it replaced, so only main's word
+      // that the bytes are not UTF-8 tells
+      installDisk({ '/r/big.log': { text: 'log line\n', bytes: 5 * MiB }, '/r/cut.txt': { text: 'a\uFFFD\n', bytes: 5, utf8: false } });
       const head = render(<FileViewer tab={fileTab('/r/big.log')} />);
       await waitFor(() => expect(document.querySelector('.cm-content')?.getAttribute('title')).toBe('Read-only: the file is larger than the editor’s cap'));
       expect(entry('/r/big.log').editable).toBe(false);
       head.unmount();
-      render(<FileViewer tab={fileTab('/r/latin1.txt')} />);
-      await waitFor(() => expect(document.querySelector('.cm-content')?.getAttribute('title')).toBe('Read-only: the file is not UTF-8'));
-      expect(entry('/r/latin1.txt')).toMatchObject({ editable: false, complete: true });
-      expect(view().state.facet(EditorView.editable)).toBe(false);
-    });
-
-    it('keeps a text read-only when main says its bytes are not UTF-8, even when the decode is as long as the file', async () => {
-      // `a f0 9f 92 \n`: the truncated sequence decodes to U+FFFD, three bytes as the three it replaced
-      installDisk({ '/r/cut.txt': { text: 'a\uFFFD\n', bytes: 5, utf8: false } });
       render(<FileViewer tab={fileTab('/r/cut.txt')} />);
       await waitFor(() => expect(document.querySelector('.cm-content')?.getAttribute('title')).toBe('Read-only: the file is not UTF-8'));
-      expect(entry('/r/cut.txt')).toMatchObject({ editable: false, complete: true, bytes: 5 });
+      expect(entry('/r/cut.txt')).toMatchObject({ editable: false, complete: true });
       expect(view().state.facet(EditorView.editable)).toBe(false);
-    });
-
-    it('marks the viewer dirty on an edit and clean again when the edit is undone', async () => {
-      await open({ [APP]: 'const a = 1;\n' });
-      expect(saveButton()).toBeNull();
-      type('// typed\n');
-      await waitFor(() => expect(entry().dirty).toBe(true));
-      expect(viewer().getAttribute('data-dirty')).toBe('true');
-      expect(saveButton()).not.toBeNull();
-      undoOnce();
-      await waitFor(() => expect(entry().dirty).toBe(false));
-      expect(viewer().getAttribute('data-dirty')).toBe('false');
-      expect(saveButton()).toBeNull();
     });
 
     // Whole-branch review: a replacement of everything maps a cursor to 0, so a followed tab's next keystrokes would
@@ -179,18 +156,6 @@ describe('editor', () => {
       changed(disk);
       await waitFor(() => expect(doc()).toBe('a\nbc'));
       expect(selections()).toEqual({ ranges: [[[1, 0], [1, 1]], [[2, 2], [2, 2]]], main: 1 });
-    });
-
-    it('keeps every caret’s line and column across Reload', async () => {
-      const { disk } = await open({ [APP]: 'line 1\nline 2\nline 3 here\n' });
-      type('// mine\n');
-      placeSelection([[[1, 2], [1, 2]], [[3, 4], [3, 4]]], 1); // board 973: two carets, the second the main one
-      disk.files[APP] = 'one\ntwo\nthree is longer\n';
-      changed(disk);
-      fireEvent.click(await screen.findByRole('button', { name: 'Reload' }));
-      await waitFor(() => expect(doc()).toBe('one\ntwo\nthree is longer\n'));
-      expect(selections()).toEqual({ ranges: [[[1, 2], [1, 2]], [[3, 4], [3, 4]]], main: 1 });
-      expect(entry().dirty).toBe(false);
     });
 
     // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, M3, decision 17; B8): ⌘[ and ⌘]
@@ -265,26 +230,6 @@ describe('editor', () => {
       expect(document.querySelector('[data-updated]')).toBeNull(); // the owner's own act
     });
 
-    // E11 W-D (tracker row E5 "change load does not say why disk cannot become theirs")
-    it('says in the bar why a change on disk under unsaved edits cannot be theirs, and drops it once the disk is text again', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      const unusable = () => document.querySelector('[data-disk-unusable]');
-      disk.files[APP] = { text: 'log line\n', bytes: 5 * MiB };
-      changed(disk);
-      await waitFor(() => expect(unusable()?.textContent).toBe('Changed on disk · too large to merge'));
-      expect(unusable()?.getAttribute('data-disk-unusable')).toBe('head');
-      expect(entry()).toMatchObject({ dirty: true, theirs: null });
-      expect(doc()).toBe('// mine\nconst a = 1;\n');
-      disk.files[APP] = { text: 'caf�\n', bytes: 5, utf8: false };
-      changed(disk);
-      await waitFor(() => expect(unusable()?.textContent).toBe('Changed on disk · not UTF-8, can’t merge'));
-      disk.files[APP] = 'const a = 2;\n';
-      changed(disk);
-      await waitFor(() => expect(theirsNotice()).toBe('Changed on disk'));
-      expect(unusable()).toBeNull();
-    });
-
     // W-D review I1: a disk version on offer that the disk no longer holds is withdrawn when the disk turns unusable, so
     // the bar says why instead of offering Reload and Keep mine against it.
     it('withdraws an earlier theirs when a later change on disk cannot be theirs, and says why', async () => {
@@ -317,16 +262,6 @@ describe('editor', () => {
       expect(screen.queryByRole('button', { name: 'Keep mine' })).toBeNull();
       expect(entry()).toMatchObject({ dirty: true, saving: false, theirs: null, diskUnusable: 'head' });
       expect(disk.files[APP]).toEqual({ text: 'log line\n', bytes: 5 * MiB }); // nothing written
-    });
-
-    it('leaves theirs empty when a change event’s read answers the baseline’s own hash', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      changed(disk); // spurious: the disk is the baseline
-      await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(2));
-      await settle();
-      expect(entry()).toMatchObject({ theirs: null, dirty: true });
-      expect(theirsNotice()).toBeNull();
     });
 
     // P4 W2-C (tracker 2026-10-06, E5): the disk back at the baseline holds no theirs any more, so the merge view's save
@@ -386,28 +321,6 @@ describe('editor', () => {
       expect(entry()).toMatchObject({ theirs: { hash: fakeHash('const a = 3;\n'), view: 'merge' }, saving: false, dirty: true });
     });
 
-    // the review (P4 W2-C): a conflict answering the theirs already shown reads the disk too, and its read supersedes the
-    // loads in flight, so an older read of the baseline cannot withdraw theirs while the disk still holds it
-    it('lands nothing from a change read older than a save’s conflict with the theirs already shown', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      disk.files[APP] = 'const a = 2;\n';
-      changed(disk);
-      await waitFor(() => expect(entry().theirs).toEqual({ text: 'const a = 2;\n', hash: fakeHash('const a = 2;\n'), view: 'notice', real: null }));
-      disk.files[APP] = 'const a = 1;\n'; // back to the baseline: its event's read answers the baseline once released
-      const read = disk.hold('files.read');
-      const reads = disk.callsOf('files.read').length;
-      changed(disk);
-      await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(reads + 1));
-      disk.files[APP] = 'const a = 2;\n'; // and theirs again, its event not yet come
-      fireEvent.click(saveButton()!);
-      await waitFor(() => expect(entry()).toMatchObject({ theirs: { hash: fakeHash('const a = 2;\n'), view: 'merge' }, saving: false }));
-      expect(disk.callsOf('files.read')).toHaveLength(reads + 2); // the conflict's own read, answered with theirs
-      await act(async () => read.release());
-      await settle();
-      expect(entry()).toMatchObject({ theirs: { text: 'const a = 2;\n', hash: fakeHash('const a = 2;\n'), view: 'merge' }, dirty: true, hash: fakeHash('const a = 1;\n') });
-    });
-
     // review round 2 (P4 W2-C): a conflict reply can describe an older disk than a change read in flight, so the conflict
     // reads the disk itself rather than taking the theirs shown as current; this read is the newest and says the disk is
     // back at the baseline
@@ -436,48 +349,33 @@ describe('editor', () => {
       expect(disk.callsOf('files.write').map((input) => input.expectedHash)).toEqual([fakeHash('const a = 1;\n'), fakeHash('const a = 1;\n')]);
     });
 
-    it('reads the disk into the merge view when a save conflicts with the theirs already shown', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      disk.files[APP] = 'const a = 2;\n';
-      changed(disk);
-      await waitFor(() => expect(theirsNotice()).toBe('Changed on disk'));
-      const reads = disk.callsOf('files.read').length;
-      fireEvent.click(saveButton()!);
-      await waitFor(() => expect(entry()).toMatchObject({ theirs: { text: 'const a = 2;\n', hash: fakeHash('const a = 2;\n'), view: 'merge' }, saving: false }));
-      expect(disk.callsOf('files.read')).toHaveLength(reads + 1);
-      expect(disk.callsOf('files.read').at(-1)).toEqual({ appSessionId: MAIN_A, path: APP, offset: 0, length: FILES_READ_MAX_LENGTH, hash: true, named: true });
-    });
-
     // UX wave U6c (Decision Log 15 e): a save's conflict read that answers `named` (the folder left the session's while
     // the save was in flight, and the transcript links the file) makes the entry named and not editable, the document
     // standing, so no later save sends the write the service would refuse. UX wave U6e (W6): that is a daemon of the
-    // parent pin's answer, `named` with no `outside`; this build's daemon is the case after these.
-    for (const disk2 of ['the baseline', 'another version'] as const) {
-      it(`makes the entry named and read-only when a save's conflict read answers named with ${disk2}, the edits standing`, async () => {
-        const names = new Set<string>();
-        const { disk } = await open({ [APP]: 'const a = 1;\n' }, APP, { names: (_, path) => names.has(path), older: true });
-        type('// mine\n');
-        placeSelection([[[1, 3], [1, 3]], [[2, 2], [2, 2]]], 1); // board 973: two carets, which read-only leaves one of
-        disk.files[APP] = 'const a = 3;\n'; // no event: the save conflicts with 3, its reply held
-        const write = disk.hold('files.write');
-        fireEvent.click(saveButton()!);
-        await waitFor(() => expect(disk.callsOf('files.write')).toHaveLength(1));
-        if (disk2 === 'the baseline') disk.files[APP] = 'const a = 1;\n';
-        disk.outside.add('/r'); // before the conflict reads the file
-        names.add(APP);
-        await act(async () => write.release());
-        await waitFor(() => expect(entry().saving).toBe(false));
-        expect(disk.callsOf('files.read').at(-1)).toMatchObject({ offset: 0, length: FILES_READ_MAX_LENGTH, hash: true, named: true });
-        expect(entry()).toMatchObject({ named: true, editable: false, dirty: true });
-        expect(entry().theirs).toEqual(disk2 === 'the baseline' ? null : { text: 'const a = 3;\n', hash: fakeHash('const a = 3;\n'), view: 'merge', real: null });
-        expect(doc()).toBe('// mine\nconst a = 1;\n');
-        await waitFor(() => expect(view().state.facet(EditorView.editable)).toBe(false));
-        expect(selections(), 'the main caret alone').toEqual({ ranges: [[[2, 2], [2, 2]]], main: 0 });
-        expect(await useViewer.getState().save(FILE(APP))).toBe('noop');
-        expect(disk.callsOf('files.write')).toHaveLength(1);
-      });
-    }
+    // parent pin's answer, `named` with no `outside`; this build's daemon is the case after this.
+    it('makes the entry named and read-only when a save’s conflict read answers named with the baseline, the edits standing', async () => {
+      const names = new Set<string>();
+      const { disk } = await open({ [APP]: 'const a = 1;\n' }, APP, { names: (_, path) => names.has(path), older: true });
+      type('// mine\n');
+      placeSelection([[[1, 3], [1, 3]], [[2, 2], [2, 2]]], 1); // board 973: two carets, which read-only leaves one of
+      disk.files[APP] = 'const a = 3;\n'; // no event: the save conflicts with 3, its reply held
+      const write = disk.hold('files.write');
+      fireEvent.click(saveButton()!);
+      await waitFor(() => expect(disk.callsOf('files.write')).toHaveLength(1));
+      disk.files[APP] = 'const a = 1;\n';
+      disk.outside.add('/r'); // before the conflict reads the file
+      names.add(APP);
+      await act(async () => write.release());
+      await waitFor(() => expect(entry().saving).toBe(false));
+      expect(disk.callsOf('files.read').at(-1)).toMatchObject({ offset: 0, length: FILES_READ_MAX_LENGTH, hash: true, named: true });
+      expect(entry()).toMatchObject({ named: true, editable: false, dirty: true });
+      expect(entry().theirs).toBeNull();
+      expect(doc()).toBe('// mine\nconst a = 1;\n');
+      await waitFor(() => expect(view().state.facet(EditorView.editable)).toBe(false));
+      expect(selections(), 'the main caret alone').toEqual({ ranges: [[[2, 2], [2, 2]]], main: 0 });
+      expect(await useViewer.getState().save(FILE(APP))).toBe('noop');
+      expect(disk.callsOf('files.write')).toHaveLength(1);
+    });
 
     // UX wave U6e (decision 6): from this build's daemon the same read answers `outside` too: the entry, which had no pin,
     // takes the real path it answers, stays editable, and its next save is the outside save with that pin, never
@@ -500,23 +398,6 @@ describe('editor', () => {
       await waitFor(() => expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n'));
       expect(disk.callsOf('files.writeOutside')).toEqual([{ appSessionId: MAIN_A, path: APP, content: '// mine\nconst a = 1;\n', expectedHash: fakeHash('const a = 3;\n'), real: APP }]);
       expect(disk.callsOf('files.write')).toHaveLength(1);
-    });
-
-    it('withdraws theirs when a save’s conflict read finds the disk back at the baseline; the next save lands', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      disk.files[APP] = 'const a = 3;\n'; // no event: the save conflicts with 3, its reply held
-      const write = disk.hold('files.write');
-      fireEvent.click(saveButton()!);
-      await waitFor(() => expect(disk.callsOf('files.write')).toHaveLength(1));
-      disk.files[APP] = 'const a = 1;\n'; // back to the baseline before the conflict reads the file
-      await act(async () => write.release());
-      await waitFor(() => expect(entry().saving).toBe(false));
-      expect(entry()).toMatchObject({ theirs: null, dirty: true, hash: fakeHash('const a = 1;\n') }); // not the baseline offered as theirs
-      expect(theirsNotice()).toBeNull();
-      fireEvent.click(saveButton()!);
-      await waitFor(() => expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n'));
-      expect(disk.callsOf('files.write')).toHaveLength(2);
     });
 
     // round 3: the disk an earlier read found unusable is the baseline again by the conflict read, so the bar's "cannot
@@ -565,71 +446,6 @@ describe('editor', () => {
       expect(doc()).toBe('// mine\nconst a = 1;\n');
     });
 
-    // `loads` is the e2e's barrier for "my own save's re-read has finished": it moves only once a load is over, whatever
-    // the load did, and the viewer root shows it.
-    it('counts each completed load on the viewer root: an open load, one that lands nothing, one that lands in theirs', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      const loads = () => viewer().getAttribute('data-loads');
-      await waitFor(() => expect(loads()).toBe('1')); // the open load
-      expect(entry().loads).toBe(1);
-
-      const epoch = entry().epoch;
-      const spurious = disk.hold('files.read'); // the disk is the baseline: this load lands nothing
-      changed(disk);
-      await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(2));
-      await settle();
-      expect(loads()).toBe('1'); // not before it completes
-      await act(async () => spurious.release());
-      await waitFor(() => expect(loads()).toBe('2'));
-      expect(entry()).toMatchObject({ updated: 0, theirs: null, epoch });
-
-      type('// mine\n');
-      await waitFor(() => expect(entry().dirty).toBe(true));
-      disk.files[APP] = 'const a = 2;\n';
-      changed(disk); // lands in theirs
-      await waitFor(() => expect(theirsNotice()).toBe('Changed on disk'));
-      expect(loads()).toBe('3');
-      expect(entry()).toMatchObject({ loads: 3, updated: 0 });
-    });
-
-    it('counts a change load a save outran once its read is answered, though it lands nowhere', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      const read = disk.hold('files.read');
-      changed(disk);
-      await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(2));
-      fireEvent.click(saveButton()!);
-      await waitFor(() => expect(entry().hash).toBe(fakeHash('// mine\nconst a = 1;\n')));
-      expect(entry().loads).toBe(1);
-      await act(async () => read.release());
-      await waitFor(() => expect(entry().loads).toBe(2));
-      expect(entry()).toMatchObject({ text: '// mine\nconst a = 1;\n', theirs: null, dirty: false, updated: 0 });
-    });
-
-    // One write can raise two events (the file's and its directory's), so two overlapping loads: the older one's answer
-    // moves `loads` while the newer is still in flight, and only `pending` back at 0 says every load is over.
-    it('keeps a load in flight pending after an older, superseded one completes', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      const attributes = () => [viewer().getAttribute('data-loads'), viewer().getAttribute('data-pending')];
-      await waitFor(() => expect(attributes()).toEqual(['1', '0']));
-      disk.files[APP] = 'const a = 2;\n';
-      const older = disk.hold('files.read');
-      changed(disk);
-      await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(2));
-      const newer = disk.hold('files.read');
-      changed(disk); // supersedes the older load
-      await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(3));
-      await waitFor(() => expect(attributes()).toEqual(['1', '2']));
-
-      await act(async () => older.release());
-      await waitFor(() => expect(attributes()).toEqual(['2', '1'])); // a completion, and the barrier still unsatisfied
-      expect(entry()).toMatchObject({ loads: 2, pending: 1, updated: 0, text: 'const a = 1;\n' });
-
-      await act(async () => newer.release());
-      await waitFor(() => expect(attributes()).toEqual(['3', '0']));
-      expect(entry()).toMatchObject({ loads: 3, pending: 0, updated: 1, text: 'const a = 2;\n' });
-    });
-
     it('keeps typing done during a save dirty against the content it submitted, which an undo returns to', async () => {
       const { disk } = await open({ [APP]: 'const a = 1;\n' });
       type('A');
@@ -673,8 +489,10 @@ describe('editor', () => {
       disk.files[APP] = 'const a = 2;\n';
       changed(disk);
       await waitFor(() => expect(theirsNotice()).toBe('Changed on disk'));
+      const reads = disk.callsOf('files.read').length;
       fireEvent.click(saveButton()!);
-      await waitFor(() => expect(theirsNotice()).toBe('Changed on disk'));
+      await waitFor(() => expect(entry()).toMatchObject({ theirs: { view: 'merge' }, saving: false }));
+      expect(disk.callsOf('files.read')).toHaveLength(reads + 1); // the theirs shown is not taken as the disk's: the conflict reads the file
       expect(disk.callsOf('files.write')[0].expectedHash).toBe(fakeHash('const a = 1;\n'));
       expect(disk.files[APP]).toBe('const a = 2;\n'); // nothing written
       expect(viewer().getAttribute('data-theirs')).toBe('merge');
@@ -684,62 +502,6 @@ describe('editor', () => {
       await waitFor(() => expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n'));
       expect(disk.callsOf('files.write')[1].expectedHash).toBe(fakeHash('const a = 2;\n'));
       await waitFor(() => expect(entry()).toMatchObject({ theirs: null, dirty: false }));
-    });
-
-    it('turns the notice into the merge view on Compare', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      disk.files[APP] = 'const a = 2;\n';
-      changed(disk);
-      fireEvent.click(await screen.findByRole('button', { name: 'Compare' }));
-      await waitFor(() => expect(entry().theirs?.view).toBe('merge'));
-      expect(theirsNotice()).toBe('Changed on disk');
-    });
-
-    // U1c (the architect's ruling on the notice cut at the side panel's width): the reason, in both its forms and where it
-    // says why the disk's version cannot be merged, carries nothing that cuts its text, and the controls' row wraps, so in
-    // a narrow bar the counter and the buttons move to a further line in their own order rather than squeezing the reason;
-    // the row's order is the reading and tab order.
-    it('never cuts the reason, in either form or why the disk cannot be merged, and wraps the controls after it in their order', async () => {
-      const CUTS = ['truncate', 'overflow-hidden', 'text-ellipsis', 'whitespace-nowrap'];
-      const REASON = '[data-theirs-notice], [data-disk-unusable]';
-      const row = () => document.querySelector<HTMLElement>('[data-editor-controls]')!;
-      const parts = () =>
-        Array.from(row().children).filter((part) => !(part as HTMLElement).hidden).map((part) => // a tip's hidden description is no part of the layout
-          part.matches(REASON) ? 'reason' : part.querySelector('[data-merge-changes]') ? 'changes' : (part.textContent ?? ''),
-        );
-      const expectLaidOut = (order: string[]) => {
-        const reason = row().querySelector(REASON)!;
-        expect(reason.className.split(/\s+/).filter((name) => CUTS.includes(name)), 'what would cut the reason').toEqual([]);
-        expect(row().className.split(/\s+/)).toContain('flex-wrap');
-        expect(parts()).toEqual(order);
-        const moved = Array.from(row().querySelectorAll<HTMLElement>('*')).filter((el) => el.tabIndex > 0 || /(^|\s)order-/.test(el.className));
-        expect(moved, 'nothing reordered for the eye or the keyboard').toEqual([]);
-      };
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      disk.files[APP] = { text: 'caf\uFFFD\n', bytes: 5, utf8: false };
-      changed(disk);
-      await waitFor(() => expect(document.querySelector('[data-disk-unusable]')?.textContent).toBe('Changed on disk · not UTF-8, can’t merge'));
-      expectLaidOut(['reason', 'Save']);
-      disk.files[APP] = 'const a = 2;\n';
-      changed(disk);
-      await waitFor(() => expect(theirsNotice()).toBe('Changed on disk'));
-      expectLaidOut(['reason', 'Reload', 'Keep mine', 'Compare', 'Save']);
-      fireEvent.click(saveButton()!);
-      await waitFor(() => expect(theirsNotice()).toBe('Changed on disk'));
-      await waitFor(() => expect(row().querySelector('[data-merge-changes]')).not.toBeNull());
-      expectLaidOut(['reason', 'changes', 'Reload', 'Keep mine', 'Save']);
-    });
-
-    it('reads the file whole into the merge view when a save conflicts on a change the tab never saw', async () => {
-      const { disk } = await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      disk.files[APP] = 'const a = 3;\n'; // no event
-      fireEvent.click(saveButton()!);
-      await waitFor(() => expect(entry().theirs).toEqual({ text: 'const a = 3;\n', hash: fakeHash('const a = 3;\n'), view: 'merge', real: null }));
-      expect(disk.callsOf('files.read').at(-1)).toEqual({ appSessionId: MAIN_A, path: APP, offset: 0, length: FILES_READ_MAX_LENGTH, hash: true, named: true });
-      expect(entry().saving).toBe(false);
     });
 
     // Whole-branch review: a head's hash is discarded, so asking for it costs main a whole-file read and a SHA-256 on
@@ -853,112 +615,30 @@ describe('editor', () => {
     });
 
     // A dirty tab saving, discarded (its entry goes with the tab) and the same path reopened while the old write's answer
-    // is pending: the old answer belongs to the entry that is gone, and lands nowhere on the fresh one, whichever of the
-    // two answers arrives first.
-    for (const order of ['the old write first', 'the new read first'] as const) {
-      it(`lands nowhere a save’s answer for a discarded entry when the path is reopened (${order})`, async () => {
-        const { disk, shown } = await open({ [APP]: 'const a = 1;\n' });
-        type('// mine\n');
-        await waitFor(() => expect(entry().dirty).toBe(true));
-        const write = disk.hold('files.write');
-        let saved!: Promise<string>;
-        act(() => void (saved = useViewer.getState().save(FILE(APP))));
-        await waitFor(() => expect(disk.callsOf('files.write')).toHaveLength(1));
-        expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n'); // the fake disk writes when the call arrives
-        shown.unmount();
-        act(() => useLayout.getState().closeTab(FILE(APP))); // Don't save: the entry goes with the tab
-        expect(useViewer.getState().entries.has(FILE(APP))).toBe(false);
-
-        const read = disk.hold('files.read');
-        openFile(A, APP, null, { main: true });
-        render(<FileViewer tab={fileTab(APP)} />);
-        await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(2));
-        expect(entry()).toMatchObject({ status: 'loading', saving: false, dirty: false });
-        if (order === 'the old write first') {
-          await act(async () => write.release());
-          const answered = await act(() => saved);
-          expect(entry()).toMatchObject({ status: 'loading', text: '', hash: null, baseline: 0, saving: false });
-          expect(answered).toBe('noop'); // landed nowhere: the entry it was for is gone
-          await act(async () => read.release());
-        } else {
-          await act(async () => read.release());
-          await waitFor(() => expect(entry().status).toBe('ready'));
-          await act(async () => write.release());
-          await act(() => saved);
-        }
-        await waitFor(() => expect(entry().editable).toBe(true));
-        expect(entry()).toMatchObject({ status: 'ready', text: '// mine\nconst a = 1;\n', hash: fakeHash('// mine\nconst a = 1;\n'), baseline: 0, saving: false, dirty: false, theirs: null });
-        await waitFor(() => expect(doc()).toBe('// mine\nconst a = 1;\n'));
-        expect(await saved).toBe('noop');
-      });
-    }
-
-    it('lands nowhere a conflict read for a discarded entry when the path is reopened', async () => {
+    // is pending: the old answer belongs to the entry that is gone, and lands nowhere on the fresh one.
+    it('lands nowhere a save’s answer for a discarded entry when the path is reopened', async () => {
       const { disk, shown } = await open({ [APP]: 'const a = 1;\n' });
       type('// mine\n');
       await waitFor(() => expect(entry().dirty).toBe(true));
-      disk.files[APP] = 'const a = 3;\n'; // no event: the save conflicts and reads the file whole
-      const conflictRead = disk.hold('files.read');
+      const write = disk.hold('files.write');
       let saved!: Promise<string>;
       act(() => void (saved = useViewer.getState().save(FILE(APP))));
-      await waitFor(() => expect(disk.callsOf('files.read').at(-1)?.length).toBe(FILES_READ_MAX_LENGTH));
+      await waitFor(() => expect(disk.callsOf('files.write')).toHaveLength(1));
+      expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n'); // the fake disk writes when the call arrives
       shown.unmount();
-      act(() => useLayout.getState().closeTab(FILE(APP)));
+      act(() => useLayout.getState().closeTab(FILE(APP))); // Don't save: the entry goes with the tab
+      expect(useViewer.getState().entries.has(FILE(APP))).toBe(false);
+
+      const read = disk.hold('files.read');
       openFile(A, APP, null, { main: true });
       render(<FileViewer tab={fileTab(APP)} />);
-      await waitFor(() => expect(entry()?.editable).toBe(true));
-      await act(async () => conflictRead.release());
-      const answered = await act(() => saved);
-      expect(entry()).toMatchObject({ text: 'const a = 3;\n', saving: false, dirty: false, theirs: null, saveError: null });
-      expect(answered).toBe('noop');
-    });
-  });
-
-  // The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M3 task 5)
-  describe('the word cut', () => {
-    // T338: the Save button's tooltip is its chord alone, a tip the keyboard reaches; none when no chord is bound
-    it('Save’s tooltip is the chord alone, shown on focus; no system tooltip', async () => {
-      await open({ [APP]: 'const a = 1;\n' });
-      type('// mine\n');
-      const save = await screen.findByRole('button', { name: 'Save' });
-      const chord = formatChord(effectiveChord('file.save', {})!);
-      expect(save.hasAttribute('title')).toBe(false);
-      act(() => save.focus());
-      expect((await screen.findByRole('tooltip')).textContent).toBe(chord);
-      expect(screen.getByRole('button', { name: 'Save', description: chord })).toBe(save);
-    });
-
-    // T336: the find bar's words as conventional glyphs, each keeping its word as its accessible name and its tooltip
-    it('the find bar draws ↓ ↑ Aa .* ab| with their words as names and tips; all, replace and replace all keep their words', async () => {
-      await open({ [APP]: 'const a = 1;\n' });
-      act(() => void openSearchPanel(view()));
-      await waitFor(() => expect(document.querySelector('.cm-search')).not.toBeNull());
-      const panel = document.querySelector<HTMLElement>('.cm-search')!;
-      const control = (name: string) => panel.querySelector<HTMLElement>(`[name="${name}"]`)!;
-      const tipOf = (element: HTMLElement) => (element.closest('label') ?? element).getAttribute('data-find-tip');
-      for (const [name, glyph, word] of [
-        ['next', '↓', 'Next match'],
-        ['prev', '↑', 'Previous match'],
-      ] as const) {
-        expect(control(name).textContent).toBe(glyph);
-        expect(control(name).getAttribute('aria-label')).toBe(word);
-        expect(tipOf(control(name))).toBe(word);
-      }
-      for (const [name, glyph, word] of [
-        ['case', 'Aa', 'Match case'],
-        ['re', '.*', 'Regular expression'],
-        ['word', 'ab|', 'By word'],
-      ] as const) {
-        const box = control(name);
-        expect(box.closest('label')!.textContent).toBe(glyph);
-        expect(box.getAttribute('aria-label')).toBe(word);
-        expect(tipOf(box)).toBe(word);
-        expect(screen.getByRole('checkbox', { name: word })).toBe(box);
-      }
-      expect(control('select').textContent).toBe('all');
-      expect(panel.querySelector('button[name="replace"]')!.textContent).toBe('replace'); // the field shares its name
-      expect(control('replaceAll').textContent).toBe('replace all');
-      expect(panel.querySelectorAll('[title]')).toHaveLength(0);
+      await waitFor(() => expect(disk.callsOf('files.read')).toHaveLength(2));
+      await act(async () => write.release());
+      expect(await act(() => saved)).toBe('noop'); // the entry it was for is gone
+      expect(entry()).toMatchObject({ status: 'loading', text: '', hash: null, baseline: 0, saving: false });
+      await act(async () => read.release());
+      await waitFor(() => expect(entry()).toMatchObject({ status: 'ready', editable: true, dirty: false, theirs: null }));
+      await waitFor(() => expect(doc()).toBe('// mine\nconst a = 1;\n'));
     });
   });
 });

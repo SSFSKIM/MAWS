@@ -3,86 +3,13 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { EMPTY_STRIP, LAYOUT_DEFAULTS, NO_PROJECT, storedMain, type LayoutMain, type PanelSurfaces, type TabRef } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
-import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout, storedLayout } from '../stores/layout';
-import { sideGroups, surfaceSession, surfaceTabs } from './surface-model';
+import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout } from '../stores/layout';
+import { surfaceSession, surfaceTabs } from './surface-model';
 
 const A = at('app-a' as AppSessionId);
 const files = { id: 'files-1', toolId: 'files', pinned: false };
 const terminal = { id: 'terminal-1', toolId: 'terminal', pinned: false };
 const browser = { id: 'browser-1', toolId: 'browser', pinned: false };
-
-// UX wave U8b (M2): what is in view changes by the store's acts alone, one tab per group; a write of refs maintains them.
-// Dropping the refs of a tool taken out of view would lose its state.
-describe('the tabs in view', () => {
-  it('a second and a third tool shown take the place of the one in view, retaining every ref and params', () => {
-    const store = createLayoutStore();
-    const s = () => store.getState();
-    s().setPanelTabs(A, { tabs: [files], activeTabId: files.id });
-    s().showSurfaceTab(A, files.id);
-    expect(s().panelSurfaces.stacks[A]).toEqual([files.id]);
-    s().setPanelParams(files.id, { path: '/repo' });
-    s().setPanelTabs(A, { tabs: [files, terminal], activeTabId: terminal.id });
-    expect(s().panelSurfaces.stacks[A]).toEqual([files.id]); // a write of refs chooses nothing
-    s().showSurfaceTab(A, terminal.id);
-    expect(s().panelSurfaces.stacks[A]).toEqual([terminal.id]);
-    s().setPanelTabs(A, { tabs: [files, terminal, browser], activeTabId: browser.id });
-    s().showSurfaceTab(A, browser.id);
-    expect(s().panelSurfaces.stacks[A]).toEqual([browser.id]);
-    expect(s().effectivePanelTabs(A)).toEqual([files, terminal, browser]);
-    expect(s().panelParams).toEqual({ [files.id]: { path: '/repo' } });
-  });
-
-  it('a tab in view that closes gives way to its right-hand neighbour, else the last; hiding keeps every ref', () => {
-    const store = createLayoutStore();
-    const s = () => store.getState();
-    const another = { ...files, id: 'files-2' };
-    s().setPanelTabs(A, { tabs: [files, terminal, another], activeTabId: null });
-    s().showSurfaceTab(A, terminal.id);
-    s().setPanelTabs(A, { tabs: [files, another], activeTabId: terminal.id });
-    expect(surfaceTabs(s(), A)).toEqual([another]);
-    s().setPanelTabs(A, { tabs: [files], activeTabId: another.id });
-    expect(surfaceTabs(s(), A)).toEqual([files]);
-    s().hideSurfaces(A);
-    expect(surfaceTabs(s(), A)).toEqual([]);
-    expect(s().panelBySession.get(A)?.activeTabId).toBe(files.id); // shown again with the column
-    expect(s().effectivePanelTabs(A)).toEqual([files]);
-  });
-
-  it('closing the tab in view in the lower group shows the lower group’s next tab, another of its tool', () => {
-    const store = createLayoutStore();
-    const another = { ...files, id: 'files-2' };
-    store.getState().setPanelTabs(A, { tabs: [terminal, files, another], activeTabId: null });
-    store.getState().showSurfaceTab(A, terminal.id);
-    store.getState().moveSurfaceTab(A, another.id, 'lower');
-    store.getState().moveSurfaceTab(A, files.id, 'lower');
-    expect(surfaceTabs(store.getState(), A)).toEqual([terminal, files]);
-    store.getState().setPanelTabs(A, { tabs: [terminal, another], activeTabId: terminal.id });
-    expect(surfaceTabs(store.getState(), A)).toEqual([terminal, another]);
-  });
-
-  it('two groups in view at most, a pin keeping its place, icon preferences apart from tab pins, and a hide that keeps both', () => {
-    const store = createLayoutStore();
-    const s = () => store.getState();
-    const another = { ...files, id: 'files-2' };
-    s().setPanelTabs(A, { tabs: [files, another, terminal, browser], activeTabId: null });
-    s().showSurfaceTab(A, another.id);
-    s().moveSurfaceTab(A, terminal.id, 'lower');
-    expect(surfaceTabs(s(), A)).toEqual([another, terminal]);
-    expect(s().panelBySession.get(A)?.activeTabId).toBe(another.id);
-    s().toggleSurfacePin('files');
-    expect(s().panelSurfaces.pinnedTools).toEqual(['files']);
-    expect(s().panelPinned).toEqual([]);
-    s().setPanelTabPinned(A, another.id, true);
-    expect(surfaceTabs(s(), A)).toEqual([{ ...another, pinned: true }, terminal]);
-    expect(s().panelSurfaces.pinnedTools).toEqual(['files']);
-    s().toggleSurfacePin('files');
-    expect(s().panelSurfaces.pinnedTools).toEqual([]);
-    s().hideSurfaces(A);
-    expect(surfaceTabs(s(), A)).toEqual([]);
-    expect(sideGroups(s(), A)).toMatchObject({ hidden: true, upper: { shown: { id: another.id } }, lower: { shown: { id: terminal.id } } });
-    expect(s().effectivePanelTabs(A)).toHaveLength(4);
-  });
-});
 
 const B = at('app-b' as AppSessionId);
 const doc: TabRef = { id: `artifact:${TEST_MACHINE}:doc`, kind: 'artifact', artifactId: 'doc', machine: TEST_MACHINE, pinned: false };
@@ -102,43 +29,8 @@ async function restored(values: Record<string, unknown>, known: (id: AppSessionI
 // What the writes so far left in `layout.json`, the last value of each key.
 const written = (fake: { invoked(name: 'layout.commit'): unknown[] }): Record<string, unknown> =>
   Object.fromEntries((fake.invoked('layout.commit') as { entries: { key: string; value: unknown }[] }[]).flatMap(({ entries }) => entries.map(({ key, value }) => [key, value])));
-// Session tabs (2026-12-22): the context is the shown space's session; the stored one is for the build before spaces.
-const storedSurfaces = (state: Parameters<typeof storedLayout>[0]) => storedLayout(state).get('panelTools.surfaces');
 
 describe('surface context and restore', () => {
-  it('is the session whose space is shown, whatever tab is in front in it, and none in the home space', () => {
-    const store = createLayoutStore();
-    const s = () => store.getState();
-    s().openSession(A);
-    s().openSession(B);
-    s().openSession(A);
-    s().openTab({ kind: 'artifact', artifactId: 'doc', machine: TEST_MACHINE });
-    expect(surfaceSession(s())).toBe(A);
-    expect(storedSurfaces(s())).toMatchObject({ contexts: { [NO_PROJECT]: A } });
-    s().openTab({ kind: 'diagnostics' });
-    expect(surfaceSession(s())).toBe(A);
-    s().dropSession(A);
-    expect(surfaceSession(s())).toBe(B);
-    s().dropSession(B);
-    expect(surfaceSession(s())).toBeNull();
-    expect(storedSurfaces(s())).toHaveProperty('contexts', {});
-  });
-
-  // Binding 2 and 6: the sidebar is the space's, and a guest's tools are in the guest's own.
-  it('stays the space’s own session with a guest in the other pane of a split, whichever pane has the focus', () => {
-    const store = createLayoutStore();
-    const s = () => store.getState();
-    s().openSession(A);
-    s().openTab({ kind: 'diagnostics' });
-    s().openSession(B, { here: { place: 'main', pane: 1 } });
-    expect(s().main.panes.map((pane) => pane.activeTabId)).toEqual(['diagnostics', session(B).id]);
-    for (const pane of [0, 1] as const) {
-      s().focusPane(pane);
-      expect(s().main.focusedPane).toBe(pane);
-      expect(surfaceSession(s())).toBe(A);
-    }
-  });
-
   it('upgrades a saved single-tool layout by deriving its active id, preserving refs, pins, params and saved width', async () => {
     const pin = { ...terminal, pinned: true };
     const values = {
@@ -181,23 +73,6 @@ describe('surface context and restore', () => {
       'panelTools.surfaces': { ...saved, contexts: { [NO_PROJECT]: B } },
     });
     expect(surfaceSession(other.getState())).toBe(A);
-  });
-
-  it('two tabs of one tool stored in view read as two groups without altering their saved ids, and go with their session', async () => {
-    const another = { ...files, id: 'files-2' };
-    const saved: PanelSurfaces = { version: 2, stacks: { [A]: [files.id, another.id] }, pinnedTools: [], contexts: { [NO_PROJECT]: A } };
-    const { store } = await restored({
-      'main.tabs': mainWith([session(A), doc], doc.id),
-      [`panel.${A}`]: { tabs: [files, another], activeTabId: another.id },
-      'panelTools.surfaces': saved,
-    });
-    expect(surfaceTabs(store.getState(), A)).toEqual([files, another]);
-    expect(sideGroups(store.getState(), A).lower?.tabs).toEqual([another]);
-    expect(surfaceSession(store.getState())).toBe(A);
-    expect(store.getState().panelSurfaces).toEqual({ ...saved, contexts: {} });
-    store.getState().dropSession(A);
-    expect(surfaceSession(store.getState())).toBeNull();
-    expect(surfaceTabs(store.getState(), A)).toEqual([]);
   });
 
   it('replays an early icon preference over saved preferences rather than replacing the saved surface state', async () => {

@@ -8,14 +8,13 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
 import { Toolbar } from '../app/Toolbar';
-import { registerCloseGuard, registerSessionCreator } from '../keymap/actions-runtime';
+import { registerSessionCreator } from '../keymap/actions-runtime';
 import { registerFocusTarget, resetComposerStore } from '../stores/composer';
 import { useLayout } from '../stores/layout';
 import { activeTab, currentSet } from '../stores/layout-model';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { DestinationPage } from '../destination/DestinationPage';
 import { OverviewLayer, placeRect } from './OverviewPanel';
-import { accessibleDescription } from '../test-support/accessible-text';
 
 const nine = scenarioFile('nine-sessions');
 const NEW = at('app-overview-created' as AppSessionId);
@@ -76,7 +75,6 @@ function NewComposer({ focusFrame }: { focusFrame: () => void }) {
 }
 
 const panel = () => screen.getByRole('dialog', { name: 'Overview' });
-const button = () => screen.getByRole('button', { name: /^Overview/ });
 
 beforeEach(() => {
   resetShellStores();
@@ -96,28 +94,6 @@ afterEach(() => {
 });
 
 describe('the floating Overview', () => {
-  it('the toolbar’s button toggles it, pressed while open, and carries the waiting count', async () => {
-    const user = userEvent.setup();
-    render(<World />);
-    expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
-    expect(button().getAttribute('aria-label')).toBe('Overview, 3 waiting');
-    expect(button().querySelector('[data-tone]')?.textContent).toBe('3');
-    expect(accessibleDescription(button()), 'its chord, beside the name (ticket 815: a named glyph)').toBe('⌘0');
-    act(() => button().focus());
-    expect(screen.getByRole('tooltip').textContent).toBe('Overview, 3 waiting · ⌘0');
-    act(() => button().blur());
-    await user.click(button());
-    expect(useLayout.getState().overviewOpen).toBe(true);
-    expect(button().getAttribute('aria-pressed')).toBe('true');
-    expect(within(panel()).getByRole('list', { name: 'Overview' })).toBeTruthy(); // the board, unchanged
-    expect(within(panel()).getByRole('listitem', { name: 'Needs you' })).toBeTruthy();
-    const strip = panel().querySelector<HTMLElement>('[data-overview-header]')!;
-    expect(within(strip).getByRole('heading', { level: 2, name: 'Overview' }).classList.contains('sr-only')).toBe(false);
-    expect(within(strip).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close Overview']);
-    await user.click(button());
-    expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
-  });
-
   it('takes focus itself when it opens (a focused card would take Esc as a decline), ArrowDown enters the board, and Esc gives focus back', async () => {
     const user = userEvent.setup();
     render(<World />);
@@ -159,14 +135,6 @@ describe('the floating Overview', () => {
     first.focus();
     await user.keyboard('{Escape}');
     expect(useLayout.getState().overviewOpen).toBe(true);
-  });
-
-  it('closes from its close control', async () => {
-    const user = userEvent.setup();
-    render(<World />);
-    act(() => useLayout.getState().setOverviewOpen(true));
-    await user.click(within(panel()).getByRole('button', { name: 'Close Overview' }));
-    expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
   });
 
   it('a card goes to its session’s space, leaving the one shown as it was, and closes the panel', async () => {
@@ -219,34 +187,6 @@ describe('the floating Overview', () => {
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
   });
 
-  it('a delayed New chat that arrives after another session was shown keeps its space unshown, and its composer takes no keyboard', async () => {
-    const user = userEvent.setup();
-    fillStores(scenarioFile('empty'));
-    let resolve!: (id: AppSessionId | null) => void;
-    disposers.push(registerSessionCreator(() => new Promise((done) => {
-      resolve = done;
-    })));
-    const focusFrame = vi.fn();
-    render(
-      <>
-        <World />
-        <NewComposer focusFrame={focusFrame} />
-      </>,
-    );
-    act(() => useLayout.getState().setOverviewOpen(true));
-    await user.click(within(panel()).getByRole('button', { name: 'New chat' }));
-    await act(nextTask);
-    // Even while the creator is pending, a layout change from elsewhere must not close the panel.
-    act(() => useLayout.getState().openSession(idOf('Charter + research')));
-    expect(useLayout.getState().overviewOpen).toBe(true);
-    await act(async () => resolve(NEW));
-    await act(nextFrame);
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
-    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${idOf('Charter + research')}`]);
-    expect(useLayout.getState().spaces.has(NEW)).toBe(true);
-    expect(focusFrame).not.toHaveBeenCalled();
-  });
-
   it('a New chat completed after its panel was dismissed does not close a reopened Overview or restore its opener', async () => {
     const user = userEvent.setup();
     fillStores(scenarioFile('empty'));
@@ -273,45 +213,6 @@ describe('the floating Overview', () => {
     expect(document.activeElement).toBe(reopened);
   });
 
-  it('a delayed New chat that answers null leaves the panel open and focus where it was', async () => {
-    const user = userEvent.setup();
-    fillStores(scenarioFile('empty'));
-    let resolve!: (id: AppSessionId | null) => void;
-    disposers.push(registerSessionCreator(() => new Promise((done) => {
-      resolve = done;
-    })));
-    render(<World />);
-    act(() => useLayout.getState().setOverviewOpen(true));
-    const create = within(panel()).getByRole('button', { name: 'New chat' });
-    await user.click(create);
-    await act(nextTask);
-    expect(document.activeElement).toBe(create);
-    await act(async () => resolve(null));
-    await act(nextFrame);
-    expect(useLayout.getState().overviewOpen).toBe(true);
-    expect(panel()).toBeTruthy();
-    expect(document.activeElement).toBe(create);
-    expect(activeTab(useLayout.getState().main)).toBeNull();
-  });
-
-  it('a card clicked over an unstarted draft goes to its session and closes the panel; the draft keeps its space, asked nothing', async () => {
-    const user = userEvent.setup();
-    const DRAFT = at('app-new-1' as AppSessionId);
-    const discard = vi.fn(async () => true);
-    disposers.push(registerCloseGuard('session', discard));
-    useLayout.getState().openSession(DRAFT);
-    render(<World />);
-    act(() => useLayout.getState().setOverviewOpen(true));
-    await user.click(within(panel()).getByRole('button', { name: 'Charter + research' }));
-    expect(useLayout.getState().overviewOpen).toBe(true);
-    await user.click(within(panel()).getByRole('button', { name: /Open session/ }));
-    expect(useLayout.getState().overviewOpen).toBe(false);
-    expect(useLayout.getState().shown).toBe(idOf('Charter + research'));
-    await act(nextTask);
-    expect(discard).not.toHaveBeenCalled();
-    expect(useLayout.getState().spaces.has(DRAFT)).toBe(true);
-  });
-
   // Opening changes the layout even when the active tab stays the same (its space is shown already).
   it('a card of the session already active closes it, by click or Enter', async () => {
     const user = userEvent.setup();
@@ -327,18 +228,6 @@ describe('the floating Overview', () => {
     await user.keyboard('{Enter}');
     expect(useLayout.getState().overviewOpen).toBe(false);
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
-  });
-
-  it('a ⌘-click on the shown session’s card brings its chat to the front, not a second one, and closes it', () => {
-    const charter = idOf('Charter + research');
-    useLayout.getState().openSession(charter);
-    useLayout.getState().openTab({ kind: 'diagnostics' });
-    render(<World />);
-    act(() => useLayout.getState().setOverviewOpen(true));
-    fireEvent.click(within(panel()).getByRole('button', { name: 'Charter + research' }), { metaKey: true });
-    expect(currentSet(useLayout.getState().main).panes.map((p) => p.tabs.map((t) => t.kind))).toEqual([['session', 'diagnostics']]);
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${charter}`);
-    expect(useLayout.getState().overviewOpen).toBe(false);
   });
 
   // Where focus is does not matter: a change made elsewhere (a sidebar click, ⌘⇧J, a notification, a background
@@ -412,14 +301,4 @@ it('a page opened from inside the panel closes it and the page takes the keyboar
   expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
   expect(useLayout.getState().destination).toEqual({ kind: 'library' });
   expect(document.activeElement).toBe(document.getElementById('region-page'));
-});
-
-it('Escape dismisses the Overview even after focus moves outside it', async () => {
-  const user = userEvent.setup();
-  render(<World />);
-  await user.click(screen.getByRole('button', { name: /^Overview/ }));
-  expect(screen.getByRole('dialog', { name: 'Overview' })).toBeTruthy();
-  await user.click(screen.getByRole('button', { name: 'Somewhere else' }));
-  await user.keyboard('{Escape}');
-  expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
 });

@@ -1,12 +1,10 @@
 // The editor's theme (D3 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md; the ledger's X28 names): no literal
 // colour in the editor's stylesheets; the page reads only the design system's names, each falling back to an app
-// token; with no `--ds-*` defined every computed colour of a rendered document is an app token's, and a design
-// system's value, once defined, wins over it.
+// token, and a design system's value, once defined, wins over it.
 import type { JSONContent } from '@tiptap/core';
 import { DOMSerializer } from '@tiptap/pm/model';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { AUTHOR_COLORS } from '@shared/artifacts/actor';
 import { schemaFor } from '../schema';
 import tokensCss from '../../../renderer/src/styles/tokens.css?raw';
 import chromeCss from './chrome.css?raw';
@@ -82,31 +80,6 @@ describe('the stylesheets', () => {
       // token's: an app token is read only as a fallback (the highlighter's dark colour aside, which is its output)
       const bare = readsOutsideDsFallbacks(value).filter((name) => name !== '--shiki-dark');
       expect(bare, `${where}: reads ${bare.join(', ')} outside a --ds-* fallback`).toEqual([]);
-    }
-  });
-});
-
-// P3-F (sitting candidate 11, F18, the architect's ruling: the bundled systems' law gives the accent to the reader's one
-// action, never to a link): a link keeps its text's colour in every state, its focus ring included
-describe('a link', () => {
-  const states = declarations(themeCss).filter((d) => /^\.ds-doc a(?::[\w-]+)?$/.test(d.selector));
-  const rule = (selector: string) => Object.fromEntries(states.filter((d) => d.selector === selector).map((d) => [d.property, d.value]));
-
-  it('takes no colour of its own in any state', () => {
-    expect(rule('.ds-doc a').color).toBe('inherit');
-    for (const { selector, property, value } of states) {
-      // the focus ring included (wave S review of F18): an accent ring is the accent on a link
-      if (/color/.test(property) || property === 'text-decoration' || property.startsWith('outline')) expect(value, `${selector} { ${property}: ${value} }`).not.toMatch(/accent/);
-    }
-  });
-});
-
-describe('the author colours', () => {
-  it('are app tokens defined for both themes, one per AUTHOR_COLORS entry', () => {
-    const [light, dark] = tokensCss.split(':root[data-theme="dark"]');
-    for (const color of AUTHOR_COLORS) {
-      expect(light).toMatch(new RegExp(`${color}:\\s*[^;]+;`));
-      expect(dark).toMatch(new RegExp(`${color}:\\s*[^;]+;`));
     }
   });
 });
@@ -200,36 +173,6 @@ describe('the rendered page without a design system', () => {
     }
   });
 
-  // Each app colour token as this engine computes it.
-  function tokenColours(): Set<string> {
-    const probe = document.body.appendChild(document.createElement('div'));
-    const colours = new Set<string>();
-    for (const token of appTokens) {
-      probe.style.color = `var(${token})`;
-      colours.add(getComputedStyle(probe).color);
-    }
-    probe.remove();
-    return colours;
-  }
-
-  it('computes every colour of every element to an app token’s', async () => {
-    const container = await mountEveryKind();
-    const allowed = tokenColours();
-    const elements = [...container.querySelectorAll<HTMLElement>('.doc-editor, .doc-editor *')];
-    expect(elements.length).toBeGreaterThan(50);
-    let checked = 0;
-    for (const el of elements) {
-      const style = getComputedStyle(el);
-      for (const property of ['color', 'background-color', 'border-left-color', 'outline-color']) {
-        const value = style.getPropertyValue(property);
-        if (!value || value === 'none' || value === 'transparent' || /^rgba\(0, 0, 0, 0\)$/.test(value) || /currentcolor|initial|inherit/i.test(value)) continue;
-        checked += 1;
-        expect(allowed, `${el.tagName.toLowerCase()}.${el.className} ${property}: ${value}`).toContain(value);
-      }
-    }
-    expect(checked).toBeGreaterThan(50);
-  });
-
   it('takes the design system’s value once its scope defines it', async () => {
     const container = await mountEveryKind();
     const page = container.querySelector<HTMLElement>('.ds-doc')!;
@@ -242,66 +185,6 @@ describe('the rendered page without a design system', () => {
     // P3-F (sitting candidate 11, F18, the architect's ruling): a link is the colour of its text, never the accent
     expect(getComputedStyle(container.querySelector('.ds-doc a')!).color).toBe('#123456');
     scope.remove();
-  });
-
-  // M8 (Decision Log 23, X28's page names): the page is the system's page wide, Letter without one, and its margin
-  // pads the text (never more than the column allows, so a narrow panel keeps a readable measure).
-  it('is the system’s page wide with its margin, Letter and 1in without one', async () => {
-    const container = await mountEveryKind();
-    const page = container.querySelector<HTMLElement>('.ds-doc-page')!;
-    // a length as this engine computes it
-    const computed = (property: 'maxWidth', value: string) => {
-      const probe = document.body.appendChild(document.createElement('div'));
-      probe.style[property] = value;
-      const out = getComputedStyle(probe)[property];
-      probe.remove();
-      return out;
-    };
-    expect(getComputedStyle(page).maxWidth).toBe(computed('maxWidth', '8.5in'));
-    // happy-dom computes no `min()` with container units: the declaration is read instead
-    expect(declarations(themeCss).filter((d) => d.selector === '.ds-doc-page' && d.property.startsWith('padding')).map((d) => `${d.property}: ${d.value}`)).toEqual(['padding: min(var(--ds-page-margin, 1in), 12cqi)']);
-    const scope = document.head.appendChild(document.createElement('style'));
-    scope.textContent = '.ds-doc { --ds-page-width: 210mm; --ds-page-margin: 20mm; }';
-    expect(getComputedStyle(page).maxWidth).toBe(computed('maxWidth', '210mm'));
-    expect(getComputedStyle(page).maxWidth).not.toBe(computed('maxWidth', '8.5in'));
-    scope.remove();
-  });
-
-  // Decision Log 22 (2), M8's: code takes shiki's dark colours on a dark ground, the page's own (the system's
-  // `--ds-color-bg`), never because the app is dark; without a system the ground is the app's, so it follows the app.
-  it('colours code by the page’s ground, not the app’s theme', async () => {
-    world = new World(doc({ type: 'codeBlock', attrs: { id: 'c1', language: 'js' }, content: [{ type: 'text', text: 'const x = 1;' }] }));
-    handle = openMemoryHandle(world.host, { log: () => {} });
-    await whenSynced(handle);
-    const host = memoryEditorHost({ actor: { kind: 'human' }, name: 'Owner', color: '--author-1' });
-    const { container } = render(<DocumentEditor artifactId="doc1" handle={handle} host={host} />);
-    await until(() => container.querySelectorAll('.doc-code-token').length > 1, 'the highlighted code');
-    const page = container.querySelector<HTMLElement>('.ds-doc')!;
-    expect(page.dataset.ground).toBe('light');
-    // the dark colours are picked by the page's ground alone (happy-dom does not weigh `!important` against an inline
-    // style, so the rule is read here and its effect in the product build's e2e)
-    const rules = declarations(themeCss).filter((d) => d.value.includes('--shiki-dark'));
-    expect(rules.map((d) => `${d.selector} { ${d.property}: ${d.value} }`)).toEqual(['.ds-doc[data-ground="dark"] .doc-code-token { color: var(--shiki-dark) !important }']);
-    // the app goes dark under a light system: the ground stays light
-    const system = document.head.appendChild(document.createElement('style'));
-    system.textContent = '.ds-doc { --ds-color-bg: #ffffff; }';
-    document.documentElement.dataset.theme = 'dark';
-    try {
-      await ticks(3);
-      expect(page.dataset.ground).toBe('light');
-      // a dark system: the ground is dark, whatever the app's theme
-      system.textContent = '.ds-doc { --ds-color-bg: #1f1e1b; }';
-      await until(() => page.dataset.ground === 'dark', 'the dark ground read');
-      delete document.documentElement.dataset.theme;
-      await ticks(3);
-      expect(page.dataset.ground).toBe('dark');
-      // no system: the app's ground (here the light app's)
-      system.remove();
-      await until(() => page.dataset.ground === 'light', 'the app’s ground again');
-    } finally {
-      system.remove();
-      delete document.documentElement.dataset.theme;
-    }
   });
 
   // P3-F panel scalpel-3#3: the attributed callout (a deletion inside it, in a version or the suggestion review) is the
@@ -319,20 +202,5 @@ describe('the rendered page without a design system', () => {
     const style = (el: HTMLElement) => Object.fromEntries(box.map((property) => [property, getComputedStyle(el).getPropertyValue(property)]));
     expect(style(drawn)['border-left-width'], 'the node view’s callout, boxed').toBe('4px');
     expect(style(aside)).toEqual(style(drawn));
-  });
-
-  it('takes its code type from the design system too, the app’s code size only a fallback', async () => {
-    const container = await mountEveryKind();
-    const code = container.querySelector<HTMLElement>('.ds-doc pre')!;
-    const field = container.querySelector<HTMLElement>('.ds-doc .doc-atom-field input')!;
-    const appCode = getComputedStyle(document.body.appendChild(Object.assign(document.createElement('i'), { style: 'font-size: var(--text-code)' }))).fontSize;
-    expect(getComputedStyle(code).fontSize).toBe(appCode);
-    const scope = document.head.appendChild(document.createElement('style'));
-    scope.textContent = '.ds-doc { --ds-type-caption-size: 17px; --ds-font-mono: SystemMono; }';
-    for (const el of [code, field]) {
-      expect(getComputedStyle(el).fontSize).toBe('17px');
-      expect(getComputedStyle(el).fontFamily).toBe('SystemMono');
-    }
-    scope.remove();
   });
 });

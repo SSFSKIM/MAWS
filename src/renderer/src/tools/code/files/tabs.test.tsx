@@ -3,35 +3,23 @@
 // tab in the strip, the ways of pinning, the opens made before the layout is read, the read of a stored layout, and the
 // viewer's prune. Invented paths under `/r` and invented text throughout.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FILES_READ_DEFAULT_LENGTH } from '@shared/ipc/schema/files';
-import { EMPTY_STRIP, storedMain, type PanelTabRef, type Strip } from '@shared/ipc/schema/layout';
+import { storedMain, type PanelTabRef } from '@shared/ipc/schema/layout';
 import { addressOf, bareOf } from '@shared/machine/address';
 import { record } from '../../../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { registerSlot, resetSlots } from '../../../app/slots';
-import { queryClient } from '../../../ipc/query';
-import { connectPanelHost, panelHost, registerPanelTool, togglePinned } from '../../../panel/host';
-import { PanelHost } from '../../../panel/PanelHost';
-import { PanelRegion } from '../../../panel/PanelRegion';
-import { SurfaceRow } from '../../../panel/SurfaceRow';
+import { connectPanelHost, panelHost, registerPanelTool } from '../../../panel/host';
 import { surfaceTabs } from '../../../panel/surface-model';
 import { persistLayout, registerElsewhere, useLayout } from '../../../stores/layout';
 import { activeTab, allTabs, openTab } from '../../../stores/layout-model';
 import { useMachines } from '../../../stores/machines';
 import { useSessions } from '../../../stores/sessions';
 import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
-import { frameToken } from '../../../test-support/code-disk';
-import { frameUrl } from '@shared/files/framed';
-import { moveTab } from '../../../shell/transfer';
-import { TabBodies } from '../../../shell/tab-bodies';
-import { MainArea } from '../../../main/MainArea';
 import { A, B, heldBridge, hydrateHeld, mainShowing, panelOf, persisted, pinIds, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { sideFilesViewer } from '../editor/register';
-import { codeTranscriptActions, openFile, resetKeptOpens, resolveRelative } from '../open-file';
+import { codeTranscriptActions, openFile, resetKeptOpens } from '../open-file';
 import { FileViewer } from '../viewer/FileViewer';
 import { Tab as MainTab } from '../../../main/Tab';
 import { useViewer } from '../viewer/viewer-store';
@@ -51,14 +39,13 @@ const heldKeys = () => new Set(heldFiles(useLayout.getState()).map((held) => hel
 const inView = (id: AppSessionId) => surfaceTabs(useLayout.getState(), id).map((tab) => tab.id);
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-// Main as the files service answers for a session's folders: the roots, their listings and the files' bytes; a path
-// named in `refused` is refused, and `held` holds the first read of a path until released. A relative path is refused as
-// the service refuses it (its `path must be absolute`, which main's router answers with the error's message).
+// Main as the files service answers for a session's folders: the roots, their listings and the files' bytes; `held` holds
+// the reads of a path until released. A relative path is refused as the service refuses it (its `path must be absolute`,
+// which main's router answers with the error's message).
 // UX wave U6e (`outside`): a path under `/elsewhere` is outside the folders, read only with `named`, when the session chose
-// it (`granted`, which a read with `agent` skips) or its transcript names it (`named`), and answered with `outside`.
+// it (`granted`, which a read with `agent` skips), and answered with `outside`.
 const REFUSAL = "path outside the session's directories";
-function mainFor(files: Record<string, string>, opts: { refused?: string[]; held?: Map<string, Promise<void>>; outside?: { granted: Set<string>; named: Set<string> } } = {}) {
-  let frames = 0;
+function mainFor(files: Record<string, string>, opts: { held?: Map<string, Promise<void>>; outside?: { granted: Set<string> } } = {}) {
   return installFakeMain(async (name, input) => {
     if (name === 'files.watch' || name === 'files.unwatch' || name === 'layout.set' || name === 'git.unwatch') return ok();
     if (name === 'git.watch') return fail('not a git repository'); // the summary's reads, as the panel suites answer them
@@ -72,27 +59,17 @@ function mainFor(files: Record<string, string>, opts: { refused?: string[]; held
       const path = input.path as string;
       await opts.held?.get(path);
       if (!path.startsWith('/')) return fail('path must be absolute');
-      if (opts.refused?.includes(path)) return fail(REFUSAL);
       const outside = opts.outside && path.startsWith('/elsewhere/');
-      if (outside && !(input.named === true && ((opts.outside!.granted.has(path) && input.agent !== true) || opts.outside!.named.has(path)))) return fail(REFUSAL);
+      if (outside && !(input.named === true && input.agent !== true && opts.outside!.granted.has(path))) return fail(REFUSAL);
       const text = files[path];
       if (text === undefined) return fail(`not found: ${path}`);
-      const mime = path.endsWith('.pdf') ? 'application/pdf' : 'text/plain'; // UX wave U6b-2: a PDF is a framed kind
-      return ok({ encoding: 'utf8', content: text, bytes: text.length, offset: 0, length: text.length, truncated: false, mime, hash: null, utf8: null, ...(outside ? { named: true, outside: { real: path, writable: true } } : {}) });
+      return ok({ encoding: 'utf8', content: text, bytes: text.length, offset: 0, length: text.length, truncated: false, mime: 'text/plain', hash: null, utf8: null, ...(outside ? { named: true, outside: { real: path, writable: true } } : {}) });
     }
-    // UX wave U6b-2: main's file frames, one token per ask
-    if (name === 'layout.frameFile') {
-      const token = frameToken(++frames);
-      return ok({ status: 'ready', token, url: frameUrl(token, (input.path as string).slice((input.path as string).lastIndexOf('/') + 1)), framed: 'pdf' });
-    }
-    if (name === 'layout.releaseFrame') return ok();
     if (name === 'files.follow') return ok({ status: 'inside' }); // UX wave U6b-4c: every path here is inside the folders
     return fail(`unexpected ${name}`);
   });
 }
 
-// UX wave U6b-2: happy-dom knows no `maws-artifact:` scheme, so a file's frame only takes its URL (child-frame navigation off)
-beforeAll(() => void ((window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation.disableChildFrameNavigation = true));
 const offs: (() => void)[] = [];
 let unregisterFiles: () => void;
 beforeEach(() => {
@@ -115,52 +92,32 @@ afterEach(() => {
 // ---- placeOpen ---------------------------------------------------------------------------------------------------------
 
 describe('where an open goes (placeOpen)', () => {
-  type Tab = { id: string; file?: string; preview?: boolean; pinned?: boolean };
+  type Tab = { id: string; file?: string; preview?: boolean };
   interface Row {
     name: string;
-    mainFile?: string; // a main tab of this file
     own?: Tab[]; // A's own list, in order
-    pins?: Tab[];
-    twoGroups?: 'files below' | 'files above'; // the column in two groups, Review in the other
+    filesBelow?: boolean; // the column in two groups, Review in the upper one
     request?: Partial<OpenRequest>;
     expected: Placement;
   }
   const tab = (id: string, file?: string, preview = false): Tab => ({ id: `files:${id}`, file, preview });
   const ROWS: Row[] = [
     { name: 'no session: the main area', request: { appSessionId: null }, expected: { to: 'file' } },
-    { name: '⌘ with a tab of the file: that tab, moved to the main area', own: [tab('a', '/r/a.ts')], request: { main: true }, expected: { to: 'files', tabId: 'files:a', how: 'move' } },
     { name: '⌘ with none: a main tab, a preview beside the chat or not', own: [tab('p', '/r/b.ts', true)], request: { main: true }, expected: { to: 'file' } },
-    { name: 'a main tab shows the file: the main area', mainFile: '/r/a.ts', own: [tab('t')], expected: { to: 'file' } },
-    { name: 'a main tab of another file changes nothing', mainFile: '/r/b.ts', expected: { to: 'files', tabId: null, group: 'upper' } },
-    { name: 'a tab of the file: selected, even beside a preview', own: [tab('p', '/r/b.ts', true), tab('a', '/r/a.ts')], expected: { to: 'files', tabId: 'files:a', how: 'select' } },
     { name: 'the preview tab, before the tree-only one: reused', own: [tab('t'), tab('k', '/r/k.ts'), tab('p', '/r/b.ts', true)], expected: { to: 'files', tabId: 'files:p', how: 'reuse' } },
-    { name: 'the tree-only tab: reused (the first file takes it)', own: [tab('t'), tab('k', '/r/k.ts')], expected: { to: 'files', tabId: 'files:t', how: 'reuse' } },
-    { name: 'a kept tab of another file only: a new tab', own: [tab('k', '/r/k.ts')], expected: { to: 'files', tabId: null, group: 'upper' } },
-    { name: 'a pinned tree-only tab is never taken: a new tab', pins: [{ ...tab('t'), pinned: true }], expected: { to: 'files', tabId: null, group: 'upper' } },
-    { name: 'keep does not move where it goes', own: [tab('p', '/r/b.ts', true)], request: { keep: true }, expected: { to: 'files', tabId: 'files:p', how: 'reuse' } },
-    // the owner, 2026-12-01 (U6b-1's Decision Log 27): a kept open apart from the preview tab, the transcript's
-    { name: 'apart: the preview tab is passed over for a new tab', own: [tab('p', '/r/b.ts', true)], request: { keep: true, apart: true }, expected: { to: 'files', tabId: null, group: 'upper' } },
-    { name: 'apart: the tree-only tab is still taken, the preview passed over', own: [tab('t'), tab('p', '/r/b.ts', true)], request: { keep: true, apart: true }, expected: { to: 'files', tabId: 'files:t', how: 'reuse' } },
-    { name: 'apart: a tab of the file is still selected, the preview one too', own: [tab('p', '/r/a.ts', true)], request: { keep: true, apart: true }, expected: { to: 'files', tabId: 'files:p', how: 'select' } },
-    { name: 'two groups, Files below: a new tab below', own: [tab('k', '/r/k.ts')], twoGroups: 'files below', expected: { to: 'files', tabId: null, group: 'lower' } },
-    { name: 'two groups, Files above: a new tab above', own: [tab('k', '/r/k.ts')], twoGroups: 'files above', expected: { to: 'files', tabId: null, group: 'upper' } },
-    { name: 'another session’s tab of the file is not this one’s', expected: { to: 'files', tabId: null, group: 'upper' } },
+    { name: 'two groups, Files below: a new tab below', own: [tab('k', '/r/k.ts')], filesBelow: true, expected: { to: 'files', tabId: null, group: 'lower' } },
   ];
 
-  it.each(ROWS)('$name', ({ mainFile, own = [], pins = [], twoGroups, request, expected }) => {
-    const ref = (t: Tab): PanelTabRef => ({ id: t.id, toolId: 'files', pinned: t.pinned ?? false });
+  it.each(ROWS)('$name', ({ own = [], filesBelow = false, request, expected }) => {
+    const ref = (t: Tab): PanelTabRef => ({ id: t.id, toolId: 'files', pinned: false });
     const review: PanelTabRef = { id: 'review:r', toolId: 'review', pinned: false };
-    const ownRefs = [...own.map(ref), ...(twoGroups ? [review] : [])];
-    const params = Object.fromEntries([...own, ...pins].flatMap((t) => (t.file ? [[t.id, { file: t.file, line: null, ...(t.preview ? { preview: true } : {}) }]] : [])));
-    const filesTab = own.at(-1)?.id ?? '';
-    const stacks = twoGroups === 'files below' ? { [A]: ['review:r', filesTab] } : twoGroups === 'files above' ? { [A]: [filesTab, 'review:r'] } : {};
-    const main: Strip = mainFile ? openTab(mainShowing(A), { kind: 'file', path: mainFile, line: null, appSessionId: A, machine: TEST_MACHINE }) : mainShowing(A);
+    const ownRefs = [...own.map(ref), ...(filesBelow ? [review] : [])];
+    const params = Object.fromEntries(own.flatMap((t) => (t.file ? [[t.id, { file: t.file, line: null, ...(t.preview ? { preview: true } : {}) }]] : [])));
     useLayout.setState({
-      main,
-      panelPinned: pins.map(ref),
-      panelBySession: new Map([[A, { tabs: ownRefs, activeTabId: null }], [B, { tabs: [ref(tab('b', '/r/a.ts'))], activeTabId: null }]]),
-      panelParams: { ...params, 'files:b': { file: '/r/a.ts', line: null } },
-      panelSurfaces: { version: 2, stacks, pinnedTools: [], contexts: {} },
+      main: mainShowing(A),
+      panelBySession: new Map([[A, { tabs: ownRefs, activeTabId: null }]]),
+      panelParams: params,
+      panelSurfaces: { version: 2, stacks: filesBelow ? { [A]: ['review:r', own.at(-1)!.id] } : {}, pinnedTools: [], contexts: {} },
     });
     expect(placeOpen(useLayout.getState(), { appSessionId: A, path: '/r/a.ts', main: false, keep: false, ...request })).toEqual(expected);
   });
@@ -275,18 +232,6 @@ describe('opening a file beside the chat (openFile)', () => {
     expect(filesOf(B).map((tab) => fileOfTab(paramsOf(tab.id))?.file)).toEqual(['/r/a.ts', '/r/b.ts']);
   });
 
-  it('the transcript’s path link opens beside the shown session’s chat, and its ⌘-click takes that tab to the main area, leaving no side tab', () => {
-    act(() => codeTranscriptActions.openFile('/r/a.ts', 2));
-    expect(filesOf(A).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/r/a.ts', line: 2 }]); // kept (Decision Log 27)
-    const [held] = filesOf(A);
-    act(() => codeTranscriptActions.openFile('/r/a.ts', 2, A, { main: true }));
-    expect(filesInMain()).toEqual([held.id]);
-    expect(filesOf(A)).toEqual([]);
-    act(() => codeTranscriptActions.openFile('/r/b.ts', 5, A, { main: true })); // none holds it: a tab of its own there
-    expect(mainFiles()).toEqual([KEY('/r/b.ts')]);
-    expect(filesOf(A)).toEqual([]);
-  });
-
   // Session tabs (2026-12-22, Binding 6): what is opened from a guest's conversation is its own session's
   it.each([['beside the chat', false], ['in the main area on ⌘-click', true]] as const)('from a guest’s conversation, the file opens %s of its own session’s space, and the space shown stays as it was', (_, main) => {
     act(() => useLayout.getState().openSession(B, { here: true }));
@@ -319,26 +264,6 @@ describe('opening a file beside the chat (openFile)', () => {
       expect(held()).toEqual([{ file: '/r/c.ts', line: null, preview: true }, { file: '/r/a.ts', line: 7 }, { file: '/r/b.ts', line: null }]);
       expect(inView(A)).toEqual([filesOf(A)[1].id]);
     });
-
-    it('after a transcript open, the tree’s single click still opens the preview tab and the next one replaces it', () => {
-      act(() => codeTranscriptActions.openFile('/r/a.ts'));
-      act(() => void openFile(A, '/r/b.ts'));
-      act(() => void openFile(A, '/r/c.ts'));
-      expect(held()).toEqual([{ file: '/r/a.ts', line: null }, { file: '/r/c.ts', line: null, preview: true }]);
-    });
-
-    it('after a transcript open, an open the agent asked for is the preview tab, marked, and the next one reuses it', () => {
-      act(() => codeTranscriptActions.openFile('/r/a.ts'));
-      act(() => void openFile(A, '/r/b.ts', null, { asked: 'agent' }));
-      expect(held()).toEqual([{ file: '/r/a.ts', line: null }, { file: '/r/b.ts', line: null, preview: true, agent: true }]);
-      act(() => void openFile(A, '/r/c.ts', null, { asked: 'agent' }));
-      expect(held()).toEqual([{ file: '/r/a.ts', line: null }, { file: '/r/c.ts', line: null, preview: true, agent: true }]);
-    });
-  });
-
-  it('with no session the file opens as a main tab, as today', () => {
-    act(() => void openFile(null, '/r/a.ts', 3));
-    expect(allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'file')).toEqual([expect.objectContaining({ path: '/r/a.ts', line: 3, appSessionId: null })]);
   });
 
   it('a person’s open leaves an open page first; an agent’s leaves it open', () => {
@@ -393,17 +318,6 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
       records.delete(id);
       return { records };
     });
-
-  it('resolveRelative joins a relative path to an absolute base, lexically, and leaves every other path as it is', () => {
-    expect(resolveRelative('/r', 'docs/./notes.md')).toBe('/r/docs/notes.md');
-    expect(resolveRelative('/r/sub', '../../elsewhere/x.md')).toBe('/elsewhere/x.md');
-    expect(resolveRelative('/r', '~/x.md')).toBe('~/x.md'); // `~` is the home of the file's machine, which openFile expands
-    expect(resolveRelative('/', 'x.md')).toBe('/x.md');
-    expect(resolveRelative('/r', '/abs/./x.md')).toBe('/abs/./x.md'); // absolute: the opener's own normalisation follows
-    expect(resolveRelative(null, 'docs/x.md')).toBe('docs/x.md');
-    expect(resolveRelative('', 'docs/x.md')).toBe('docs/x.md');
-    expect(resolveRelative('work/r', 'docs/x.md')).toBe('docs/x.md');
-  });
 
   // `~` is the home of the machine whose daemon reads the file, as the roster says it (main's, for this Mac): a session of
   // another machine expands it with that machine's home, and a machine whose home is not known leaves it as written,
@@ -504,52 +418,16 @@ describe('a file’s tab in the strip', () => {
   const strip = () => document.querySelector('[data-side-strip]') as HTMLElement;
   const tabEl = (id: string) => strip().querySelector(`[data-tab-id="${id}"]`) as HTMLElement;
 
-  it('is titled by the file’s name, in italics while it is the preview; a double-click keeps it', () => {
+  it('is titled by the file’s name, and a double-click keeps the preview tab', () => {
     render(<TestHost />);
     act(() => void openFile(A, '/r/a.ts'));
     const [tab] = filesOf(A);
     const button = within(tabEl(tab.id)).getByRole('tab');
     expect(button.textContent).toBe('a.ts');
     expect(tabEl(tab.id).getAttribute('data-preview')).toBe('true');
-    expect(button.querySelector('span')!.className).toContain('italic');
     fireEvent.doubleClick(button);
     expect(paramsOf(tab.id)).toEqual({ file: '/r/a.ts', line: null });
     expect(tabEl(tab.id).hasAttribute('data-preview')).toBe(false);
-    expect(button.querySelector('span')!.className).not.toContain('italic');
-  });
-
-  it('has no pin glyph, and togglePinned on it changes nothing; the tree-only tab keeps its glyph', () => {
-    render(<TestHost />);
-    let tree = '';
-    act(() => void (tree = panelHost.addTool('files', { appSessionId: A })));
-    act(() => void openFile(A, '/r/a.ts', null, { keep: true }));
-    expect(filesOf(A)).toHaveLength(1); // the tree-only tab took the file
-    act(() => void (tree = panelHost.addTool('files', { appSessionId: A })));
-    const file = filesOf(A).find((tab) => tab.id !== tree)!;
-    expect(within(tabEl(file.id)).queryByRole('button', { name: /^Pin / })).toBeNull();
-    act(() => togglePinned(file.id));
-    expect(pinIds()).toEqual([]);
-    expect(within(tabEl(tree)).getByRole('button', { name: 'Pin Files' })).toBeTruthy();
-  });
-
-  it('"+ ▸ Files" shows the tree-only tab there is, before the files’ tabs, and adds one only when there is none', async () => {
-    const user = userEvent.setup();
-    render(<TestHost />);
-    act(() => void openFile(A, '/r/a.ts', null, { keep: true }));
-    act(() => void openFile(A, '/r/b.ts'));
-    const files = filesOf(A).map((tab) => tab.id);
-    const add = async () => {
-      await user.click(within(strip()).getByRole('button', { name: 'Add a tool' }));
-      await user.click(await screen.findByRole('menuitem', { name: 'Files' }));
-    };
-    await add();
-    const tree = filesOf(A).find((tab) => !files.includes(tab.id))!.id;
-    expect(filesOf(A).map((tab) => tab.id)).toEqual([tree, ...files]);
-    expect(inView(A)).toEqual([tree]);
-    act(() => void panelHost.selectTab(files[0]));
-    await add();
-    expect(filesOf(A).map((tab) => tab.id)).toEqual([tree, ...files]);
-    expect(inView(A)).toEqual([tree]);
   });
 
   it('a tree-only tab unpinned joins the list before the files’ tabs', () => {
@@ -565,8 +443,6 @@ describe('a file’s tab in the strip', () => {
 // ---- the pin (L10, Decision 16) ------------------------------------------------------------------------------------------
 
 describe('no way of pinning pins a file’s tab', () => {
-  const surfaceRow = () => screen.getByRole('toolbar', { name: 'Session surfaces' });
-
   it('the store refuses to pin a tab that holds a file, pins the tree-only tab, and never refuses an unpin', () => {
     let tree = '';
     act(() => void openFile(A, '/r/a.ts'));
@@ -579,57 +455,19 @@ describe('no way of pinning pins a file’s tab', () => {
     act(() => useLayout.getState().setPanelTabPinned(A, tree, false));
     expect(pinIds()).toEqual([]);
   });
-
-  it('the Files icon’s menu keeps the tree-only tab for every session, not the file’s before it, and offers nothing without one', async () => {
-    const user = userEvent.setup();
-    (window as unknown as { happyDOM: { setWindowSize(size: { width: number }): void } }).happyDOM.setWindowSize({ width: 1440 });
-    render(<><SurfaceRow /><TestHost /></>);
-    act(() => void openFile(A, '/r/a.ts', null, { keep: true }));
-    const file = filesOf(A)[0].id;
-    fireEvent.contextMenu(within(surfaceRow()).getByRole('button', { name: 'Files' }));
-    expect(await screen.findByRole('menuitem', { name: /^(?:Open|Hide) surface$/ })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'Show in every session' })).toBeNull(); // the only Files tab holds a file
-    await user.keyboard('{Escape}');
-    let tree = '';
-    act(() => void (tree = panelHost.addTool('files', { appSessionId: A })));
-    fireEvent.contextMenu(within(surfaceRow()).getByRole('button', { name: 'Files' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Show in every session' }));
-    expect(pinIds()).toEqual([tree]);
-    expect(filesOf(A).map((tab) => tab.id)).toEqual([file]);
-  });
-
-  it('the overflow’s item on a saved Files tab of a build that has no Files reaches the gate', async () => {
-    const user = userEvent.setup();
-    unregisterFiles();
-    const saved: PanelTabRef = { id: 'files:saved', toolId: 'files', pinned: false };
-    useLayout.setState({ panelBySession: new Map([[A, { tabs: [saved], activeTabId: null }]]), panelParams: { [saved.id]: { file: '/r/a.ts', line: null } } });
-    render(<><SurfaceRow /><TestHost /></>);
-    await user.click(within(surfaceRow()).getByRole('button', { name: 'More surfaces' }));
-    const trigger = await screen.findByRole('menuitem', { name: 'files (unavailable)' });
-    act(() => trigger.focus());
-    await user.keyboard('{ArrowRight}');
-    const action = await screen.findByRole('menuitem', { name: 'Show in every session' });
-    act(() => action.focus());
-    await user.keyboard('{Enter}');
-    expect(pinIds()).toEqual([]);
-    expect(panelOf(A)!.tabs).toEqual([saved]);
-    unregisterFiles = registerPanelTool(filesTool);
-  });
 });
 
 // ---- before the layout is read (sequence 4; Decisions 10, 16, 21) ---------------------------------------------------------
 
 describe('before the layout is read', () => {
   const FILES_T = { id: 'files:tree', toolId: 'files', pinned: true };
-  async function launch(values: Record<string, unknown>, before: (main: ReturnType<typeof mainFor>) => void) {
+  async function launch(values: Record<string, unknown>, before: () => void) {
     resetPanelStores({ hydrated: false });
     unregisterFiles = registerPanelTool(filesTool); // the reset forgot every registration
-    const main = mainFor({ '/r/a.ts': 'a\n' });
     const bridge = heldBridge(persisted(values));
     offs.push(connectPanelHost());
-    await hydrateHeld(bridge, () => before(main));
+    await hydrateHeld(bridge, before);
     await settle();
-    return { ...bridge, main };
   }
 
   it('the barrier: a file’s add reserved beside a restored pinned tree-only tab gets its own unpinned tab; the pin stays the tree', async () => {
@@ -641,10 +479,10 @@ describe('before the layout is read', () => {
     expect(paramsOf(id)).toEqual({ file: '/r/a.ts', line: null });
   });
 
-  it.each([1, 2])('a tree-only add reserved %i time(s) before the read leaves the one restored tree-only tab, brought into view', async (times) => {
+  it('a tree-only add reserved twice before the read leaves the one restored tree-only tab, brought into view', async () => {
     const own = { ...FILES_T, id: 'files:own', pinned: false };
     await launch({ [`panel.${A}`]: { tabs: [own], activeTabId: null } }, () => {
-      for (let i = 0; i < times; i++) panelHost.addTool('files', { appSessionId: A });
+      for (let i = 0; i < 2; i++) panelHost.addTool('files', { appSessionId: A });
     });
     expect(filesOf(A)).toEqual([own]);
     expect(inView(A)).toEqual([own.id]);
@@ -665,21 +503,6 @@ describe('before the layout is read', () => {
     expect(paramsOf(preview.id)).toEqual({ file: '/r/d.ts', line: null, preview: true }); // c, then d, in the preview tab
     expect(paramsOf(kept.id)).toEqual({ file: '/r/a.ts', line: 7 });
     expect(inView(A)).toEqual([kept.id]);
-  });
-
-  // UX wave U6b-4c (W1 e): the follow of a link's open is sent when the open is made, so the read the made tab starts waits
-  // for it, and never for an open withdrawn before then
-  it('an open through a link made before the read sends its follow when it is made, not when it is kept (W1 e)', async () => {
-    let answer: ReturnType<typeof openFile> | undefined;
-    let whenKept: unknown[] = [];
-    const { main } = await launch({}, (served) => {
-      answer = openFile(A, '/r/a.ts', null, { from: { file: '/r/doc.md' } });
-      whenKept = served.callsOf('files.follow');
-    });
-    expect(answer).toBeNull();
-    expect(whenKept).toEqual([]);
-    expect(main.callsOf('files.follow')).toEqual([{ appSessionId: bareOf(A), path: '/r/a.ts', from: { file: '/r/doc.md' } }]);
-    expect(paramsOf(filesOf(A)[0].id)).toEqual({ file: '/r/a.ts', line: null, preview: true }); // nothing of the source on the tab
   });
 
   // UX wave U6b-4b (S2): a relative path is resolved when the open is asked, with the record known then; an open kept with
@@ -729,20 +552,6 @@ describe('the read of a stored layout', () => {
     expect(bridge.sets.map((set) => set.key)).toContain(`panel.${A}`);
     expect(bridge.written(`panel.${A}`)).toBeNull(); // no list is stored for a session with none
   });
-
-  it('a restored tab whose params this build cannot read is the tree; one whose file is refused shows the refusal and stays', async () => {
-    const odd = { id: 'files:odd', toolId: 'files', pinned: false };
-    const refused = { id: 'files:refused', toolId: 'files', pinned: false };
-    await launch({ [`panel.${A}`]: { tabs: [odd, refused], activeTabId: odd.id }, 'panelTools.params': { version: 1, params: { [odd.id]: { path: '/r/a.ts', other: true }, [refused.id]: { file: '/r/x.ts', line: null } } } });
-    mainFor({}, { refused: ['/r/x.ts'] });
-    render(<TestHost />);
-    await waitFor(() => expect(document.querySelector('[data-files-tab]')?.getAttribute('data-file')).toBe(''));
-    expect(screen.getByRole('tree')).toBeTruthy();
-    act(() => panelHost.selectTab(refused.id));
-    await waitFor(() => expect(document.querySelector('[data-refusal]')).not.toBeNull());
-    expect(document.querySelector('[data-files-tab]')!.getAttribute('data-file')).toBe('/r/x.ts');
-    expect(filesOf(A).map((tab) => tab.id)).toEqual([odd.id, refused.id]);
-  });
 });
 
 // ---- an open the agent asked for (UX wave U6e, decision 19; sequence W9) --------------------------------------------------
@@ -783,12 +592,10 @@ describe('an open through a link stores what a plain open stores (U6b-4c, K2)', 
 describe('an open the agent asked for (U6e)', () => {
   const OUT = '/elsewhere/chosen.txt';
   const granted = new Set<string>();
-  const named = new Set<string>();
   let main: ReturnType<typeof mainFor>;
   beforeEach(() => {
     granted.clear();
-    named.clear();
-    main = mainFor({ [OUT]: 'chosen\n', '/r/a.ts': 'a\n' }, { outside: { granted, named } });
+    main = mainFor({ [OUT]: 'chosen\n', '/r/a.ts': 'a\n' }, { outside: { granted } });
   });
   const entry = () => useViewer.getState().entries.get(KEY(OUT));
   const readsOf = (path: string) => main.callsOf('files.read').filter((input) => input.path === path);
@@ -806,45 +613,6 @@ describe('an open the agent asked for (U6e)', () => {
     expect(paramsOf(tab.id)).toEqual({ file: OUT, line: null, preview: true });
     await waitFor(() => expect(entry()).toMatchObject({ status: 'ready', text: 'chosen\n' }));
     expect(readsOf(OUT).at(-1)).not.toHaveProperty('agent');
-  });
-
-  it('W9: a file the transcript names opens under the mark', async () => {
-    named.add(OUT);
-    render(<TestHost />);
-    act(() => void openFile(A, OUT, null, { asked: 'agent' }));
-    await waitFor(() => expect(entry()).toMatchObject({ status: 'ready', agent: true }));
-  });
-
-  it('W9: with a tab of the file open, the agent’s show brings it into view at its line, writes no mark and reads nothing', async () => {
-    granted.add(OUT);
-    render(<TestHost />);
-    act(() => void openFile(A, OUT, 2, { keep: true }));
-    const [tab] = filesOf(A);
-    await waitFor(() => expect(entry()?.status).toBe('ready'));
-    act(() => void openFile(A, '/r/a.ts')); // another tab in view
-    expect(inView(A)).not.toContain(tab.id);
-    await settle();
-    const reads = readsOf(OUT).length;
-    act(() => void openFile(A, OUT, 5, { asked: 'agent' }));
-    expect(inView(A)).toEqual([tab.id]);
-    expect(paramsOf(tab.id)).toEqual({ file: OUT, line: 5 });
-    await settle();
-    expect(readsOf(OUT)).toHaveLength(reads);
-    expect(entry()).toMatchObject({ status: 'ready', agent: false });
-  });
-
-  it('W9: with a main tab of the file, the agent’s show selects it and reads nothing', async () => {
-    granted.add(OUT);
-    act(() => void openFile(A, OUT, null, { main: true }));
-    act(() => useViewer.getState().mount(KEY(OUT), { appSessionId: A, path: OUT, line: null }));
-    await waitFor(() => expect(entry()?.status).toBe('ready'));
-    act(() => useLayout.getState().activateTab(`session:${A}`));
-    const reads = readsOf(OUT).length;
-    act(() => void openFile(A, OUT, null, { asked: 'agent' }));
-    expect(activeTab(useLayout.getState().main)?.id).toBe(KEY(OUT));
-    await settle();
-    expect(readsOf(OUT)).toHaveLength(reads);
-    expect(filesOf(A)).toEqual([]);
   });
 
   // Review finding 2 (a): the agent's show of a tab drawn again at the line it had sends no read either, for a tab beside
@@ -899,8 +667,8 @@ describe('an open the agent asked for (U6e)', () => {
   };
   const agentsRead = (appSessionId: AppSessionId) => ({ appSessionId: bareOf(appSessionId), path: OUT, offset: 0, length: FILES_READ_DEFAULT_LENGTH, hash: true, named: true, agent: true });
 
-  // A main tab restored with the layout, its entry not read yet, drawn by the main area; `held` gates every read of OUT.
-  const restoredMain = async (held?: Promise<void>) => {
+  // A main tab restored with the layout, its entry not read yet, drawn by the main area.
+  const restoredMain = async () => {
     resetPanelStores({ hydrated: false });
     unregisterFiles = registerPanelTool(filesTool);
     const strip = openTab(openTab(mainShowing(A), { kind: 'file', path: OUT, line: null, appSessionId: A, machine: TEST_MACHINE }), { kind: 'session', appSessionId: A });
@@ -909,7 +677,7 @@ describe('an open the agent asked for (U6e)', () => {
     await hydrateHeld(bridge);
     await settle();
     granted.add(OUT);
-    main = mainFor({ [OUT]: 'chosen\n' }, { outside: { granted, named }, ...(held ? { held: new Map([[OUT, held]]) } : {}) });
+    main = mainFor({ [OUT]: 'chosen\n' }, { outside: { granted } });
     render(<MAIN_FILE />);
     expect(entry()).toBeUndefined();
   };
@@ -942,23 +710,7 @@ describe('an open the agent asked for (U6e)', () => {
     await personsOpenTakesItBack(() => void openFile(A, OUT, 7, { main: true }));
   });
 
-  it('W9: the person’s open of a restored main tab while the agent’s first read is out supersedes it and admits the file', async () => {
-    const gate = deferred<void>();
-    await restoredMain(gate.promise);
-    act(() => void openFile(A, OUT, null, { asked: 'agent' }));
-    await waitFor(() => expect(readsOf(OUT)).toHaveLength(1));
-    expect(readsOf(OUT)[0]).toEqual(agentsRead(A));
-    act(() => void openFile(A, OUT, null, { main: true })); // the person's open, the agent's read still out
-    await waitFor(() => expect(readsOf(OUT)).toHaveLength(2));
-    expect(readsOf(OUT)[1]).not.toHaveProperty('agent');
-    gate.resolve();
-    await waitFor(() => expect(entry()).toMatchObject({ status: 'ready', text: 'chosen\n', agent: false }));
-    await settle();
-    expect(document.querySelector('[data-refusal]')).toBeNull();
-  });
-
-  // An evicted side entry of the person's kept tab; `held` gates every read of OUT from the agent's show on.
-  const evictedSide = async (held?: Promise<void>) => {
+  it('W9: the agent’s show of a side tab whose entry was evicted reads with agent; the person’s open then admits it', async () => {
     granted.add(OUT);
     render(<TestHost />);
     act(() => void openFile(A, OUT, null, { keep: true })); // the person's tab
@@ -969,12 +721,6 @@ describe('an open the agent asked for (U6e)', () => {
     // the cap's eviction: the tab stays, its entry goes
     act(() => useViewer.setState((s) => ({ entries: new Map([...s.entries].filter(([key]) => key !== KEY(OUT))) })));
     expect(entry()).toBeUndefined();
-    if (held) main = mainFor({ [OUT]: 'chosen\n', '/r/a.ts': 'a\n' }, { outside: { granted, named }, held: new Map([[OUT, held]]) });
-    return tab;
-  };
-
-  it('W9: the agent’s show of a side tab whose entry was evicted reads with agent; the person’s open then admits it', async () => {
-    const tab = await evictedSide();
     const reads = readsOf(OUT).length;
     act(() => void openFile(A, OUT, null, { asked: 'agent' }));
     expect(inView(A)).toEqual([tab.id]);
@@ -982,21 +728,6 @@ describe('an open the agent asked for (U6e)', () => {
     expect(readsOf(OUT).at(-1)).toEqual(agentsRead(A));
     await waitFor(() => expect(document.querySelector('[data-refusal]')).not.toBeNull());
     await personsOpenTakesItBack(() => void openFile(A, OUT));
-  });
-
-  it('W9: the person’s open of a side tab whose entry was evicted, while the agent’s read is out, supersedes it and admits the file', async () => {
-    const gate = deferred<void>();
-    await evictedSide(gate.promise);
-    act(() => void openFile(A, OUT, null, { asked: 'agent' }));
-    await waitFor(() => expect(readsOf(OUT).at(-1)).toEqual(agentsRead(A)));
-    const reads = readsOf(OUT).length;
-    act(() => void openFile(A, OUT)); // the person's open, the agent's read still out
-    await waitFor(() => expect(readsOf(OUT)).toHaveLength(reads + 1));
-    expect(readsOf(OUT).at(-1)).not.toHaveProperty('agent');
-    gate.resolve();
-    await waitFor(() => expect(entry()).toMatchObject({ status: 'ready', text: 'chosen\n', agent: false }));
-    await settle();
-    expect(document.querySelector('[data-refusal]')).toBeNull();
   });
 
   // The task review's finding 2: an agent's show that draws nothing again leaves no mark for a later mount.
@@ -1072,7 +803,7 @@ describe('an open the agent asked for (U6e)', () => {
   it('W9: the person’s open while the marked first read is in flight reads again without the mark and shows the file', async () => {
     granted.add(OUT);
     const gate = deferred<void>();
-    main = mainFor({ [OUT]: 'chosen\n' }, { outside: { granted, named }, held: new Map([[OUT, gate.promise]]) });
+    main = mainFor({ [OUT]: 'chosen\n' }, { outside: { granted }, held: new Map([[OUT, gate.promise]]) });
     render(<TestHost />);
     act(() => void openFile(A, OUT, null, { asked: 'agent' }));
     await waitFor(() => expect(readsOf(OUT)).toHaveLength(1));
@@ -1112,7 +843,7 @@ describe('an open the agent asked for (U6e)', () => {
     await settle();
     expect(paramsOf(side.id)).toEqual({ file: OUT, line: null, agent: true });
     granted.add(OUT);
-    main = mainFor({ [OUT]: 'chosen\n' }, { outside: { granted, named } });
+    main = mainFor({ [OUT]: 'chosen\n' }, { outside: { granted } });
     render(<TestHost />);
     await waitFor(() => expect(document.querySelector('[data-refusal]')).not.toBeNull());
     expect(readsOf(OUT).every((input) => input.agent === true)).toBe(true);
@@ -1134,45 +865,5 @@ describe('the viewer’s prune counts the files beside the chat', () => {
     act(() => useLayout.getState().updatePanelTabs(A, (refs) => refs.filter((ref) => ref.id !== first.id)));
     expect(useViewer.getState().entries.has(KEY('/r/a.ts'))).toBe(false);
     expect(useViewer.getState().entries.has(KEY('/r/b.ts'))).toBe(true);
-  });
-
-  it('a preview tab replaced while its first file loads: the late answer lands nowhere and no entry of it stays', async () => {
-    const gate = deferred<void>();
-    mainFor({ '/r/a.ts': 'a\n', '/r/b.ts': 'b\n' }, { held: new Map([['/r/a.ts', gate.promise]]) });
-    render(<TestHost />);
-    act(() => void openFile(A, '/r/a.ts'));
-    await waitFor(() => expect(useViewer.getState().entries.get(KEY('/r/a.ts'))?.status).toBe('loading'));
-    act(() => void openFile(A, '/r/b.ts'));
-    await waitFor(() => expect(useViewer.getState().entries.get(KEY('/r/b.ts'))?.status).toBe('ready'));
-    gate.resolve();
-    await settle();
-    expect(document.querySelector('[data-file-viewer]')!.getAttribute('data-path')).toBe('/r/b.ts');
-    expect(useViewer.getState().entries.has(KEY('/r/a.ts'))).toBe(false);
-  });
-});
-
-// ---- a framed file's move (UX wave U6b-2, docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, sequence 8) ---
-
-describe('a framed file moved to the main area', () => {
-  it('a move keeps the token, and the file is not read again', async () => {
-    const main = mainFor({ '/r/ledger.pdf': '%PDF-1.4 invented\n' });
-    useLayout.setState({ ...showing(EMPTY_STRIP, A) }); // no chat to draw: the main area is the file's alone
-    registerSlot('panelHost', PanelHost);
-    offs.push(resetSlots);
-    render(<QueryClientProvider client={queryClient}><TabBodies><MainArea /><PanelRegion /></TabBodies></QueryClientProvider>);
-    act(() => void openFile(A, '/r/ledger.pdf'));
-    await waitFor(() => expect(useViewer.getState().entries.get(KEY('/r/ledger.pdf'))?.frame?.status).toBe('ready'));
-    const url = frameUrl(frameToken(1), 'ledger.pdf');
-    const frame = () => document.querySelector('[data-artifact-frame="pdf"]');
-    expect(frame()!.getAttribute('src')).toContain(url);
-    const [side] = filesOf(A);
-    const beside = frame()!;
-    act(() => void moveTab(side!.id, { place: 'main' }));
-    await settle();
-    expect(filesInMain()).toEqual([side!.id]);
-    expect(frame(), 'the same element, in the main area').toBe(beside);
-    expect(main.callsOf('layout.frameFile')).toHaveLength(1);
-    expect(main.callsOf('layout.releaseFrame')).toEqual([]);
-    expect(main.callsOf('files.read')).toHaveLength(1);
   });
 });

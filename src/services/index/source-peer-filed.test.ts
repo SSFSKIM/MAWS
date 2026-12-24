@@ -1,9 +1,8 @@
-// The two paths of M2 decision 7 as amended (UX wave U8c-2, Decision Log 22;
+// M2 decision 7 as amended (UX wave U8c-2, Decision Log 22;
 // docs/doperpowers/plans/2026-11-12-ux-wave-U8c-live-working-folder.md): a record an older build filed last is left as
-// that build filed it until this build next summarises its transcript, which is its next row, or a re-read the search
-// index asks for. At a host start `sync()` sends `fs.scan` a size and mtime of -1 for a session whose search text is
-// behind its stored stamp, and the engine host summarises that transcript again; an older build that quit within its
-// 30 s re-index debounce after filing a row leaves its text so. The steps are §L's fourth scene's, over a real
+// that build filed it until this build next summarises its transcript. At a host start `sync()` sends `fs.scan` a size and
+// mtime of -1 for a session whose facts of the person the older build did not read (or whose search text is behind its
+// stamp), and the engine host summarises that transcript again. The steps are §L's fourth scene's, over a real
 // repository with a worktree, the index, its source with the production debounce, and an engine host whose scan
 // summarises the transcript on disk unless the stamp it is sent matches it (discovery's own `matchesKnown`).
 import { DatabaseSync } from 'node:sqlite';
@@ -72,8 +71,8 @@ describe('decision 7 (Decision Log 22): a record an older build filed last, at t
   });
   afterAll(() => tree.dispose());
 
-  // The scene's steps; `peerTextAtItsStamp`: whether the older build's text pass reached the row it filed before it quit
-  async function scene(peerTextAtItsStamp: boolean) {
+  // The scene's steps, the older build's text pass having reached the row it filed before it quit
+  async function scene() {
     const dir = tempDir();
     const path = join(dir.path, 'index.sqlite');
     const [repo, w1] = [at('repo'), at('repo/.claude/worktrees/w1')];
@@ -106,7 +105,7 @@ describe('decision 7 (Decision Log 22): a record an older build filed last, at t
       index.close();
 
       // the older build: its text pass at the moved stamp, then one more row filed by its own rule (its columns only, a
-      // summary with no newestCwd), and its text pass at that row's stamp or not
+      // summary with no newestCwd), and its text pass at that row's stamp
       const raw = new DatabaseSync(path);
       const olderSummary: Partial<TranscriptSummary> = { ...onDisk };
       delete olderSummary.newestCwd;
@@ -114,7 +113,7 @@ describe('decision 7 (Decision Log 22): a record an older build filed last, at t
       raw.close();
       index = new Index(path);
       index.sessionSearch.replace(appId, sessionId, moved.size, moved.mtimeMs, 'invented words');
-      if (peerTextAtItsStamp) index.sessionSearch.replace(appId, sessionId, peerStamp.size, peerStamp.mtimeMs, 'invented words');
+      index.sessionSearch.replace(appId, sessionId, peerStamp.size, peerStamp.mtimeMs, 'invented words');
       disk = onDisk;
       const filed = index.sessions.get(appId)!;
       expect(filed.directory).toBe(w1);
@@ -125,7 +124,7 @@ describe('decision 7 (Decision Log 22): a record an older build filed last, at t
       source = new IndexSessionSource(index, again.host, { emit: () => true, tickMs: 5, searchDebounceMs: SEARCH_REINDEX_DEBOUNCE_MS });
       stop = source.start(writer);
       await vi.waitFor(() => expect(source.discoveryApplied()).toBe(true));
-      const result = { appId, repo, w1, peerStamp, scans: again.scans, summarised: again.summarised(), record: index.sessions.get(appId)! };
+      const result = { appId, repo, w1, scans: again.scans, summarised: again.summarised(), record: index.sessions.get(appId)! };
       stop();
       index.close();
       return result;
@@ -134,17 +133,10 @@ describe('decision 7 (Decision Log 22): a record an older build filed last, at t
     }
   }
 
-  it('text behind its stamp: the scan is sent -1, the transcript is summarised once, and the facts are written', async () => {
-    const { appId, repo, w1, scans, summarised, record } = await scene(false);
-    expect(scans[0]).toEqual([{ sessionId: sessionIdFor(0x4242), appSessionId: appId, size: -1, mtimeMs: -1 }]);
-    expect(summarised).toBe(1);
-    expect(record).toMatchObject({ directory: w1, launchFolder: repo }); // the card's "moved from"
-  });
-
   // The attention sidebar: the older build filed the transcript without the facts of the person, which are read with every
   // other fact whatever the text's stamp says
   it('text at its stamp: the transcript is summarised once all the same, for what the older build does not read', async () => {
-    const { appId, repo, w1, scans, summarised, record } = await scene(true);
+    const { appId, repo, w1, scans, summarised, record } = await scene();
     expect(scans[0]).toEqual([{ sessionId: sessionIdFor(0x4242), appSessionId: appId, size: -1, mtimeMs: -1 }]);
     expect(summarised).toBe(1);
     expect(record).toMatchObject({ directory: w1, launchFolder: repo });

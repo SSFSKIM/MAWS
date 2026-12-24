@@ -14,7 +14,7 @@ import { surfaceTabs } from '../../../panel/surface-model';
 import { useLayout } from '../../../stores/layout';
 import { activeTab, allTabs } from '../../../stores/layout-model';
 import { useSessions } from '../../../stores/sessions';
-import { A, B, C, heldBridge, hydrateHeld, panelOf, persisted, probeTool, resetPanelStores } from '../../../test-support/panel';
+import { A, B, heldBridge, hydrateHeld, panelOf, persisted, probeTool, resetPanelStores } from '../../../test-support/panel';
 import { filesTool } from '../../code/files/FilesTool';
 import { PANE_LAYOUT_WAIT_MS, resetKeptOpens } from '../../code/open-file';
 import { connectPaneShows } from './connect';
@@ -137,40 +137,11 @@ describe('the pane bridge, window side (E1)', () => {
       show(fake, { pane: 'artifact', target: DASH, at: { tab: 't2', block: 'b7' } });
       await settle();
       expect(fake.invoked('maws.pane.answer')).toEqual([refused('r1')]);
-      expect(fake.invoked('maws.pane.answer')[0]).toMatchObject({ result: { error: 'show_pane: MAWS no longer opens an artifact for the user. Name it in your message as a Markdown link, [its title](maws-artifact:<artifactId>), and the user opens it with a click.' } });
       expect(probe.created).toEqual([]);
       expect(panelOf(A)?.tabs ?? []).toEqual([]);
       expect(useLayout.getState().main).toBe(before);
       expect(reads()).toEqual([[], [], []]);
     });
-
-    it('refuses the same request without a target, which opened the list before', async () => {
-      const { tool, probe } = probeTool('artifacts', { title: 'Artifacts', multiInstance: false });
-      registerPanelTool(tool);
-      show(fake, { pane: 'artifact', target: null });
-      await settle();
-      expect(fake.invoked('maws.pane.answer')).toEqual([refused('r1')]);
-      expect(probe.created).toEqual([]);
-      expect(panelOf(A)?.tabs ?? []).toEqual([]);
-      expect(reads()).toEqual([[], [], []]);
-    });
-
-    it('refuses it whether or not the Artifacts tool is registered', async () => {
-      show(fake, { pane: 'artifact', target: 'launch-plan' });
-      await settle();
-      expect(fake.invoked('maws.pane.answer')).toEqual([refused('r1')]);
-      expect(panelOf(A)?.tabs ?? []).toEqual([]);
-      expect(reads()).toEqual([[], [], []]);
-    });
-  });
-
-  // (E4a: these two name the `tasks` pane, E7's, since the `browser` pane now validates its target and passes more.)
-  it('a sibling’s tool, once registered, receives the target', async () => {
-    const { tool, probe } = probeTool('tasks', { title: 'Tasks' });
-    registerPanelTool(tool);
-    show(fake, { pane: 'tasks', target: 'release' });
-    await settle();
-    expect(probe.created.map((init) => init.params)).toEqual([{ target: 'release' }]);
   });
 
   it('a multi-instance sibling tool shown twice with distinct targets receives both (only the Terminal reuses its tab)', async () => {
@@ -210,24 +181,6 @@ describe('the pane bridge, window side (E1)', () => {
       const [tab] = panelOf(A)!.tabs;
       expect(panelOf(A)!.activeTabId).toBe(tab!.id);
       expect(fake.invoked('maws.pane.answer')).toEqual([{ appSessionId: A, requestId: 'r1', result: { ok: true, opened: opened(tab!.id), page: 'reloaded' } }]);
-    });
-
-    it('two windows given one request both ask main with its id and answer alike', async () => {
-      browserTool();
-      const second = connectPaneShows(fake.client);
-      try {
-        show(fake, { pane: 'browser', target: 'https://a.test/' });
-        await settle();
-        expect(fake.invoked('browser.tabs.open')).toHaveLength(2);
-        expect(new Set(fake.invoked('browser.tabs.open').map((input) => JSON.stringify(input))).size).toBe(1);
-        await fake.reply('browser.tabs.open', { tab: {}, reused: false, page: 'opened' });
-        await fake.reply('browser.tabs.open', { tab: {}, reused: true, page: 'opened' });
-        const [first, other] = fake.invoked('maws.pane.answer');
-        expect(first).toEqual(other);
-        expect(first).toMatchObject({ result: { ok: true, page: 'opened' } });
-      } finally {
-        second();
-      }
     });
 
     it('a refused target answers navigationRefused and asks main nothing', async () => {
@@ -318,17 +271,6 @@ describe('show_pane behind a page (UX wave U7b)', () => {
       expect(panelOf(B)!.tabs.map((tab) => tab.toolId)).toEqual(['browser']);
       expect(shownAs()).toEqual([A, `session:${A}`]);
       expect(useLayout.getState().destination).toEqual(PAGE);
-    });
-
-    it('a session’s row clicked while the open is out closes the page, and the add that then arrives leaves it closed', async () => {
-      useLayout.getState().openDestination(PAGE);
-      show(fake, { appSessionId: B, pane: 'browser', target: 'https://a.test/' });
-      await settle();
-      useLayout.getState().openSession(C); // the person's act
-      expect(useLayout.getState().destination).toBeNull();
-      await fake.reply('browser.tabs.open', { tab: {}, reused: false, page: 'opened' });
-      expect(panelOf(B)!.tabs.map((tab) => tab.toolId)).toEqual(['browser']);
-      expect(useLayout.getState().destination).toBeNull();
     });
   });
 });

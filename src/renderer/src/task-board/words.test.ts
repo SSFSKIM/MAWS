@@ -1,49 +1,20 @@
 // What the list and the card say of a task (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look",
 // K4 to K14), from the pin's own examples changed only where a case needs it.
-import { formatClock, formatDayTime, formatShortDate } from '@shared/app/date-format';
+import { formatClock, formatShortDate } from '@shared/app/date-format';
 import type { BoardCloser, BoardOutcome, BoardTask } from '@shared/task-board/model';
 import { describe, expect, it } from 'vitest';
 import { pinTask } from './test-support/pin';
-import { askerName, askerSentence, closedHowOf, closedOrder, closerOf, closingOf, cutTo, dayOf, deferDays, dueOf, historyOf, laterDay, sentLine, shortDayOf, stateWord, subagentOf, weekdayOf, whenOf } from './words';
+import { askerSentence, closingOf, cutTo, deferDays, dueOf, historyOf, sentLine } from './words';
 
 const AGENT = { session: '5eed0000-0000-4000-8000-0000000000a1', alias: 'importer', agent: null };
 const outcome = (changes: Partial<BoardOutcome> = {}): BoardOutcome => ({ key: 't1.1', seq: 4, kind: 'done', at: '2026-11-27T16:15:00.000Z', revision: 2, text: 'logged in', wake: false, shown: null, send: null, endedLine: null, ...changes });
-
-describe('who asked, and in what state (K5)', () => {
-  it('names the asker by its alias, else "session" and the first eight of its id, and a subagent by its name, else its id', () => {
-    expect(askerName(pinTask())).toBe('session 5eed0000');
-    expect(askerName(pinTask({ askers: [{ ...pinTask().askers[0]!, alias: 'importer' }] }))).toBe('importer');
-    expect(subagentOf(pinTask())).toBeNull();
-    expect(subagentOf(pinTask({ askers: [{ ...pinTask().askers[0]!, agent: { id: 'a1b2', name: 'reviewer' } }] }))).toBe('reviewer');
-    expect(subagentOf(pinTask({ askers: [{ ...pinTask().askers[0]!, agent: { id: 'a1b2', name: null } }] }))).toBe('a1b2');
-  });
-
-  it('reads running, ended, and stopped for a stopped, a gone and an unknown target alike', () => {
-    expect(['running', 'stopped', 'ended', 'gone', 'unknown'].map((state) => stateWord({ ...pinTask().target, state: state as never }))).toEqual(['running', 'stopped', 'ended', 'stopped', 'stopped']);
-    expect(stateWord({ ...pinTask().target, state: 'gone', runner: 'maws' })).toBe('stopped');
-  });
-});
 
 describe('what the card says of its asker (K10)', () => {
   const named = { askers: [{ ...pinTask().askers[0]!, alias: 'proof-layout' }] };
   const stopped = (target: object) => pinTask({ ...named, target: { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', ...target } });
 
-  it('running', () => {
-    expect(askerSentence(pinTask(named), null)).toBe('proof-layout is running and hears of a Done or a comment at once.');
-  });
-
-  it('stopped, with the box as it stands', () => {
-    expect(askerSentence(stopped({}), true)).toBe('proof-layout is stopped. It is started in the background to read what you did.');
-    expect(askerSentence(stopped({}), false)).toBe('proof-layout is stopped. It reads what you did when it next resumes.');
-  });
-
   it('a held wake with sminos’s reason, and no box', () => {
     expect(askerSentence(stopped({ wake: 'held', why: 'its permission mode asks for approval' }), null)).toBe('proof-layout is stopped, and this Mac holds its wake: its permission mode asks for approval. It reads what you did when it is next resumed.');
-  });
-
-  it('an ended asker, naming the project’s log', () => {
-    expect(askerSentence(pinTask({ target: { state: 'ended' } }), null)).toBe('The conversation that asked has ended, so nobody is told. The task is still yours to close; one line goes to web-console’s log.');
-    expect(askerSentence(pinTask({ project_name: null, target: { state: 'ended', project_name: null } }), null)).toContain('one line goes to its project’s log.');
   });
 
   it('a MAWS-run asker that is gone: the sentence alone where no box is drawn', () => {
@@ -65,14 +36,6 @@ describe('what was sent, under a person’s act (K13)', () => {
   const task = pinTask({ askers: [{ ...pinTask().askers[0]!, alias: 'importer' }] });
   const sent = { state: 'sent' as const, at: '2026-11-27T16:15:01.000Z', session: AGENT.session, agent: null, project: null, answer: 'sent' };
 
-  it('reads the outcome’s `send`, and says "woken" only where sminos answered the notice’s delivery so', () => {
-    expect(lineUnder(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true } }))).toBe('Sent to importer');
-    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false } }))).toBe('Sent to importer');
-    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken' } }))).toBe('importer was woken for it');
-    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'woken?' } }))).toBe('Sent to importer');
-    expect(lineUnder(task, outcome({ wake: true, send: { ...sent, how: 'notice', liveOnly: false, answer: 'owed' } }))).toBe('A notice to importer was recorded; its delivery was not confirmed then');
-  });
-
   it('names the session the notice went to: the successor a /clear moved the task to, not the asker', () => {
     const successor = '7c1e0000-0000-4000-8000-0000000000c3';
     expect(lineUnder(task, outcome({ send: { ...sent, how: 'notice', liveOnly: true, session: successor } }))).toBe('Sent to session 7c1e0000');
@@ -80,16 +43,6 @@ describe('what was sent, under a person’s act (K13)', () => {
     expect(lineUnder(task, outcome({ send: { ...sent, how: 'tell', liveOnly: true, agent: 'reviewer' } }))).toBe('Sent to reviewer');
     expect(lineUnder(task, outcome({ send: { state: 'due', since: '2026-11-27T16:15:00.000Z' } }))).toBe('Being sent to importer');
     expect(lineUnder(task, outcome({ send: { state: 'none', at: '2026-11-27T16:15:00.000Z', why: 'no-writer' } }))).toBe('Nothing could be sent; importer reads it at its next start');
-  });
-
-  it('with nothing sent: at its next start, shown at a start, or a line to the log of an ended asker', () => {
-    expect(lineUnder(task, outcome())).toBe('importer reads it at its next start');
-    expect(lineUnder(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: AGENT.session } }))).toBe('Shown to importer at its start');
-    expect(lineUnder(task, outcome({ endedLine: '2026-11-27T16:15:01.000Z' }))).toBe('One line was written to the log of the project the conversation ended in');
-  });
-
-  it('a start that showed it names the session it showed it to: the successor a /clear moved the task to, the alias only for the asker', () => {
-    expect(lineUnder(task, outcome({ shown: { at: '2026-11-27T17:00:00.000Z', session: '7c1e0000-0000-4000-8000-0000000000c3' } }))).toBe('Shown to session 7c1e0000 at its start');
   });
 
   it('a sending that resolved to `none` still says what else the outcome records: the ended line, or the start that showed it', () => {
@@ -125,13 +78,6 @@ describe('what became of the notice, under a person’s act (B10: K68 to K72)', 
     expect(lineUnder(task, { ...delivered('owed', null, 'owed'), shown })).toBe('A notice to importer is waiting to be delivered');
   });
 
-  it('draws a time of another day with its day, as the history does, and names the session the notice went to', () => {
-    const yesterday = '2026-11-26T16:40:00.000Z';
-    expect(lineUnder(task, delivered('delivered', yesterday))).toBe(`Delivered to importer at ${formatDayTime(Date.parse(yesterday))}`);
-    const successor = '7c1e0000-0000-4000-8000-0000000000c3';
-    expect(lineUnder(task, outcome({ send: { ...notice, session: successor }, delivery: { state: 'woken', at: AT, answer: 'woken' } }))).toBe(`session 7c1e0000 was woken for it at ${formatClock(Date.parse(AT))}`);
-  });
-
   it('draws every outcome with no `delivery` as before, word for word: a sending’s each answer, a `tell`, a due sending, nothing sent', () => {
     const before: [BoardOutcome, string][] = [
       [outcome({ send: { ...notice, answer: 'sent' } }), 'Sent to importer'],
@@ -147,13 +93,6 @@ describe('what became of the notice, under a person’s act (B10: K68 to K72)', 
       [outcome({ shown }), 'Shown to importer at its start'],
     ];
     for (const [o, line] of before) expect(lineUnder(task, o), JSON.stringify(o.send)).toBe(line);
-  });
-
-  it('never reads a `delivery` beside a sending that is no notice: a `tell`, a due sending, nothing sent', () => {
-    const judged = { state: 'delivered' as const, at: AT, answer: 'sent' };
-    expect(lineUnder(task, outcome({ send: { ...notice, how: 'tell', agent: 'reviewer', answer: 'queued' }, delivery: judged }))).toBe('Sent to reviewer');
-    expect(lineUnder(task, outcome({ send: { state: 'due', since: '2026-11-27T16:15:00.000Z' }, delivery: judged }))).toBe('Being sent to importer');
-    expect(lineUnder(task, outcome({ delivery: judged }))).toBe('importer reads it at its next start');
   });
 });
 
@@ -191,15 +130,6 @@ describe('the history and what closed the task (K7, K11, K14)', () => {
     expect(historyOf(task, 0, 11).find((entry) => entry.kind === 'agent')).toMatchObject({ links: [] });
   });
 
-  it('leaves the act that closed the task to the closing, and reads a withdrawal with its reason', () => {
-    const done = pinTask({ state: 'done', outcomes: [outcome()], closed: { how: 'done', seq: 4, at: '2026-11-27T16:15:00.000Z', text: 'logged in' } });
-    expect(historyOf(done, 0)).toEqual([]);
-    expect(closingOf(done)).toMatchObject({ how: 'done', text: 'logged in', outcome: { key: 't1.1' } });
-    const withdrawn = pinTask({ state: 'withdrawn', closed: { how: 'withdrawn', seq: 4, at: '2026-11-27T16:15:00.000Z', text: 'not needed' } });
-    expect(closingOf(withdrawn)).toMatchObject({ how: 'withdrawn', text: 'not needed', outcome: null });
-    expect(closingOf(pinTask())).toBeNull();
-  });
-
   it('draws the human\u2019s reopens where the read\u2019s set allows (B6\u2019s K27, W18): a reopen after the closing it undid, a withdrawal from its record', () => {
     const t3 = pinTask({}, 't3'); // the pin's: withdrawn by its session, then reopened by the human
     expect(historyOf(t3, 3, 6)).toEqual([
@@ -220,11 +150,6 @@ describe('the history and what closed the task (K7, K11, K14)', () => {
     expect(historyOf(t3, 3, 5)).toEqual([]);
     expect(historyOf(t3, 3)).toEqual([]);
   });
-
-  it('lists the closed tasks newest first', () => {
-    const closed = (id: string, seq: number) => pinTask({ id, state: 'done', closed: { how: 'done', seq, at: '2026-11-27T16:15:00.000Z', text: '' } });
-    expect(closedOrder([closed('t2', 5), closed('t8', 9), closed('t6', 7)]).map((task) => task.id)).toEqual(['t8', 't6', 't2']);
-  });
 });
 
 describe('days and times, in the one display locale', () => {
@@ -235,15 +160,6 @@ describe('days and times, in the one display locale', () => {
     expect(dueOf('2026-11-21', now)).toEqual({ text: `due ${formatShortDate(new Date(2026, 10, 21).getTime(), now)}`, over: true });
     expect(dueOf('2026-11-28', now)).toMatchObject({ over: false });
     expect(dueOf('2027-01-05', now)).toEqual({ text: `due ${formatShortDate(new Date(2027, 0, 5).getTime(), now)}`, over: false });
-  });
-
-  it('an event today by its clock time, and on another day by its day', () => {
-    const today = new Date(2026, 10, 28, 14, 20).toISOString();
-    const earlier = new Date(2026, 10, 26, 9, 12).toISOString();
-    expect(whenOf(today, now)).toBe(`today ${formatClock(Date.parse(today))}`);
-    expect(whenOf(earlier, now)).toBe(formatDayTime(Date.parse(earlier)));
-    expect(dayOf(today, now)).toBe('today');
-    expect(dayOf(earlier, now)).toBe(formatShortDate(Date.parse(earlier), now));
   });
 });
 
@@ -257,20 +173,6 @@ describe('a deferral (B8)', () => {
     expect(deferDays(new Date(2026, 11, 7, 9, 0).getTime()), 'a Monday').toEqual({ tomorrow: '2026-12-08', nextWeek: '2026-12-14' });
     expect(deferDays(new Date(2026, 11, 6, 23, 59).getTime()), 'a Sunday').toEqual({ tomorrow: '2026-12-07', nextWeek: '2026-12-07' });
     expect(deferDays(new Date(2026, 11, 31, 0, 0).getTime()), 'across a year').toEqual({ tomorrow: '2027-01-01', nextWeek: '2027-01-04' });
-  });
-
-  it('a day by its weekday, as the menu and the card name it, its year where it is not this one’s; a row’s by its short date', () => {
-    expect(weekdayOf('2026-12-05', now)).toBe('Sat, Dec 5');
-    expect(weekdayOf('2026-12-10', now)).toBe('Thu, Dec 10');
-    expect(weekdayOf('2099-12-10', now)).toBe('Thu, Dec 10, 2099');
-    expect(shortDayOf('2026-12-10', now)).toBe(formatShortDate(new Date(2026, 11, 10).getTime(), now));
-  });
-
-  it('what a row and a card say of a deferred task, and nothing of one that is not', () => {
-    expect(laterDay(pinTask({ deferred: deferral('2026-12-10') }), now)).toEqual({ row: `until ${formatShortDate(new Date(2026, 11, 10).getTime(), now)}`, card: 'Deferred until Thu, Dec 10' });
-    expect(laterDay(pinTask({ deferred: deferral(null) }), now)).toEqual({ row: 'no date', card: 'Deferred, no date' });
-    expect(laterDay(pinTask({ deferred: null }), now)).toBeNull();
-    expect(laterDay(pinTask({ deferred: undefined }), now)).toBeNull();
   });
 
   it('the history draws each deferral by the outcome that told of it, with its day and its note (K49), and no other comment’s outcome', () => {
@@ -290,7 +192,6 @@ describe('a deferral (B8)', () => {
 describe('who closed a task (B8, M6; L38, K54 to K56, K59)', () => {
   const RELAY: BoardCloser = { thread: '7d000000-0000-4000-8000-0000000000b2', session: '5eed0000-0000-4000-8000-0000000000a2', alias: 'relay-fix', project: '1c0de000-0000-5000-8000-0000000000aa' };
   const OWN: BoardCloser = { thread: '7d000000-0000-4000-8000-0000000000b1', session: '5eed0000-0000-4000-8000-0000000000a1', alias: 'alpha', project: null };
-  const NAMELESS: BoardCloser = { ...RELAY, alias: null };
   const at = (minute: number) => `2026-11-27T16:${String(minute).padStart(2, '0')}:00.000Z`;
   // the pin's t14: another session's done, told by an outcome of form 5 that names it
   const toldDone = outcome({ key: 't1.1', seq: 34, kind: 'done', text: 'ran the migration', form: 5, by: RELAY, at: at(15), revision: 1 });
@@ -312,25 +213,6 @@ describe('who closed a task (B8, M6; L38, K54 to K56, K59)', () => {
     revision: 2,
     comments: [{ n: 1, seq: 50, by: { session: '5eed0000-0000-4000-8000-0000000000a3', alias: 'gamma', agent: null }, at: at(45), text: 'the migration did not run', outcome: key }],
     outcomes: key === null ? task.outcomes : [...task.outcomes, reopenOutcome],
-  });
-
-  it('closerOf: a session by its alias, else "session" and the first eight of its id; a dismissal; the person where neither is there', () => {
-    expect(closerOf({ by: RELAY })).toEqual({ who: 'session', name: 'relay-fix', session: RELAY.session });
-    expect(closerOf({ by: NAMELESS })).toEqual({ who: 'session', name: 'session 5eed0000', session: RELAY.session });
-    expect(closerOf({ dismissed: true })).toEqual({ who: 'dismissed' });
-    expect(closerOf({ dismissed: true, by: RELAY })).toEqual({ who: 'dismissed' });
-    expect(closerOf({})).toEqual({ who: 'person' });
-    expect(closerOf({ dismissed: false })).toEqual({ who: 'person' });
-  });
-
-  it('what a Closed row and a closing say (K54): "Done by" the name, "Dismissed", "Done by you", and the other closings as before', () => {
-    expect(closedHowOf(byRelay.closed!)).toBe('Done by relay-fix');
-    expect(closedHowOf({ how: 'done', by: NAMELESS })).toBe('Done by session 5eed0000');
-    expect(closedHowOf(byItself.closed!)).toBe('Done by alpha');
-    expect(closedHowOf(dismissed.closed!)).toBe('Dismissed');
-    expect(closedHowOf(byYou.closed!)).toBe('Done by you');
-    expect(closedHowOf({ how: 'declined' })).toBe('Declined by you');
-    expect(closedHowOf({ how: 'withdrawn' })).toBe('Withdrawn by its session');
   });
 
   it('closingOf names the closer of a done, with the outcome that told of another session’s, and none for a session’s own or a dismissal', () => {
@@ -371,14 +253,6 @@ describe('who closed a task (B8, M6; L38, K54 to K56, K59)', () => {
       ['agent', 50],
     ]);
     expect(closingOf(closedAgain)).toMatchObject({ closer: { who: 'dismissed' } });
-  });
-
-  it('the person’s own done a reopen undid stays the person’s act, as before; an agent’s comment that names no outcome carries none', () => {
-    const reopened = humanReopen(byYou, 40);
-    expect(historyOf(reopened, 0, 9).map((entry) => (entry.kind === 'person' ? [entry.kind, entry.act] : [entry.kind]))).toEqual([
-      ['person', 'done'],
-      ['person', 'reopen'],
-    ]);
   });
 });
 

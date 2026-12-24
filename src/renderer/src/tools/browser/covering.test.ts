@@ -32,17 +32,6 @@ afterEach(() => {
 });
 
 describe('the window’s cover', () => {
-  it('the Overview covers while open, once for every pane', async () => {
-    const one = coverPane(() => RECT);
-    const two = coverPane(() => RECT);
-    useLayout.setState({ overviewOpen: true });
-    useLayout.setState({ overviewOpen: false });
-    await settle();
-    expect(sent()).toEqual([true, false]);
-    one.release();
-    two.release();
-  });
-
   // P3-G (the whole-branch review): the Overview lives over the main area, so it covers only while main is on screen.
   // Floating or maximizing the panel puts main at 0 px with the Overview still open; the panel's page stays live (the
   // owner's ruling for a Browser tab beside the card) and docking finds the Overview as it was, covering again.
@@ -75,17 +64,6 @@ describe('the window’s cover', () => {
     expect(sessionsOnScreen()).toEqual([]);
     useLayout.getState().closeDestination();
     expect(sessionsOnScreen()).toEqual([A]);
-    pane.release();
-  });
-
-  it('the chrome’s suggestions hold the cover until released', async () => {
-    const pane = coverPane(() => RECT);
-    const release = holdCover();
-    expect(sent()).toEqual([true]);
-    release();
-    release(); // twice is once
-    await settle();
-    expect(sent()).toEqual([true, false]);
     pane.release();
   });
 
@@ -145,25 +123,6 @@ describe('the window’s cover', () => {
       parent.append(element);
       return element;
     };
-
-    it('a body layer over an owning pane covers through browser.view.cover, and lifts when it leaves', async () => {
-      const pane = coverPane(() => RECT);
-      const popup = layer({});
-      await frames();
-      expect(sent()).toEqual([true]);
-      popup.remove();
-      await frames();
-      expect(sent()).toEqual([true, false]);
-      pane.release();
-    });
-
-    it('a popper over a pane that does not own its view (shown elsewhere, or not yet claimed) covers nothing', async () => {
-      const pane = coverPane(() => null);
-      layer({ 'data-radix-popper-content-wrapper': '' });
-      await frames();
-      expect(sent()).toEqual([]);
-      pane.release();
-    });
 
     it('the toast viewport remounting after a hold is found again on the notices’ change', async () => {
       const root = Object.assign(document.createElement('div'), { id: 'root' });

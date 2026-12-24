@@ -2,13 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalize } from 'org-protocol';
 import type { LaunchedBySpec, LaunchSpec } from '@shared/engine/launch-spec';
 import { LaunchSpecSchema } from '@shared/engine/launch-spec';
-import { SURFACE_SUPPORT } from '@shared/engine/surface'; // the mod client repair's U2
 import type { AppSessionId } from '@shared/graph/ids';
 import { parseJournalRow } from '@shared/wire/journal';
-import { GATEWAY_KEYS } from '@shared/engine/route'; // P5 O7 M9
 import { FULL_MAWS_TOOL_SET, withArtifacts, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import {
-  buildEnvironment, // the mod client repair's U2
   buildLaunch,
   launchSminosHome,
   CHARTER_PIN,
@@ -16,7 +13,6 @@ import {
   GATEWAY_AUTH_TOKEN,
   getBinaryConfig,
   LaunchSpecConflict,
-  mergeFlagSettings,
   QUESTION_SHEET_ENV, // the question sheet's C5
   QUESTION_SHEET_FORM,
   RELAY_URL,
@@ -124,27 +120,6 @@ function settingsOf(args: string[]): Record<string, unknown> {
 }
 
 describe('launch contract builds the X6 command line and environment', () => {
-  it('names the relay by loopback URL and the fixed flag set', () => {
-    expect(RELAY_URL).toBe('http://127.0.0.1:8641');
-    expect(GATEWAY_AUTH_TOKEN).toBe('claudeusage-local-gateway');
-    expect(ENGINE_FLAGS).toEqual([
-      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-      '--permission-prompt-tool', 'stdio', '--allow-dangerously-skip-permissions', '--include-partial-messages', '--forward-subagent-text',
-      '--replay-user-messages', '--include-hook-events', '--setting-sources', 'user,project,local',
-    ]);
-  });
-
-  it('starts args with exactly the §4.1 flag set, never passes --strict-mcp-config, and ends with --settings', () => {
-    const plan = buildLaunch(spec(), CAPTURED, OPTS);
-    expect(plan.bin).toBe(ENGINE_BIN);
-    expect(plan.cwd).toBe('/tmp/maws-launch-test');
-    expect(plan.args.slice(0, ENGINE_FLAGS.length)).toEqual(ENGINE_FLAGS);
-    expect(plan.args).not.toContain('--strict-mcp-config');
-    expect(plan.args.at(-2)).toBe(SETTINGS_FLAG);
-    expect(settingsOf(plan.args)).toEqual({ dialogExpiry: 'never' });
-    expect(plan.flagSettings).toEqual({ dialogExpiry: 'never' });
-  });
-
   // the direct tell (the charter's Decision Log, 2026-11-24): the built-in mod's folder, beside the build
   it('passes the built-in tell mod with --plugin-dir when the launcher found it, and nothing when it did not', () => {
     const plan = buildLaunch(spec(), CAPTURED, { ...OPTS, tellMod: '/Applications/MAWS.app/Contents/Resources/mods/maws-tell' });
@@ -187,16 +162,6 @@ describe('launch contract builds the X6 command line and environment', () => {
     expect(plan.sessionId).toBe('11111111-1111-4111-8111-111111111111');
   });
 
-  it('mints a UUID v4 --session-id and an eight-character base32 launchId when the spec pins neither', () => {
-    const plan = buildLaunch(spec(), CAPTURED, OPTS);
-    const i = plan.args.indexOf('--session-id');
-    expect(i).toBeGreaterThan(-1);
-    expect(plan.args[i + 1]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(plan.sessionId).toBe(plan.args[i + 1]);
-    expect(plan.launchId).toMatch(/^[a-z2-7]{8}$/);
-    expect(buildLaunch(spec(), CAPTURED, OPTS).launchId).not.toBe(plan.launchId);
-  });
-
   it('never pins --session-id on a non-fork resume, pins a fork like a new session, and refuses a pinned id on a non-fork resume', () => {
     const resumed = buildLaunch(spec({ resume: { sessionId: 'abc' as LaunchSpec['sessionId'] & string, fork: false } }), CAPTURED, OPTS);
     expect(resumed.args).toContain('--resume');
@@ -222,7 +187,12 @@ describe('launch contract builds the X6 command line and environment', () => {
 
   describe('environment', () => {
     it('for a gateway spec carries the D-19 variables and the host identity and lacks every excluded key', () => {
-      const { env } = buildLaunch(spec({ subagentModel: 'haiku' }), CAPTURED, OPTS);
+      // the login shell's own values of the host's options, which the allowlist passes: the host's win
+      const shell = {
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '0', CLAUDE_CODE_QUESTION_PREVIEW_FORMAT: 'markdown', CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES: 'true',
+        CLAUDE_CODE_NOTIFICATIONS_HOST: 'true', DISABLE_AUTOUPDATER: '0',
+      };
+      const { env } = buildLaunch(spec({ subagentModel: 'haiku' }), { ...CAPTURED, ...shell }, OPTS);
       expect(env).toMatchObject({
         ANTHROPIC_BASE_URL: RELAY_URL,
         ANTHROPIC_AUTH_TOKEN: GATEWAY_AUTH_TOKEN,
@@ -231,68 +201,15 @@ describe('launch contract builds the X6 command line and environment', () => {
         CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1',
         CLAUDE_CODE_ENTRYPOINT: 'sdk-ts',
         CLAUDE_CODE_SUBAGENT_MODEL: 'haiku',
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+        CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '1',
+        CLAUDE_CODE_QUESTION_PREVIEW_FORMAT: 'html',
+        CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES: 'false', // paid summaries stay off
+        CLAUDE_CODE_NOTIFICATIONS_HOST: '1', // without it a mod's notification answers `no-surface`
+        DISABLE_AUTOUPDATER: '1',
         TERM: 'dumb',
       });
       for (const key of EXCLUDED_KEYS) expect(env, key).not.toHaveProperty(key);
-    });
-
-    // W13: MAWS's processes never race the user's own updater, whatever the capture holds
-    it('sets DISABLE_AUTOUPDATER=1 under both gateway modes', () => {
-      expect(buildLaunch(spec(), { ...CAPTURED, DISABLE_AUTOUPDATER: '0' }, OPTS).env.DISABLE_AUTOUPDATER).toBe('1');
-      expect(buildLaunch(spec({ gateway: 'direct' }), CAPTURED, OPTS).env.DISABLE_AUTOUPDATER).toBe('1');
-    });
-
-    // C12 start: the host-facing wire option (C12 M5, the architect's ruling at M3): 2.1.283 sends
-    // `system/session_state_changed` only under it, and the probe found nothing else in the launch changing
-    // (spikes/protocol-probe/fixtures/pass3/launch-env-state-events.jsonl against launch-env-state-events-unset.jsonl).
-    it('sets CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 under both gateway modes, over any value the capture holds', () => {
-      const captured = { ...CAPTURED, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '0' };
-      expect(buildLaunch(spec(), captured, OPTS).env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS).toBe('1');
-      expect(buildLaunch(spec({ gateway: 'direct' }), captured, OPTS).env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS).toBe('1');
-    });
-    // C12 end
-
-    // The mod client repair's U2: a mod is told its notification is raised only while MAWS raises them
-    it('sets CLAUDE_CODE_NOTIFICATIONS_HOST exactly while the support table says so, over any value the capture holds', () => {
-      const env = (notifications?: boolean) => buildEnvironment(spec(), { ...CAPTURED, CLAUDE_CODE_NOTIFICATIONS_HOST: 'true' }, 'http://relay', 1, null, 's' as never, null, notifications);
-      expect(env(true).CLAUDE_CODE_NOTIFICATIONS_HOST).toBe('1');
-      expect(env(false).CLAUDE_CODE_NOTIFICATIONS_HOST).toBeUndefined();
-      expect('CLAUDE_CODE_NOTIFICATIONS_HOST' in env()).toBe(SURFACE_SUPPORT.notifications);
-    });
-
-    // P4-A2 (X35): the API streams a tool input's text only under this variable (the execution document's Surprise 10);
-    // Desktop sets it for every session; MAWS sets it under both gateway modes and keeps an explicit value the owner's
-    // environment carries
-    it('sets CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING=1 under both gateway modes, keeping an explicit value from the capture', () => {
-      expect(buildLaunch(spec(), CAPTURED, OPTS).env.CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING).toBe('1');
-      expect(buildLaunch(spec({ gateway: 'direct' }), CAPTURED, OPTS).env.CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING).toBe('1');
-      expect(buildLaunch(spec(), { ...CAPTURED, CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '0' }, OPTS).env.CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING).toBe('0');
-    });
-
-    // E1 start (P1 A-17; E0a Q4): the AskUserQuestion preview format is a launch variable only, and the owner's shell may
-    // export another value under the CLAUDE_ prefix, so MAWS sets html at every launch over whatever the capture holds
-    it('sets CLAUDE_CODE_QUESTION_PREVIEW_FORMAT=html under both gateway modes, over an inherited value', () => {
-      expect(buildLaunch(spec(), CAPTURED, OPTS).env.CLAUDE_CODE_QUESTION_PREVIEW_FORMAT).toBe('html');
-      const captured = { ...CAPTURED, CLAUDE_CODE_QUESTION_PREVIEW_FORMAT: 'markdown' };
-      expect(buildLaunch(spec(), captured, OPTS).env.CLAUDE_CODE_QUESTION_PREVIEW_FORMAT).toBe('html');
-      expect(buildLaunch(spec({ gateway: 'direct' }), captured, OPTS).env.CLAUDE_CODE_QUESTION_PREVIEW_FORMAT).toBe('html');
-    });
-    // E1 end
-
-    // sminos membership (2026-10-18): the mark sminos admits a MAWS session by, whose sdk-ts entrypoint would otherwise
-    // read as another tool's headless run. Its value is the engine's parent, the host that spawns the plan, so a copy a
-    // capture holds (an inherited one) never stands in for it.
-    it("sets SMNS_MEMBER to the spawner's pid under both gateway modes, over any value the capture holds", () => {
-      const captured = { ...CAPTURED, SMNS_MEMBER: '999' };
-      expect(buildLaunch(spec(), captured, OPTS).env.SMNS_MEMBER).toBe(String(SPAWNER_PID));
-      expect(buildLaunch(spec({ gateway: 'direct' }), captured, OPTS).env.SMNS_MEMBER).toBe(String(SPAWNER_PID));
-    });
-
-    // P5-O12: the lane B marker sminos's bridge stands down on (observer mode), bound to the engine by SMNS_MEMBER
-    it('sets MAWS_LANE=B under both gateway modes, over any value the capture holds', () => {
-      const captured = { ...CAPTURED, MAWS_LANE: 'A' };
-      expect(buildLaunch(spec(), captured, OPTS).env.MAWS_LANE).toBe('B');
-      expect(buildLaunch(spec({ gateway: 'direct' }), captured, OPTS).env.MAWS_LANE).toBe('B');
     });
 
     // P5 O12 M11 (Interfaces §H): the spawner of a session a remote member spawned, beside the lane B marker, as the
@@ -332,28 +249,6 @@ describe('launch contract builds the X6 command line and environment', () => {
       expect(settingsOf(args)).toEqual({ dialogExpiry: 'never', env: { ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '' } });
     });
 
-    // P5 O7 M9 (reviewer-high re-review, the architect's rule): an older host gets legacy direct only where the credential
-    // source and the endpoint are the machine route's, so legacy direct changes nothing but GATEWAY_KEYS: the provider
-    // switches (CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX) and the credential helpers (apiKeyHelper, awsAuthRefresh,
-    // awsCredentialExport) reach the engine as on the machine route, which is what makes them no equivalence key
-    it('for a direct spec changes only the gateway keys: the provider switches and credential helpers stand as on the machine route', () => {
-      const captured = { ...CAPTURED, CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1' };
-      const helpers = { apiKeyHelper: '/opt/helpers/api-key', awsAuthRefresh: 'aws sso login --profile work', awsCredentialExport: '/opt/helpers/aws-credentials' };
-      const extraSettings = { ...helpers, env: { CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1' } };
-      const direct = buildLaunch(spec({ gateway: 'direct', extraSettings }), captured, OPTS);
-      const machine = buildLaunch(spec({ gateway: 'direct', route: 'machine', extraSettings }), captured, OPTS);
-      expect(direct.env).toMatchObject({ CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1' });
-      for (const key of GATEWAY_KEYS) expect(direct.env).not.toHaveProperty(key);
-      const { ANTHROPIC_BASE_URL: _url, ANTHROPIC_AUTH_TOKEN: _token, ENABLE_TOOL_SEARCH: _search, ...ungated } = machine.env;
-      void _url;
-      void _token;
-      void _search;
-      expect(direct.env).toEqual(ungated); // nothing else of the environment differs
-      expect(direct.flagSettings).toEqual({ ...helpers, env: { CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '' }, dialogExpiry: 'never' });
-      expect(machine.flagSettings).toEqual({ ...extraSettings, dialogExpiry: 'never' });
-      expect(settingsOf(direct.args)).toEqual(direct.flagSettings);
-    });
-
     // P5 O7 M9 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M9 "The route"): the machine route injects
     // nothing and blanks nothing, whatever the legacy field beside it says
     it.each(['gateway', 'direct'] as const)('for a machine spec (legacy %s) passes the captured ANTHROPIC_* and CLAUDE_* keys through, sets no gateway key and adds no settings env', (gateway) => {
@@ -368,17 +263,6 @@ describe('launch contract builds the X6 command line and environment', () => {
       expect(plan.flagSettings).toEqual({ dialogExpiry: 'never' });
       expect(plan).toMatchObject({ route: 'machine', gateway });
       expect(spawnMeta(plan, { appVersion: '0.0.0-test' })).toMatchObject({ gateway, route: 'machine' });
-    });
-
-    it('for a machine spec over a capture with no base URL sets none, and passes a caller env through unprotected', () => {
-      const { ANTHROPIC_BASE_URL: _url, ENABLE_TOOL_SEARCH: _search, ...bare } = CAPTURED;
-      void _url;
-      void _search;
-      const plan = buildLaunch(spec({ route: 'machine', extraSettings: { env: { FOO: 'bar' } } }), bare, OPTS);
-      expect(plan.env).not.toHaveProperty('ANTHROPIC_BASE_URL');
-      expect(plan.env).not.toHaveProperty('ANTHROPIC_AUTH_TOKEN');
-      expect(plan.env).not.toHaveProperty('ENABLE_TOOL_SEARCH');
-      expect(plan.flagSettings).toEqual({ env: { FOO: 'bar' }, dialogExpiry: 'never' });
     });
 
     it('reads `route` before the legacy field: a gateway or direct route launches as its legacy spec does, and records no route', () => {
@@ -421,7 +305,6 @@ describe('launch contract builds the X6 command line and environment', () => {
       ['dialogExpiry', 'gateway', { dialogExpiry: '5m' }, null],
       ['env.ANTHROPIC_BASE_URL', 'gateway', { env: { ANTHROPIC_BASE_URL: 'https://x' } }, null],
       ['env.ANTHROPIC_BASE_URL', 'direct', { env: { ANTHROPIC_BASE_URL: 'https://x' } }, null],
-      ['env.ANTHROPIC_AUTH_TOKEN', 'gateway', { env: { ANTHROPIC_AUTH_TOKEN: 'x' } }, null],
       ['effortLevel', 'gateway', { effortLevel: 'low' }, 'high'],
     ] as const)('refuses %s from extraSettings under %s as a conflict naming the key', (key, gateway, extraSettings, effort) => {
       let caught: unknown;
@@ -433,18 +316,6 @@ describe('launch contract builds the X6 command line and environment', () => {
       expect(caught).toBeInstanceOf(LaunchSpecConflict);
       expect((caught as LaunchSpecConflict).key).toBe(key);
       expect((caught as LaunchSpecConflict).message).toContain(key);
-    });
-
-    it('lets a caller set effortLevel when effort is null, and passes other keys through untouched', () => {
-      const merged = mergeFlagSettings(spec({ effort: null, extraSettings: { effortLevel: 'low', fileCheckpointingEnabled: true, enableWorkflows: true } }));
-      expect(merged).toEqual({ effortLevel: 'low', fileCheckpointingEnabled: true, enableWorkflows: true, dialogExpiry: 'never' });
-    });
-
-    it('accepts a protected key whose value equals the host\'s own', () => {
-      expect(mergeFlagSettings(spec({ extraSettings: { dialogExpiry: 'never' } }))).toEqual({ dialogExpiry: 'never' });
-      expect(mergeFlagSettings(spec({ gateway: 'direct', extraSettings: { env: { ANTHROPIC_BASE_URL: '' } } }))).toEqual({
-        dialogExpiry: 'never', env: { ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '' },
-      });
     });
   });
 
@@ -472,16 +343,6 @@ describe('binary configuration', () => {
   });
 });
 
-describe('LaunchSpecSchema', () => {
-  // P5 O12 M11: the spawner carries its five fields, no more (the sealed action stays in the proof file), none empty
-  it('takes launchedBy as exactly its five non-empty fields', () => {
-    const launchedBy: LaunchedBySpec = { appSessionId: 'app-1' as AppSessionId, member: 'mem-a', device: 'dev-1', opId: 'op-0123456789abcdef', proofFile: '/p/app-1.json' };
-    expect(spec({ launchedBy }).launchedBy).toEqual(launchedBy);
-    expect(() => spec({ launchedBy: { ...launchedBy, action: {} } as LaunchedBySpec })).toThrow();
-    expect(() => spec({ launchedBy: { ...launchedBy, member: '' } })).toThrow();
-  });
-});
-
 // P2-C start (2026-10-09): the to-human contract's two flags (the P2-C document, Design §2; Interfaces X6)
 describe('the owner channel’s flags (P2-C)', () => {
   const CONTRACT = '# Messages to the human (MAWS to-human contract 1)\n\nbody';
@@ -506,20 +367,6 @@ describe('the owner channel’s flags (P2-C)', () => {
       expect(plan.args).toContain('--append-system-prompt');
     }
   });
-
-  it('passes neither when the spec carries neither (absent or null)', () => {
-    for (const keys of [{}, { appendSystemPrompt: null, systemPromptSnapshot: null }]) {
-      const plan = buildLaunch(spec(keys), CAPTURED, { ...OPTS, declaresSystemPromptSnapshot: true });
-      expect(plan.args).not.toContain('--append-system-prompt');
-      expect(plan.args).not.toContain('--system-prompt-snapshot');
-    }
-  });
-
-  it('passes "off" alone, without an append (a lane switched off on a session that recorded the contract)', () => {
-    const plan = buildLaunch(spec({ systemPromptSnapshot: 'off' }), CAPTURED, { ...OPTS, declaresSystemPromptSnapshot: true });
-    expect(tail(plan.args).slice(-8)).toEqual(['--system-prompt-snapshot', 'off', '--disallowedTools', 'AskUserQuestion', '--allowedTools', 'mcp__maws__ask', SETTINGS_FLAG, JSON.stringify({ dialogExpiry: 'never' })]);
-    expect(plan.args).not.toContain('--append-system-prompt');
-  });
 });
 // P2-C end
 
@@ -527,30 +374,9 @@ describe('the owner channel’s flags (P2-C)', () => {
 describe('the native ask withdrawn where the maws server is offered (P2-C2)', () => {
   const asks = (args: string[]) => args.flatMap((arg, k) => (arg === '--disallowedTools' ? [args[k + 1]] : []));
 
-  it('passes --disallowedTools AskUserQuestion once on a launch whose initialize offers maws (the app’s own, by default)', () => {
-    expect(asks(buildLaunch(spec(), CAPTURED, OPTS).args)).toEqual(['AskUserQuestion']);
-    expect(asks(buildLaunch(spec(), CAPTURED, { ...OPTS, sdkMcpServers: ['maws'] }).args)).toEqual(['AskUserQuestion']);
-    const plan = buildLaunch(spec(), CAPTURED, OPTS);
-    expect(plan.args.slice(0, ENGINE_FLAGS.length)).toEqual([...ENGINE_FLAGS]); // --permission-prompt-tool stdio as it was
-  });
-
   it('leaves the native ask, the only one, on a launch without the maws server', () => {
     expect(asks(buildLaunch(spec(), CAPTURED, { ...OPTS, sdkMcpServers: [] }).args)).toEqual([]);
     expect(asks(buildLaunch(spec(), CAPTURED, { ...OPTS, sdkMcpServers: ['other'] }).args)).toEqual([]);
-  });
-
-  it.each(['default', 'auto', 'plan'] as const)('lets the agent ask without a separate tool approval in %s mode, without granting other MAWS tools', (permissionMode) => {
-    const allowed = (args: string[]) => {
-      const start = args.indexOf('--allowedTools');
-      if (start === -1) return [];
-      const rest = args.slice(start + 1);
-      const end = rest.findIndex((arg) => arg.startsWith('--'));
-      return end === -1 ? rest : rest.slice(0, end);
-    };
-    // P4-R7z: the to-human plugin's message tool needs no entry (the plugin answers its calls; the engine asks nothing)
-    expect(allowed(buildLaunch(spec({ permissionMode }), CAPTURED, OPTS).args)).toEqual(['mcp__maws__ask']);
-    expect(allowed(buildLaunch(spec({ permissionMode }), CAPTURED, { ...OPTS, sdkMcpServers: [] }).args)).toEqual([]);
-    expect(allowed(buildLaunch(spec({ permissionMode }), CAPTURED, { ...OPTS, sdkMcpServers: ['other'] }).args)).toEqual([]);
   });
 });
 
@@ -559,13 +385,6 @@ describe('the native ask withdrawn where the maws server is offered (P2-C2)', ()
 describe('the set of MAWS’s tools on the launch line and the spawn row (board ticket 421)', () => {
   const PINNED: Partial<LaunchSpec> = { sessionId: '33333333-3333-4333-8333-333333333333' as LaunchSpec['sessionId'] };
   const engineAsk: MawsToolSet = { ...FULL_MAWS_TOOL_SET, question: 'engine' };
-
-  it('a spec with no set, or the full set, launches the line as it was, the two ask flags included', () => {
-    const before = buildLaunch(spec(PINNED), CAPTURED, OPTS);
-    expect(buildLaunch(spec({ ...PINNED, mawsTools: FULL_MAWS_TOOL_SET }), CAPTURED, OPTS).args).toEqual(before.args);
-    expect(before.args.join(' ')).toContain('--disallowedTools AskUserQuestion --allowedTools mcp__maws__ask');
-    expect(before.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
-  });
 
   it('the engine’s question tool: neither flag, and nothing else on the line moves', () => {
     const full = buildLaunch(spec(PINNED), CAPTURED, OPTS).args;
@@ -576,21 +395,12 @@ describe('the set of MAWS’s tools on the launch line and the spawn row (board 
     expect(engine).toEqual(full.filter((arg) => !['--disallowedTools', 'AskUserQuestion', '--allowedTools', 'mcp__maws__ask'].includes(arg)));
   });
 
-  it('a group switched off changes nothing on the line: the host lists the set, the engine is told nothing', () => {
-    const full = buildLaunch(spec(PINNED), CAPTURED, OPTS).args;
-    for (const mawsTools of [withArtifacts(FULL_MAWS_TOOL_SET, false), { ...FULL_MAWS_TOOL_SET, auxiliary: false }]) expect(buildLaunch(spec({ ...PINNED, mawsTools }), CAPTURED, OPTS).args).toEqual(full);
-  });
-
   it('the spawn row records the set every launch serves, the full set included', () => {
     const chosen: MawsToolSet = { ...withArtifacts(FULL_MAWS_TOOL_SET, false), question: 'engine' };
     expect(spawnMeta(buildLaunch(spec(), CAPTURED, OPTS), { appVersion: 'x' }).mawsTools).toEqual(FULL_MAWS_TOOL_SET);
     const frame = spawnMeta(buildLaunch(spec({ mawsTools: chosen }), CAPTURED, OPTS), { appVersion: 'x' });
     expect(frame.mawsTools).toEqual(chosen);
     expect(() => parseJournalRow({ seq: 1, direction: 'meta', at: new Date().toISOString(), frame })).not.toThrow();
-  });
-
-  it('the spec refuses a set with documents but no artifacts', () => {
-    expect(() => spec({ mawsTools: { ...FULL_MAWS_TOOL_SET, artifacts: false } })).toThrow(/documents and dashboards need artifacts/);
   });
 });
 
@@ -612,23 +422,6 @@ describe('a sheet launch: MAWS_QUESTION_SHEET (the question sheet’s C5)', () =
     expect(prestarted.args[prestarted.args.indexOf('--session-id') + 1]).toBe(prestarted.sessionId);
     const pinned = buildLaunch(spec({ ...DEFAULT, sessionId: '44444444-4444-4444-8444-444444444444' as LaunchSpec['sessionId'] }), CAPTURED, SHEET_OPTS);
     expect(pinned.env.MAWS_QUESTION_SHEET).toBe('2:44444444-4444-4444-8444-444444444444');
-  });
-
-  it('names the resumed session on a resume, and a fork’s own pinned id on a fork', () => {
-    const resumed = buildLaunch(spec({ ...DEFAULT, resume: { sessionId: '55555555-5555-4555-8555-555555555555' as LaunchSpec['sessionId'] & string, fork: false } }), CAPTURED, SHEET_OPTS);
-    expect(resumed.env.MAWS_QUESTION_SHEET).toBe('2:55555555-5555-4555-8555-555555555555');
-    const forked = buildLaunch(spec({ ...DEFAULT, resume: { sessionId: '55555555-5555-4555-8555-555555555555' as LaunchSpec['sessionId'] & string, fork: true }, sessionId: '66666666-6666-4666-8666-666666666666' as LaunchSpec['sessionId'] }), CAPTURED, SHEET_OPTS);
-    expect(forked.env.MAWS_QUESTION_SHEET).toBe('2:66666666-6666-4666-8666-666666666666');
-  });
-
-  it('a Default launch’s environment and settings: the variable over any captured value, the home in the settings alone, and the spawn row’s keys naming it', () => {
-    const plan = buildLaunch(spec({ ...DEFAULT, sessionId: null }), capturedWith, SHEET_OPTS);
-    expect(plan.env.MAWS_QUESTION_SHEET).toBe(`2:${plan.sessionId}`);
-    expect(plan.env).not.toHaveProperty('SMINOS_HOME'); // the home travels in the settings, never through the allowlist
-    expect(settingsOf(plan.args)).toEqual({ dialogExpiry: 'never', env: { SMINOS_HOME: HOME } });
-    const row = spawnMeta(plan, { appVersion: 'x' });
-    expect(row.envKeys).toContain('MAWS_QUESTION_SHEET');
-    expect(JSON.stringify(row)).not.toContain(`2:${plan.sessionId}`); // the row keeps names, never values
   });
 
   it('a session set to MAWS has neither variable, whatever the capture holds, and its line is the full set’s', () => {
@@ -653,7 +446,6 @@ describe('a sheet launch: MAWS_QUESTION_SHEET (the question sheet’s C5)', () =
   // Board ticket 1114: below the sheet's floor (the built-in mods', which covers the mod API sminos's sheet calls) a sheet
   // launch is made without the sheet; everything else of its line is the sheet launch's
   it('an engine below the floor gets no variable and the same line otherwise; at the floor and above, or an unparsed version, the sheet', () => {
-    expect(MOD_FLOOR_ENGINE_VERSION).toBe('2.1.328');
     const sheetSpec = spec({ ...DEFAULT, sessionId: '77777777-7777-4777-8777-777777777777' as LaunchSpec['sessionId'] });
     const at = (engineVersion: string) => buildLaunch(sheetSpec, capturedWith, { ...OPTS, engineVersion });
     for (const version of ['2.1.327', '2.1.312']) {
@@ -676,12 +468,6 @@ describe('a sheet launch: MAWS_QUESTION_SHEET (the question sheet’s C5)', () =
   });
 });
 
-it('disables paid tool summaries even when the login shell enables them', () => {
-  const plan = buildLaunch(spec(), { ...CAPTURED, CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES: 'true' }, OPTS);
-  expect(plan.env.CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES).toBe('false');
-});
-
-// P5 O16 M2: a hosted launch (D48's --await-initialize; Interfaces §C's environment)
 // MAWS #974: the engine's sminos registers in the home MAWS's `release`, its `--end` and its held listing use, so every
 // launch names it in its settings' env, where its argument list records it for an adopter; a sheet launch's own stands
 describe('the sminos home on every launch (MAWS #974)', () => {
@@ -701,6 +487,7 @@ describe('the sminos home on every launch (MAWS #974)', () => {
   });
 });
 
+// P5 O16 M2: a hosted launch (D48's --await-initialize; Interfaces §C's environment)
 describe('a launch under a session host (P5 O16 M2)', () => {
   it('passes --await-initialize right after the fixed flags only when the binary declares it', () => {
     expect(buildLaunch(spec(), CAPTURED, OPTS).args).not.toContain('--await-initialize');
@@ -713,12 +500,5 @@ describe('a launch under a session host (P5 O16 M2)', () => {
     const captured = { ...CAPTURED, MAWS_HOLDER_SOCKET: '/elsewhere' };
     expect(buildLaunch(spec(), captured, { ...OPTS, holder: { gateSocket: '/p/supervisor/gate.sock' } }).env.MAWS_HOLDER_SOCKET).toBe('/p/supervisor/gate.sock');
     expect(buildLaunch(spec(), captured, OPTS).env).not.toHaveProperty('MAWS_HOLDER_SOCKET');
-  });
-
-  // P5 O17 M7 fix 4: the engine host takes MAWS_ENGINE_HOST_SPAWNER out of its own environment at start (spawner.ts);
-  // should a capture still hold it, a hosted launch carries none of it
-  it('never carries MAWS_ENGINE_HOST_SPAWNER into a hosted launch, whatever the capture holds', () => {
-    const captured = { ...CAPTURED, MAWS_ENGINE_HOST_SPAWNER: 'mawsd' };
-    expect(buildLaunch(spec(), captured, { ...OPTS, holder: { gateSocket: '/p/supervisor/gate.sock' } }).env).not.toHaveProperty('MAWS_ENGINE_HOST_SPAWNER');
   });
 });

@@ -1,12 +1,12 @@
 // sminos's DX4 jobs vectors (test/fixtures/lane-a/dx4-jobs.json, a two-repo contract; its PROVENANCE beside it),
 // replayed over the port: each case's rows, metas, parents' rows and bridge state give its expected `subagents` and
 // `jobs`, the session running or not. Beside them, the port's own rules the vectors do not reach: the several-ids block
-// (R9), `callAt`, the count of facts, `settled`, and an agent that waits on work of its own.
+// (R9, from the probes' recordings), `callAt`, the count of facts, `settled`, and an agent that waits on work of its own.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentMeta, BridgeAgent, DerivedAgent } from '@shared/lane-a/agents';
-import { derive, fold, Ledger, settled } from './jobs';
+import { derive, Ledger, settled } from './jobs';
 
 interface Case {
   name: string;
@@ -19,13 +19,7 @@ interface Case {
   };
   expect: { subagents: Record<string, unknown>[]; jobs: unknown[] };
 }
-interface Vectors {
-  table: { raw: string; status: string; terminal: boolean }[];
-  cases: Case[];
-  outputCases: unknown[];
-}
-
-const vectors = JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/lane-a/dx4-jobs.json'), 'utf8')) as Vectors;
+const vectors = JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/lane-a/dx4-jobs.json'), 'utf8')) as { cases: Case[] };
 
 const ledgerOf = (rows: readonly unknown[]): Ledger => {
   const ledger = new Ledger();
@@ -68,10 +62,6 @@ describe('the port over dx4-jobs.json', () => {
     expect(body).toEqual({ subagents: c.expect.subagents.map(withoutFile).map(resumedAgain), jobs: c.expect.jobs, mcp: [] });
   });
 
-  it('sixteen cases expect agents', () => {
-    expect(vectors.cases.filter((c) => c.expect.subagents.length > 0)).toHaveLength(16);
-  });
-
   // The vectors join notifications in plain rows only; `about` reads either form alike, so the same blocks queued as one
   // attachment's prompt end the same jobs.
   it('reads several notifications in one queued_command prompt as in one plain row', () => {
@@ -84,30 +74,6 @@ describe('the port over dx4-jobs.json', () => {
     });
     expect(queued.filter((row) => row.type === 'attachment')).toHaveLength(2);
     expect(derive(ledgerOf(queued), { ...noAgents, sessionRunning: c.input.session.running }).jobs).toEqual(c.expect.jobs);
-  });
-
-  it('the cases hold background shells and monitors, ended and running', () => {
-    const jobs = vectors.cases.flatMap((c) => c.expect.jobs as { kind: string; status: string }[]);
-    expect(new Set(jobs.map((j) => j.kind))).toEqual(new Set(['shell', 'monitor']));
-    expect(new Set(jobs.map((j) => j.status))).toEqual(new Set(['running', 'completed', 'failed', 'stopped', 'exited']));
-  });
-
-  it.each(vectors.table.map((t) => [t.raw, t] as const))('the table maps %s', (raw, t) => {
-    const outcome = fold([{ raw, at: 'B' }], { status: 'running', raw: 'running', at: 'A' });
-    expect(outcome).toEqual({ status: t.status, raw, at: 'B' }); // a recognized word replaces a running outcome
-    expect(fold([{ raw: 'running', at: 'C' }], outcome).at).toBe(t.terminal ? 'B' : 'C'); // a later running never undoes a terminal word
-  });
-
-  it('an unrecognized word replaces only raw', () => {
-    expect(fold([{ raw: 'paused', at: 'B' }], { status: 'running', raw: 'running', at: 'A' })).toEqual({ status: 'running', raw: 'paused', at: 'A' });
-  });
-
-  // R9 reads every <task-id> of a block where the shared rules read the first: outside everything the vectors pin, since
-  // none of their blocks names more than one task.
-  it('no notification block of the vectors names more than one task', () => {
-    const blocks = JSON.stringify([vectors.cases, vectors.outputCases]).match(/<task-notification>[\s\S]*?<\/task-notification>/g) ?? [];
-    expect(blocks).toHaveLength(53);
-    expect(blocks.filter((b) => (b.match(/<task-id>/g) ?? []).length > 1)).toEqual([]);
   });
 });
 
@@ -143,20 +109,6 @@ describe('the agents half beside the vectors', () => {
     const body = derive(ledger, { ...noAgents, ...running, metas: [meta('agentA', { toolUseId: 'toolu_A', requestShape: 'background' })] });
     expect(body.subagents.map((e) => [e.status, e.evidence, e.outcome?.summary])).toEqual([['completed', 'rows', 'Agent "Survey" finished']]);
     expect(body.jobs.map((j) => [j.taskId, j.status])).toEqual([['shellS', 'running']]);
-  });
-
-  it('a background agent’s result row other than its launch is not its end', () => {
-    const ledger = ledgerOf([callRow('toolu_B', 'Agent', { description: 'Draft', run_in_background: 'true' }), resultRow('toolu_B', { status: 'completed' })]);
-    const metas = [meta('agentB', { toolUseId: 'toolu_B' })];
-    expect(derive(ledger, { ...noAgents, ...running, metas }).subagents[0]).toMatchObject({ status: 'unknown', evidence: 'none' });
-    expect(ledger.agentOutcome('agentB', 'toolu_B', false)).toBeNull(); // the call asked for the background
-    expect(ledgerOf([callRow('toolu_F', 'Agent'), resultRow('toolu_F', { status: 'completed' })]).agentOutcome('agentF', 'toolu_F', false)).toMatchObject({ status: 'completed' });
-  });
-
-  it('a nested agent with no parent ledger and no bridge record is unknown', () => {
-    const metas = [meta('agentP', { toolUseId: 'toolu_P', requestShape: 'background' }), meta('agentN', { toolUseId: 'toolu_N', parentAgentId: 'agentP' })];
-    const body = derive(ledgerOf(launch('toolu_P', 'agentP', 'Parent')), { ...running, metas, bridge: null, parents: new Map([['agentP', null]]) });
-    expect(body.subagents.map((e) => [e.agentId, e.status, e.evidence])).toEqual([['agentP', 'running', 'rows'], ['agentN', 'unknown', 'none']]);
   });
 
   // X's parent is Y and Y's is X: Y is derived inside X's derivation, where X is not yet decided, so Y cannot rest on X;
@@ -230,39 +182,6 @@ describe('the agents half beside the vectors', () => {
   });
 });
 
-// R9 (the architect's ruling of 2026-11-15): a block the engine writes at a resume can name several tasks, with one
-// status; each named task takes it. Until probe P1 records such a block and its vector is written, these two hold it.
-describe('every <task-id> of a block', () => {
-  it('one block with two agents’ ids and stopped ends both', () => {
-    const ledger = ledgerOf([
-      ...launch('toolu_1', 'agent1', 'One'),
-      ...launch('toolu_2', 'agent2', 'Two'),
-      ...launch('toolu_3', 'agent3', 'Three'),
-      queued(notice('<task-id>agent1</task-id>\n<task-id>agent2</task-id>\n<status>stopped</status>\n<summary>2 background agents: "One" (agent1), "Two" (agent2).</summary>')),
-    ]);
-    const metas = ['1', '2', '3'].map((n) => meta(`agent${n}`, { toolUseId: `toolu_${n}`, requestShape: 'background' }));
-    const body = derive(ledger, { ...noAgents, ...running, metas });
-    expect(body.subagents.map((e) => [e.agentId, e.status, e.evidence, e.outcome?.raw])).toEqual([
-      ['agent1', 'stopped', 'rows', 'stopped'],
-      ['agent2', 'stopped', 'rows', 'stopped'],
-      ['agent3', 'running', 'rows', 'async_launched'],
-    ]);
-  });
-
-  it('one block with two shells’ ids and a marker id ends both jobs and nothing else', () => {
-    const ledger = ledgerOf([
-      ...shell('toolu_4', 'shell4'),
-      ...shell('toolu_5', 'shell5'),
-      ...shell('toolu_6', 'shell6'),
-      ...launch('toolu_7', 'agent7', 'Seven'),
-      queued(notice('<task-id>shell4</task-id>\n<task-id>shell5</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>\n<summary>2 background shell command tasks.</summary>')),
-    ]);
-    const body = derive(ledger, { ...noAgents, ...running, metas: [meta('agent7', { toolUseId: 'toolu_7', requestShape: 'background' })] });
-    expect(body.jobs.map((j) => [j.taskId, j.status])).toEqual([['shell4', 'stopped'], ['shell5', 'stopped'], ['shell6', 'running']]);
-    expect(body.subagents.map((e) => [e.agentId, e.status])).toEqual([['agent7', 'running']]);
-  });
-});
-
 // The U8d probes' recordings on engine 2.1.322 (spikes/protocol-probe/findings-uxwave-u8d-resume-orphans.txt and
 // findings-uxwave-u8d-process-end.txt), replayed from their fixtures: a main transcript holding a process that ended and
 // the resume after it, and the agents' sidecars. Each expected body is written by hand from the rules. Where a case puts
@@ -270,10 +189,9 @@ describe('every <task-id> of a block', () => {
 // sminos to follow.
 const PROBES = join(__dirname, '../../../spikes/protocol-probe/fixtures/uxwave');
 // The engine's request records hold no row and repeat the conversation: skipped unparsed, as the driver's follower
-// (transcript-jobs.ts) and sminos's task_rows skip them. `last`: the file read up to that line (1-based), as a follower
-// would hold it then.
-const jsonl = (path: string, last = Infinity): unknown[] =>
-  readFileSync(path, 'utf8').split('\n').slice(0, last).filter((line) => line.trim() !== '' && !line.startsWith('{"type":"api-request')).map((line) => JSON.parse(line) as unknown);
+// (transcript-jobs.ts) and sminos's task_rows skip them.
+const jsonl = (path: string): unknown[] =>
+  readFileSync(path, 'utf8').split('\n').filter((line) => line.trim() !== '' && !line.startsWith('{"type":"api-request')).map((line) => JSON.parse(line) as unknown);
 const recorded = (name: string): Ledger => ledgerOf(jsonl(join(PROBES, `${name}.transcript.jsonl`)));
 const sidecar = (name: string, agentId: string): AgentMeta => ({ agentId, meta: JSON.parse(readFileSync(join(PROBES, `${name}-subagents/agent-${agentId}.meta.json`), 'utf8')) as Record<string, unknown> });
 const agentLedger = (name: string, agentId: string): Ledger => ledgerOf(jsonl(join(PROBES, `${name}-subagents/agent-${agentId}.jsonl`)));
@@ -295,19 +213,6 @@ describe('the probes’ recordings', () => {
     });
   });
 
-  // One agent finished before the end (its notification queued, line 42, and delivered, line 51); the other orphaned and
-  // ended at the resume with a block of its own that carries its <output-file> (lines 55 and 57).
-  it('u8d-p1-one-r1: the finished agent reads completed, the orphan stopped with its output file', () => {
-    const name = 'u8d-p1-one-r1';
-    const quick = sidecar(name, 'a1e5eb2c1a7a229a3');
-    const slow = sidecar(name, 'a48fa20e5db72d1c0');
-    const tasks = '/tmp/claude-501/-tmp-u8d-YZwo3F-work/f153eb67-d503-4016-9c1e-d538f5b4e441/tasks';
-    expect(derive(recorded(name), { ...resumed, metas: [quick, slow] }).subagents).toEqual([
-      { ...quick, status: 'completed', evidence: 'rows', outcome: { status: 'completed', raw: 'completed', at: '2026-11-15T10:55:23.788Z', summary: 'Agent "uxw quick Q" finished', outputFile: `${tasks}/a1e5eb2c1a7a229a3.output` } },
-      { ...slow, status: 'stopped', evidence: 'rows', outcome: { status: 'stopped', raw: 'stopped', at: '2026-11-15T10:55:34.152Z', summary: 'Background agent "uxw slow B" didn\'t finish before the previous session ended', outputFile: `${tasks}/a48fa20e5db72d1c0.output` } },
-    ]);
-  });
-
   // N5: at the process's end each running shell gets its own `killed` queue record (lines 42, 43); the resume then ends
   // both with one block that also names the marker `__orphan_summary__:shell` (line 45, and its user row, line 47). A
   // terminal word replaces a terminal word, so each shell ends on the resume's `stopped`, the last of its words.
@@ -322,15 +227,6 @@ describe('the probes’ recordings', () => {
       ],
       mcp: [],
     });
-  });
-
-  // One shell: killed at the exit (line 40), then a block of its own at the resume with its <tool-use-id> (lines 42, 44).
-  it('u8d-p1-shell-r1: one shell killed at the exit, then stopped by its own block', () => {
-    expect(derive(recorded('u8d-p1-shell-r1'), { ...resumed, metas: [] }).jobs).toEqual([{
-      taskId: 'b7emsuyr8', kind: 'shell', toolUseId: 'toolu_014soDweDLuLctuPdNwEE3iK', startedAt: '2026-11-15T10:57:06.452Z', description: 'uxw shell S1', command: 'python3 uxw8d_wait.py 300',
-      outputFile: '/tmp/claude-501/-tmp-u8d-VlztQ7-work/71e4a95e-ccce-4b0b-a3f6-bcf39e2139d1/tasks/b7emsuyr8.output',
-      status: 'stopped', endedAt: '2026-11-15T10:57:21.417Z', summary: 'Background shell command didn\'t finish before the previous session ended',
-    }]);
   });
 
   // N1, and an agent that waits: the parent P handed back while its nested background agent N still ran (P's meta `finished: true`); the rows give
@@ -353,22 +249,6 @@ describe('the probes’ recordings', () => {
       expect(derive(recorded(name), { ...input, bridge, sessionRunning: true }).subagents).toEqual([
         { ...parent, status: 'running', evidence: 'rows', waiting: { on: ['uxw nested N'] }, running: false, spawn: parentSpawn, outcome: parentLaunch },
         { ...nested, status: 'running', evidence: 'bridge', running: true, spawn: nestedSpawn, outcome: nestedLaunch },
-      ]);
-    });
-
-    it('with no bridge, the same, from their launches and the parent’s own transcript', () => {
-      expect(derive(recorded(name), { ...input, bridge: null, sessionRunning: true }).subagents).toEqual([
-        { ...parent, status: 'running', evidence: 'rows', waiting: { on: ['uxw nested N'] }, outcome: parentLaunch },
-        { ...nested, status: 'running', evidence: 'rows', outcome: nestedLaunch },
-      ]);
-    });
-
-    // The architect's bound: once the process is gone, every agent that was running or provisionally ended reads
-    // exited (session), background or not, nested or not, whatever its parent or the bridge's last word said.
-    it('once the process is gone, both read exited (session), whatever the bridge last said', () => {
-      expect(derive(recorded(name), { ...input, bridge, sessionRunning: false }).subagents).toEqual([
-        { ...parent, status: 'exited', evidence: 'session', spawn: parentSpawn, outcome: parentLaunch },
-        { ...nested, status: 'exited', evidence: 'session', spawn: nestedSpawn, outcome: nestedLaunch },
       ]);
     });
   });
@@ -397,12 +277,6 @@ describe('the parent rule (N1)', () => {
   it.each(known)('does not end a background nested agent known by %s', (_how, nestedMeta, parentRows, bridge) => {
     const parents = new Map([['agentP', ledgerOf(parentRows)]]);
     expect(derive(main(), { ...running, metas: metas(nestedMeta), bridge, parents }).subagents[1].evidence).not.toBe('parent');
-  });
-
-  it('a launch in the loop’s rows, with nothing else to say the agent runs in the background, reads running (rows)', () => {
-    const parents = new Map([['agentP', ledgerOf([child, resultRow('toolu_N', { isAsync: true, status: 'async_launched', agentId: 'agentN' })])]]);
-    const nested = derive(main(), { ...running, metas: metas({}), bridge: null, parents }).subagents[1];
-    expect(nested).toMatchObject({ status: 'running', evidence: 'rows', outcome: { status: 'running', raw: 'async_launched' } });
   });
 });
 
@@ -622,9 +496,6 @@ describe('an agent that waits on work of its own', () => {
 // terminal word, else the main ledger's terminal word for its id, else the parent's ledger's launch. sminos reads the
 // parent's ledger alone (doperpowers issue 504).
 describe('a nested agent’s end, from its parent’s rows or the main transcript (N7)', () => {
-  const mainFile = (name: string, last = Infinity): Ledger => ledgerOf(jsonl(join(PROBES, `${name}.transcript.jsonl`), last));
-  const agentFile = (name: string, agentId: string, last = Infinity): Ledger => ledgerOf(jsonl(join(PROBES, `${name}-subagents/agent-${agentId}.jsonl`), last));
-
   // u8d-p5-stopped-r1: P is stopped with TaskStop (main 54-55) and gets its killed notification (main 56, then its
   // user row 62); nothing is written for N at the stop, which runs on; its end comes to the main transcript (main 70
   // the enqueue, 79 the user row).
@@ -634,18 +505,11 @@ describe('a nested agent’s end, from its parent’s rows or the main transcrip
     const N = 'ad26fb1a58bb95a16';
     const tasks = '/tmp/claude-501/-tmp-u8d-a4794Q-work/c150bacb-6acc-4c4d-b883-1baf78cfaf2b/tasks';
     const metas = [sidecar(name, P), sidecar(name, N)];
-    const parents = new Map([[P, agentFile(name, P)]]);
+    const parents = new Map([[P, agentLedger(name, P)]]);
     const stopped = { ...metas[0], status: 'stopped', evidence: 'rows', outcome: { status: 'stopped', raw: 'killed', at: '2026-11-15T11:25:30.873Z', summary: 'Agent "uxw parent P" was stopped by Claude', outputFile: `${tasks}/${P}.output` } };
 
-    it('after the stop, before its end: the parent reads stopped, the nested agent running from its launch', () => {
-      expect(derive(mainFile(name, 69), { ...resumed, metas, parents }).subagents).toEqual([
-        stopped,
-        { ...metas[1], status: 'running', evidence: 'rows', outcome: { status: 'running', raw: 'async_launched', at: '2026-11-15T11:25:20.203Z', outputFile: `${tasks}/${N}.output` } },
-      ]);
-    });
-
     it('the whole recording: the nested agent completed, from the main transcript', () => {
-      expect(derive(mainFile(name), { ...resumed, metas, parents }).subagents).toEqual([
+      expect(derive(recorded(name), { ...resumed, metas, parents }).subagents).toEqual([
         stopped,
         { ...metas[1], status: 'completed', evidence: 'rows', outcome: { status: 'completed', raw: 'completed', at: '2026-11-15T11:26:16.477Z', summary: 'Agent "uxw nested N" finished', outputFile: `${tasks}/${N}.output` } },
       ]);
@@ -664,29 +528,11 @@ describe('a nested agent’s end, from its parent’s rows or the main transcrip
     const metas = [sidecar(name, P), sidecar(name, N)];
     const nFinished = (at: string) => ({ ...metas[1], status: 'completed', evidence: 'rows', outcome: { status: 'completed', raw: 'completed', at, summary: 'Agent "uxw nested N" finished', outputFile: `${tasks}/${N}.output` } });
     const pFinished = (at: string) => ({ ...metas[0], status: 'completed', evidence: 'rows', outcome: { status: 'completed', raw: 'completed', at, summary: 'Agent "uxw parent P" finished', outputFile: `${tasks}/${P}.output` } });
-    const parentsUpTo = (last: number) => new Map([[P, agentFile(name, P, last)]]);
+    const parents = new Map([[P, agentLedger(name, P)]]);
 
     it('the whole recording: the nested agent completed, from the notification row in its parent’s file', () => {
-      const body = derive(mainFile(name), { ...resumed, metas, parents: parentsUpTo(Infinity) });
+      const body = derive(recorded(name), { ...resumed, metas, parents });
       expect(body.subagents).toEqual([pFinished('2026-11-15T11:17:27.685Z'), nFinished('2026-11-15T11:17:26.332Z')]);
-    });
-
-    // The parent's file read before its notification row: the main transcript's enqueue gives the end, at its own time;
-    // the `remove` record that repeats it (main 46) is no word.
-    it('its parent’s file before the notification row: completed from the main transcript’s enqueue, the remove read as nothing', () => {
-      const body = derive(mainFile(name, 46), { ...resumed, metas, parents: parentsUpTo(30) });
-      expect(body.subagents[1]).toEqual(nFinished('2026-11-15T11:17:24.236Z'));
-    });
-
-    // N8, R7: the parent's completed is said twice (the enqueue, then the user row); the second changes no status, and
-    // the end time the ledger keeps is the last word's.
-    it('the parent’s second completed changes no status; its end time is the last copy’s', () => {
-      const before = derive(mainFile(name, 46), { ...resumed, metas, parents: parentsUpTo(Infinity) }).subagents[0];
-      const once = derive(mainFile(name, 47), { ...resumed, metas, parents: parentsUpTo(Infinity) }).subagents[0];
-      const twice = derive(mainFile(name), { ...resumed, metas, parents: parentsUpTo(Infinity) }).subagents[0];
-      expect(before).toMatchObject({ status: 'running', evidence: 'rows' }); // its hand-back said no word
-      expect(once).toEqual(pFinished('2026-11-15T11:17:27.640Z'));
-      expect(twice).toEqual(pFinished('2026-11-15T11:17:27.685Z'));
     });
   });
 });

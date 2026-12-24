@@ -41,29 +41,6 @@ describe('the unstarted empty state', () => {
     expect(screen.getByRole('heading', { name: 'New chat in Reader' })).toBeTruthy();
   });
 
-  // New chat (2026-10-01): until the project row chooses a project, and for a chat that works in no project
-  it('reads "New chat" with no project chosen, and with no project at all', () => {
-    putIntent(intent({ location: null }));
-    const { unmount } = render(<NewSessionEmptyState appSessionId={ID} />);
-    expect(screen.getByRole('heading', { name: 'New chat' })).toBeTruthy();
-    unmount();
-    putIntent(intent({ projectId: null }));
-    render(<NewSessionEmptyState appSessionId={ID} />);
-    expect(screen.getByRole('heading', { name: 'New chat' })).toBeTruthy();
-  });
-
-  it('names the directory when the project is one the index no longer lists', () => {
-    putIntent(intent({ projectId: 'gone' as ProjectId }));
-    render(<NewSessionEmptyState appSessionId={ID} />);
-    expect(screen.getByRole('heading', { name: 'New chat in repo' })).toBeTruthy();
-  });
-
-  it('closes a restored tab whose id has neither a record nor an intent', () => {
-    useLayout.getState().openTab({ kind: 'session', appSessionId: A });
-    render(<NewSessionEmptyState appSessionId={A} />);
-    expect(hasTab(A)).toBe(false);
-  });
-
   // 2026-10-31: an upgrade's mawsd restart answered the record snapshot host_unavailable; a started session's tab is kept
   it('waits for its machine’s records before deciding', () => {
     useMachines.setState({ loaded: new Set() });

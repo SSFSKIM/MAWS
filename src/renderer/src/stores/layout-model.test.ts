@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentId, AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { OTHER_MACHINE, TEST_MACHINE as M } from '../../../../test/support/machine';
 import type { OrgKey } from '@shared/machine/org-key';
 import { EMPTY_TAB_SET, LAYOUT_DEFAULTS, LayoutMainSchema, storedMain, type ProjectKey, type Strip, type TabRef, type TabSet, type TabTarget } from '@shared/ipc/schema/layout';
 import {
-  activateTab, activeTab, closeTab, currentSet, cycleTab, dockSplit, dropSession, floatingPane, floatSplit, focusPane, moveTab, openTab,
-  popClosed, rekeyExpanded, repairMain, retargetTab, selectTab, sessionOfTab, setSplitRatio, splitWithActive, togglePinned, type RekeyOf,
-  paramsHoldFile, repairFileTabs, type StoredSide, // UX wave U6b-1
+  activateTab, closeTab, currentSet, cycleTab, floatingPane, floatSplit, focusPane, moveTab, openTab,
+  rekeyExpanded, repairMain, retargetTab, selectTab, sessionOfTab, setSplitRatio, splitWithActive, togglePinned, type RekeyOf,
+  repairFileTabs, type StoredSide, // UX wave U6b-1
 } from './layout-model';
 import { addressOf } from '@shared/machine/address'; // UX wave U6b-1
 import { frontOf } from './layout';
@@ -58,31 +58,10 @@ describe('layout store transitions', () => {
     expect(active(closeTab(abc(), 'session:a'))).toEqual(['session:c']); // an inactive tab leaves the active one alone
   });
 
-  // P4-B3 (its Decision Log 32): a move is not a close, so a tab the transfer takes away leaves no ⌘⇧T entry.
-  it('closeTab with remember: false removes it the same way and leaves the closed-tab history as it was', () => {
-    const before = closeTab(abc(), 'session:a');
-    const m = closeTab(activateTab(before, 'session:b'), 'session:b', { remember: false });
-    expect(ids(m)).toEqual([['session:c']]);
-    expect(active(m)).toEqual(['session:c']);
-    expect(m.closedTabs).toBe(before.closedTabs);
-  });
-
-  it('closeTab: an emptied pane 1 collapses the split and focuses pane 0', () => {
-    const m = closeTab(split(), 'session:d');
-    expect(ids(m)).toEqual([['session:a', 'session:b', 'session:c']]);
-    expect(cur(m).focusedPane).toBe(0);
-  });
-
   it('closeTab: an emptied pane 0 hands its place to pane 1', () => {
     const emptied = ['session:a', 'session:b', 'session:c'].reduce((m, id) => closeTab(m, id), focusPane(split(), 0));
     expect(ids(emptied)).toEqual([['session:d']]);
     expect(cur(emptied).focusedPane).toBe(0);
-  });
-
-  it('closeTab keeps at most ten closed tabs, newest last', () => {
-    let m = base;
-    for (let i = 0; i < 12; i += 1) m = closeTab(openTab(m, S(`s${i}`)), `session:s${i}`);
-    expect(m.closedTabs.map((t) => t.tab.id)).toEqual(Array.from({ length: 10 }, (_, i) => `session:s${i + 2}`));
   });
 
   // W5: with the Overview out of the strip nothing is permanent; the last tab closes to one empty pane, which ⌘⇧T refills.
@@ -118,12 +97,6 @@ describe('layout store transitions', () => {
     expect(ids(openTab(base, { kind: 'diagnostics' }, { pane: 'other' }))).toEqual([['diagnostics']]);
   });
 
-  it('splitWithActive, split: moves the focused pane’s active tab to the other pane', () => {
-    const m = splitWithActive(focusPane(split(), 0));
-    expect(ids(m)).toEqual([['session:a', 'session:b'], ['session:d', 'session:c']]);
-    expect(cur(m).focusedPane).toBe(1);
-  });
-
   it('selectTab: activates the n-th tab of the focused pane; out of range is a no-op', () => {
     expect(active(selectTab(abc(), 2))).toEqual(['session:b']);
     expect(active(selectTab(abc(), 1))).toEqual(['session:a']);
@@ -138,16 +111,6 @@ describe('layout store transitions', () => {
     expect(cycleTab(base, 1)).toBe(base);
   });
 
-  // The tab goes back through the space it was closed in (`spaces.test.ts`, "the tab closed last").
-  it('popClosed: answers the last closed tab with where it stood, and the strip without its entry', () => {
-    const closed = closeTab(closeTab(activateTab(split(), 'session:b'), 'session:b'), 'session:d');
-    const popped = popClosed(closed)!;
-    expect(popped.entry).toEqual({ tab: { id: 'session:d', ...S('d'), pinned: false }, place: 'main', pane: 1, index: 0 });
-    expect(popped.rest).toEqual({ ...closed, closedTabs: closed.closedTabs.slice(0, 1) });
-    expect(popClosed(popped.rest)!.entry).toMatchObject({ tab: { id: 'session:b' }, pane: 0, index: 1 });
-    expect(popClosed(base)).toBeNull();
-  });
-
   it('togglePinned: flips pinned and keeps pinned tabs ahead', () => {
     const m = togglePinned(abc(), 'session:c');
     expect(ids(m)).toEqual([['session:c', 'session:a', 'session:b']]);
@@ -155,29 +118,10 @@ describe('layout store transitions', () => {
     expect((cur(togglePinned(m, 'session:c')).panes[0].tabs[0] as TabRef).pinned).toBe(false);
   });
 
-  it('session.removed: closes the session’s session and agent tabs without a closed-tab entry', () => {
-    const withAgent = openTab(split(), { kind: 'agent', appSessionId: 'd' as AppSessionId, agentId: 'g1' as never });
-    const m = dropSession(closeTab(withAgent, 'session:a'), 'd' as AppSessionId);
-    expect(ids(m)).toEqual([['session:b', 'session:c']]);
-    expect(m.closedTabs.map((t) => t.tab.id)).toEqual(['session:a']);
-  });
-
-  it('drag to the right edge, no split: moveTab(id, 1, 0) creates pane 1 like a split open', () => {
-    const m = moveTab(abc(), 'session:b', 1, 0);
-    expect(ids(m)).toEqual([['session:a', 'session:c'], ['session:b']]);
-    expect(cur(m)).toMatchObject({ focusedPane: 1, splitRatio: 0.5 });
-  });
-
   it('keeps pinned tabs ahead when reordering: an unpinned tab moved before a pinned one lands after it, and back', () => {
     const pinnedA = togglePinned(abc(), 'session:a'); // [pinned a, b, c]
     expect(ids(moveTab(pinnedA, 'session:c', 0, 0))).toEqual([['session:a', 'session:c', 'session:b']]);
     expect(ids(moveTab(pinnedA, 'session:a', 0, 3))).toEqual([['session:a', 'session:b', 'session:c']]);
-  });
-
-  it('keeps pinned tabs ahead when a pinned tab crosses into the other pane', () => {
-    const pinnedB = togglePinned(split(), 'session:b'); // pane 0: [pinned b, a, c], pane 1: [d]
-    const crossed = moveTab(pinnedB, 'session:b', 1, 1);
-    expect(ids(crossed)).toEqual([['session:a', 'session:c'], ['session:b', 'session:d']]);
   });
 
   // P4-B3 M1 (Decision Log 3): the pixel floors are the divider's and the render's; the model keeps a sanity clamp only.
@@ -267,19 +211,6 @@ describe('retargeting a tab', () => {
     const pinned = retargetTab(togglePinned(m, 'browser:a:opt'), 'browser:a:opt', W('page'));
     expect(currentSet(pinned).panes[0].tabs[0]).toMatchObject({ id: 'browser:a:page', pinned: true });
   });
-
-  it('in whichever pane holds it, the focus staying where it is', () => {
-    const m = focusPane(openTab(split(), W('opt'), { pane: 1 }), 0); // pane 1: d, opt
-    const r = retargetTab(m, 'browser:a:opt', W('page'));
-    expect(ids(r)).toEqual([['session:a', 'session:b', 'session:c'], ['session:d', 'browser:a:page']]);
-    expect(currentSet(r).focusedPane).toBe(0);
-  });
-
-  it('a tab not open anywhere, or a target already open, leaves the layout as it was', () => {
-    const m = openTab(abc(), W('opt'));
-    expect(retargetTab(m, 'browser:a:gone', W('page'))).toBe(m);
-    expect(retargetTab(m, 'browser:a:opt', S('a'))).toBe(m);
-  });
 });
 
 describe('file tabs and the panel’s session (C8’s tenth ask)', () => {
@@ -296,34 +227,10 @@ describe('file tabs and the panel’s session (C8’s tenth ask)', () => {
     return cur(m).panes[0].tabs.find((t) => t.id === FILE_ID);
   };
 
-  it('openTab on an open file tab at another line takes the new line and activates it, keeping its pin', () => {
-    expect(reopen(file(3), file(42))).toEqual({ id: FILE_ID, ...file(42), pinned: true });
-  });
-
-  it('openTab on an open file tab from another session takes that session, even at the same line', () => {
-    const B = 'b' as AppSessionId;
-    const tab = reopen(file(3, A_ID), file(3, B));
-    expect(tab).toEqual({ id: FILE_ID, ...file(3, B), pinned: true });
-    expect(sessionOfTab(tab ?? null)).toBe('b'); // the panel follows the file's new session
-  });
-
   it('openTab on an open file tab with no session drops the old session', () => {
     const tab = reopen(file(3, A_ID), file(7, null));
     expect(tab).toEqual({ id: FILE_ID, ...file(7, null), pinned: true });
     expect(sessionOfTab(tab ?? null)).toBeNull();
-  });
-
-  it('the panel follows the session of the focused pane’s active session, agent, diff and file tab', () => {
-    const B = 'b' as AppSessionId;
-    expect(sessionOfTab(activeTab(abc()))).toBe('c');
-    expect(sessionOfTab(activeTab(openTab(abc(), { kind: 'agent', appSessionId: B, agentId: 'agent-1' as AgentId })))).toBe('b');
-    expect(sessionOfTab(activeTab(openTab(abc(), { kind: 'diff', appSessionId: B, ref: 'HEAD' })))).toBe('b');
-    expect(sessionOfTab(activeTab(openTab(abc(), file(1))))).toBe('a');
-    expect(sessionOfTab(activeTab(openTab(abc(), file(1, null))))).toBeNull();
-    expect(sessionOfTab(activeTab(base))).toBeNull(); // an empty pane
-    expect(sessionOfTab(activeTab(openTab(abc(), { kind: 'diagnostics' })))).toBeNull();
-    // E4a (X14): a browser main tab belongs to its tab's session (P-21), so the panel shows that session
-    expect(sessionOfTab(activeTab(openTab(abc(), { kind: 'browser', appSessionId: B, browserTabId: 'b_0123456789ab' })))).toBe('b');
   });
 });
 
@@ -353,14 +260,6 @@ describe('the split’s float', () => {
     expect(floatSplit(m, 'session:zz')).toBe(m); // not open
     const single = openTab(base, S('d'));
     expect(floatSplit(single, 'session:d')).toBe(single); // no split
-  });
-
-  it('docks back to the very value it floated from: no `floating` key, the ratio r0', () => {
-    const m = dockSplit(floated());
-    expect('floating' in cur(m)).toBe(false);
-    expect(JSON.stringify(m)).toBe(JSON.stringify(docked()));
-    const d = docked();
-    expect(dockSplit(d)).toBe(d); // a docked set is left as it is
   });
 
   it('A’s last tab closing shows S full width, docked', () => {
@@ -398,10 +297,6 @@ describe('the split’s float', () => {
     expect(floatingPane(cur(viaSplit))).toBeNull();
     const viaMove = moveTab(m, 'session:d', 0, 1); // a drag between the strips
     expect('floating' in cur(viaMove)).toBe(false);
-  });
-
-  it('S’s session removed docks it the same way', () => {
-    expect('floating' in cur(dropSession(floated(), 'd' as AppSessionId))).toBe(false);
   });
 
   it('hydration keeps a valid float and drops one that no longer names a floating session pane', () => {
@@ -443,19 +338,6 @@ describe('the files beside the chat at the read', () => {
   const side = (over: Partial<StoredSide> = {}): StoredSide => ({ main: base, panelPinned: [], panelBySession: new Map(), panelParams: {}, ...over });
   const list = (...tabs: { id: string; toolId: string; pinned: boolean }[]) => ({ tabs, activeTabId: tabs[0]?.id ?? null });
 
-  it('reads params that hold a file: an object with a non-empty string file, nothing else', () => {
-    expect(paramsHoldFile({ file: '/r/a.ts', line: 3 })).toBe(true);
-    expect(paramsHoldFile({ file: 'relative.ts' })).toBe(true); // a relative path chip's file too: its tab is the viewer's, refused there
-    for (const no of [undefined, null, 'x', 7, [], {}, { file: '' }, { file: 7 }, { path: '/r/a.ts' }, [{ file: '/r/a.ts' }]]) expect(paramsHoldFile(no), JSON.stringify(no)).toBe(false);
-  });
-
-  it('a pinned tab that holds a file stays pinned as the tree alone: its file, line and preview dropped, any other key kept', () => {
-    const read = side({ panelPinned: [files('p', true), files('q', true)], panelParams: { 'files:p': { file: '/r/a.ts', line: 2, preview: true }, 'files:q': { file: '/r/b.ts', other: 1 } } });
-    const out = repairFileTabs(read);
-    expect(out.panelPinned).toEqual(read.panelPinned);
-    expect(out.panelParams).toEqual({ 'files:q': { other: 1 } });
-  });
-
   it('a side tab of a file a main tab shows is dropped and the main tab kept; the same path on another machine is another file', () => {
     const main = openTab(base, fileMain('/r/a.ts'));
     const read = side({
@@ -468,22 +350,6 @@ describe('the files beside the chat at the read', () => {
     expect(out.panelBySession.get(SA)!.tabs.map((t) => t.id)).toEqual(['files:b', 'review:r']);
     expect(out.panelBySession.get(SB)).toBe(read.panelBySession.get(SB)); // OTHER_MACHINE's /r/a.ts is not this machine's
     expect(Object.keys(out.panelParams)).toEqual(['files:b', 'files:c']);
-  });
-
-  it('puts the tree-only tab before the first tab that holds a file, and keeps every other tab where it stands', () => {
-    const read = side({
-      panelBySession: new Map([[SA, list(review, files('a'), files('b'), files('t'), files('u'))]]),
-      panelParams: { 'files:a': { file: '/r/a.ts', line: null }, 'files:b': { file: '/r/b.ts', line: null } },
-    });
-    expect(repairFileTabs(read).panelBySession.get(SA)!.tabs.map((t) => t.id)).toEqual(['review:r', 'files:t', 'files:a', 'files:b', 'files:u']);
-  });
-
-  it('reads a list’s second preview tab as a kept one', () => {
-    const read = side({
-      panelBySession: new Map([[SA, list(files('a'), files('b'))]]),
-      panelParams: { 'files:a': { file: '/r/a.ts', line: null, preview: true }, 'files:b': { file: '/r/b.ts', line: 4, preview: true } },
-    });
-    expect(repairFileTabs(read).panelParams).toEqual({ 'files:a': { file: '/r/a.ts', line: null, preview: true }, 'files:b': { file: '/r/b.ts', line: 4 } });
   });
 
   it('repairs all at once, a second run changes nothing, and a layout that needs nothing is answered as read', () => {

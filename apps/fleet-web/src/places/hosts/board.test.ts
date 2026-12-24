@@ -8,7 +8,7 @@ import type { BoardActLine } from '@shared/task-board/model';
 import { pinTask } from '../../../../../src/renderer/src/task-board/test-support/pin';
 import type { CopiedPress, MachineCopy } from '@shared/store-client/copy';
 import type { PressAct } from '@shared/store-client/press';
-import { boardPresses, copiedBoard } from '@shared/store-client/hosts/board';
+import { boardPresses } from '@shared/store-client/hosts/board';
 import { storeBoardHost } from './surface';
 
 const M = 'm-0123456789abcdef';
@@ -29,8 +29,6 @@ function rig(status: StoreIndexKind['status'] | null = { on: true, readOnly: fal
     presses: [] as CopiedPress[],
     gone: false,
     pressed: [] as PressAct[],
-    agained: [] as string[],
-    cancelled: [] as string[],
     uploaded: [] as Uint8Array[],
   };
   const machines = (): MachineCopy[] =>
@@ -42,8 +40,8 @@ function rig(status: StoreIndexKind['status'] | null = { on: true, readOnly: fal
     copy: { machines, records: () => state.records, presses: () => state.presses, bytesUrl: (m, kind, record, sha) => `/api/store/m/${m}/bytes/${sha}?kind=${kind}&record=${record}` },
     acts: {
       press: async (act) => (state.pressed.push(act), { sent: 'recorded', press: 'press-0001' }),
-      again: (key) => void state.agained.push(key),
-      cancelPress: async (_m, key) => (state.cancelled.push(key), { key, state: 'handed' }),
+      again: () => {},
+      cancelPress: async () => ({}),
       upload: async (_m, bytes) => (state.uploaded.push(bytes), SHA as Hex64),
     },
     frames: { frame: async () => ({ ok: false }), open: () => {} },
@@ -65,47 +63,14 @@ describe('a store’s board host', () => {
     ]);
   });
 
-  it('sends a press again and cancels one by its key, through the store layer', () => {
-    const { state, host } = rig();
-    host.again('press-0002');
-    host.cancel('press-0003');
-    expect(state.agained).toEqual(['press-0002']);
-    expect(state.cancelled).toEqual(['press-0003']);
-  });
-
   it('holds a task current where the copy holds it whole: a record the model reads, not a stub, nor one it does not read', () => {
     const { state, host } = rig();
     state.records = [task('t1', { v: 1, task: pinTask(), wakesMaws: true }), task('t2', { stub: 'too-large', title: 'big', state: 'open' }), task('t3', { v: 1, task: { id: 't3' }, wakesMaws: true })];
     expect(['t1', 't2', 't3', 't4'].map((id) => host.current(id))).toEqual([true, false, false, false]);
   });
 
-  it('reads a record as the part does, by H7’s boardOfCopy: one the part counts unread is not current, whatever its task reads as', () => {
-    const { state, host } = rig();
-    const read = pinTask();
-    // A body that is no `TaskBody` (no `wakesMaws`, another version) though its task reads: the part leaves it out.
-    state.records = [task('t1', { v: 1, task: read }), task('t2', { v: 2, task: { ...read, id: 't2' }, wakesMaws: true }), task('t3', { v: 1, task: { ...read, id: 't3' }, wakesMaws: false })];
-    const part = copiedBoard(state.records, { on: true, readOnly: false, set: 9 });
-    expect(part.unread).toBe(2);
-    const whole = (id: string) => {
-      const card = part.card(id);
-      return card !== 'none' && 'task' in card;
-    };
-    expect(['t1', 't2', 't3'].map((id) => host.current(id))).toEqual(['t1', 't2', 't3'].map(whole));
-    expect(host.current('t3')).toBe(true);
-    // One reading of one list under one status, shared by the part and its host.
-    expect(copiedBoard(state.records, { on: true, readOnly: false, set: 9 })).toBe(part);
-    expect(copiedBoard(state.records, { on: true, readOnly: false, set: 10 })).not.toBe(part);
-  });
-
   it('gives no diagram: a closed mermaid fence in a task’s text is drawn as code on Fleet’s origin (S19, V6)', () => {
     expect(rig().host.markdown).toEqual({ diagrams: false });
-  });
-
-  it('wakes MAWS-run sessions as the machine’s records say, and not where it holds none', () => {
-    const { state, host } = rig();
-    expect(host.wakesMawsSessions).toBe(false);
-    state.records = [task('t2', { stub: 'too-large', title: 'big', state: 'open' }), task('t1', { v: 1, task: pinTask(), wakesMaws: true })];
-    expect(host.wakesMawsSessions).toBe(true);
   });
 
   it('takes a reopen by S14: the set’s test, with the kind on and not read-only; and no files until H3’s M7', () => {

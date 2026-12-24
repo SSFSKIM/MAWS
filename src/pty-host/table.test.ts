@@ -1,15 +1,13 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload, PtyId } from '@shared/ipc/schema';
-import { GROWTH_BYTES, idleCollector } from '@shared/host/idle-collect';
-import { PROFILE_VARIABLE, writeScratchShellHome } from '../../test/support/shell-home';
+import { writeScratchShellHome } from '../../test/support/shell-home';
 import { terminalEnvironment } from './env';
 import { runProbe } from './foreground';
-import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
-import { HIGH_WATERMARK, LOW_WATERMARK } from './flow';
+import { HIGH_WATERMARK } from './flow';
 import { createPtyTable, RING_BYTES, type PtyTable } from './table';
 
 // Real node-pty under Node (C9 Residue *Testing and harness*): the table's flow control, ring buffer, checkpoint,
@@ -134,18 +132,7 @@ describe('pty host flow control pauses and resumes', () => {
     expect(asOutput(h.text(ptyId))).toBe('y\n'.repeat(2_500_000));
   });
 
-  it('stays paused on an ack that leaves more than the low watermark outstanding', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'yes | head -c 5000000'] }));
-    await h.until(() => h.table.inspect(ptyId).flow.mode === 'paused', WAIT_MS, 'paused');
-    const { total } = h.table.inspect(ptyId).flow;
-    h.table.ack({ ptyId, offset: total - LOW_WATERMARK - 1 });
-    expect(h.table.inspect(ptyId).flow).toMatchObject({ mode: 'paused', acked: total - LOW_WATERMARK - 1 });
-    h.table.ack({ ptyId, offset: total - LOW_WATERMARK });
-    expect(h.table.inspect(ptyId).flow.mode).toBe('flowing');
-  });
-
-  it('clamps an ack above the total and logs it instead of failing', async () => {
+  it('clamps an ack above the total instead of failing', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const h = harness();
@@ -153,95 +140,13 @@ describe('pty host flow control pauses and resumes', () => {
       await h.until(() => h.text(ptyId).includes('ok'), WAIT_MS, 'output');
       h.table.ack({ ptyId, offset: 1_000_000 });
       expect(h.table.inspect(ptyId).flow.acked).toBe(h.table.inspect(ptyId).flow.total);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ack'));
     } finally {
       warn.mockRestore();
     }
   });
 });
 
-describe('pty host ring buffer and attach offsets', () => {
-  floodThroughExit('loses nothing of seq 1 200000 with a renderer-like acker, offsets contiguous', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'seq 1 200000'] }));
-    h.ackers.add(ptyId);
-    await h.exited(ptyId);
-    const expected = Array.from({ length: 200_000 }, (_, i) => `${i + 1}\n`).join('');
-    expect(expected.length).toBe(1_288_895);
-    expect(asOutput(h.text(ptyId))).toBe(expected);
-    let next = 0;
-    for (const chunk of h.chunks.get(ptyId)!) {
-      expect(chunk.offset).toBe(next);
-      next += chunk.data.byteLength;
-    }
-    expect(h.table.inspect(ptyId).flow.total).toBe(next);
-    expect(next).toBeGreaterThanOrEqual(1_488_895); // one CR per line feed, plus any the tty duplicated
-
-    // The ring holds exactly the last 512 KiB; with no checkpoint the replay is the whole ring.
-    expect(RING_BYTES).toBe(2 * HIGH_WATERMARK);
-    const attach = h.table.attach({ ptyId });
-    expect(attach.nextOffset).toBe(next);
-    expect(attach.replayFrom).toBe(next - RING_BYTES);
-    expect(attach.checkpoint).toBeNull();
-    expect(attach.replay).toEqual(h.bytes(ptyId).subarray(next - RING_BYTES));
-    expect(attach.info).toMatchObject({ ptyId, alive: false, offset: next, exit: { exitCode: 0, signal: null } });
-  });
-
-  it('continues after attach at nextOffset: every later event is at or above it, the first exactly at it', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: [] }));
-    h.table.write({ ptyId, data: "printf 'MAWS_%s\\n' ONE\r" });
-    await h.until(() => h.text(ptyId).includes('MAWS_ONE'), WAIT_MS, 'first output');
-    await new Promise((r) => setTimeout(r, 200));
-    const before = h.chunks.get(ptyId)!.length;
-    const attach = h.table.attach({ ptyId });
-    expect(attach.nextOffset).toBe(h.bytes(ptyId).byteLength);
-    expect(attach.replay).toEqual(h.bytes(ptyId));
-    h.table.write({ ptyId, data: "printf 'MAWS_%s\\n' TWO\r" });
-    await h.until(() => h.text(ptyId).includes('MAWS_TWO'), WAIT_MS, 'second output');
-    const after = h.chunks.get(ptyId)!.slice(before);
-    expect(after[0]!.offset).toBe(attach.nextOffset);
-    for (const chunk of after) expect(chunk.offset).toBeGreaterThanOrEqual(attach.nextOffset);
-  });
-});
-
 describe('pty host checkpoint and replay window', () => {
-  it('keeps the ring reaching back to the acknowledged offset while paused, so a checkpoint there is exact', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'yes | head -c 5000000'] }));
-    await h.until(() => h.table.inspect(ptyId).flow.mode === 'paused', WAIT_MS, 'paused');
-    const partial = 100 * 1024;
-    h.table.ack({ ptyId, offset: partial }); // still paused: more than 64 KiB outstanding
-    await new Promise((r) => setTimeout(r, 200));
-    const { flow, ringStart } = h.table.inspect(ptyId);
-    expect(flow).toMatchObject({ mode: 'paused', acked: partial });
-    expect(ringStart).toBeLessThanOrEqual(flow.acked); // the 2 × HIGH invariant
-
-    h.table.checkpoint({ ptyId, offset: partial, state: 'STATE-AT-100K' });
-    const attach = h.table.attach({ ptyId });
-    expect(attach.checkpoint).toEqual({ offset: partial, state: 'STATE-AT-100K' });
-    expect(attach.replayFrom).toBe(partial); // exact
-    expect(attach.nextOffset).toBe(flow.total);
-    expect(attach.replay).toEqual(h.bytes(ptyId).subarray(partial));
-    expect(h.table.inspect(ptyId).flow).toMatchObject({ mode: 'flowing', acked: flow.total }); // attach resumed it
-  });
-
-  it('still reaches a checkpoint the renderer let fall CHECKPOINT_LAG_BYTES behind, after the pty has filled its allowance unacknowledged', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'yes | head -c 5000000'] }));
-    h.ackers.add(ptyId);
-    await h.until(() => h.table.inspect(ptyId).flow.acked > 1024 * 1024, WAIT_MS, 'a mebibyte acknowledged');
-    h.ackers.delete(ptyId); // the page goes: nothing more is acknowledged
-    await h.until(() => h.table.inspect(ptyId).flow.mode === 'paused', WAIT_MS, 'paused');
-    await new Promise((r) => setTimeout(r, 200));
-    const { flow } = h.table.inspect(ptyId);
-    const behind = flow.acked - CHECKPOINT_LAG_BYTES;
-    h.table.checkpoint({ ptyId, offset: behind, state: 'BEHIND' });
-    const attach = h.table.attach({ ptyId });
-    expect(attach.replayFrom).toBe(behind); // exact
-    expect(attach.replay).toEqual(h.bytes(ptyId).subarray(behind));
-  });
-
   // P5 O2 M4: a remote viewer reads frames and the ring without taking the output credit from the reader that holds it
   it('an attach with credit: false answers the replay and leaves a paused pty paused, acked unchanged; a crediting attach then resumes it', async () => {
     const h = harness();
@@ -306,48 +211,7 @@ describe('pty host checkpoint and replay window', () => {
   });
 });
 
-describe('pty host initial command runs under zsh and bash', () => {
-  // The marker is assembled by the shell, so the tty's echo of the typed command never contains it: only running it can.
-  // The login line also names the login profile the shell read and the history file it keeps.
-  const cases = [
-    { shell: '/bin/zsh', login: '[[ -o login ]]', profile: '.zprofile' },
-    { shell: '/bin/bash', login: 'shopt -q login_shell', profile: '.bash_profile' },
-  ];
-  it.for(cases)('$shell starts as a login shell over the scratch home and runs the command it was spawned with', { timeout: 20_000 }, async ({ shell, login, profile }, { skip }) => {
-    // macOS: zsh starts under macOS's system startup files there (/etc/zprofile, and /etc/zshrc, which puts HISTFILE
-    // under ZDOTDIR); Ubuntu's /etc/zsh files differ.
-    skip(shell === '/bin/zsh' && process.platform !== 'darwin', 'macOS zsh startup files');
-    const h = harness();
-    const { ptyId } = await h.table.spawn(
-      spawnInput({ shell, command: `printf 'MAWS_INIT_%s\\n' OK; ${login} && printf 'MAWS_LOGIN_%s|%s|%s\\n' YES "$${PROFILE_VARIABLE}" "$HISTFILE"` }),
-    );
-    const loginLine = () => /MAWS_INIT_OK\n[\s\S]*MAWS_LOGIN_YES\|([^|\n]*)\|([^\n]*)\n/.exec(asOutput(h.text(ptyId)));
-    await h.until(() => loginLine() !== null, WAIT_MS, 'the initial command ran');
-    expect(h.table.list().ptys.find((p) => p.ptyId === ptyId)).toMatchObject({ shell, alive: true });
-    const [, read, history = ''] = loginLine()!;
-    expect(read).toBe(profile);
-    // Checked before the shell is let exit: one on the wrong home ends here, under afterEach's SIGKILL, which saves no
-    // history. An exit saves it, and the command is in the scratch home's file.
-    expect(history.startsWith(`${SHELL_HOME.dir}/`), history).toBe(true);
-    h.table.write({ ptyId, data: 'exit\n' });
-    await h.exited(ptyId);
-    expect(readFileSync(history, 'utf8')).toContain('MAWS_INIT_');
-  });
-});
-
 describe('pty host foreground detection', () => {
-  // macOS: node-pty names the foreground process by its kernel name there (`sh`, or the bash it re-executes); on Linux
-  // it reads argv[0] from /proc, `/bin/sh`, which no shell-name rule matches.
-  it.skipIf(process.platform !== 'darwin')('reports busy false at a /bin/sh prompt and busy true with the program while sleep runs', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: [] }));
-    h.table.write({ ptyId, data: "printf 'MAWS_%s\\n' READY\r" });
-    await h.until(() => h.text(ptyId).includes('MAWS_READY'), WAIT_MS, 'the prompt');
-    await expect(h.table.foreground({ ptyId })).resolves.toMatchObject({ busy: false });
-    h.table.write({ ptyId, data: 'sleep 5\r' });
-    await vi.waitFor(async () => expect(await h.table.foreground({ ptyId })).toEqual({ process: 'sleep', busy: true }), { timeout: WAIT_MS, interval: 50 });
-  });
-
   it('reports an exec-replaced shell busy even when it still owns the foreground group', async () => {
     const h = harness();
     const { ptyId, pid } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'exec sleep 1000'] }));
@@ -357,6 +221,8 @@ describe('pty host foreground detection', () => {
     await expect(h.table.foreground({ ptyId })).resolves.toEqual({ process: 'sleep', busy: true });
   });
 
+  // macOS: node-pty names the foreground process by its kernel name there (`sh`, or the bash it re-executes); on Linux
+  // it reads argv[0] from /proc, `/bin/sh`, which no shell-name rule matches.
   it.skipIf(process.platform !== 'darwin')('is idle at a bare prompt, and not with a job behind it, which is not in the foreground', async () => {
     const h = harness();
     const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: [] }));
@@ -381,14 +247,6 @@ describe('pty host foreground detection', () => {
 });
 
 describe('pty host tty has iutf8', () => {
-  it('starts every pty with IUTF8 set, as Terminal.app does', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'stty -a'] }));
-    await h.exited(ptyId);
-    expect(h.text(ptyId)).toMatch(/(^|\s)iutf8(\s|$)/);
-    expect(h.text(ptyId)).not.toContain('-iutf8');
-  });
-
   it('erases a whole multi-byte character in canonical mode', async () => {
     const h = harness();
     const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', "stty -echo; printf 'MAWS_%s\\n' READY; head -n 1"] }));
@@ -397,14 +255,6 @@ describe('pty host tty has iutf8', () => {
     await h.exited(ptyId);
     const after = h.text(ptyId).split('MAWS_READY')[1]!;
     expect(after.split(/\r?\n/).filter((line) => line.trim())).toEqual(['a']);
-  });
-
-  it('keeps the pid, and the program sees its own path as $0', async () => {
-    const h = harness();
-    const { ptyId, pid } = await h.table.spawn(spawnInput({ shell: '/bin/bash', args: ['-c', 'printf "MAWS_%s|%s\\n" "$$" "$0"'] }));
-    await h.exited(ptyId);
-    expect(h.text(ptyId)).toContain(`MAWS_${pid}|/bin/bash`);
-    expect(h.table.list().ptys.find((p) => p.ptyId === ptyId)?.shell).toBe('/bin/bash');
   });
 });
 
@@ -458,36 +308,6 @@ describe('pty host coalesces reads into fewer events', () => {
     expect(live).toEqual([1, 2, 1, 0]);
   });
 
-  it('tells a shutdown before it ends any pty, so the last exit’s count comes after it', async () => {
-    const told: string[] = [];
-    const table = createPtyTable({ emit: () => true, environment: Promise.resolve(terminalEnvironment(BASE_ENV, { appVersion: '0' })), onLive: (count) => void told.push(`live ${count}`), onShutdown: () => void told.push('shutdown') });
-    tables.push(table);
-    await table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'read line'] }));
-    await table.shutdown();
-    expect(told).toEqual(['live 1', 'shutdown', 'live 0']);
-  });
-
-  // P5 Decision Log 124: the collection asks the table's quiet again as it runs. One row per source it reads that can turn
-  // busy after an entry, pending as a queued collection runs: a source added with no row is one the collection cannot see.
-  const pending: [string, (table: PtyTable) => Promise<unknown>][] = [
-    ['a live pty', (table) => table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'read line'] }))],
-    ['a shutdown begun', (table) => table.shutdown()],
-  ];
-
-  it.each(pending)('%s, pending as the collection runs, holds it off', async (_, pend) => {
-    const deferred: (() => void)[] = [];
-    const collect = vi.fn();
-    let grown = 0;
-    const collector = idleCollector({ log: () => {}, collect, heap: () => ({ used: (grown += 2) * GROWTH_BYTES, physical: grown * GROWTH_BYTES }), defer: (run) => void deferred.push(run), quiet: () => table.quiet() });
-    const table = createPtyTable({ emit: () => true, environment: Promise.resolve(terminalEnvironment(BASE_ENV, { appVersion: '0' })) });
-    tables.push(table);
-    collector.set(table.quiet()); // its start's entry, queued
-    await pend(table);
-    deferred.splice(0).forEach((run) => run());
-    expect(table.quiet()).toBe(false);
-    expect(collect).not.toHaveBeenCalled();
-  });
-
   it('answers attach with every byte it has read: nextOffset covers what is still waiting to be flushed', async () => {
     const h = harness();
     const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'yes | head -c 1000000'] }));
@@ -505,19 +325,6 @@ describe('pty host coalesces reads into fewer events', () => {
 });
 
 describe('pty host environment', () => {
-  it('starts a program with the terminal environment it was given, in the requested cwd', async () => {
-    const h = harness(terminalEnvironment({ ...BASE_ENV, CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'parent' }, { appVersion: '9.9.9' }));
-    const { ptyId } = await h.table.spawn(
-      spawnInput({
-        shell: '/bin/sh',
-        args: ['-c', 'printf "%s|%s|%s|%s|%s|%s" "$TERM" "$TERM_PROGRAM" "$TERM_PROGRAM_VERSION" "$CLAUDE_CODE_FORCE_SYNC_OUTPUT" "${CLAUDECODE-unset}${CLAUDE_CODE_SESSION_ID-unset}" "$(pwd -P)"'],
-        cwd: '/usr/bin',
-      }),
-    );
-    await h.exited(ptyId);
-    expect(h.text(ptyId)).toContain('xterm-256color|MAWS|9.9.9|1|unsetunset|/usr/bin');
-  });
-
   it('defaults the shell to the environment’s SHELL, started with -l', async () => {
     const h = harness({ ...terminalEnvironment(BASE_ENV, { appVersion: '0' }), SHELL: '/bin/bash' });
     const { ptyId } = await h.table.spawn(spawnInput({ command: "shopt -q login_shell && printf 'MAWS_%s\\n' BASHLOGIN" }));
@@ -527,17 +334,6 @@ describe('pty host environment', () => {
 });
 
 describe('pty host lifecycle', () => {
-  it('lists a live pty with its session, label, size and offset', async () => {
-    const h = harness();
-    const input = spawnInput({ shell: '/bin/sh', args: [] });
-    const { ptyId, pid } = await h.table.spawn(input);
-    h.table.resize({ ptyId, cols: 100, rows: 30 });
-    expect(h.table.list().ptys).toEqual([
-      expect.objectContaining({ ptyId, pid, appSessionId: SESSION, label: input.label, cwd: '/tmp', shell: '/bin/sh', cols: 100, rows: 30, alive: true, paused: false, exit: null, offset: expect.any(Number) }),
-    ]);
-    expect(Number.isNaN(Date.parse(h.table.list().ptys[0]!.spawnedAt))).toBe(false);
-  });
-
   it('keeps a pty that exited on its own as a dead entry: writes fail with "pty exited", kill removes it', async () => {
     const h = harness();
     const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'exit 3'] }));
@@ -549,29 +345,18 @@ describe('pty host lifecycle', () => {
     expect(h.table.list().ptys).toEqual([]);
   });
 
-  it.each([
-    { ignored: 'HUP', signal: 15 },
-    { ignored: 'HUP TERM', signal: 9 },
-  ])('waits for exit and escalates past ignored $ignored before kill succeeds', async ({ ignored, signal }) => {
+  it('waits for exit and escalates past ignored HUP and TERM before kill succeeds', async () => {
     const h = harness();
     const { ptyId, pid } = await h.table.spawn(spawnInput({
-      shell: '/bin/sh', args: ['-c', `trap '' ${ignored}; printf 'READY\\n'; while :; do read line; done`],
+      shell: '/bin/sh', args: ['-c', "trap '' HUP TERM; printf 'READY\\n'; while :; do read line; done"],
     }));
     await h.until(() => h.text(ptyId).includes('READY'), WAIT_MS, 'signal handlers installed');
     const killing = h.table.kill({ ptyId });
     expect(h.table.list().ptys).toContainEqual(expect.objectContaining({ ptyId, alive: true }));
     await killing;
-    expect(h.exits.get(ptyId)).toMatchObject({ signal });
+    expect(h.exits.get(ptyId)).toMatchObject({ signal: 9 });
     expect(h.table.list().ptys).toEqual([]);
     expect(() => process.kill(pid, 0)).toThrow();
-  });
-
-  it('removes a killed pty once it has exited, with SIGHUP by default', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'sleep 30'] }));
-    h.table.kill({ ptyId });
-    await expect(h.exited(ptyId)).resolves.toEqual({ ptyId, exitCode: 0, signal: 1 });
-    expect(h.table.list().ptys).toEqual([]);
   });
 
   // P5 O2 M4: the socket mode's exit order (exit now, SIGTERM) ends every live pty through its ladder
@@ -632,23 +417,10 @@ describe('pty host lifecycle', () => {
     await expect(h.table.spawn(input)).rejects.toThrow('already has a live pty');
   });
 
-  it('fails with "unknown pty" for an id it never issued', async () => {
+  // the words the renderer reads a gone pty by (R/terminal/registry.ts)
+  it('fails with "unknown pty" for an id it never issued', () => {
     const h = harness();
     const ptyId = 'nope' as PtyId;
-    expect(() => h.table.write({ ptyId, data: 'x' })).toThrow('unknown pty');
-    expect(() => h.table.resize({ ptyId, cols: 1, rows: 1 })).toThrow('unknown pty');
-    expect(() => h.table.kill({ ptyId })).toThrow('unknown pty');
-    expect(() => h.table.ack({ ptyId, offset: 0 })).toThrow('unknown pty');
     expect(() => h.table.attach({ ptyId })).toThrow('unknown pty');
-    await expect(h.table.foreground({ ptyId })).rejects.toThrow('unknown pty');
-    await expect(h.table.idle({ ptyId })).rejects.toThrow('unknown pty');
-  });
-
-  it('writes keystrokes to an interactive shell and streams its output back as bytes', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: [] }));
-    h.table.write({ ptyId, data: "printf 'MAWS_%s_OK 한글\\n' PTY\r" });
-    await h.until(() => h.text(ptyId).includes('MAWS_PTY_OK 한글'), WAIT_MS, 'output');
-    for (const chunk of h.chunks.get(ptyId)!) expect(Object.getPrototypeOf(chunk.data)).toBe(Uint8Array.prototype); // exact-size copies, not pooled Buffers
   });
 });

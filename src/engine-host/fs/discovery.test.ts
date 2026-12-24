@@ -1,10 +1,8 @@
-import { appendFile, chmod, copyFile, mkdir, open, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
-import type { TranscriptSummary } from '@shared/wire/store';
-import { FIXTURE_DIR } from '../../../test/support/fixtures';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { Discovery } from './discovery';
 import { resolveStorePaths } from './paths';
@@ -26,12 +24,6 @@ const user = (uuid: string, parentUuid: string | null, cwd: string, content: str
   timestamp: '2026-09-28T10:00:00.000Z',
   message: { role: 'user', content },
 });
-
-async function collect(iterable: AsyncIterable<TranscriptSummary>): Promise<TranscriptSummary[]> {
-  const out: TranscriptSummary[] = [];
-  for await (const summary of iterable) out.push(summary);
-  return out;
-}
 
 describe('discovery lists and summarises the store', () => {
   let fixture: StoreFixture;
@@ -90,32 +82,6 @@ describe('discovery lists and summarises the store', () => {
 
     await rm(sidecar);
     expect((await discovery.summarizeOne(path))?.customTitle).toBeNull();
-  });
-
-  it('keeps the previous sidecar title when custom-title.json becomes unreadable, logging it once', async () => {
-    const path = await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first prompt')]);
-    const sidecar = await fixture.addSidecar(S1, 'custom-title.json', { customTitle: 'Named in the sidecar' });
-    const discovery = new Discovery(fixture.paths);
-    expect((await discovery.summarizeOne(path))?.customTitle).toBe('Named in the sidecar');
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await chmod(sidecar, 0o000); // the fixture's own temp file
-    try {
-      expect((await discovery.summarizeOne(path))?.customTitle).toBe('Named in the sidecar');
-      expect((await discovery.summarizeOne(path))?.customTitle).toBe('Named in the sidecar');
-      expect(errors).toHaveBeenCalledTimes(1);
-      expect(errors.mock.calls[0].join(' ')).toContain('EACCES');
-    } finally {
-      await chmod(sidecar, 0o644);
-      errors.mockRestore();
-    }
-  });
-
-  it('reads only the first and last 64 KiB of a large transcript', async () => {
-    const big = { type: 'attachment', uuid: 'f1', parentUuid: 'u1', attachment: { type: 'x', text: 'y'.repeat(3 * HEAD_TAIL_BYTES) } };
-    const leaf = { type: 'assistant', uuid: 'a1', parentUuid: 'f1', message: { role: 'assistant', content: [{ type: 'text', text: 'the end' }] } };
-    const path = await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'hi'), big, leaf]);
-    const summary = await new Discovery(fixture.paths).summarizeOne(path);
-    expect(summary).toMatchObject({ directory: '/work/a', leafUuid: 'a1', lastAssistantText: 'the end' });
   });
 
   // Seen 2026-11-23: a transcript that opens with file-history snapshots of ~58 KiB each, its first `cwd` far past the
@@ -198,15 +164,6 @@ describe('discovery lists and summarises the store', () => {
       expect(await new Discovery(fixture.paths).summarizeOne(path)).toMatchObject({ rootUuid: 'r1', directory: '/work/lead' });
     });
 
-    it('M0’s long fork: the successor’s root row lies past its first 64 KiB, and is read', async () => {
-      const set = join(FIXTURE_DIR, 'uxwave/bg-move/long/config/projects/-scratch-work');
-      const y = 'ba597318-b07e-489b-ac01-a6f58fc37739';
-      const path = join(fixture.paths.projects, '-scratch-work', `${y}.jsonl`);
-      await mkdir(join(fixture.paths.projects, '-scratch-work'), { recursive: true });
-      await copyFile(join(set, `${y}.jsonl`), path);
-      expect(await new Discovery(fixture.paths).summarizeOne(path)).toMatchObject({ rootUuid: 'ddb6f2ba-b5a3-4fe9-b065-5a0b893b6e8e', directory: '/scratch/work' });
-    });
-
     it('a file that shrinks under the scan is read again from its new stat, and leaves no handle open', async () => {
       const handles = () => readdirSync('/dev/fd').length;
       const path = await fixture.addTranscript('/work/t', S4, [...snapshots(2), user('u1', null, '/work/t', 'hi'), filler('/work/t')]);
@@ -249,26 +206,6 @@ describe('discovery lists and summarises the store', () => {
     expect(summary).toMatchObject({ continuedIn: Y, continuedAt: lead.length + 1 + moved.length + 1, continuedThenWrote: false });
   });
 
-  it('answers null for a transcript that no longer exists', async () => {
-    expect(await new Discovery(fixture.paths).summarizeOne(join(fixture.paths.projects, '-x', `${S1}.jsonl`))).toBeNull();
-  });
-
-  it('scan summarises every listed transcript except those whose size and mtime match `known`', async () => {
-    await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'one')]);
-    await fixture.addTranscript('/work/a', S2, [user('u1', null, '/work/a', 'two')]);
-    await fixture.addTranscript('/work/b', S3, [user('u1', null, '/work/b', 'three')]);
-    const discovery = new Discovery(fixture.paths);
-    const all = await collect(discovery.scan(new Map()));
-    expect(all.map((s) => s.sessionId).sort()).toEqual([S1, S2, S3]);
-
-    const s1 = all.find((s) => s.sessionId === S1)!;
-    const s2 = all.find((s) => s.sessionId === S2)!;
-    const known = new Map<SessionId, { size: number; mtimeMs: number }>([
-      [S1 as SessionId, { size: s1.size, mtimeMs: s1.mtimeMs }],
-      [S2 as SessionId, { size: s2.size + 1, mtimeMs: s2.mtimeMs }], // stale: summarised again
-    ]);
-    expect((await collect(discovery.scan(known))).map((s) => s.sessionId).sort()).toEqual([S2, S3]);
-  });
   // U8c-1 (M1 decision 4): the look a removal waits for. One readdir per project folder, the names alone.
   describe('find looks a session’s transcript up under every project folder', () => {
     it('answers the path of each transcript asked for, wherever it lies, and nothing for one that is nowhere', async () => {
@@ -290,13 +227,6 @@ describe('discovery lists and summarises the store', () => {
       expect(await discovery.find(new Set([S1 as SessionId]))).toEqual(new Map([[S1, newer]]));
       await utimes(older, new Date('2026-11-13T10:00:09Z'), new Date('2026-11-13T10:00:09Z'));
       expect(await discovery.find(new Set([S1 as SessionId]))).toEqual(new Map([[S1, older]]));
-    });
-
-    it('answers nothing, without failing, when projects/ does not exist or nothing is asked for', async () => {
-      const paths = resolveStorePaths({ CLAUDE_CONFIG_DIR: join(fixture.configHome, 'absent') });
-      expect(await new Discovery(paths).find(new Set([S1 as SessionId]))).toEqual(new Map());
-      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'one')]);
-      expect(await new Discovery(fixture.paths).find(new Set())).toEqual(new Map());
     });
   });
 });

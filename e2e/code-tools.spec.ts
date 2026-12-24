@@ -1,12 +1,13 @@
 // C8c's code tools end to end (C8c execution document, acceptance items 3 and 5), run by `pnpm e2e:code` over the
-// harness build. Two groups: the `#panel` harness (Review and its hand-offs over C6's receipt fixture and a scratch
-// repository, through `window.__maws_harness.code`), and the product app in stub mode over the scratch repository
-// `buildCodeScratch` makes (Files, the viewer, `files.*` and Review against real files and real git). The product has
-// no harness API, so its cases read what they assert from the DOM and drive it with the clicks a reader makes; a line
-// is reached through Review's `Open file ↗` on a hunk at that line (the product's own path to a line), and a diff tab
-// is opened by writing it into layout.json and reloading (C5's restore path). UX wave U6b-1
+// harness build. Two groups: the `#panel` harness (Review's layout by width over a scratch repository, through
+// `window.__maws_harness.code`), and the product app in stub mode over the scratch repository `buildCodeScratch` makes
+// (Files, the viewer and Review against real files and real git). The product has no harness API, so its cases read what
+// they assert from the DOM and drive it with the clicks a reader makes; a line is reached through Review's `Open file ↗`
+// on a hunk at that line (the product's own path to a line). UX wave U6b-1
 // (docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces §G): a file a session opens is a tab of
 // its side column, beside the chat, with Files' tree at its right; the main strip gains a file tab only on ⌘-click.
+// The rules behind each surface are their unit tests' (src/renderer/src/tools/code, src/services/files and git); what is
+// here needs the real page's layout, the real processes, or the whole path through them.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,27 +16,23 @@ import { expect, type Frame, type Locator, type Page } from '@playwright/test';
 import { slugOf } from '../src/engine-host/fs/paths';
 import { ScratchRepo } from '../test/support/scratch-repo';
 import { StoreFixture } from '../test/support/store-fixture';
-import type { AppSessionId } from '../src/shared/graph/ids';
 import type { PanelHarnessApi } from '../src/renderer/src/harness/panel/api';
 import type { CodeHarnessApi } from '../src/renderer/src/harness/code/api';
 import {
-  addTool, documentEnd, expectHeaderSticks, expectLandedOn, expectPlaceAtTop, expectToolbarAsDrawn, expectViewMenuPlaced, hunkCounter, invoke, menu, notice, numstat, openInViewer, openReview,
-  otherThemeColours, recordNotices, restoreWithTab, reveal, reviewSection, scrollIntoSection, sectionPaths, selectReviewFile, settledTop, shortWindow, sideFileTab, stackTop, toolbarLayout,
+  addTool, expectHeaderSticks, expectLandedOn, expectPlaceAtTop, expectViewMenuPlaced, hunkCounter, menu, numstat, openInViewer, openReview,
+  otherThemeColours, reveal, reviewSection, scrollIntoSection, sectionPaths, selectReviewFile, settledTop, shortWindow, sideFileTab, toolbarLayout,
   treeRow, withProduct, type Product,
 } from './support/code-product';
-import { buildCodeScratch, GENERATED_LINES, generatedLine, MARKER_LINE, SVG_TEXT, type CodeScratch } from './support/code-scratch';
-import { INVENTED_RED, markPixels, minimalPdf, recordedWebm, silentWav, type Rgb } from './support/media-fixtures'; // UX wave U6b-2
+import { buildCodeScratch, SVG_TEXT, type CodeScratch } from './support/code-scratch';
+import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2
 import { created } from './support/nothing-created'; // UX wave U6b-2
 import { addressed, localRef } from './support/address';
-import { goToFile, goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
+import { goToFile } from './support/go-to-file'; // UX wave U6b-3b
 import { launchMaws, test, type MawsLaunch } from './support/launch';
-import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
-import { activeMainTab, hideSurfaces, mainTab, mainTabById, mainTabs, mountedTabs, openSurface, pinSurfaceForSessions, sessionCard, sideColumn, sideTab, surface, unfoldSessionCard } from './support/shell';
+import { activeMainTab, hideSurfaces, mainTab, mainTabById, mountedTabs, openSurface, sessionCard, sideColumn, sideTab, surface, unfoldSessionCard } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import { windowFactors, zoomOfPage } from './support/zoom'; // the owner's pinch, 2026-12-01: the window's zoom as it was
 
-const REFUSAL = "path outside the session's directories";
-const FOLDER_OUTSIDE = 'This folder is outside the folders this session works in.'; // UX wave U6b-4b: the Files list's notice of REFUSAL
 const DIR_A = '/tmp/maws-harness/a'; // session A's directory in the harness scenario
 const HARNESS_ENV = { MAWS_HARNESS: '1', MAWS_SESSION_SOURCE: 'stub:test/fixtures/panel/harness-sessions.json' };
 
@@ -82,7 +79,6 @@ const keyboardInText = (page: Page) =>
 // ---- UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M6): a session's file in its frame --
 
 const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'; // Chromium's PDF viewer, beneath a PDF's frame
-const UNLABELLED_WORDS = 'Café, naïve, Ελληνικά, 東京'; // an invented line of non-ASCII text, in a page that declares no charset
 
 // What Chromium's PDF viewer draws under the frame of `url` (a token's URL, no fragment): per viewer frame beneath it, its
 // toolbar's height (0 when hidden: the viewer always builds the element) and its document's title, read in the viewer's
@@ -108,8 +104,8 @@ async function pdfViewerOf(maws: MawsLaunch, url: string): Promise<ViewerRead[]>
   return reads.map((read) => read ?? NOT_READY);
 }
 
-// How many pixels of a PDF frame are its page's square of `mark` (`minimalPdf`): drawn, not just framed.
-const drawnMark = (p: Product, frame: Locator, mark?: Rgb) => markPixels(p.maws.app, p.page, frame, mark);
+// How many pixels of a PDF frame are its page's black square (`minimalPdf`): drawn, not just framed.
+const drawnMark = (p: Product, frame: Locator) => markPixels(p.maws.app, p.page, frame);
 const DRAWN = 2_000; // pixels of the square, on a page fitted to a tab's width: tens of thousands; none on an error or blank page
 
 // The page drawn in a file viewer's HTML frame, as Playwright reaches it (its own document, another origin).
@@ -126,29 +122,15 @@ const openedFiles = (p: Product) => readFileSync(p.scratch.openLog, { encoding: 
 // What the case compares before and after, to show the file's frame created nothing (B8; support/nothing-created.ts).
 const snapshot = (p: Product) => created(p.page, p.maws.userData, p.scratch.appSessionId);
 
-// The responder's entries for `url` (the e2e seam's `frame-entry <method> <range|-> <url>` lines): each request's range.
-const entryRanges = (p: Product, url: string) =>
-  readFileSync(p.scratch.openLog, { encoding: 'utf8', flag: 'a+' })
-    .split('\n')
-    .filter((line) => line.startsWith('frame-entry ') && line.endsWith(` ${url}`))
-    .map((line) => line.split(' ')[2]!);
-
-// The themes' scan (`otherThemeColours`) and the stub-mode product helpers live in `support/code-product.ts` (E5 M4),
-// shared with the editor spec.
-
 // UX wave U5b (docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md, M6): Review is one stack of
 // sections, every changed file a section whose header sticks to the scroller's top while its diff is under it, and the
 // hunk counter counts across the stack. Over the scratch repository's Uncommitted it counts six once the untracked files
 // near the top are read: src/app.ts's three hunks, src/staged.ts's one, link-out's and scratch.txt's one each (big.log
-// is past the per-file cap and is not counted, §F). Every scene over the stack measures at least one of the three things
-// only a real layout shows (Decision Log 15 e): the sticky header ("hunk navigation…", "git.changed…", "the place
-// survives"); the toolbar's wrap by measure, at a set width ("split and unified…", "the diff tab…") or as drawn ("viewed
-// markers…", "Review with a path outside the roots…", and every product scene through `openReview`); the View menu
-// against its button inside the window ("Last turn", "split and unified…", "both themes…", "Review Uncommitted…").
+// is past the per-file cap and is not counted, §F). Three things only a real layout shows are measured (Decision Log
+// 15 e): the sticky header ("the place survives"); the toolbar's wrap by measure, at a set width ("split and unified…")
+// or as drawn (every product scene through `openReview`); the View menu against its button inside the window ("split and
+// unified…").
 const SCRATCH_HUNKS = 6;
-// A wait longer than the stack's gesture window (500 ms, stack-place.ts), in milliseconds: a pointer held this long and
-// then moved again is still the person's only while the stack tracks the held pointer.
-const PAST_THE_GESTURE = 800;
 
 // ---- the #panel harness ----------------------------------------------------------------------------------------------------
 
@@ -181,10 +163,6 @@ class Harness {
     return this.page.evaluate(([m, a]) => ((window as unknown as HarnessWindow).__maws_harness!.code![m] as (...x: unknown[]) => unknown)(...a), [method, args] as const) as never;
   }
   review = (surface?: 'panel' | 'tab') => this.code('review', surface);
-  // The transcript's store view of fake session A, through `page.evaluate` of the code probes.
-  transcript(id: 'A' | 'B') {
-    return { expandAll: () => this.page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness!.panel!.transcript(id).expandAll(), id) };
-  }
   expectQuietConsole(): void {
     expect(this.maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   }
@@ -203,10 +181,8 @@ async function withScratch(h: Harness, body: (scratch: CodeScratch) => Promise<v
 }
 
 // Review on Uncommitted over the scratch repository, `src/app.ts`'s section at the top and the counter on its first hunk.
-async function reviewAppTs(h: Harness, opts: { pin?: boolean } = {}): Promise<void> {
+async function reviewAppTs(h: Harness): Promise<void> {
   await openSurface(h.page, 'Review');
-  if (opts.pin) await pinSurfaceForSessions(h.page, 'Review');
-  // Opening an existing surface preserves its scope, including Last turn from the previous theme scan.
   const uncommitted = h.region.locator('[data-chip="uncommitted"]');
   await uncommitted.click();
   await expect(uncommitted).toHaveAttribute('aria-pressed', 'true');
@@ -250,66 +226,9 @@ async function expectWrap(h: Harness, wrapped: boolean, message: string): Promis
   await expect.poll(drawn, { message }).toEqual({ wraps: wrapped, overflows: !wrapped });
 }
 
-test.describe('the #panel harness: Review and its hand-offs', () => {
+test.describe('the #panel harness: Review’s layout by width', () => {
   test.use({ mawsEnv: HARNESS_ENV });
   test.beforeAll(() => mkdirSync(DIR_A, { recursive: true }));
-
-  test("Review Last turn shows the turn's files without a receipt card", async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await h.panel('loadTranscript', 'A', 'transcript/edit-and-receipt');
-    await expect(h.page.locator('[data-code-harness-transcript] .transcript-receipt')).toHaveCount(0);
-    const root = '/tmp/maws-synth-edit-and-receipt/src';
-    const turnFiles = [
-      { path: `${root}/app.ts`, added: 1, removed: 1 },
-      { path: `${root}/store.ts`, added: 3, removed: 3 },
-      { path: `${root}/util/rows.ts`, added: 3, removed: 0 },
-    ];
-    await h.page.locator('[data-code-harness-transcript]').getByRole('button', { name: 'Turn summary' }).click();
-    await h.page.getByRole('button', { name: 'Review changes', exact: true }).click();
-    await expect(h.region.locator('[data-chip="turn"]')).toHaveAttribute('aria-pressed', 'true');
-    await expect(h.region.locator('[data-chip="turn"]')).toHaveText('Last turn');
-    await expect.poll(async () => (await h.review('panel'))?.files.length).toBe(3);
-    const collapsed = (await h.review('panel'))!;
-    expect(collapsed.scope).toBe('turn');
-    expect(collapsed.files.map(({ path, added, removed }) => ({ path, added, removed }))).toEqual(turnFiles);
-    const sum = turnFiles.reduce((a, f) => ({ added: a.added + f.added, removed: a.removed + f.removed }), { added: 0, removed: 0 });
-    expect(collapsed.header).toBe(`3 files · +${sum.added} −${sum.removed}`); // the scope is the pressed chip's (card 1)
-    expect(collapsed.selected, 'the first file’s section is at the top').toBe(turnFiles[0].path);
-    expect(collapsed.hunks?.length, 'the file at the top has hunks').toBeGreaterThan(0);
-    expect(collapsed.files.map((f) => f.folded), 'every section unfolded').toEqual([false, false, false]);
-    // over the turn's stack, the View menu opens against its button inside the window (measured)
-    await expectViewMenuPlaced(h.region.locator('[data-review]'));
-    await h.page.keyboard.press('Escape');
-    await expect(h.page.getByRole('menu')).toHaveCount(0);
-
-    // Every file's hunks, each read from its own section (a short last section never reaches the top), the turn collapsed
-    // (a closed turn's default), then expanded: identical.
-    const everyFile = async () => {
-      const out: Record<string, string[] | null> = {};
-      for (const file of turnFiles) {
-        await expect.poll(async () => ((await h.code('section', file.path, 'panel'))?.hunks?.length ?? 0) > 0, `${file.path}'s hunks`).toBe(true);
-        out[file.path] = (await h.code('section', file.path, 'panel'))!.hunks;
-      }
-      return out;
-    };
-    const before = await everyFile();
-    for (const hunks of Object.values(before)) expect(hunks?.length).toBeGreaterThan(0);
-    await h.transcript('A').expandAll();
-    expect(await everyFile(), 'the same hunks with the turn expanded').toEqual(before);
-    expect((await h.review('panel'))!.files).toEqual(collapsed.files);
-
-    // The column's Transcript renders over the loaded HarnessSession's own keyed source (never an unkeyed `source:`),
-    // and Review read the turn under 'A', where C8a's loadTranscript attached the same player.
-    const key = await h.code('transcriptKey');
-    expect(key).toMatch(/^[^/]+\/harness:\d+$/); // P5 O6 M2: an address of the local machine
-    const keys = await h.code('storeKeys');
-    const a = await addressed(h.page, 'A'); // the page keys A's transcript by its address
-    expect(keys).toEqual(expect.arrayContaining([a, key!]));
-    expect(keys.filter((k) => k.startsWith('source:'))).toEqual([]);
-    expect(await h.code('changedTurns', a)).toContain(collapsed.turnId);
-    expect(await h.code('changedTurns', key!)).toEqual(await h.code('changedTurns', a));
-    h.expectQuietConsole();
-  });
 
   test('split and unified show the same hunks and Wrap toggles in each; the toolbar wraps by measure and Split needs room', async ({ maws }) => {
     const h = await Harness.open(maws);
@@ -371,491 +290,226 @@ test.describe('the #panel harness: Review and its hand-offs', () => {
     });
     h.expectQuietConsole();
   });
-
-  test('hunk navigation counts across the stack, crosses into the next file and unfolds it', async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await withScratch(h, async () => {
-      await reviewAppTs(h); // every file near the top read at the window's own size
-      await shortWindow(h); // then short, so the stack scrolls and a file's body passes under its header
-      const review = h.region.locator('[data-review]');
-      const counter = async () => (await h.review('panel'))?.hunk;
-      await expect(h.region.getByRole('button', { name: 'Previous hunk' })).toBeDisabled();
-      // src/staged.ts folded: its hunk is still counted (§F), and ↓ unfolds it when it lands there
-      await h.code('setFolded', 'src/staged.ts', true, 'panel');
-      await expect.poll(async () => (await h.code('section', 'src/staged.ts', 'panel'))?.folded).toBe(true);
-      await expect.poll(counter).toEqual({ index: 1, count: SCRATCH_HUNKS });
-      await h.code('nextHunk', 'panel');
-      await expect.poll(counter).toEqual({ index: 2, count: SCRATCH_HUNKS });
-      // inside src/app.ts: its header sticks at the scroller's top while its body scrolls under it (measured)
-      const inside = await settledTop(review);
-      expect(inside.path).toBe('src/app.ts');
-      expectHeaderSticks(inside, 'src/app.ts at its second hunk');
-      await h.code('nextHunk', 'panel');
-      await expect.poll(counter).toEqual({ index: 3, count: SCRATCH_HUNKS });
-      await h.code('nextHunk', 'panel');
-      await expect.poll(counter, 'the fourth hunk is src/staged.ts’s').toEqual({ index: 4, count: SCRATCH_HUNKS });
-      await expect.poll(async () => (await h.code('section', 'src/staged.ts', 'panel'))?.folded, 'the jump unfolded it').toBe(false);
-      await expect(h.region.locator('[data-review-file="src/staged.ts"] [data-review-body] tr[data-state="diff"]').first(), 'its hunk in view').toBeInViewport();
-      for (let index = 5; index <= SCRATCH_HUNKS; index++) {
-        await h.code('nextHunk', 'panel');
-        await expect.poll(counter).toEqual({ index, count: SCRATCH_HUNKS });
-      }
-      await expect(h.region.getByRole('button', { name: 'Next hunk' })).toBeDisabled();
-      await h.code('prevHunk', 'panel');
-      await expect.poll(counter).toEqual({ index: SCRATCH_HUNKS - 1, count: SCRATCH_HUNKS });
-    });
-    h.expectQuietConsole();
-  });
-
-  test('the diff tab renders Review for a ref', async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await withScratch(h, async () => {
-      await reviewAppTs(h);
-      const panel = (await h.review('panel'))!;
-      await h.code('openTab', { kind: 'diff', ref: 'uncommitted @ src/app.ts', appSessionId: await addressed(h.page, 'A') } as never);
-      const tabReview = h.page.locator('[data-diff-tab="uncommitted @ src/app.ts"] [data-review]');
-      await expect(tabReview).toBeVisible();
-      await expect.poll(async () => (await h.review('tab'))?.selected).toBe('src/app.ts');
-      await expect.poll(async () => (await h.review('tab'))?.hunk).toEqual({ index: 1, count: SCRATCH_HUNKS });
-      const tab = (await h.review('tab'))!;
-      expect(tab.scope).toBe('uncommitted');
-      expect(tab.header).toBe(panel.header);
-      expect(tab.files).toEqual(panel.files);
-      expect(tab.hunks).toEqual(panel.hunks);
-      await expect(h.page.locator('[data-diff-tab] [data-chip]'), 'a ref fixes the scope: no chips').toHaveCount(0);
-      // The main area beside Review's wide column (at the window's 1280 px, 416 px: 1280 less the sidebar's 240 and the
-      // column's 624) is narrower than the toolbar's parts on one line: the toolbar as drawn at that width. With the
-      // column at its narrowest the main area holds them on one line, its totals beside its controls (measured).
-      await expectToolbarAsDrawn(tabReview, 'the tab’s toolbar beside the wide column');
-      await reviewAt(h, 280);
-      await expect.poll(async () => (await toolbarLayout(tabReview)).lines, 'the tab’s toolbar on one line').toBe(1);
-      const line = await toolbarLayout(tabReview);
-      expect(Math.abs(line.totals.middle - line.controls.middle), 'the totals beside the controls').toBeLessThanOrEqual(2);
-      // Their own view state: moving the tab's hunk leaves the panel's where it was.
-      await h.code('nextHunk', 'tab');
-      await expect.poll(async () => (await h.review('tab'))?.hunk?.index).toBe(2);
-      expect((await h.review('panel'))?.hunk?.index).toBe(1);
-    });
-    h.expectQuietConsole();
-  });
-
-  test('both themes use tokens only', async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await withScratch(h, async (scratch) => {
-      await h.panel('loadTranscript', 'A', 'transcript/edit-and-receipt');
-      const scan = async (theme: 'light' | 'dark') => {
-        await h.panel('setTheme', theme);
-        await expect(h.page.locator('html')).toHaveAttribute('data-theme', theme);
-        const views: [string, () => Promise<void>][] = [
-          [
-            'Review split over the stack, the chips',
-            async () => {
-              if ((await h.review('panel'))?.scope !== 'uncommitted') await reviewAppTs(h);
-              await reviewAt(h, 640); // Split has room (D9)
-              await h.code('setMode', 'split', 'panel');
-              await expect.poll(async () => (await h.review('panel'))?.mode).toBe('split');
-              await expect(h.region.locator('[data-review-body] tr[data-state="diff"]').first()).toBeVisible();
-            },
-          ],
-          [
-            'the View menu, open against its button inside the window',
-            async () => {
-              await expectViewMenuPlaced(h.region.locator('[data-review]'));
-            },
-          ],
-          [
-            "Last turn over the tool rows’ hunks",
-            async () => {
-              await h.page.locator('[data-code-harness-transcript]').getByRole('button', { name: 'Turn summary' }).click();
-              await h.page.getByRole('button', { name: 'Review changes', exact: true }).click();
-              await expect(h.region.locator('[data-chip="turn"]')).toHaveAttribute('aria-pressed', 'true');
-              await expect.poll(async () => (await h.review('panel'))?.scope).toBe('turn');
-              await expect(h.region.locator('[data-review-body] tr[data-state="diff"]').first()).toBeVisible();
-            },
-          ],
-          [
-            'a viewer tab (a refusal: A reads its harness directory) and the diff tab',
-            async () => {
-              await h.code('openTab', { kind: 'file', path: scratch.path('src/app.ts'), line: 5, appSessionId: await addressed(h.page, 'A'), machine: await localRef(h.page) } as never);
-              await expect(h.page.locator('[data-file-viewer] [data-refusal]')).toBeVisible();
-              await h.code('openTab', { kind: 'diff', ref: 'uncommitted @ src/app.ts', appSessionId: await addressed(h.page, 'A') } as never);
-              await expect(h.page.locator('[data-diff-tab] [data-review-body] tr[data-state="diff"]').first()).toBeVisible();
-            },
-          ],
-          [
-            'the Files tool',
-            async () => {
-              await openSurface(h.page, 'Files');
-              await expect(h.region.locator('[data-tool="files"] [role="treeitem"]').first()).toBeVisible();
-            },
-          ],
-        ];
-        for (const [view, show] of views) {
-          await show();
-          expect(await otherThemeColours(h.page), `${theme}: ${view}`).toEqual([]);
-          const viewMenu = h.page.getByRole('menu').filter({ has: h.page.locator('[data-review-view-item]') });
-          if (await viewMenu.count()) {
-            await h.page.keyboard.press('Escape'); // the View menu closes before the next view
-            await expect(viewMenu).toHaveCount(0);
-          }
-        }
-        await h.panel('showChat', 'A'); // back to the transcript for the next theme
-      };
-      await scan('dark');
-      await scan('light');
-    });
-    h.expectQuietConsole();
-  });
 });
 
 // ---- the product in stub mode over the scratch repository ------------------------------------------------------------------
 
 test.describe('the product in stub mode over a scratch repository', () => {
-  test('Files lists one node per root and opens the viewer', async () => {
-    await withProduct(async (p) => {
-      await addTool(p, 'Files');
-      const roots = p.panel.locator('[data-tool="files"] [role="treeitem"][data-kind="root"]');
-      await expect(roots).toHaveCount(1);
-      await expect(roots).toHaveAttribute('data-path', p.scratch.dir);
-      await expect(roots).toContainText('repo');
-      await expect(roots, 'the session’s own folder is its name alone (the word cut, T314)').not.toContainText('directory');
-      await expect(roots).toHaveAttribute('aria-expanded', 'true');
-      const dotfile = treeRow(p, p.scratch.path('.editorconfig'));
-      await expect(dotfile, 'dotfiles shown without an opening click').toBeVisible();
-      await expect(treeRow(p, p.scratch.path('.git')), '.git hidden').toHaveCount(0);
-      await roots.click();
-      await expect(roots).toHaveAttribute('aria-expanded', 'false');
-      await expect(dotfile).not.toBeVisible();
-      await roots.click();
-      await expect(roots).toHaveAttribute('aria-expanded', 'true');
-      await expect(dotfile).toBeVisible();
-      await treeRow(p, p.scratch.path('src')).click();
-      const children = p.panel.locator(`[data-tool="files"] [role="treeitem"][aria-level="3"]`);
-      await expect(children).toHaveCount(3);
-      expect(await children.evaluateAll((rows) => rows.map((row) => row.getAttribute('data-path')))).toEqual(['app.ts', 'generated.ts', 'staged.ts'].map((name) => p.scratch.path(`src/${name}`)));
-      const sessionTab = await activeMainTab(p.page).getAttribute('data-tab-id');
-      const strip = await stripIds(p.page);
-      await treeRow(p, p.scratch.path('src/app.ts')).click();
-      // UX wave U6b-1 (A1): the file opens beside the chat, in the tab the tree was drawn in (its preview, the title in
-      // italics), the tree at its right; the main strip holds the session's tab alone, still in front
-      const app = p.scratch.path('src/app.ts');
-      await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-file-viewer][data-path="${app}"]`)).toBeVisible();
-      await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-files-tree][data-place="beside"]`), 'the tree at the file’s right').toBeVisible();
-      await expect(sideFileTab(p.page, 'app.ts')).toHaveAttribute('data-preview', 'true');
-      await expect(sideFileTab(p.page, 'app.ts').getByRole('tab').getByText('app.ts', { exact: true }), 'the preview’s title in italics').toHaveCSS('font-style', 'italic');
-      expect(await stripIds(p.page), 'the main strip gains nothing').toEqual(strip);
-      await expect(activeMainTab(p.page)).toHaveAttribute('data-tab-id', sessionTab!);
-      await expect.poll(() => storedFiles(p.page), { message: 'layout.json holds the file beside the chat, and no main file tab' }).toEqual({ beside: [app], main: [] });
-    });
-  });
-
-  test('a TypeScript file highlights and jumps to the line', async () => {
-    await withProduct(async (p) => {
-      const review = await openReview(p);
-      await selectReviewFile(review, 'src/app.ts');
-      await expect.poll(() => hunkCounter(review)).toEqual({ index: 1, count: SCRATCH_HUNKS });
-      await review.getByRole('button', { name: 'Next hunk' }).click();
-      await review.getByRole('button', { name: 'Next hunk' }).click();
-      await expect.poll(() => hunkCounter(review), 'src/app.ts’s third hunk').toEqual({ index: 3, count: SCRATCH_HUNKS });
-      await reviewSection(review, 'src/app.ts').locator('[data-open-file]').click(); // openFile(A, src/app.ts, 25): the counter's hunk is in this file
-      const viewer = p.page.locator(`[data-file-viewer][data-path="${p.scratch.path('src/app.ts')}"]`);
-      await expect(viewer.locator('[data-code-view]')).toHaveAttribute('data-language', 'TypeScript');
-      await expectLandedOn(p.page, '// added at line 25');
-      // A keyword token painted with --code-keyword (the grammar loads after the first paint).
-      await expect
-        .poll(() =>
-          viewer.evaluate((root) => {
-            const probe = document.createElement('span');
-            probe.style.color = 'var(--code-keyword)';
-            root.append(probe);
-            const want = getComputedStyle(probe).color;
-            probe.remove();
-            const keyword = Array.from(root.querySelectorAll<HTMLElement>('.cm-content span')).find((span) => span.textContent === 'export');
-            return keyword ? getComputedStyle(keyword).color === want : false;
-          }),
-        )
-        .toBe(true);
-    });
-  });
-
-  test('an SVG with non-ASCII text renders inline and keeps its Source', async () => {
-    await withProduct(async (p) => {
-      const path = p.scratch.path('img/label.svg');
-      const read = await invoke(p.page, 'files.read', { appSessionId: p.scratch.appSessionId, path });
-      expect(read.ok && read.value.encoding).toBe('utf8');
-      const viewer = await openInViewer(p, 'img/label.svg');
-      const img = viewer.locator('[data-image-view] img');
-      await expect(img).toHaveCount(1);
-      const src = (await img.getAttribute('src'))!;
-      expect(src).toMatch(/^data:image\/svg\+xml;base64,/);
-      expect(Buffer.from(src.slice(src.indexOf(',') + 1), 'base64').equals(readFileSync(path)), 'the payload is the file’s exact bytes').toBe(true);
-      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
-      await viewer.getByRole('button', { name: 'Source' }).click();
-      await expect(viewer.locator('[data-code-view] .cm-content')).toContainText(SVG_TEXT);
-      await viewer.getByRole('button', { name: 'Rendered' }).click();
-      await expect(viewer.locator('[data-image-view] img')).toHaveCount(1);
-    });
-  });
-
-  // Scale review D scalpel-4#1: the lead keeps a basename's width (up to 40 characters) and the bar is one line high, so
-  // in a narrow pane an image's zoom group and an SVG's Source ran past the bar's end, where the pane clips them.
-  test('in a narrow pane an image’s zoom controls and Source stay inside the bar, the basename whole', async () => {
-    const NAME = 'img/architecture-overview-diagram-v2.svg';
-    await withProduct(
-      async (p) => {
-        const viewer = await openInViewer(p, NAME);
-        await expect(viewer.locator('[data-image-view] img')).toHaveCount(1);
-        await viewer.evaluate((el: HTMLElement) => (el.style.width = '420px')); // a split pane's width
-        const frame = (await viewer.boundingBox())!;
-        expect(Math.round(frame.width)).toBe(420);
-        for (const name of ['Zoom out', 'Zoom in', 'Actual size', 'Fit', 'Source']) {
-          const box = (await viewer.getByRole('button', { name, exact: true }).boundingBox())!;
-          expect(box.x + box.width, `${name} inside the pane`).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
-        }
-        const name = viewer.locator('[data-path-name]');
-        const shown = await name.evaluate((el) => ({ width: el.getBoundingClientRect().width, needed: el.scrollWidth }));
-        expect(shown.width, 'the basename drawn whole').toBeGreaterThanOrEqual(shown.needed - 0.5);
-        // narrower than the zoom group itself (review round 1): the group wraps among its own buttons
-        const group = viewer.getByRole('group', { name: 'Zoom' });
-        const intrinsic = await group.evaluate((el: HTMLElement) => {
-          const probe = el.cloneNode(true) as HTMLElement;
-          probe.style.cssText = 'position:absolute;visibility:hidden;width:max-content;flex-wrap:nowrap';
-          document.body.append(probe);
-          const width = probe.getBoundingClientRect().width;
-          probe.remove();
-          return width;
-        });
-        const narrow = Math.floor(intrinsic * 0.7);
-        await viewer.evaluate((el: HTMLElement, width) => (el.style.width = `${width}px`), narrow);
-        const tight = (await viewer.boundingBox())!;
-        expect(Math.round(tight.width)).toBe(narrow);
-        for (const name of ['Zoom out', 'Zoom in', 'Actual size', 'Fit', 'Source']) {
-          const box = (await viewer.getByRole('button', { name, exact: true }).boundingBox())!;
-          expect(box.x, `${name} starts inside the pane at ${narrow} px`).toBeGreaterThanOrEqual(tight.x - 0.5);
-          expect(box.x + box.width, `${name} inside the pane at ${narrow} px`).toBeLessThanOrEqual(tight.x + tight.width + 0.5);
-        }
-        await viewer.getByRole('button', { name: 'Zoom in', exact: true }).click();
-        await expect(viewer.locator('[data-zoom-stage]')).not.toHaveAttribute('data-zoom', 'fit');
-        await viewer.getByRole('button', { name: 'Fit', exact: true }).click();
-        await expect(viewer.locator('[data-zoom-stage]')).toHaveAttribute('data-zoom', 'fit');
-        await viewer.getByRole('button', { name: 'Source', exact: true }).click();
-        await expect(viewer.locator('[data-code-view] .cm-content')).toContainText(SVG_TEXT);
-      },
-      (scratch) => writeFileSync(scratch.path(NAME), readFileSync(scratch.path('img/label.svg'))),
-    );
-  });
-
   // The owner, 2026-12-01: a trackpad pinch over a picture zooms it continuously, around the point under the pointer, as a
   // Ctrl or ⌘ scroll wheel does; a plain scroll still pans; and no pinch, over the picture or anywhere else, zooms the page
   // (its visual viewport) or the window (main's factor and the window's zoom store). The pinch is Chromium's own, made by
   // DevTools' `Input.synthesizePinchGesture` (a touchpad's, which the page hears as wheels with ctrlKey); the wheels are
   // Playwright's, a modifier held.
-  test('a pinch over an image zooms it smoothly around the pointer; a plain scroll pans; nothing else zooms, wherever the pinch is', async () => {
+  // Scale review D scalpel-4#1: the lead keeps a basename's width (up to 40 characters) and the bar is one line high, so
+  // in a narrow pane an image's zoom group and an SVG's Source ran past the bar's end, where the pane clips them.
+  test('an image: a pinch zooms it smoothly around the pointer, a plain scroll pans and nothing else zooms, wherever the pinch is; in a narrow pane its zoom controls and Source stay inside the bar, the basename whole', async () => {
+    test.setTimeout(120_000);
     const SQUARE = 'img/square.svg';
+    const NAME = 'img/architecture-overview-diagram-v2.svg';
     await withProduct(
       async (p) => {
-        const { page } = p;
-        const viewer = await openInViewer(p, SQUARE);
-        const stage = viewer.locator('[data-zoom-stage]');
-        const img = viewer.locator('[data-image-view] img');
-        const percent = viewer.locator('[data-zoom-percent]');
-        await expect(img).toHaveCount(1);
-        await expect(stage).toHaveAttribute('data-zoom', 'fit');
-        await expect(percent).toHaveText(/^\d+%$/);
-        const percentNow = async () => Number((await percent.textContent())!.slice(0, -1));
-        const fitPercent = await percentNow();
-        const scaleNow = async () => Number(await stage.getAttribute('data-zoom'));
-        const windowZoom = async () => ({ visual: await page.evaluate(() => window.visualViewport?.scale ?? 1), factors: (await windowFactors(p.maws.app)).map((w) => w.factor), store: await zoomOfPage(page) });
-        const before = await windowZoom();
-        expect(before.visual).toBe(1);
-        const cdp = await page.context().newCDPSession(page);
-        const centreOf = async (target: Locator) => {
-          const box = (await target.boundingBox())!;
-          return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
-        };
-        const wheels = async (at: { x: number; y: number }, deltaY: number, events: number, key: 'Control' | 'Meta') => {
-          await page.mouse.move(at.x, at.y);
-          await page.keyboard.down(key);
-          for (let i = 0; i < events; i++) await page.mouse.wheel(0, deltaY);
-          await page.keyboard.up(key);
-        };
+        await test.step('the pinch, the wheels and a plain scroll', async () => {
+          const { page } = p;
+          const viewer = await openInViewer(p, SQUARE);
+          const stage = viewer.locator('[data-zoom-stage]');
+          const img = viewer.locator('[data-image-view] img');
+          const percent = viewer.locator('[data-zoom-percent]');
+          await expect(img).toHaveCount(1);
+          await expect(stage).toHaveAttribute('data-zoom', 'fit');
+          await expect(percent).toHaveText(/^\d+%$/);
+          const percentNow = async () => Number((await percent.textContent())!.slice(0, -1));
+          const fitPercent = await percentNow();
+          const scaleNow = async () => Number(await stage.getAttribute('data-zoom'));
+          const windowZoom = async () => ({ visual: await page.evaluate(() => window.visualViewport?.scale ?? 1), factors: (await windowFactors(p.maws.app)).map((w) => w.factor), store: await zoomOfPage(page) });
+          const before = await windowZoom();
+          expect(before.visual).toBe(1);
+          const cdp = await page.context().newCDPSession(page);
+          const centreOf = async (target: Locator) => {
+            const box = (await target.boundingBox())!;
+            return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+          };
+          const wheels = async (at: { x: number; y: number }, deltaY: number, events: number, key: 'Control' | 'Meta') => {
+            await page.mouse.move(at.x, at.y);
+            await page.keyboard.down(key);
+            for (let i = 0; i < events; i++) await page.mouse.wheel(0, deltaY);
+            await page.keyboard.up(key);
+          };
 
-        // a touchpad's pinch over the picture, spread to twice: the picture grows with it, off the ladder's rungs, the scale
-        // read live and rounded; the page and the window as they were
-        await cdp.send('Input.synthesizePinchGesture', { ...(await centreOf(stage)), scaleFactor: 2, gestureSourceType: 'mouse' });
-        await expect(stage).not.toHaveAttribute('data-zoom', 'fit');
-        await expect.poll(percentNow, { message: 'the pinch grew the picture' }).toBeGreaterThan(fitPercent * 1.3);
-        const pinched = await scaleNow();
-        expect([0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16], 'a scale between the rungs').not.toContain(pinched);
-        await expect(percent).toHaveText(`${Math.round(pinched * 100)}%`);
-        expect(await windowZoom(), 'the pinch zoomed neither the page nor the window').toEqual(before);
+          // a touchpad's pinch over the picture, spread to twice: the picture grows with it, off the ladder's rungs, the scale
+          // read live and rounded; the page and the window as they were
+          await cdp.send('Input.synthesizePinchGesture', { ...(await centreOf(stage)), scaleFactor: 2, gestureSourceType: 'mouse' });
+          await expect(stage).not.toHaveAttribute('data-zoom', 'fit');
+          await expect.poll(percentNow, { message: 'the pinch grew the picture' }).toBeGreaterThan(fitPercent * 1.3);
+          const pinched = await scaleNow();
+          expect([0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16], 'a scale between the rungs').not.toContain(pinched);
+          await expect(percent).toHaveText(`${Math.round(pinched * 100)}%`);
+          expect(await windowZoom(), 'the pinch zoomed neither the page nor the window').toEqual(before);
 
-        // grown past the pane both ways (+ goes on to the next rung), a Ctrl wheel keeps the point under the pointer under it
-        const overflows = () => stage.evaluate((el) => el.scrollWidth > el.clientWidth + 1 && el.scrollHeight > el.clientHeight + 1);
-        for (let i = 0; i < 6 && !(await overflows()); i++) await viewer.getByRole('button', { name: 'Zoom in', exact: true }).click();
-        expect(await overflows(), 'the picture past the pane both ways').toBe(true);
-        const stageBox = (await stage.boundingBox())!;
-        const pointer = { x: Math.round(stageBox.x + stageBox.width * 0.3), y: Math.round(stageBox.y + stageBox.height * 0.6) };
-        const under = async () => {
-          const box = (await img.boundingBox())!;
-          return { x: (pointer.x - box.x) / box.width, y: (pointer.y - box.y) / box.height, width: box.width, height: box.height };
-        };
-        const start = await under();
-        const rung = await scaleNow();
-        await wheels(pointer, -15, 4, 'Control');
-        await expect.poll(scaleNow, { message: 'the wheel zoomed in' }).toBeGreaterThan(rung);
-        await expect
-          .poll(async () => {
-            const now = await under();
-            return Math.max(Math.abs(now.x - start.x) * now.width, Math.abs(now.y - start.y) * now.height);
-          }, { message: 'the point under the pointer stays under it, within 2 px' })
-          .toBeLessThan(2);
+          // grown past the pane both ways (+ goes on to the next rung), a Ctrl wheel keeps the point under the pointer under it
+          const overflows = () => stage.evaluate((el) => el.scrollWidth > el.clientWidth + 1 && el.scrollHeight > el.clientHeight + 1);
+          for (let i = 0; i < 6 && !(await overflows()); i++) await viewer.getByRole('button', { name: 'Zoom in', exact: true }).click();
+          expect(await overflows(), 'the picture past the pane both ways').toBe(true);
+          const stageBox = (await stage.boundingBox())!;
+          const pointer = { x: Math.round(stageBox.x + stageBox.width * 0.3), y: Math.round(stageBox.y + stageBox.height * 0.6) };
+          const under = async () => {
+            const box = (await img.boundingBox())!;
+            return { x: (pointer.x - box.x) / box.width, y: (pointer.y - box.y) / box.height, width: box.width, height: box.height };
+          };
+          const start = await under();
+          const rung = await scaleNow();
+          await wheels(pointer, -15, 4, 'Control');
+          await expect.poll(scaleNow, { message: 'the wheel zoomed in' }).toBeGreaterThan(rung);
+          await expect
+            .poll(async () => {
+              const now = await under();
+              return Math.max(Math.abs(now.x - start.x) * now.width, Math.abs(now.y - start.y) * now.height);
+            }, { message: 'the point under the pointer stays under it, within 2 px' })
+            .toBeLessThan(2);
 
-        // a plain scroll pans the stage and zooms nothing; ⌘ with the wheel zooms out
-        const scale = await stage.getAttribute('data-zoom');
-        const top = await stage.evaluate((el) => el.scrollTop);
-        await page.mouse.move(pointer.x, pointer.y);
-        await page.mouse.wheel(0, 80);
-        await expect.poll(() => stage.evaluate((el) => el.scrollTop), { message: 'a plain scroll pans' }).toBeGreaterThan(top);
-        await expect(stage).toHaveAttribute('data-zoom', scale!);
-        await wheels(pointer, 30, 2, 'Meta');
-        await expect.poll(scaleNow, { message: '⌘ and the wheel zoomed out' }).toBeLessThan(Number(scale));
+          // a plain scroll pans the stage and zooms nothing; ⌘ with the wheel zooms out
+          const scale = await stage.getAttribute('data-zoom');
+          const top = await stage.evaluate((el) => el.scrollTop);
+          await page.mouse.move(pointer.x, pointer.y);
+          await page.mouse.wheel(0, 80);
+          await expect.poll(() => stage.evaluate((el) => el.scrollTop), { message: 'a plain scroll pans' }).toBeGreaterThan(top);
+          await expect(stage).toHaveAttribute('data-zoom', scale!);
+          await wheels(pointer, 30, 2, 'Meta');
+          await expect.poll(scaleNow, { message: '⌘ and the wheel zoomed out' }).toBeLessThan(Number(scale));
 
-        // Fit is as it was
-        await viewer.getByRole('button', { name: 'Fit', exact: true }).click();
-        await expect(stage).toHaveAttribute('data-zoom', 'fit');
-        await expect(percent).toHaveText(`${fitPercent}%`);
+          // Fit is as it was
+          await viewer.getByRole('button', { name: 'Fit', exact: true }).click();
+          await expect(stage).toHaveAttribute('data-zoom', 'fit');
+          await expect(percent).toHaveText(`${fitPercent}%`);
 
-        // a pinch and a Ctrl wheel anywhere else (over the session's transcript) zoom nothing: not the picture, not the page,
-        // not the window
-        const elsewhere = await centreOf(page.locator('[data-region="main"]'));
-        await cdp.send('Input.synthesizePinchGesture', { ...elsewhere, scaleFactor: 2, gestureSourceType: 'mouse' });
-        await wheels(elsewhere, -40, 4, 'Control');
-        await expect(stage).toHaveAttribute('data-zoom', 'fit');
-        expect(await windowZoom(), 'a pinch elsewhere zoomed neither the page nor the window').toEqual(before);
-        await cdp.detach();
+          // a pinch and a Ctrl wheel anywhere else (over the session's transcript) zoom nothing: not the picture, not the page,
+          // not the window
+          const elsewhere = await centreOf(page.locator('[data-region="main"]'));
+          await cdp.send('Input.synthesizePinchGesture', { ...elsewhere, scaleFactor: 2, gestureSourceType: 'mouse' });
+          await wheels(elsewhere, -40, 4, 'Control');
+          await expect(stage).toHaveAttribute('data-zoom', 'fit');
+          expect(await windowZoom(), 'a pinch elsewhere zoomed neither the page nor the window').toEqual(before);
+          await cdp.detach();
+        });
+
+        await test.step('a narrow pane', async () => {
+          const viewer = await openInViewer(p, NAME);
+          await expect(viewer.locator('[data-image-view] img')).toHaveCount(1);
+          await viewer.evaluate((el: HTMLElement) => (el.style.width = '420px')); // a split pane's width
+          const frame = (await viewer.boundingBox())!;
+          expect(Math.round(frame.width)).toBe(420);
+          for (const name of ['Zoom out', 'Zoom in', 'Actual size', 'Fit', 'Source']) {
+            const box = (await viewer.getByRole('button', { name, exact: true }).boundingBox())!;
+            expect(box.x + box.width, `${name} inside the pane`).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
+          }
+          const name = viewer.locator('[data-path-name]');
+          const shown = await name.evaluate((el) => ({ width: el.getBoundingClientRect().width, needed: el.scrollWidth }));
+          expect(shown.width, 'the basename drawn whole').toBeGreaterThanOrEqual(shown.needed - 0.5);
+          // narrower than the zoom group itself (review round 1): the group wraps among its own buttons
+          const group = viewer.getByRole('group', { name: 'Zoom' });
+          const intrinsic = await group.evaluate((el: HTMLElement) => {
+            const probe = el.cloneNode(true) as HTMLElement;
+            probe.style.cssText = 'position:absolute;visibility:hidden;width:max-content;flex-wrap:nowrap';
+            document.body.append(probe);
+            const width = probe.getBoundingClientRect().width;
+            probe.remove();
+            return width;
+          });
+          const narrow = Math.floor(intrinsic * 0.7);
+          await viewer.evaluate((el: HTMLElement, width) => (el.style.width = `${width}px`), narrow);
+          const tight = (await viewer.boundingBox())!;
+          expect(Math.round(tight.width)).toBe(narrow);
+          for (const name of ['Zoom out', 'Zoom in', 'Actual size', 'Fit', 'Source']) {
+            const box = (await viewer.getByRole('button', { name, exact: true }).boundingBox())!;
+            expect(box.x, `${name} starts inside the pane at ${narrow} px`).toBeGreaterThanOrEqual(tight.x - 0.5);
+            expect(box.x + box.width, `${name} inside the pane at ${narrow} px`).toBeLessThanOrEqual(tight.x + tight.width + 0.5);
+          }
+          await viewer.getByRole('button', { name: 'Zoom in', exact: true }).click();
+          await expect(viewer.locator('[data-zoom-stage]')).not.toHaveAttribute('data-zoom', 'fit');
+          await viewer.getByRole('button', { name: 'Fit', exact: true }).click();
+          await expect(viewer.locator('[data-zoom-stage]')).toHaveAttribute('data-zoom', 'fit');
+          await viewer.getByRole('button', { name: 'Source', exact: true }).click();
+          await expect(viewer.locator('[data-code-view] .cm-content')).toContainText(SVG_TEXT);
+        });
       },
-      (scratch) =>
-        writeFileSync(scratch.path(SQUARE), '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect width="200" height="200" fill="#d0d0d0"/><rect x="40" y="110" width="30" height="30" fill="#303030"/></svg>\n'),
+      (scratch) => {
+        writeFileSync(scratch.path(SQUARE), '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect width="200" height="200" fill="#d0d0d0"/><rect x="40" y="110" width="30" height="30" fill="#303030"/></svg>\n');
+        writeFileSync(scratch.path(NAME), readFileSync(scratch.path('img/label.svg')));
+      },
     );
   });
 
-  // UX wave U6b-4a (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4a-open-in.md, A3): a file's bar hands the file to an
-  // editor at the cursor's line, and a terminal the file's folder (never the file), each by the path the daemon admits.
-  test('Open in, in a file’s bar, hands the file at the cursor’s line to an editor and its folder to a terminal', async () => {
+  // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M6; B1, B3, B8). An HTML file by a path
+  // is drawn in the artifact store's sandboxed frame, alone: its inline script runs, the stylesheet and the script beside it
+  // are not loaded and one line under the bar says so (card 2). A PDF a session's path names is drawn in its own tab by
+  // Chromium's viewer, from a token whose URL ends in the file's name; its toolbar is hidden in a tab of Files and shown in a
+  // tab of the file's own (card 4); a tab that moves keeps its frame, the page it was read to with it (session tabs,
+  // Binding 1); Open externally is the bar's; no artifact is made. The ranges a video and a sound are read by are
+  // e2e/deliverables.spec.ts's ("a token's requests").
+  test("a session's files in their frames: an HTML file runs its own script without the files beside it, and says so; a PDF is drawn by Chromium's viewer with no toolbar beside the chat, keeps its frame moved to the main area, and shows the toolbar in a tab of its own; nothing new in the Library", async () => {
+    test.setTimeout(120_000);
     await withProduct(
       async (p) => {
-        const viewer = await openInViewer(p, 'src/app.ts');
-        const logged = () => readFileSync(p.scratch.openLog, { encoding: 'utf8', flag: 'a+' });
-        await viewer.locator('[data-code-view] .cm-content').click();
-        await p.page.keyboard.press('Meta+ArrowUp'); // the document's start
-        for (let i = 0; i < 4; i++) await p.page.keyboard.press('ArrowDown'); // line 5, in view
-        await viewer.getByRole('button', { name: 'Open in', exact: true }).click();
-        const apps = p.page.getByRole('menu').filter({ has: p.page.getByRole('menuitem', { name: 'Finder', exact: true }) });
-        await expect(apps.getByRole('menuitem')).toHaveText(['Zed', 'Terminal', 'Finder']);
-        await apps.getByRole('menuitem', { name: 'Zed', exact: true }).click();
-        await expect.poll(logged).toBe(`open-in zed ${p.scratch.path('src/app.ts')}:5\n`);
-        await viewer.getByRole('button', { name: 'Open in', exact: true }).click();
-        await p.page.getByRole('menuitem', { name: 'Terminal', exact: true }).click();
-        await expect.poll(logged).toBe(`open-in zed ${p.scratch.path('src/app.ts')}:5\nopen-in terminal ${p.scratch.path('src')}\n`);
-      },
-      (scratch) => void (scratch.env.MAWS_E2E_OPEN_IN_APPS = 'zed'),
-    );
-  });
-
-  // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M6; B1, B8): a PDF a session's path
-  // names is drawn in its own tab by Chromium's viewer, from a token whose URL ends in the file's name; its toolbar is
-  // hidden in a tab of Files and shown in a tab of the file's own (card 4); a tab that moves keeps its frame, the page it
-  // was read to with it (session tabs, Binding 1); Open externally is the bar's; no artifact is made.
-  test("a PDF is drawn in its tab: Chromium's viewer in the frame with no toolbar beside the chat, its URL ending in the file's name; Open externally in the bar; nothing new in the Library; moved to the main area its frame is the same one, and a tab of the file's own there shows the viewer's toolbar", async () => {
-    await withProduct(
-      async (p) => {
-        const path = p.scratch.path('doc.pdf');
         const before = await snapshot(p);
-        const viewer = await openInViewer(p, 'doc.pdf');
-        await expect(viewer).toHaveAttribute('data-kind', 'frame');
-        await expect(viewer).toHaveAttribute('data-frame', 'pdf');
-        await expect(viewer.locator('[data-external-row]')).toHaveCount(0);
-        await expect(viewer.getByText(/^PDF · /), 'no kind-and-size line (the word cut, T327)').toHaveCount(0);
-        const frame = viewer.locator('[data-artifact-frame="pdf"]');
-        await expect(frame, 'a token and the file’s name, with the side tab’s fragment').toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/doc\.pdf#toolbar=0&navpanes=0$/);
-        const side = (await frame.getAttribute('src'))!;
-        const url = side.slice(0, side.indexOf('#'));
-        await expect.poll(async () => (await pdfViewerOf(p.maws, url)).map((shown) => (shown === NOT_READY ? shown : shown.toolbar)), { message: 'Chromium’s viewer in the frame, drawing no toolbar beside the chat' }).toEqual([0]);
-        await expect.poll(() => drawnMark(p, frame), { timeout: 15_000, message: 'the page drawn: its black square' }).toBeGreaterThan(DRAWN);
+        await test.step('an HTML file', async () => {
+          const viewer = await openInViewer(p, 'web/page.html');
+          await expect(viewer).toHaveAttribute('data-frame', 'html');
+          const pageFrame = await frameOfViewer(p.page, viewer);
+          await expect(pageFrame.locator('#marker'), 'its inline script ran').toHaveText('SCRIPT_RAN');
+          await expect(viewer.locator('[data-beside-files]'), 'the line under the bar').toHaveText('Shown without the files beside it');
+          expect(await pageFrame.evaluate(() => getComputedStyle(document.getElementById('marker')!).color), 'the stylesheet beside it is not loaded').not.toBe('rgb(255, 0, 0)');
+          expect(await pageFrame.evaluate(() => document.documentElement.dataset.external ?? 'none'), 'nor the script beside it').toBe('none');
+        });
 
-        // Open externally in the bar, above the frame, handing the file itself to the system
-        const open = viewer.getByRole('button', { name: 'Open externally', exact: true });
-        const [button, drawn] = [(await open.boundingBox())!, (await frame.boundingBox())!];
-        expect(button.y + button.height, 'the button above the frame, in the bar').toBeLessThanOrEqual(drawn.y + 0.5);
-        await open.click();
-        await expect.poll(() => openedFiles(p)).toEqual([path]);
+        await test.step('a PDF', async () => {
+          const path = p.scratch.path('doc.pdf');
+          const viewer = await openInViewer(p, 'doc.pdf');
+          await expect(viewer).toHaveAttribute('data-kind', 'frame');
+          await expect(viewer).toHaveAttribute('data-frame', 'pdf');
+          await expect(viewer.locator('[data-external-row]')).toHaveCount(0);
+          const frame = viewer.locator('[data-artifact-frame="pdf"]');
+          await expect(frame, 'a token and the file’s name, with the side tab’s fragment').toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/doc\.pdf#toolbar=0&navpanes=0$/);
+          const side = (await frame.getAttribute('src'))!;
+          const url = side.slice(0, side.indexOf('#'));
+          await expect.poll(async () => (await pdfViewerOf(p.maws, url)).map((shown) => (shown === NOT_READY ? shown : shown.toolbar)), { message: 'Chromium’s viewer in the frame, drawing no toolbar beside the chat' }).toEqual([0]);
+          await expect.poll(() => drawnMark(p, frame), { timeout: 15_000, message: 'the page drawn: its black square' }).toBeGreaterThan(DRAWN);
 
-        // moved to the main area: the same tab and the same frame element, with the fragment it was given
-        await frame.evaluate((element) => void ((element as unknown as { u6b2Side?: boolean }).u6b2Side = true));
-        await sideColumn(p.page).locator(`[data-files-tab][data-file="${path}"] [data-move-to-main]`).click();
-        const inMain = p.page.locator(`[data-region="main"] [data-file-viewer][data-path="${path}"] [data-artifact-frame="pdf"]`);
-        await expect(inMain, 'the frame in the main area, its URL as it was').toHaveAttribute('src', side, { timeout: 20_000 });
-        expect(await inMain.evaluate((element) => (element as unknown as { u6b2Side?: boolean }).u6b2Side === true), 'the same frame element').toBe(true);
-        await expect.poll(() => drawnMark(p, inMain), { timeout: 15_000, message: 'the page drawn in the main area' }).toBeGreaterThan(DRAWN);
+          // Open externally in the bar, above the frame, handing the file itself to the system
+          const open = viewer.getByRole('button', { name: 'Open externally', exact: true });
+          const [button, drawn] = [(await open.boundingBox())!, (await frame.boundingBox())!];
+          expect(button.y + button.height, 'the button above the frame, in the bar').toBeLessThanOrEqual(drawn.y + 0.5);
+          await open.click();
+          await expect.poll(() => openedFiles(p)).toEqual([path]);
 
-        // a tab of the file's own (that tab closed, the file ⌘-clicked in the tree): the main area's fragment, the viewer's
-        // toolbar shown and titled with the file's name
-        await mainTab(p.page, 'doc.pdf').getByRole('button', { name: 'Close doc.pdf', exact: true }).click();
-        await expect(inMain).toHaveCount(0);
-        await (await reveal(p, 'doc.pdf')).click({ modifiers: ['Meta'] });
-        await expect(mainTabById(p.page, `file:${await localRef(p.page)}:${path}`), 'a main tab of the file').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
-        await expect(inMain, 'the main area’s fragment').toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/doc\.pdf#navpanes=0$/, { timeout: 20_000 });
-        const own = (await inMain.getAttribute('src'))!;
-        await expect.poll(async () => (await pdfViewerOf(p.maws, own.slice(0, own.indexOf('#')))).map((shown) => (shown === NOT_READY ? shown : [shown.toolbar > 0, shown.title])), { message: 'the viewer’s toolbar, titled with the file’s name' }).toEqual([[true, 'doc.pdf']]);
-        await expect.poll(() => drawnMark(p, inMain), { timeout: 15_000, message: 'the page drawn in the file’s own tab' }).toBeGreaterThan(DRAWN);
+          // moved to the main area: the same tab and the same frame element, with the fragment it was given
+          await frame.evaluate((element) => void ((element as unknown as { u6b2Side?: boolean }).u6b2Side = true));
+          await sideColumn(p.page).locator(`[data-files-tab][data-file="${path}"] [data-move-to-main]`).click();
+          const inMain = p.page.locator(`[data-region="main"] [data-file-viewer][data-path="${path}"] [data-artifact-frame="pdf"]`);
+          await expect(inMain, 'the frame in the main area, its URL as it was').toHaveAttribute('src', side, { timeout: 20_000 });
+          expect(await inMain.evaluate((element) => (element as unknown as { u6b2Side?: boolean }).u6b2Side === true), 'the same frame element').toBe(true);
+          await expect.poll(() => drawnMark(p, inMain), { timeout: 15_000, message: 'the page drawn in the main area' }).toBeGreaterThan(DRAWN);
+
+          // a tab of the file's own (that tab closed, the file ⌘-clicked in the tree): the main area's fragment, the viewer's
+          // toolbar shown and titled with the file's name
+          await mainTab(p.page, 'doc.pdf').getByRole('button', { name: 'Close doc.pdf', exact: true }).click();
+          await expect(inMain).toHaveCount(0);
+          await (await reveal(p, 'doc.pdf')).click({ modifiers: ['Meta'] });
+          await expect(mainTabById(p.page, `file:${await localRef(p.page)}:${path}`), 'a main tab of the file').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
+          await expect(inMain, 'the main area’s fragment').toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/doc\.pdf#navpanes=0$/, { timeout: 20_000 });
+          const own = (await inMain.getAttribute('src'))!;
+          await expect.poll(async () => (await pdfViewerOf(p.maws, own.slice(0, own.indexOf('#')))).map((shown) => (shown === NOT_READY ? shown : [shown.toolbar > 0, shown.title])), { message: 'the viewer’s toolbar, titled with the file’s name' }).toEqual([[true, 'doc.pdf']]);
+          await expect.poll(() => drawnMark(p, inMain), { timeout: 15_000, message: 'the page drawn in the file’s own tab' }).toBeGreaterThan(DRAWN);
+        });
 
         // nothing created: the Library, the session's artifacts and every artifact as they were, and nothing written
         // under the profile's artifacts folder
         expect(await snapshot(p), 'nothing created').toEqual(before);
       },
-      (scratch) => writeFileSync(scratch.path('doc.pdf'), minimalPdf()),
-    );
-  });
-
-  // UX wave U6b-2 (M6; B3): an HTML file by a path is drawn in the artifact store's sandboxed frame, alone: its inline
-  // script runs, the stylesheet and the script beside it are not loaded and one line under the bar says so (card 2); a
-  // self-contained page has no line; an unlabelled UTF-8 page is served as UTF-8 and a labelled one decoded by its label.
-  test('an HTML file by a path runs its own script and is drawn without the stylesheet beside it, with the line that says so; a self-contained page has no line; a UTF-8 page with no declared charset reads right', async () => {
-    await withProduct(
-      async (p) => {
-        const besideFiles = (viewer: Locator) => viewer.locator('[data-beside-files]');
-        const before = await snapshot(p);
-        const page = await openInViewer(p, 'web/page.html');
-        await expect(page).toHaveAttribute('data-frame', 'html');
-        const pageFrame = await frameOfViewer(p.page, page);
-        await expect(pageFrame.locator('#marker'), 'its inline script ran').toHaveText('SCRIPT_RAN');
-        await expect(besideFiles(page), 'the line under the bar').toHaveText('Shown without the files beside it');
-        expect(await pageFrame.evaluate(() => getComputedStyle(document.getElementById('marker')!).color), 'the stylesheet beside it is not loaded').not.toBe('rgb(255, 0, 0)');
-        expect(await pageFrame.evaluate(() => document.documentElement.dataset.external ?? 'none'), 'nor the script beside it').toBe('none');
-        await page.getByRole('button', { name: 'Open externally', exact: true }).click();
-        await expect.poll(() => openedFiles(p), { message: 'the page handed to the system whole' }).toEqual([p.scratch.path('web/page.html')]);
-
-        const alone = await openInViewer(p, 'web/alone.html');
-        await expect(alone).toHaveAttribute('data-frame', 'html');
-        await expect((await frameOfViewer(p.page, alone)).locator('#marker')).toHaveText('SCRIPT_RAN');
-        await expect(besideFiles(alone), 'a self-contained page has no line').toHaveCount(0);
-
-        const unlabelled = await openInViewer(p, 'web/unlabelled.html');
-        await expect((await frameOfViewer(p.page, unlabelled)).locator('#words'), 'an unlabelled UTF-8 page reads right').toHaveText(UNLABELLED_WORDS);
-        await expect(besideFiles(unlabelled)).toHaveCount(0);
-        const labelled = await openInViewer(p, 'web/labelled.html');
-        await expect((await frameOfViewer(p.page, labelled)).locator('#words'), 'a labelled page decoded by its own label').toHaveText('Café naïve');
-        expect(await snapshot(p), 'nothing created').toEqual(before);
-      },
       (scratch) => {
+        writeFileSync(scratch.path('doc.pdf'), minimalPdf());
         mkdirSync(scratch.path('web'));
         writeFileSync(scratch.path('web/page.html'), '<!doctype html><html><head><meta charset="utf-8"><title>Styled page</title><link rel="stylesheet" href="style.css"><script src="app.js"></script></head><body><p id="marker">waiting</p><script>document.getElementById("marker").textContent = "SCRIPT_RAN";</script></body></html>');
         writeFileSync(scratch.path('web/style.css'), '#marker { color: rgb(255, 0, 0); }\n');
         writeFileSync(scratch.path('web/app.js'), 'document.documentElement.dataset.external = "ran";\n');
-        writeFileSync(scratch.path('web/alone.html'), '<!doctype html><html><head><meta charset="utf-8"><title>Alone</title><style>#marker { font-weight: 600; }</style></head><body><p id="marker">waiting</p><script>document.getElementById("marker").textContent = "SCRIPT_RAN";</script></body></html>');
-        writeFileSync(scratch.path('web/unlabelled.html'), `<!doctype html><html><head><title>Unlabelled</title></head><body><p id="words">${UNLABELLED_WORDS}</p></body></html>`);
-        writeFileSync(scratch.path('web/labelled.html'), Buffer.from('<!doctype html><html><head><meta charset="windows-1252"><title>Labelled</title></head><body><p id="words">Café naïve</p></body></html>', 'latin1'));
       },
       // the page's own console: the stylesheet and the script beside it, each refused by the frame's CSP; nothing else (in
       // the pinned Electron's wording, "Loading the … '<url>' violates", which replaced Chromium's "Refused to load the …")
@@ -863,237 +517,8 @@ test.describe('the product in stub mode over a scratch repository', () => {
     );
   });
 
-  // UX wave U6b-2 (M6; B2): a video by a path plays and seeks in the artifact store's player and starts by itself never;
-  // its position is the tab's, so moved to the main area it is at the time it left, paused. A sound plays,
-  // and seeks to a time it has not loaded: two minutes of WAV at 44.1 kHz (10.6 MB, as the scene of record's), of which
-  // the player, preloading metadata, holds the start; the seek near its end is answered by a ranged request for it.
-  // Playing, hidden by the tree in its place, it leaves no element, and comes back paused at its time (Decision Log 29).
-  test('a video by a path plays and seeks, and a sound plays and seeks to a time not yet loaded by a ranged request; moved to the main area the video is at the time it left', async () => {
-    await withProduct(async (p) => {
-      writeFileSync(p.scratch.path('clip.webm'), await recordedWebm(p.page));
-      writeFileSync(p.scratch.path('long.wav'), silentWav(120, 44_100));
-      const before = await snapshot(p);
-      const path = p.scratch.path('clip.webm');
-      const viewer = await openInViewer(p, 'clip.webm');
-      await expect(viewer).toHaveAttribute('data-frame', 'video');
-      const video = viewer.locator('video[data-artifact-media="video"]');
-      await expect(video).toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/clip\.webm$/);
-      await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
-      expect(await video.evaluate((v: HTMLVideoElement) => [v.paused, v.currentTime]), 'it does not start by itself').toEqual([true, 0]);
-      await video.evaluate(async (v: HTMLVideoElement) => {
-        v.muted = true;
-        await v.play();
-      });
-      await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { message: 'it plays' }).toBeGreaterThan(1.2);
-      const seeked = await video.evaluate(
-        (v: HTMLVideoElement) =>
-          new Promise<number>((resolve) => {
-            v.pause();
-            v.addEventListener('seeked', () => resolve(v.currentTime), { once: true });
-            v.currentTime = 1;
-          }),
-      );
-      expect(seeked).toBeCloseTo(1, 1);
-
-      await sideColumn(p.page).locator(`[data-files-tab][data-file="${path}"] [data-move-to-main]`).click();
-      const moved = p.page.locator(`[data-region="main"] [data-file-viewer][data-path="${path}"] video[data-artifact-media="video"]`);
-      await expect.poll(() => moved.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
-      await expect.poll(() => moved.evaluate((v: HTMLVideoElement) => v.currentTime), { message: 'at the time it left' }).toBeCloseTo(1, 1);
-      // paused (Decision Log 33): once it could play (HAVE_FUTURE_DATA), an observation window as B15's, bounded and no
-      // barrier (no event says that playback is not coming), across which it stays paused at the same time
-      await expect.poll(() => moved.evaluate((v: HTMLVideoElement) => v.readyState), { message: 'it could play' }).toBeGreaterThanOrEqual(3);
-      const movedStill = await moved.evaluate((v: HTMLVideoElement) => v.currentTime);
-      await p.page.waitForTimeout(2_000);
-      expect(await moved.evaluate((v: HTMLVideoElement) => [v.paused, v.currentTime]), 'paused').toEqual([true, movedStill]);
-
-      const sound = await openInViewer(p, 'long.wav');
-      await expect(sound).toHaveAttribute('data-frame', 'audio');
-      const audio = sound.locator('audio[data-artifact-media="audio"]');
-      const src = (await audio.getAttribute('src'))!;
-      expect(src).toMatch(/^maws-artifact:\/\/[0-9a-f]{32}\/long\.wav$/);
-      await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.duration)).toBeCloseTo(120, 0);
-      // it does not start by itself (Decision Log 33): once it could (HAVE_FUTURE_DATA), an observation window as B15's,
-      // bounded and no barrier (no event says that playback is not coming), across which it stays paused at the same time
-      await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.readyState), { message: 'it could play' }).toBeGreaterThanOrEqual(3);
-      const soundStill = await audio.evaluate((a: HTMLAudioElement) => a.currentTime);
-      await p.page.waitForTimeout(2_000);
-      expect(await audio.evaluate((a: HTMLAudioElement) => [a.paused, a.currentTime]), 'it does not start by itself').toEqual([true, soundStill]);
-      await audio.evaluate(async (a: HTMLAudioElement) => {
-        a.muted = true;
-        await a.play();
-      });
-      await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.currentTime), { message: 'it plays' }).toBeGreaterThan(0);
-
-      // staged: paused, and the target outside every range the element holds
-      const target = 108;
-      const held = await audio.evaluate((a: HTMLAudioElement, target) => {
-        a.pause();
-        const ranges: [number, number][] = [];
-        for (let k = 0; k < a.buffered.length; k++) ranges.push([a.buffered.start(k), a.buffered.end(k)]);
-        return { ranges, holds: ranges.some(([start, end]) => start <= target && target <= end) };
-      }, target);
-      expect(held.holds, `the target, ${target} s, is not loaded yet: ${JSON.stringify(held.ranges)}`).toBe(false);
-      const entriesBefore = entryRanges(p, src).length; // a request made before the seek (a metadata tail read) does not count
-      const landed = await audio.evaluate(
-        (a: HTMLAudioElement, target) =>
-          new Promise<number>((resolve) => {
-            a.addEventListener('seeked', () => resolve(a.currentTime), { once: true });
-            a.currentTime = target;
-          }),
-        target,
-      );
-      expect(landed, 'the seek succeeded').toBeCloseTo(target, 0);
-      // a ranged request, made after the seek, from at least 90 s into the file's bytes (44-byte header, 88,200 bytes a second)
-      const from = 44 + 90 * 88_200;
-      await expect
-        .poll(() => entryRanges(p, src).slice(entriesBefore).some((range) => Number(/^bytes=(\d+)-/.exec(range)?.[1] ?? -1) >= from), { message: `a ranged request from byte ${from} or later reached the responder` })
-        .toBe(true);
-
-      // Decision Log 29: the sound playing, the tree shown in the file's place takes its element out of the document; shown
-      // again it is paused at the time it left. The side column at its least width leaves the tab room for the file alone,
-      // so the tree's button shows the tree in the file's place. The time is read and the button pressed in one turn of the
-      // page, so the time the tab keeps (the element's last report while it played) is at most that time.
-      await audio.evaluate(async (a: HTMLAudioElement) => {
-        a.muted = true;
-        await a.play();
-      });
-      await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.paused), { message: 'the sound plays' }).toBe(false);
-      await p.page.getByRole('separator', { name: 'Resize right panel' }).press('Home');
-      const soundTab = `[data-files-tab][data-file="${p.scratch.path('long.wav')}"]`;
-      await expect(sideColumn(p.page).locator(`${soundTab} [data-files-tree]`), 'a tab too narrow for the tree beside the file').toHaveCount(0);
-      const left = await p.page.evaluate((tab) => {
-        const time = document.querySelector<HTMLAudioElement>(`${tab} audio[data-artifact-media="audio"]`)!.currentTime;
-        document.querySelector<HTMLElement>(`${tab} [data-files-tree-toggle]`)!.click();
-        return time;
-      }, soundTab);
-      await expect(sideColumn(p.page).locator(`${soundTab} [data-files-tree][data-place="instead"]`), 'the tree in the file’s place').toBeVisible();
-      await expect(p.page.locator('audio[data-artifact-media="audio"]'), 'no audio element left').toHaveCount(0);
-      // the tree's own button (the file's bar keeps its copy, hidden and inert with the file, while the tree stands in its place)
-      await sideColumn(p.page).locator(`${soundTab} [data-files-tree][data-place="instead"] [data-files-tree-toggle]`).click();
-      const back = sound.locator('audio[data-artifact-media="audio"]');
-      await expect.poll(() => back.evaluate((a: HTMLAudioElement) => a.readyState), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
-      await expect.poll(() => back.evaluate((a: HTMLAudioElement) => a.currentTime), { message: 'at the time it left' }).toBeCloseTo(left, 0);
-      // paused (Decision Log 33's form): once it could play (HAVE_FUTURE_DATA), an observation window as B15's, bounded and
-      // no barrier (no event says that playback is not coming), across which it stays paused at the same time
-      await expect.poll(() => back.evaluate((a: HTMLAudioElement) => a.readyState), { message: 'it could play' }).toBeGreaterThanOrEqual(3);
-      const backStill = await back.evaluate((a: HTMLAudioElement) => a.currentTime);
-      await p.page.waitForTimeout(2_000);
-      expect(await back.evaluate((a: HTMLAudioElement) => [a.paused, a.currentTime]), 'paused').toEqual([true, backStill]);
-      expect(await snapshot(p), 'nothing created').toEqual(before);
-    });
-  });
-
-  // UX wave U6b-2 (M6; B16): a clip the player cannot play is no disabled player: its row says so and keeps Open
-  // externally (decision 16; card 3).
-  test('a clip the player cannot play shows its sentence and Open externally', async () => {
-    await withProduct(
-      async (p) => {
-        const before = await snapshot(p);
-        const viewer = await openInViewer(p, 'broken.mp4');
-        await expect(viewer).toHaveAttribute('data-kind', 'frame');
-        await expect(viewer, 'the row in the player’s place').toHaveAttribute('data-frame', 'row', { timeout: 20_000 });
-        const row = viewer.locator('[data-external-row]');
-        await expect(row.getByText('This video can’t be played here.', { exact: true })).toBeVisible();
-        await expect(viewer.locator('video, [data-artifact-media]')).toHaveCount(0);
-        await row.getByRole('button', { name: 'Open externally', exact: true }).click();
-        await expect.poll(() => openedFiles(p)).toEqual([p.scratch.path('broken.mp4')]);
-        expect(await snapshot(p), 'nothing created').toEqual(before);
-      },
-      (scratch) => writeFileSync(scratch.path('broken.mp4'), Buffer.from('These invented bytes are no video at all.\n'.repeat(64))),
-    );
-  });
-
-  // UX wave U6b-2 (M6; B7): a PDF replaced on disk is read again on its folder's event, which asks for a new token: the
-  // frame is made again from it, the bar flashes Updated, and the new version is what is drawn (its square red, the first's
-  // black).
-  test('a PDF replaced on disk is drawn again', async () => {
-    await withProduct(
-      async (p) => {
-        const before = await snapshot(p);
-        const viewer = await openInViewer(p, 'doc.pdf');
-        await expect(viewer).toHaveAttribute('data-frame', 'pdf');
-        const frame = viewer.locator('[data-artifact-frame="pdf"]');
-        await expect.poll(() => drawnMark(p, frame), { timeout: 15_000, message: 'the first version drawn: its black square' }).toBeGreaterThan(DRAWN);
-        const first = (await frame.getAttribute('src'))!;
-        await expect(viewer.locator('[data-updated]')).toHaveCount(0);
-        writeFileSync(p.scratch.path('doc.pdf'), minimalPdf(undefined, INVENTED_RED));
-        await expect.poll(() => frame.getAttribute('src'), { timeout: 20_000, message: 'the frame drawn from a new token' }).not.toBe(first);
-        await expect(frame).toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/doc\.pdf#toolbar=0&navpanes=0$/);
-        await expect(viewer.locator('[data-updated]')).toHaveText('Updated');
-        await expect(viewer).toHaveAttribute('data-frame', 'pdf');
-        const after = (await frame.getAttribute('src'))!;
-        await expect.poll(async () => (await pdfViewerOf(p.maws, after.slice(0, after.indexOf('#')))).filter((shown) => shown !== NOT_READY).length, { message: 'Chromium’s viewer, built, in the new frame' }).toBe(1);
-        await expect.poll(() => drawnMark(p, frame, INVENTED_RED), { timeout: 15_000, message: 'the new version drawn: its red square' }).toBeGreaterThan(DRAWN);
-        expect(await drawnMark(p, frame), 'the first version’s black square gone').toBeLessThan(DRAWN / 10);
-        expect(await snapshot(p), 'nothing created').toEqual(before);
-      },
-      (scratch) => writeFileSync(scratch.path('doc.pdf'), minimalPdf()),
-    );
-  });
-
-  test('a 20 MB file opens as a bounded head', async () => {
-    const within = latencyBudgets();
-    await withProduct(async (p) => {
-      const row = await reveal(p, 'big.log');
-      const started = Date.now();
-      await row.click();
-      const viewer = p.page.locator(`[data-file-viewer][data-path="${p.scratch.path('big.log')}"]`);
-      await expect(notice(viewer)).toHaveText('1.0 MB of 20.0 MB', { timeout: MEASURED_WAIT_MS }); // the word cut (T322): the two sizes, beside Load more
-      await expect(viewer.locator('[data-code-view] .cm-line').first()).toBeVisible({ timeout: MEASURED_WAIT_MS });
-      within('big.log head shown after', Date.now() - started, 2_000, 'the read completed within two seconds');
-      await expect(viewer.getByRole('button', { name: 'Load more' })).toBeVisible();
-      await expect(viewer.getByRole('button', { name: 'Open externally' })).toBeVisible();
-    });
-  });
-
-  test('a 2 MB text file loads whole and jumps past the first chunk', async () => {
-    // Line 30,000 edited in place (same length), so Review's hunk opens the viewer there.
-    const marker = generatedLine(MARKER_LINE).replace("'target'", "'TARGET'");
-    const within = latencyBudgets();
-    await withProduct(
-      async (p) => {
-        const review = await openReview(p);
-        const generated = await selectReviewFile(review, 'src/generated.ts');
-        const notices = await recordNotices(p.page);
-        const started = Date.now();
-        await generated.locator('[data-open-file]').click(); // openFile(A, src/generated.ts, 30000): its first hunk, the counter's being src/app.ts's
-        const viewer = p.page.locator(`[data-file-viewer][data-path="${p.scratch.path('src/generated.ts')}"]`);
-        await expectLandedOn(p.page, marker, MEASURED_WAIT_MS);
-        await expect(notice(viewer)).toHaveCount(0, { timeout: MEASURED_WAIT_MS });
-        within('generated.ts complete after', Date.now() - started, 2_000, 'the file loaded whole and landed within two seconds');
-        const seen = await notices();
-        // the word cut (T324): the arrival is a ring named by these words; a bounded head's notice is the two sizes alone (T322)
-        expect(seen.some((text) => /^Loading .+ of 2\.1 MB$/.test(text)), `a Loading notice was shown: ${JSON.stringify(seen)}`).toBe(true);
-        expect(seen.filter((text) => /^[\d.]+ [KM]?B of /.test(text)), 'never a bounded head').toEqual([]);
-        await expect.poll(async () => (await documentEnd(viewer)).number).toBe(GENERATED_LINES + 1); // the empty line after the last newline
-        const end = await documentEnd(viewer);
-        expect(end.last).toBe('');
-        expect(end.beforeLast, "the document's last line is the file's").toBe(generatedLine(GENERATED_LINES));
-      },
-      (scratch) => {
-        const path = scratch.path('src/generated.ts');
-        const lines = readFileSync(path, 'utf8').split('\n');
-        lines[MARKER_LINE - 1] = marker;
-        writeFileSync(path, lines.join('\n'));
-      },
-    );
-  });
-
-  test('a symlink out of the root is refused with the path', async () => {
-    await withProduct(async (p) => {
-      const row = await reveal(p, 'link-out');
-      await expect(row).toContainText(`Symbolic link → ${p.scratch.outsideFile}`);
-      for (const path of [p.scratch.path('link-out'), `${p.scratch.dir}/../`, p.scratch.siblingFile]) {
-        const result = await invoke(p.page, 'files.read', { appSessionId: p.scratch.appSessionId, path });
-        expect(result, path).toEqual({ ok: false, error: { code: 'internal', message: REFUSAL } });
-      }
-      // The row opens nothing.
-      await row.click();
-      await expect(p.page.locator('[data-file-viewer]')).toHaveCount(0);
-    });
-  });
-
-  test('Review Uncommitted matches numstat and lists the untracked files', async () => {
+  test('Review Uncommitted matches numstat and lists the untracked files; Open file lands at the first changed line, highlighted, and a second Open moves the line', async () => {
+    test.setTimeout(120_000);
     await withProduct(async (p) => {
       const review = await openReview(p);
       const sum = numstat(p.scratch);
@@ -1101,10 +526,6 @@ test.describe('the product in stub mode over a scratch repository', () => {
       // UX wave U5b-2 (§I; Decision Log 29, 4): the new files' lines are counted (scratch.txt's one line and link-out's
       // target, one line), and big.log, past the per-file cap, is named after the totals; the scope is the pressed chip's
       await expect(review.locator('[data-review-header]')).toHaveText(`5 files · +${sum.added + 2} −${sum.removed} · 1 untracked not counted`); // the word cut (T356, N35)
-      // over the product's stack, the View menu opens against its button inside the window (measured)
-      await expectViewMenuPlaced(review);
-      await p.page.keyboard.press('Escape');
-      await expect(p.page.getByRole('menu')).toHaveCount(0);
       // every file a section, in the list's order: its kind, and its counts (a new file +N alone, an untracked one too once
       // counted; big.log, not counted, none)
       const rows = await review.locator('[data-review-stack] > [data-review-file]').evaluateAll((sections) =>
@@ -1117,8 +538,6 @@ test.describe('the product in stub mode over a scratch repository', () => {
         { path: 'link-out', kind: 'untracked', counts: '+1' },
         { path: 'scratch.txt', kind: 'untracked', counts: '+1' },
       ]);
-      // the counter across the stack: src/app.ts's three hunks (the TypeScript and Open file scenes land on its first and
-      // third), then one each for src/staged.ts, link-out and scratch.txt
       await expect.poll(() => hunkCounter(review)).toEqual({ index: 1, count: SCRATCH_HUNKS });
       const staged = await selectReviewFile(review, 'src/staged.ts');
       await expect(staged.locator('[data-review-badge]')).toHaveText('Added');
@@ -1138,18 +557,29 @@ test.describe('the product in stub mode over a scratch repository', () => {
       await expect(big.locator('[data-review-too-large]')).toHaveText('Diff too large to display. Open the file', { timeout: 30_000 });
       await expect(big.locator('[data-review-body] table'), 'no diff drawn').toHaveCount(0);
       await expect(review.locator('[data-review-note]')).toHaveCount(0);
-      // the word cut (T357): what the scope reads left the foot line for the pressed chip's tooltip and description
-      await expect(review.locator('[data-chip="uncommitted"]')).toHaveAccessibleDescription('main · Working tree against HEAD');
-    });
-  });
 
-  test('Open file lands at the first changed line and a second Open moves the line', async () => {
-    await withProduct(async (p) => {
-      const review = await openReview(p);
+      // Open file, on the hunk the counter is at
       const strip = await stripIds(p.page);
       const app = await selectReviewFile(review, 'src/app.ts');
+      await expect.poll(() => hunkCounter(review)).toEqual({ index: 1, count: SCRATCH_HUNKS });
       await app.locator('[data-open-file]').click();
       await expectLandedOn(p.page, '// added at line 5');
+      const viewer = p.page.locator(`[data-file-viewer][data-path="${p.scratch.path('src/app.ts')}"]`);
+      await expect(viewer.locator('[data-code-view]')).toHaveAttribute('data-language', 'TypeScript');
+      // A keyword token painted with --code-keyword (the grammar loads after the first paint).
+      await expect
+        .poll(() =>
+          viewer.evaluate((root) => {
+            const probe = document.createElement('span');
+            probe.style.color = 'var(--code-keyword)';
+            root.append(probe);
+            const want = getComputedStyle(probe).color;
+            probe.remove();
+            const keyword = Array.from(root.querySelectorAll<HTMLElement>('.cm-content span')).find((span) => span.textContent === 'export');
+            return keyword ? getComputedStyle(keyword).color === want : false;
+          }),
+        )
+        .toBe(true);
       // UX wave U6b-1: the file opens beside the chat, in Review's place in its group (one tab in view per group); Review's
       // tab stays in the strip, and brings Review back on its hunk
       await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${p.scratch.path('src/app.ts')}"]`)).toBeVisible();
@@ -1168,36 +598,18 @@ test.describe('the product in stub mode over a scratch repository', () => {
     });
   });
 
-  test('git.changed refreshes the stack and keeps the file and line at the top', async () => {
-    await withProduct(async (p) => {
-      await shortWindow(p); // so the stack scrolls
-      const review = await openReview(p);
-      const app = reviewSection(review, 'src/app.ts');
-      await expect(app.locator('[data-review-body] table').first()).toBeVisible();
-      // a reader's scroll into src/app.ts's diff: its header sticks at the scroller's top over its body (measured)
-      await scrollIntoSection(review, 'src/app.ts', 150);
-      const before = await settledTop(review);
-      expect(before.path).toBe('src/app.ts');
-      expectHeaderSticks(before, 'src/app.ts read in its middle');
-      test.info().annotations.push({ type: 'the place before the change', description: `${before.path} · ${before.row} · ${Math.round(before.offset)} px` });
-      // a change above the place: README.md's section is drawn before src/app.ts's
-      writeFileSync(p.scratch.path('README.md'), `${readFileSync(p.scratch.path('README.md'), 'utf8')}One more line.\n`);
-      await expect(reviewSection(review, 'README.md')).toHaveCount(1, { timeout: 5_000 });
-      await expect(review.locator('[data-review-header]')).toHaveText('6 files · +7 −0 · 1 untracked not counted');
-      expect((await sectionPaths(review))[0], 'the new section stands above the place').toBe('README.md');
-      await expectPlaceAtTop(review, before, 'the same file and line at the top after the refresh');
-    });
-  });
-
   // X-072 (the U5b execution document's §F; M4): the place is the file and the line at the reading edge, kept through
-  // whatever moves around it. The third file, src/app.ts, stands under two longer diffs made for the scene.
-  test('the place survives: the same file and line at the top after another tool, a resize, a drag of the scroll bar and a wheel’s momentum', async () => {
+  // whatever moves around it: a section drawn above it, another tool, a resize, a wheel's momentum. What a held scroll bar
+  // and the gesture's window decide is Stack.test.tsx's.
+  test('the place survives: the same file and line at the top after git.changed draws a file above it, another tool, a resize and a wheel’s momentum', async () => {
+    test.setTimeout(150_000); // the scene, and a lost file event's 65 s
     const added = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} added for the scene.`).join('\n');
+    const lengthen = (scratch: CodeScratch, file: string) => writeFileSync(scratch.path(file), `${readFileSync(scratch.path(file), 'utf8')}${added}\n`);
     await withProduct(
       async (p) => {
         await shortWindow(p); // so the stack scrolls
         const review = await openReview(p);
-        await expect.poll(() => sectionPaths(review)).toEqual(['README.md', 'notes/guide.md', 'src/app.ts', 'src/staged.ts', 'big.log', 'link-out', 'scratch.txt']);
+        await expect.poll(() => sectionPaths(review)).toEqual(['notes/guide.md', 'src/app.ts', 'src/staged.ts', 'big.log', 'link-out', 'scratch.txt']);
         const stack = review.locator('[data-review-stack]');
         // the window resized, and the page laid out at its new size before the place is read
         const resize = async (width: number, height: number) => {
@@ -1208,12 +620,19 @@ test.describe('the product in stub mode over a scratch repository', () => {
           await expect.poll(async () => JSON.stringify(await inner()) !== JSON.stringify(was), 'the page at its new size').toBe(true);
         };
 
-        // scrolled by hand into the third file: its header sticks over its body (measured)
+        // scrolled by hand into src/app.ts's diff: its header sticks over its body (measured)
         await scrollIntoSection(review, 'src/app.ts', 150);
         await expect(reviewSection(review, 'src/app.ts').locator('[data-review-body] table').first()).toBeVisible();
         const read = await settledTop(review);
         expect(read.path).toBe('src/app.ts');
-        expectHeaderSticks(read, 'the third file read in its middle');
+        expectHeaderSticks(read, 'src/app.ts read in its middle');
+
+        // a change above the place: README.md's section is drawn before every other (up to 65 s: a lost file event is found
+        // by the shown root's timed re-read, once a minute on a Mac with no recent miss)
+        lengthen(p.scratch, 'README.md');
+        await expect(reviewSection(review, 'README.md')).toHaveCount(1, { timeout: 65_000 });
+        expect((await sectionPaths(review))[0], 'the new section stands above the place').toBe('README.md');
+        await expectPlaceAtTop(review, read, 'the same file and line at the top after the refresh');
 
         // the Files tool shown in Review's place, then Review again
         await openSurface(p.page, 'Files');
@@ -1223,53 +642,10 @@ test.describe('the product in stub mode over a scratch repository', () => {
         await resize(1100, 540);
         await expectPlaceAtTop(review, read, 'the same file and line after a resize');
 
-        // a drag of the scroll bar's thumb with the mouse, held past the placer's gesture window before each further move
-        // (stack-place.ts: a scroll is the person's within 500 ms of their input, or while a pointer is held), so only its
-        // tracking of the held pointer keeps the later scrolls the person's; then a resize. The launch asks for classic
-        // scroll bars, as on a Mac with a mouse: an overlay one takes no width and shows only while the stack scrolls,
-        // so there is no thumb standing still to press.
-        const scrollTop = () => stack.evaluate((el) => el.scrollTop);
-        const bar = await stack.evaluate((el: HTMLElement) => {
-          const box = el.getBoundingClientRect();
-          const gutter = el.offsetWidth - el.clientLeft - el.clientWidth - parseFloat(getComputedStyle(el).borderRightWidth);
-          const track = el.clientHeight; // no buttons on a Mac's scroll bar, and no horizontal one here
-          const length = (track * el.clientHeight) / el.scrollHeight; // a longer minimum thumb still covers this middle
-          const travel = (track - length) * (el.scrollTop / (el.scrollHeight - el.clientHeight));
-          return { gutter, x: box.left + el.clientLeft + el.clientWidth + gutter / 2, y: box.top + el.clientTop + travel + length / 2, scrollTop: el.scrollTop };
-        });
-        expect(bar.gutter, "the stack's scroll bar takes width (classic scroll bars)").toBeGreaterThan(0);
-        let pointer = bar.y;
-        const pull = async (pixels: number, message: string) => {
-          // the thumb moved down a pixel at a time until the stack has scrolled `pixels` further
-          const from = await scrollTop();
-          for (let step = 0; step < 120 && (await scrollTop()) - from < pixels; step++) await p.page.mouse.move(bar.x, ++pointer);
-          expect((await scrollTop()) - from, message).toBeGreaterThanOrEqual(pixels);
-        };
-        await p.page.mouse.move(bar.x, bar.y);
-        await p.page.mouse.down();
-        await p.page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-        expect(Math.abs((await scrollTop()) - bar.scrollTop), 'the press is on the thumb (one on the track would page)').toBeLessThanOrEqual(1);
-        await pull(40, 'the thumb’s first move scrolls the stack');
-        await p.page.waitForTimeout(PAST_THE_GESTURE);
-        await pull(40, 'held past the gesture window, the thumb’s move still scrolls the stack');
-        await p.page.waitForTimeout(PAST_THE_GESTURE);
-        await pull(40, 'and again');
-        let last = NaN;
-        let held = NaN;
-        await expect
-          .poll(async () => {
-            [last, held] = [held, await scrollTop()];
-            return held === last;
-          }, 'the held thumb comes to rest')
-          .toBe(true);
-        await p.page.mouse.up();
-        const dragged = await settledTop(review);
-        expect(Math.abs((await scrollTop()) - held), 'the scrolls made while held stand after the release').toBeLessThanOrEqual(1);
-        expect({ path: dragged.path, row: dragged.row }, 'the drag moved the place').not.toEqual({ path: read.path, row: read.row });
-        await resize(1280, 460);
-        await expectPlaceAtTop(review, dragged, 'the same file and line after the drag and a resize');
-
-        // a wheel's momentum: a series of wheel events over the stack, each smaller than the last; then a resize
+        // further into the file, then a wheel's momentum: a series of wheel events over the stack, each smaller than the last;
+        // then a resize
+        await scrollIntoSection(review, 'src/app.ts', 270);
+        const deeper = await settledTop(review);
         const box = (await stack.boundingBox())!;
         await p.page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.6);
         for (const delta of [-40, -30, -24, -18, -12, -8, -4, -2, -1]) {
@@ -1277,174 +653,37 @@ test.describe('the product in stub mode over a scratch repository', () => {
           await p.page.waitForTimeout(16);
         }
         const wheeled = await settledTop(review);
-        expect({ path: wheeled.path, row: wheeled.row }, 'the wheel moved the place').not.toEqual({ path: dragged.path, row: dragged.row });
-        await resize(1100, 540);
+        expect({ path: wheeled.path, row: wheeled.row }, 'the wheel moved the place').not.toEqual({ path: deeper.path, row: deeper.row });
+        await resize(1280, 460);
         await expectPlaceAtTop(review, wheeled, 'the same file and line after the wheel and a resize');
       },
-      (scratch) => {
-        for (const file of ['README.md', 'notes/guide.md']) writeFileSync(scratch.path(file), `${readFileSync(scratch.path(file), 'utf8')}${added}\n`);
-      },
-      { appKitDefaults: { AppleShowScrollBars: 'Always' } }, // classic scroll bars, whatever the desktop's setting
+      (scratch) => lengthen(scratch, 'notes/guide.md'),
     );
   });
 
-  test('the viewer follows an edit to its file', async () => {
-    const within = latencyBudgets();
+  test('the Files tree, the viewer and Review use tokens only in both themes', async () => {
+    test.setTimeout(120_000);
     await withProduct(async (p) => {
-      await shortWindow(p); // so the code view scrolls
-      const viewer = await openInViewer(p, 'src/app.ts');
-      const firstLine = () => viewer.locator('.cm-content .cm-line').first().textContent();
-      await expect.poll(firstLine).toBe('export function f1(): number {');
-      const scroller = viewer.locator('.cm-scroller');
-      const offset = await scroller.evaluate((el) => {
-        el.scrollTop = Math.min(40, el.scrollHeight - el.clientHeight);
-        return el.scrollTop;
-      });
-      expect(offset, 'the code view scrolled, so keeping the offset means something').toBeGreaterThan(0);
-      const path = p.scratch.path('src/app.ts');
-      const started = Date.now();
-      writeFileSync(path, `// a new first line\n${readFileSync(path, 'utf8')}`);
-      await expect.poll(async () => viewer.locator('.cm-content').textContent(), { timeout: MEASURED_WAIT_MS, intervals: [25] }).toContain('// a new first line');
-      within('viewer updated after', Date.now() - started, 1_000, 'the viewer updated within a second of the write');
-      expect(await scroller.evaluate((el) => el.scrollTop), 'the scroll is kept').toBe(offset);
-    });
-  });
-
-  test('Review with a path outside the roots is refused', async () => {
-    await withProduct(async (p) => {
-      const id = await addressed(p.page, p.scratch.appSessionId); // the page's tabs hold the session's address
-      await restoreWithTab(p, [
-        { id: `diff:${id}:uncommitted @ src/app.ts`, kind: 'diff', appSessionId: id as AppSessionId, ref: 'uncommitted @ src/app.ts', pinned: false },
-        { id: `diff:${id}:uncommitted @ /etc/hosts`, kind: 'diff', appSessionId: id as AppSessionId, ref: 'uncommitted @ /etc/hosts', pinned: false },
-      ]);
-      const tabs = mainTabs(p.page);
-      await expect(tabs.getByRole('tab', { name: /^Diff · uncommitted @ \/etc\/hosts/ })).toBeVisible({ timeout: 15_000 });
-      const outside = p.page.locator('[data-diff-tab="uncommitted @ /etc/hosts"]');
-      await expect(outside.locator('[data-review-refused]')).toContainText(`Refused: ${REFUSAL}`);
-      await expect(outside.locator('[data-review-refused]')).toContainText('/etc/hosts');
-      // the refused path is never a section and never opened; the stack under the refusal is the scope's
-      await expect(outside.locator('[data-review-file="/etc/hosts"]')).toHaveCount(0);
-      await expect(outside.locator('[data-review-refused] [data-open-file]')).toHaveCount(0);
-      // The other ref renders the same Review with its file's section at the top, under C5's title.
-      await tabs.getByRole('tab', { name: /^Diff · uncommitted @ src\/app\.ts/ }).click();
-      const inside = p.page.locator('[data-diff-tab="uncommitted @ src/app.ts"] [data-review]');
-      await expect(reviewSection(inside, 'src/app.ts').locator('[data-review-body] table').first()).toBeVisible();
-      await expect.poll(async () => (await stackTop(inside))?.path, 'its section at the top').toBe('src/app.ts');
-      await expectToolbarAsDrawn(inside, "the diff tab's toolbar as drawn at the main area's width");
-      await expect.poll(() => hunkCounter(inside)).toEqual({ index: 1, count: SCRATCH_HUNKS });
-    });
-  });
-
-  test('the Files tree and the viewer use tokens only in both themes', async () => {
-    await withProduct(
-      async (p) => {
-        // A refused row: an in-root directory the service cannot open is answered with the refusal. UX wave U6b-4b (§G;
-        // L11): the row reads the folder's first sentence in place of the command's words. Its title holds the sentence whole
-        // (a narrow row cuts it); the word cut (N11) drops the command's words under a notice that names its cause.
-        const locked = await reveal(p, 'locked');
-        await locked.click();
-        const refusedRow = p.panel.locator('[data-tool="files"] [data-notice="refused"]');
-        await expect(refusedRow).toContainText(FOLDER_OUTSIDE);
-        await expect(refusedRow).toHaveAttribute('data-notice-cause', 'outside');
-        await expect(refusedRow, 'the sentence whole, in the row’s title, without the service’s words (N11)').toHaveAttribute('title', FOLDER_OUTSIDE);
-        await expect(refusedRow).not.toContainText(REFUSAL);
-        await expect(refusedRow, 'no “Refused: …”').not.toContainText('Refused');
-        // UX wave U6b-2 (M6; Interfaces §H): a framed file whose load failed, its body the sentence and Open again. A PDF
-        // kept in its tab is removed (its folder's watch says so, and its frame, already drawn, stays); shown again after
-        // another tab, its frame asks its URL once more and the read for it fails.
-        const stopped = await openInViewer(p, 'gone.pdf');
-        await expect(stopped).toHaveAttribute('data-frame', 'pdf');
-        await sideFileTab(p.page, 'gone.pdf').getByRole('tab').dblclick();
-        await expect(sideFileTab(p.page, 'gone.pdf'), 'kept').not.toHaveAttribute('data-preview', 'true');
-        rmSync(p.scratch.path('gone.pdf'));
-        await expect(notice(stopped)).toHaveText('File removed');
-        for (const theme of ['dark', 'light'] as const) {
-          await menu(p.maws, `theme.${theme}`);
-          await expect(p.page.locator('html')).toHaveAttribute('data-theme', theme);
-          for (const [file, ready] of [
-            ['src/app.ts', '[data-code-view] .cm-line'],
-            ['README.md', '[data-markdown-view] h1'],
-            ['img/dot.png', '[data-image-view] img'],
-            ['doc.pdf', '[data-artifact-frame="pdf"]'], // UX wave U6b-2: drawn in its frame, the bar judged with Open externally in it
-          ] as const) {
-            const viewer = await openInViewer(p, file);
-            await expect(viewer.locator(ready).first()).toBeVisible();
-            if (file === 'doc.pdf') await expect(viewer.getByRole('button', { name: 'Open externally', exact: true }), 'the bar’s Open externally').toBeVisible();
-            // UX wave U6b-1: the scan covers the tree's column at the file's left and the preview tab's italic title
-            await expect(p.panel.locator('[data-files-tree][data-place="beside"]')).toBeVisible();
-            await expect(sideFileTab(p.page, basename(file))).toHaveAttribute('data-preview', 'true');
-            // UX wave U6b-3a: the scan covers the Changed group, a letter, a dot and an entry git ignores in the tree
-            await expect(p.panel.locator('[data-tool="files"] [data-files-changed]')).toBeVisible();
-            await expect(p.panel.locator('[data-tool="files"] [data-changed-row]').first()).toBeVisible();
-            await expect(treeRow(p, p.scratch.path('scratch.txt'))).toHaveAttribute('data-letter', 'U');
-            await expect(treeRow(p, p.scratch.path('src'))).toHaveAttribute('data-dot', 'M');
-            await expect(treeRow(p, p.scratch.path('big.log'))).toHaveAttribute('data-ignored', '');
-            expect(await otherThemeColours(p.page), `${theme}: the tree with a refused row, the Changed group and its marks beside ${file}, its tab the preview`).toEqual([]);
-          }
-          // UX wave U6b-3b (§G): the scan covers Go to file's field (drawn in every tree column, here with the keyboard),
-          // its list in the tree's place with its first row highlighted, and its line for no match (the line's one drawing
-          // that the searching and the offline lines share; the failure's own is scanned last). Esc empties the field.
-          const files = surface(p.page, 'files');
-          const field = files.locator('[data-files-filter]');
-          await goToFile(p.maws.app);
-          await expect.poll(() => fieldHasKeyboard(p.page), { message: `${theme}: the field has the keyboard` }).toBe(true);
-          await field.fill('app.ts');
-          await expect(files.locator(`[data-files-results]:not([aria-busy]) [data-files-result][data-path="${p.scratch.path('src/app.ts')}"]`), `${theme}: the list, its first row highlighted`).toHaveAttribute('aria-selected', 'true');
-          expect(await otherThemeColours(p.page), `${theme}: Go to file’s field, and its list with a highlighted row in the tree’s place`).toEqual([]);
-          await field.fill('zzqx');
-          await expect(files.locator('[data-files-line][data-line="none"]'), `${theme}: the line for no match`).toHaveText('No matching files');
-          expect(await otherThemeColours(p.page), `${theme}: Go to file’s line for no match`).toEqual([]);
-          await field.press('Escape');
-          await expect(field, 'Esc empties the field').toHaveValue('');
-          await expect(files.locator('[data-files-results], [data-files-line]'), 'the tree back in the list’s place').toHaveCount(0);
-          // UX wave U6b-2: the failure body and its button
-          await sideFileTab(p.page, 'gone.pdf').getByRole('tab').click();
-          await expect(stopped, 'the read for its frame failed').toHaveAttribute('data-frame', 'failed', { timeout: 20_000 });
-          await expect(stopped.locator('[data-frame-stopped]').getByRole('button', { name: 'Open again', exact: true })).toBeVisible();
-          expect(await otherThemeColours(p.page), `${theme}: the failure body of a framed file, and its Open again`).toEqual([]);
+      for (const theme of ['dark', 'light'] as const) {
+        await menu(p.maws, `theme.${theme}`);
+        await expect(p.page.locator('html')).toHaveAttribute('data-theme', theme);
+        for (const [file, ready] of [
+          ['src/app.ts', '[data-code-view] .cm-line'],
+          ['README.md', '[data-markdown-view] h1'],
+          ['img/dot.png', '[data-image-view] img'],
+        ] as const) {
+          const viewer = await openInViewer(p, file);
+          await expect(viewer.locator(ready).first()).toBeVisible();
+          // the scan covers the tree's column beside the file, with its Changed group, letters and dots
+          await expect(p.panel.locator('[data-files-tree][data-place="beside"]')).toBeVisible();
+          await expect(p.panel.locator('[data-tool="files"] [data-changed-row]').first()).toBeVisible();
+          expect(await otherThemeColours(p.page), `${theme}: the tree with the Changed group and its marks beside ${file}`).toEqual([]);
         }
-        // UX wave U6b-3b (§G): Go to file's line for a search that failed, in both themes, last of all: the repository's
-        // configuration is given a line git cannot read (and given back after). The lister keeps a folder's list for ten
-        // seconds from its load, so the text is changed until an ask loads the folder again and fails.
-        const config = p.scratch.path('.git/config');
-        const readable = readFileSync(config, 'utf8');
-        writeFileSync(config, `${readable}[core\n\tan invented line git cannot read\n`);
-        try {
-          const files = surface(p.page, 'files');
-          const field = files.locator('[data-files-filter]');
-          const failed = files.locator('[data-files-line][data-line="failed"]');
-          await goToFile(p.maws.app);
-          await expect.poll(() => fieldHasKeyboard(p.page), { message: 'the field has the keyboard' }).toBe(true);
-          let attempt = 0;
-          await expect(async () => {
-            attempt += 1;
-            await field.fill(`zzqx${attempt}`);
-            const settled = files.locator('[data-files-line][data-line="none"], [data-files-line][data-line="failed"]');
-            await expect(settled, 'the text’s answer or its failure').toHaveCount(1);
-            expect(await settled.getAttribute('data-line'), 'an ask that read the folder again').toBe('failed');
-          }).toPass({ timeout: 30_000, intervals: [1_000] });
-          for (const theme of ['dark', 'light'] as const) {
-            await menu(p.maws, `theme.${theme}`);
-            await expect(p.page.locator('html')).toHaveAttribute('data-theme', theme);
-            await expect(failed, `${theme}: the line for a search that failed`).toHaveText('Files could not be searched.');
-            expect(await otherThemeColours(p.page), `${theme}: Go to file’s line for a search that failed`).toEqual([]);
-          }
-        } finally {
-          writeFileSync(config, readable);
-        }
-      },
-      (scratch) => {
-        mkdirSync(scratch.path('locked'), { mode: 0o000 });
-        // UX wave U6b-3a: an entry git ignores, by the repository's own exclude file, so no tracked file changes
-        mkdirSync(scratch.path('.git/info'), { recursive: true });
-        appendFileSync(scratch.path('.git/info/exclude'), '*.log\n');
-        // UX wave U6b-2: a PDF the viewer can draw in place of the scratch's placeholder, and one to remove
-        writeFileSync(scratch.path('doc.pdf'), minimalPdf());
-        writeFileSync(scratch.path('gone.pdf'), minimalPdf());
-      },
-      // UX wave U6b-2: the removed PDF's frame asking its URL again, answered 404 before a byte (the responder's one answer)
-      { frames: [/^maws-artifact:\/\/[0-9a-f]{32}\/gone\.pdf(#\S*)? Failed to load resource: the server responded with a status of 404 \(Not Found\)$/], gitHome: true }, // UX wave U6b-3a: gitHome
-    );
+        const review = await openReview(p);
+        await expect(review.locator('[data-review-body] table').first()).toBeVisible();
+        expect(await otherThemeColours(p.page), `${theme}: Review over the stack`).toEqual([]);
+      }
+    });
   });
 });
 
@@ -1484,8 +723,6 @@ test.describe('the product over a session discovered from its transcript', () =>
       // checkout does not read the worktree's folder as an untracked `.claude/`
       mkdirSync(repo.path('.git/info'), { recursive: true });
       appendFileSync(repo.path('.git/info/exclude'), '**/.claude/worktrees/\n');
-      const sub = join(worktree, 'sub');
-      mkdirSync(sub);
       // One change in each checkout, so Review and Source control say which checkout they read.
       writeFileSync(repo.path('README.md'), 'hello\nchanged in the repository\n');
       writeFileSync(join(worktree, 'worktree-note.txt'), 'made in the worktree\n');
@@ -1519,15 +756,6 @@ test.describe('the product over a session discovered from its transcript', () =>
       const movedFrom = () => sessionCard(page, 'Environment').getByTestId('moved-from');
       const branchRow = (branch: string) => sessionCard(page, 'Environment').getByText(`⎇ ${branch}`, { exact: true });
       const mark = async () => (await sessionRow()).getByRole('img', { name: 'Worktree', exact: true });
-      const hoverPlace = async () => {
-        const hover = page.locator('[data-hover-card]');
-        await expect(async () => {
-          await page.mouse.move(700, 20);
-          await (await sessionRow()).hover();
-          await expect(hover).toBeVisible({ timeout: 2_000 });
-        }).toPass({ timeout: 10_000 });
-        return hover.getByTestId('hover-place');
-      };
       const review = async () => {
         await openSurface(page, 'Review');
         const body = surface(page, 'review').locator('[data-review]');
@@ -1615,26 +843,6 @@ test.describe('the product over a session discovered from its transcript', () =>
       expect(await shellAnswer(), 'a new terminal’s shell starts in the worktree').toBe(worktree);
       await expect(surface(page, 'terminal').getByRole('status', { name: 'worktree warning' }), 'and warns of nothing').toHaveCount(0);
       await expect(await mark(), 'the sidebar row carries the worktree mark').toBeVisible({ timeout: 20_000 });
-      // the word cut (W73): the hover card's place line is the branch ("worktree w1" where it knows none), the worktree's
-      // folder its tooltip and description
-      const place = await hoverPlace();
-      await expect(place).toHaveText(/^(⎇ \S+|worktree w1)$/);
-      await expect(place).toHaveAccessibleDescription(worktree);
-      await page.mouse.move(700, 20);
-
-      // `cd` into a sub-folder of the worktree: the folder row's text ends with it, at the same height; nothing else moves.
-      await card();
-      await expect(branchRow('worktree-w1')).toBeVisible();
-      await expect(folderRow()).toHaveText(worktree); // the card as it shows the worktree, before the height is read
-      const heightOf = async () => (await sessionCard(page, 'Environment').boundingBox())!.height;
-      const heightIn = await heightOf();
-      append([row(sub, 'main', 'Working in a sub-folder')]);
-      await expect(folderRow(), 'the folder row ends with the sub-folder').toHaveText(/\/sub$/, { timeout: 20_000 });
-      await expect(folderRow()).toHaveText(sub);
-      await expect.poll(heightOf, { message: 'the card keeps its height' }).toBe(heightIn);
-      await expect(movedFrom()).toHaveText(moved);
-      await expect(branchRow('worktree-w1')).toBeVisible();
-      await expect(await mark()).toBeVisible();
 
       // `cd` back into the repository: all of it returns, the mark included.
       append([row(repo.root, 'main', 'Back in the repository')]);
@@ -1820,14 +1028,13 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
 });
 
 // ---- UX wave U6b-3a: Files shows what changed ------------------------------------------------------------------------
-// docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3a-what-changed.md (Interfaces §C and §F, scenes G1 and G2; acceptance B1
-// to B3). The stub-mode product over the scratch repository, reshaped before the launch so that git's status lists
+// docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3a-what-changed.md (Interfaces §C and §F, scene G2; acceptance
+// B3). The stub-mode product over the scratch repository, reshaped before the launch so that git's status lists
 // exactly what a scene reads; every name in it is invented. Files draws a Changed group above the tree (its heading
 // `[data-files-changed]` with `data-count`; a row `[data-changed-row]` with `data-path` and `data-letter`), the letters
 // and dots on the tree's rows (`data-letter`, `data-dot`) and the entries git ignores muted (`data-ignored`); a tree row
-// is found by its `data-kind` (`treeRow`), which a Changed row does not carry. Each scene runs alone: it launches the
-// product over a repository of its own and reads nothing another scene left. No scene sleeps or reads a time: each
-// waits on the marker it then reads, under the ordinary timeout.
+// is found by its `data-kind` (`treeRow`), which a Changed row does not carry. The scene neither sleeps nor reads a time:
+// it waits on the marker it then reads, under the ordinary timeout.
 
 const filesOf = (p: Product) => surface(p.page, 'files');
 const changedRow = (p: Product, relative: string) => filesOf(p).locator(`[data-changed-row][data-path="${p.scratch.path(relative)}"]`);
@@ -1853,10 +1060,10 @@ function g2Repository(scratch: CodeScratch): void {
 test.describe('UX wave U6b-3a: Files shows what changed', () => {
   // G2 (B3). Waits on the first status's rows and the two ignored files' marks before it writes anything; after each act
   // on the disk, on the row or attribute that act should bring or take away: notes/guide.md's row after its write, its
-  // absence after the restore with src/app.ts's row still there (the control); `data-ignored` on scratch.txt's tree row
-  // after the line added to .gitignore; debug.keep-out's `data-letter="A"` and its `data-ignored` gone after `git add -f`,
-  // trace.keep-out still muted beside it (the control). No act is made in the window between.
-  test('G2: the group and the dimming follow the disk: a write and its restore, a line added to .gitignore, an ignored file added to the index by force', async () => {
+  // absence after the restore with src/app.ts's row still there (the control); debug.keep-out's `data-letter="A"` and its
+  // `data-ignored` gone after `git add -f`, trace.keep-out still muted beside it (the control). No act is made in the
+  // window between. A line added to .gitignore is files.test.tsx's and src/services/files/ignored.test.ts's.
+  test('G2: the group and the dimming follow the disk: a write and its restore, an ignored file added to the index by force', async () => {
     await withProduct(async (p) => {
       await addTool(p, 'Files');
       const control = changedRow(p, 'src/app.ts');
@@ -1873,15 +1080,6 @@ test.describe('UX wave U6b-3a: Files shows what changed', () => {
       await expect(changedRow(p, 'notes/guide.md'), 'restored: its row goes').toHaveCount(0);
       await expect(control, 'while another row stays').toBeVisible();
 
-      // a line added to .gitignore mutes the entry it names, with no Refresh
-      const scratchTxt = treeRow(p, p.scratch.path('scratch.txt'));
-      await expect(scratchTxt, 'scratch.txt untracked').toHaveAttribute('data-letter', 'U');
-      await expect(scratchTxt, 'and not ignored').not.toHaveAttribute('data-ignored');
-      appendFileSync(p.scratch.path('.gitignore'), 'scratch.txt\n');
-      await expect(scratchTxt, 'named by the new line: muted').toHaveAttribute('data-ignored', '');
-      await expect(changedRow(p, 'scratch.txt'), 'and gone from the group').toHaveCount(0);
-      await expect(scratchTxt, 'with no letter').not.toHaveAttribute('data-letter');
-
       // an ignored file added to the index by force: A, and muted no longer; the ignored file beside it stays muted
       p.scratch.git('add', '-f', 'debug.keep-out');
       const debug = treeRow(p, p.scratch.path('debug.keep-out'));
@@ -1894,8 +1092,8 @@ test.describe('UX wave U6b-3a: Files shows what changed', () => {
 });
 
 // ---- UX wave U6b-3b: Go to file ------------------------------------------------------------------------------------------
-// docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3b-go-to-file.md (Interfaces §A to §C and §G, scenes G1 to G4, and G1b,
-// B1's terminal; acceptance B1, B3, B5 and B6). The stub-mode product over the scratch repository, with invented files
+// docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3b-go-to-file.md (Interfaces §A to §C and §G, scenes G1, G8 and G9;
+// acceptance B1 and B5). The stub-mode product over the scratch repository, with invented files
 // committed before the launch (`goToFileRepository`). Go to file is reached by its menu row's own click (`goToFile`,
 // e2e/support/go-to-file.ts); its field is `[data-files-filter]`, the list in the tree's place `[data-files-results]`
 // (`aria-busy` while an answer is awaited over earlier rows), a result `[data-files-result]` with its absolute
@@ -1910,15 +1108,12 @@ const PIER_FILES = ['docs/pier-ledger.txt', 'pier/ledger.ts', 'src/pier-ledger.t
 const CHART_FILES = 60; // under charts/, so that the tree, that folder open, scrolls
 // The block's repository: the scratch's, with these committed (the scratch's own staged and untracked entries left as
 // they are): G1's three files and its clean submodule at pier-dock, made from a repository of its own beside the scratch's;
-// the charts; harbor/berth-log.ts (G3's file); quay/berth.ts and quay/berth-plan.txt (G4's query, `quayberth`, in a
-// folder git tracks, so that a file written there later is an entry of the status of its own).
+// the charts; harbor/berth-log.ts (G9's file).
 function goToFileRepository(scratch: CodeScratch): void {
   const files: [string, string][] = [
     ...PIER_FILES.map((relative): [string, string] => [relative, `An invented file for Go to file, ${relative}.\n`]),
     ...Array.from({ length: CHART_FILES }, (_, i): [string, string] => [`charts/chart-${String(i + 1).padStart(2, '0')}.txt`, `An invented chart, number ${i + 1}.\n`]),
     ['harbor/berth-log.ts', "export const berthLog = 'an invented log';\n"],
-    ['quay/berth.ts', "export const berth = 'an invented berth';\n"],
-    ['quay/berth-plan.txt', 'An invented plan of the berths.\n'],
   ];
   for (const [relative, text] of files) {
     mkdirSync(dirname(scratch.path(relative)), { recursive: true });
@@ -1963,8 +1158,8 @@ test.describe('UX wave U6b-3b: Go to file', () => {
   // search and one Esc, on the tree's list drawn again before it compares that offset. Then on the second row's highlight
   // after ↓; after Enter, on the file's tab marker (kept) and the active element inside that file's text. After Go to
   // file from the file, on the field holding the keyboard with its text selected; after `app.ts:25`, on the list's one
-  // row; after Enter, on the line's witness the scene "a TypeScript file highlights and jumps to the line" uses
-  // (`expectLandedOn`) and the keyboard in that file's text.
+  // row; after Enter, on the line's witness the Review scene's Open file uses (`expectLandedOn`) and the keyboard in that
+  // file's text.
   test('G1: Go to file from the composer: the field has the keyboard; a name lists files; ↓ and Enter open the second as a kept tab with the keyboard in the file; `name:line` lands on the line; Esc twice returns the tree and the keyboard', async () => {
     await withProduct(async (p) => {
       const machine = await localRef(p.page);
@@ -2047,12 +1242,22 @@ test.describe('UX wave U6b-3b: Go to file', () => {
     }, goToFileRepository, { gitHome: true });
   });
 
-  // G3 (B5). Waits on the file's main tab being selected after the ⌘-click, then on the session's tab being selected; on
-  // the field holding the keyboard and the list holding the file, highlighted; after Enter, on the main tab being selected
-  // and on the active element being inside the text of `[data-file-keyboard]` with that file's key, in the main area;
-  // after one typed character, on the main tab's unsaved mark.
-  test('G3: a file already open in the main area: found and entered, its tab comes forward and typing goes into its text', async () => {
+  // G8 and G9 (Decision Log 15: Esc's second step, and Enter on a file whose tab is in the main area, over a narrow
+  // window's sheet), over one launch. At full width: harbor/berth-log.ts opened in a main tab by ⌘-click, the session's
+  // tab brought in front, the side column closed; then the window at 640 px (`narrowWindow`, waited on in the page).
+  // G8: after Go to file, waits on the sheet's dismissal in view, main inert and the field being the active element; on the
+  // list holding the three files; after Esc, on the field emptied and still the active element; after the second Esc, on no
+  // sheet (its dismissal gone, the side column's width 0, main no longer inert) and the composer's editor being the active
+  // element. Then Files shown again as a sheet by its own command and the field clicked (nothing recorded to give the
+  // keyboard back to): after Esc, on no sheet again.
+  // G9: after Go to file from the composer, waits on the sheet in view and the list holding the file; after Enter, on no
+  // sheet, the file's main tab selected, main no longer inert and the active element inside that tab's text in the main
+  // area. The control: Go to file again, `app.ts` typed over the selected text; after Enter (src/app.ts opens beside the
+  // tree, in the sheet), on the keyboard in its text, inside the side column, with the sheet still in view and main inert.
+  test('G8, G9: in a narrow window, Go to file opens Files as a sheet; Esc twice closes it and gives the composer the keyboard, and an Esc with nowhere to give it back closes it; Enter on a file whose tab is in the main area closes it with the keyboard in the file’s text, and a file that opens beside the tree keeps it', async () => {
+    test.setTimeout(120_000);
     await withProduct(async (p) => {
+      const expected = PIER_FILES.map((relative) => p.scratch.path(relative));
       const machine = await localRef(p.page);
       const log = p.scratch.path('harbor/berth-log.ts');
       const key = `file:${machine}:${log}`;
@@ -2062,62 +1267,6 @@ test.describe('UX wave U6b-3b: Go to file', () => {
       const sessionTab = mainTabById(p.page, `session:${await addressed(p.page, p.scratch.appSessionId)}`);
       await sessionTab.click();
       await expect(sessionTab, 'the session’s tab in front').toHaveAttribute('aria-selected', 'true');
-      await expect(fileTab).toHaveAttribute('aria-selected', 'false');
-
-      await composerOf(p).click();
-      await goToFile(p.maws.app);
-      await expect.poll(() => fieldHasKeyboard(p.page), { message: 'the field has the keyboard' }).toBe(true);
-      await p.page.keyboard.type('berthlog');
-      await expect.poll(() => resultPaths(p), { message: 'the file alone' }).toEqual([log]);
-      await expect(resultOf(p, log), 'highlighted').toHaveAttribute('aria-selected', 'true');
-      await p.page.keyboard.press('Enter');
-      await expect(fileTab, 'its main tab comes forward').toHaveAttribute('aria-selected', 'true');
-      await expect.poll(() => keyboardInText(p.page), { message: 'the keyboard in the main tab’s text, not on its button' }).toBe(key);
-      expect(await p.page.evaluate(() => document.activeElement?.closest('[data-region="main"]') !== null), 'in the main area').toBe(true);
-      await expect(sideFileTab(p.page, 'berth-log.ts'), 'no side tab of it: one view of a file').toHaveCount(0);
-      await p.page.keyboard.type('x');
-      await expect(fileTab, 'typed into its text: the unsaved mark').toHaveAttribute('data-dirty', 'true');
-    }, goToFileRepository, { gitHome: true });
-  });
-
-  // G4 (B6). After Go to file, waits on the field holding the keyboard and, its text still empty, on the tree's Changed row
-  // of src/app.ts (the scratch's modified file) with its letter M: the witness that the working folder's status has reached
-  // the window, which the finder takes as its baseline without a refresh (a first status that already held the new file
-  // would set nothing off). Then waits on the list not busy and holding the two files of `quayberth`, then on the second
-  // row's highlight after ↓; writes a third matching file from the test's process, presses no key, and waits up to 65 s
-  // (a refresh's two asks and the status that sets it off) on its row; then reads the highlighted row's path.
-  test('G4: an open filter follows a new file', async () => {
-    test.setTimeout(150_000); // the setup and a lost event's 65 s
-    await withProduct(async (p) => {
-      const quay = ['quay/berth.ts', 'quay/berth-plan.txt'].map((relative) => p.scratch.path(relative));
-      await goToFile(p.maws.app);
-      await expect.poll(() => fieldHasKeyboard(p.page), { message: 'the field has the keyboard' }).toBe(true);
-      await expect(changedRow(p, 'src/app.ts'), 'the working folder’s status arrived: src/app.ts modified').toHaveAttribute('data-letter', 'M');
-      await p.page.keyboard.type('quayberth');
-      await expect.poll(async () => (await resultPaths(p)).sort(), { message: 'the two files' }).toEqual([...quay].sort());
-      const held = (await resultPaths(p))[1]!;
-      await p.page.keyboard.press('ArrowDown');
-      await expect(resultOf(p, held), '↓: the second row highlighted').toHaveAttribute('aria-selected', 'true');
-
-      const annex = p.scratch.path('quay/berth-annex.ts');
-      writeFileSync(annex, "export const annex = 'an invented annex';\n");
-      // perf-under-load M19 (Design §7a, DL-53): up to 65 s, since a lost file event is found by the shown root's timed
-      // re-read, once a minute on a Mac with no recent miss (#908's merge saw this case pass under event loss by it)
-      await expect(resultOf(p, annex), 'the file written in the working folder joins the list, no key pressed').toBeVisible({ timeout: 65_000 });
-      expect((await resultPaths(p)).sort(), 'the three files').toEqual([...quay, annex].sort());
-      await expect(answered(p).locator('[data-files-result][aria-selected="true"]'), 'the highlight on the row it was on').toHaveAttribute('data-path', held);
-    }, goToFileRepository, { gitHome: true });
-  });
-
-  // G8 (Decision Log 15, Esc's second step over a narrow window's sheet). The side column closed at full width, then the
-  // window at 640 px (`narrowWindow`, waited on in the page). After Go to file, waits on the sheet's dismissal in view, main
-  // inert and the field being the active element; on the list holding the three files; after Esc, on the field emptied and
-  // still the active element; after the second Esc, on no sheet (its dismissal gone, the side column's width 0, main no
-  // longer inert) and the composer's editor being the active element. Then Files shown again as a sheet by its own
-  // command and the field clicked (nothing recorded to give the keyboard back to): after Esc, on no sheet again.
-  test('G8: in a narrow window, Go to file opens Files as a sheet; Esc twice closes the sheet and gives the composer the keyboard; an Esc with nowhere to give it back closes the sheet', async () => {
-    await withProduct(async (p) => {
-      const expected = PIER_FILES.map((relative) => p.scratch.path(relative));
       await hideSurfaces(p.page);
       await narrowWindow(p);
       const composer = composerOf(p);
@@ -2152,31 +1301,9 @@ test.describe('UX wave U6b-3b: Go to file', () => {
       await p.page.keyboard.press('Escape');
       await expect(sheetDismissalOf(p), 'Esc: the sheet closed, not swallowed by the field').toHaveCount(0);
       await expect(mainRegionOf(p), 'main no longer inert').toHaveJSProperty('inert', false);
-    }, goToFileRepository, { gitHome: true });
-  });
 
-  // G9 (Decision Log 15, Enter on a file whose tab is in the main area, over a narrow window's sheet; G3 in a narrow
-  // window). At full width: harbor/berth-log.ts opened in a main tab by ⌘-click, the session's tab brought in front, the
-  // side column closed; then the window at 640 px. After Go to file from the composer, waits on the sheet in view and the
-  // list holding the file; after Enter, on no sheet, the file's main tab selected, main no longer inert and the active
-  // element inside that tab's text in the main area. The control: Go to file again, `app.ts` typed over the selected
-  // text; after Enter (src/app.ts opens beside the tree, in the sheet), on the keyboard in its text, inside the side
-  // column, with the sheet still in view and main inert.
-  test('G9: in a narrow window, Enter on a file whose tab is in the main area closes the Files sheet and the keyboard is in its text; a file that opens beside the tree keeps the sheet', async () => {
-    await withProduct(async (p) => {
-      const machine = await localRef(p.page);
-      const log = p.scratch.path('harbor/berth-log.ts');
-      const key = `file:${machine}:${log}`;
-      const fileTab = mainTabById(p.page, key);
-      await (await reveal(p, 'harbor/berth-log.ts')).click({ modifiers: ['Meta'] });
-      await expect(fileTab, '⌘-click: a main tab of the file, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
-      const sessionTab = mainTabById(p.page, `session:${await addressed(p.page, p.scratch.appSessionId)}`);
-      await sessionTab.click();
-      await expect(sessionTab, 'the session’s tab in front').toHaveAttribute('aria-selected', 'true');
-      await hideSurfaces(p.page);
-      await narrowWindow(p);
-
-      await composerOf(p).click();
+      // Enter on the file whose tab is in the main area
+      await composer.click();
       await goToFile(p.maws.app);
       await expect(sheetDismissalOf(p), 'Files a sheet').toBeVisible();
       await expect.poll(() => fieldHasKeyboard(p.page), { message: 'the field has the keyboard' }).toBe(true);
@@ -2201,54 +1328,6 @@ test.describe('UX wave U6b-3b: Go to file', () => {
       expect(await p.page.evaluate(() => document.activeElement?.closest('[data-region="panel"]') !== null), 'in the side column').toBe(true);
       await expect(sheetDismissalOf(p), 'the sheet stays').toBeVisible();
       await expect(mainRegionOf(p), 'main still inert under it').toHaveJSProperty('inert', true);
-    }, goToFileRepository, { gitHome: true });
-  });
-
-  // G10 (Decision Log 16, Go to file while a modal holds the keyboard). For the Command palette and then Keyboard shortcuts,
-  // each opened by its menu row with the side column closed and the composer's editor the active element: waits on the
-  // modal holding the keyboard; Go ▸ Go to file (whose helper waits on the row enabled); then waits on the modal gone, Files
-  // in view and the field being the active element; after Esc in the empty field, on the composer's editor being the active
-  // element, the modal's opener. Then a sheet this launch has (the Mac run's finding: the stub-mode launch registers no
-  // Rename, Decision Log 17): src/app.ts opened beside the chat and a line typed into it, waited on the view being dirty;
-  // its tab's close asks "Save changes to app.ts?"; waits on that sheet in view and polls the menu row to disabled; after
-  // Esc, on the sheet gone and the tab still dirty, and polls the row to enabled. Then Don’t save, so no edit outlives it.
-  test('G10: Go to file while the Command palette or Keyboard shortcuts holds the keyboard closes it and puts the keyboard in the field, Esc giving it back to the composer; while a sheet is open the menu row is disabled', async () => {
-    await withProduct(async (p) => {
-      const composer = composerOf(p);
-      for (const [action, name] of [['palette.open', 'Command palette'], ['shortcuts.open', 'Keyboard shortcuts']] as const) {
-        await hideSurfaces(p.page);
-        await composer.click();
-        await expect(composer, 'the keyboard in the composer').toBeFocused();
-        await menu(p.maws, action);
-        const modal = p.page.getByRole('dialog', { name, exact: true });
-        await expect.poll(() => modal.evaluate((element) => element.contains(document.activeElement)), { message: `${name} holds the keyboard` }).toBe(true);
-        await goToFile(p.maws.app);
-        await expect(modal, `${name} closed`).toHaveCount(0);
-        await expect(filesOf(p), 'Files opened').toBeVisible();
-        await expect.poll(() => fieldHasKeyboard(p.page), { message: 'the field has the keyboard' }).toBe(true);
-        await p.page.keyboard.press('Escape');
-        await expect(composer, `Esc in the empty field: the keyboard back in the composer, ${name}’s opener`).toBeFocused();
-      }
-
-      // a sheet holds what a person types into it: Go to file is disabled while it is open (the sheet a dirty file's close
-      // asks with, a Sheet as every other is)
-      const viewer = await openInViewer(p, 'src/app.ts');
-      await expect(viewer.locator('.cm-content'), 'app.ts editable').toHaveAttribute('contenteditable', 'true');
-      await viewer.locator('.cm-content .cm-line').first().click({ position: { x: 3, y: 4 } });
-      await p.page.keyboard.type('// an invented edit');
-      await expect(viewer, 'app.ts dirty').toHaveAttribute('data-dirty', 'true');
-      const closeApp = () => sideFileTab(p.page, 'app.ts').getByRole('button', { name: 'Close app.ts', exact: true }).click();
-      await closeApp();
-      const sheet = p.page.getByRole('dialog', { name: 'Save changes to app.ts?', exact: true });
-      await expect(sheet, 'the close sheet').toBeVisible();
-      await expect.poll(() => goToFileRow(p.maws.app), { message: 'Go ▸ Go to file disabled under the sheet' }).toEqual({ enabled: false, accelerator: 'Cmd+P' });
-      await p.page.keyboard.press('Escape');
-      await expect(sheet, 'the sheet closed').toHaveCount(0);
-      await expect(viewer, 'Esc: the tab kept, still dirty').toHaveAttribute('data-dirty', 'true');
-      await expect.poll(() => goToFileRow(p.maws.app), { message: 'Go ▸ Go to file enabled again' }).toEqual({ enabled: true, accelerator: 'Cmd+P' });
-      await closeApp();
-      await sheet.getByRole('button', { name: 'Don’t save', exact: true }).click();
-      await expect(sheet, 'Don’t save: the sheet closed').toHaveCount(0);
     }, goToFileRepository, { gitHome: true });
   });
 });

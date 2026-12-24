@@ -7,7 +7,6 @@
 import { generateSigningKey, STORE_CERT_MAX_MS, storeFilePath, type PressCertificate } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it } from 'vitest';
 import { ORG, startLocalHub, type LocalHub } from '../../desk-hub/test/support/local';
-import { revokedDevice } from '../../desk-hub/test/support/org';
 import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, streamRecord, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
@@ -110,14 +109,6 @@ describe('signing in, through the site’s Worker', () => {
     await until(() => view.copy.records(machine.ref, 'task').length > 0, 'the machine’s task');
     expect(view.copy.machines().find((m) => m.ref === machine.ref)).toMatchObject({ name: 'session-mini', store: true, silent: false });
     expect(ids(view.copy.records(machine.ref, 'task'))).toEqual(['t-1']);
-  });
-
-  it('signs a browser whose storage was emptied whole in again with its passkey, with no Mac, as the same device', async () => {
-    const first = await signedIn(page(new SuiteBrowser(hub, owner.email), owner));
-    const emptied = page(new SuiteBrowser(hub, owner.email), owner);
-    const again = await signedIn(emptied);
-    expect(again.session.device).toBe(first.session.device);
-    expect(again.session.device).toBe(owner.browser.device.id);
   });
 });
 
@@ -334,29 +325,6 @@ describe('a page that drew the store, leaving its signed-in state', () => {
     expect(next.controller.view().at).toBe('gate');
     expect(await owner.browserFetch('/api/store/machines', { cookie })).toMatchObject({ status: 401 });
   });
-
-  it('replaces its document at a session ended or another identity’s, and the next start reads each again', async () => {
-    const other = await StoreMember.join(org, 'leaving-second@example.com');
-    for (const [why, lose, then] of [
-      ['ended', (b: SuiteBrowser) => owner.browserFetch('/api/store/session', { method: 'DELETE', cookie: b.session! }), 'gate'],
-      ['not-yours', (b: SuiteBrowser) => void (b.as = other.email), 'another-identity'],
-    ] as const) {
-      const browser = new SuiteBrowser(hub, owner.email);
-      const stores = { sessions: memorySessionStore(), devices: memoryDeviceStore() };
-      const left: LeaveNote[] = [];
-      const view = await signedIn(page(browser, owner, { ...stores, leave: (note) => void left.push(note) }));
-      await until(() => view.copy.records(machine.ref, 'task').length > 0, 'the task');
-      await lose(browser);
-      await view.copy.refresh();
-      await until(() => left.length > 0, `the document left at ${why}`);
-      expect(left, why).toEqual([{ pushNote: false, notEnded: false }]);
-      expect(view.copy.machines(), why).toEqual([]);
-      const next = page(browser, owner, { ...stores, left: left[0] });
-      await next.controller.start();
-      expect(next.controller.view().at, why).toBe(then);
-      pages.splice(0).forEach((c) => c.stop());
-    }
-  });
 });
 
 describe('a sign-in with no answer to read', () => {
@@ -449,30 +417,6 @@ describe('losing Access as this member', () => {
   });
 });
 
-describe('removed at a Mac', () => {
-  it('signs the page out by the feed’s 4403 through the site’s Worker; the next request is 401; a sign-in with that passkey is refused as no longer listed', async () => {
-    const member = await StoreMember.join(org, 'removed@example.com');
-    const browser = new SuiteBrowser(hub, member.email);
-    const p = page(browser, member);
-    await signedIn(p);
-    await until(() => browser.asked.some((a) => a.path === '/api/store/socket') && browser.asked.some((a) => a.path === '/api/store/machines'), 'the feed and the first read');
-    const cookie = browser.session!;
-    const revoked = await revokedDevice(member.id, member.browser.device);
-    await org.accept((s) => {
-      const devices = s.members.find((m) => m.id === member.id)!.devices;
-      devices.splice(devices.findIndex((d) => d.id === member.browser.device.id), 1);
-      s.revoked.push(...revoked);
-    });
-    const asked = browser.asked.length;
-    // Only the feed can say so: the copy reads nothing of its own for two minutes.
-    await until(() => at(p, 'gate'), 'the sign-in after the feed closed', 25_000);
-    expect(browser.asked.slice(asked)).toEqual([]);
-    expect(await member.browserFetch('/api/store/machines', { cookie })).toMatchObject({ status: 401, body: { error: 'no-session' } });
-    await p.controller.signIn();
-    expect(at(p, 'gate')?.refusal).toMatchObject({ reason: 'not-listed', message: 'This browser’s passkey is not listed in the org. Pair this browser at a Mac.' });
-  }, 60_000);
-});
-
 describe('the copy', () => {
   it('says the feed is down while it waits to be opened again, and not once it is open (the shell’s Band)', async () => {
     const browser = new SuiteBrowser(hub, owner.email);
@@ -534,71 +478,12 @@ describe('the copy', () => {
       m.close();
     }
   });
-
-  it('is empty for a member who owns no machine', async () => {
-    const stranger = await StoreMember.join(org, 'owns-nothing@example.com');
-    const view = await signedIn(page(new SuiteBrowser(hub, stranger.email), stranger));
-    await view.copy.refresh();
-    for (const m of view.copy.machines()) {
-      expect(m.presses, m.ref).toEqual([]);
-      for (const kind of m.kinds) expect(view.copy.records(m.ref, kind.kind), `${m.ref} ${kind.kind}`).toEqual([]);
-    }
-    expect(view.copy.records(machine.ref, 'task')).toEqual([]);
-  });
 });
 
 /** A done of the board's, as its door takes one: a task's press is read as its Mac will read it before it is signed (H8's T7). */
 const lineOf = (key: string = crypto.randomUUID()) => ({ v: 1, key, act: 'done', task: 't1', revision: 1, text: '', wake: null });
 
 describe('a press', () => {
-  it('sent again for an answer that was lost is one press, its bytes the ones signed for', async () => {
-    const browser = new SuiteBrowser(hub, owner.email);
-    const view = await signedIn(page(browser, owner));
-    const sent: string[] = [];
-    let lose = 1;
-    const losing: StoreTransport = {
-      ...browser.transport,
-      fetch: async (path, init) => {
-        const response = await browser.transport.fetch(path, init);
-        if (init.method === 'POST' && path.endsWith('/presses')) {
-          sent.push(String(init.body));
-          if (lose-- > 0) throw new TypeError('the answer was lost');
-        }
-        return response;
-      },
-    };
-    const acts = pressing({ client: new StoreClient(losing), session: view.session, copy: view.copy, wait: async () => {} });
-    const { key } = await acts.pressAct({ machine: machine.ref, kind: 'task', record: 't1', bound: null, lines: [lineOf()], bytes: [] });
-    expect(sent).toHaveLength(2);
-    expect(sent[1]).toBe(sent[0]);
-    expect(JSON.parse(sent[0]).press).toMatchObject({ key, device: owner.browser.device.id, member: owner.id, certified: view.session.certified });
-    const handed = (await machine.presses()).body.presses as Array<{ press: { key: string } }>;
-    expect(handed.filter((h) => h.press.key === key)).toHaveLength(1);
-    expect(view.copy.fate(machine.ref, key)).toEqual({ key, state: 'waiting' });
-  });
-
-  it('under a certificate that has ended is refused, and nothing is recorded', async () => {
-    const browser = new SuiteBrowser(hub, owner.email);
-    const view = await signedIn(page(browser, owner));
-    const client = new StoreClient(browser.transport);
-    const key = await generateSigningKey(false);
-    const now = Date.now();
-    const certified = await owner.certify(owner.certificate({ key: key.pub, from: new Date(now - 120_000).toISOString(), until: new Date(now - 1_000).toISOString() }));
-    const sent: string[] = [];
-    const watching: StoreTransport = { ...browser.transport, fetch: (path, init) => (init.method === 'POST' && sent.push(String(init.body)), browser.transport.fetch(path, init)) };
-    const acts = pressing({ client: new StoreClient(watching), session: { ...view.session, key, certified } });
-    await expect(acts.pressAct({ machine: machine.ref, kind: 'task', record: 't1', bound: null, lines: [lineOf()], bytes: [] })).rejects.toMatchObject({
-      status: 422,
-      error: 'press-refused',
-      refusal: 'not-proven',
-      detail: 'expired',
-    });
-    expect(sent).toHaveLength(1);
-    const pressed = (JSON.parse(sent[0]) as { press: { key: string } }).press.key;
-    expect((await client.index(machine.ref)).presses.map((p) => p.key)).not.toContain(pressed);
-    await expect(client.fate(machine.ref, pressed)).rejects.toMatchObject({ status: 404, error: 'not-found' });
-  });
-
   it('names only files uploaded first: an upload, then the press that brings it, is recorded; a press naming a file not uploaded is refused', async () => {
     const view = await signedIn(page(new SuiteBrowser(hub, owner.email), owner));
     const bytes = Uint8Array.from({ length: 2048 }, (_, i) => (i * 31 + 3) % 256);

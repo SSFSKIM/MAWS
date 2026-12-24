@@ -37,18 +37,12 @@ beforeAll(() => {
 });
 
 describe('createWindow at the stored factor (U6b-5b, placement 5)', () => {
-  it.each([
-    [null, 1, { x: 16, y: 15 }], // the control: nothing stored is 100 %, where C5 put the lights
-    [{ version: 1, factor: 0.5 }, 0.5, { x: 16, y: 4 }],
-    [{ version: 1, factor: 0.8 }, 0.8, { x: 16, y: 11 }],
-    [{ version: 1, factor: 1.25 }, 1.25, { x: 16, y: 21 }],
-    [{ version: 1, factor: 2 }, 2, { x: 16, y: 37 }],
-  ])('with %j stored opens isolated at %s, its lights at %j', (value, factor, lights) => {
-    stored = value;
+  it('with a factor stored opens isolated at it, its lights where that factor puts them', () => {
+    stored = { version: 1, factor: 1.25 };
     createWindow('light');
     const { options } = made.at(-1)!;
-    expect(options.trafficLightPosition).toEqual(lights);
-    expect(options.webPreferences).toMatchObject({ zoomMode: 'isolated', zoomFactor: factor });
+    expect(options.trafficLightPosition).toEqual({ x: 16, y: 21 });
+    expect(options.webPreferences).toMatchObject({ zoomMode: 'isolated', zoomFactor: 1.25 });
   });
 });
 

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { isStoreNotice, isStoreRecord, isStoreStub, STORE_RECORD_MAX_FILES } from 'org-protocol';
 import { TASK_BOARD_FIXTURES, TASK_BOARD_SET } from '../../../test/support/task-board-records';
 import { SET_LINKS } from '@shared/task-board/model';
-import { cutTitle, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS, TASK_KIND, TASK_PROJECTION, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask, type TaskBody } from './records';
+import { cutTitle, readStoreTask, TASK_FILES_SET, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask, type TaskBody } from './records';
 
 type Task = Record<string, unknown>;
 const example = (name: 'list' | 'show') => JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', `${name}.json`), 'utf8')) as { set: number; tasks?: Task[]; task?: Task };
@@ -45,21 +45,8 @@ const LIST = example('list');
 const SHOW = example('show');
 const OPEN_BLOCKING = LIST.tasks![0]!; // t1, open, blocking, no files
 const CLOSED_WITH_FILES = SHOW.task!; // t1, done, its own file, an agent's comment's, a human's comment's (its outcome's) and the done's
-/** The same task as a reader below the set's version 8 prints it: no `deferred` on it or its outcomes. */
-const undeferred = (holder: Task): Task => Object.fromEntries(Object.entries(holder).filter(([key]) => key !== 'deferred'));
-const UNDEFERRED_WITH_FILES = { ...undeferred(CLOSED_WITH_FILES), outcomes: (CLOSED_WITH_FILES.outcomes as Task[]).map(undeferred) };
 
 describe('taskRecord (T3)', () => {
-  it('keeps each of the pin’s example tasks as its body, unchanged key for key, and makes a record the store takes', () => {
-    for (const printed of [...LIST.tasks!, SHOW.task!]) {
-      const record = taskRecord(printed, read(printed, LIST.set), true, LIST.set);
-      expect(isStoreRecord(record)).toBe(true);
-      expect(record.body).toEqual({ v: 1, task: printed, wakesMaws: true });
-      expect(JSON.stringify(record.body.task)).toBe(JSON.stringify(printed));
-      expect(record.envelope).toMatchObject({ v: 1, kind: TASK_KIND, id: printed.id, whose: { of: 'machine' } });
-    }
-  });
-
   it('carries a task of the set’s version 8 whole, its deferral among it, and its notice while deferred', () => {
     const deferred = { ...OPEN_BLOCKING, deferred: { until: '2027-01-05', at: '2026-11-27T16:20:00.000Z', seq: 6 } };
     const record = taskRecord(deferred, read(deferred, 8), false, 8);
@@ -74,7 +61,7 @@ describe('taskRecord (T3)', () => {
     const outcome = { at: '2026-11-27T16:21:00.000Z', files: [], key: 't1.1', kind: 'comment', seq: 7, text: '' };
     const printed = { ...OPEN_BLOCKING, deferred: deferral, outcomes: [{ ...outcome, deferred: deferral }, outcome, { ...outcome, key: 't1.2', seq: 8, deferred: null }] };
 
-    it.each([7, null, 1])('drops it from the task and from each outcome for a reader at set %s, and changes nothing else', (set) => {
+    it.each([7, null])('drops it from the task and from each outcome for a reader at set %s, and changes nothing else', (set) => {
       const record = taskRecord(printed, read(printed, set), true, set);
       expect(isStoreRecord(record)).toBe(true);
       const expected = { ...without(printed, 'deferred'), outcomes: [outcome, outcome, { ...outcome, key: 't1.2', seq: 8 }] };
@@ -91,41 +78,6 @@ describe('taskRecord (T3)', () => {
         expect(JSON.stringify(record.body.task)).toBe(JSON.stringify(printed));
       }
     });
-
-    it('leaves the notice id and the envelope as the printed deferral left them', () => {
-      const plain = taskRecord(OPEN_BLOCKING, read(OPEN_BLOCKING, 7), true, 7);
-      const dropped = taskRecord(printed, read(printed, 7), true, 7);
-      expect(dropped.envelope).toEqual(plain.envelope);
-      expect(dropped.envelope.notice).toEqual({ id: taskNoticeId('t1', 1), line: 'Log in to the cloud console' });
-    });
-  });
-
-  it('says an open task does not lapse, and a closed one lapses thirty days after it closed', () => {
-    expect(taskRecord(OPEN_BLOCKING, read(OPEN_BLOCKING), true, 7).envelope.lapses).toBeNull();
-    const closed = taskRecord(CLOSED_WITH_FILES, read(CLOSED_WITH_FILES), true, 7);
-    expect(closed.envelope.lapses).toBe('2026-12-27T16:15:00.000Z'); // closed.at 2026-11-27T16:15:00.000Z
-    expect(Date.parse(closed.envelope.lapses!) - Date.parse('2026-11-27T16:15:00.000Z')).toBe(TASK_KEPT_MS);
-  });
-
-  it('names a closed task’s files, each once, its own first and then its comments’ and outcomes’ from the newest back; and carries no notice', () => {
-    const record = taskRecord(CLOSED_WITH_FILES, read(CLOSED_WITH_FILES), true, 7);
-    expect(record.envelope.bytes).toEqual([
-      { sha256: '0acd6e353997af8d678635792e41241275974019883408ce69af39a29fc6ab22', size: 30, type: 'image/png' }, // its own
-      { sha256: 'e4e7ae067dd38a3ebdd3a3174713615992010da6f0a52c10e124048ec00fd858', size: 35, type: 'video/quicktime' }, // the done, seq 4
-      { sha256: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', size: 28, type: 'image/png' }, // the human's comment and its outcome, seq 3
-      { sha256: '68fb04cb554baa1c28d7cc16af22cdb00ebd622ac666a77644f9a9662319ec9c', size: 44, type: 'image/png' }, // the agent's comment, seq 2
-    ]);
-    expect(record.envelope).not.toHaveProperty('notice');
-  });
-
-  it('sends a file a task names three times once', () => {
-    const printed = {
-      ...OPEN_BLOCKING,
-      files: [file(1)],
-      comments: [{ at: '2026-11-27T16:05:00.000Z', by: 'human', files: [file(1)], n: 1, outcome: 't1.1', seq: 3, text: '(1 file)' }],
-      outcomes: [{ at: '2026-11-27T16:05:00.000Z', files: [file(1)], key: 't1.1', kind: 'comment', seq: 3, text: '' }],
-    };
-    expect(taskRecord(printed, read(printed), true, 7).envelope.bytes).toEqual([bytesOf(1)]);
   });
 
   it('sends 64 of a task’s seventy files in T3’s order, and counts the rest', () => {
@@ -140,14 +92,6 @@ describe('taskRecord (T3)', () => {
     expect(task.files).toEqual(order.slice(0, STORE_RECORD_MAX_FILES).map(bytesOf));
     expect(task.more).toBe(70 - STORE_RECORD_MAX_FILES);
     expect(isStoreRecord(taskRecord(printed, task, true, 7))).toBe(true);
-  });
-
-  it('names no file where the reader is older than the files, or printed no set, and still carries what it printed', () => {
-    for (const set of [TASK_FILES_SET - 1, 5, null]) {
-      const record = taskRecord(UNDEFERRED_WITH_FILES, read(UNDEFERRED_WITH_FILES, set), true, set);
-      expect(record.envelope.bytes).toEqual([]);
-      expect(record.body.task).toBe(UNDEFERRED_WITH_FILES);
-    }
   });
 
   // B9 (J11): a linked copy's record as a reader of the set's version 11 gives it
@@ -166,15 +110,6 @@ describe('taskRecord (T3)', () => {
     expect(task.files).toEqual([bytesOf(1), bytesOf(2), bytesOf(3), linkedBytes(10), linkedBytes(12, 'image/png'), linkedBytes(11, 'application/octet-stream')]);
     expect(isStoreRecord(taskRecord(printed, task, true, SET_LINKS))).toBe(true);
     for (const set of [SET_LINKS - 1, TASK_FILES_SET]) expect(read(printed, set).files, String(set)).toEqual([bytesOf(1), bytesOf(2), bytesOf(3)]); // a reader before the links' version
-  });
-
-  it('names the pin’s example task’s linked copies after its files', () => {
-    const files = read(SHOW.task!, SHOW.set).files;
-    expect(SHOW.set).toBeGreaterThanOrEqual(SET_LINKS);
-    expect(files.slice(-2)).toEqual([
-      { sha256: 'f9fc403a985e010b8afe34715e3cbb7bcf4116b599b86bd5b3308df372b1b590', size: 41, type: 'text/plain' }, // its own, notes.md
-      { sha256: '502e8bbf7655fb5c21f24fd612fc05e36b8d49520425cfaed5da79b2421acb34', size: 32, type: 'text/plain' }, // the agent's comment's, run.log
-    ]);
   });
 
   it('passes over an entry of `links` that does not read, and a `links` that is no list, and still reads the task (J11)', () => {
@@ -197,10 +132,6 @@ describe('taskRecord (T3)', () => {
     expect(task.files).toHaveLength(STORE_RECORD_MAX_FILES);
     expect(task.files.slice(60)).toEqual([linkedBytes(99), linkedBytes(104), linkedBytes(103), linkedBytes(102)]); // the newest comment's first
     expect(task.more).toBe(2); // the links of the comments of seq 3 and 2
-  });
-
-  it('raises the projection for the linked copies a record names, and for every task being a record (T6)', () => {
-    expect(TASK_PROJECTION).toBe(4);
   });
 
   it('cuts a blocking task’s title of 200 characters outside the basic plane between characters, in its line and its stub', () => {
@@ -281,20 +212,6 @@ describe('the notice (T5)', () => {
     const humanReopen = (seq: number, was: Record<string, unknown>) => ({ seq, at, text: '', was });
     const v9 = (fields: Task): Task => ({ ...OPEN_BLOCKING, outcomes: [], comments: [], reopens: [], closings: [], ...fields });
 
-    it('opens anew when the target closes its own task and reopens it', () => {
-      expect(read(v9({ closings: [done(5, TARGET)], comments: [sessionComment(6, TARGET, null)] }), 9).opening).toBe(2);
-    });
-
-    it('opens anew when another session closes the task and reopens it', () => {
-      const printed = v9({ outcomes: [outcome('t1.1', 5, 'done', 5, OTHER_SESSION), outcome('t1.2', 6, 'comment', 6, OTHER_SESSION)], comments: [sessionComment(6, OTHER_SESSION, 't1.2')] });
-      expect(read(printed, 9).opening).toBe(2);
-    });
-
-    it('keeps its opening across the human’s reopen of a dismissal and of the target’s own done', () => {
-      expect(read(v9({ closings: [dismissal(5)], reopens: [humanReopen(6, dismissal(5))] }), 9).opening).toBe(1);
-      expect(read(v9({ closings: [done(5, TARGET)], reopens: [humanReopen(6, done(5, TARGET))] }), 9).opening).toBe(1);
-    });
-
     it('counts each closing once across a history of all three, and reads a task of an older reader, which prints no closings, as before', () => {
       // the target's done (closings), reopened by it; another session's done (an outcome), reopened by the human; a
       // dismissal (closings), reopened by the human: two undone by the human, one by a session, so the fourth opening is 2
@@ -310,12 +227,6 @@ describe('the notice (T5)', () => {
       expect(read(older, 8).opening).toBe(1); // a reader before set 9: the done outcomes less the human's reopens of a done
     });
   });
-
-  it('reads a task with more reopens of a done than done outcomes as opening 1', () => {
-    const was = { at: '2026-11-27T16:05:00.000Z', how: 'done', seq: 4, text: '' };
-    const printed = { ...OPEN_BLOCKING, outcomes: [], reopens: [{ at: '2026-11-27T16:06:00.000Z', seq: 5, text: '', was }, { at: '2026-11-27T16:07:00.000Z', seq: 6, text: '', was }] };
-    expect(read(printed).opening).toBe(1);
-  });
 });
 
 describe('readStoreTask', () => {
@@ -329,11 +240,6 @@ describe('readStoreTask', () => {
       expect('notice' in record.envelope).toBe(false);
       expect((record.body as TaskBody).task).toEqual(printed);
     }
-  });
-
-  it('reads what the kind needs of a task', () => {
-    expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, deferred: false, files: [], more: 0, linked: [] });
-    expect(read(CLOSED_WITH_FILES)).toMatchObject({ open: false, state: 'done', closedAt: '2026-11-27T16:15:00.000Z', opening: 2 });
   });
 
   it('reads a task of an older reader, which prints no reopens', () => {

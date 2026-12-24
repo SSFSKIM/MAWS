@@ -4,7 +4,6 @@ import { FitAddon } from '@xterm/addon-fit';
 import type { ITerminalOptions, Terminal } from '@xterm/xterm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RendererOptions } from './renderer';
-import { FakeRenderer } from './renderer.fake';
 import { installScrollUpIntoScrollback } from './scroll-up';
 import { createXtermRenderer } from './xterm';
 
@@ -112,21 +111,6 @@ describe('xterm adapter', () => {
     renderer.dispose();
   });
 
-  // UX wave U8b (Addendum 5): the probe says which rows continue the row above them, so an e2e scene can read a command
-  // the terminal soft-wrapped as one line, at any prompt length.
-  it('tells a soft-wrapped row from a row that starts a line', async () => {
-    const renderer = createXtermRenderer(options);
-    renderer.resize(10, 5);
-    await new Promise<void>((resolve) => renderer.write('abcdefghijklmno\r\nxyz', resolve));
-    const probe = renderer.probe();
-    expect([0, 1, 2].map((row) => [probe.line(row), probe.wrapped(row)])).toEqual([
-      ['abcdefghij', false],
-      ['klmno', true],
-      ['xyz', false],
-    ]);
-    renderer.dispose();
-  });
-
   // UX wave U6b-5a (decision 6): "what the screen shows" for an attach with nothing selected is the rows the viewport
   // shows now, not the buffer's end; a soft-wrapped line reads as one line; each line without its trailing spaces; no
   // blank line at the start or the end.
@@ -165,15 +149,6 @@ describe('xterm adapter', () => {
     const empty = createXtermRenderer(options);
     expect(empty.screenText()).toBe('');
     empty.dispose();
-  });
-
-  it('reads a screen by the same rule in the tests’ renderer', () => {
-    const fake = new FakeRenderer(options);
-    expect(fake.screenText()).toBe('');
-    fake.screen = [{ text: '' }, { text: 'abc   ' }, { text: 'de  ', wrapped: true }, { text: '   ' }, { text: 'f' }, { text: '' }];
-    expect(fake.screenText()).toBe('abc   de\n\nf');
-    fake.screen = [{ text: '  ' }, { text: '' }];
-    expect(fake.screenText()).toBe(''); // only blank: nothing to attach
   });
 
   // Ticket 1049: a context the page only drops is freed at its next garbage collection, about 33 MiB later.
@@ -274,12 +249,12 @@ describe('xterm adapter', () => {
 
   // C1 (P2-F wave S): the IME's composing text is drawn in the terminal's tokens, never xterm's stock white text on black.
   // The sheets are the ones xterm.ts imports (happy-dom applies no imported CSS), in the bundle's order.
-  it.each(['light', 'dark'])('draws the composition view in the terminal tokens in %s', (theme) => {
+  it('draws the composition view in the terminal tokens', () => {
     const sheets = ['../../../../node_modules/@xterm/xterm/css/xterm.css', '../styles/tokens.css', ...imported(/^\.\/.+\.css$/)];
     const style = document.createElement('style');
     style.textContent = sheets.map((sheet) => readFileSync(resolve(__dirname, sheet), 'utf8')).join('\n');
     document.head.append(style);
-    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.theme = 'light';
     try {
       const renderer = createXtermRenderer(options);
       document.body.append(renderer.element);

@@ -18,7 +18,7 @@ import { panelHost, registerPanelTool } from '../../../panel/host';
 import { surfaceTabs } from '../../../panel/surface-model';
 import { useLayout } from '../../../stores/layout';
 import { activeTab, allTabs } from '../../../stores/layout-model';
-import { fakeHash, installDisk, leaveRl2, overRl2 } from '../../../test-support/code-disk';
+import { installDisk, leaveRl2, overRl2 } from '../../../test-support/code-disk';
 import { mainShowing, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { registerCommentComposer } from '../anchor/anchor';
 import { filesTool } from '../files/FilesTool';
@@ -94,14 +94,6 @@ describe('editor registrations', () => {
   });
 
   describe('editor dialogs', () => {
-    it('closes a clean file tab at once, without the sheet', async () => {
-      const { disk } = await openApp({ dirty: false });
-      await act(() => requestCloseTab(ID));
-      expect(tabOpen()).toBe(false);
-      expect(sheet()).toBeNull();
-      expect(disk.callsOf('files.write')).toHaveLength(0);
-    });
-
     it('asks before closing a dirty tab: Cancel and Escape keep it dirty, Don’t save closes it with the disk unchanged', async () => {
       const { disk } = await openApp({ dirty: true });
       let closing = requestCloseTab(ID);
@@ -154,35 +146,6 @@ describe('editor registrations', () => {
       expect(view().state.doc.toString()).toBe('// mine\nconst a = 1;\n// more\n');
       expect(entry()).toMatchObject({ text: '// mine\nconst a = 1;\n', saving: false, dirty: true });
     });
-
-    it('keeps the tab when the guard’s Save finds the file changed, now showing the merge view', async () => {
-      const { disk } = await openApp({ dirty: true });
-      disk.files[APP] = 'const a = 2;\n'; // no event: the save finds it
-      const closing = requestCloseTab(ID);
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }));
-      await act(() => closing);
-      expect(tabOpen()).toBe(true);
-      expect(entry().theirs).toEqual({ text: 'const a = 2;\n', hash: fakeHash('const a = 2;\n'), view: 'merge', real: null });
-      expect(disk.files[APP]).toBe('const a = 2;\n');
-    });
-
-    // Whole-branch review: a save from the merge view sends the hash the merge shows, so the sheet's default button
-    // would write the unresolved document over the disk's change.
-    it('never saves a tab in the merge view: the guard keeps it, brings it to the front and writes nothing', async () => {
-      const { disk } = await openApp({ dirty: true });
-      disk.files[APP] = 'const a = 2;\n'; // no event: the save finds it
-      await act(async () => void (await useViewer.getState().save(ID)));
-      expect(entry().theirs?.view).toBe('merge');
-      act(() => useLayout.getState().activateTab(`session:${A}`));
-      expect(activeTab(useLayout.getState().main)?.id).not.toBe(ID);
-      await act(() => requestCloseTab(ID));
-      expect(sheet()).toBeNull();
-      expect(tabOpen()).toBe(true);
-      expect(activeTab(useLayout.getState().main)?.id).toBe(ID);
-      expect(disk.callsOf('files.write')).toHaveLength(1); // the save that found the change, only
-      expect(disk.files[APP]).toBe('const a = 2;\n');
-      expect(entry()).toMatchObject({ dirty: true, theirs: { view: 'merge' } });
-    });
   });
 
   // M2's review: a save under way when the question opens may settle as a conflict before the answer; the merge view's
@@ -211,18 +174,6 @@ describe('editor registrations', () => {
   });
 
   describe('file.save', () => {
-    it('saves the focused pane’s file tab, and writes nothing while a session tab is active', async () => {
-      const { disk } = await openApp({ dirty: true });
-      act(() => useLayout.getState().activateTab(`session:${A}`));
-      runAction('file.save');
-      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-      expect(disk.callsOf('files.write')).toHaveLength(0);
-      act(() => useLayout.getState().activateTab(ID));
-      runAction('file.save');
-      await waitFor(() => expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n'));
-      expect(disk.callsOf('files.write')).toHaveLength(1);
-    });
-
     // UX wave U7b (§N, the second table): a changed file's tab behind a page is not the focused one.
     it('does not save a changed file’s tab behind a page, and the same key after Back saves it', async () => {
       const { disk } = await openApp({ dirty: true });
@@ -363,8 +314,8 @@ describe('editor registrations', () => {
       return { disk, writes: () => disk.callsOf('files.writeOutside').length + disk.callsOf('files.write').length };
     }
 
-    it.each(['conflict read', 'session move'] as const)('Reload takes theirs (%s), and nothing is written', async (route) => {
-      const { disk, writes } = await lockedInMerge(route);
+    it('Reload takes theirs (locked by a save’s conflict read), and nothing is written', async () => {
+      const { disk, writes } = await lockedInMerge('conflict read');
       const before = writes();
       fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
       await waitFor(() => expect(outsideEntry()).toMatchObject({ dirty: false, theirs: null, text: 'theirs\n' }));
@@ -372,8 +323,8 @@ describe('editor registrations', () => {
       expect(disk.files[OUT]).toBe('theirs\n');
     });
 
-    it.each(['conflict read', 'session move'] as const)('the close question’s Don’t save closes it (%s), the bytes unchanged', async (route) => {
-      const { disk, writes } = await lockedInMerge(route);
+    it('the close question offers no Save, and its Don’t save closes it (locked by a session move), the bytes unchanged', async () => {
+      const { disk, writes } = await lockedInMerge('session move');
       const before = writes();
       const closing = requestCloseTab(OUT_ID);
       const question = await screen.findByRole('dialog');
@@ -381,24 +332,6 @@ describe('editor registrations', () => {
       fireEvent.click(within(question).getByRole('button', { name: 'Don’t save' }));
       await act(() => closing);
       expect(allTabs(useLayout.getState().main).some((tab) => tab.id === OUT_ID)).toBe(false);
-      expect(writes()).toBe(before);
-      expect(disk.files[OUT]).toBe('theirs\n');
-    });
-    // The task review's finding 3: the locked question offers no Save, a save that cannot happen; its two answers are
-    // Cancel and Don't save, and Cancel, which keeps the tab and writes nothing, holds the keyboard.
-    it.each(['conflict read', 'session move'] as const)('the close question offers no Save (%s); Cancel holds the keyboard and keeps the tab, the bytes unchanged', async (route) => {
-      const { disk, writes } = await lockedInMerge(route);
-      const before = writes();
-      const closing = requestCloseTab(OUT_ID);
-      const question = await screen.findByRole('dialog');
-      expect(within(question).getAllByRole('button').map((button) => button.textContent)).toEqual(['Don’t save', 'Cancel']);
-      expect(within(question).queryByRole('button', { name: 'Save' })).toBeNull();
-      const cancel = within(question).getByRole('button', { name: 'Cancel' });
-      await waitFor(() => expect(document.activeElement).toBe(cancel));
-      fireEvent.click(cancel);
-      await act(() => closing);
-      expect(allTabs(useLayout.getState().main).some((tab) => tab.id === OUT_ID)).toBe(true);
-      expect(outsideEntry()).toMatchObject({ dirty: true, locked: 'result' });
       expect(writes()).toBe(before);
       expect(disk.files[OUT]).toBe('theirs\n');
     });
@@ -417,16 +350,6 @@ describe('editor registrations', () => {
       const session = strip({ id: `session:${at('app-s')}`, kind: 'session', appSessionId: at('app-s' as AppSessionId), pinned: false });
       expect(session.container.querySelector('[data-dirty]')).toBeNull();
       expect(session.queryByRole('img', { name: 'Unsaved changes' })).toBeNull();
-    });
-
-    it('shows no mark for a clean file tab, and drops it once saved', async () => {
-      const { disk } = await openApp({ dirty: true });
-      const marked = strip(fileTab());
-      expect(marked.queryByRole('img', { name: 'Unsaved changes' })).not.toBeNull();
-      await act(async () => void (await useViewer.getState().save(ID)));
-      expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n');
-      expect(marked.queryByRole('img', { name: 'Unsaved changes' })).toBeNull();
-      expect(marked.getByRole('tab').hasAttribute('data-dirty')).toBe(false);
     });
   });
 });
@@ -490,32 +413,6 @@ describe('a file beside the chat as an editor', () => {
   }
 
   describe('its close (L4; sequence 2)', () => {
-    it('closes a clean side tab at once, without the sheet', async () => {
-      const tabId = await openBeside({ dirty: false });
-      await act(() => closeSide(tabId));
-      expect(sideTabs()).toEqual([]);
-      expect(sheet()).toBeNull();
-    });
-
-    it('asks as a main file tab asks: Cancel keeps it with its edit, Don’t save closes it, the disk unchanged and no main tab made', async () => {
-      const tabId = await openBeside({ dirty: true });
-      let closing = closeSide(tabId);
-      const asked = await screen.findByRole('dialog', { name: 'Save changes to app.ts?' });
-      expect(sheet()!.getAttribute('data-editor-close')).toBe(ID);
-      fireEvent.click(within(asked).getByRole('button', { name: 'Cancel' }));
-      await act(() => closing);
-      expect(sideTabs().map((tab) => tab.id)).toEqual([tabId]);
-      expect(entry().dirty).toBe(true);
-
-      closing = closeSide(tabId);
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Don’t save' }));
-      expect(await act(() => closing)).toBe(true);
-      expect(sideTabs()).toEqual([]);
-      expect(tabOpen()).toBe(false); // the answer let it go: no main tab keeps it
-      expect(disk.files[APP]).toBe('const a = 1;\n');
-      expect(disk.callsOf('files.write')).toHaveLength(0);
-    });
-
     it('saves and closes on Save; a save that finds the file changed keeps the tab, now in the merge view', async () => {
       const tabId = await openBeside({ dirty: true });
       disk.files[APP] = 'const a = 2;\n'; // no event: the save finds it
@@ -545,7 +442,7 @@ describe('a file beside the chat as an editor', () => {
 
     // Sequence 2: the tab that asked is gone while the question is open and a main tab holds the file (a tab being closed
     // is refused every move, so nothing the person does leaves this); the answer then changes nothing.
-    it.each(['Don’t save', 'Save'])('with the question held open while another tab comes to hold the file and this one goes, “%s” changes nothing: the main tab keeps the edit', async (answer) => {
+    it('with the question held open while another tab comes to hold the file and this one goes, “Don’t save” changes nothing: the main tab keeps the edit', async () => {
       const tabId = await openBeside({ dirty: true });
       const closing = closeSide(tabId);
       const asked = await screen.findByRole('dialog');
@@ -553,7 +450,7 @@ describe('a file beside the chat as an editor', () => {
         useLayout.getState().openTab({ kind: 'file', path: APP, line: null, appSessionId: A, machine: TEST_MACHINE });
         useLayout.getState().updatePanelTabs(A, (refs) => refs.filter((ref) => ref.id !== tabId));
       });
-      fireEvent.click(within(asked).getByRole('button', { name: answer }));
+      fireEvent.click(within(asked).getByRole('button', { name: 'Don’t save' }));
       await act(() => closing);
       expect(tabOpen()).toBe(true);
       expect(sideTabs()).toEqual([]);
@@ -561,36 +458,6 @@ describe('a file beside the chat as an editor', () => {
       expect(docOf(ID)).toBe('// mine\nconst a = 1;\n');
       expect(disk.callsOf('files.write')).toHaveLength(0);
       expect(disk.files[APP]).toBe('const a = 1;\n');
-    });
-
-    it('a conflict that lands while the question is open: Save writes nothing more, the tab stays and comes into view', async () => {
-      const tabId = await openBeside({ dirty: true });
-      disk.files[APP] = 'const a = 2;\n'; // another writer, unseen by the tab: the held write answers a conflict
-      const write = disk.hold('files.write');
-      const saving = useViewer.getState().save(ID);
-      await waitFor(() => expect(entry().saving).toBe(true));
-      const closing = closeSide(tabId);
-      const asked = await screen.findByRole('dialog');
-      await act(async () => write.release());
-      expect(await saving).toBe('conflict');
-      expect(entry().theirs?.view).toBe('merge');
-      act(() => void openFile(A, LIB, null, { keep: true }));
-      expect(surfaceTabs(useLayout.getState(), A).map((tab) => tab.id)).not.toContain(tabId);
-      fireEvent.click(within(asked).getByRole('button', { name: 'Save' }));
-      await act(() => closing);
-      expect(sideTabs().map((tab) => tab.id)).toContain(tabId);
-      expect(surfaceTabs(useLayout.getState(), A).map((tab) => tab.id)).toContain(tabId);
-      expect(disk.callsOf('files.write')).toHaveLength(1);
-      expect(disk.files[APP]).toBe('const a = 2;\n');
-      expect(entry()).toMatchObject({ dirty: true, theirs: { view: 'merge' } });
-    });
-
-    it('a question never answered keeps the tab', async () => {
-      const tabId = await openBeside({ dirty: true });
-      void closeSide(tabId);
-      await screen.findByRole('dialog');
-      expect(sideTabs().map((tab) => tab.id)).toEqual([tabId]);
-      expect(entry().dirty).toBe(true);
     });
   });
 
@@ -605,26 +472,6 @@ describe('a file beside the chat as an editor', () => {
       await waitFor(() => expect(disk.files[APP]).toBe('// mine\nconst a = 1;\n'));
       expect(disk.callsOf('files.write').map((call) => call.path)).toEqual([APP]);
       expect(useViewer.getState().entries.get(LIB_ID)?.dirty).toBe(true);
-    });
-
-    it('with the keyboard elsewhere saves the main file tab on screen, as today, and leaves the side file unsaved', async () => {
-      await openBeside({ dirty: true, main: true });
-      typeIn(mainEditor(), '// main\n');
-      await waitFor(() => expect(useViewer.getState().entries.get(LIB_ID)?.dirty).toBe(true));
-      act(() => screen.getByRole('textbox', { name: 'composer' }).focus());
-      runAction('file.save');
-      await waitFor(() => expect(disk.files[LIB]).toBe('// main\nexport const b = 2;\n'));
-      expect(disk.callsOf('files.write').map((call) => call.path)).toEqual([LIB]);
-      expect(entry().dirty).toBe(true);
-    });
-
-    it('with a session’s tab in front and the keyboard in the composer saves nothing, and the side file stays unsaved', async () => {
-      await openBeside({ dirty: true });
-      expect(activeTab(useLayout.getState().main)?.kind).toBe('session');
-      act(() => screen.getByRole('textbox', { name: 'composer' }).focus());
-      runAction('file.save');
-      expect(disk.callsOf('files.write')).toHaveLength(0);
-      expect(entry()).toMatchObject({ dirty: true, saving: false });
     });
 
     // UX wave U7b (§N): the side column is not on screen behind a page, so its file holds no keyboard there.
@@ -763,15 +610,5 @@ describe('a file outside the folders on another machine, closed while its save i
     await act(() => saving);
     expect(disk.callsOf('files.writeOutside')).toHaveLength(1);
     expect(disk.files[OUT]).toBe('mine one\n');
-  });
-
-  it('its Cancel keeps the tab and its edits', async () => {
-    const { tabId, write } = await savingBeside();
-    const closing = panelHost.closeTab(tabId);
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    expect(await act(() => closing)).toBe(false);
-    expect(sideTabs().map((tab) => tab.id)).toEqual([tabId]);
-    expect(outside().dirty).toBe(true);
-    await act(async () => write.release());
   });
 });

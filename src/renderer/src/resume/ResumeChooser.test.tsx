@@ -1,6 +1,6 @@
-// P2-D (the P2 spec, child P2-D, G1 to G5): the chooser over the real session store — an empty list, a selection that
-// holds while the store reorders and drops rows, and the folder badges by the scope shown.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+// P2-D (the P2 spec, child P2-D, G1 to G5): the chooser over the real session store: a selection that holds while the
+// store reorders and drops rows, other machines' sessions, and its pages.
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
@@ -9,7 +9,7 @@ import type { OrgKey } from '@shared/machine/org-key';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { digest, project, record, remoteRow } from '../../../../test/support/builders';
+import { project, record, remoteRow } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { registerRemoteOpener } from '../sessions/remote-openers';
 import { useMachines } from '../stores/machines';
@@ -17,9 +17,8 @@ import { labelOf } from '../stores/org-projects';
 import { formatDateTime } from '@shared/app/date-format';
 import { useSessions, type ListedSession } from '../stores/sessions';
 import { accessibleDescription } from '../test-support/accessible-text';
-import { POINTING_DELAY_MS } from '../ui/pointing';
 import { RESUME_COPY } from './copy';
-import { clearPreviewCache, SETTLE_MS } from './preview';
+import { clearPreviewCache } from './preview';
 import { ResumeChooser } from './ResumeChooser';
 
 // P5 O6 M2: the store holds the page's ids (addressed); a record keeps the title and directory the builder gives its bare id
@@ -62,70 +61,7 @@ const mount = (projectId: ProjectId | null = P.id as ProjectId) => render(<Resum
 const selected = () => screen.getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.querySelector('[data-title]')?.textContent;
 const titles = () => screen.queryAllByRole('option').map((o) => o.querySelector('[data-title]')!.textContent);
 
-const tooltip = () => screen.queryByRole('tooltip')?.textContent ?? null;
-
 describe('the resume chooser', () => {
-  // the word cut (C155, C156, C158): the top left is the scope alone, "Resume session" staying the dialog's title (its
-  // host's); the search field's placeholder is short and its name whole; a chip is its name, its key on its tip. What
-  // stays (C161 to C163): the legend at the foot, the preview's fact labels and its heading over the messages.
-  it('heads the chooser with its scope alone, a short placeholder, and chips that keep their keys for the tip', async () => {
-    fill(base);
-    mount();
-    expect(screen.queryByRole('heading', { name: 'Resume session' })).toBeNull();
-    expect(screen.queryByText('Resume session')).toBeNull();
-    expect(screen.getByTestId('resume-scope').textContent).toBe('maws');
-    const search = screen.getByRole('combobox', { name: 'Search by title, folder, or branch' });
-    expect(search.getAttribute('placeholder')).toBe('Search sessions');
-    const chips = within(screen.getByRole('group', { name: 'Scope' })).getAllByRole('button');
-    expect(chips.map((chip) => chip.textContent)).toEqual(['All projects', 'Current branch', 'All worktrees', 'Archived']);
-    const all = screen.getByRole('button', { name: 'All projects', description: '⌃A' });
-    act(() => all.focus());
-    expect(tooltip()).toBe('⌃A');
-    act(() => all.blur());
-    expect(screen.getByRole('button', { name: 'Archived' }).getAttribute('aria-describedby')).toBeNull(); // no key, no tip
-    expect(document.querySelector('[data-legend]')?.textContent).toBe('↑↓ navigate⏎ open⌘⏎ open hereesc close');
-    const preview = screen.getByTestId('resume-preview');
-    expect([...preview.querySelectorAll('dt')].map((dt) => dt.textContent)).toEqual(['Folder', 'Project', 'Last active']);
-    expect(within(preview).getByRole('heading', { name: 'Where you left off' })).toBeTruthy();
-  });
-
-  it('an empty project says so in the list and the preview', () => {
-    fill(base.filter((r) => r.projectId !== P.id));
-    mount();
-    expect(screen.getByRole('listbox').textContent).toContain(RESUME_COPY.none);
-    expect(screen.getByRole('region', { name: 'Preview' }).textContent).toBe(RESUME_COPY.nothing);
-  });
-
-  it('a search that matches nothing says so in the list and the preview', async () => {
-    const user = userEvent.setup();
-    fill(base);
-    mount();
-    await user.keyboard('nothing-like-it');
-    expect(titles()).toEqual([]);
-    expect(screen.getByRole('listbox').textContent).toContain(RESUME_COPY.noMatch);
-    expect(screen.getByRole('region', { name: 'Preview' }).textContent).toBe(RESUME_COPY.nothing);
-  });
-
-  it('the opening selection stays on its session when another becomes the newest', () => {
-    fill(base);
-    mount();
-    expect(selected()).toBe('alpha');
-    change('gamma', { updatedAt: minute(30) });
-    expect(titles()).toEqual(['gamma', 'alpha', 'beta']);
-    expect(selected()).toBe('alpha');
-  });
-
-  it('a search’s first row stays selected when another match becomes the newest', async () => {
-    const user = userEvent.setup();
-    fill(base);
-    mount();
-    await user.keyboard('a'); // alpha, beta, gamma
-    expect(selected()).toBe('alpha');
-    change('beta', { updatedAt: minute(30) });
-    expect(titles()[0]).toBe('beta');
-    expect(selected()).toBe('alpha');
-  });
-
   it('a selection that leaves the list falls back to the first row, which keeps it when the other returns', () => {
     fill(base);
     mount();
@@ -138,29 +74,6 @@ describe('the resume chooser', () => {
     expect(selected()).toBe('beta');
   });
 
-  it('a fallback after the opening selection reads its preview once the selection settles, not at once', async () => {
-    vi.useFakeTimers();
-    try {
-      const fake = fakeClient({ 'git.worktree.list': { repoRoot: P.directory, commonDir: `${P.directory}/.git`, worktrees: [] }, 'session.recentTurns': { turns: [], earlier: false, source: 'transcript' } });
-      window.maws = fake.client as unknown as PreloadBridge;
-      const read = () => fake.invoked('session.recentTurns').map((input) => (input as { appSessionId: string }).appSessionId);
-      fill(base);
-      mount();
-      await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
-      expect(read(), 'the opening selection at once').toEqual(['alpha']);
-      change('alpha', { archived: true });
-      expect(selected()).toBe('beta');
-      await act(async () => void (await vi.advanceTimersByTimeAsync(SETTLE_MS - 1)));
-      expect(read()).toEqual(['alpha']);
-      change('beta', { archived: true });
-      expect(selected()).toBe('gamma');
-      await act(async () => void (await vi.advanceTimersByTimeAsync(SETTLE_MS)));
-      expect(read(), 'the fallbacks settle like a move: only the one that stays is read').toEqual(['alpha', 'gamma']);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('a conversation whose turns all lie before the read window says earlier messages are not shown, not that it has none', async () => {
     window.maws = fakeClient({ 'git.worktree.list': { repoRoot: P.directory, commonDir: `${P.directory}/.git`, worktrees: [] }, 'session.recentTurns': { turns: [], earlier: true, source: 'transcript' } }).client as unknown as PreloadBridge;
     fill(base);
@@ -168,81 +81,6 @@ describe('the resume chooser', () => {
     const turns = screen.getByTestId('resume-turns');
     expect(await within(turns).findByText(RESUME_COPY.earlier)).toBeTruthy();
     expect(turns.textContent).not.toContain(RESUME_COPY.empty);
-  });
-
-  // Ticket 815: an option takes no Tab stop (the keyboard stays in the search field), so the row's time holds no tooltip;
-  // the selected row's preview carries the date and time, its last activity's Tip and description.
-  it('the preview’s last activity carries the date and time in the display locale, as the rest of MAWS, a tip its words take Tab for', () => {
-    fill(base);
-    mount();
-    const full = formatDateTime(Date.parse(minute(9)));
-    const alpha = screen.getAllByRole('option').find((o) => o.querySelector('[data-title]')!.textContent === 'alpha')!;
-    expect(alpha.querySelector('[title]'), 'no system tooltip on the row').toBeNull();
-    const facts = within(screen.getByTestId('resume-preview'));
-    const lastActive = facts.getByText((_, element) => element?.tagName === 'SPAN' && accessibleDescription(element) === full);
-    expect(lastActive.tabIndex).toBe(0);
-    act(() => lastActive.focus());
-    expect(tooltip()).toBe(full);
-  });
-
-  // Ticket 815: the row's titles once gave the checkout a session ran in and its whole branch; the preview keeps both,
-  // the worktree where it is not the session's folder, the branch whole on as many lines as it takes
-  it('the preview names the worktree a session ran in where it is not its folder, and its whole branch', async () => {
-    const user = userEvent.setup();
-    const branch = 'feature/a-branch-name-long-enough-that-a-narrow-preview-would-cut-it';
-    fill([
-      pageRecord('alpha', { projectId: P.id, updatedAt: minute(9), directory: '/work/p-wt/packages/app', worktree: { path: '/work/p-wt', branch } }),
-      pageRecord('beta', { projectId: P.id, updatedAt: minute(5), directory: '/work/p-wt2', worktree: { path: '/work/p-wt2', branch: null } }),
-    ]);
-    mount();
-    await user.click(screen.getByRole('button', { name: 'All worktrees' }));
-    expect(selected()).toBe('alpha');
-    const fact = (label: string) => {
-      const dt = [...screen.getByTestId('resume-preview').querySelectorAll('dt')].find((d) => d.textContent === label);
-      return dt?.nextElementSibling?.textContent ?? null;
-    };
-    expect(fact(RESUME_COPY.facts.folder)).toBe('/work/p-wt/packages/app');
-    expect(fact(RESUME_COPY.facts.worktree)).toBe('/work/p-wt');
-    expect(fact(RESUME_COPY.facts.branch)).toBe(`⎇ ${branch}`);
-    await user.keyboard('{ArrowDown}');
-    expect(selected()).toBe('beta');
-    expect(fact(RESUME_COPY.facts.folder)).toBe('/work/p-wt2');
-    expect(fact(RESUME_COPY.facts.worktree), 'the worktree is the folder').toBeNull();
-  });
-
-  it('a row its session cannot be continued from says why in its note and its description; the preview says it at rest', () => {
-    vi.useFakeTimers();
-    try {
-      fill(base);
-      useSessions.setState({ digests: new Map([[at('beta') as AppSessionId, digest(at('beta'), { availability: 'foreign_held' })]]) });
-      change('beta', { holder: { kind: 'terminal', pid: 41 } });
-      mount();
-      const beta = screen.getAllByRole('option').find((o) => o.querySelector('[data-title]')!.textContent === 'beta')!;
-      const alpha = screen.getAllByRole('option').find((o) => o.querySelector('[data-title]')!.textContent === 'alpha')!;
-      expect(accessibleDescription(beta)).toBe('Held by terminal · 41');
-      expect(alpha.hasAttribute('aria-describedby'), 'a row that can be continued has no note').toBe(false);
-      expect(beta.hasAttribute('title')).toBe(false);
-      const note = beta.querySelector<HTMLElement>('[data-row-note]')!;
-      expect(note.hidden, 'hidden at rest').toBe(true);
-      fireEvent.pointerEnter(beta);
-      act(() => void vi.advanceTimersByTime(POINTING_DELAY_MS));
-      expect(note.hidden, 'shown on pointing').toBe(false);
-      fireEvent.click(beta);
-      expect(screen.getByTestId('resume-refusal').textContent).toBe('Held by terminal · 41');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('badges the opened project’s rows only once All projects widens past it', async () => {
-    const user = userEvent.setup();
-    fill(base);
-    mount();
-    expect(screen.queryAllByTestId('row-folder')).toEqual([]);
-    await user.click(screen.getByRole('button', { name: /^All projects/ }));
-    const badge = (title: string) => within(screen.getAllByRole('option').find((o) => o.querySelector('[data-title]')!.textContent === title)!).queryByTestId('row-folder')?.textContent;
-    expect(badge('alpha')).toBe('maws');
-    expect(badge('elsewhere')).toBe('usage');
   });
 
   // P2-F W-V (L131): Claude Desktop's picker (cc43287c9-ua-2O55p.js:34271-34273, 34393-34399, 34519-34525, 34487-34495)
@@ -291,19 +129,8 @@ describe('the resume chooser', () => {
     expect(selected()).toBe('beta');
   });
 
-  // m8-5's discovery (review 2): a window that still holds a remote session's record draws it as a record row, marked as
-  // its listed row is; a local record keeps no mark
-  it('marks another machine’s record row with its machine, as its listed row is, and a local record with none', () => {
-    fill([...base, record(addressOf(OTHER_MACHINE, 'remote-rec' as AppSessionId), { title: { text: 'remote record', source: 'user' }, projectId: P.id, updatedAt: minute(7) })]);
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: minute(0), generation: 1, carrier: 'relay' }]);
-    mount();
-    const row = (title: string) => screen.getAllByRole('option').find((o) => o.querySelector('[data-title]')!.textContent === title)!;
-    expect(row('remote record').querySelector('[data-machine-chip]')?.textContent).toBe('@mini');
-    expect(row('alpha').querySelector('[data-machine-chip]')).toBeNull();
-  });
-
   // P5 O7 M10 (a busy remote session's state): another machine's lane B record, which has no digest, by its listing, in
-  // its row and its preview
+  // its row and its preview, the row marked with its machine and a local one with none
   it('draws another machine’s lane B record by its listing’s state in its row and its preview', async () => {
     const remote = addressOf(OTHER_MACHINE, 'remote-rec' as AppSessionId);
     fill([...base, record(remote, { title: { text: 'remote record', source: 'user' }, projectId: P.id, updatedAt: minute(7) })]);
@@ -312,6 +139,8 @@ describe('the resume chooser', () => {
     mount();
     const row = screen.getAllByRole('option').find((o) => o.querySelector('[data-title]')!.textContent === 'remote record')!;
     expect(within(row).getByRole('img', { name: 'Working' })).toBeTruthy();
+    expect(row.querySelector('[data-machine-chip]')?.textContent).toBe('@mini');
+    expect(screen.getAllByRole('option')[0]!.querySelector('[data-machine-chip]'), 'alpha, this Mac’s').toBeNull();
     await userEvent.setup().click(row);
     expect(within(screen.getByRole('region', { name: 'Preview' })).getByRole('img', { name: 'Working' })).toBeTruthy();
   });

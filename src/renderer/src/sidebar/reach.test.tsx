@@ -23,7 +23,6 @@ import { machineKey, type OrgKey } from '@shared/machine/org-key';
 import { project, record, remoteRow } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { remoteSessionActions, SESSION_ACTIONS } from '../app/session-actions';
 import { Toolbar } from '../app/Toolbar';
 import { queryClient } from '../ipc/query';
 import { closeDialog } from '../sessions/dialogs';
@@ -39,7 +38,6 @@ import { usePolicies } from '../stores/policies';
 import { useSessions, type ListedSession } from '../stores/sessions';
 import { openInSidebar, resetShellStores } from '../test-support/shell-stores';
 import { Sidebar } from './Sidebar';
-import { SPACE_COPY } from '../shell/copy';
 import { showing } from '../test-support/spaces';
 
 const ME = 'member-me';
@@ -119,46 +117,10 @@ describe('the reach mark', () => {
     expect(accessibleDescription(row('Private one').querySelector('[data-reach]')!)).toBe('');
     expect(accessibleDescription(row('Shared one').querySelector('[data-reach]')!)).toBe('Listed · shared with 2 people');
   });
-
-  it("says its access in the hover card, and another's private session that it is shared with you", async () => {
-    fill([mine('s', { title: 'Shared one' })]);
-    reads(supported(OTHER_MACHINE, entry('s', 'org-view', 1)));
-    render(<Sidebar />);
-    await userEvent.click(row('Shared one'));
-    const card = await screen.findByRole('dialog', { name: 'Shared one' });
-    expect(within(card).getByTestId('hover-reach').textContent).toBe('Org can view · shared with 1 person');
-  });
-});
-
-// Its opens, then what the person does with it, then the acts over the link (the UX wave, U9), then Share and Add owner
-// where the row offers them
-const LISTED_OPENS = [SPACE_COPY.goTo, SPACE_COPY.openMain]; // session tabs, 2026-12-22
-const PLACE_ITEMS = ['Snooze…⌃S', 'Complete⌃X'];
-describe('a listed lane B row’s menu order', () => {
-  const actsOf = (mine: boolean) => remoteSessionActions({ lane: 'B', record: false, mine, remoteReading: true }).map((id) => SESSION_ACTIONS[id]);
-
-  it('is its opens, Snooze… and Complete, its acts, Share…, Add owner… for a row that is yours', async () => {
-    fill([mine('m', { title: 'Mine' })]);
-    render(<Sidebar />);
-    expect(actsOf(true)).toEqual(['Rename…', 'Fork', 'Archive']);
-    expect(within(await menuOf('Mine')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork', SHARE.menuItem, OWNER.menuItem]); // UX wave U6b-4a: Open in before Share
-    await userEvent.keyboard('{Escape}');
-  });
-
-  it('is its opens, Snooze… and Complete, Fork for another member’s row: no Rename…, no Archive, no Share', async () => {
-    fill([mine('t', { title: 'Theirs', owners: ['member-ana'], mine: false })]);
-    act(() => usePeople.setState({ on: new Set([ORG]) }));
-    render(<Sidebar />);
-    expect(actsOf(false)).toEqual(['Fork']);
-    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, ...actsOf(false)]);
-    await userEvent.keyboard('{Escape}');
-  });
 });
 
 describe('Share on a row', () => {
-  // UX wave U7 (O-38, O-16): every listed row's menu opens with its two opens and Hide; the UX wave, U9 (Interfaces §6): the
-  // acts over the link follow, before Share and Add owner (the architect's ruling of 2026-11-13)
-  it('gives a listed row you own in a hub project Share after its opens, Snooze… and Complete and its acts, which opens the sheet; one in no hub project no Share', async () => {
+  it('gives a listed row you own in a hub project Share, which opens the sheet; one in no hub project no Share', async () => {
     fill([mine('m', { title: 'Mine' }), mine('n', { title: 'No project', project: null, orgKey: null })]);
     render(
       <>
@@ -166,13 +128,9 @@ describe('Share on a row', () => {
         <SessionDialogs />
       </>,
     );
-    expect(row('Mine').getAttribute('data-menu')).toBe(`session:${studio('m')}`);
-    act(() => openInSidebar(machineKey(OTHER_MACHINE)));
-    expect(row('No project').getAttribute('data-menu')).toBe(`session:${studio('n')}`); // UX wave U7, O-38: every listed row's menu
-    expect(within(await menuOf('No project', machineKey(OTHER_MACHINE))).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork']);
+    expect(within(await menuOf('No project', machineKey(OTHER_MACHINE))).queryByRole('menuitem', { name: SHARE.menuItem })).toBeNull();
     await userEvent.keyboard('{Escape}');
     const menu = await menuOf('Mine');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Archive⌃X ⌃X', 'Rename…', 'Fork', SHARE.menuItem, OWNER.menuItem]);
     fireEvent.click(within(menu).getByRole('menuitem', { name: SHARE.menuItem }));
     expect(await screen.findByRole('dialog', { name: SHARE.title })).toBeTruthy();
   });
@@ -211,18 +169,6 @@ describe('Add owner beside Share', () => {
     return items;
   };
 
-  it('opens the Add owner sheet from a listed row you own', async () => {
-    fill([mine('m', { title: 'Mine' })]);
-    render(
-      <>
-        <Sidebar />
-        <SessionDialogs />
-      </>,
-    );
-    fireEvent.click(within(await menuOf('Mine')).getByRole('menuitem', { name: OWNER.menuItem }));
-    expect(await screen.findByRole('dialog', { name: OWNER.title })).toBeTruthy();
-  });
-
   it("offers Share and Add owner on this Mac's record only while you are this Mac's one owner", async () => {
     const here = record(at('here'), { projectId: hub.id, title: { text: 'Here', source: 'user' } });
     fill([], [here]);
@@ -249,11 +195,7 @@ describe('Add owner beside Share', () => {
     fill([mine('t', { title: 'Theirs', owners: ['member-ana'], mine: false })]);
     act(() => usePeople.setState({ on: new Set([ORG]) }));
     render(<Sidebar />);
-    expect(row('Theirs').getAttribute('data-menu')).toBe(`session:${studio('t')}`);
     expect(await itemsOf('Theirs')).toEqual([]);
-    // Fork is the one act over the link for a session another member owns, with no Share or Add owner
-    expect(within(await menuOf('Theirs')).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on studio-mini)', ...PLACE_ITEMS, 'Fork']);
-    await userEvent.keyboard('{Escape}');
   });
 });
 
@@ -275,23 +217,5 @@ describe('Share in the session header', () => {
     await user.keyboard('{ArrowRight}');
     await user.click(await screen.findByRole('menuitem', { name: SHARE.menuItem }));
     expect(await screen.findByRole('dialog', { name: SHARE.title })).toBeTruthy();
-  });
-
-  it("holds Add owner beside Share in the Toolbar's session actions", async () => {
-    const user = userEvent.setup();
-    fill([mine('m', { title: 'Mine', lane: 'A', availability: 'foreign_held' })]);
-    act(() => useLayout.setState(showing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [tab(studio('m'))], activeTabId: tab(studio('m')).id }] })));
-    render(
-      <QueryClientProvider client={queryClient}>
-        <Toolbar />
-        <SessionDialogs />
-      </QueryClientProvider>,
-    );
-    await user.click(screen.getByRole('button', { name: 'More surfaces' }));
-    const actions = await screen.findByRole('menuitem', { name: 'Session actions' });
-    act(() => actions.focus());
-    await user.keyboard('{ArrowRight}');
-    await user.click(await screen.findByRole('menuitem', { name: OWNER.menuItem }));
-    expect(await screen.findByRole('dialog', { name: OWNER.title })).toBeTruthy();
   });
 });

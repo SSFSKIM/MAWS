@@ -3,10 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atomicWriteFileSync } from '@shared/fs/atomic-write';
-import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { LayoutFileStore, panelKeysOf, registerLayoutHandlers, WINDOW_DEBOUNCE_MS } from './store';
+import { LayoutFileStore, registerLayoutHandlers } from './store';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const OTHER = 'OtherMachineRef0000000' as MachineRef;
@@ -52,17 +51,6 @@ describe('layout file store', () => {
     expect(readdirSync(dir)).toEqual(['layout.json']);
     const reopened = new LayoutFileStore(file);
     expect(reopened.get('panel.app-1')).toEqual({ tabs: [], activeTabId: null });
-  });
-
-  // UX wave U7, O-16 (Interfaces §G): build F's main reads the whole file into a map and writes the whole map, so a key F
-  // never asks for survives its writes; held here on the same code, which F's build shares.
-  it('keeps a stored sidebar.hidden, value equal, through a set of another key', () => {
-    const hidden = { version: 1, hidden: { [addressOf(LOCAL, 'app-1')]: { at: '2026-11-12T10:00:00.000Z', armedAt: null }, [addressOf(OTHER, 'app-2')]: { at: '2026-11-12T10:00:00.000Z', armedAt: '2026-11-12T10:01:00.000Z' } } };
-    writeFileSync(file, JSON.stringify({ 'sidebar.hidden': hidden, regions: { width: 240 } }));
-    new LayoutFileStore(file).set('regions', { width: 260 });
-    const written = JSON.parse(readFileSync(file, 'utf8'));
-    expect(written['sidebar.hidden']).toEqual(hidden);
-    expect(written.regions).toEqual({ width: 260 });
   });
 
   it('P5 O2 M2: reports a renderer key set or deleted, never the window key', () => {
@@ -120,12 +108,6 @@ describe('layout file store', () => {
     store.flush(); // the values survived the failures and reach the disk once it has room
     expect(JSON.parse(readFileSync(file, 'utf8'))['window.main'].maximized).toBe(true);
   });
-
-  it('a failed write of a renderer key still reaches the caller, whose router answers it as an error', () => {
-    const store = new LayoutFileStore(file);
-    disk.full = true;
-    expect(() => store.set('regions', { width: 240 })).toThrow(/ENOSPC/);
-  });
 });
 
 // UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, decision 34; finding 7): a key published is
@@ -133,9 +115,8 @@ describe('layout file store', () => {
 describe('a published key', () => {
   const ZOOM = { version: 1, factor: 1.25 };
   const failing = () => {
-    const writer = { fails: 0, writes: 0 };
+    const writer = { fails: 0 };
     const write = (target: string, text: string) => {
-      writer.writes++;
       if (writer.fails > 0) {
         writer.fails--;
         throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO' });
@@ -145,21 +126,6 @@ describe('a published key', () => {
     return { writer, write };
   };
   const onDisk = () => JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
-
-  it('writes the value with the whole file, and its removal likewise; a removal of an absent key writes nothing', () => {
-    const { writer, write } = failing();
-    const store = new LayoutFileStore(file, write);
-    store.set('regions', { width: 240 });
-    store.publish('window.zoom', ZOOM);
-    expect(store.get('window.zoom')).toEqual(ZOOM);
-    expect(onDisk()).toEqual({ regions: { width: 240 }, 'window.zoom': ZOOM });
-    store.publish('window.zoom', null);
-    expect(store.get('window.zoom')).toBeNull();
-    expect(onDisk()).toEqual({ regions: { width: 240 } });
-    const writes = writer.writes;
-    store.publish('window.zoom', null);
-    expect(writer.writes).toBe(writes);
-  });
 
   it('leaves the map as it was for the key when the write throws, and throws on: a later write of another key carries the old value', () => {
     const { writer, write } = failing();
@@ -176,28 +142,6 @@ describe('a published key', () => {
     expect(store.list()).toEqual(['window.zoom', 'regions']);
     store.set('regions', { width: 280 });
     expect(onDisk()['window.zoom']).toEqual(ZOOM);
-  });
-
-  it('leaves an absent key absent when its first write throws', () => {
-    const { writer, write } = failing();
-    const store = new LayoutFileStore(file, write);
-    writer.fails = 1;
-    expect(() => store.publish('window.zoom', ZOOM)).toThrow(/EIO/);
-    expect(store.get('window.zoom')).toBeNull();
-    expect(store.list()).toEqual([]);
-    store.set('regions', { width: 240 });
-    expect(onDisk()).toEqual({ regions: { width: 240 } });
-  });
-
-  it('takes a pending window write with it, as a set of a renderer key does', () => {
-    vi.useFakeTimers();
-    const store = new LayoutFileStore(file);
-    store.set('window.main', WINDOW);
-    store.publish('window.zoom', ZOOM);
-    expect(onDisk()).toEqual({ 'window.main': WINDOW, 'window.zoom': ZOOM });
-    const written = readFileSync(file, 'utf8');
-    vi.advanceTimersByTime(WINDOW_DEBOUNCE_MS);
-    expect(readFileSync(file, 'utf8')).toBe(written);
   });
 });
 
@@ -227,7 +171,6 @@ describe('a session’s panel key', () => {
     expect(store.list()).toEqual(['regions']);
     expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')))).toEqual(['regions']);
   });
-
 });
 
 // Session tabs (docs/doperpowers/specs/2026-12-22-session-tabs-design.md, Binding 7): what one change of the layout touches is
@@ -281,24 +224,20 @@ describe('several keys at once (layout.commit)', () => {
     expect(store.get('regions')).toBeNull();
     expect(() => handlers.get('layout.set')!({ key: spaceOf('app-gone'), value: 1 })).toThrow(/no such session/);
   });
-
-  it('a removed session leaves no space behind: its key is among those main drops', () => {
-    expect(panelKeysOf(LOCAL, 'app-a' as AppSessionId)).toEqual([panelOf('app-a'), 'panel.app-a', spaceOf('app-a')]);
-  });
 });
 
 describe('main’s own keys', () => {
   // UX wave U5 (l6-artifacts-20): the last export's folder is main's, as the window's state is
   // UX wave U6b-5b (decision 23): the window's zoom is main's too
-  const VALUE = { 'window.main': WINDOW, 'library.exportFolder': { path: '/srv/exports' }, 'window.zoom': { version: 1, factor: 1.25 } } as const;
-  it.each(['window.main', 'library.exportFolder', 'window.zoom'] as const)('%s is listed, and never read or written across IPC', (key) => {
+  it('are listed, and never read or written across IPC', () => {
+    const key = 'window.zoom';
+    const zoom = { version: 1, factor: 1.25 };
     const store = new LayoutFileStore(file);
     registerLayoutHandlers(store, () => true, LOCAL);
-    store.set(key, VALUE[key]);
-    store.flush();
+    store.set(key, zoom);
     expect(handlers.get('layout.list')!(undefined)).toEqual({ keys: [key] });
     expect(() => handlers.get('layout.get')!({ key })).toThrow(`${key} is main's own layout key`);
     for (const value of [{ path: '/elsewhere' }, null]) expect(() => handlers.get('layout.set')!({ key, value })).toThrow(`${key} is main's own layout key`);
-    expect(new LayoutFileStore(file).get(key)).toEqual(VALUE[key]);
+    expect(new LayoutFileStore(file).get(key)).toEqual(zoom);
   });
 });

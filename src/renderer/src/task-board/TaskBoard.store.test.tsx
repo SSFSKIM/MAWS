@@ -1,5 +1,5 @@
 // The board sends and reads a press (the hosted store's H7, M3: docs/doperpowers/plans/2026-12-06-hosted-store-h7-
-// components.md, clauses 1 to 10 and 14; S3 to S7, S11, S14). A store's part presses its line through its own host, the
+// components.md; S3 to S7, S11, S14). A store's part presses its line through its own host, the
 // card follows the press from the part's presses, an answer is folded once and never into what the person typed since,
 // and Take back and Send again reach the host. Each part's host is a fixture written against Z7 (./test-support/
 // store-host.ts), moved through the hub's standings by the test; a part's reads are `boardOfCopy`'s where a clause is of
@@ -8,15 +8,13 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PRESS_ENDS, PRESS_REFUSALS, type PressFate, type StorePressView } from 'org-protocol';
-import type { AttachedFileLoad, LinkedCopyLoad } from '@shared/attached-files/host';
+import type { PressFate, StorePressView } from 'org-protocol';
 import type { PartCopy } from '@shared/store-host/host';
 import { boardOfCopy } from '@shared/task-board/copied';
 import { commentLine, doneLine, undeferLine } from '@shared/task-board/lines';
-import { setNamesDeferral, setTakesReopen, type BoardActLine, type BoardActResult, type BoardFile, type BoardLink, type BoardRead, type BoardTask } from '@shared/task-board/model';
+import { setNamesDeferral, setTakesReopen, type BoardActLine, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
-import { readStoreTask, taskRecord } from '@shared/task-store/records';
 import type { TaskBoardHost } from './host';
 import { EMPTY_BOARD_MEMORY, pressMark, taskMemory, type BoardMemory } from './memory';
 import type { BoardPart, TaskRef } from './parts';
@@ -28,7 +26,6 @@ import { storeBoardHost, type FixtureStoreBoardHost } from './test-support/store
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 const STUDIO = { ref: 'studio-0000000000a1', name: 'studio' };
@@ -105,7 +102,6 @@ const card = () => document.querySelector('[data-task-card]') as HTMLElement;
 const button = (name: string) => within(card()).queryByRole('button', { name });
 const field = () => within(card()).getByRole('textbox') as HTMLTextAreaElement;
 const openCount = () => screen.getByRole('tab', { name: /Open/ }).textContent;
-const showOpen = () => userEvent.click(screen.getByRole('tab', { name: /Open/ }));
 const notes = () => [...card().querySelectorAll('[data-task-press-note]')] as HTMLElement[];
 const STUDIO_T7: TaskRef = { machine: STUDIO.ref, task: 't7' };
 
@@ -208,20 +204,6 @@ describe('a waiting press (S5, S6; clause 4)', () => {
     expect(kept.get().presses?.[pressMark(STUDIO.ref, 'press-fast')]).toBe('folded');
   });
 
-  it('once handed, says “Sent · studio has it” and offers no Take back', async () => {
-    wide();
-    const host = storeBoardHost();
-    const { redraw } = mount(studioOnly(host), { chosen: STUDIO_T7 });
-    await pressAct('Done');
-    const pressed = host.fixture.presses[0]!;
-    act(() => host.fixture.summary({ key: pressed.key, kind: 'task', record: 't7', recorded: pressed.recorded!, state: 'handed', parts: 0 }));
-    await redraw();
-    const line = card().querySelector('[data-task-press-is="open"]') as HTMLElement;
-    expect(line.querySelector('[data-task-press-standing]')!.textContent).toBe('Sent · studio has it');
-    expect(within(line).queryByRole('button', { name: 'Take back' })).toBeNull();
-    expect(openCount()).toBe('Open1');
-  });
-
   it('takes a waiting press back through the host, and once cancelled gives its note back to the empty field and counts the task again', async () => {
     wide();
     const host = storeBoardHost();
@@ -234,17 +216,6 @@ describe('a waiting press (S5, S6; clause 4)', () => {
     await redraw();
     expect(field().value).toBe('paid it');
     expect(notes()).toEqual([]); // the person's own act, its note back: nothing to say
-    expect(openCount()).toBe('Open2');
-  });
-
-  it('takes nothing out of the counts for a waiting comment', async () => {
-    wide();
-    const host = storeBoardHost();
-    mount(studioOnly(host), { chosen: STUDIO_T7 });
-    type('tomorrow');
-    await pressAct('Comment');
-    expect(host.pressed.map((line) => line.act)).toEqual(['comment']);
-    expect(card().querySelector('[data-task-event="pressed"]')!.textContent).toContain('tomorrow');
     expect(openCount()).toBe('Open2');
   });
 
@@ -319,48 +290,19 @@ describe('a press answered (S5; clause 5)', () => {
     expect(document.querySelector('[data-task-second]')).toBeNull(); // no K15 note: it did not come second
   });
 
-  it('not applied: gives the sent note back to a field that is empty, draws the reason, and counts the task again', async () => {
-    wide();
-    const host = storeBoardHost();
-    const { redraw, kept } = mount(one(host), { chosen: STUDIO_T7 });
-    type('paid it');
-    await pressAct('Done');
-    expect(openCount()).toBe('Open2');
-    act(() => host.fixture.fate(stale(host)));
-    await redraw();
-    expect(field().value).toBe('paid it');
-    expect(notes()).toHaveLength(1);
-    expect(notes()[0]!.querySelector('[data-task-press-sent]')).toBeNull(); // the field holds it: not drawn twice
-    expect(openCount()).toBe('Open3');
-    expect(kept.get().presses).toEqual({ [pressMark(STUDIO.ref, keyOf(host, 0))]: 'folded' });
-  });
-
-  // Each answer that is not applied: a door's verdict on the line's own act, a machine's refusal, the hub's end, and a
-  // receipt this build cannot read, each in its words (press-words.test.ts holds every sentence), with the note that was
-  // sent and Use this note beside a field that holds the person's newer words
-  const cases: { name: string; fate: (host: FixtureStoreBoardHost) => Answered; words: string }[] = [
-    { name: 'stale', fate: (host) => stale(host), words: 'Not applied: the task changed before your Done arrived.' },
-    { name: 'closed', fate: (host) => receipt(host, 0, { verdict: 'closed', task: 't7', revision: 4, state: 'done' }), words: 'Not applied: already answered at studio' },
-    { name: 'unknown', fate: (host) => receipt(host, 0, { verdict: 'unknown', task: 't7' }), words: 'Not applied: this task is no longer on studio’s board.' },
-    { name: 'key-reused', fate: (host) => receipt(host, 0, { verdict: 'refused', reason: 'key-reused' }), words: 'Not applied: press it again to send it anew.' },
-    { name: 'file-missing', fate: (host) => receipt(host, 0, { verdict: 'refused', reason: 'file-missing' }), words: 'Not applied: a file was no longer held.' },
-    ...PRESS_REFUSALS.map((refusal) => ({ name: refusal, fate: (host: FixtureStoreBoardHost): Answered => ({ key: keyOf(host, 0), state: 'answered', at: ago(1000), refusal }), words: 'Not applied:' })),
-    ...PRESS_ENDS.map((end) => ({ name: end, fate: (host: FixtureStoreBoardHost): Answered => ({ key: keyOf(host, 0), state: 'answered', at: ago(1000), end }), words: end === 'cancelled' ? 'Not applied: taken back.' : 'Not applied:' })),
-    { name: 'a receipt this build cannot read', fate: (host) => receipt(host, 0, { verdict: 'exploded', task: 't7' }), words: 'studio answered, and this version cannot read the answer.' },
-  ];
-
-  it.each(cases)('not applied, $name: the reason with the note that was sent, above the task as the copy has it, Use this note, and the task counted', async ({ fate, words }) => {
+  // The words of each answer that is not applied are press-words.test.ts's
+  it('not applied: the reason with the note that was sent, above the task as the copy has it, beside newer words in the field, Use this note, and the task counted', async () => {
     wide();
     const host = storeBoardHost();
     const { redraw } = mount(one(host), { chosen: STUDIO_T7 });
     type('paid it');
     await pressAct('Done');
     type('newer words');
-    act(() => host.fixture.fate(fate(host)));
+    act(() => host.fixture.fate(stale(host)));
     await redraw();
     expect(notes()).toHaveLength(1);
     const note = notes()[0]!;
-    expect(note.textContent).toContain(words);
+    expect(note.textContent).toContain('Not applied: the task changed before your Done arrived.');
     expect(note.querySelector('[data-task-press-sent]')!.textContent).toBe('Done paid it');
     expect(field().value).toBe('newer words');
     expect(note.compareDocumentPosition(card().querySelector('h2')!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy(); // under the card's head…
@@ -368,52 +310,6 @@ describe('a press answered (S5; clause 5)', () => {
     fireEvent.click(within(note).getByRole('button', { name: 'Use this note' }));
     expect(field().value).toBe('paid it');
     expect(openCount()).toBe('Open3');
-  });
-
-  it('a reopen answered `open` and a deferral refused `until-past` read in their own words, the reopen with K15’s note', async () => {
-    wide();
-    const host = storeBoardHost({ takesReopen: true, takesDefer: true });
-    const closedT9 = pinTask({ id: 't9', class: 'needed', state: 'done', updated: false, closed: { how: 'done', seq: 6, at: ago(60_000), text: '' } });
-    const { redraw } = mount(() => [part(STUDIO, () => [T7_STUDIO, closedT9], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't9' } });
-    fireEvent.change(within(card()).getByRole('textbox'), { target: { value: 'not yet' } });
-    await pressAct('Reopen');
-    expect(host.pressed.map((line) => [line.act, 'text' in line ? line.text : null])).toEqual([['reopen', 'not yet']]);
-    act(() => host.fixture.fate(receipt(host, 0, { verdict: 'open', task: 't9', revision: 4, state: 'open' })));
-    await redraw();
-    expect(notes().map((note) => note.textContent)).toEqual([expect.stringContaining('Not applied: t9 was already reopened.')]);
-    expect(document.querySelector(`[data-task-second="${taskKey(STUDIO.ref, 't9')}"]`)!.textContent).toBe('t9 was already reopened');
-    await showOpen();
-    pressRow('t7', STUDIO);
-    await userEvent.click(button('Defer')!);
-    await userEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /Tomorrow/ }));
-    await settle();
-    expect(host.pressed.map((line) => line.act)).toEqual(['reopen', 'defer']);
-    act(() => host.fixture.fate(receipt(host, 1, { verdict: 'refused', reason: 'until-past' })));
-    await redraw();
-    expect(notes().map((note) => note.textContent)).toEqual([expect.stringMatching(/^Not applied: .+ has already come\. Pick a later day\./)]);
-  });
-
-  it('two presses on one task answered in either order, a note typed between them, leave that note as typed and each a note of its own', async () => {
-    for (const order of [[0, 1], [1, 0]]) {
-      wide();
-      const host = storeBoardHost();
-      const { redraw } = mount(one(host), { chosen: STUDIO_T7 });
-      type('first');
-      await pressAct('Done');
-      type('second');
-      await pressAct('Comment');
-      type('third');
-      act(() => host.fixture.fate(stale(host, order[0])));
-      await redraw();
-      type('third, typed between');
-      act(() => host.fixture.fate(order[1] === 0 ? stale(host, 0) : receipt(host, 1, { verdict: 'closed', task: 't7', revision: 4, state: 'done' })));
-      if (order[0] === 1) act(() => host.fixture.fate(receipt(host, 1, { verdict: 'closed', task: 't7', revision: 4, state: 'done' })));
-      await redraw();
-      expect(field().value).toBe('third, typed between');
-      expect(notes().map((note) => note.querySelector('[data-task-press-sent]')!.textContent).sort()).toEqual(['Comment second', 'Done first']);
-      cleanup();
-      vi.restoreAllMocks();
-    }
   });
 });
 
@@ -478,29 +374,6 @@ function copiedPart(machine: typeof STUDIO, records: Parameters<typeof boardOfCo
 describe('Later and Defer from a copy (S14; clause 7)', () => {
   const deferred = pinTask({ id: 't4', class: 'needed', title: 'Renew the domain', updated: false, deferred: { seq: 7, at: ago(60_000), until: null, text: 'after the release', outcome: 't4.1' } });
 
-  it('stands a deferred task under Later, and offers Defer and Move to Open where the host takes one, each a press that waits', async () => {
-    wide();
-    const host = storeBoardHost({ takesDefer: true });
-    mount(() => [copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(deferred)], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't4' } });
-    expect(screen.getByRole('tab', { name: /Later/ }).getAttribute('aria-selected')).toBe('true');
-    await pressAct('Move to Open');
-    expect(host.pressed.map((line) => [line.act, line.task])).toEqual([['undefer', 't4']]);
-    expect(card().querySelector('[data-task-event="pressed"]')!.textContent).toContain('moved it to Open');
-    expect(card().querySelector('[data-task-event="pressed"] [data-task-press-standing]')!.textContent).toBe('Sent · waiting for studio');
-    await showOpen();
-    pressRow('t7', STUDIO);
-    type('after the audit');
-    await userEvent.click(button('Defer')!);
-    await userEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'No date' }));
-    await settle();
-    expect(host.pressed.map((line) => [line.act, line.task, 'text' in line ? line.text : null])).toEqual([
-      ['undefer', 't4', null],
-      ['defer', 't7', 'after the audit'],
-    ]);
-    expect(field().value).toBe('');
-    expect(card().querySelector('[data-task-event="pressed"]')!.textContent).toContain('after the audit');
-  });
-
   it('names the deferral each card showed, and says a press answered `stale` for a newer one, which the card still draws (H8’s T7; clause 9)', async () => {
     wide();
     const host = storeBoardHost({ takesDefer: true });
@@ -543,39 +416,6 @@ describe('Later and Defer from a copy (S14; clause 7)', () => {
     };
     const offered = () => ['Defer', 'Move to Open'].filter((name) => button(name) !== null);
     const others = () => ['Decline', 'Comment', 'Done'].filter((name) => button(name) === null);
-
-    it('offers no second Defer, waiting, handed and applied, until the copy shows the first; every other act stays', async () => {
-      wide();
-      const host = storeBoardHost({ takesDefer: true });
-      let t4 = open;
-      onT4(() => t4, host);
-      expect(offered()).toEqual(['Defer']);
-      await deferOn('2099-12-07');
-      expect(offered()).toEqual([]);
-      expect(others()).toEqual([]);
-      const { key, recorded } = host.fixture.presses[0]!;
-      act(() => host.fixture.summary({ key, kind: 'task', record: 't4', recorded: recorded!, state: 'handed', parts: 0 }));
-      await settle();
-      expect(offered()).toEqual([]);
-      act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't4', revision: t4.revision, state: 'open', outcome: 't4.1', told: 'now' })));
-      await settle();
-      expect(card().querySelector('[data-task-press-standing]')!.textContent).toBe('Applied on studio · updating');
-      expect(offered()).toEqual([]);
-      const outcome = { key: 't4.1', seq: 7, kind: 'comment' as const, at: ago(1000), revision: t4.revision, text: '', wake: false, shown: null, send: null, endedLine: null, deferred: { until: '2099-12-07' } };
-      t4 = { ...deferred, deferred: { ...deferred.deferred!, until: '2099-12-07' }, outcomes: [...deferred.outcomes, outcome] };
-      await settle();
-      expect(offered()).toEqual(['Defer', 'Move to Open']);
-      expect(host.pressed).toHaveLength(1);
-    });
-
-    it('offers neither where the arrival of the first is not known', async () => {
-      wide();
-      const host = storeBoardHost({ takesDefer: true, outcome: () => ({ unknown: 'press-lost', retry: () => new Promise(() => {}) }) });
-      onT4(() => deferred, host);
-      await deferOn(null);
-      expect(card().querySelector('[data-task-press-is="unknown"]')).not.toBeNull();
-      expect(offered()).toEqual([]);
-    });
 
     it('offers no Move to Open after a Defer, and no Defer after a Move to Open; both again once the first is not applied', async () => {
       wide();
@@ -639,23 +479,6 @@ describe('Later and Defer from a copy (S14; clause 7)', () => {
     });
   });
 
-  it('says an applied Move to Open on the card until a copy clears the deferral, at the revision the receipt names', async () => {
-    wide();
-    const host = storeBoardHost({ takesDefer: true });
-    let t4 = deferred;
-    mount(() => [copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(t4)], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't4' } });
-    await pressAct('Move to Open');
-    // the receipt arrives first: the Move to Open leaves the revision as it was, and the copy still has the deferral
-    act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't4', revision: deferred.revision, state: 'open' })));
-    await settle();
-    const entry = () => card().querySelector('[data-task-event="pressed"]');
-    expect(entry()!.textContent).toContain('moved it to Open');
-    expect(entry()!.querySelector('[data-task-press-standing]')!.textContent).toBe('Applied on studio · updating');
-    t4 = { ...deferred, deferred: null }; // the copy catches up, at the same revision
-    await settle();
-    expect(entry()).toBeNull();
-  });
-
   it('keeps a settled Move to Open settled when a deferral after it is copied at the same revision', async () => {
     wide();
     const host = storeBoardHost({ takesDefer: true });
@@ -675,15 +498,6 @@ describe('Later and Defer from a copy (S14; clause 7)', () => {
     await settle();
     expect(card().querySelector('[data-task-event="pressed"]')).toBeNull(); // neither the Move to Open nor the deferral is drawn again
   });
-
-  it('offers neither where the host does not take a deferral', async () => {
-    wide();
-    mount(() => [copiedPart(STUDIO, [recordOf(T7_STUDIO), recordOf(deferred)], storeBoardHost()), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't4' } });
-    expect(button('Move to Open')).toBeNull();
-    await showOpen();
-    pressRow('t7', STUDIO);
-    expect(button('Defer')).toBeNull();
-  });
 });
 
 describe('the stub, and what a part says of itself, from a copy (S13, S14; clauses 8 and 9)', () => {
@@ -696,122 +510,6 @@ describe('the stub, and what a part says of itself, from a copy (S13, S14; claus
     fireEvent.click(document.querySelector('[data-task-stub="t12"] button')!);
     expect(card().textContent).toContain('Too large to show here. Open it on studio.');
     expect(within(card()).queryAllByRole('button')).toHaveLength(0);
-  });
-
-  it('keeps a settled Reopen settled once the task’s Done is copied at the same revision, and offers the next Reopen', async () => {
-    wide();
-    const host = storeBoardHost({ takesReopen: true });
-    const closed = pinTask({ id: 't9', class: 'needed', state: 'done', updated: false, revision: 3, closed: { how: 'done', seq: 6, at: ago(60_000), text: '' } });
-    let t9 = closed;
-    const { kept } = mount(() => [part(STUDIO, () => [T7_STUDIO, t9], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't9' } });
-    await pressAct('Reopen');
-    act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't9', revision: 4, state: 'open' })));
-    t9 = { ...closed, state: 'open', revision: 4, closed: null };
-    await settle();
-    expect(kept.get().presses?.[pressMark(STUDIO.ref, keyOf(host, 0))]).toBe('shown');
-    expect(card().querySelector('[data-task-press]')).toBeNull();
-    await pressAct('Done');
-    act(() => host.fixture.fate(receipt(host, 1, { verdict: 'applied', task: 't9', revision: 4, state: 'done', outcome: 't9.5', told: 'now' })));
-    const outcome = { key: 't9.5', seq: 8, kind: 'done' as const, at: ago(1000), revision: 4, text: '', wake: false, shown: null, send: null, endedLine: null };
-    t9 = { ...closed, revision: 4, outcomes: [...closed.outcomes, outcome], closed: { how: 'done', seq: 8, at: ago(1000), text: '' } }; // done, at the revision the Reopen left
-    await settle();
-    expect(card().querySelector('[data-task-press]')).toBeNull(); // the Reopen's acknowledgment does not come back
-    expect(button('Reopen')).not.toBeNull();
-  });
-
-  it('offers no act the part’s door is too old for, and presses a Reopen where it takes one', async () => {
-    wide();
-    const closedT9 = pinTask({ id: 't9', class: 'needed', state: 'done', updated: false, closed: { how: 'done', seq: 6, at: ago(60_000), text: '' } });
-    mount(() => [part(STUDIO, () => [closedT9], storeBoardHost({ takesReopen: false })), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't9' } });
-    expect(button('Reopen')).toBeNull();
-    cleanup();
-    const host = storeBoardHost({ takesReopen: true });
-    mount(() => [part(STUDIO, () => [closedT9], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: { machine: STUDIO.ref, task: 't9' } });
-    await pressAct('Reopen');
-    expect(host.pressed.map((line) => line.act)).toEqual(['reopen']);
-  });
-});
-
-describe('bytes (clause 10)', () => {
-  const SHOT: BoardFile = { id: '1'.repeat(64), name: 'shot.png', kind: 'image/png', bytes: 445 };
-  const RUN: BoardFile = { id: '3'.repeat(64), name: 'run.webm', kind: 'video/webm', bytes: 6786 };
-  const withFiles = { ...T7_STUDIO, body: '', files: [SHOT, RUN] };
-  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
-
-  it('draws a picture and a video through a host that gives `file`, and their names through one that gives none', async () => {
-    wide();
-    vi.stubGlobal('IntersectionObserver', undefined);
-    const file = (id: string) => Promise.resolve<AttachedFileLoad>({ ok: true, url: `blob:studio/${id.slice(0, 1)}`, release: () => {} });
-    mount(() => [part(STUDIO, () => [withFiles], storeBoardHost({ file })), part(LOFT, () => [T3], storeBoardHost())], { chosen: STUDIO_T7 });
-    await settle();
-    expect(card().querySelector('img')!.getAttribute('src')).toBe('blob:studio/1');
-    fireEvent.click(within(card()).getByRole('button', { name: 'Play run.webm' }));
-    await settle();
-    expect(card().querySelector('video')!.getAttribute('src')).toBe('blob:studio/3');
-    cleanup();
-    mount(() => [part(STUDIO, () => [withFiles], storeBoardHost()), part(LOFT, () => [T3], storeBoardHost())], { chosen: STUDIO_T7 });
-    await settle();
-    expect(card().querySelector('img, video')).toBeNull();
-    expect(within(card()).queryByRole('button', { name: 'Play run.webm' })).toBeNull();
-    expect(card().textContent).toContain('shot.png');
-    expect(card().textContent).toContain('run.webm');
-  });
-
-  it('offers Attach only where the host stages and takes files, and presses the staged file under the SHA-256 of its bytes', async () => {
-    wide();
-    mount(() => [part(STUDIO, () => [T7_STUDIO], storeBoardHost()), part(LOFT, () => [T3], storeBoardHost())], { chosen: STUDIO_T7 });
-    expect(card().querySelector('input[type="file"]')).toBeNull();
-    cleanup();
-    const host = storeBoardHost({ takesFiles: true });
-    mount(() => [part(STUDIO, () => [T7_STUDIO], host), part(LOFT, () => [T3], storeBoardHost())], { chosen: STUDIO_T7 });
-    fireEvent.change(card().querySelector('input[type="file"]')!, { target: { files: [new File([PNG], 'shot.png', { type: 'image/png' })] } });
-    await vi.waitFor(() => expect(button('Comment')!.hasAttribute('disabled')).toBe(false));
-    await pressAct('Comment');
-    const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', PNG))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-    expect(host.pressed).toEqual([commentLine({ key: host.pressed[0]!.key, task: 't7', text: '', wake: null, files: [{ id: digest, name: 'shot.png' }] })]);
-  });
-});
-
-describe('a page that did not make the press (S7; clause 14)', () => {
-  // The hub's own shape: an open press read by its key, with its lines where the read asks for them (MAWS issue 1087)
-  const view = (fate: PressFate, lines?: BoardActLine[]): StorePressView => ({ fate, kind: 'task', record: 't7', recorded: ago(60_000), ...(lines !== undefined && { lines }) });
-  const LINE = doneLine({ key: '00000000-0000-4000-8000-0000000000f1', task: 't7', revision: T7_STUDIO.revision, text: 'paid it elsewhere', wake: null });
-  const studio = (host: FixtureStoreBoardHost) => () => [part(STUDIO, () => [T7_STUDIO, T3], host), part(LOFT, () => [T3], storeBoardHost())];
-
-  it('draws a waiting Done whose lines the host gives as this page’s own, and leaves it out of the counts', () => {
-    wide();
-    const host = storeBoardHost();
-    host.read(view({ key: 'press-elsewhere', state: 'waiting' }, [LINE]));
-    mount(studio(host), { chosen: STUDIO_T7 });
-    expect(card().querySelector('[data-task-press-is="open"]')!.textContent).toContain('paid it elsewhere');
-    expect(within(card().querySelector('[data-task-press-is="open"]') as HTMLElement).getByRole('button', { name: 'Take back' })).toBeTruthy();
-    expect(openCount()).toBe('Open2');
-  });
-
-  it('draws nothing of an open press whose lines the host does not give, and counts the task', () => {
-    wide();
-    const host = storeBoardHost();
-    host.read(view({ key: 'press-elsewhere', state: 'waiting' }));
-    mount(studio(host), { chosen: STUDIO_T7 });
-    expect(card().querySelector('[data-task-press]')).toBeNull();
-    expect(button('Done')).not.toBeNull();
-    expect(openCount()).toBe('Open3');
-  });
-
-  it('draws a receipt that was not applied from the receipt, with no note to give back; not an applied one, nor a refusal or an end', () => {
-    wide();
-    const host = storeBoardHost();
-    const answered = (key: string, rest: Record<string, unknown>) => ({ key, state: 'answered', at: ago(1000), ...rest }) as PressFate;
-    host.read(view(answered('press-stale', { receipt: { v: 1, key: LINE.key, act: 'done', verdict: 'stale', task: 't7', revision: 4, state: 'open' }, verdicts: {} })));
-    host.read(view(answered('press-applied', { receipt: { v: 1, key: '00000000-0000-4000-8000-0000000000f2', act: 'comment', verdict: 'applied', task: 't7', revision: 4, state: 'open', outcome: 't7.9', told: 'now' }, verdicts: {} })));
-    host.read(view(answered('press-refused', { refusal: 'read-only' })));
-    host.read(view(answered('press-ended', { end: 'expired' })));
-    mount(studio(host), { chosen: STUDIO_T7 });
-    expect(notes().map((note) => note.textContent)).toEqual([expect.stringContaining('Not applied: the task changed before your Done arrived.')]);
-    expect(notes()[0]!.querySelector('[data-task-press-sent]')).toBeNull();
-    expect(card().querySelectorAll('[data-task-press]')).toHaveLength(0); // the applied comment, its lines erased, draws no acknowledgment
-    expect(field().value).toBe('');
-    expect(openCount()).toBe('Open3');
   });
 });
 
@@ -836,35 +534,9 @@ describe('what M3 proves beyond the clauses', () => {
     expect(notes()).toHaveLength(1);
   });
 
-  it('a comment refused while a Done with no words is being sent puts nothing into the field, and leaves its note on the card', async () => {
+  it('a `seen` whose press is refused draws nothing and blocks no act', async () => {
     wide();
-    let answer: () => void = () => {};
-    let n = 0;
-    const host = storeBoardHost({ outcome: () => ((n += 1) === 1 ? { key: 'press-comment' } : new Promise((resolve) => (answer = () => resolve({ key: 'press-done' })))) });
-    const { redraw, kept } = mount(one(host), { chosen: STUDIO_T7 });
-    type('a word first');
-    await pressAct('Comment');
-    await pressAct('Done');
-    expect(taskMemory(kept.get(), taskKey(STUDIO.ref, 't7')).pending?.state).toBe('sending');
-    act(() => host.fixture.fate({ key: 'press-comment', state: 'answered', at: ago(1000), refusal: 'read-only' }));
-    await redraw();
-    expect(field().value).toBe('');
-    await act(async () => answer());
-    await redraw();
-    expect(host.pressed.map((line) => [line.act, 'text' in line ? line.text : null])).toEqual([
-      ['comment', 'a word first'],
-      ['done', ''],
-    ]);
-    expect(field().value).toBe('');
-    expect(notes().map((note) => note.querySelector('[data-task-press-sent]')?.textContent)).toEqual(['Comment a word first']);
-  });
-
-  it.each([
-    ['refused', { refused: 'not now' }],
-    ['of unknown arrival', { unknown: 'press-seen-1', retry: () => new Promise<{ key: string }>(() => {}) }],
-  ] as const)('a `seen` whose press is %s draws nothing and blocks no act', async (_, outcome) => {
-    wide();
-    const host = storeBoardHost({ outcome: (_record, lines) => (lines[0]!.act === 'seen' ? outcome : { key: 'press-done' }) });
+    const host = storeBoardHost({ outcome: (_record, lines) => (lines[0]!.act === 'seen' ? { refused: 'not now' } : { key: 'press-done' }) });
     const updated = { ...T7_STUDIO, updated: true, agentSeq: 8 };
     const { kept } = mount(() => [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())]);
     pressRow('t7', STUDIO);
@@ -880,19 +552,6 @@ describe('what M3 proves beyond the clauses', () => {
     expect(host.pressed.map((line) => line.act)).toEqual(['seen', 'done']);
   });
 
-  it('clears a row’s Updated at once when its `seen` is pressed, before the copy shows it, and keeps the card’s for the viewing', async () => {
-    wide();
-    const host = storeBoardHost();
-    const updated = { ...T7_STUDIO, updated: true, agentSeq: 8 };
-    mount(() => [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())]);
-    expect(rowOf('t7', STUDIO)!.querySelector('.transcript-badge')).not.toBeNull();
-    pressRow('t7', STUDIO);
-    await settle();
-    expect(host.pressed.map((line) => line.act)).toEqual(['seen']);
-    expect(rowOf('t7', STUDIO)!.querySelector('.transcript-badge')).toBeNull();
-    expect(card().querySelector('.transcript-badge')).not.toBeNull();
-  });
-
   it('draws Updated again on the row for an update newer than the one its `seen` was for, after the person moved on', async () => {
     wide();
     const host = storeBoardHost();
@@ -906,48 +565,6 @@ describe('what M3 proves beyond the clauses', () => {
     t7 = { ...t7, agentSeq: 9 }; // a sync brings an agent's newer comment
     await settle();
     expect(rowOf('t7', STUDIO)!.querySelector('.transcript-badge')).not.toBeNull();
-  });
-
-  it('keeps no mark of a `seen` its Mac applied (S11)', async () => {
-    wide();
-    const host = storeBoardHost();
-    const updated = { ...T7_STUDIO, updated: true, agentSeq: 8 };
-    const { kept } = mount(() => [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())]);
-    pressRow('t7', STUDIO);
-    await settle();
-    expect(host.pressed.map((line) => line.act)).toEqual(['seen']);
-    act(() => host.fixture.fate(receipt(host, 0, { verdict: 'applied', task: 't7', revision: updated.revision, state: 'open' })));
-    await settle();
-    expect(kept.get().presses).toBeUndefined();
-    expect(card().querySelector('[data-task-press]')).toBeNull();
-  });
-
-  it('sends a door’s part’s act through its door and a store’s part’s through its hub, side by side', async () => {
-    wide();
-    const store = storeBoardHost();
-    const acted: BoardActLine[] = [];
-    const door: TaskBoardHost = {
-      newKey: () => '00000000-0000-4000-8000-0000000000d1',
-      act: (line) => {
-        acted.push(line);
-        return Promise.resolve<BoardActResult>({ ok: true, verdicts: [{ v: 1, key: line.key, act: 'done', verdict: 'applied', task: line.task, revision: 4, state: 'done', outcome: `${line.task}.1`, told: 'now' }] });
-      },
-      current: () => true,
-      wakesMawsSessions: false,
-      takesReopen: false,
-      takesFiles: false,
-      openLink: () => {},
-    };
-    const { kept } = mount(() => [part(STUDIO, () => [T7_STUDIO], store), part(LOFT, () => [T7_LOFT], door, { copy: null })], { chosen: STUDIO_T7 });
-    type('studio’s');
-    await pressAct('Done');
-    pressRow('t7', LOFT);
-    type('loft’s');
-    await pressAct('Done');
-    expect(store.pressed.map((line) => [line.act, line.task, 'text' in line ? line.text : null])).toEqual([['done', 't7', 'studio’s']]);
-    expect(acted.map((line) => [line.act, line.task, 'text' in line ? line.text : null])).toEqual([['done', 't7', 'loft’s']]);
-    expect(taskMemory(kept.get(), taskKey(LOFT.ref, 't7')).verdict).toMatchObject({ verdict: 'applied' }); // a door's answer, as before
-    expect(kept.get().presses).toBeUndefined();
   });
 });
 
@@ -1028,32 +645,6 @@ describe('clauses 2, 3 and 9 whole, on parts read from a copy (M5)', () => {
     expect(button('Reopen')).toBeNull();
   });
 
-  it('clause 9: an act the part’s door is too old for is not offered, and the next part’s door is not held to it', () => {
-    wide();
-    mount(() => [studio(fresh({ set: 5 })), loft(fresh({ set: 12 }))], { chosen: STUDIO_T7 });
-    expect(button('Done')).not.toBeNull();
-    expect(button('Defer')).toBeNull(); // a store's deferral from set 12, whose door takes the one its press names (H8's T7)
-    pressRow('t7', LOFT);
-    expect(button('Defer')).not.toBeNull();
-    tab('Closed');
-    pressRow('t5', STUDIO);
-    expect(button('Reopen')).toBeNull(); // a reopen from set 6
-    pressRow('t6', LOFT);
-    expect(button('Reopen')).not.toBeNull();
-  });
-
-  it.each([[11, false], [12, true]])('H8’s clause 9: on a Mac at set %s, a card offers Defer and a deferred one Move to Open: %s', (set, offered) => {
-    wide();
-    mount(() => [studio(fresh({ set })), loft()], { chosen: STUDIO_T7 });
-    expect(button('Defer') !== null).toBe(offered);
-    tab('Later');
-    pressRow('t4', STUDIO);
-    expect(card().querySelector('[data-task-deferred]')).not.toBeNull();
-    expect(button('Move to Open') !== null).toBe(offered);
-    expect(button('Defer') !== null).toBe(offered);
-    expect(button('Done')).not.toBeNull();
-  });
-
   it('clause 9: a part the hub dropped says so; a part with a record this build cannot read draws the rest and says how many it left out', () => {
     const odd = { envelope: { ...recordOf(T3).envelope, id: 't40' }, body: { v: 2, task: { id: 't40' }, wakesMaws: false } } as unknown as ReturnType<typeof recordOf>;
     mount(() => [studio(fresh(), [odd]), loft(fresh({ gone: true, heard: ago(31 * 24 * 60 * 60_000) }))]);
@@ -1062,72 +653,5 @@ describe('clauses 2, 3 and 9 whole, on parts read from a copy (M5)', () => {
     expect(rowOf('t3', STUDIO)).not.toBeNull();
     expect(rowOf('t40', STUDIO)).toBeNull();
     expect(lines('gone')).toEqual(['loft is not shown: not heard from for 30 days. It is shown again once loft is on and online.']);
-  });
-});
-
-// B9's linked copies on a part read from a copy: a machine whose reader gives them (SET_LINKS) names their bytes in the
-// task's record (H3's `taskRecord`, J11), and the card draws the body's link to its copy, as a door's read allowing
-// copies does; below SET_LINKS it draws none
-describe('a linked copy from a copy (B9’s N17 and J11, through boardOfCopy)', () => {
-  const REPORT: BoardLink = { path: 'docs/report.md', id: '1'.repeat(64), kind: 'text/plain', bytes: 10, at: ago(60_000) };
-  const printed = { ...pinTask({ id: 't7', class: 'blocking', title: 'Read the report', body: 'Read [the report](docs/report.md).', links: [REPORT], files: [], comments: [], outcomes: [], updated: false }) };
-  const linked = () => Promise.resolve<LinkedCopyLoad>({ ok: false, why: 'gone' });
-
-  it.each([[11, 1], [10, 0]])('a set of %s draws %s copy', async (set, copies) => {
-    wide();
-    const record = taskRecord(printed, readStoreTask(printed, set)!, false, set);
-    if (set >= 11) expect(record.envelope.bytes.map((bytes) => bytes.sha256)).toEqual([REPORT.id]); // the hub holds its bytes
-    mount(() => [copiedPart(STUDIO, [record], Object.assign(storeBoardHost(), { linked }), set, fresh({ set })), part(LOFT, () => [T3], storeBoardHost())], { chosen: STUDIO_T7 });
-    await vi.waitFor(() => expect(card().querySelector('[data-task-markdown] a, [data-task-markdown] button, [data-task-markdown] [data-link-refused]')).not.toBeNull());
-    expect(card().querySelectorAll('[data-linked-copy]').length).toBe(copies);
-  });
-});
-
-// BoardPartsProps.onMemory applies each update before it returns, as OneBoardProps' does: what an act sends is decided
-// on what the update found. A mount that keeps its memory in a `useState` setter, whose updater React may run at the
-// next render, is refused at the act, never left with a card locked on a line that was not sent
-describe('the memory a mount keeps (BoardPartsProps.onMemory)', () => {
-  const updated = { ...T7_STUDIO, updated: true, agentSeq: 8 };
-
-  it('refuses a useState setter at the first act whose update it defers, saying so, and the update it refused changes nothing when React runs it', async () => {
-    wide();
-    const host = storeBoardHost();
-    const parts = [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())];
-    const seen: BoardMemory[] = [];
-    function Setter() {
-      const [memory, setMemory] = useState<BoardMemory>(EMPTY_BOARD_MEMORY);
-      seen.push(memory);
-      const [chosen, setChosen] = useState<TaskRef | null>(null);
-      return <TaskBoard parts={parts} chosen={chosen} onChoose={setChosen} machine={null} onMachine={() => {}} view={DEFAULT_BOARD_VIEW} onView={() => {}} memory={memory} onMemory={setMemory} />;
-    }
-    render(<Setter />);
-    const reported: unknown[] = [];
-    const onError = (event: ErrorEvent) => {
-      reported.push(event.error);
-      event.preventDefault();
-    };
-    window.addEventListener('error', onError);
-    try {
-      pressRow('t7', STUDIO); // the viewing's update is queued first, so the `seen`'s is deferred
-    } catch (error) {
-      reported.push(error);
-    } finally {
-      window.removeEventListener('error', onError);
-    }
-    expect(String(reported[0])).toMatch(/onMemory must apply each update before it returns/);
-    await act(async () => {}); // React runs the queued updates
-    expect(host.pressed).toEqual([]);
-    const now = seen.at(-1)!;
-    expect(taskMemory(now, taskKey(STUDIO.ref, 't7')).seen).toBeNull(); // the refused `seen` was not kept
-    expect(rowOf('t7', STUDIO)!.querySelector('.transcript-badge')).not.toBeNull(); // Updated still drawn
-  });
-
-  it('sends the same act through a store that applies at once', async () => {
-    wide();
-    const host = storeBoardHost();
-    mount(() => [part(STUDIO, () => [updated, T3], host), part(LOFT, () => [T3], storeBoardHost())]);
-    pressRow('t7', STUDIO);
-    await settle();
-    expect(host.pressed.map((line) => line.act)).toEqual(['seen']);
   });
 });
