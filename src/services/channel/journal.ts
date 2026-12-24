@@ -86,6 +86,11 @@ type SpokenRow = ToldRow & Pick<EntryRow, 'text' | 'choices'>;
 const toldOf = (row: ToldRow): ToldEntry => ({ id: row.id, project: row.project, appSessionId: row.app_session_id as AppSessionId | null, engineSessionId: row.engine_session_id as SessionId | null, kind: row.kind, at: row.at, src: row.src, call: row.call });
 const spokenOf = (row: SpokenRow): SpokenEntry => ({ ...toldOf(row), text: row.text, choices: row.choices === null ? [] : (JSON.parse(row.choices) as string[]) });
 
+// A MAWS-run session's words reach the journal by both lanes, lane B's at once and lane A's once sminos wrote them down,
+// under two origins: the same words of the same session are one message, lane A's.
+const ONCE = `NOT (lane = 'B' AND EXISTS (SELECT 1 FROM channel_entries a WHERE a.project = channel_entries.project AND a.lane = 'A'
+  AND a.at BETWEEN channel_entries.at - 1000 AND channel_entries.at + 86400000 AND a.kind = channel_entries.kind
+  AND a.engine_session_id = channel_entries.engine_session_id AND a.text = channel_entries.text))`;
 const NEWEST_FIRST = 'ORDER BY at DESC, id DESC';
 
 // The question sheet's C5, M5's fix wave 2: where a sheet question stands in the journal (the project of its first
@@ -185,14 +190,15 @@ export class ChannelJournal {
 
   // ---- the Messages page's reads (src/services/messages/service.ts) ------------------------------------------------------
 
-  /** Every entry said at or after `since`, without its words, oldest first. */
-  toldSince(since: number): ToldEntry[] {
-    return this.db.all<ToldRow>('SELECT id, project, app_session_id, engine_session_id, kind, at, src, call FROM channel_entries WHERE at >= ? ORDER BY at, id', since).map(toldOf);
+  /** Every entry kept, without its words, oldest first. */
+  told(now: number): ToldEntry[] {
+    const since = now - CHANNEL_BOUNDS.maxAgeMs;
+    return this.db.all<ToldRow>(`SELECT id, project, app_session_id, engine_session_id, kind, at, src, call FROM channel_entries WHERE at >= ? AND ${ONCE} ORDER BY at, id`, since).map(toldOf);
   }
 
-  /** When each project was last spoken for, by its newest message or question. */
-  lastTold(now: number): { project: string; at: number }[] {
-    return this.db.all<{ project: string; at: number }>("SELECT project, MAX(at) AS at FROM channel_entries WHERE at >= ? AND kind != 'answered' GROUP BY project", now - CHANNEL_BOUNDS.maxAgeMs);
+  /** The newest entry's number, 0 with none: it moves with every entry recorded. */
+  newest(): number {
+    return this.db.get<{ id: number | null }>('SELECT MAX(id) AS id FROM channel_entries')?.id ?? 0;
   }
 
   /** A project's messages and questions, newest first, `limit` of them from before the entry `before`; an unknown one answers none. */
@@ -202,7 +208,7 @@ export class ChannelJournal {
     if (before !== null && cursor === null) return [];
     const from = cursor === null ? '' : 'AND (at < ? OR (at = ? AND id < ?))';
     return this.db
-      .all<SpokenRow>(`SELECT * FROM channel_entries WHERE project = ? AND at >= ? AND kind != 'answered' ${from} ${NEWEST_FIRST} LIMIT ?`, project, since, ...(cursor === null ? [] : [cursor.at, cursor.at, cursor.id]), limit)
+      .all<SpokenRow>(`SELECT * FROM channel_entries WHERE project = ? AND at >= ? AND kind != 'answered' AND ${ONCE} ${from} ${NEWEST_FIRST} LIMIT ?`, project, since, ...(cursor === null ? [] : [cursor.at, cursor.at, cursor.id]), limit)
       .map(spokenOf);
   }
 

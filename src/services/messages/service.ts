@@ -2,14 +2,12 @@
 // the person, by project, from the project channel's journal, and the one read state the page shares with the app, the
 // session record's. In process alone: the page server calls it as it calls the task board's.
 //
-// A mark moves the person's look (`lastSeen`) only once nothing the page holds of the session is left unread, and then to
-// that newest message's time, never to now; until then what was read is kept beside it (`readAhead`).
+// A mark names each message read and never moves the person's look at the session, which may hold words the page does not.
 import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
-import { PAGE, UNREAD_MS, unreadOf, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
-import { lastWord } from '@shared/triage/facts';
+import { PAGE, unreadOf, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
 
@@ -21,7 +19,7 @@ export interface MessagesService {
 }
 
 export interface MessagesDeps {
-  index: Pick<Index, 'channel' | 'sessions' | 'projects' | 'transaction'>;
+  index: Pick<Index, 'channel' | 'sessions' | 'projects' | 'transaction' | 'revision'>;
   show(appSessionId: AppSessionId): void;
   now?(): number;
 }
@@ -38,21 +36,33 @@ const FRAMED = /^The user answered: ([\s\S]*?)\.? Read the answers carefully[\s\
 const answerText = (text: string): string => FRAMED.exec(text)?.[1] ?? text;
 
 export function createMessagesService({ index, show, now = Date.now }: MessagesDeps): MessagesService {
-  // One pass over the days a message can be unread in: each entry with its session's record and whether it is unread
+  let kept: ({ key: string } & ReturnType<typeof count>) | null = null;
+
+  // Each entry kept, with its session's record and whether it is unread, read again once the journal or the index moved, and
+  // each minute, since time alone puts a silent session away
   function counted() {
     const at = now();
-    const told = index.channel.toldSince(at - UNREAD_MS);
+    const key = `${index.channel.newest()} ${index.revision} ${Math.floor(at / 60_000)}`;
+    if (kept?.key !== key) kept = { key, ...count(at) };
+    return kept;
+  }
+
+  function count(at: number) {
+    const told = index.channel.told(at);
     const answered = new Set(told.flatMap((entry) => (entry.kind === 'answered' ? [questionOf(entry)] : [])));
     const sessions = recordsBy();
-    const rules = new Map<SessionRecord, ReturnType<typeof unreadOf>>();
+    const moved = new Map<SessionRecord, number>(); // a session's last sign: its transcript's, or here where that was not read yet
+    for (const entry of told) {
+      const record = entry.kind === 'answered' ? null : sessions(entry);
+      if (record !== null) moved.set(record, Math.max(entry.at, moved.get(record) ?? index.sessions.movedAt(record.appId) ?? 0));
+    }
+    const rules = new Map([...moved].map(([record, movedAt]) => [record, unreadOf(record, movedAt, at)]));
     const entries = told.flatMap((entry) => {
       if (entry.kind === 'answered') return [];
       const record = sessions(entry);
       if (record === null) return [{ entry, record, unread: false }]; // no record to keep a mark on yet: the next read has one
-      const rule = rules.get(record) ?? unreadOf(record, at);
-      rules.set(record, rule);
       const question = entry.kind === 'question' ? questionOf(entry) : null;
-      return [{ entry, record, unread: rule({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }) }];
+      return [{ entry, record, unread: rules.get(record)!({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }) }];
     });
     return { told, entries };
   }
@@ -126,9 +136,9 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
         say(entry.project, `${entry.id} ${owed ? 1 : 0} ${record?.appId ?? ''} ${record?.title.text ?? ''}`);
         if (owed) unread.set(entry.project, (unread.get(entry.project) ?? 0) + 1);
       }
-      const projects = index.channel.lastTold(now()).sort((a, b) => b.at - a.at);
+      const last = new Map(entries.map(({ entry }) => [entry.project, entry.at])); // oldest first: the newest stays
       return {
-        projects: projects.map(({ project, at }) => ({ id: project, name: named.get(project) ?? null, unread: unread.get(project) ?? 0, lastAt: new Date(at).toISOString(), stamp: `${at} ${hashes.get(project)?.digest('base64url') ?? ''}` })),
+        projects: [...last].sort(([, a], [, b]) => b - a).map(([project, at]) => ({ id: project, name: named.get(project) ?? null, unread: unread.get(project) ?? 0, lastAt: new Date(at).toISOString(), stamp: `${at} ${hashes.get(project)?.digest('base64url') ?? ''}` })),
       };
     },
 
@@ -147,26 +157,13 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
     },
 
     read(mark) {
+      const named = 'ids' in mark ? new Set(mark.ids.map(Number)) : null;
+      const through = 'through' in mark ? Date.parse(mark.through) : 0;
+      const read = new Map<AppSessionId, string[]>();
+      for (const { entry, record, unread } of counted().entries)
+        if (unread && record !== null && entry.project === mark.project && (named === null ? entry.at <= through : named.has(entry.id))) read.set(record.appId, [...(read.get(record.appId) ?? []), keyOf(entry)]);
       index.transaction(() => {
-        const { entries } = counted();
-        const named = 'ids' in mark ? new Set(mark.ids.map(Number)) : null;
-        const through = 'through' in mark ? Date.parse(mark.through) : 0;
-        const isRead = ({ entry }: (typeof entries)[number]) => entry.project === mark.project && (named === null ? entry.at <= through : named.has(entry.id));
-        const bySession = new Map<SessionRecord, typeof entries>();
-        for (const each of entries) if (each.unread && each.record !== null) bySession.set(each.record, [...(bySession.get(each.record) ?? []), each]);
-        for (const [record, owed] of bySession) {
-          const read = owed.filter(isRead);
-          if (read.length === 0) continue;
-          if (read.length < owed.length) {
-            index.sessions.readAhead(record.appId, read.map(({ entry }) => keyOf(entry)));
-            continue;
-          }
-          // all the page holds of it: the look goes to the newest of it, and the session stays unread in the app where it
-          // said something since that is not here (a turn's own last words)
-          const at = Math.max(...entries.filter((each) => each.record === record).map(({ entry }) => entry.at));
-          const word = lastWord(record.person)?.at;
-          index.sessions.seenUpTo(record.appId, new Date(at).toISOString(), record.unread && word !== undefined && Date.parse(word) > at);
-        }
+        for (const [session, ids] of read) index.sessions.readAhead(session, ids);
       });
     },
 

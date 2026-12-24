@@ -25,35 +25,24 @@ Weighed and lost: running `sminos chat <project> --host --json` (5 s a project o
 
 **One Mac.** Since the endpoint cutover each Mac keeps its own sessions' messages (sminos's `HOST_STORE`), so this page shows this Mac's, as the sheet and the overview do. The mini's sessions sent about 50 messages in the last week, this Mac's about 2,200. The other Mac's own page shows its own.
 
-**The journal gains one column, `call`** (`channel_entries.call`, an added column): the host event's `src` where it is a tool call's id. Two things need it: an answer names its question by it, and the app's own list of what a session said knows a message by it. An entry recorded before the column gets it when sminos sends its last 50 again. It is not part of `HostEntry` and never leaves the machine.
+**The journal gains one column, `call`** (`channel_entries.call`, an added column): the id of the tool call an entry was, from the host event's `src` and from lane B's own. An answer names its question by it, and a read mark names its message by it. An entry recorded before the column gets it when sminos sends its last 50 again. It is not part of `HostEntry` and never leaves the machine. A MAWS-run session's words reach the journal by both lanes under two origins; the page takes the same words of the same session once.
 
 ## One read state
 
-There is one read state, the session record's, which the app already has: the person's last look (`lastSeen.at`), and the facts of the transcript (their newest prompt, their presence at its terminal). The page adds to it the one thing it lacks, a message read before an older one of the same session.
+The app decides unread from one mark a session, the person's last look, against the newest thing the session said to them. The page reads messages one at a time and in any order, and it does not hold everything a session said: a turn's plain final answer is in the app alone. So **the page never moves the look**. It keeps a mark for each message read, on the same record, and the app subtracts them.
 
-**Unread**, for an entry of session S that is a message or a question, said within the last three days (the app's own `QUIET_MS`, past which it puts a quiet session away):
+- `SessionRecord.readAhead`: the calls of the messages read on the page since the person last looked at the session. Any look in the app empties it, being a mark on everything. It is the owners' own reading, so another member's reading of the record does not carry it.
+- `PersonFacts.words`: every word to the person since their newest prompt, each by its call (a plain answer by its row) and at the transcript's own time, where the facts held only the newest (`addressed`). The facts' version moves to 6, so each transcript's tail is read again once.
+- **In the app**, the session's last word to the person (`placeInputOf`'s `addressedAt`) is the newest one not in `readAhead`. That is the one place every surface reads it (the sidebar, the Projects page, the notifier), so a session leaves Attention when all it said was read, on either surface or between them. The list of what it said leaves out the messages read.
+- **On the page**, a message or question is unread when it was said after the person last looked at the session, prompted it or was at its terminal, is not in `readAhead`, and (a question) is not answered. Its time is the transcript's where the facts hold it, else sminos's, which is mostly a second later and has been hours. Where the transcript was not read that far (an idle Mac parks the reader), the message counts as unread.
+- A session the app puts away has nothing unread on the page either: one archived, or unpinned and silent for three days. When it speaks again its unread messages count again. There is no limit on a message's own age but the journal's 30 days.
 
-1. S is not archived and has a record in the index;
-2. it was said after the person's last look at S, their newest prompt and their last presence, whichever is latest;
-3. it is not among the messages read ahead (below);
-4. a question: it is not answered. A message: **the app, too, holds S to have something unread** (`lastWord(person).at` is later than that look). The journal's time is sminos's, seconds and at worst minutes after the message was said, so a message read live in the app can be stamped after the look; the app's fact, timed by the transcript, settles that.
-
-**Reading on the page** writes the same record:
-
-- While S keeps an unread entry, the ones read are kept on the record as `readAhead` (their call ids, or the entry's origin where it has none).
-- Once none is left, `lastSeen.at` moves to the newest entry's time, `readAhead` empties, and the app's `unread` flag clears if the session's last word is no later. Every surface of the app that reads the look (the sidebar's place, the Projects page, the notifier, the phone) then holds it read with no code of its own.
-- The look never moves while something older is unread, never backwards, and never to "now": a message that arrives while the owner reads stays unread.
-
-**Reading in the app** moves the look, as today, and the page follows it at its next read.
-
-The app's list of what a session said (`projects/unread.ts`) leaves out the messages in `readAhead`. `SessionRecord.readAhead` is an optional field, additive on the wire.
-
-What stays apart, by design: a turn's plain final answer counts as something said in the app and is not on this page, whose source holds messages and questions alone. Such a session can be read here and still be unread there, for those words.
+Decided after one adversarial read (2026-12-24), which broke the first form of this. That one moved the look to the newest message once the page's were all read, and held a message read when the app's facts showed nothing newer. It lost messages while the facts were behind the journal (seen live, with the app closed), buried a plain answer that a later message followed (68 of them in three days of the owner's sessions), and dropped messages at three days old in sessions still at work.
 
 ## The parts
 
 - `src/shared/messages/model.ts`: the shapes the page is answered, and the unread rule as one pure function.
-- `src/services/messages/service.ts`: `overview()`, `project(id, {unread, before})`, `read(project, …)` and `open(session)` over the index, on the spine's root as `messages`, in process as `taskBoard` is.
+- `src/services/messages/service.ts`: `overview()`, `project(id, {unread, before})`, `read(project, …)` and `open(session)` over the index (counted again only when the journal or the index moved), on the spine's root as `messages`, in process as `taskBoard` is.
 - `src/mawsd/sheet-page/`: `messages-access.ts` and `messages-routes.ts`; five routes that meet the page's three checks in their order: `/messages` and under it (the shell), `GET /api/messages`, `GET /api/messages/project/<id>`, `POST /api/messages/read`, `POST /api/messages/open`. The reads refuse another's Origin, the writes require the page's, all four data routes require the credential, and each write asks again that the browser is paired once its body has come. Answers are JSON alone, so the fourth rule holds with nothing added.
 - `apps/sheet-page/src/messages/`: the store and the view.
 - `messages.openSession`, one machine event to this machine's own app, which brings its window forward and shows the session by the road a pressed notification takes.
@@ -69,5 +58,5 @@ No reply from the page (the owner opens the session, or answers a question on it
 1. On the owner's data the list and its counts appear within a second of opening, and a project's messages likewise.
 2. A message read on the page is gone from the app's list for that session; reading a session's last unread message on the page takes the session out of the app's Attention, unless it said something the page does not hold.
 3. Showing a session in the app clears its messages on the page within five seconds.
-4. Of three unread messages of one session, reading the newest alone leaves the other two unread on both surfaces, across a restart of `mawsd`.
+4. Of three unread messages of one session, reading the newest alone leaves the other two unread on both surfaces, across a restart of `mawsd`; a plain answer the page never showed stays unread in the app whatever was read here.
 5. A request to any of the data routes with no credential, another Host or another Origin is refused. A message holding `<script>`, an `<img>` and a `javascript:` link draws text.

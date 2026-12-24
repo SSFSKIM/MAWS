@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sheetSrc } from '@shared/ipc/schema/channel';
 import type { AppSessionId } from '@shared/graph/ids';
-import { lastWord, type PersonFacts } from '@shared/triage/facts';
-import { metAt } from '@shared/messages/model';
+import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
+import { placeInputOf } from '@shared/triage/place';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
 import { createMessagesService, type MessagesService } from './service';
@@ -36,9 +36,15 @@ afterEach(() => {
 });
 
 // A session as its transcript tells it: the person's newest prompt, and its newest word to them
-const session = (n: number, person: Partial<PersonFacts> = {}) =>
-  index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(n), person: { v: 5, promptAt: at(-120), presentAt: null, addressed: null, error: null, unsure: null, script: false, ...person } })).record.appId;
-const word = (minutes: number) => ({ addressed: { uuid: 'u' as never, at: at(minutes) } });
+const session = (n: number, person: Partial<PersonFacts> = {}, lastRecordAt = at(-1)) =>
+  index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(n), lastRecordAt, person: { v: PERSON_FACTS_VERSION, promptAt: at(-120), presentAt: null, addressed: null, error: null, unsure: null, script: false, ...person } })).record.appId;
+// The transcript's words to the person, each at its own time
+const words = (...told: [id: string, minutes: number][]) => ({ words: told.map(([id, minutes]) => ({ id, at: at(minutes) })), addressed: { uuid: 'u' as never, at: at(told.at(-1)![1]) } });
+// The app's own reading: when the newest word they have not read was said, if it was after they last met the session
+const unreadInApp = (id: AppSessionId) => {
+  const { addressedAt, lookAt, promptAt } = placeInputOf({ record: index.sessions.get(id)!, items: [], running: false, activeAt: null, triage: null });
+  return addressedAt !== null && addressedAt > (lookAt ?? '') && addressedAt > (promptAt ?? '') ? addressedAt : null;
+};
 const said = (n: number, minutes: number, over: { kind?: 'message' | 'question' | 'answered'; call?: string; src?: string; text?: string; project?: string } = {}) => {
   const call = over.src === undefined ? (over.call ?? `toolu_${seq}`) : undefined;
   const entry = index.channel.record({ project: over.project ?? P, appSessionId: null, engineSessionId: sessionIdFor(n), lane: 'A', kind: over.kind ?? 'message', text: over.text ?? `said ${seq}`, at: at(minutes), src: over.src ?? `${P}/w/${seq++}`, ...(call && { call }) }, NOW);
@@ -47,66 +53,64 @@ const said = (n: number, minutes: number, over: { kind?: 'message' | 'question' 
 const unread = () => service.overview().projects[0]?.unread;
 const page = (only = true) => service.project(P, { unread: only, before: null }).messages;
 
-it('counts what a session said since the person’s last word to it, in the last three days, and nothing of an archived one', () => {
-  session(1, word(-10));
-  const archived = session(2, word(-10));
-  index.sessions.update(archived, { archived: true });
+it('counts what a session said since the person’s last word to it, but nothing of one they put away or left silent for three days', () => {
+  session(1);
   said(1, -130); // before the prompt
   const kept = said(1, -10);
+  const archived = session(2);
+  index.sessions.update(archived, { archived: true });
   said(2, -10);
-  session(3, { promptAt: null, ...word(-10) });
+  session(3, { promptAt: null }, at(-4 * 24 * 60));
   said(3, -4 * 24 * 60);
-  expect(unread()).toBe(1);
-  expect(page().map((message) => message.id)).toEqual([kept]);
-  expect(page(false)).toHaveLength(4);
+  session(4, { promptAt: null });
+  const old = said(4, -5 * 24 * 60); // said long ago, and the session goes on
+  expect(unread()).toBe(2);
+  expect(page().map((message) => message.id)).toEqual([kept, old]);
+  expect(page(false)).toHaveLength(5);
 });
 
-it('holds a message read that the app showed live, though sminos wrote it down after the look', () => {
-  const id = session(1, word(-10));
-  index.sessions.markSeen(id, { messageUuid: null, at: at(-9.9) });
-  said(1, -9);
+it('takes the transcript’s time over sminos’s, and counts a message of a transcript not read that far', () => {
+  const id = session(1, words(['toolu_0', -10]));
+  index.sessions.markSeen(id, { messageUuid: null, at: at(-9) });
+  said(1, -8); // read live in the app at -10, and written down after they left
   expect(unread()).toBe(0);
+  said(1, -7);
+  expect(unread()).toBe(1);
 });
 
-it('keeps the older ones unread when the newest is read, across a restart, and moves the app’s look once none is left', () => {
-  const id = session(1, word(-10));
-  index.sessions.setUnread(id, true);
+it('marks one message read on both surfaces and leaves the rest, across a restart', () => {
+  const id = session(1, words(['toolu_0', -30], ['answer', -25], ['toolu_1', -20], ['toolu_2', -10]));
   const [a, b, c] = [said(1, -30), said(1, -20), said(1, -10)];
   service.read({ project: P, ids: [c] });
-  expect(index.sessions.get(id)).toMatchObject({ lastSeen: { at: null }, unread: true, readAhead: ['toolu_2'] });
+  expect(unreadInApp(id)).toBe(at(-20));
   index.close();
   open();
   expect(page().map((message) => message.id)).toEqual([b, a]);
   service.read({ project: P, ids: [a, b] });
-  const record = index.sessions.get(id)!;
-  expect(record).toMatchObject({ lastSeen: { at: at(-10) }, unread: false });
-  expect(record.readAhead).toBeUndefined();
-  expect(metAt(record)).toBeGreaterThanOrEqual(Date.parse(lastWord(record.person)!.at)); // the app holds it read
   expect(unread()).toBe(0);
-});
-
-it('leaves a session unread in the app for a word the page does not hold', () => {
-  const id = session(1, word(-5)); // a turn's own answer, five minutes after the message
-  index.sessions.setUnread(id, true);
-  service.read({ project: P, ids: [said(1, -10)] });
-  expect(index.sessions.get(id)).toMatchObject({ lastSeen: { at: at(-10) }, unread: true });
+  expect(unreadInApp(id)).toBe(at(-25)); // the turn's own answer, which the page never showed
+  index.sessions.markSeen(id, { messageUuid: null, at: at(0) });
+  expect(unreadInApp(id)).toBeNull();
+  expect(index.sessions.get(id)!.readAhead).toBeUndefined();
 });
 
 it('marks a project read up to what the tab knew, and nothing said since', () => {
-  session(1, word(-1));
+  session(1);
   said(1, -10);
-  session(2, word(-10));
+  session(2);
   said(2, -9);
   said(1, -1);
   service.read({ project: P, through: at(-9) });
   expect(page().map((message) => message.at)).toEqual([at(-1)]);
 });
 
-it('does not move the look past an unread message of the same session in another project', () => {
-  const id = session(1, word(-10));
-  said(1, -20, { project: 'project-2' });
-  service.read({ project: P, ids: [said(1, -10)] });
-  expect(index.sessions.get(id)!.lastSeen.at).toBeNull();
+it('holds a MAWS-run session’s message, which both lanes tell, once', () => {
+  const id = session(1);
+  index.channel.record({ project: P, appSessionId: id, engineSessionId: sessionIdFor(1), lane: 'B', kind: 'message', text: 'said 0', at: at(-10), src: `${P}/lane-b/x`, call: 'toolu_0' }, NOW);
+  said(1, -9.9);
+  expect(page()).toHaveLength(1);
+  service.read({ project: P, ids: [page()[0]!.id] });
+  expect(unread()).toBe(0);
 });
 
 it('tells a question’s answer, and where one still waits', () => {
@@ -125,7 +129,7 @@ it('tells a question’s answer, and where one still waits', () => {
 });
 
 it('pages through the older ones, and shows a session it has a record of', () => {
-  const id = session(1, { promptAt: null, ...word(0) });
+  const id = session(1);
   const ids = Array.from({ length: 50 }, (_, i) => said(1, i - 60));
   const first = service.project(P, { unread: true, before: null });
   const rest = service.project(P, { unread: true, before: first.messages.at(-1)!.id });

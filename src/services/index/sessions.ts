@@ -52,7 +52,7 @@ const CONTINUATION_RESCAN_KEY = 'continuationRescan'; // board 940: rescanForCon
 let home: string | null | undefined;
 const homeDirectory = () => (home === undefined ? (home = locate(homedir()).realpath) : home);
 
-const READ_AHEAD_MAX = 500;
+const READ_AHEAD_MAX = 2_000;
 
 export type ChangeCause = 'discovered' | 'facts' | 'holder' | 'update' | 'live' | 'replay' | 'removed';
 
@@ -815,16 +815,17 @@ export class SessionStore {
     return this.set(appId, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: false, read_ahead: null }, 'update');
   }
 
-  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the person read `ids` while an older
-  // message of the session is unread, so the look stays where it is. The newest READ_AHEAD_MAX are kept.
+  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the person read `ids` there, and did
+  // not look at the session, so the look stays where it is. The newest READ_AHEAD_MAX are kept.
   readAhead(appId: AppSessionId, ids: readonly string[]): SessionRecord {
     const all = [...new Set([...(readAheadOf(this.row(appId)).readAhead ?? []), ...ids])].slice(-READ_AHEAD_MAX);
     return this.set(appId, { read_ahead: all.length === 0 ? null : JSON.stringify(all) }, 'update');
   }
 
-  // The same page: the person has read all it holds of the session, up to `at`. `unread` stays where the session said more.
-  seenUpTo(appId: AppSessionId, at: string, unread: boolean): SessionRecord {
-    return this.set(appId, { last_seen_at: at, unread, read_ahead: null }, 'update');
+  // When the session's transcript last moved, epoch ms; null where it has none.
+  movedAt(appId: AppSessionId): number | null {
+    const row = this.db.get<{ last_record_at: string | null }>('SELECT last_record_at FROM sessions WHERE app_id = ?', appId);
+    return row?.last_record_at == null ? null : Date.parse(row.last_record_at);
   }
 
   setUnread(appId: AppSessionId, unread: boolean, reader: Reader = 'owner'): SessionRecord {

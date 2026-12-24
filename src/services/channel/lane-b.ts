@@ -69,7 +69,7 @@ export { sheetSrc };
 type ToolUse = Extract<SessionEvent, { kind: 'tool.use' }>;
 type ToolResult = Extract<SessionEvent, { kind: 'tool.result' }>;
 type AskOpened = Extract<SessionEvent, { kind: 'maws.ask.opened' }>;
-type Said = Pick<NewHostEntry, 'kind' | 'text' | 'at' | 'choices'>;
+type Said = Pick<NewHostEntry, 'kind' | 'text' | 'at' | 'choices' | 'call'>;
 
 // A MAWS ask's call, and whether its input states `blocking` (board ticket 420 made it required).
 const MAWS_ASK = 'mcp__maws__ask';
@@ -221,7 +221,7 @@ export class LaneBSource {
         if (use === undefined) continue;
         calls!.delete(event.toolUseId);
         const message = messageOfCall(use, event);
-        if (message?.state === 'sent') this.add(appSessionId, use.sessionId, { kind: 'message', text: message.text, at: use.at }, pathOf('call', use.toolUseId));
+        if (message?.state === 'sent') this.add(appSessionId, use.sessionId, { kind: 'message', text: message.text, at: use.at, call: use.toolUseId }, pathOf('call', use.toolUseId));
       } else {
         const finished = finishedTextOf(event);
         if (finished === null) continue;

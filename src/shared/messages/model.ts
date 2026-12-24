@@ -3,12 +3,9 @@
 // passes them on as JSON, and the page holds each answer to its schema before it uses it.
 import * as z from 'zod';
 import type { SessionRecord } from '../graph/session';
-import { lastWord } from '../triage/facts';
 import { QUIET_MS } from '../triage/place';
 
 const At = z.iso.datetime();
-/** Whether a message can be read is counted for as long as a session may be silent before the app puts it away. */
-export const UNREAD_MS = QUIET_MS;
 export const PAGE = 40; // the messages one answer holds
 export const READ_MAX = 200; // the messages one mark names
 
@@ -54,21 +51,24 @@ const ms = (at: string | null | undefined): number => {
   return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
 };
 
-type Read = Pick<SessionRecord, 'archived' | 'lastSeen' | 'person' | 'readAhead'>;
+type Read = Pick<SessionRecord, 'archived' | 'pinned' | 'lastSeen' | 'person' | 'readAhead'>;
 export interface Told { key: string; kind: 'message' | 'question'; at: number; answered: boolean }
 
-/** The person's last word on the session: they looked at it, prompted it, or were at its terminal. */
+/** The person's last act on the session: they looked at it, prompted it, or were at its terminal. */
 export const metAt = ({ lastSeen, person }: Pick<Read, 'lastSeen' | 'person'>): number => Math.max(ms(lastSeen.at), ms(person?.promptAt), ms(person?.presentAt));
 
 /**
- * Which of what a session told the person they have not read. The journal's time is when sminos wrote a message down,
- * seconds and at worst minutes after it was said, so one read live in the app can be stamped after the look: a message
- * counts only while the app too holds the session to have said something since.
+ * Which of what a session told the person they have not read: said since they last met it, and not read on the page. A
+ * session they put away has none, by archiving it or by its three days of silence (`movedAt`, its last sign), as in the app.
+ *
+ * `at`, the journal's time, is when sminos wrote the message down, mostly a second after it was said and at worst hours.
+ * One read live in the app can so be stamped after the look, and the transcript's own time (`words`) settles it. Where the
+ * transcript has not been read that far, the message counts: unread once too often rather than never seen.
  */
-export function unreadOf(record: Read, now: number): (told: Told) => boolean {
-  if (record.archived) return () => false;
+export function unreadOf(record: Read, movedAt: number, now: number): (told: Told) => boolean {
+  if (record.archived || (!record.pinned && movedAt + QUIET_MS <= now)) return () => false;
   const met = metAt(record);
-  const owes = record.person === undefined || ms(lastWord(record.person)?.at) > met;
-  const ahead = new Set(record.readAhead);
-  return ({ key, kind, at, answered }) => at > now - UNREAD_MS && at > met && !ahead.has(key) && (kind === 'question' ? !answered : owes);
+  const read = new Set(record.readAhead);
+  const words = new Map(record.person?.words?.map(({ id, at }) => [id, ms(at)]));
+  return ({ key, kind, at, answered }) => !read.has(key) && !(kind === 'question' && answered) && (words.get(key) ?? at) > met;
 }
