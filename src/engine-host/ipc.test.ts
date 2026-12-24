@@ -824,7 +824,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
     await fixture.dispose();
   });
 
-  it('answers a cursor while the read outlasts its wait, and the pages before it once the read is through', { timeout: 30_000 }, async () => {
+  it('answers at once, with a cursor, while the transcript is read, and the pages before it once the read is through', { timeout: 30_000 }, async () => {
     await fixture.addTranscript(LONG_DIR, LONG_SESSION, longTranscript(6));
     let slowMs = 0; // each read of the transcript waits this long: a long transcript read again
     fs = new FsService({
@@ -865,12 +865,12 @@ describe('the live first page while the transcript is read again (perf-under-loa
     shown = new Set();
     for (const listener of listeners) listener();
     await until(() => service.state().followed.length === 0, 'the quiet follow let go');
-    slowMs = 5_000; // longer than the live page's 2 s wait (SNAPSHOT_WAIT_MS) and the page before it's
+    slowMs = 5_000; // longer than the wait of the page before the live one (SNAPSHOT_WAIT_MS)
     shown = new Set([id]); // switched back: told, as main's report tells it
     for (const listener of listeners) listener();
     const started = Date.now();
     const back = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null });
-    expect(Date.now() - started).toBeLessThan(2_900); // it waited its while, not for the whole read
+    expect(Date.now() - started).toBeLessThan(1_000); // the launch's own rows are held for no read of the transcript
     expect(back.earlier, 'a cursor though the transcript is still being read').toBeDefined();
 
     // the window's pager asks the page before it again while the host says it is still reading (older.ts `read`)

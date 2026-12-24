@@ -2871,7 +2871,7 @@ describe('another machine’s history read that failed for a transport reason (b
   // the roster's word on the machine, as `connectShell` keeps it: `since` an instant ago, its backstop to come
   const roster = (state: 'up' | 'down', generation: number, since = new Date().toISOString()) =>
     act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state, since, generation, ...(state === 'up' && { carrier: 'relay' as const }) }]));
-  const opened = async (link: 'up' | 'down' = 'up') => {
+  const opened = async (link: 'up' | 'down' = 'up', wrap?: (client: MawsBridge) => void) => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
     resetRemoteLaneBStore();
@@ -2879,10 +2879,31 @@ describe('another machine’s history read that failed for a transport reason (b
     onTestFinished(() => void useMachines.getState().applyRoster([]));
     await roster(link, 1, new Date(Date.now() - 120_000).toISOString()); // a link that reports up, or one down past its minute
     const fake = fakeClient();
+    wrap?.(fake.client);
     const hydrated = useTranscriptStore.getState().attach(REMOTE, ipcSourceOver(fake.client, REMOTE));
     await advance(0);
     return { fake, hydrated };
   };
+
+  // RW4: one round trip to an open, not two; a history slower than a re-ask's first step reads them afresh, as what was
+  // posted before a drop could be in neither the early answer nor the held batches
+  it.each([
+    ['once, beside the history', 200, 1],
+    ['again after a history that was slow to come', UNREACHABLE_REASK_MS[0], 2],
+  ])('asks the app events %s', async (_, historyMs, asks) => {
+    const invoke = vi.fn();
+    const { fake, hydrated } = await opened('up', (client) => {
+      const inner = client.invoke;
+      client.invoke = ((...args: Parameters<typeof inner>) => (invoke(args[0]), inner(...args))) as typeof inner;
+    });
+    const asked = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
+    expect(asked(), 'while the history is on its way').toBe(1);
+    await advance(historyMs);
+    reads(fake)[0]!.answer(conversation());
+    await hydrated;
+    expect(asked()).toBe(asks);
+    expect(entry().phase).toBe('live');
+  });
 
   it.each([
     ['main says the link is up', (fake: ReturnType<typeof fakeClient>) => fake.emit('remote.session', remoteSessionState(REMOTE), OTHER_MACHINE)],

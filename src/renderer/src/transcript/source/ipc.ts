@@ -809,10 +809,16 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         const machine = machineOf(appSessionId);
         if (machine !== client.localMachine && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine, subscription?.ended.signal);
         if (subscription?.ended.signal.aborted) return []; // board 952: let go while it waited; its hydration discards any answer
+        // RW4: another machine's app events are asked beside its history, not after it, which would cost the open a second
+        // round trip; one posted meanwhile is in the held batches. An answer that is no list, or is from before a history
+        // that took a second ask to come (the link may have dropped what was posted between), is asked again below.
+        const asked = performance.now();
+        const beside = machine === client.localMachine ? null : client.invoke('session.appEvents', { appSessionId }).catch(() => null);
         const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
         if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
         const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
-        const app = valueOf(await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
+        const early = performance.now() - asked < UNREACHABLE_REASK_MS[0] ? await beside : null;
+        const app = valueOf(early?.ok ? early : await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
         const earlier = answer.earlier ?? null;
         const first = answer.events[0];
         const placed = earlier === null || first === undefined ? app : app.filter((event) => atOf(event) >= atOf(first));
