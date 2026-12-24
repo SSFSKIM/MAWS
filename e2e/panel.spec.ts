@@ -370,7 +370,7 @@ async function withRepository(body: (repo: ReturnType<typeof scratchRepository>)
 const EXPLORATION_SOURCES = [
   'mcp: docs · searchSource only',
   'https://tanstack.com/virtual/latest/docs/api/virtualizer',
-  ...['time', 'copy', 'keys', 'rows', 'reduce', 'derive'].map((name) => `/tmp/maws-synth-exploration-and-web/src/model/${name}.ts`),
+  ...['time', 'copy', 'keys', 'rows', 'reduce', 'derive'].map((name) => `${name}.ts/tmp/maws-synth-exploration-and-web/src/model`),
 ]; // the Grep's search scope `src` is no source: C6 lists only file reads
 const EDIT_SOURCES = ['src/util/rows.ts', 'src/store.ts', 'src/app.ts'].map((path) => `/tmp/maws-synth-edit-and-receipt/${path}`);
 
