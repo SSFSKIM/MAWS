@@ -78,12 +78,32 @@ The transcript's own reducer was given the last 128 KB of a launch, plus the ori
 - The running turn and the set of waiting requests were right at all 88.
 - The events carried from before the cut were 3 in the median and 10 at most; 1.4 KB in the median, 113 KB at most (one large call), beside the session's own start event.
 - 581 of the 661 rows both drew were identical. The first row after the cut can be half a group of calls (4 differed).
-- Most of the rest is one thing: a turn's summary line counts only the calls the window holds. It must not be shown as the turn's total. Two rows of finished subagents differed in status, to be explained before a build.
+- Most of the rest is one thing: a turn's summary line counts only the calls the window holds. It must not be shown as the turn's total. Two rows of running subagents read "started" where the whole launch read "working", because their progress came before the cut. With each running task's latest progress carried too, no subagent status differed in the one launch that has subagents (12 points; 4 events carried in the median, 14 at most).
 - Dropping a finished block's deltas moved its row's time, until its first delta was kept.
+
+## Connecting
+
+What RW4's own clauses find in the code today. The launch order, the discarded pause, the record's retry and the history wait were checked line by line; the rest is one read-only pass. Nothing here was run.
+
+| Clause | Today |
+|---|---|
+| One connection per machine | Holds. No view dials for itself. Each consumer has its own retry timer, up to 30 s, and the link coming up does not reset it. |
+| Route choice on wake | Holds: cached addresses and the relay race, with 2 s limits. |
+| Route choice at launch, and after a loss that is not a wake | Serial (`connect`, `src/main/machines/remote/link.ts`): the hub's address record (up to 2 s, even with a valid cached one), the direct dial (up to 1 s), the direct handshake (up to 10 s for each reply), and only then the relay. An unreachable direct route costs up to 3 s; one that opens and stalls costs 10 s or more. |
+| Old packets and callbacks | Hold: only a probe's own echo settles it, and a replaced channel's messages are dropped. |
+| Replacement | Session streams resume from their cursors. A relay-to-direct switch closes the old channel at once, so file and terminal byte streams end. |
+| Failure words | "Offline" covers a sleeping host, a stalled route, refused hub credentials, an incompatible version and a device revoked while away. |
+| A hanging host | Does not hold up another, by reading. No test with two hosts was found. |
+| Whether a view is current | No one place says it. When the host ends a terminal session's subscription while the link is up, main says `paused` and the page drops it for the main transcript (`src/renderer/src/lane-a/watches.ts`), so the tab looks live while main retries, up to 30 s apart. |
+| Bulk against urgent traffic | Streams share a window in turns. Call results, such as history pages of up to 4 MB, and uploads do not. RW7 owns this. |
+
+Also: a visible session's history waits until every app session open on that machine has answered, or 2 s.
+
+**Real use.** In this Mac's log, a reconnect with no failed attempt took 1.1 s direct (27) and 1.7 s relayed (14) in the median. 88 of 143 reconnects followed a channel that stopped answering, with medians of 25 s direct and 17 s relayed. The log cannot tell a sleeping host from slow software, so that is a lead and not a finding.
 
 ## Candidate designs for the spec
 
-The draft of candidates 1–3 is [the current view of an app session](../specs/2026-12-24-rw5-current-view-design.md).
+The draft of candidates 1–3 is [the current view of an app session](../specs/2026-12-24-rw5-current-view-design.md). The connection half is [one remote runtime](../specs/2026-12-24-rw4-remote-runtime-design.md).
 
 In the order the evidence supports:
 

@@ -23,7 +23,7 @@ Main holds that view for the machine's session. The renderer's transcript and ag
 The newest whole journal rows that fit a byte budget, 128 KB to start, plus the events before them that are **still open**:
 
 - the running turn and its prompt, and prompts not yet begun;
-- calls without a result, running tasks and hooks;
+- calls without a result, running hooks, and running tasks with their latest progress;
 - unanswered requests;
 - the latest value of each fact that is replaced whole (the session's start, a plugin's status line).
 
@@ -59,7 +59,7 @@ What is kept follows the owner's cache ruling: this is memory only, and it goes 
 
 ### States a view can be in
 
-*Unknown* (nothing held), *last known* (rows held, no live continuation), *catching up* (a window or replay on its way), *current* (the window is whole and its stream is live). A connected machine is none of these. Actions need *current*. The rules are the parent's "Authority versus availability"; this is where one app session states them.
+*Unknown* (nothing held), *last known* (rows held, no live continuation), *catching up* (a window or replay on its way), *current* (the window is whole and its stream is live). A connected machine is none of these. Actions need *current*. The rules are the parent's "Authority versus availability"; the place that states them is [RW4's](2026-12-24-rw4-remote-runtime-design.md).
 
 ### Older machines
 
