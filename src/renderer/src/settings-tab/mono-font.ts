@@ -19,7 +19,7 @@ export function monoFontStack(family: string | null): string | null {
   return `${quoted}, ${TOKEN_MONO_STACK}`;
 }
 
-export function applyMonoFont(family: string | null, root: HTMLElement = document.documentElement): void {
+function applyMonoFont(family: string | null, root: HTMLElement = document.documentElement): void {
   const stack = monoFontStack(family);
   if (stack === null) root.style.removeProperty('--font-mono');
   else root.style.setProperty('--font-mono', stack);

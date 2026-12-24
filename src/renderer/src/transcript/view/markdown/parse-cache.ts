@@ -43,7 +43,7 @@ export const PARSE_CACHE_ENTRY_OBJECTS = PARSE_CACHE_OBJECTS / 4;
 // A tree deeper than this is not kept, and is parsed every time. 500 is far past real replies (a list nested twelve deep
 // is 57) and far under the stack: the review saw the walk overflow at about 3,100 nested objects.
 export const PARSE_CACHE_DEPTH = 500;
-export const PARSE_MEASURE = 'maws.markdown.parse'; // test/support/load-trace.ts `PARSE_SPAN` reads it
+const PARSE_MEASURE = 'maws.markdown.parse'; // test/support/load-trace.ts `PARSE_SPAN` reads it
 
 interface Entry {
   text: string;

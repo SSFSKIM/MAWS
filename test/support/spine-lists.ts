@@ -1,6 +1,6 @@
 // The spine's commands as its root registers them through its bus (P5 O3-C's D32 list after the lane A fold; P5 O3-E: with
 // the checkouts; P5 O4: with the connectors and delivery, the library's reads and the catalog's machine half), pinned by src/services/spine-root.test.ts and served by mawsd's services front (P5 O3-D M2,
-// src/mawsd/front.test.ts), sorted.
+// src/mawsd/daemon-spine.test.ts), sorted.
 export const SPINE_COMMANDS = [
   // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, Interfaces §C): the connectors, their sign-in and
   // delivery, composed after the checkouts (CONNECTORS_COMMANDS below), interleaved here in sorted order

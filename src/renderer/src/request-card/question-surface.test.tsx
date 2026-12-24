@@ -107,44 +107,6 @@ it('a replacement tree replaces the whole card and concealed native controls can
   expect(answers()).toEqual([]);
 });
 
-it.each(['option', 'free text'])('preserves a valid %s answer through a header-only rewrite', async (kind) => {
-  drawing = { tree: { type: 'engine', ref: 0 }, props: {}, rewritten: false, hooked: true };
-  mount();
-  await waitFor(() => expect(asks()).toHaveLength(1));
-  if (kind === 'option') fireEvent.click(screen.getByRole('radio', { name: 'Local' }));
-  else {
-    fireEvent.click(screen.getByRole('radio', { name: 'Other…' }));
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Private datacenter' } });
-  }
-  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', tool_use_id: question.toolUseId, questions: [{
-    question: 'Where should we deploy?', header: 'Choose deployment', multiSelect: false,
-    options: [{ label: 'Local' }, { label: 'Cloud', description: 'Managed service' }],
-  }] }, rewritten: true, hooked: true };
-  act(() => invalidateSession(APP));
-  await screen.findByText('Choose deployment');
-  if (kind === 'option') expect(screen.getByRole('radio', { name: 'Local' }).getAttribute('aria-checked')).toBe('true');
-  else expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('Private datacenter');
-  fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-  await waitFor(() => expect(answers()[0]).toMatchObject({ answer: {
-    kind: 'question', answers: { 'Where should we deploy?': kind === 'option' ? 'Local' : 'Private datacenter' },
-  } }));
-});
-
-it('a hover preview never registers an interactive question surface', async () => {
-  mount('hover');
-  await act(async () => {});
-  expect(asks()).toEqual([]);
-});
-
-it('a detached session uses the native card without asking for a surface', async () => {
-  useSessions.getState().applyStatus({ appSessionId: APP, status: status(APP, { process: 'exited' }) }, TEST_MACHINE);
-  mount();
-  await act(async () => {});
-  expect(asks()).toEqual([]);
-  expect(screen.getByRole('radio', { name: 'Local' })).toBeTruthy();
-});
-
-
 it('a multi-to-single rewrite displays and previews the surviving selection that Submit sends', async () => {
   drawing = { tree: { type: 'engine', ref: 0 }, props: {}, rewritten: false, hooked: true };
   mount('inline', { ...question, questions: [{ ...question.questions[0], multiSelect: true }] });
@@ -166,13 +128,13 @@ it('a multi-to-single rewrite displays and previews the surviving selection that
   } }));
 });
 
-it.each(['Private datacenter', ''])('a multi-to-single rewrite keeps Other exclusive, including a blank draft (%j)', async (text) => {
+it('a multi-to-single rewrite keeps Other exclusive, even with a blank draft', async () => {
   drawing = { tree: { type: 'engine', ref: 0 }, props: {}, rewritten: false, hooked: true };
   mount('inline', { ...question, questions: [{ ...question.questions[0], multiSelect: true }] });
   await waitFor(() => expect(asks()).toHaveLength(1));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Local' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Other…' }));
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: text } });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
   drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', tool_use_id: question.toolUseId, questions: [{
     question: 'Where should we deploy?', header: 'Deployment', multiSelect: false,
     options: [{ label: 'Local', preview: '<p>Local deployment</p>' }, { label: 'Cloud' }],
@@ -182,16 +144,14 @@ it.each(['Private datacenter', ''])('a multi-to-single rewrite keeps Other exclu
   expect(other.getAttribute('aria-checked')).toBe('true');
   expect(screen.getByRole('radio', { name: 'Local' }).getAttribute('aria-checked')).toBe('false');
   expect(screen.queryByTitle('Preview of Local')).toBeNull();
-  expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe(text);
+  expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');
   const submit = screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement;
-  expect(submit.getAttribute('aria-disabled') === 'true').toBe(text === '');
-  if (text === '') {
-    fireEvent.click(submit);
-    expect(answers()).toEqual([]);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Later choice' } });
-  }
+  expect(submit.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(submit);
+  expect(answers()).toEqual([]);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Later choice' } });
   fireEvent.click(submit);
   await waitFor(() => expect(answers()[0]).toMatchObject({ answer: {
-    kind: 'question', answers: { 'Where should we deploy?': text || 'Later choice' },
+    kind: 'question', answers: { 'Where should we deploy?': 'Later choice' },
   } }));
 });

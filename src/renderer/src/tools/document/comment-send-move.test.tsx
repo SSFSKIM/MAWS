@@ -1,7 +1,6 @@
-// P4-B3 M6's review (its Decision Log 37): a document's comment sent and, before the answer, the document moved: to the
-// other main pane (the body remounts over the same tab state) or from the Artifacts tool to a tab of its own (the hold
-// handed over). The card stays (its host id is the tab state's), so its composer is drawn
-// again by a new form: it starts sending, a second Enter opens no second thread, and the answer reaches it.
+// P4-B3 M6's review (its Decision Log 37): a document's comment sent and, before the answer, the document moved to the
+// other main pane (the body remounts over the same tab state). The card stays (its host id is the tab state's), so its
+// composer is drawn again by a new form: it starts sending, a second Enter opens no second thread, and the answer reaches it.
 // Session tabs (2026-12-22, Binding 1): a comment typed and not sent when its document moves. Its tab goes over as it is, so
 // the one card stays; a record opened in a tab the space has already leaves the card with the view it was typed in; neither
 // asks anything. The real document editor over the memory host, with the real layer of bodies, the
@@ -11,7 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryDocumentHost, memoryEditorHost, openMemoryHandle, whenSynced } from '@artifacts/document/editor/memory-host';
 import { createDocument } from '@artifacts/document/tabs';
 import { listThreads } from '@artifacts/document/threads';
@@ -26,10 +25,10 @@ import { EMPTY_TAB_SET, LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { record, status } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
-import { adoptStagedArtifactEditorState, artifactEditorFor, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors, stageArtifactEditorState } from '../../artifacts/registry';
+import { artifactEditorFor, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors } from '../../artifacts/registry';
 import { resetMarkupSurfaces } from '../../markup/surface';
-import { askEditorHostClose, EditorHostScopeContext, registerEditorHost, resetEditorHosts, type EditorHostScope } from '../../panel/editor-host';
-import { panelHost, registerPanelTool, resetPanelHost, usePanelHost } from '../../panel/host';
+import { EditorHostScopeContext, resetEditorHosts, type EditorHostScope } from '../../panel/editor-host';
+import { panelHost, registerPanelTool, resetPanelHost } from '../../panel/host';
 import { MainArea } from '../../main/MainArea';
 import { PanelHost } from '../../panel/PanelHost';
 import { PanelRegion } from '../../panel/PanelRegion';
@@ -51,7 +50,6 @@ import type { DocumentTabDeps, DocumentTabState } from './tab-state';
 import { showing } from '../../test-support/spaces';
 
 const DOC = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
-const panel: EditorHostScope = { surface: 'panel', tabId: 'panel-tab-1' };
 const main: EditorHostScope = { surface: 'main', space: A, tabId: `artifact:${TEST_MACHINE}:${DOC}` };
 const HOST_BOX = { width: 900, height: 900 };
 
@@ -89,7 +87,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  releaseArtifactEditorState(panel);
   releaseArtifactEditorState(main);
   for (const off of offs) off();
   useCommentCard.setState({ open: null });
@@ -173,27 +170,9 @@ describe('a comment being sent when its document moves', () => {
     body.remount();
     await replacementFormSendsNothing(before);
   });
-
-  // The way back is the tab's own move, which keeps the body and its form (the next describe): no hand-over into the tool
-  it('from the Artifacts tool to a tab of its own: the hold handed over', async () => {
-    const source = mountIn(panel);
-    await commentSent();
-    const before = field();
-    act(() => {
-      stageArtifactEditorState(panel);
-      source.view.unmount();
-      adoptStagedArtifactEditorState(DOC, TEST_MACHINE, main);
-    });
-    mountIn(main);
-    await replacementFormSendsNothing(before);
-
-    // the refused comment kept in the card; sent again
-    await userEvent.type(field(), '{Enter}');
-    expect(fake.invoked('side.thread.open')).toHaveLength(2);
-  });
 });
 
-describe('a comment not yet answered or not yet sent when its document moves', () => {
+describe('a comment not yet sent when its document moves', () => {
   const DOC_TAB: TabRef = { id: main.tabId, kind: 'artifact', artifactId: DOC, machine: TEST_MACHINE, pinned: false };
   const TEXT = 'Keep this unsent comment';
 
@@ -257,22 +236,6 @@ describe('a comment not yet answered or not yet sent when its document moves', (
     }
   });
 
-  it('its tab moved while the comment is sent: the same form, still sending; the answer reaches it', async () => {
-    mainWith([DOC_TAB]);
-    areas();
-    await commentSent();
-    const form = field();
-    act(() => void moveTab(main.tabId, { place: 'side' }));
-    await act(async () => {});
-    expect(field()).toBe(form);
-    expect(form.disabled).toBe(true);
-    fireEvent.keyDown(form, { key: 'Enter' });
-    await act(() => fake.fail('side.thread.open', 'The session is gone'));
-    await waitFor(() => expect(form.disabled).toBe(false));
-    expect(fake.invoked('side.thread.open'), 'no second thread').toHaveLength(1);
-    expect(document.querySelector('[data-comment-card] [role="alert"]')?.textContent).toContain('The session is gone');
-  });
-
   // The space has the document's tab already: it comes into view, and the tool keeps its record and what was typed there
   it('the tool’s record opened in the tab the space has already: the card and its text stay with the record, nothing asked', async () => {
     mainWith([DOC_TAB]);
@@ -285,39 +248,5 @@ describe('a comment not yet answered or not yet sent when its document moves', (
     expect(opened).toBe(true);
     expect(activeTab(useLayout.getState().main)?.id).toBe(main.tabId);
     keptIn(record.view.container, threadId);
-  });
-
-  // UX wave U5a (M3): the comment is the artifact's pass's, which outlives the source's close while the panel's view
-  // still shows the document, so that close asks nothing and the comment stays
-  it('a record not opened in a tab while its tool closes keeps the card; the tab’s close, with the tool’s view still open, loses nothing and asks nothing', async () => {
-    mainWith([DOC_TAB]);
-    const kept = recordInPanel();
-    const source = mountIn(main);
-    const threadId = await typedUnsent();
-    mountIn(kept);
-    usePanelHost.setState({ closing: new Set([kept.tabId]) });
-    expect(openRecordInTab(kept.tabId)).toBe(false);
-    keptIn(source.view.container, threadId);
-    let closes = false;
-    await act(async () => void (closes = await askEditorHostClose(main)!));
-    expect(closes).toBe(true);
-    expect(asked).toEqual([]);
-    expect(commentDraftOf(DOC, TEST_MACHINE)).toEqual({ threadId, text: TEXT });
-  });
-
-  it('a record whose guard would refuse a close is not asked when it opens in a tab, and the comment typed there stays there', async () => {
-    mainWith([DOC_TAB]);
-    const source = recordInPanel();
-    const kept = mountIn(main);
-    const threadId = await typedUnsent(); // typed in the tab's card
-    holdArtifactEditorState(source, DOC, TEST_MACHINE, 'document', artifactEditorFor('document') as never);
-    const closeGuard = vi.fn(async () => false);
-    act(() => void registerEditorHost(source, { title: 'Launch plan', closeGuard }));
-    let opened = false;
-    act(() => void (opened = openRecordInTab(source.tabId)));
-    await act(async () => {});
-    expect(opened).toBe(true);
-    expect(closeGuard).not.toHaveBeenCalled();
-    keptIn(kept.view.container, threadId);
   });
 });

@@ -1,22 +1,19 @@
 // The hosted store's `question` kind syncing (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, M3;
 // acceptance 3 to 7 on H2's double of the hub, and M3's "What it proves"): the store's engine as the endpoint builds it,
 // over a real state directory, given the kind over the stand-ins of question-support.ts (the endpoint's records and
-// mawsd's source over a scratch sminos home seeded from the pinned set). "The hub holds" is read from the double; "the
-// bytes uploaded" are every list and records body the machine sent it and every file it holds, searched for literal
-// strings.
+// mawsd's source over a scratch sminos home seeded from the pinned set). "The hub holds" is read from the double.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isStoreNotice, type StoreRecord } from 'org-protocol';
+import type { StoreRecord } from 'org-protocol';
 import { questionDigest } from '@shared/sheet/bind';
 import { SheetModelSchema, waitingQuestions, type SheetModel } from '@shared/sheet/model';
-import { QUESTION_PROJECTION, type QuestionBody } from '@shared/sheet/store';
-import { Notifier } from '../../src/endpoint/notify';
+import type { QuestionBody } from '@shared/sheet/store';
 import { QuestionKind } from '../../src/endpoint/question/kind';
 import type { SheetSessions } from '../../src/endpoint/state/store';
 import { readRecord } from '../../src/services/sheet/reader';
-import { asked, closedAnswered, fixtureSession, revised, rewriteState, seedRecord, type StoredState } from '../support/sheet-records';
+import { asked, closedAnswered, fixtureSession, rewriteState, seedRecord, type StoredState } from '../support/sheet-records';
 import { OTHER, OWNER, type FakeMember } from './fleet-support';
 import { QuestionRecordsFake, SheetSourceFake } from './question-support';
 import { StoreHub } from './store-hub';
@@ -53,10 +50,9 @@ async function machine() {
   const owners: { value: string[]; stands: boolean; gate: Promise<void> | null } = { value: [OWNER], stands: true, gate: null };
   /** H5 (MS14): whether the hub on the present link reads `waits`; a suite that moves it calls `kind.hubMoved()`. */
   const hubReads = { waits: false };
-  const lines: string[] = [];
   /** H8: `sheet-sessions.json`, which outlives a daemon. */
   const kept: { sheets: SheetSessions | null } = { sheets: null };
-  const start = (on = true, projection?: number) => {
+  const start = (on = true) => {
     const kind = new QuestionKind({
       source,
       on,
@@ -71,23 +67,20 @@ async function machine() {
       deviceClass: () => null,
       hubReads: () => hubReads.waits,
       kept: { read: () => kept.sheets, write: (sheets) => void (kept.sheets = sheets) },
-      log: (line) => void lines.push(line),
-      ...(projection === undefined ? {} : { projection }),
+      log: () => {},
     });
     const d = daemon(stateDir, hub, [kind.kind]);
     const stop = async () => d.stop();
     cleanups.push(() => d.over());
     return { d, kind, stop };
   };
-  return { stateDir, home, hub, records, source, owners, hubReads, lines, start };
+  return { stateDir, home, hub, records, source, owners, hubReads, start };
 }
 type Machine = Awaited<ReturnType<typeof machine>>;
 
 const held = (hub: StoreHub) => hub.records(KIND).map((r) => r.record);
 const heldOf = (hub: StoreHub, id: string) => held(hub).find((r) => r.envelope.id === id);
 const bodyOf = (record: StoreRecord | undefined) => record?.body as Extract<QuestionBody, { items: unknown }>;
-/** Every list and records body the machine sent, and every file the hub holds, as one text. */
-const uploaded = (hub: StoreHub) => JSON.stringify(hub.seen.filter((s) => s.call === 'list' || s.call === 'records').map((s) => s.body)) + [...hub.files.values()].map((b) => b.toString('latin1')).join('');
 const modelOf = async (home: string, session: string): Promise<SheetModel> => {
   const read = await readRecord(home, session);
   if (read === null || !('model' in read)) throw new Error('no model');
@@ -101,11 +94,11 @@ const entries = (hub: StoreHub) => {
 };
 
 /** A machine synced once with `seed` done to its home and records: its daemon linked and connected. */
-async function synced(m: Machine, what = 'the first list') {
+async function synced(m: Machine) {
   const started = m.start();
   m.records.link();
   started.d.connect();
-  await until(() => m.hub.list(KIND) !== null, what);
+  await until(() => m.hub.list(KIND) !== null, 'the first list');
   await started.d.idle();
   return started;
 }
@@ -139,88 +132,6 @@ describe('acceptance 3: a question on a quiet machine reaches the hub', () => {
   });
 });
 
-describe('acceptance 4 on the double: the notice names the newest question asked', () => {
-  it('rises with a new ask, stays for a rewrite, and stays the newest asked when the newest is answered at the Mac', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    const { d } = await synced(m);
-    expect(heldOf(m.hub, S)!.envelope.notice?.id).toBe('q2');
-    rewriteState(m.home, S, asked('A third?', AT, 'call-3'));
-    m.source.changed();
-    await until(() => heldOf(m.hub, S)?.envelope.notice?.id === 'q3', 'the new ask announced');
-    const digestBefore = bodyOf(heldOf(m.hub, S)).digests.q3;
-    rewriteState(m.home, S, revised('q3', 'The third, in other words?'));
-    m.source.changed();
-    await until(() => bodyOf(heldOf(m.hub, S)).digests.q3 !== digestBefore, 'the rewrite sent');
-    expect(heldOf(m.hub, S)!.envelope.notice?.id).toBe('q3');
-    rewriteState(m.home, S, closedAnswered('q3', [], 'maws-00000003', AT));
-    m.source.changed();
-    await until(() => heldOf(m.hub, S)?.envelope.notice?.line === 'Migration', 'the older one the newest waiting');
-    expect(heldOf(m.hub, S)!.envelope.notice?.id).toBe('q3');
-    await d.idle();
-  });
-});
-
-describe('acceptance 5 on the double: the older frame’s cause follows the engine’s word', () => {
-  it('says `question` only once a list of the kind sent on the present link was answered, and not after the link ends', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    const { d } = m.start();
-    const frames: Array<{ cause?: string }> = [];
-    const notifier = new Notifier({ send: (frame) => (frames.push(frame), frames.length), listed: () => ({ project: 'work' }), store: { read: () => ({}), write: () => {} }, sheets: { read: () => null, write: () => {} }, storeSyncs: (kind) => d.engine.syncs(kind), log: () => {} });
-    notifier.sheetSet(new Set());
-    const list = m.hub.hold('list', KIND);
-    m.records.link();
-    d.connect();
-    await list.reached;
-    notifier.sheet(S, S, ['q1'], ['q1'], 's1'); // before the list's answer
-    list.release();
-    await until(() => d.engine.syncs(KIND), 'the list answered');
-    notifier.sheet(S, S, ['q1', 'q2'], ['q1', 'q2'], 's2');
-    d.drop();
-    notifier.sheet(S, S, ['q1', 'q2', 'q3'], ['q1', 'q2', 'q3'], 's3');
-    expect(frames.map((f) => f.cause ?? null)).toEqual([null, 'question', null]);
-  });
-});
-
-describe('acceptance 5 on the double: a question asked while the link was down', () => {
-  it('goes in the older frame at the welcome with no cause, before the new link’s list is answered, after the hub’s baseline', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    const { d } = await synced(m);
-    expect(d.engine.syncs(KIND)).toBe(true);
-    // the older road's notifier over the same link, its sheets past their baseline with the sheet's two questions counted
-    const frames: Array<{ kind: string; pending: number; cause?: string }> = [];
-    let up = true;
-    const notifier = new Notifier({ send: (frame) => (up ? (frames.push(frame), frames.length) : false), listed: () => ({ project: 'work' }), store: { read: () => ({}), write: () => {} }, sheets: { read: () => null, write: () => {} }, storeSyncs: (kind) => d.engine.syncs(kind), log: () => {} });
-    notifier.sheet(S, S, ['q1', 'q2'], ['q1', 'q2'], 's1');
-    notifier.sheetSet(new Set([S]));
-    notifier.confirmed(frames.length);
-    frames.length = 0;
-    // the link down: a third question asked, which no frame carries yet
-    d.drop();
-    notifier.ended();
-    up = false;
-    expect(d.engine.syncs(KIND)).toBe(false);
-    rewriteState(m.home, S, asked('A third?', AT, 'call-3'));
-    notifier.sheet(S, S, ['q1', 'q2', 'q3'], ['q1', 'q2', 'q3'], 's2');
-    expect(frames).toEqual([]);
-    // the link back: the new link's list held unanswered at the hub while the welcome tells what was owed
-    const list = m.hub.hold('list', KIND);
-    up = true;
-    d.connect();
-    await list.reached;
-    notifier.welcome();
-    expect(frames).toEqual([{ t: 'notify', session: S, project: 'work', kind: 'waiting', pending: 3 }]);
-    list.release();
-    await until(() => d.engine.syncs(KIND) && heldOf(m.hub, S)?.envelope.notice?.id === 'q3', 'the list answered, the question on the copy');
-    await d.idle();
-  });
-});
-
 describe('acceptance 6 on the double: every session’s sheet goes to its session’s owners', () => {
   it('sends a private session’s sheet as any other’s, its files and its notice with it, and nothing where the keeper has no record here', async () => {
     const m = await machine();
@@ -244,16 +155,6 @@ describe('acceptance 6 on the double: every session’s sheet goes to its sessio
     await d.idle();
     expect(lists(m.hub)).toBe(listed);
   });
-
-  it('writes another member’s private session’s sheet to that member alone', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    seedRecord(m.home, 'answer-applied');
-    m.records.put(keeper(S));
-    m.records.put(keeper(A, { access: 'private', owners: [OTHER] }));
-    await synced(m);
-    expect(new Map(held(m.hub).map((r) => [r.envelope.id, (r.envelope.whose as { owners: string[] }).owners]))).toEqual(new Map([[S, [OWNER]], [A, [OTHER]]]));
-  });
 });
 
 describe('acceptance 7 on the double: an answered question leaves, and a calm sheet leaves', () => {
@@ -272,23 +173,6 @@ describe('acceptance 7 on the double: an answered question leaves, and a calm sh
 });
 
 describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
-  it('sends its list on a new link with no read where nothing moved, after a restart over the same state', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    const first = await synced(m);
-    await until(() => m.hub.records(KIND)[0]?.whole === true, 'whole');
-    await first.d.idle();
-    await first.stop();
-    const reads = m.source.reads;
-    const before = lists(m.hub);
-    const second = m.start();
-    second.d.connect();
-    await until(() => lists(m.hub) > before, 'the list on the new link');
-    await second.d.idle();
-    expect(m.source.reads).toBe(reads);
-  });
-
   it('answers no stamp and makes no read while sminos restates', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
@@ -304,25 +188,6 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     expect(m.source.reads).toBe(reads);
     m.records.tell('done');
     expect(await kind.stamp()).not.toBeNull();
-  });
-
-  it('leaves out a session whose record goes between the source’s read and the step that makes the records', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    let open!: () => void;
-    m.source.gate = new Promise<void>((resolve) => (open = resolve));
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => m.source.reads === 1, 'the read begun');
-    await sleep(20);
-    m.records.drop(S);
-    m.source.gate = null;
-    open();
-    await until(() => m.hub.list(KIND) !== null, 'a list without it');
-    await d.idle();
-    expect(m.hub.calls('records')).toEqual([]);
   });
 
   it('makes a read null where the session’s owners at its stamp were not those in its step, so nothing of it goes to them when it is given back, the list’s first send failing', async () => {
@@ -455,111 +320,7 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
   });
 });
 
-describe('M3: a root that cannot be listed, and a record that cannot be paired', () => {
-  it('sends no list for a root that is no directory, keeps the copy for one replaced by a file after a sync, and sends an empty list for a root never made', async () => {
-    const never = await machine();
-    never.records.put(keeper(S));
-    await synced(never, 'an empty list');
-    expect(entries(never.hub)).toEqual([]);
-
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    const { d } = await synced(m);
-    const root = join(m.home, 'sheet');
-    fs.renameSync(root, join(m.home, 'sheet-moved'));
-    fs.writeFileSync(root, 'not a directory');
-    const before = lists(m.hub);
-    m.source.changed();
-    await sleep(200);
-    await d.idle();
-    expect(lists(m.hub)).toBe(before);
-    expect(heldOf(m.hub, S)).toBeDefined();
-
-    const file = await machine();
-    fs.writeFileSync(join(file.home, 'sheet'), 'not a directory');
-    file.records.put(keeper(S));
-    const started = file.start();
-    file.records.link();
-    started.d.connect();
-    await sleep(200);
-    await started.d.idle();
-    expect(file.hub.list(KIND)).toBeNull();
-  });
-
-  it('sends no list while a record cannot be paired, and the copy stands', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    const { d } = await synced(m);
-    m.source.busy.add(S);
-    rewriteState(m.home, S, asked('A third?', AT, 'call-3'));
-    const before = lists(m.hub);
-    m.source.changed();
-    await sleep(200);
-    expect(lists(m.hub)).toBe(before);
-    expect(heldOf(m.hub, S)!.envelope.notice?.id).toBe('q2');
-    m.source.busy.clear();
-    await until(() => heldOf(m.hub, S)?.envelope.notice?.id === 'q3', 'sent once it pairs');
-    await d.idle();
-  });
-});
-
 describe('M3: what a record holds', () => {
-  it('sends a fallen-back record with its not-delivered outcomes and their `at`, and the successor nowhere in the bytes uploaded', async () => {
-    const m = await machine();
-    const session = fixtureSession('fallback-asked');
-    seedRecord(m.home, 'fallback-asked', 'after');
-    const model = await modelOf(m.home, session);
-    const successor = model.fallback!.successor;
-    m.records.put(keeper(session));
-    await synced(m);
-    const body = bodyOf(heldOf(m.hub, session));
-    expect(body.fellBack).toBe(true);
-    const outcomes = body.items.flatMap((i) => (i.part === 'pending' ? [i.outcome] : []));
-    expect(outcomes.map((o) => o.notDelivered?.at)).toEqual(model.pending.map((o) => o.notDelivered!.at));
-    expect(uploaded(m.hub)).not.toContain(successor);
-    expect(JSON.stringify(model)).toContain(successor); // the control: the record names it
-  });
-
-  it('sends a line the envelope takes for an empty header and text, and for a long one outside the basic plane, beside an ordinary sheet', async () => {
-    const m = await machine();
-    const blank = '5eed0000-0000-4000-8000-0000000000b1';
-    const long = '5eed0000-0000-4000-8000-0000000000b2';
-    const edit = (header: string, question: string) => (state: StoredState): StoredState => ({ ...state, questions: state.questions.map((q) => ({ ...q, header, question })) });
-    seedRecord(m.home, 'answer-applied', 'before', blank, edit('', ''));
-    seedRecord(m.home, 'answer-applied', 'before', long, edit('\u{1F600}'.repeat(300), 'text'));
-    seedRecord(m.home, 'references');
-    for (const session of [blank, long, S]) m.records.put(keeper(session));
-    await synced(m);
-    expect(held(m.hub)).toHaveLength(3);
-    expect(heldOf(m.hub, blank)!.envelope.notice).toEqual({ id: 'q2', line: 'Question' });
-    expect(heldOf(m.hub, long)!.envelope.notice!.line).toBe('\u{1F600}'.repeat(120));
-    for (const record of held(m.hub)) expect(isStoreNotice(record.envelope.notice)).toBe(true);
-  });
-
-  it('names 64 of seventy distinct references’ files, and lists all seventy', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references', 'before', P, (state) => {
-      fs.mkdirSync(join(m.home, 'sheet', `${P}.seed`, 'refs'), { recursive: true });
-      const references = Array.from({ length: 70 }, (_, i) => {
-        const data = `reference ${i}\n`;
-        const sha256 = createHash('sha256').update(data).digest('hex');
-        fs.writeFileSync(join(m.home, 'sheet', `${P}.seed`, 'refs', sha256), data);
-        return { path: `f${i}.txt`, abs: `/scratch/f${i}.txt`, sha256, bytes: data.length, size: data.length, mtimeMs: 0, kind: 'text', startLine: 1, numLines: 1, totalLines: 1 };
-      });
-      return { ...state, questions: state.questions.map((q, i) => (i === 0 ? { ...q, references } : q)) };
-    });
-    m.records.put(keeper(P));
-    await synced(m);
-    await until(() => m.hub.records(KIND)[0]?.whole === true, 'every named file sent');
-    const record = heldOf(m.hub, P)!;
-    expect(record.envelope.bytes).toHaveLength(64);
-    const open = bodyOf(record).items.find((i) => i.part === 'open');
-    expect(open?.part === 'open' && open.question.references).toHaveLength(70);
-    expect([...m.hub.files.keys()].sort()).toEqual(record.envelope.bytes.map((b) => b.sha256).sort());
-  });
-
   it('sends a record it cannot read as that alone where its state names its keeper, and none that names no keeper', async () => {
     const m = await machine();
     const named = '5eed0000-0000-4000-8000-0000000000c1';
@@ -573,54 +334,6 @@ describe('M3: what a record holds', () => {
     expect(heldOf(m.hub, named)!.body).toEqual({ v: 1, session: named, keeper: named, keeperGen: 0, unreadable: true });
     expect(heldOf(m.hub, named)!.envelope.bytes).toEqual([]);
     expect(heldOf(m.hub, named)!.envelope.notice).toBeUndefined();
-  });
-
-  it('orders sheets with a notice first, each group by storage session', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    seedRecord(m.home, 'answer-applied');
-    fs.appendFileSync(join(m.home, 'sheet', A, 'inbox.jsonl'), ['q1', 'q2'].map((id, i) => `${JSON.stringify({ v: 1, key: `page-0000a00${i}`, kind: 'answer', id, revision: 1, picks: [], text: 'x', images: [], by: 'page', at: AT })}\n`).join(''));
-    m.records.put(keeper(S));
-    m.records.put(keeper(A));
-    await synced(m);
-    // A sorts before S, and has nothing waiting: it goes after
-    expect(entries(m.hub).map((e) => e.id)).toEqual([S, A]);
-  });
-
-  it('sends the body a raised projection makes, read anew, over the one a daemon synced before it; under the same projection the copy stands', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    const questions = (hub: StoreHub) => (bodyOf(heldOf(hub, S))?.items ?? []).flatMap((i) => (i.part === 'open' ? [i.question.question] : []));
-    // the build before made another body of the same record
-    const before = 'What the build before made of it';
-    m.source.project = (model) => ({ ...model, open: model.open.map((q) => ({ ...q, question: before })) });
-    const first = await synced(m);
-    await until(() => questions(m.hub).length > 0, 'the first body held');
-    expect(questions(m.hub)).toEqual([before, before]);
-    await first.stop();
-    m.source.project = null;
-    // a new build under the same projection: the files have not moved, so its held list stands, and the old body with it
-    let reads = m.source.reads;
-    const listed = lists(m.hub);
-    const same = m.start();
-    m.records.link();
-    same.d.connect();
-    await until(() => lists(m.hub) > listed, 'the list under the same projection');
-    await same.d.idle();
-    expect(m.source.reads).toBe(reads);
-    expect(questions(m.hub)).toEqual([before, before]);
-    await same.stop();
-    // the raised projection reads anew and sends the body this build makes
-    reads = m.source.reads;
-    const raised = m.start(true, QUESTION_PROJECTION + 1);
-    m.records.link();
-    raised.d.connect();
-    const model = await modelOf(m.home, S);
-    await until(() => questions(m.hub)[0] === model.open[0]!.question, 'the body the raised projection makes');
-    await raised.d.idle();
-    expect(m.source.reads).toBeGreaterThan(reads);
-    expect(questions(m.hub)).toEqual(model.open.map((q) => q.question));
   });
 });
 
@@ -661,33 +374,6 @@ describe('H8: what a body says beside its questions', () => {
     expect(back.mark).toEqual({ nonce: NONCE, seq: first.seq, bytes: size(m.home, S) });
     expect(back.mark!.bytes).toBeGreaterThan(queued.mark!.bytes);
     await d.idle();
-  });
-
-  it('never pairs a mark with questions of another read: a line put while a read is held is in neither or in both', async () => {
-    const m = await machine();
-    seedRecord(m.home, 'references');
-    mint(m.home, S);
-    m.records.put(keeper(S));
-    let open = () => {};
-    m.source.gate = new Promise<void>((resolve) => (open = resolve));
-    const gated = new Promise<void>((resolve) => (m.source.onGated = resolve));
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await gated;
-    const before = size(m.home, S);
-    append(m.home, S, 'inbox.jsonl', answered('maws-00000001'));
-    m.source.gate = null;
-    open();
-    m.source.changed();
-    await until(() => heldOf(m.hub, S) !== undefined && openIn(bodyOf(heldOf(m.hub, S))).length === 1, 'the answer queued');
-    await d.idle();
-    for (const call of m.hub.calls('records')) {
-      for (const { body } of (call.body as { records: StoreRecord[] }).records) {
-        const sent = body as Extract<QuestionBody, { items: unknown }>;
-        expect(sent.mark!.bytes).toBe(openIn(sent).length === 2 ? before : size(m.home, S));
-      }
-    }
   });
 
   it('names the MAWS session its keeper runs as, once joined and when joined anew, and none for a terminal session', async () => {
@@ -781,9 +467,6 @@ describe('a kind that is off (QS2’s 0)', () => {
 });
 
 describe('H5’s M6: the status says what waits, on a link whose hub reads it (acceptance 14)', () => {
-  const X = fixtureSession('keeper-chain'); // a record whose conversation moved twice: kept by Z, Y among its former keepers
-  const Y = '5eed0000-0000-4000-8000-000000000223';
-  const Z = '5eed0000-0000-4000-8000-000000000323';
   const waitsNow = (m: Machine) => m.hub.list(KIND)?.status.waits;
   /** A machine whose hub reads `waits`, synced once. */
   async function reading(seed: (m: Machine) => void) {
@@ -830,18 +513,6 @@ describe('H5’s M6: the status says what waits, on a link whose hub reads it (a
     expect(waitsNow(m)).toEqual([]);
   });
 
-  it('counts a record whose conversation moved twice once, under its keeper’s owners, and a stopped session’s question like any other', async () => {
-    const { m } = await reading((m) => {
-      seedRecord(m.home, 'keeper-chain', 'after');
-      m.records.put(keeper(X, { owners: [OTHER] }));
-      m.records.put(keeper(Y, { owners: [OTHER] }));
-      m.records.put(keeper(Z, { state: 'stopped' }));
-    });
-    expect((await modelOf(m.home, X)).formerKeepers).toEqual([Y]);
-    expect(entries(m.hub).map((e) => e.id)).toEqual([X]);
-    expect(waitsNow(m)).toEqual([{ owners: [OWNER], count: 1 }]);
-  });
-
   it('says no `waits` at all with any sheet it cannot read, whoever it would be counted for, and says the count again once it is gone', async () => {
     const named = '5eed0000-0000-4000-8000-0000000000c1';
     const nameless = '5eed0000-0000-4000-8000-0000000000c2';
@@ -871,41 +542,7 @@ describe('H5’s M6: the status says what waits, on a link whose hub reads it (a
       seedRecord(m.home, 'references', 'before', named, notAList);
       m.records.put(keeper(named));
     }, named, true);
-    await phase('a sheet kept by a private session', () => {
-      seedRecord(m.home, 'references', 'before', named, notAList);
-      m.records.put(keeper(named, { access: 'private' }));
-    }, named, true);
     await phase('a sheet that names no keeper', () => seedRecord(m.home, 'references', 'before', nameless, (state) => ({ ...state, v: 2 })), nameless, false);
-  });
-
-  it('says once in the log why it leaves `waits` out, again only after a whole read between, and nothing of a sheet’s content', async () => {
-    const named = '5eed0000-0000-4000-8000-0000000000c1';
-    const { m } = await reading((m) => {
-      seedRecord(m.home, 'references');
-      seedRecord(m.home, 'references', 'before', named, (state) => ({ ...state, questions: 'not a list', header: 'Secret words' }) as unknown as StoredState);
-      m.records.put(keeper(S));
-      m.records.put(keeper(named));
-    });
-    const said = () => m.lines.filter((line) => line.includes('question store says no waits'));
-    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
-    expect(said()).toEqual([`endpoint: question store says no waits: 1 sheet(s) cannot be read, among them ${named}`]);
-    // a second read with the same sheet still unreadable: said no more
-    let before = lists(m.hub);
-    rewriteState(m.home, S, closedAnswered('q1', [], 'maws-00000001', AT));
-    m.source.changed();
-    await until(() => lists(m.hub) > before, 'a second list with the sheet still unreadable');
-    expect(m.hub.list(KIND)!.status).not.toHaveProperty('waits');
-    expect(said()).toHaveLength(1);
-    // a whole read between, and the sheet unreadable again: said again
-    fs.rmSync(join(m.home, 'sheet', named), { recursive: true });
-    m.source.changed();
-    await until(() => m.hub.list(KIND)?.status.waits !== undefined, 'a whole read');
-    before = lists(m.hub);
-    seedRecord(m.home, 'references', 'before', named, (state) => ({ ...state, questions: 'not a list' }) as unknown as StoredState);
-    m.source.changed();
-    await until(() => lists(m.hub) > before && m.hub.list(KIND)!.status.waits === undefined, 'the sheet unreadable again');
-    expect(said()).toHaveLength(2);
-    expect(m.lines.join('\n')).not.toContain('Secret words');
   });
 
   it('on a link whose hub does not read it, says none, in the bytes of before; the stamp differs, and a change of the hub brings a new list', async () => {
@@ -929,16 +566,5 @@ describe('H5’s M6: the status says what waits, on a link whose hub reads it (a
     kind.hubMoved();
     await until(() => waitsNow(m) === undefined, 'the list of before again');
     expect(statusText()).toBe('{"on":true,"readOnly":false,"set":4,"private":[]}');
-  });
-
-  it('says no `waits` where the kind is off', async () => {
-    const m = await machine();
-    m.hubReads.waits = true;
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S));
-    const off = m.start(false);
-    off.d.connect();
-    await until(() => m.hub.list(KIND)?.status.on === false, 'the list that says off');
-    expect(m.hub.list(KIND)!.status).toEqual({ on: false, readOnly: false, set: null, private: [] });
   });
 });

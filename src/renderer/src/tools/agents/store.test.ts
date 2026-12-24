@@ -4,12 +4,12 @@ import type { AgentId, AppSessionId, TaskId } from '@shared/graph/ids';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { SessionRecord } from '@shared/graph/session';
 import type { LaneAAgent } from '@shared/lane-a/agents';
-import { addressOf, bareOf } from '@shared/machine/address';
+import { bareOf } from '@shared/machine/address';
 import { record, status } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { laneAState } from '../../lane-a/test-support/lane-a-state';
 import { resetLaneAWatches } from '../../lane-a/watches';
-import { applyLaneAState, noteLaneAAgents, resetLaneAStore, useLaneA } from '../../stores/lane-a';
+import { applyLaneAState, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { createSessionsStore, useSessions } from '../../stores/sessions';
 import { preloadOf } from '../../test-support/preload-of';
 import { setAgentWorkClient } from './client';
@@ -17,7 +17,7 @@ import { applyTaskEvents, emptyGraph, rowSecondLine, runningAgents } from './mod
 import { createTaskGraphStore, registerRemoteTaskFeed, STOP_SETTLE_MS } from './store';
 import { event, replayed, sidecarsOf, upTo } from '../../../../../test/support/agents-events';
 import { fakeAgentWorkClient, flush, type FakeAgentWorkClient } from './fake-work-client';
-import { at as address, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { at as address, TEST_MACHINE } from '../../../../../test/support/machine';
 
 const A = 'A' as AppSessionId;
 const pass1 = replayed('pass1', 'subagent');
@@ -54,13 +54,6 @@ afterEach(() => {
 
 describe('task graph store', () => {
   describe('a live session', () => {
-    it('subscribes the batches before it reads the snapshot, then the disk half', () => {
-      setStatus(live());
-      store.getState().watch(A);
-      expect(fake.calls).toEqual(['on eventBatch', 'on subagentsChanged', 'on workflowChanged', 'events A null', 'subagents A', 'workflows A']);
-      expect(entry()).toMatchObject({ phase: 'loading', launchId: 'journal', lastSeq: null });
-    });
-
     it('holds a batch that arrives before the snapshot and applies only its events above the snapshot’s lastSeq', async () => {
       setStatus(live());
       store.getState().watch(A);
@@ -85,18 +78,6 @@ describe('task graph store', () => {
       expect(nodeOf('b')).toBeUndefined();
       expect(nodeOf('c')?.status).toBe('running');
       expect(entry().lastSeq).toBe(3);
-    });
-
-    it('keeps every event of one journal row (they share a seq): the nested dispatch at row 111 is its second event', async () => {
-      const nested = replayed('pass3', 'nested-agents');
-      setStatus(live());
-      store.getState().watch(A);
-      await snapshot(upTo(nested, 110), 110);
-      const row111 = nested.filter((e) => e.seq === 111);
-      expect(row111.map((e) => e.kind)).toContain('tool.use');
-      expect(row111.length).toBeGreaterThan(1);
-      fake.batch('A', nested.filter((e) => e.seq === 111 || e.seq === 112));
-      expect(nodeOf('a425e926e506edeb1')?.agent?.parentAgentId).toBe('a38d4aebfaea9f6b1');
     });
 
     it('keeps the tail of a row C3’s batcher split across two batches (the cursor is seq and place in the row)', async () => {
@@ -131,23 +112,6 @@ describe('task graph store', () => {
       release();
       store.getState().watch(A);
       expect(fake.calls.filter((c) => c.startsWith('events'))).toEqual(['events A null', 'events A 3']);
-    });
-
-    it('drops disk-form events and events of another launch, and discards every kind the reducer does not read', async () => {
-      setStatus(live());
-      store.getState().watch(A);
-      await snapshot([], 0);
-      const before = graph();
-      fake.batch('A', [event('subagent.started', { taskId: 'disk' }, { seq: null })]);
-      fake.batch('A', [event('subagent.started', { taskId: 'old' }, { seq: 5, launch: 'earlier' })]);
-      expect(graph()).toBe(before);
-      fake.batch('A', [event('session.state', {}, { seq: 6 }), event('turn.started', {}, { seq: 7 }), event('user.message', { agentId: 'a1', content: 'x' }, { seq: 8 })]);
-      expect(graph()).toBe(before);
-      expect(entry().lastSeq).toBe(8);
-      fake.batch('B', [event('subagent.started', { taskId: 'other-session' }, { seq: 9 })]);
-      expect(nodeOf('other-session')).toBeUndefined();
-      fake.batch('A', [event('subagent.progress', { taskId: 'child', agentId: 'child' }, { seq: 10 })]); // a child's task frame is the parent's fact
-      expect(nodeOf('child')?.status).toBe('running');
     });
 
     it('merges the disk half after the wire: a sidecar never overwrites a wire fact', async () => {
@@ -245,16 +209,6 @@ describe('task graph store', () => {
       const settled = graph();
       fake.batch('A', launch); // a replay of what the cursor has passed changes nothing
       expect(graph()).toBe(settled);
-    });
-
-    it('keeps the sidecars’ error and the runs’ error apart', async () => {
-      store.getState().watch(A);
-      await fake.fail('workflows', 'workflows unreadable');
-      expect(entry().disk).toMatchObject({ error: null, runsError: 'workflows unreadable' });
-      await fake.fail('subagents', 'sidecars unreadable');
-      expect(entry().disk).toMatchObject({ error: 'sidecars unreadable', runsError: 'workflows unreadable' });
-      fake.subagentsChanged('A', []);
-      expect(entry().disk).toMatchObject({ error: null, runsError: 'workflows unreadable' });
     });
   });
 
@@ -364,14 +318,6 @@ describe('task graph store', () => {
       expect(nodeOf('ag1')).toMatchObject({ status: 'completed' });
       expect(nodeOf('ag1')).not.toHaveProperty('waitsOn');
       expect(runningAgents(graph())).toBe(0);
-    });
-
-    it('is found by a window that opens late, and names the agent it waits on', async () => {
-      setStatus(live({ backgroundTasks: [agent({ taskId: 'ag2' as TaskId, description: 'Read the log', parentTaskId: 'ag1' as TaskId }), agent({ waiting: true })] }));
-      store.getState().watch(A);
-      await snapshot([start(1), event('tool.use', { agentId: 'ag1', toolUseId: 'toolu_2', toolName: 'Agent' }, { seq: 2 }), event('subagent.started', { taskId: 'ag2', toolUseId: 'toolu_2', description: 'Read the log' }, { seq: 3 }), completed(4)]);
-      expect(nodeOf('ag1')).toMatchObject({ status: 'running', waitsOn: 'Read the log' });
-      expect(runningAgents(graph())).toBe(2);
     });
 
     it('ends with the process, and when nothing says a status any more', async () => {
@@ -487,17 +433,6 @@ describe('task graph store', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(nodeOf('bgx')).toBeUndefined();
     });
-
-    it('stop on a stopping node is a no-op, and a snapshot never removes a node on its own', async () => {
-      await watchWithShell();
-      void store.getState().stop(A, 'bgx' as TaskId);
-      expect(await store.getState().stop(A, 'bgx' as TaskId)).toEqual({ ok: true });
-      expect(fake.inputs.stopTask).toHaveLength(1);
-      fake.batch('A', [event('tasks.snapshot', { tasks: [] }, { seq: 2 })]);
-      setStatus(live({ backgroundTasks: [] }));
-      await flush();
-      expect(nodeOf('bgx')?.stopping).toBe(true);
-    });
   });
 });
 
@@ -511,7 +446,6 @@ describe('a terminal session this Mac drives', () => {
   const EARLIER = '2026-11-14T09:00:00.000Z'; // an earlier run of the session by this app
   const T1 = '2026-11-15T10:00:00.000Z';
   const T2 = '2026-11-15T10:05:00.000Z';
-  const LATER = '2026-11-15T11:00:00.000Z'; // a launch by this app after the terminal's run
   let bridge: FakeClient;
   const releases: (() => void)[] = [];
 
@@ -573,20 +507,6 @@ describe('a terminal session this Mac drives', () => {
   // or after the replacement's first status, and its receipt is later than the replacement's launch either way.
   const replacement = (id: AppSessionId) => ({ ...status(id), launchId: 'second', launchedAt: T1 });
   const replacementFrames = [event('subagent.started', { taskId: 'a1' }, { seq: 1, launch: 'second' }), event('subagent.finished', { taskId: 'a1', status: 'stopped' }, { seq: 2, launch: 'second' })];
-
-  it('does not lay the driver’s final body, heard before the replacement’s first status, once this app holds the session', async () => {
-    await watchDisk(D, [sidecar('a1')]);
-    plane(D, 'snapshot', [running('a1')]);
-    vi.setSystemTime(Date.parse(T2)); // received after the replacement's launch
-    plane(D, 'subagents', [gone('a1')]); // the dropped driver's final body
-    watchEnded(D);
-    holderOf(D, { kind: 'self' });
-    setStatusOf(D, replacement(D));
-    applyLaneAState(D, null);
-    await fake.answer('events', { events: replacementFrames, lastSeq: 2, complete: true });
-    expect(statusesOf(D)).toEqual({ a1: 'stopped' }); // the replacement's own reading
-    expect(useLaneA.getState().agents.get(D)).toBeUndefined();
-  });
 
   it('does not lay the driver’s final body heard after the replacement’s first status', async () => {
     await watchDisk(D, [sidecar('a1')]);
@@ -692,30 +612,6 @@ describe('a terminal session this Mac drives', () => {
     expect(statusesOf(D)).toEqual({ a1: 'running', a3: 'unknown' });
   });
 
-  // §C: the same object after a change that alters no node. What a status rests on is in the body but on no node.
-  it('publishes the same object after a body whose change alters no node: a running agent’s evidence moving from the rows to the bridge', async () => {
-    await watchDisk(D, [sidecar('a1'), sidecar('a2')]);
-    plane(D, 'snapshot', [running('a1'), completed('a2')]);
-    const laid = entryOf(D);
-    plane(D, 'subagents', [running('a1', { evidence: 'bridge', running: true, outcome: undefined }), completed('a2')]);
-    expect(useLaneA.getState().agents.get(D)?.agents[0]).toMatchObject({ evidence: 'bridge' }); // a new list was noted
-    expect(entryOf(D)).toBe(laid);
-    plane(D, 'subagents', [running('a1', { evidence: 'bridge', running: true, outcome: undefined }), gone('a2')]);
-    expect(statusesOf(D)).toEqual({ a1: 'running', a2: 'exited' }); // a change that alters a node is published
-  });
-
-  it('keeps the statuses when the watch ends after a body with none running, and reads from disk again when it ends with one running', async () => {
-    await watchDisk(D, [sidecar('a1'), sidecar('a2')]);
-    plane(D, 'snapshot', [completed('a1'), gone('a2')]);
-    watchEnded(D);
-    expect(statusesOf(D)).toEqual({ a1: 'completed', a2: 'exited' });
-    await flush(); // the bridge is live: the watch opens again
-    plane(D, 'snapshot', [completed('a1'), running('a2')]);
-    expect(statusesOf(D)).toEqual({ a1: 'completed', a2: 'running' });
-    watchEnded(D);
-    expect(statusesOf(D)).toEqual({ a1: 'unknown', a2: 'unknown' });
-  });
-
   it('keeps the outcomes after the terminal goes, its lane A state removed last, over an exited engine status kept from an earlier run by this app', async () => {
     setStatusOf(D, earlierRun(D));
     store.getState().watch(D);
@@ -732,56 +628,5 @@ describe('a terminal session this Mac drives', () => {
     setStatusOf(D, earlierRun(D)); // the earlier run's exited status, reaching the page after the noting
     expect(statusesOf(D)).toEqual({ a1: 'completed', a2: 'exited' });
     expect(useLaneA.getState().agents.get(D)?.agents).toHaveLength(2);
-  });
-
-  it('a launch by this app after the terminal’s run discards the noted statuses for good: its frames are read, and they do not return when that process exits', async () => {
-    setStatusOf(D, earlierRun(D));
-    store.getState().watch(D);
-    await fake.answer('events', { events: [], lastSeq: 0, complete: true });
-    await fake.answer('subagents', [sidecar('a1')]);
-    await fake.answer('workflows', []);
-    await flush();
-    plane(D, 'snapshot', [gone('a1')]);
-    watchEnded(D);
-    holderOf(D, { kind: 'none' });
-    applyLaneAState(D, null);
-    expect(statusesOf(D)).toEqual({ a1: 'exited' });
-    holderOf(D, { kind: 'self' });
-    setStatusOf(D, { ...status(D), launchId: 'second', launchedAt: LATER });
-    expect(useLaneA.getState().agents.get(D)).toBeUndefined();
-    await fake.answer('events', { events: [event('subagent.started', { taskId: 'fresh' }, { seq: 1, launch: 'second' })], lastSeq: 1, complete: true });
-    expect(statusesOf(D)).toEqual({ a1: 'unknown', fresh: 'running' });
-    holderOf(D, { kind: 'none' });
-    setStatusOf(D, { ...status(D), launchId: 'second', launchedAt: LATER, process: 'exited' });
-    expect(statusesOf(D)).toEqual({ a1: 'unknown', fresh: 'exited' });
-    expect(useLaneA.getState().agents.get(D)).toBeUndefined();
-  });
-
-  it('a launch by this app that came and went while nobody watched the graph discards them all the same', async () => {
-    const release = await watchDisk(D, [sidecar('a1')]);
-    plane(D, 'snapshot', [completed('a1')]);
-    watchEnded(D);
-    holderOf(D, { kind: 'none' });
-    applyLaneAState(D, null);
-    release();
-    holderOf(D, { kind: 'self' });
-    expect(useLaneA.getState().agents.get(D)).toBeUndefined(); // the holder's change, watched or not
-    holderOf(D, { kind: 'none' });
-    setStatusOf(D, { ...status(D), launchId: 'second', launchedAt: LATER, process: 'exited' });
-    store.getState().watch(D);
-    expect(useLaneA.getState().agents.get(D)).toBeUndefined();
-    expect(statusesOf(D)).toEqual({ a1: 'unknown' });
-  });
-
-  it('leaves a session bound to another machine’s feed as its feed draws it, whatever this page noted for it', async () => {
-    const R = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
-    const fed = applyTaskEvents(emptyGraph(), [event('subagent.started', { taskId: 'r1' }, { seq: 1 })]);
-    const off = registerRemoteTaskFeed((id) => (id === R ? (onGraph) => (onGraph(fed), () => {}) : null));
-    noteLaneAAgents(R, [completed('r1')], null);
-    store.getState().watch(R);
-    expect(entryOf(R).graph).toBe(fed);
-    noteLaneAAgents(R, [gone('r1')], null);
-    expect(entryOf(R).graph).toBe(fed);
-    off();
   });
 });

@@ -2,7 +2,7 @@
 // MAWS_IME_TRACE=1 main loads the page with `?imeTrace=1`, and every terminal's helper textarea then logs its key,
 // composition and input events and the bytes xterm hands to onData as `[ime-trace]` console lines, which main appends
 // to <logs>/ime-trace.log (window.ts). Without the flag it installs nothing.
-export const IME_TRACE_PREFIX = '[ime-trace]';
+const IME_TRACE_PREFIX = '[ime-trace]';
 
 export const imeTraceRequested = (search: string): boolean => new URLSearchParams(search).get('imeTrace') === '1';
 

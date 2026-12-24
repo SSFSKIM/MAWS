@@ -261,7 +261,7 @@ describe('the choice (C3)', () => {
     await chooses[1].answer(granted('/data/Private/rota.ods'));
     expect(await chosen).toBe('/data/Private/rota.ods');
     // Fix wave (review finding 3): the granted real path, chosen under open, is one the person opened, so the tab's first
-    // read of it carries open and asks nothing (viewer.test.tsx follows it through the read)
+    // read of it carries open and asks nothing
     expect(openedThere(OTHER_MACHINE).has('/data/Private/rota.ods')).toBe(true);
   });
 

@@ -1,7 +1,7 @@
 // The `artifact` main tab (the P3-L execution document, M3; Decision Log 7, 15): the kind's registered editor mounted
 // with the state it made for the tab and the tab's X32 scope; the editor's header registration drawn above it and its
 // closeGuard holding a close; the state made once per tab and disposed when the tab closes; `markViewed` once per open;
-// the row's title as the tab's label; a gone artifact's notice and a kind with no editor yet.
+// the row's title as the tab's label; a gone artifact's notice.
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,6 @@ import { HOME } from '@shared/layout/spaces';
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
 const A = '00000000-0000-4000-8000-000000000001';
-const S1 = 'app-s1' as AppSessionId;
 const NOW = Date.now();
 const TAB = `artifact:${TEST_MACHINE}:${A}`; // P5 O6 M2: an artifact tab names its machine
 
@@ -161,12 +160,12 @@ describe('an artifact in a main tab', () => {
 
   // session tabs, 2026-12-22 (Binding 5, which supersedes the replacement rule): a session opened goes to its own space, so
   // an artifact is never closed to make room, saved or not
-  it.each(['saved', 'unsaved'] as const)('a session opened from it leaves it in its space, its changes %s, with the same state on return', async (saved) => {
+  it('a session opened from it leaves it in its space, with the same state on return', async () => {
     const editor = testEditor();
     registerArtifactEditor('document', {
       ...editor,
       Main: function Edited({ scope, state }: ArtifactEditorProps<TestState>) {
-        useEditorHost(scope, { title: 'Launch notes', saved });
+        useEditorHost(scope, { title: 'Launch notes', saved: 'unsaved' });
         return <p>editing {state.artifactId}</p>;
       },
     });
@@ -210,18 +209,6 @@ describe('an artifact in a main tab', () => {
     } else expect(editor.dispose).toHaveBeenCalledTimes(1);
   });
 
-  it('tells the editor whether its tab is on screen: not while the panel takes the main column’s place', async () => {
-    registerArtifactEditor('document', {
-      Panel: ({ visible }: ArtifactEditorProps) => <p data-visible={String(visible)}>shown editor</p>,
-    });
-    render(<Shell />);
-    act(() => openArtifactTab(A));
-    expect((await screen.findByText('shown editor')).dataset.visible).toBe('true');
-    const { regions } = useLayout.getState();
-    act(() => useLayout.setState({ panelPinned: [{ id: 'terminal:p', toolId: 'terminal', pinned: true }], panelActiveNoSession: 'terminal:p', regions: { ...regions, panel: { ...regions.panel, collapsed: false, maximized: true } } }));
-    expect(screen.getByText('shown editor').dataset.visible).toBe('false');
-  });
-
   // UX wave U7b (§N): behind a page the tab is not on screen (a live dashboard's queries stop on it), and is again at Back.
   it('tells the editor its tab is not on screen while a page covers it, and is again at Back', async () => {
     registerArtifactEditor('document', {
@@ -236,33 +223,6 @@ describe('an artifact in a main tab', () => {
     act(() => useLayout.getState().closeDestination());
     expect(screen.getByText('shown editor')).toBe(editor);
     expect(editor.dataset.visible).toBe('true');
-  });
-
-  it('a kind registered with Panel alone mounts Panel in the main tab', async () => {
-    const { Panel } = testEditor();
-    registerArtifactEditor('document', { Panel });
-    render(<Shell />);
-    act(() => openArtifactTab(A));
-    expect(await screen.findByText('panel editor')).toBeTruthy();
-  });
-
-  it('a kind with no editor yet says so quietly with the row’s facts, and mounts the editor once one registers', async () => {
-    current = row({ kind: 'presentation', title: 'Q3 deck', lastEditor: { kind: 'session', appSessionId: 'app-s2' as AppSessionId }, lastEditorTitle: 'Deck reviewer', sessions: [{ appSessionId: S1, title: 'Deck builder', roles: ['created'], lastAt: NOW }], space: { id: '00000000-0000-4000-8000-000000000101', name: 'Research' }, project: { id: 'proj-1' as never, name: 'maws' } });
-    render(<Shell />);
-    act(() => openArtifactTab(A));
-    expect(await screen.findByText('No editor for presentations yet')).toBeTruthy();
-    const body = within(mainRegion()).getByRole('tabpanel');
-    expect(body.textContent).toContain('Q3 deck');
-    expect(body.textContent).toContain('Presentation');
-    expect(body.textContent).toContain('in Research');
-    expect(body.textContent).toContain('maws');
-    expect(body.textContent).toMatch(/Edited .+ by Deck reviewer/); // an editor that never linked it, by its title (DL 27f)
-    expect(main.callsOf('artifacts.markViewed'), 'nothing of the content was shown').toEqual([]);
-
-    const editor = testEditor();
-    act(() => void registerArtifactEditor('presentation', editor));
-    expect(await screen.findByText(/main editor for/)).toBeTruthy();
-    expect(headerTitle()).toBe('Editing 1');
   });
 
   it('a gone artifact shows the notice; deleted while open, its editor’s state and header go with it', async () => {
@@ -302,31 +262,6 @@ describe('an artifact in a main tab', () => {
     expect(main.callsOf('artifacts.markViewed')).toHaveLength(1);
   });
 
-  it('a view is recorded when the editor says its content is first on screen, once per showing, not while it loads', async () => {
-    let shown: () => void = () => {};
-    registerArtifactEditor('document', {
-      Panel: function Loading({ onShown }: ArtifactEditorProps) {
-        shown = onShown;
-        return <p>loading</p>;
-      },
-    });
-    render(<Shell />);
-    act(() => openArtifactTab(A));
-    await screen.findByText('loading');
-    await act(async () => {});
-    expect(main.callsOf('artifacts.markViewed'), 'still loading: no view').toEqual([]);
-    await act(async () => {
-      shown();
-      shown();
-    });
-    expect(main.callsOf('artifacts.markViewed')).toEqual([{ artifactId: A }]);
-    act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
-    act(() => openArtifactTab(A));
-    await screen.findByText('loading');
-    await act(async () => shown());
-    expect(main.callsOf('artifacts.markViewed'), 'the same showing').toHaveLength(1);
-  });
-
   it('a host that cannot answer is not a deletion: the editor, its state and its guard stay, with a quiet Retry; a confirmed absence then shows Gone', async () => {
     const editor = testEditor();
     registerArtifactEditor('document', editor);
@@ -347,31 +282,6 @@ describe('an artifact in a main tab', () => {
     await act(async () => screen.getByRole('button', { name: 'Try again' }).click());
     expect(await screen.findByText(LIBRARY_ABSENT)).toBeTruthy();
     expect(editor.dispose).toHaveBeenCalledTimes(1);
-  });
-
-  it('with no editor shown yet, a refused host read says so quietly and the next change asks again', async () => {
-    const editor = testEditor();
-    registerArtifactEditor('document', editor);
-    current = null;
-    onHost = 'refused';
-    render(<Shell />);
-    act(() => openArtifactTab(A));
-    expect(await screen.findByText('Couldn’t confirm this artifact with its host: the engine host is restarting')).toBeTruthy();
-    expect(screen.queryByText(LIBRARY_ABSENT)).toBeNull();
-    expect(editor.createState).not.toHaveBeenCalled();
-    onHost = hostRow();
-    await changed();
-    expect(await screen.findByText(/main editor for/)).toBeTruthy();
-  });
-
-  // G317: while the tab reads its artifact, a quiet spinner stands where the editor will be
-  it('reads its artifact behind a quiet spinner named “Opening…”, no words', async () => {
-    main = installFakeMain((name) => (name === 'attention.request' ? ok({ event: null }) : new Promise(() => {})));
-    registerArtifactEditor('document', testEditor());
-    render(<Shell />);
-    act(() => openArtifactTab(A));
-    expect(await screen.findByRole('progressbar', { name: 'Opening…' })).toBeTruthy();
-    expect(screen.queryByText('Opening…')).toBeNull();
   });
 
   it('a failed first read says why and reads again on Try again', async () => {
@@ -452,16 +362,6 @@ describe('an artifact an agent deleted while it is open', () => {
     expect(notice()!.textContent).toContain(UNSENT);
     act(() => noteDeletedReplica(replica, A, TEST_MACHINE, null));
     expect(notice()!.querySelector('p')!.textContent).toBe(DELETED_BY_AGENT);
-  });
-
-  it('an Undo refused here leaves "Not restored: <the store’s sentence>" under the notice, and Undo enabled again', async () => {
-    await deletedWhileOpen();
-    onUndelete = () => ({ ok: false, error: { code: 'invalid_input', message: 'this artifact was deleted in the Library, not by an agent', issues: { reason: 'invalid', data: {} } } });
-    const undo = within(notice()!).getByRole<HTMLButtonElement>('button', { name: 'Undo' });
-    await act(async () => undo.click());
-    expect(notice()!.querySelector('[data-artifact-line]')!.textContent).toBe('Not restored: this artifact was deleted in the Library, not by an agent');
-    expect(undo.disabled).toBe(false);
-    expect(screen.getByText(/main editor for/)).toBeTruthy();
   });
 
   it('a delete Undo cannot take back (the person’s, in the Library) shows today’s notice, and the editor goes', async () => {

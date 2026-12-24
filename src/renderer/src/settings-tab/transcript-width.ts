@@ -4,9 +4,9 @@
 import type { TranscriptWidth } from '@shared/ipc/schema';
 import { useSettings } from '../stores/settings';
 
-export const DEFAULT_TRANSCRIPT_WIDTH: TranscriptWidth = 768;
+const DEFAULT_TRANSCRIPT_WIDTH: TranscriptWidth = 768;
 
-export function applyTranscriptWidth(width: TranscriptWidth, root: HTMLElement = document.documentElement): void {
+function applyTranscriptWidth(width: TranscriptWidth, root: HTMLElement = document.documentElement): void {
   if (width === DEFAULT_TRANSCRIPT_WIDTH) root.style.removeProperty('--measure');
   else root.style.setProperty('--measure', `${width}px`);
 }

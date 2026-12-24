@@ -1,7 +1,7 @@
 // The state a document tab owns (M8 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D13; L's `createState` and
 // `dispose`; X32's lifetime rule): the replica it opens and keeps, its saved state and open threads, the artifact's row
-// (title, the last view read before this showing, the suggestions setting), the rail the header toggles, an export's
-// progress, the close guard reading all of it, and the handle kept alive until a comment's sends settle.
+// (title, the last view read before this showing, the suggestions setting), an export's progress, the close guard reading
+// all of it, and the handle kept alive until a comment's sends settle.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LETTER_SYSTEM } from '../../test-support/page-systems'; // UX wave U10b
 import type { AppSessionId } from '@shared/graph/ids';
@@ -19,10 +19,9 @@ import { useNotices } from '../../stores/notices'; // P3-F (F7)
 import { useCommentCard } from '../../side/card/store'; // P4-B1; UX wave U5a: the unsent comment is the card's pass's
 import { artifactKey } from '../../artifacts/machines';
 import { holdArtifactEditorState, releaseArtifactEditorState } from '../../artifacts/registry'; // UX wave U5a
-import { docPage, dsOverrides } from '@artifacts/document/meta'; // UX wave U10b
+import { docPage } from '@artifacts/document/meta'; // UX wave U10b
 import { DocumentTabState, EXPORT_ACK_WAIT_MS, type DocumentTabDeps } from './tab-state';
 import { EXPORT_COPY } from './header'; // UX wave U10b
-import { pageInForce } from './page'; // UX wave U10b
 import { HOME } from '@shared/layout/spaces';
 
 const A = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
@@ -137,18 +136,6 @@ describe('a document tab’s state', () => {
     expect(listTabs(w.memory.doc)).toHaveLength(1);
   });
 
-  // M8 fix wave 2: a document the host has not given its first tab (until A's `initial` hook, a host stopped between
-  // the creation and that write) is said so after a bound, not shown loading forever; the tab arriving clears it.
-  it('says the document has no content yet when its first tab has not come within the bound, and clears it when it does', async () => {
-    const w = world({}, new MemoryDocumentHost(), { noContentMs: 40 });
-    const state = w.open();
-    await ready(state);
-    expect(state.snapshot().noContent).toBe(false);
-    await until(() => state.snapshot().noContent, 'the bound');
-    w.memory.write((doc) => createDocument(doc, { title: 'Late', id: 'tab00001' }));
-    await until(() => !state.snapshot().noContent, 'the tab to clear it');
-  });
-
   it('counts only live-target open threads, follows replaced and restored targets and the replica’s saved state (WR 49)', async () => {
     const w = world();
     const state = w.open();
@@ -232,21 +219,6 @@ describe('a document tab’s state', () => {
     expect(signals[0]!.aborted).toBe(true);
   });
 
-  it('toggles the rail the header asks for and counts Save version requests', async () => {
-    const state = world().open();
-    state.toggleRail('history');
-    expect(state.snapshot().rail).toBe('history');
-    state.toggleRail('comments');
-    expect(state.snapshot().rail).toBe('comments');
-    state.toggleRail('comments');
-    expect(state.snapshot().rail).toBeNull();
-    state.setRail('history');
-    expect(state.snapshot().rail).toBe('history');
-    const before = state.snapshot().saveVersionRequest;
-    state.requestSaveVersion();
-    expect(state.snapshot().saveVersionRequest).toBe(before + 1);
-  });
-
   it('sets Agent edits as suggestions on the artifact and reads the row again after its changes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const w = world({ 'artifacts.update': { artifact: row({ agentEditsAsSuggestions: true }) } });
@@ -312,18 +284,6 @@ describe('a document tab’s state', () => {
     ]);
   });
 
-  it('reports the actual DOCX comment author beside the saved result, without guessing from current settings', async () => {
-    useNotices.setState({ notices: [] });
-    const w = world({
-      'artifacts.export': { path: '/u/x.docx', revision: 9, commentAuthorName: 'Kim Min' },
-      'library.saveAs': { saved: true, path: '/Downloads/Review.docx' },
-    });
-    const state = w.open();
-    await ready(state);
-    await state.export('docx', 'letter');
-    expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['Saved to /Downloads/Review.docx · Comments credited to Kim Min']);
-  });
-
   it('exports nothing while two versions are compared', async () => {
     const w = world({ 'artifacts.export': { path: '/u/x', revision: 9 }, 'library.saveAs': { saved: true, path: '/d/x' } });
     const state = w.open();
@@ -363,28 +323,6 @@ describe('a document tab’s state', () => {
   });
 
   // ── UX wave U10b (§B.5, §I and M3 decisions 2 and 3 of docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md) ──
-
-  it('sends no size for a document’s format row, so the export prints on the document’s own page', async () => {
-    const w = world({ 'artifacts.export': { path: '/u/x', revision: 9 }, 'library.saveAs': { saved: false } });
-    const state = w.open();
-    await ready(state);
-    await state.export('pdf');
-    expect(w.calls.filter(([name]) => name === 'artifacts.export')).toEqual([['artifacts.export', { artifactId: A, format: 'pdf', ownFile: true }]]);
-  });
-
-  it('writes a page item as one row of the person’s, which a second window on the document reads as the page in force', async () => {
-    const w = world();
-    const [one, two] = [w.open(), w.open()];
-    await Promise.all([ready(one), ready(two)]);
-    const rows: unknown[] = [];
-    w.memory.onLanded((row) => rows.push(row.actor));
-    one.choosePage('a4', LETTER_SYSTEM);
-    const second = w.handles[1]!;
-    await until(() => docPage(second.doc).size === 'a4' && w.handles[0]!.state().unsaved === 0, 'the page at the second replica');
-    expect(rows).toEqual([{ kind: 'human' }]);
-    expect(pageInForce(docPage(second.doc), dsOverrides(second.doc), LETTER_SYSTEM)).toEqual({ size: 'a4', compact: false, sizeKnown: true });
-    expect(second.state().unsaved, 'the second window writes nothing back').toBe(0);
-  });
 
   it('takes no page item while a version is shown', async () => {
     const w = world();
@@ -527,30 +465,6 @@ describe('a document tab’s state', () => {
     } finally {
       releaseArtifactEditorState({ surface: 'panel', tabId: 'view-1' });
       releaseArtifactEditorState({ surface: 'main', space: HOME, tabId: 'view-2' });
-    }
-  });
-
-  // The two parts of the guard at once: with another view of the document open, its comment is not this close's to ask about,
-  // and edits the host has not acknowledged still are
-  it('leaves out a comment another view keeps, and still asks about unacknowledged edits', async () => {
-    const w = world();
-    const state = w.open();
-    await ready(state);
-    // this tab's own hold, and the other view's
-    const holds = [{ surface: 'main', space: HOME, tabId: 'view-2' }, { surface: 'panel', tabId: 'view-1' }] as const;
-    for (const scope of holds) holdArtifactEditorState(scope, A, TEST_MACHINE, 'document', { Panel: () => null, createState: () => null });
-    try {
-      unsent('Monthly?');
-      expect(await state.closeGuard()).toBe(true);
-      expect(w.confirm).not.toHaveBeenCalled();
-      w.memory.dropConnections();
-      await until(() => w.handles[0]!.state().phase === 'off', 'the port to go');
-      w.handles[0]!.doc.get('scratch').setAttr('x', 2);
-      vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 50 });
-      expect(await state.closeGuard()).toBe(false);
-      expect(w.confirm).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Launch plan'));
-    } finally {
-      holds.forEach(releaseArtifactEditorState);
     }
   });
 

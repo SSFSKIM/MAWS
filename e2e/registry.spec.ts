@@ -4,8 +4,7 @@
 // off, with a removal held for it. The case asserts that the project with no folder here is a row naming its machines;
 // that the missing, the offline and the replaced location each read as §J.3 says (the row's line, the hover card); that
 // Add project on `studio-mini` sends `session.projects.addFolder` there with the project chosen; and that the held
-// removal is listed under Hidden projects… and cancelled from there. The row, both cards, the sheet and the list are
-// attached as PNGs for the architect's look.
+// removal is listed under Hidden projects… and cancelled from there.
 //
 // The org is seeded where no real one holds it at once: under MAWS_E2E=1 a harness build's main answers `org.status`,
 // `org.view`, `org.rows`, `machines.list` and `org.projects` from a file the schemas admit, answers the project acts
@@ -195,7 +194,6 @@ test('registry: a project with no folder here is a row naming its machines; miss
       const app = projectRow(page, APP_NAME);
       await expect(app.locator('[data-row-machines]')).toHaveText(REGISTRY.machines([LOCAL_NAME, STUDIO_NAME]));
       await expect(sidebar.locator('[data-kind="project"]').filter({ hasText: APP_NAME })).toHaveCount(1); // two folders, one row
-      await test.info().attach('registry-rows', { body: await sidebar.screenshot(), contentType: 'image/png' });
 
       // The missing location: its words, Locate… and Remove.
       let card = await cardOf(page, APP_NAME);
@@ -205,7 +203,6 @@ test('registry: a project with no folder here is a row naming its machines; miss
       await expect(missing.getByRole('button', { name: REGISTRY.locate, exact: true })).toBeVisible();
       await expect(missing.getByRole('button', { name: REGISTRY.remove, exact: true })).toBeVisible();
       await expect(card.locator(`[data-location="${local}/${PROJECT_ID}"] [data-location-words]`)).toHaveCount(0); // there: no state
-      await test.info().attach('registry-card-missing', { body: await page.screenshot(), contentType: 'image/png' });
 
       // The replaced location (Use this folder and Remove), the offline one (since when), and the removal held for it.
       card = await cardOf(page, SCRAPE_NAME);
@@ -220,7 +217,6 @@ test('registry: a project with no folder here is a row naming its machines; miss
       await expect(offline.locator('[data-location-words]')).toHaveText(new RegExp(`^${REGISTRY.offlineSince('')}\\S`));
       await expect(offline.getByRole('button')).toHaveCount(0); // a machine that is off: nothing to do there now
       await expect(card.locator(`[data-held-removal="${HELD}"]`)).toContainText(REGISTRY.pending(FARM_NAME));
-      await test.info().attach('registry-card-replaced-offline', { body: await page.screenshot(), contentType: 'image/png' });
       await page.mouse.move(900, 400);
       await expect(card).toHaveCount(0);
 
@@ -235,7 +231,6 @@ test('registry: a project with no folder here is a row naming its machines; miss
       await sheet.getByPlaceholder(REGISTRY.folderPlaceholder).fill(NEW_FOLDER);
       await sheet.getByRole('combobox', { name: REGISTRY.project, exact: true }).selectOption({ label: SCRAPE_NAME });
       await expect(sheet.locator('[data-registry-notice]')).toHaveCount(0); // a machine that serves the acts; no folder above it decides
-      await test.info().attach('registry-add-project', { body: await page.screenshot(), contentType: 'image/png' });
       await sheet.getByRole('button', { name: REGISTRY.add, exact: true }).click();
       await expect(sheet).toHaveCount(0);
       await expect.poll(() => logged(log).filter((act) => act.name === 'session.projects.addFolder')).toEqual([{ name: 'session.projects.addFolder', machine: STUDIO, input: { directory: NEW_FOLDER, into: SCRAPE } }]);
@@ -245,7 +240,6 @@ test('registry: a project with no folder here is a row naming its machines; miss
       const hidden = page.getByRole('dialog', { name: 'Hidden projects', exact: true });
       const pending = hidden.getByRole('region', { name: REGISTRY.pendingTitle, exact: true });
       await expect(pending.locator(`[data-held-removal="${HELD}"]`)).toContainText(REGISTRY.pending(FARM_NAME));
-      await test.info().attach('registry-pending-removal', { body: await page.screenshot(), contentType: 'image/png' });
       await pending.locator(`[data-held-removal="${HELD}"]`).getByRole('button', { name: REGISTRY.cancel, exact: true }).click();
       await expect(pending).toHaveCount(0);
       expect(logged(log).filter((act) => act.name === 'org.removals.cancel')).toEqual([{ name: 'org.removals.cancel', input: { id: HELD } }]);

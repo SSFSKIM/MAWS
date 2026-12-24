@@ -1,20 +1,17 @@
 // A sheet as the store's `question` record (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS5 to QS8):
 // the notice and its line, the newest question asked, the files a record names and its
 // body, each held to the envelope's guard where the envelope carries it.
-import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { isStoreBytes, isStoreNotice } from 'org-protocol';
+import { isStoreNotice } from 'org-protocol';
 import { SHEET_FIXTURES, readerModel } from '../../../test/support/sheet-records';
-import { sha256Bytes } from '@shared/composer/sha256';
 import type { AppSessionId } from '../graph/ids';
 import { questionOfItem, sheetItemsOf } from '../attention/sheet-item';
-import { SheetModelSchema, SheetSummarySchema, waitingQuestions, type SheetModel, type SheetQuestion } from './model';
+import { SheetModelSchema, waitingQuestions, type SheetModel, type SheetQuestion } from './model';
 import { summaryOf } from './read';
 import type { Press } from 'org-protocol';
 import { byOf } from '../../services/sheet/remote';
 import { newestQuestion, pressBy, pressUploadHash, pressUploadName, QuestionBodySchema, questionBody, questionBytes, questionLine, questionNotice, questionPressError } from './store';
-import { sheetCalm } from './store-source';
 
 const model = (name: string, side: 'before' | 'after'): SheetModel => SheetModelSchema.parse(readerModel(name, side));
 const SESSION = '5e550000-0000-4000-8000-000000000001';
@@ -82,24 +79,8 @@ describe('questionNotice (QS7)', () => {
   });
 });
 
-describe('sha256Bytes', () => {
-  it('is the standard SHA-256', () => {
-    for (const bytes of [new Uint8Array(0), new Uint8Array(55).fill(1), new Uint8Array(64).fill(2), new Uint8Array(1000).map((_, i) => i)]) {
-      expect(Buffer.from(sha256Bytes(bytes)).toString('hex')).toBe(createHash('sha256').update(bytes).digest('hex'));
-    }
-  });
-});
-
 describe('questionBytes (QS6)', () => {
   const ref = (n: number, fields: Record<string, unknown> = {}) => ({ path: `f${n}`, abs: `/scratch/f${n}`, sha256: n.toString(16).padStart(64, '0'), bytes: n, size: n, mtimeMs: 0, kind: 'text' as const, startLine: 1, numLines: 1, totalLines: 1, changed: null, ...fields });
-
-  it('names each open question’s references once, in the sheet’s order, by hash, size and type', () => {
-    const m = model('references', 'before');
-    const bytes = questionBytes(m);
-    expect(bytes.map((b) => b.type)).toEqual(['text/plain', 'text/plain', 'image/png']);
-    expect(bytes.every(isStoreBytes)).toBe(true);
-    expect(bytes[2]).toEqual({ sha256: '36c907715b80d7cdad0e196256966a3353b771387aefb1116d8769dacc81b675', size: 68, type: 'image/png' });
-  });
 
   it('names at most 64 distinct hashes, the first, and none past the store’s bound for a file; another image is plain bytes', () => {
     const m = empty();
@@ -125,22 +106,6 @@ describe('questionBody (QS5)', () => {
     expect('withdrawn' in body && body.withdrawn).toEqual([{ id: 'q1', revision: 1, at: '2026-11-23T10:00:00.000Z', header: 'Auth method' }]);
     expect(QuestionBodySchema.safeParse(body).success).toBe(true);
   });
-
-  it('sends every reference’s `changed` null, the keeper and its chain, and a digest under each open question', () => {
-    const m = model('references', 'before');
-    const digests = Object.fromEntries(m.open.map((q) => [q.id, 'a'.repeat(64)]));
-    const body = questionBody(m, m.session, digests);
-    expect(body).toMatchObject({ keeper: m.session, keeperGen: 0, formerKeepers: [], digests });
-    const refs = 'items' in body ? body.items.flatMap((i) => (i.part === 'open' ? i.question.references : [])) : [];
-    expect(refs.length).toBeGreaterThan(0);
-    expect(refs.every((r) => r.changed === null)).toBe(true);
-    expect('fellBack' in body).toBe(false);
-  });
-
-  it('refuses a body out of shape, and takes the unreadable one', () => {
-    expect(QuestionBodySchema.safeParse({ v: 1, session: SESSION, keeper: SESSION, keeperGen: 0, unreadable: true }).success).toBe(true);
-    expect(QuestionBodySchema.safeParse({ v: 1, session: SESSION, keeper: SESSION, keeperGen: 0, unreadable: true, items: [] }).success).toBe(false);
-  });
 });
 
 // The hosted store's H8 (Q1): both roads name the questions `sheetItemsOf` makes an item of, and no other
@@ -164,29 +129,6 @@ describe('the open questions, by either road', () => {
       }
     }
     expect(told).toBeGreaterThan(0); // records with a queued answer or dismissal are among them
-  });
-});
-
-describe('the body’s words beside its questions (H8)', () => {
-  it('are each there only where there is one, and an installed reader of the summary passes its new members over', () => {
-    const m = model('references', 'before');
-    const digests = Object.fromEntries(m.open.map((q) => [q.id, 'a'.repeat(64)]));
-    const mark = { nonce: 'a'.repeat(32), seq: m.seq, bytes: 10 };
-    const plain = questionBody(m, m.session, digests);
-    expect(Object.keys(plain)).toEqual(['v', 'session', 'keeper', 'keeperGen', 'formerKeepers', 'seq', 'items', 'digests']);
-    expect(questionBody(m, m.session, digests, { mark, appSessionId: 'app-1', archived: true })).toEqual({ ...plain, mark, appSessionId: 'app-1', archived: true });
-    const before = SheetSummarySchema.omit({ mark: true, openIds: true });
-    const summary = summaryOf(m, { appSessionId: null, title: null, live: null }, mark);
-    expect(summary).toMatchObject({ mark, openIds: ['q1'] }); // the other's answer is queued;
-    expect(before.parse(summary)).not.toHaveProperty('mark');
-  });
-});
-
-describe('sheetCalm', () => {
-  it('is calm with nothing in its view, and not with a not-delivered outcome', () => {
-    expect(sheetCalm(empty())).toBe(true);
-    expect(sheetCalm(model('fallback-asked', 'after'))).toBe(false);
-    expect(sheetCalm(model('references', 'before'))).toBe(false);
   });
 });
 

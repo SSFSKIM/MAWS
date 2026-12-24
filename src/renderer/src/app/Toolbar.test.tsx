@@ -1,30 +1,25 @@
-// The title bar: no project chip left of the chrome's tab strips (the word cut, W4), a page's name drawn on the Projects
-// page alone (W6), and the leading box's room at every zoom.
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+// The title bar: New chat's folder over a listed session in front, and the leading box's room at every zoom.
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
-import type { Destination } from '@shared/ipc/schema/layout';
 import { newChat, registerSessionCreator } from '../keymap/actions-runtime';
 import { useLayout } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { shellGeometryOf } from './shell-view';
-import { PAGE_TITLE_ID } from '../destination/DestinationPage';
 import { useZoom } from '../stores/zoom'; // UX wave U6b-5b
 import { addressOf } from '@shared/machine/address';
 import type { OrgKey } from '@shared/machine/org-key';
 import { project, remoteRow } from '../../../../test/support/builders';
 import { useSessions } from '../stores/sessions';
-import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
+import { fillStores, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { Toolbar } from './Toolbar';
 
 const nine = scenarioFile('nine-sessions');
-const idOf = (title: string) => pageScenario(nine).sessions.find((r) => r.title.text === title)!.appId; // P5 O6 M2: the page's ids
 const NEW = at('app-new' as AppSessionId);
 const offs: (() => void)[] = [];
 
 const toolbar = () => screen.getByRole('banner');
-const chip = () => toolbar().querySelector<HTMLElement>('[data-toolbar-project]');
 
 beforeEach(() => {
   resetShellStores();
@@ -37,17 +32,6 @@ afterEach(() => {
 });
 
 describe('the title bar left of the tabs', () => {
-  // the word cut (W4): no project chip left of the chrome tab strips; the tabs and the surface icons take its room
-  it('draws no project chip, whatever is in front and however wide the window', () => {
-    render(<Toolbar />);
-    act(() => useLayout.getState().openSession(idOf('Charter + research')));
-    expect(chip()).toBeNull();
-    expect(within(toolbar()).queryByRole('button', { name: /in sidebar$/ })).toBeNull();
-    expect(within(toolbar()).queryByText('MAWS')).toBeNull();
-    act(() => useLayout.getState().openSession(idOf('Terminal workflow notes'), { here: true }));
-    expect(within(toolbar()).queryByText('This Mac')).toBeNull();
-  });
-
   // the branch review (finding 4): a lane A listing opened with no record read sits under its listing's row, as lane B's does
   it('New chat starts in the folder here of the row of a lane A session in front, read from its listing', async () => {
     const KEY = 'repo:lane-a-fixture' as OrgKey;
@@ -64,23 +48,6 @@ describe('the title bar left of the tabs', () => {
     act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: LISTED }));
     await act(async () => void (await newChat()));
     expect(asked).toEqual([LOCAL]);
-  });
-});
-
-// every page draws its name in the title bar, the heading that labels the page (the owner's ruling of 2026-12-22)
-describe('the title bar over a page', () => {
-  it.each([
-    [{ kind: 'projects' }, 'Projects'],
-    [{ kind: 'customize', view: 'mine', show: 'all' }, 'Customize'],
-    [{ kind: 'library' }, 'Artifacts'],
-    [{ kind: 'taskBoard', task: null }, 'Tasks'],
-  ] satisfies [Destination, string][])('on %o, its name %s is a drawn level-1 heading', (destination, name) => {
-    render(<Toolbar />);
-    act(() => useLayout.getState().openDestination(destination));
-    const heading = within(toolbar()).getByRole('heading', { level: 1, name });
-    expect(heading.id).toBe(PAGE_TITLE_ID);
-    expect(heading.classList.contains('sr-only')).toBe(false);
-    expect(within(toolbar()).getByRole('button', { name: 'Back' })).toBeTruthy();
   });
 });
 

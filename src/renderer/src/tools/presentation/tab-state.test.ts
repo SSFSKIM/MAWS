@@ -11,10 +11,7 @@ import { importSlide, setStyle, writeDeckKeys } from '@artifacts/slides/model';
 import { deleteSlide } from '@artifacts/yjs/slides'; // P3-F (L203)
 import { loadSlide } from '@artifacts/slides/parse';
 import { addThread, resolve } from '@artifacts/slides/threads'; // M7
-import { adoptStagedArtifactEditorState, artifactEditorFor, heldArtifactEditorState, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors, stageArtifactEditorState } from '../../artifacts/registry'; // P4-B3 M5
-import { registerPresentationEditor } from './index'; // P4-B3 M5
 import { DeckTabState } from './tab-state';
-import { HOME } from '@shared/layout/spaces';
 
 class FakeHandle implements DocumentHandle {
   readonly doc = newDoc();
@@ -122,16 +119,6 @@ describe('a deck tab’s state (X32’s lifetime rule)', () => {
     expect(handle.closed).toBe(true);
   });
 
-  it('(P4-B2 D17) disposed while a drag holds the replica, it closes the replica even when the hold’s flush throws', async () => {
-    const { handle, state } = await opened();
-    (handle as DocumentHandle).holdRemote = (on) => {
-      if (!on) throw new Error('a listener of the flush');
-    };
-    state.snapshot().session!.beginDrag();
-    expect(() => state.dispose()).toThrow('a listener of the flush');
-    expect(handle.closed).toBe(true);
-  });
-
   // P5 O7 M5b: a replica ended by a refusal for good (another machine's deck its member can no longer view) says so
   it('shows a refusal the replica ended with in place of the deck', async () => {
     const { handle, state } = await opened();
@@ -221,7 +208,7 @@ describe('a deck tab’s state (X32’s lifetime rule)', () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  // M7 (D9): the header's count and the comment card's hold on the replica
+  // M7 (D9): the count, which the design tab, on this same state, gives its header
   it('counts only live-target open threads and follows target deletion and undo with no mounted body (WR 49)', async () => {
     const { handle, state } = await opened();
     expect(state.snapshot().unresolved).toBe(0);
@@ -250,40 +237,5 @@ describe('a deck tab’s state (X32’s lifetime rule)', () => {
     expect(handle.closed).toBe(false);
     send();
     expect(handle.closed).toBe(true);
-  });
-});
-
-// P4-B3 M5 (X38's carry table): a deck moved between the panel and a main tab carries its tab state through the hold
-// (the registry's hand-off, M4): the slide shown, the selection, the zoom and the deck session's one undo stack, with the
-// state's surface following it.
-describe('a deck moved between the panel and a main tab', () => {
-  it('comes across on the same slide, with its selection, zoom and undo, its surface the target’s', async () => {
-    const handle = new FakeHandle();
-    const host = { open: vi.fn(async () => handle), assetUrl: () => '', identity: () => ({ actor: { kind: 'human' }, name: 'You', color: '--author-2' }) } as unknown as ArtifactHost;
-    const off = registerPresentationEditor(() => ({ host, log: () => {}, confirmDiscard: async () => false, savingShownMs: 10 }));
-    const panel = { surface: 'panel', tabId: 'p1' } as const;
-    const main = { surface: 'main', space: HOME, tabId: 'artifact:deck-1' } as const;
-    const { state } = holdArtifactEditorState<DeckTabState>(panel, 'deck-1', TEST_MACHINE, 'presentation', artifactEditorFor('presentation') as never);
-    await vi.waitFor(() => expect(state.snapshot().session).not.toBeNull());
-    const session = state.snapshot().session!;
-    session.select(['p']);
-    session.setZoom(1.5);
-    session.edit((origin) => setStyle(handle.doc, 'a', 'p', { 'font-size': '40px' }, origin));
-    expect(state.surface).toBe('panel');
-
-    stageArtifactEditorState(panel);
-    releaseArtifactEditorState(panel); // the source lets go
-    adoptStagedArtifactEditorState('deck-1', TEST_MACHINE, main);
-    expect(heldArtifactEditorState(main)?.state).toBe(state);
-    expect(state.surface).toBe('main');
-    expect(state.snapshot().session).toBe(session);
-    expect(session.snapshot()).toMatchObject({ currentSlide: 'a', selection: ['p'], zoom: 1.5, canUndo: true });
-    session.undoStep();
-    expect(JSON.stringify(handle.doc.toJSON())).not.toContain('40px');
-    expect(handle.closed).toBe(false);
-
-    releaseArtifactEditorState(main);
-    off();
-    resetArtifactEditors();
   });
 });

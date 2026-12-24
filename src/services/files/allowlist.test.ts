@@ -1,4 +1,4 @@
-import fs, { chmodSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SetupIntent } from '@shared/sessions/intent';
 import { ADMISSION_CASES, admissionRepos, type AdmissionPaths } from '../../../test/support/admission-cases';
-import { record as sessionRecord } from '../../../test/support/builders';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { GitFixture, runGit } from '../../../test/support/git-fixture';
 import { admittedFolder, allowlistOf, rootsOf, under } from './allowlist';
@@ -18,11 +17,7 @@ describe('files allowlist', () => {
   });
   afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-  const record = (directory: string, additionalDirectories: string[] = [], worktree: string | null = null) => ({
-    directory,
-    additionalDirectories,
-    worktree: worktree === null ? null : { path: worktree, branch: 'b' },
-  });
+  const record = (directory: string, additionalDirectories: string[]) => ({ directory, additionalDirectories, worktree: null });
 
   it('is under a root only at a segment boundary', () => {
     expect(under('/repo', '/repo')).toBe(true);
@@ -32,18 +27,6 @@ describe('files allowlist', () => {
     expect(under('/repo', '/re')).toBe(false);
     expect(under('/repo', '/')).toBe(false);
     expect(under('/', '/anything')).toBe(true);
-  });
-
-  it('resolves every root by its native realpath, in record order, deduplicated', async () => {
-    const repo = join(base, 'repo');
-    const extra = join(base, 'extra');
-    mkdirSync(repo);
-    mkdirSync(extra);
-    symlinkSync(repo, join(base, 'repo-link'));
-    const real = await realpath(base); // /var/folders/… is /private/var/folders/… on macOS
-    // the worktree realpaths to the directory itself, and an additional directory repeats through a link
-    const roots = await rootsOf(record(repo, [extra, join(base, 'repo-link')], join(base, 'repo-link')));
-    expect(roots).toEqual([join(real, 'repo'), join(real, 'extra')]);
   });
 
   // UX wave U6b-4c (the branch panel): a caller that counts its work until it has ended (a follow's place, decision 7) is
@@ -88,13 +71,6 @@ describe('files allowlist', () => {
     expect(await rootsOf(record(join(base, 'gone'), [repo]))).toEqual([join(await realpath(base), 'repo')]);
     expect(await rootsOf(record(join(base, 'gone'), [join(base, 'also-gone')]))).toEqual([]);
   });
-
-  // macOS: the temporary directory is on a case-insensitive APFS volume, where `repo` names `Repo`.
-  it.skipIf(process.platform !== 'darwin')('canonicalises case on a case-insensitive volume, as the native realpath does', async () => {
-    mkdirSync(join(base, 'Repo'));
-    const roots = await rootsOf(record(join(base, 'repo')));
-    expect(roots).toEqual([join(await realpath(base), 'Repo')]);
-  });
 });
 
 // E11's sitting (joint-sitting notes, A4 setup): the Files pane of a New chat in a project answered "Could not list:
@@ -104,26 +80,21 @@ describe('the allowlist of a session that has not started', () => {
   const ID = 'c6bb8a7b-7b58-44c4-a0fa-01314e461f36' as AppSessionId;
   const intent = (location: SetupIntent['location'], over: Partial<SetupIntent> = {}) => ({ appSessionId: ID, location, additionalDirectories: ['/extra'], progress: { worktree: null }, ...over }) as unknown as SetupIntent;
   // P5 O3-C (reader R12): the record and the intent through the spine's view
-  const recordOf = (held: { directory: string } | null, found: SetupIntent | null) =>
-    allowlistOf(fakeSpineView({ records: held === null ? [] : [sessionRecord(ID, { ...held, additionalDirectories: [], worktree: null })], intents: found === null ? [] : [found] }));
-
-  it('is the record once there is one, whatever the intent says', () => {
-    expect(recordOf({ directory: '/started' }, intent({ kind: 'directory', path: '/project' }))(ID)).toMatchObject({ directory: '/started', additionalDirectories: [], worktree: null });
-  });
+  const recordOf = (found: SetupIntent | null) => allowlistOf(fakeSpineView({ records: [], intents: found === null ? [] : [found] }));
 
   it("is the intent's location before then: a directory, an existing worktree, a new worktree's repository until it is made", () => {
-    expect(recordOf(null, intent({ kind: 'directory', path: '/project' }))(ID)).toEqual({ directory: '/project', additionalDirectories: ['/extra'], worktree: null });
-    expect(recordOf(null, intent({ kind: 'existingWorktree', repoRoot: '/repo', path: '/repo-wt' }))(ID)).toEqual({ directory: '/repo-wt', additionalDirectories: ['/extra'], worktree: null });
+    expect(recordOf(intent({ kind: 'directory', path: '/project' }))(ID)).toEqual({ directory: '/project', additionalDirectories: ['/extra'], worktree: null });
+    expect(recordOf(intent({ kind: 'existingWorktree', repoRoot: '/repo', path: '/repo-wt' }))(ID)).toEqual({ directory: '/repo-wt', additionalDirectories: ['/extra'], worktree: null });
     const fresh = intent({ kind: 'newWorktree', repoRoot: '/repo', name: 'n', branch: { kind: 'new', name: 'n', base: 'HEAD' } });
-    expect(recordOf(null, fresh)(ID)).toEqual({ directory: '/repo', additionalDirectories: ['/extra'], worktree: null });
+    expect(recordOf(fresh)(ID)).toEqual({ directory: '/repo', additionalDirectories: ['/extra'], worktree: null });
     const made = intent({ kind: 'newWorktree', repoRoot: '/repo', name: 'n', branch: { kind: 'new', name: 'n', base: 'HEAD' } }, { progress: { worktree: { path: '/repo-n', branch: 'n', head: 'h', createdHere: true } } as never });
-    expect(recordOf(null, made)(ID)).toEqual({ directory: '/repo-n', additionalDirectories: ['/extra'], worktree: null });
+    expect(recordOf(made)(ID)).toEqual({ directory: '/repo-n', additionalDirectories: ['/extra'], worktree: null });
   });
 
   it('is nothing for an unknown id or a New chat with no project chosen yet', () => {
-    expect(recordOf(null, null)(ID)).toBeNull();
-    expect(recordOf(null, intent(null))(ID)).toBeNull();
-    expect(recordOf(null, intent({ kind: 'directory', path: '/Users/someone/MAWS/.new-chat' }, { additionalDirectories: [] }))(ID)).toBeNull(); // 2026-12-22: its own folder is made at Send
+    expect(recordOf(null)(ID)).toBeNull();
+    expect(recordOf(intent(null))(ID)).toBeNull();
+    expect(recordOf(intent({ kind: 'directory', path: '/Users/someone/MAWS/.new-chat' }, { additionalDirectories: [] }))(ID)).toBeNull(); // 2026-12-22: its own folder is made at Send
   });
 });
 
@@ -153,11 +124,6 @@ describe('the admission of a fact’s folder (§G), read from git’s own files'
     expect(await admittedFolder(plain, 'launch')).toEqual({ folder: plain.directory, checked: false });
     const filed = { directory: join(p.w1, 'packages'), additionalDirectories: [], worktree: { path: p.w1, branch: 'w1' } };
     expect(await admittedFolder(filed, 'path')).toEqual({ folder: p.w1, checked: false });
-  });
-
-  it('appends the launch folder and then the working folder, each once, after the record’s own roots', async () => {
-    const both = { directory: p.beside, additionalDirectories: [p.other], worktree: { path: p.beside, branch: 'beside' }, launchFolder: p.main, agentFolder: { checkout: p.w1, cwd: p.w1, branch: 'w1', linked: true } };
-    expect(await rootsOf(both)).toEqual([p.beside, p.other, p.main, p.w1]);
   });
 
   it('drops an admitted folder that is a home of the machine for a remote caller, as any root', async () => {

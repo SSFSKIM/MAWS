@@ -1,12 +1,10 @@
-// The library's actions (the P3-L execution document, M3): each a write through A's `artifacts.*` and `spaces.*`, whose
-// answer carries the store's refusal read by `artifactRefusalOf`; the library changes only when main's index does (no
-// optimistic edit); opening an artifact reveals the main area and opens, or activates, its one tab.
+// The library's actions (the P3-L execution document, M3): opening an artifact reveals the main area and opens, or
+// activates, its one tab. The writes are `Library.test.tsx`'s.
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS, tabId } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
-import { ARTIFACTS_TOOL_ID } from '@shared/maws/panes';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { artifactMachineOf, resetArtifactMachines } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
@@ -14,61 +12,15 @@ import { surfaceTabs } from '../panel/surface-model';
 import { useLayout } from '../stores/layout';
 import { activeTab, allTabs } from '../stores/layout-model';
 import { HOME, spaceKeyOf, type SpaceKey } from '../stores/spaces';
-import { fail, installFakeMain, ok } from '../test-support/code';
+import { installFakeMain, ok } from '../test-support/code';
 import { resetShellStores } from '../test-support/shell-stores';
-import { resetOpenRequests, takeOpenRequest, useOpenRequest } from '../tools/artifacts/viewers/requests';
-import {
-  createArtifact, createSpace, deleteArtifact, deleteSpace, duplicateArtifact, linkSpaceDirectory, markArtifactViewed, moveArtifactToSpace, openArtifactTab,
-  renameArtifact, renameSpace, setArtifactPinned, showOpenArtifactTab,
-} from './actions';
+import { resetOpenRequests, useOpenRequest } from '../tools/artifacts/viewers/requests';
+import { openArtifactTab, showOpenArtifactTab } from './actions';
 
 const A = '00000000-0000-4000-8000-000000000001';
-const S = '00000000-0000-4000-8000-000000000101';
 const artifact = { id: A, kind: 'document', title: 'Notes', createdBy: { kind: 'human' }, createdAt: 1, updatedAt: 1, lastViewedAt: null, pinned: false, agentEditsAsSuggestions: false, revision: 0 };
-const space = { id: S, name: 'Research', createdAt: 1 };
 
 beforeEach(() => resetShellStores());
-
-describe('the library’s writes', () => {
-  it('each asks its command and answers its value', async () => {
-    const main = installFakeMain((name) => (name.startsWith('spaces.') && name !== 'spaces.delete' ? ok({ space }) : name === 'artifacts.delete' || name === 'artifacts.markViewed' || name === 'spaces.delete' ? ok() : ok({ artifact })));
-    expect(await createArtifact({ kind: 'document', title: 'Untitled document', spaceId: S })).toEqual({ ok: true, value: artifact });
-    await renameArtifact(A, TEST_MACHINE, 'Notes');
-    await setArtifactPinned(A, TEST_MACHINE, true);
-    await moveArtifactToSpace(A, TEST_MACHINE, null);
-    await duplicateArtifact(A, TEST_MACHINE);
-    await deleteArtifact(A, TEST_MACHINE);
-    await markArtifactViewed(A, TEST_MACHINE);
-    expect(await createSpace('Research', '/repo')).toEqual({ ok: true, value: space });
-    await renameSpace(S, 'Reading');
-    await linkSpaceDirectory(S, null);
-    await deleteSpace(S);
-    expect(main.calls).toEqual([
-      { name: 'artifacts.create', input: { kind: 'document', title: 'Untitled document', spaceId: S } },
-      { name: 'artifacts.update', input: { artifactId: A, title: 'Notes' } },
-      { name: 'artifacts.update', input: { artifactId: A, pinned: true } },
-      { name: 'artifacts.update', input: { artifactId: A, spaceId: null } },
-      { name: 'artifacts.duplicate', input: { artifactId: A } },
-      { name: 'artifacts.delete', input: { artifactId: A } },
-      { name: 'artifacts.markViewed', input: { artifactId: A } },
-      { name: 'spaces.create', input: { name: 'Research', linkedDir: '/repo' } },
-      { name: 'spaces.update', input: { spaceId: S, name: 'Reading' } },
-      { name: 'spaces.update', input: { spaceId: S, linkedDir: null } },
-      { name: 'spaces.delete', input: { spaceId: S } },
-    ]);
-  });
-
-  it('a refusal the store names comes back read; any other failure comes back with no refusal', async () => {
-    installFakeMain((name) =>
-      name === 'artifacts.delete'
-        ? { ok: false, error: { code: 'invalid_input', message: 'in use', issues: { reason: 'designSystemInUse', data: { artifactIds: [A] } } } }
-        : fail('host unavailable'),
-    );
-    const refused = await deleteArtifact(A, TEST_MACHINE);
-    expect(refused).toMatchObject({ ok: false, refusal: { reason: 'designSystemInUse', data: { artifactIds: [A] } }, error: { message: 'in use' } });
-    expect(await renameArtifact(A, TEST_MACHINE, 'x')).toMatchObject({ ok: false, refusal: null, error: { message: 'host unavailable' } });
-  });
-});
 
 describe('opening an artifact', () => {
   it('opens its one tab in the current set, docking a maximized panel first; opening it again activates it', () => {
@@ -80,19 +32,6 @@ describe('opening an artifact', () => {
     openArtifactTab(A);
     expect(activeTab(useLayout.getState().main)?.id).toBe(`artifact:${TEST_MACHINE}:${A}`);
     expect(allTabs(useLayout.getState().main).filter((t) => t.kind === 'artifact')).toHaveLength(1);
-  });
-
-  // P4-B4: a place (a link's fragment) is asked of the main tab's editor, the latest version shown unless it names one; a
-  // plain open asks nothing of it (the tab keeps the version it shows)
-  it('asks the main tab’s editor for the place it names, at the latest; a plain open asks nothing', () => {
-    resetOpenRequests();
-    const asked = renderHook(() => useOpenRequest(A, TEST_MACHINE, { surface: 'main', space: HOME, tabId: tabId({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE }) }));
-    act(() => openArtifactTab(A));
-    expect(asked.result.current).toBeNull();
-    act(() => openArtifactTab(A, { block: 'b7' }));
-    expect(asked.result.current).toMatchObject({ artifactId: A, at: 'latest', location: { block: 'b7' } });
-    expect(takeOpenRequest(asked.result.current!.serial)).toBe(true);
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`artifact:${TEST_MACHINE}:${A}`);
   });
 
   // session tabs, 2026-12-22: one artifact may be open in several spaces, each tab an editor of its own
@@ -121,74 +60,6 @@ describe('showing the main tab that already shows an artifact', () => {
   const artifactTabOn = (machine: string) => `artifact:${machine}:${A}`;
   beforeEach(() => useLayout.getState().goTo(LOCAL_SESSION)); // the mention's session is shown, its tabs in its space
   afterEach(() => resetArtifactMachines());
-
-  it('with no such tab does nothing and answers false', () => {
-    useLayout.getState().openTab({ kind: 'diagnostics' });
-    const before = useLayout.getState().main;
-    expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(false);
-    expect(useLayout.getState().main).toBe(before);
-  });
-
-  it('brings a tab that is not in front forward, where it is', () => {
-    openArtifactTab(A);
-    useLayout.getState().openTab({ kind: 'diagnostics' });
-    expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(true);
-    expect(activeTab(useLayout.getState().main)?.id).toBe(artifactTabOn(TEST_MACHINE));
-    expect(allTabs(useLayout.getState().main).filter((t) => t.kind === 'artifact')).toHaveLength(1);
-  });
-
-  it('brings forward a tab in the other pane of a split, in that pane', () => {
-    openArtifactTab(A);
-    useLayout.getState().openTab({ kind: 'diagnostics' });
-    useLayout.getState().splitWithActive(); // the diagnostics tab moves to the second pane
-    useLayout.getState().focusPane(1);
-    expect(useLayout.getState().main.panes[0]!.tabs.map((t) => t.id)).toEqual([`session:${LOCAL_SESSION}`, artifactTabOn(TEST_MACHINE)]);
-    expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(true);
-    const main = useLayout.getState().main;
-    expect([main.focusedPane, main.panes[0]!.activeTabId, main.panes[1]!.tabs.map((t) => t.kind)]).toEqual([0, artifactTabOn(TEST_MACHINE), ['diagnostics']]);
-  });
-
-  it('shows the tab over a page open in place of the tabs, closing the page', () => {
-    openArtifactTab(A);
-    useLayout.getState().openDestination({ kind: 'library' });
-    expect(useLayout.getState().destination).not.toBeNull();
-    expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(true);
-    expect(useLayout.getState().destination).toBeNull();
-    expect(activeTab(useLayout.getState().main)?.id).toBe(artifactTabOn(TEST_MACHINE));
-  });
-
-  // The architect's ruling (Decision Log 9; decision 5 and A14.4 as revised): with the side column maximized or floating,
-  // showing the main tab docks the column so the tab can be seen, and nothing it shows changes: the same tool tab in
-  // front, on the same artifact's record, with the same pins and surfaces
-  it.each(['maximized', 'floating'] as const)('with the side column %s, shows the main tab, docks the column, and leaves what it shows as it was', (mode) => {
-    const SIDE_TAB = `${ARTIFACTS_TOOL_ID}:probe`;
-    const SHOWN = '00000000-0000-4000-8000-000000000002';
-    openArtifactTab(A);
-    // the session in front, whose transcript holds the mention, with its side column on another artifact's record: a
-    // column with nothing to show cannot stay maximized or floating (the store's surfaceRegions)
-    useLayout.getState().openTab({ kind: 'session', appSessionId: LOCAL_SESSION });
-    useLayout.getState().setPanelTabs(LOCAL_SESSION, { tabs: [{ id: SIDE_TAB, toolId: ARTIFACTS_TOOL_ID, pinned: false }], activeTabId: SIDE_TAB });
-    useLayout.getState().showSurfaceTab(LOCAL_SESSION, SIDE_TAB);
-    useLayout.getState().setPanelParams(SIDE_TAB, { target: SHOWN, machine: TEST_MACHINE });
-    useLayout.getState().setPanel({ [mode]: true });
-    expect(surfaceTabs(useLayout.getState(), LOCAL_SESSION).map((tab) => tab.id), 'the record is in view').toEqual([SIDE_TAB]);
-    const before = useLayout.getState();
-    expect(before.regions.panel[mode]).toBe(true);
-
-    expect(showOpenArtifactTab(LOCAL_SESSION, A)).toBe(true);
-    const after = useLayout.getState();
-    expect(activeTab(after.main)?.id, 'the main tab is selected').toBe(artifactTabOn(TEST_MACHINE));
-    expect(after.regions.panel, 'the column docks, its width and fold as they were').toEqual({ ...before.regions.panel, maximized: false, floating: false });
-    // what the column shows: the same objects, not only equal ones
-    expect(after.panelBySession).toBe(before.panelBySession);
-    expect(after.panelBySession.get(LOCAL_SESSION)?.tabs).toEqual([{ id: SIDE_TAB, toolId: ARTIFACTS_TOOL_ID, pinned: false }]);
-    expect(surfaceTabs(after, LOCAL_SESSION).map((tab) => tab.id), 'the record still in view').toEqual([SIDE_TAB]);
-    expect(after.panelParams).toBe(before.panelParams);
-    expect(after.panelParams[SIDE_TAB]).toEqual({ target: SHOWN, machine: TEST_MACHINE });
-    expect([after.panelPinned, after.panelActiveNoSession, after.panelSurfaces, after.panelGroups]).toEqual([before.panelPinned, before.panelActiveNoSession, before.panelSurfaces, before.panelGroups]);
-    expect(after.panelSurfaces).toBe(before.panelSurfaces);
-    expect(after.panelGroups).toBe(before.panelGroups);
-  });
 
   it('asks the tab’s editor for the place the link names; with none, asks nothing', () => {
     resetOpenRequests();

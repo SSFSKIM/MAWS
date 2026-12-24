@@ -113,7 +113,7 @@ const selectionOf = (appSessionId: AppSessionId | null): string | null =>
   appSessionId === null ? layout().panelActiveNoSession : (layout().panelBySession.get(appSessionId)?.activeTabId ?? null);
 
 // UX wave U8b: the upper (or only) group's tab in view; none while the column is hidden.
-export const selectedPanelTabId = (state: LayoutState = layout()): string | null => surfaceTabs(state, surfaceSession(state))[0]?.id ?? null;
+const selectedPanelTabId = (state: LayoutState = layout()): string | null => surfaceTabs(state, surfaceSession(state))[0]?.id ?? null;
 
 // C5's own test for which sessions keep a layout list (`ipc/events.ts`, the predicate handed to `hydrate`).
 const known = (appSessionId: AppSessionId): boolean =>

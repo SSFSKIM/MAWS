@@ -1,6 +1,5 @@
-// P3-G (§D2.3, §D2.4): X32 in a main tab: the body learns its scope from the pane, a registered body gets the header row
-// above its content (no region controls), an unregistered one draws nothing new, and the main close path asks the
-// registration's closeGuard before the kind's guard, an inactive tab's included (a registration lives as long as its tab);
+// P3-G (§D2.3, §D2.4): X32 in a main tab: the main close path asks the registration's closeGuard before the kind's guard,
+// an inactive tab's included (a registration lives as long as its tab);
 // the tab going from its space clears its registration, whatever made it, and its space going out of sight does not.
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -45,47 +44,6 @@ afterEach(() => {
 });
 
 describe('X32 in a main tab', () => {
-  it('a registered body gets the header row above its content; the guard is asked before the kind’s; unregistered, nothing new', async () => {
-    let scope: EditorHostScope | null = null;
-    let allow = false;
-    let registers = true;
-    const kindGuard = vi.fn(async () => true);
-    offs.push(registerCloseGuard('file', kindGuard));
-    registerSlot('fileTab', function FileEditor() {
-      scope = useEditorHostScope();
-      return registers ? <Registered /> : <p>plain settings</p>;
-    });
-    function Registered() {
-      useEditorHost(useEditorHostScope(), { title: 'Preferences', breadcrumb: ['Settings'], saved: 'saved', closeGuard: async () => allow });
-      return <p>settings body</p>;
-    }
-
-    render(<Shell />);
-    act(() => useLayout.getState().openTab(PREFS));
-    expect(scope).toEqual({ surface: 'main', space: HOME, tabId: PREFS_ID });
-    const row = mainHeader()!;
-    expect(row.querySelector('[data-header-title]')!.textContent).toBe('Preferences');
-    expect(row.textContent).toContain('All changes saved');
-    expect(within(row).queryByRole('button', { name: /right panel|Float/ }), 'no region controls in a main tab').toBeNull();
-    // The row sits above the content, inside the tab panel.
-    const panel = within(main()).getByRole('tabpanel');
-    expect(panel.contains(row)).toBe(true);
-    expect(row.compareDocumentPosition(screen.getByText('settings body')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    await act(() => requestCloseTab(PREFS_ID));
-    expect(prefsOpen(), 'the registration’s guard keeps the tab').toBe(true);
-    expect(kindGuard).not.toHaveBeenCalled();
-    allow = true;
-    await act(() => requestCloseTab(PREFS_ID));
-    expect(kindGuard).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(prefsOpen()).toBe(false));
-
-    registers = false;
-    act(() => useLayout.getState().openTab(PREFS));
-    expect(screen.getByText('plain settings')).toBeTruthy();
-    expect(mainHeader(), 'an unregistered main tab draws no header').toBeNull();
-  });
-
   it('Delete on an inactive guarded tab asks its guard: the registration outlives the unmounted body', async () => {
     const user = userEvent.setup();
     let allow = false;

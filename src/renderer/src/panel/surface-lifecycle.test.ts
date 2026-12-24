@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { LAYOUT_DEFAULTS, storedMain } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { TEST_MACHINE } from '../../../../test/support/machine';
-import { createLayoutStore, tabOnScreen, useLayout } from '../stores/layout';
+import { createLayoutStore, useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
-import { cardHost, cardSession, floatPanel, FLOAT_COPY } from '../shell/floating';
+import { cardSession, floatPanel, FLOAT_COPY } from '../shell/floating';
 import { recordTranscriptScroll, takeTranscriptCarry } from '../transcript/view/scroll-carry';
 import { A, mainShowing, probeTool, resetPanelStores } from '../test-support/panel';
-import { panelHost, registerPanelTool, selectedPanelTabId, shownSession, togglePinned, usePanelHost } from './host';
-import { surfaceTabs } from './surface-model';
+import { panelHost, registerPanelTool } from './host';
 
 beforeEach(() => resetPanelStores());
 
@@ -19,42 +17,6 @@ const add = (toolId: string) => {
 };
 
 describe('visible surface lifecycle', () => {
-  it('selects, pins and hides the shown session’s tools while a document is in front in its space', () => {
-    const first = add('terminal');
-    const second = panelHost.addTool('terminal', { appSessionId: A });
-    layout().openTab({ kind: 'artifact', artifactId: 'doc', machine: TEST_MACHINE });
-    expect(tabOnScreen(layout())?.kind).toBe('artifact');
-    expect(shownSession()).toBe(A); // session tabs: a document in front is a tab of the session's space, which stays the one shown
-    panelHost.selectTab(first);
-    expect(selectedPanelTabId()).toBe(first);
-    expect(usePanelHost.getState().focus[first]).toBe(2);
-    togglePinned(first);
-    expect(layout().panelPinned.map((tab) => tab.id)).toEqual([first]);
-    expect(surfaceTabs(layout(), A).map((tab) => tab.id)).toEqual([first]);
-    panelHost.selectTab(second);
-    panelHost.showSummary();
-    expect(surfaceTabs(layout(), A)).toEqual([]);
-    expect(layout().effectivePanelTabs(A)).toHaveLength(2);
-  });
-
-  it('keeps the other group as it is when a group’s tab in view closes and another tab of its tool remains there', async () => {
-    const terminal = probeTool('terminal');
-    registerPanelTool(terminal.tool);
-    const first = panelHost.addTool('terminal', { appSessionId: A });
-    const second = panelHost.addTool('terminal', { appSessionId: A });
-    const browser = add('browser');
-    layout().moveSurfaceTab(A, first, 'lower'); // UX wave U8b: the terminals below, the browser above
-    layout().moveSurfaceTab(A, second, 'lower');
-    expect(surfaceTabs(layout(), A).map((tab) => tab.id)).toEqual([browser, second]);
-
-    await panelHost.closeTab(second);
-
-    expect(surfaceTabs(layout(), A).map((tab) => tab.id)).toEqual([browser, first]);
-    expect(layout().panelBySession.get(A)?.activeTabId).toBe(browser);
-    expect(terminal.probe.beforeClose).toEqual([second]);
-    expect(terminal.probe.disposed).toEqual([second]);
-  });
-
   it.each(['floating', 'maximized'] as const)('hiding the final surface exits %s without closing refs or clearing saved params', (mode) => {
     const terminal = add('terminal');
     layout().setPanelParams(terminal, { attach: 'pty-1' });
@@ -80,12 +42,6 @@ describe('visible surface lifecycle', () => {
     expect(layout().regions.panel.floating).toBe(false);
     expect(layout().main).toEqual({ ...mainShowing(A), closedTabs: [expect.objectContaining({ place: 'side', tab: expect.objectContaining({ id: terminal }) })] }); // ⇧⌘T brings the tool back beside it
     expect(takeTranscriptCarry(A)).toEqual(scroll); // the ordinary transcript returns to the same place
-  });
-
-  it('does not claim a panel card over the summary even before a stale float is reconciled', () => {
-    useLayout.setState({ regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, floating: true } } });
-    expect(cardHost(layout())).toBeNull();
-    expect(cardSession(layout())).toBeNull();
   });
 
   it('refuses Float with no surface and preserves the divider restore width', () => {

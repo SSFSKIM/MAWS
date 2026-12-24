@@ -31,7 +31,7 @@ import { Markdown } from '../transcript/view/markdown/Markdown';
 import { BOARD_WORDS as W } from './copy';
 
 /** The most bytes of text the reader draws (N23); past it the reader offers the download alone. */
-export const COPY_SHOWN_MAX = 1024 * 1024;
+const COPY_SHOWN_MAX = 1024 * 1024;
 
 /** When a copy was made, as the board writes a time with its day (K60 to K64). */
 export const madeOf = (link: BoardLink): string => formatDayTime(Date.parse(link.at));

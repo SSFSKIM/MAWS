@@ -1,8 +1,8 @@
 // The Tasks page and its row over the tasks of the person's other Macs (docs/doperpowers/plans/2026-12-22-hosted-store-
 // h8-app.md, sections 3 to 5; Acceptance 6 to 8), as main tells a window of them: the window's store connected to a client
 // the test answers, the page over it and this Mac's own board, and the row beside it. Every press's fate here is of the
-// shapes the hub's contract admits (`isPressFate`); the same standings from a real hub and door are
-// test/endpoint/store-app.local.test.ts's.
+// shapes the hub's contract admits (`isPressFate`); a press waiting, handed and
+// applied from a real hub and door is test/endpoint/store-app.local.test.ts's.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isPressFate, type PressFate, type StoreRead } from 'org-protocol';

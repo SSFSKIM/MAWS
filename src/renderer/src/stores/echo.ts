@@ -9,13 +9,13 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { addressOf } from '@shared/machine/address';
 import { ipc } from '../ipc/client';
 
-export const DIAGNOSTICS_SESSION = addressOf(ipc.localMachine, 'diagnostics' as AppSessionId); // P5 O6 M2: the local machine's
+const DIAGNOSTICS_SESSION = addressOf(ipc.localMachine, 'diagnostics' as AppSessionId); // P5 O6 M2: the local machine's
 let runs = 0;
 
 export const ECHO_MARKER = 'MAWS_ECHO_OK';
 // The shell assembles the marker from two pieces, so the terminal's echo of the typed line never contains it and only
 // the command's own output can.
-export const ECHO_COMMAND = "printf 'MAWS_ECHO_%s\\n' OK\r";
+const ECHO_COMMAND = "printf 'MAWS_ECHO_%s\\n' OK\r";
 export const ECHO_TIMEOUT_MS = 5_000;
 
 export type EchoState =

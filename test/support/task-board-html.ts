@@ -82,9 +82,6 @@ export const smallBlock = (i: number) => `<div style="padding: 4px;">block ${i}<
 /** A sentence of tags: two the board draws as elements, three it draws as their text, the image never asked for. */
 export const TAGS_SENTENCE = 'Text with <span style="color: #c00; position: fixed">red</span> and <b>bold</b>, then <span onclick="alert(1)">clicked</span> <img src="https://images.example.com/x.png"> <a href="https://example.com/a">a link</a>.';
 
-/** The transcript's case of a tag alone on a line, as a board's body holds it. */
-export const TO_HUMAN = '<to-human>\nOne paragraph with **bold**\n</to-human>';
-
 /**
  * A block as an agent writes one to show states in colour (the Task Board's B7, M8: the owner's pictures): a table in
  * the board's own colours by the frame's variables, one state in an orange of its own.

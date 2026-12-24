@@ -15,7 +15,7 @@ export const actorKey = (actor: Actor): string => (actor.kind === 'human' ? 'hum
 
 // The author palette: eight CSS custom property names, one per colour slot, so a theme defines the colours and the
 // renderer draws with `var(<name>)`. No literal colour lives here (components use tokens only).
-export const AUTHOR_COLORS = ['--author-1', '--author-2', '--author-3', '--author-4', '--author-5', '--author-6', '--author-7', '--author-8'] as const;
+const AUTHOR_COLORS = ['--author-1', '--author-2', '--author-3', '--author-4', '--author-5', '--author-6', '--author-7', '--author-8'] as const;
 export type AuthorColor = (typeof AUTHOR_COLORS)[number];
 
 // FNV-1a over the key's UTF-16 code units: stable across runs and builds, so an actor keeps its colour everywhere.

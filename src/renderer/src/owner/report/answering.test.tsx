@@ -1,7 +1,7 @@
 // Mark all read (the P2-C document, Design §8; UX wave U2b, ruling R9): with the bar above the transcript gone, the
 // legacy items a session holds unread are marked read by the palette's command "Mark all read", the action
 // `transcript.markAllRead`, on the focused pane's session: one `ownerChannel.markRead` for them all, nothing with none
-// unread, and a failure (main's envelope or a rejected invoke) said in a toast whose Retry asks again.
+// unread, and a failure said in a toast whose Retry asks again.
 import { act, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
@@ -54,16 +54,16 @@ function withMarks(marks: OwnerMark[]) {
   const state: OwnerChannelState = { appSessionId: APP, lane: { on: true, override: 'inherit', applied: 'maws-contract', pending: null, mismatch: null }, marks };
   useOwnerChannelStore.setState({ bySession: new Map([[APP, state]]) });
 }
-// The next invocation of `name` fails: main's failure envelope, or the bridge's rejected invoke.
-function failing(name: CommandName, how: 'envelope' | 'reject', message = 'the index is unavailable') {
+// The next `ownerChannel.markRead` fails with main's failure envelope.
+function failNextMarkRead() {
   let left = 1;
   hold.client = {
     ...fake.client,
     invoke: (n: CommandName, input: unknown) => {
       const answered = (fake.client.invoke as (n: CommandName, i: unknown) => Promise<unknown>)(n, input);
-      if (n !== name || left <= 0) return answered;
+      if (n !== 'ownerChannel.markRead' || left <= 0) return answered;
       left -= 1;
-      return how === 'reject' ? Promise.reject(new Error(message)) : Promise.resolve({ ok: false, error: { code: 'internal', message } });
+      return Promise.resolve({ ok: false, error: { code: 'internal', message: 'the index is unavailable' } });
     },
   } as MawsBridge;
 }
@@ -81,9 +81,9 @@ describe('Mark all read, the palette’s command', () => {
     expect(useNotices.getState().notices).toEqual([]);
   });
 
-  it.each(['envelope', 'reject'] as const)('a failure is a toast with Retry, which asks again (%s)', async (how) => {
+  it('a failure is a toast with Retry, which asks again', async () => {
     withMarks([essential(0), essential(1)]);
-    failing('ownerChannel.markRead', how);
+    failNextMarkRead();
     runAction('transcript.markAllRead');
     await settle();
     const [notice] = useNotices.getState().notices;

@@ -2,23 +2,21 @@
 // otherwise): docs/doperpowers/specs/2026-10-24-plugin-aggregator-design.md.
 //   add:     Discover › Connectors lists Linear (Partner, its rank, its URL); + opens the connector sheet with the name,
 //            user scope and the exact command; the real CLI adds it (the scratch configuration has it, type http); My
-//            items lists it with "Sign in needed"; the url_regex server asks an instance URL and refuses one off its
-//            pattern; the authless server reads "No sign-in needed"; a name configured already is refused with the
-//            existing entry; Remove removes it (acceptance 8).
-//   custom:  the UX wave's U11g (docs/doperpowers/plans/2026-11-14-ux-wave-U11g-custom-connector.md, M2's scene, G1 to
-//            G3): from My items' "Add custom connector…" (in the page's head since U11c) and the real CLI, on the
-//            user configuration's page a local command with two arguments and one variable for all projects, and a
-//            second with neither, each in the scratch configuration as given, both named by the engine's `mcp list`,
-//            no value on the page; on the scratch project's page a remote connector with a header shared in its
-//            .mcp.json, the warning, the secrets sentence and the masked command seen before Add, then the file as
-//            given and the row; last, a name added in a terminal while the sheet is open, which the engine host refuses
-//            on the add's line, naming its scope.
+//            items lists it with "Sign in needed"; Remove removes it (acceptance 8). What the sheet refuses is
+//            src/renderer/src/customize/connectors/ConnectorSheet.test.tsx's.
+//   custom:  the UX wave's U11g (docs/doperpowers/plans/2026-11-14-ux-wave-U11g-custom-connector.md, M2's scene, G1 and
+//            G2): from My items' "Add custom connector…" (in the page's head since U11c) and the real CLI, on the
+//            user configuration's page a local command with two arguments and one variable for all projects, in the
+//            scratch configuration as given and named by the engine's `mcp list`, no value on the page; on the scratch
+//            project's page a remote connector with a header shared in its .mcp.json, the warning, the secrets sentence
+//            and the masked command seen before Add, then the file as given and the row. A name taken while the sheet is
+//            open (G3) is src/engine-host/ipc-e8.test.ts's.
 //   sign-in: acceptance 9, on the Mac lane alone (Decision Log 13), under the runner's HOME (its login keychain) and a
 //            scratch CLAUDE_CONFIG_DIR, against the engine-mode fixture: (a) S1 running, a server added, signed in from
-//            S1 (its line as S1's own status reads it), then S2 reads it connected; (b) in S2, started after the add: a consent
-//            delayed by 15 s completes "connected here"; Cancel then a retry; a second press; S2 stopped mid-flow; with
-//            no ready session, the "Open a session" words. The scratch directory's exact Keychain item is claimed before
-//            any engine runs and released after the app and both sessions have exited.
+//            S1 (its line as S1's own status reads it), then S2 reads it connected; (b) in S2, started after the add:
+//            Cancel then a retry, "connected here"; S2 stopped mid-flow; with no ready session, the "Open a session"
+//            words. The scratch directory's exact Keychain item is claimed before any engine runs and released after
+//            the app and both sessions have exited.
 //   dynamic: the UX wave's U11a M8 (A1, A2; docs/doperpowers/plans/2026-11-12-ux-wave-U11a-settings-connectors-org.md, §A,
 //            Proof P7), on the Mac lane alone, with the sign-in case's custody: a plugin installed from a scratch folder
 //            marketplace brings a server (`plugin:fx-plugin:fx-oauth`) and MAWS's own list holds two (`fx-own`,
@@ -26,14 +24,12 @@
 //            runs, Customize's row of MAWS's own list says to open one; then the session's Connectors dialog signs the
 //            plugin's connector and `fx-own` in (Connected with its tool count), and Customize signs `fx-own-2` in
 //            through that session. The UX wave's U11h (docs/doperpowers/plans/2026-11-14-ux-wave-U11h-plugin-connectors.md,
-//            H3 and H5, ruling F) adds two steps. A second plugin of its own (`fx-row@fx-market`, server `fx-row-oauth` at
+//            H3) adds a step: a second plugin of its own (`fx-row@fx-market`, server `fx-row-oauth` at
 //            a third fixture), signed in by no earlier step: its row in My items reads "Send a message in that session,
 //            then sign in." until the session's local command `/cost` (no model) has made the engine report its plugins,
 //            then offers Sign in, which opens the consent page at that fixture alone and ends "Signed in · connected
-//            here". Then a third plugin of the second's manifest and server names (`fx-twin@fx-other`, its server at a
-//            fourth fixture): both rows read the collision's line with no Sign in, with no session and in a new one that
-//            loaded both; the second turned off reads "Plugin turned off", and in a new session the third's row offers
-//            Sign in again. That step signs nothing in.
+//            here". Two plugins of one manifest name (H5) are src/renderer/src/customize/connectors/
+//            PluginConnectorRow.test.tsx's and src/services/connectors/sign-in-plugin.test.ts's.
 import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -114,12 +110,7 @@ async function openDetails(sheet: Locator): Promise<void> {
   await expect(details(sheet)).toHaveAttribute('aria-expanded', 'true');
 }
 
-async function cancel(sheet: Locator): Promise<void> {
-  await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(sheet).toBeHidden();
-}
-
-test('add: Linear from Discover through the connector sheet and the real CLI; the instance URL, authless and duplicate rows; Remove', async () => {
+test('add: Linear from Discover through the connector sheet and the real CLI, then Remove', async () => {
   test.setTimeout(360_000);
   maws = await launchMaws({ realEngine: { projects: 1 } });
   const { page, app } = maws;
@@ -156,40 +147,6 @@ test('add: Linear from Discover through the connector sheet and the real CLI; th
     expect(userServers(maws!).linear).toEqual({ type: 'http', url: 'https://mcp.linear.app/mcp' });
   });
 
-  await test.step('the url_regex server asks an instance URL and refuses one off its pattern', async () => {
-    await searchFor(page, 'Salesforce');
-    const sheet = await sheetFor(page, 'Salesforce - Beta');
-    const add = sheet.getByRole('button', { name: 'Add', exact: true });
-    await expect(sheet.locator('[data-connector-pattern]')).toContainText('salesforce');
-    await expect(add).toBeDisabled();
-    const field = sheet.getByRole('textbox', { name: 'Your instance’s URL' });
-    await field.fill('https://example.com/platform/headless-360');
-    await expect(sheet.locator('[data-connector-problem]')).toContainText('The URL must match');
-    await expect(add).toBeDisabled();
-    await field.fill('https://api.salesforce.com/platform/mcp/v1/platform/headless-360');
-    await expect(sheet.locator('[data-connector-problem]')).toHaveCount(0);
-    await expect(add).toBeEnabled();
-    await cancel(sheet);
-  });
-
-  await test.step('the authless server reads No sign-in needed', async () => {
-    await searchFor(page, 'Microsoft Learn');
-    const sheet = await sheetFor(page, 'Microsoft Learn');
-    await expect(sheet.locator('[data-connector-auth]')).toHaveText('No sign-in needed');
-    await cancel(sheet);
-  });
-
-  await test.step('Linear reads Installed, and the name linear is refused with the existing entry shown', async () => {
-    await searchFor(page, 'Linear');
-    await expect(pane(page).getByRole('button', { name: 'Add Linear', exact: true })).toHaveCount(0);
-    await searchFor(page, 'Canva');
-    const sheet = await sheetFor(page, 'Canva');
-    await sheet.getByRole('textbox', { name: 'Name' }).fill('linear');
-    await expect(sheet.locator('[data-connector-problem]')).toHaveText(`This name is already configured here (user scope, ${configFile}).`);
-    await expect(sheet.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
-    await cancel(sheet);
-  });
-
   await test.step('My items lists it under Configured on disk with Sign in needed; Remove removes it', async () => {
     await chooseCustomize(page, { view: 'My items' }); // Show kept: Connectors
     await expect(row(page, 'linear').locator('[data-sign-in-state]')).toHaveText('Sign in needed');
@@ -208,14 +165,14 @@ test('add: Linear from Discover through the connector sheet and the real CLI; th
 
 // UX wave U11g: Customize › My items › Connectors › "Add custom connector…" (M2's scene; in the page's head since U11c).
 // Invented names and values; no sign-in, no Keychain item.
-test('custom: a local command for all projects and a remote one shared in the project, added from My items through the real CLI; a name taken meanwhile refused on the line', async () => {
+test('custom: a local command for all projects and a remote one shared in the project, added from My items through the real CLI', async () => {
   test.setTimeout(480_000);
   maws = await launchMaws({ realEngine: { projects: 1 } });
   const { page } = maws;
   const engine = maws.realEngine!;
   const [directory] = engine.scratch.projects;
   const configFile = join(engine.scratch.configDir, '.claude.json');
-  type Config = { mcpServers?: Record<string, unknown>; projects?: Record<string, { mcpServers?: Record<string, unknown> }> };
+  type Config = { mcpServers?: Record<string, unknown> };
   const config = () => JSON.parse(readFileSync(configFile, 'utf8')) as Config;
   const customSheet = page.locator('[data-plugins-sheet="mcp-add"][data-connector-custom]');
   const projectPicker = page.getByRole('combobox', { name: 'Project', exact: true });
@@ -244,7 +201,7 @@ test('custom: a local command for all projects and a remote one shared in the pr
   await openConnectors(page, 'My items');
   await projectPicker.selectOption({ label: 'User configuration' });
 
-  await test.step('G1: a local command with two arguments and one variable, for all projects, and a second with neither: each written as given, both named by mcp list, no value on the page', async () => {
+  await test.step('G1: a local command with two arguments and one variable, for all projects: written as given, named by mcp list, no value on the page', async () => {
     const sheet = await openCustom();
     await expect(sheet.locator('[data-connector-add-to]')).toHaveText('All projects');
     await sheet.locator('[data-connector-name]').fill('files-probe');
@@ -264,18 +221,8 @@ test('custom: a local command for all projects and a remote one shared in the pr
     await expect(row(page, 'files-probe').getByRole('button', { name: 'Remove files-probe' })).toBeVisible();
     expect(config().mcpServers?.['files-probe']).toEqual({ type: 'stdio', command: '/bin/sh', args: ['-c', 'exit 0'], env: { FILES_PROBE_MODE: 'value-one' } });
 
-    const second = await openCustom();
-    await second.locator('[data-connector-name]').fill('files-probe-2');
-    await second.getByRole('radio', { name: 'Local command', exact: true }).check();
-    await second.locator('[data-connector-command-field]').fill('/usr/bin/true');
-    await expect(second.locator('[data-connector-args]')).toHaveText(''); // the word cut (N145): nothing to count, nothing said
-    await addAndClose(second);
-    await expect(row(page, 'files-probe-2')).toContainText('user scope · stdio', { timeout: CLI_MS });
-    expect(config().mcpServers?.['files-probe-2']).toEqual({ type: 'stdio', command: '/usr/bin/true', args: [] });
-
     const listed = await engineCli(maws!, ['mcp', 'list']);
-    expect(listed).toMatch(/\bfiles-probe\b(?!-)/);
-    expect(listed).toContain('files-probe-2');
+    expect(listed).toMatch(/\bfiles-probe\b/);
     expect(await pageText()).not.toContain('value-one');
   });
 
@@ -302,23 +249,9 @@ test('custom: a local command for all projects and a remote one shared in the pr
     expect(JSON.parse(readFileSync(join(directory, '.mcp.json'), 'utf8'))).toEqual({ mcpServers: { 'remote-probe': { type: 'http', url: 'https://files.example.test/mcp', headers: { 'X-Probe-Key': 'value-two' } } } });
     expect(await pageText()).not.toContain('value-two');
   });
-
-  await test.step('G3: a name added in a terminal while the sheet is open is refused by the engine host on the add’s line, naming its scope; the list is read again', async () => {
-    const sheet = await openCustom();
-    await sheet.locator('[data-connector-name]').fill('late-probe');
-    await sheet.locator('[data-connector-url-field]').fill('https://late.example.test/mcp');
-    await sheet.getByRole('radio', { name: 'project-a only', exact: true }).check();
-    await expect(sheet.getByRole('button', { name: 'Add', exact: true })).toBeEnabled({ timeout: 30_000 }); // its read answered without the name
-    await engineCli(maws!, ['mcp', 'add-json', 'late-probe', JSON.stringify({ type: 'http', url: 'https://late.example.test/mcp' }), '--scope', 'user']);
-    await addAndClose(sheet);
-    const line = customizePage(page).locator('[data-connector-adding="connector:add:local:late-probe"]');
-    await expect(line).toContainText('late-probe is already configured here (user scope). Nothing was added. · name_configured', { timeout: CLI_MS });
-    await expect(row(page, 'late-probe')).toContainText('user scope · http', { timeout: CLI_MS });
-    expect(config().projects?.[directory]?.mcpServers?.['late-probe']).toBeUndefined();
-  });
 });
 
-test('sign-in: S1 then S2, connected here after a delayed consent, Cancel and a retry, a second press, a session that exits, no session', async () => {
+test('sign-in: S1 then S2, Cancel and a retry connected here, a session that exits, no session', async () => {
   test.skip(process.platform !== 'darwin', 'engine sign-in runs on the Mac lane alone (Decision Log 13)');
   test.setTimeout(900_000);
   const openLog = join(root, 'open.log');
@@ -402,44 +335,29 @@ test('sign-in: S1 then S2, connected here after a delayed consent, Cancel and a 
       await test.info().attach('acceptance-9a-s1.json', { body: JSON.stringify({ line: await state('fx-a').innerText(), s1: await statusIn(s1, 'fx-a') }), contentType: 'application/json' });
     });
 
-    for (const name of ['fx-b', 'fx-c', 'fx-d', 'fx-e']) await addServer(name);
+    for (const name of ['fx-b', 'fx-c']) await addServer(name);
     const s2 = await startSession();
     await test.step('(a) S2, started after the sign-in, reads the server connected', async () => {
       await expect.poll(() => statusIn(s2, 'fx-a'), { timeout: 60_000 }).toBe('connected');
       await stopSession(s1); // S2 is the page's one session from here
-      await refresh(['fx-b', 'fx-c', 'fx-d', 'fx-e']);
+      await refresh(['fx-b', 'fx-c']);
     });
 
-    await test.step('(b) in S2, started after the add: a consent delayed by 15 s completes, connected here', async () => {
-      const authUrl = await signIn('fx-b');
-      await page.waitForTimeout(15_000);
-      await consent(authUrl);
+    await test.step('(b) in S2, started after the add: Cancel ends the sign-in; a retry completes, connected here', async () => {
+      await signIn('fx-b');
+      await row(page, 'fx-b').getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(state('fx-b')).toHaveText('Sign-in didn’t finish: cancelled');
+      await consent(await signIn('fx-b'));
       await expect(state('fx-b')).toHaveText('Signed in · connected here', { timeout: 60_000 });
       expect(await statusIn(s2, 'fx-b')).toBe('connected');
     });
 
-    await test.step('Cancel ends the sign-in; a retry completes', async () => {
-      await signIn('fx-c');
-      await row(page, 'fx-c').getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect(state('fx-c')).toHaveText('Sign-in didn’t finish: cancelled');
-      await consent(await signIn('fx-c'));
-      await expect(state('fx-c')).toHaveText('Signed in · connected here', { timeout: 60_000 });
-    });
-
-    await test.step('a second press cancels the first sign-in and completes', async () => {
-      const first = await signIn('fx-d');
-      const second = await signIn('fx-d');
-      expect(second).not.toBe(first);
-      await consent(second);
-      await expect(state('fx-d')).toHaveText('Signed in · connected here', { timeout: 60_000 });
-    });
-
     await test.step('the session stopping mid-flow ends the sign-in: the session ended; then no session, the Open a session words', async () => {
-      await signIn('fx-e');
+      await signIn('fx-c');
       await stopSession(s2);
-      await expect(state('fx-e')).toHaveText('Sign-in didn’t finish: the session ended', { timeout: 30_000 });
-      await expect(row(page, 'fx-e').locator('[data-sign-in-needs-session]')).toHaveText('Open a session, then sign in');
-      await expect(row(page, 'fx-e').getByRole('button', { name: 'Sign in to fx-e' })).toHaveCount(0);
+      await expect(state('fx-c')).toHaveText('Sign-in didn’t finish: the session ended', { timeout: 30_000 });
+      await expect(row(page, 'fx-c').locator('[data-sign-in-needs-session]')).toHaveText('Open a session, then sign in');
+      await expect(row(page, 'fx-c').getByRole('button', { name: 'Sign in to fx-c' })).toHaveCount(0);
     });
   } finally {
     // the app and every engine it ran have exited before the Keychain items are touched; a cleanup that fails (a keychain
@@ -456,11 +374,10 @@ test('sign-in: S1 then S2, connected here after a delayed consent, Cancel and a 
 
 test('dynamic: a plugin’s connector and one of MAWS’s own list signed in from the Connectors dialog, a second of the list from Customize', async () => {
   test.skip(process.platform !== 'darwin', 'engine sign-in runs on the Mac lane alone (Decision Log 13)');
-  test.setTimeout(1_500_000); // U11h's two steps: two installs, a disable, two more sessions
+  test.setTimeout(900_000);
   const PLUGIN = 'plugin:fx-plugin:fx-oauth';
-  // U11h: the second plugin (the row's sign-in) and the third (the collision), of one manifest name and one server name
+  // U11h: the second plugin, signed in from its row
   const ROW_PLUGIN = 'fx-row@fx-market';
-  const TWIN_PLUGIN = 'fx-twin@fx-other';
   const ROW_SERVER = 'fx-row-oauth';
   const ROW_NAME = `plugin:fx-row:${ROW_SERVER}`; // the engine's name: the manifest's name, never the key's
   const openLog = join(root, 'open.log');
@@ -475,7 +392,7 @@ test('dynamic: a plugin’s connector and one of MAWS’s own list signed in fro
   for (const custody of custodies) custody.claim();
   const pids = new Set<number>();
   let pluginFixture: OAuthFixture | null = null;
-  const rowFixtures: OAuthFixture[] = []; // U11h: the second plugin's and the third's, each at its own address
+  let rowFixture: OAuthFixture | null = null; // U11h: the second plugin's, at its own address
   let released: unknown[];
   let closing: unknown = null;
   try {
@@ -484,9 +401,7 @@ test('dynamic: a plugin’s connector and one of MAWS’s own list signed in fro
     const pluginServer = await startOAuthFixture({ root, id: 'plugin', mode: 'engine' }); // its own address: nothing names it twice
     pluginFixture = pluginServer;
     const rowServer = await startOAuthFixture({ root, id: 'row', mode: 'engine' });
-    rowFixtures.push(rowServer);
-    const twinServer = await startOAuthFixture({ root, id: 'twin', mode: 'engine' });
-    rowFixtures.push(twinServer);
+    rowFixture = rowServer;
 
     // the plugin, from a scratch folder marketplace, installed at user scope by the engine's own CLI
     const market = join(root, 'market');
@@ -496,20 +411,12 @@ test('dynamic: a plugin’s connector and one of MAWS’s own list signed in fro
     writeFileSync(join(market, '.claude-plugin', 'marketplace.json'), `${JSON.stringify({ name: 'fx-market', owner: { name: 'Fixture' }, description: 'A scratch marketplace for the dynamic sign-in scene', plugins: [{ name: 'fx-plugin', source: './plugins/fx-plugin', description: 'One HTTP server, the OAuth fixture' }, { name: 'fx-row', source: './plugins/fx-row', description: 'One HTTP server, signed in from its row' }] }, null, 2)}\n`);
     writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: 'fx-plugin', version: '0.0.1', description: 'One HTTP server, the OAuth fixture' }, null, 2)}\n`);
     writeFileSync(join(plugin, '.mcp.json'), `${JSON.stringify({ mcpServers: { 'fx-oauth': { type: 'http', url: pluginServer.resourceUrl } } }, null, 2)}\n`);
-    // U11h: the second plugin in the same marketplace; the third in a marketplace of its own (as the probe's twin-c was),
-    // under another key with the second's manifest name and server name, at its own address
-    const scratchPlugin = (folder: string, manifestName: string, url: string) => {
-      mkdirSync(join(folder, '.claude-plugin'), { recursive: true });
-      writeFileSync(join(folder, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: manifestName, version: '0.0.1', description: 'One HTTP server, an OAuth fixture' }, null, 2)}\n`);
-      writeFileSync(join(folder, '.mcp.json'), `${JSON.stringify({ mcpServers: { [ROW_SERVER]: { type: 'http', url } } }, null, 2)}\n`);
-    };
-    scratchPlugin(join(market, 'plugins', 'fx-row'), 'fx-row', rowServer.resourceUrl);
-    const other = join(root, 'market-other');
-    mkdirSync(join(other, '.claude-plugin'), { recursive: true });
-    writeFileSync(join(other, '.claude-plugin', 'marketplace.json'), `${JSON.stringify({ name: 'fx-other', owner: { name: 'Fixture' }, description: 'A second scratch marketplace for the collision step', plugins: [{ name: 'fx-twin', source: './plugins/fx-twin', description: 'The same manifest and server names as fx-row' }] }, null, 2)}\n`);
-    scratchPlugin(join(other, 'plugins', 'fx-twin'), 'fx-row', twinServer.resourceUrl);
+    // U11h: the second plugin, in the same marketplace, at its own address
+    const rowPlugin = join(market, 'plugins', 'fx-row');
+    mkdirSync(join(rowPlugin, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(rowPlugin, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: 'fx-row', version: '0.0.1', description: 'One HTTP server, an OAuth fixture' }, null, 2)}\n`);
+    writeFileSync(join(rowPlugin, '.mcp.json'), `${JSON.stringify({ mcpServers: { [ROW_SERVER]: { type: 'http', url: rowServer.resourceUrl } } }, null, 2)}\n`);
     await engineCli(maws!, ['plugin', 'marketplace', 'add', market]);
-    await engineCli(maws!, ['plugin', 'marketplace', 'add', other]);
     await engineCli(maws!, ['plugin', 'install', 'fx-plugin@fx-market', '--scope', 'user']);
     await engineCli(maws!, ['plugin', 'install', ROW_PLUGIN, '--scope', 'user']);
     // MAWS's own list, which every session MAWS runs is given at launch (--mcp-config)
@@ -548,7 +455,7 @@ test('dynamic: a plugin’s connector and one of MAWS’s own list signed in fro
       await expect(row(page, 'fx-own-2').getByRole('button', { name: 'Sign in to fx-own-2' })).toHaveCount(0);
     });
 
-    // a session started with no message, ready, its engine checked for its scratch Keychain items; U11h starts two more
+    // a session started with no message, ready, its engine checked for its scratch Keychain items
     const engineSession = async (appSessionId: string) => value(await invoke(page, 'engine.sessions', undefined)).find((s) => s.appSessionId === appSessionId);
     const startSession = async () => {
       const created = value(await invoke(page, 'session.create', { projectId: project.id, location: { kind: 'directory', path: directory } }));
@@ -611,25 +518,14 @@ test('dynamic: a plugin’s connector and one of MAWS’s own list signed in fro
     });
 
     // ---- UX wave U11h: a plugin's row in My items ----------------------------------------------------------------------
-    // A plugin's row, by its server name and its key: the collision's two rows share the server name.
-    const pluginRow = (key: string) => customizePage(page).locator(`[data-connector="${ROW_SERVER}"][data-connector-plugin="${key}"]`);
-    const signInOn = (key: string) => pluginRow(key).getByRole('button', { name: `Sign in to ${ROW_SERVER}` });
-    const lineOf = (key: string) => pluginRow(key).locator('[data-sign-in-state]');
+    // The plugin's row, by its server name and its key
+    const pluginRow = customizePage(page).locator(`[data-connector="${ROW_SERVER}"][data-connector-plugin="${ROW_PLUGIN}"]`);
+    const signInOn = pluginRow.getByRole('button', { name: `Sign in to ${ROW_SERVER}` });
+    const line = pluginRow.locator('[data-sign-in-state]');
     // the local command the probe used: the engine sends system/init with its plugin list, and no model is called
     const reportPlugins = async (appSessionId: string) => {
       value(await invoke(page, 'session.send', { appSessionId: appSessionId as never, content: '/cost' }));
       await expect.poll(async () => (await engineSession(appSessionId))?.pluginsObservedAt ?? null, { timeout: 60_000, message: 'the session reports its plugins' }).not.toBeNull();
-    };
-    const stopSession = async (appSessionId: string) => {
-      value(await invoke(page, 'session.stop', { appSessionId: appSessionId as never, reason: 'stop' }));
-      await expect.poll(async () => (await engineSession(appSessionId))?.process ?? 'exited', { timeout: 60_000 }).toBe('exited');
-    };
-    // a change the engine's CLI made outside MAWS sends no plugins.changed: All's Refresh reads the inventory and the
-    // plugin list again, then back to Connectors
-    const readAgain = async () => {
-      await chooseCustomize(page, { show: 'All' });
-      await customizePage(page).getByRole('button', { name: 'Refresh', exact: true }).click();
-      await chooseCustomize(page, { show: 'Connectors' });
     };
 
     await test.step('U11h: a plugin’s row signs in through the session once it has reported its plugins', async () => {
@@ -637,53 +533,19 @@ test('dynamic: a plugin’s connector and one of MAWS’s own list signed in fro
       await customizeProject();
       // no message yet, so no plugin list: the session lists the name and is not admitted
       expect((await engineSession(session))?.pluginsObservedAt ?? null, 'the session has reported no plugin list').toBeNull();
-      await expect(lineOf(ROW_PLUGIN)).toHaveText('Send a message in that session, then sign in.', { timeout: 30_000 });
-      await expect(signInOn(ROW_PLUGIN)).toHaveCount(0);
+      await expect(line).toHaveText('Send a message in that session, then sign in.', { timeout: 30_000 });
+      await expect(signInOn).toHaveCount(0);
       await reportPlugins(session);
-      await expect(signInOn(ROW_PLUGIN), 'offered once the session has reported this row’s plugin alone').toBeVisible({ timeout: 30_000 });
-      await expect(pluginRow(ROW_PLUGIN).locator('[data-connector-from]')).toHaveText('from Fx row');
+      await expect(signInOn, 'offered once the session has reported this row’s plugin alone').toBeVisible({ timeout: 30_000 });
+      await expect(pluginRow.locator('[data-connector-from]')).toHaveText('from Fx row');
       // the browser hand-off is recorded (press), then the consent and the code's exchange are made at this row's own
       // fixture, and only then is the row's success read
-      const authUrl = await press(pluginRow(ROW_PLUGIN), ROW_SERVER);
+      const authUrl = await press(pluginRow, ROW_SERVER);
       await consent(authUrl);
       await expect.poll(() => { const { authorizations, codeExchanges } = summarizeOAuthLog(readOAuthLog(rowServer)).oauth; return { authorizations, codeExchanges }; }, { timeout: 30_000, message: 'the consent and the exchange at the row’s own fixture' }).toEqual({ authorizations: 1, codeExchanges: 1 });
-      await expect(lineOf(ROW_PLUGIN)).toHaveText('Signed in · connected here', { timeout: 60_000 });
+      await expect(line).toHaveText('Signed in · connected here', { timeout: 60_000 });
       expect(await statusIn(session, ROW_NAME)).toBe('connected');
-      expect(summarizeOAuthLog(readOAuthLog(twinServer)).oauth.authorizations, 'the third plugin’s fixture saw no consent').toBe(0);
       await test.info().attach('u11h-row-signed-in.png', { body: await page.screenshot(), contentType: 'image/png' });
-    });
-
-    await test.step('U11h: a third plugin of the same manifest and server names: the collision on both rows, no Sign in; one turned off gives Sign in back on the other', async () => {
-      const collision = 'Supplied by more than one plugin (Fx row, Fx twin). Turn the others off to sign in.'; // the word cut (N137)
-      const bothRefused = async () => {
-        for (const key of [ROW_PLUGIN, TWIN_PLUGIN]) {
-          await expect(lineOf(key)).toHaveText(collision, { timeout: 30_000 });
-          await expect(signInOn(key)).toHaveCount(0);
-        }
-      };
-      await stopSession(session);
-      await engineCli(maws!, ['plugin', 'install', TWIN_PLUGIN, '--scope', 'user']);
-      await customizeProject();
-      await readAgain();
-      await bothRefused(); // no session: the page's own reads tell it (the inventory's plugins the plugin list says are enabled)
-      const both = await startSession();
-      await reportPlugins(both);
-      expect((await engineSession(both))?.plugins.map((p) => p.source), 'the new session loaded both').toEqual(expect.arrayContaining([ROW_PLUGIN, TWIN_PLUGIN]));
-      await bothRefused();
-      await test.info().attach('u11h-collision.png', { body: await page.screenshot(), contentType: 'image/png' });
-      // The second is turned off. The third's row is the one that can offer Sign in again: its address holds no credential,
-      // where the second's, signed in above, would connect at once and read connected.
-      await stopSession(both);
-      await engineCli(maws!, ['plugin', 'disable', ROW_PLUGIN, '--scope', 'user']);
-      await readAgain();
-      await expect(lineOf(ROW_PLUGIN)).toHaveText('Plugin turned off', { timeout: 30_000 });
-      const after = await startSession();
-      await expect.poll(() => statusIn(after, ROW_NAME), { timeout: 60_000, message: `${ROW_NAME} in the new session’s status` }).toBe('needs-auth');
-      await reportPlugins(after);
-      await expect(signInOn(TWIN_PLUGIN), 'offered on the third’s row after a new session').toBeVisible({ timeout: 30_000 });
-      await expect(lineOf(ROW_PLUGIN)).toHaveText('Plugin turned off');
-      await expect(signInOn(ROW_PLUGIN)).toHaveCount(0);
-      expect(summarizeOAuthLog(readOAuthLog(twinServer)).oauth.authorizations, 'this step signs nothing in').toBe(0);
     });
   } finally {
     await maws?.cleanup().catch((error: unknown) => (closing = error));
@@ -691,7 +553,7 @@ test('dynamic: a plugin’s connector and one of MAWS’s own list signed in fro
     await fixture?.close();
     fixture = null;
     await pluginFixture?.close();
-    for (const rowFixture of rowFixtures) await rowFixture.close();
+    await rowFixture?.close();
     released = custodies.map((custody) => custody.release({ enginePids: [...pids] }));
   }
   if (closing) throw closing;

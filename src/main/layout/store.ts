@@ -26,7 +26,7 @@ export interface LayoutStore {
 }
 
 const WINDOW_KEY = 'window.main';
-export const WINDOW_DEBOUNCE_MS = 500;
+const WINDOW_DEBOUNCE_MS = 500;
 // Main's own keys: the window's state, (UX wave U5, l6-artifacts-20) the folder the last export saved to, and (UX wave
 // U6b-5b) the window's zoom.
 const MAIN_KEYS: ReadonlySet<string> = new Set<LayoutKey>([WINDOW_KEY, 'library.exportFolder', 'window.zoom']);

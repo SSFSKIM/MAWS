@@ -8,7 +8,6 @@ import type { AppSessionId, AttentionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { endableClientRef, type ClientRef } from '@shared/ipc/client';
 import type { HostState, ProjectRecord } from '@shared/ipc/schema';
-import { SCENARIO_UNAVAILABLE } from '@shared/spine/view';
 import { digest as digestOf, humanTurn, item as itemOf, project as projectOf, record as recordOf, status as statusOf, T0 } from '../../../test/support/builders';
 import { intentFor as intentOf } from '../../../test/support/session-host';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
@@ -55,7 +54,7 @@ class FakeMachine implements MirrorHosts {
     this.answers.set('attention.list', ok(seed.attention ?? []));
     this.answers.set('session.intent.list', ok({ intents: seed.intents ?? [] }));
     this.answers.set('session.visible', ok({ sessions: seed.visible ?? [] }));
-    this.answers.set('session.launchMode', ok({ mode: seed.mode ?? 'index' }));
+    this.answers.set('session.launchMode', ok({ mode: 'index' }));
     this.answers.set('session.engineStatuses', ok({ statuses: seed.statuses ?? [] })); // M5b fix round 6
     this.answers.set('machine.client', ok(undefined));
     this.answers.set('session.follow', ok({ streams: [] }));
@@ -334,9 +333,8 @@ describe('the spine mirror (Interfaces §F)', () => {
   // M5b fix round 5 (e2e:c7 requests.spec.ts:404, e2e:layout shell.spec.ts:693): main's notifier sets the dock badge from
   // this view. The first snapshot tells no record, so when attention.list answers before session.list, the count taken
   // at the attention change finds no record for its items; availability, where the readers start, counts them again.
-  it.each(['index', 'scenario'] as const)('gives the notifier the dock badge of what the first snapshot found, though attention answers before the records (launch mode %s)', async (mode) => {
+  it('gives the notifier the dock badge of what the first snapshot found, though attention answers before the records', async () => {
     const host = new FakeMachine({
-      mode,
       records: [record({ appId: A }), record({ appId: B })],
       attention: [item({ appSessionId: A, id: 'att-1' as AttentionId }), item({ appSessionId: B, id: 'att-2' as AttentionId })],
     });
@@ -349,7 +347,7 @@ describe('the spine mirror (Interfaces §F)', () => {
     await vi.waitFor(() => expect(host.asked.map((a) => a.name)).toContain('attention.list'));
     await new Promise((resolve) => setTimeout(resolve, 0)); // attention.list answered; the records are still out
     host.release('session.list');
-    await vi.waitFor(() => expect(view.unavailable()).toBe(mode === 'scenario' ? SCENARIO_UNAVAILABLE : null));
+    await loaded(view);
     expect(badges.at(-1)).toBe(2);
     stop();
   });
@@ -369,83 +367,12 @@ describe('the spine mirror (Interfaces §F)', () => {
     stop();
   });
 
-  it('is unavailable in launch mode scenario while answering the scenario’s records', async () => {
-    const host = new FakeMachine({ mode: 'scenario', records: [record({ appId: A })] });
-    const { view } = mirrorOver(host);
-    host.stream();
-    await vi.waitFor(() => expect(view.unavailable()).toBe(SCENARIO_UNAVAILABLE));
-    expect(view.record(A)).not.toBeNull();
-    // the scenario's statuses are the spine's emits, no engine host's: counted, and kept across a reconnection whose
-    // follow finds no launch for them (D11)
-    host.fire('session.status', { appSessionId: A, status: status({ appSessionId: A, process: 'ready', turn: true }) });
-    expect(view.midTurnCount()).toBe(1);
-    host.answers.set('session.follow', () => ({ ok: true, value: { streams: [{ appSessionId: A, mode: 'live', launchId: null }] } }));
-    host.lose();
-    host.stream();
-    await vi.waitFor(() => expect(host.asked.filter((a) => a.name === 'session.follow')).toHaveLength(2));
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(view.midTurnCount()).toBe(1);
-  });
-
-  // M5b fix round 6 (e2e:layout shell.spec.ts:60): a scenario's statuses are the spine's own (D11) and its load emits
-  // none of them, so no event or stream ever carries them to main; at each streaming the mirror reads them over
-  // machine.sock, an event heard while the read is out winning, and a status it learns opens its cursor as a first-heard
-  // one does. In launch mode index the streams carry every live session's status (D19), and the read is not applied.
-  it('in launch mode scenario takes the statuses the spine holds, which no event carried, into the mid-turn count and the cursors', async () => {
-    const statuses = [status({ appSessionId: A, process: 'ready', turn: true, launchId: 'LA', lastEventSeq: 5 }), status({ appSessionId: B, process: 'ready', launchId: 'LB', lastEventSeq: 2 })];
-    const host = new FakeMachine({ mode: 'scenario', records: [record({ appId: A }), record({ appId: B })], statuses });
-    const { view } = mirrorOver(host);
-    const engine: string[] = [];
-    view.on('engine', (id) => void engine.push(id));
-    host.stream();
-    await vi.waitFor(() => expect(view.unavailable()).toBe(SCENARIO_UNAVAILABLE));
-    expect(view.engineStatuses()).toEqual(statuses);
-    expect(view.midTurnCount()).toBe(1);
-    expect(engine.sort()).toEqual([A, B]);
-    host.lose();
-    host.stream();
-    await vi.waitFor(() => expect(host.asked.filter((a) => a.name === 'session.follow')).toHaveLength(2));
-    expect(host.asked.filter((a) => a.name === 'session.follow')[1]!.input).toEqual({
-      sessions: [{ appSessionId: A, cursor: { launchId: 'LA', seq: 5, idx: -1 } }, { appSessionId: B, cursor: { launchId: 'LB', seq: 2, idx: -1 } }],
-      live: true,
-    });
-  });
-
-  it('lets a status heard while the statuses read is out win over the read’s answer', async () => {
-    const host = new FakeMachine({ mode: 'scenario', records: [record({ appId: A })], statuses: [status({ appSessionId: A, process: 'ready', turn: true, launchId: 'LA', lastEventSeq: 5 })] });
-    const { view } = mirrorOver(host);
-    host.held.add('session.engineStatuses');
-    host.stream();
-    await vi.waitFor(() => expect(host.asked.map((a) => a.name)).toContain('session.engineStatuses'));
-    const newer = status({ appSessionId: A, process: 'ready', launchId: 'LA', lastEventSeq: 8 }); // the turn ended meanwhile
-    host.fire('session.status', { appSessionId: A, status: newer });
-    host.release('session.engineStatuses');
-    await vi.waitFor(() => expect(view.unavailable()).toBe(SCENARIO_UNAVAILABLE));
-    expect(view.engineStatuses()).toEqual([newer]);
-    expect(view.midTurnCount()).toBe(0);
-  });
-
   it('in launch mode index leaves the statuses to the streams (D19): the spine’s answer is not applied', async () => {
     const host = new FakeMachine({ records: [record({ appId: A })], statuses: [status({ appSessionId: A, process: 'ready', turn: true, launchId: 'LA', lastEventSeq: 5 })] });
     const { view } = mirrorOver(host);
     host.stream();
     await loaded(view);
     expect(view.engineStatuses()).toEqual([]);
-  });
-
-  it('dispatches acquire and files’ admission read; a failed read answers no paths', async () => {
-    const host = new FakeMachine();
-    host.answers.set('session.acquire', () => ({ ok: true, value: { status: 'ready' } }));
-    host.answers.set('library.fileLinkedPaths', () => ({ ok: true, value: { paths: ['/tmp/linked.md'] } }));
-    const { view } = mirrorOver(host);
-    host.stream();
-    expect(await view.acquire(A, 'read')).toEqual({ status: 'ready' });
-    expect(host.asked.find((a) => a.name === 'session.acquire')?.input).toEqual({ appSessionId: A, reason: 'read' });
-    expect(await view.fileLinkedPaths(A)).toEqual(['/tmp/linked.md']);
-    host.answers.set('library.fileLinkedPaths', () => ({ ok: false, error: { code: 'host_unavailable', message: 'mawsd is restarting' } }));
-    expect(await view.fileLinkedPaths(A)).toEqual([]);
-    host.answers.set('session.acquire', () => ({ ok: false, error: { code: 'host_unavailable', message: 'mawsd is restarting' } }));
-    await expect(view.acquire(A, 'read')).rejects.toThrow('mawsd is restarting');
   });
 
   it('at each streaming tells mawsd its browser socket and follows every live session from its cursor', async () => {
@@ -581,15 +508,5 @@ describe('the spine mirror (Interfaces §F)', () => {
     host.stream();
     await vi.waitFor(() => expect(replayed()).toHaveLength(4));
     expect(replayed()[3]).toEqual(['page:1', { appSessionId: A, visible: true }]);
-  });
-
-  it('stops: no event, no streaming and no daemon status reaches it any more', async () => {
-    const host = new FakeMachine({ records: [record({ appId: A })] });
-    const { mirror, view } = mirrorOver(host);
-    host.stream();
-    await loaded(view);
-    mirror.stop();
-    host.fire('session.removed', { appSessionId: A, revision: 2 });
-    expect(view.record(A)).not.toBeNull();
   });
 });

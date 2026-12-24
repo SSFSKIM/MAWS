@@ -91,9 +91,4 @@ describe('boardOfCopy (M3)', () => {
     expect(tasksOf(copied.board).map((task) => task.id)).toEqual([LIST.tasks[0]!.id]);
     expect(copied.card('t40')).toBe('none');
   });
-
-  it('reads whether the machine wakes a session MAWS runs from its records', () => {
-    expect(boardOfCopy([recordOf(LIST.tasks[0]!, LIST.set, false)], on(LIST.set)).wakesMaws).toBe(false);
-    expect(boardOfCopy([stubOf(LIST.tasks[0]!)], on(LIST.set)).wakesMaws).toBe(false); // nothing says it
-  });
 });

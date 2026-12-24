@@ -14,7 +14,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { join } from 'node:path';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
 import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES, TASK_BOARD_SET, heardCalls, stageStep } from '../support/task-board-records';
 import { FleetMachine, shellQuoted, until } from './fleet-machine';
@@ -31,8 +31,6 @@ export type BoardTask = Record<string, unknown> & { id: string; title: string; b
 export type BoardFile = { bytes: number; id: string; kind: string; name: string };
 /** A linked copy of a task as the store records it (B9). */
 export type BoardLinkRecord = { path: string; id: string; kind: string; bytes: number; at: string };
-
-const KINDS: Record<string, string> = { '.png': 'image/png', '.mp4': 'video/mp4', '.webm': 'video/webm' };
 
 // The set's serialization of a document (sorted members, one space of indent, a newline), as the door writes one
 const sorted = (value: unknown): unknown =>
@@ -62,7 +60,7 @@ export class TaskMachine {
     const knob = (variable: string, file: string) => `${variable}=${shellQuoted(join(knobs, file))}`;
     writeFileSync(
       launcher,
-      `#!/bin/sh\n${knob('FAKE_SMINOS_BOARD_HEARD', 'heard.jsonl')} ${knob('FAKE_SMINOS_TARGETS', 'targets.json')} ${knob('FAKE_SMINOS_BOARD_SHIFT', 'shift')} ${knob('FAKE_SMINOS_BOARD_HOLD', 'hold')} ${knob('FAKE_SMINOS_BOARD_RECEIPTS', 'receipts.json')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS_BOARD)} "$@"\n`,
+      `#!/bin/sh\n${knob('FAKE_SMINOS_BOARD_HEARD', 'heard.jsonl')} ${knob('FAKE_SMINOS_TARGETS', 'targets.json')} ${knob('FAKE_SMINOS_BOARD_SHIFT', 'shift')} ${knob('FAKE_SMINOS_BOARD_HOLD', 'hold')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS_BOARD)} "$@"\n`,
     );
     chmodSync(launcher, 0o755);
     copyFileSync(join(TASK_BOARD_SET, 'MANIFEST.json'), join(knobs, 'types', 'tasks', 'MANIFEST.json')); // the door's version: the pin's
@@ -107,32 +105,11 @@ export class TaskMachine {
     if (existsSync(from)) for (const name of readdirSync(from)) copyFileSync(join(from, name), join(this.home, 'tasks', 'files', name));
   }
 
-  /** A file of the suite's own put in the store's files, as `sminos task stage` puts one; its record, as a task names it. */
-  file(path: string, name: string): BoardFile {
-    const bytes = readFileSync(path);
-    const id = createHash('sha256').update(bytes).digest('hex');
-    copyFileSync(path, join(this.home, 'tasks', 'files', `${id}${extname(path)}`));
-    return { bytes: bytes.length, id, kind: KINDS[extname(path)]!, name };
-  }
-
   /** B9 (J11): `bytes` put in the store's files as a linked copy, as sminos copies a linked file; its record, as a task's `links` names it. */
   linked(bytes: Buffer, path: string, kind: string, at: string): BoardLinkRecord {
     const id = createHash('sha256').update(bytes).digest('hex');
     writeFileSync(join(this.home, 'tasks', 'files', `${id}.linked`), bytes, { mode: 0o600 });
     return { path, id, kind, bytes: bytes.length, at };
-  }
-
-  /**
-   * H8 (T1): sminos's receipt that the notice of the outcome `key` reached `session` in `project`, its file replaced whole
-   * as sminos replaces it, nothing of the board's store written; the stand-in's reader prints the delivery from then on.
-   */
-  receipt(project: string, session: string, key: string, at: string): void {
-    const shift = Number(readFileSync(join(this.knobs, 'shift'), 'utf8')); // the reader moves every time it prints
-    writeFileSync(join(this.knobs, 'receipts.json'), JSON.stringify({ [key]: { state: 'delivered', at: new Date(Date.parse(at) - shift).toISOString(), answer: 'sent' } }));
-    const delivered = join(this.home, 'projects', project, 'delivered');
-    mkdirSync(delivered, { recursive: true });
-    writeFileSync(join(delivered, '.tmp-receipt'), `${JSON.stringify({ v: 1, notices: { writer: { '1': { outcome: 'sent', at } } } })}\n`, { mode: 0o600 });
-    renameSync(join(delivered, '.tmp-receipt'), join(delivered, `${session}.notices.json`));
   }
 
   /** Every time the stand-in's readers print moved by `ms`. */
@@ -191,10 +168,5 @@ export class TaskMachine {
     return this.heard()
       .filter((call) => call.argv.join(' ') === 'task act')
       .map((call) => call.stdin);
-  }
-
-  /** How many times the board was read whole (`sminos task list --all --json`): the kind's reads. */
-  wholeReads(): number {
-    return this.heard().filter((call) => call.argv.join(' ') === 'task list --all --json').length;
   }
 }

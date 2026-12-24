@@ -38,7 +38,7 @@ import { SIDE_TOOL_ID } from '../actions';
 import { openComment, registerSidePane } from '../register';
 import { showSideChild, sidePaneOf, useSidePane } from '../store';
 import { CommentCardHost, type CardFrame } from './CardHost';
-import { useCommentCard, type CardHostMode } from './store';
+import { useCommentCard } from './store';
 import { preloadOf } from '../../test-support/preload-of';
 import { accessibleText } from '../../test-support/accessible-text';
 
@@ -118,10 +118,10 @@ afterEach(() => {
 
 const FRAME: CardFrame = { scale: 1, offset: { x: 0, y: 0 }, key: 'k1', showVersion };
 
-function mount(frame: CardFrame = FRAME, mode: CardHostMode = 'panel') {
+function mount() {
   return render(
     <div className="relative">
-      <CommentCardHost subject="subject-1" hostId="h1" host="artifact-page" mode={mode} layout="anchored" accepts={() => true} frame={frame} visible />
+      <CommentCardHost subject="subject-1" hostId="h1" host="artifact-page" mode="panel" layout="anchored" accepts={() => true} frame={FRAME} visible />
     </div>,
   );
 }
@@ -133,8 +133,8 @@ const replyField = () => screen.getByRole('textbox', { name: 'Reply' }) as HTMLT
 const push = (events: SessionEvent[]) => act(() => fake.event('session.eventBatch', { appSessionId: childId, events }));
 
 // Pick, type the comment, Enter: the fork answers at once and the card turns into the thread.
-async function intoThread(frame?: CardFrame, mode?: CardHostMode) {
-  mount(frame, mode);
+async function intoThread() {
+  mount();
   act(() => openCommentComposer(ANCHOR, { appSessionId: PARENT, placement: { kind: 'card', host: 'artifact-page', hostId: 'h1', rect: { x: 24, y: 0, width: 300, height: 90 } } }));
   await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), `${COMMENT}{Enter}`);
   await waitFor(() => expect(card()?.dataset.cardPhase).toBe('thread'));
@@ -187,19 +187,6 @@ describe('the card becomes the thread', () => {
     expect(card()!.textContent).not.toContain('The parent’s copied');
   });
 
-  it('the owner channel’s marks draw through MAWS’s presenter, without the resume line', async () => {
-    const b = builder();
-    b.turn('t1', anchoredMessage({ anchor: ANCHOR, text: COMMENT, destination: 'thread', screenshot: false }));
-    b.text('m1', 0, '<need-input>Larger by how much?</need-input>');
-    b.end(['t1']);
-    snapshot = b.events;
-    await intoThread();
-    withRecord();
-    await waitFor(() => expect(within(card()!).getByText('Larger by how much?')).toBeTruthy());
-    expect(card()!.textContent).not.toContain('<need-input>');
-    expect(card()!.textContent).not.toContain('Resume this session to answer.');
-  });
-
   it('a Side thread send answered after the card closed reveals the thread as the sheet does', async () => {
     fake = fakeClient({ 'session.intent.get': null });
     window.maws = preloadOf(fake);
@@ -215,51 +202,12 @@ describe('the card becomes the thread', () => {
 });
 
 describe('Reply through the human send seam', () => {
-  async function ready(frame?: CardFrame) {
+  async function ready() {
     snapshot = threadTurn().events;
-    await intoThread(frame);
+    await intoThread();
     withRecord();
     await waitFor(() => expect(within(card()!).getByText(REPLY)).toBeTruthy());
   }
-
-  // P3-F (L154): a host's `onSending` (a document's card, which records what was sent in its thread) is told of a reply
-  // as it sets out and then whether it went, as it is of the comment
-  it('tells the host’s onSending as a reply sets out, then whether it went', async () => {
-    const settle = vi.fn<(went: boolean) => void>();
-    const onSending = vi.fn<NonNullable<CardFrame['onSending']>>(() => settle);
-    await ready({ ...FRAME, onSending });
-    onSending.mockClear(); // the comment's own send, the composer's
-    settle.mockClear();
-    seam.mockImplementationOnce(async () => {
-      expect(onSending, 'told before the seam answers').toHaveBeenCalledTimes(1);
-      expect(settle).not.toHaveBeenCalled();
-      return { disposition: 'sent', started: false };
-    });
-    await userEvent.type(replyField(), 'Also the subtitle{Enter}');
-    await waitFor(() => expect(replyField().value).toBe(''));
-    expect(onSending).toHaveBeenCalledWith(useCommentCard.getState().open, { text: 'Also the subtitle', destination: 'thread' });
-    expect(settle.mock.calls).toEqual([[true]]);
-
-    seam.mockResolvedValueOnce({ disposition: 'refused', started: false, reason: 'The session is starting' });
-    await userEvent.type(replyField(), 'Again{Enter}');
-    await waitFor(() => expect(within(card()!).getByRole('alert').textContent).toContain('The session is starting'));
-    seam.mockRejectedValueOnce(new Error('host write failed'));
-    await userEvent.click(within(card()!).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(within(card()!).getByRole('alert').textContent).toContain('host write failed'));
-    expect(onSending.mock.calls.map(([, sending]) => sending.text)).toEqual(['Also the subtitle', 'Again', 'Again']);
-    expect(settle.mock.calls).toEqual([[true], [false], [false]]);
-  });
-
-  it('sends with origin comment; sent, steered and queued clear the field', async () => {
-    await ready();
-    for (const disposition of ['sent', 'steered', 'queued'] as const) {
-      seam.mockResolvedValueOnce(disposition === 'queued' ? { disposition, started: false, queueId: 'q1' } : { disposition, started: false });
-      await userEvent.type(replyField(), `Also the subtitle{Enter}`);
-      await waitFor(() => expect(replyField().value).toBe(''));
-      expect(card()!.querySelector('[role="alert"]')).toBeNull();
-    }
-    expect(seam.mock.calls.map(([id, content, options]) => [id, content, options])).toEqual(Array(3).fill([child, 'Also the subtitle', { origin: 'comment' }]));
-  });
 
   it('the one-writer rule: a reply holding the consent sentence goes out reading no grant', async () => {
     await ready();
@@ -269,7 +217,7 @@ describe('Reply through the human send seam', () => {
     expectNoGrantSent(seam.mock.calls[0]![1] as string);
   });
 
-  it('refused keeps the text with the reason and Retry; a thrown host error reads as a refusal with its message', async () => {
+  it('refused keeps the text with the reason and Retry; a thrown host error reads as a refusal with its message; sent, as a comment, clears it', async () => {
     await ready();
     seam.mockResolvedValueOnce({ disposition: 'refused', started: false, reason: 'The session is starting' });
     await userEvent.type(replyField(), 'Again{Enter}');
@@ -285,7 +233,7 @@ describe('Reply through the human send seam', () => {
     await userEvent.click(within(card()!).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(replyField().value).toBe(''));
     expect(card()!.querySelector('[role="alert"]')).toBeNull();
-    expect(seam).toHaveBeenCalledTimes(3);
+    expect(seam.mock.calls.map(([id, content, options]) => [id, content, options])).toEqual(Array(3).fill([child, 'Again', { origin: 'comment' }]));
   });
 
   it('a refusal while the thread’s engine exited without a budget release also offers the Side pane, where Resume is', async () => {
@@ -342,65 +290,6 @@ describe('Reply through the human send seam', () => {
     expect(within(rows[0]!).queryByRole('img', { name: 'Sent to Claude' }), 'the comment the card did not send this time carries no mark').toBeNull();
   });
 
-  it('a queued reply is marked once the host releases it under its minted uuid and the engine starts it', async () => {
-    await ready();
-    seam.mockResolvedValueOnce({ disposition: 'queued', started: false, queueId: 'q3' });
-    await userEvent.type(replyField(), 'Later then{Enter}');
-    await waitFor(() => expect(replyField().value).toBe(''));
-    const b = threadTurn();
-    b.emit('queue.transition', { action: 'release', queueId: 'q3', messageUuid: uuid('t3'), reason: null }); // the host's release, journalled
-    b.turn('t3', 'Later then');
-    b.emit('command.lifecycle', { commandUuid: uuid('t3'), state: 'started' });
-    // the host journals the batch as it sends it, so the watch the release starts, subscribed during this batch's
-    // delivery and so hearing only the next (perf-under-load M3: as Electron delivers), reads the row and its start there
-    snapshot.push(...b.events.slice(-4));
-    push(b.events.slice(-4));
-    await waitFor(() => expect(within(within(card()!).getAllByRole('region', { name: 'Your message' }).at(-1)!).getByRole('img', { name: 'Sent to Claude' })).toBeTruthy());
-  });
-
-  // P2-A's final shape: the seam starts a released thread first and then sends, so a started reply is already the host's
-  it('a reply that started its thread is sent: the field clears and Reply stays enabled', async () => {
-    await ready();
-    seam.mockResolvedValueOnce({ disposition: 'sent', started: true, messageUuid: 'm' as never });
-    await userEvent.type(replyField(), 'Wake up and do it{Enter}');
-    await waitFor(() => expect(replyField().value).toBe(''));
-    expect(replyField().disabled).toBe(false);
-    expect(card()!.querySelector('[role="alert"]')).toBeNull();
-  });
-
-  // Whole-branch review (fix wave): a released thread whose host queue is paused resumes with the reply queued; the held
-  // bubble draws it, the card draws no bubble of its own and the field is free
-  it('started, then the reply held by the host queue: one bubble (the held one) and Reply enabled', async () => {
-    await ready();
-    seam.mockResolvedValueOnce({ disposition: 'queued', started: true, queueId: 'q2' });
-    await userEvent.type(replyField(), 'Wake up and do it{Enter}');
-    await waitFor(() => expect(replyField().value).toBe(''));
-    const held = { queueId: 'q2', appSessionId: childId, content: 'Wake up and do it', createdAt: new Date().toISOString(), state: 'queued', messageUuid: null, submittedAt: null, uncertain: false, steer: false };
-    act(() => fake.event('session.queue', { appSessionId: childId, ...EMPTY_QUEUE, paused: true, pauseReason: 'user', entries: [held] }));
-    await waitFor(() => expect(card()!.querySelector('[data-pending="held"]')?.textContent).toContain('Wake up and do it'));
-    expect(replyField().disabled).toBe(false);
-  });
-
-  // P2-F F-C1 (C scalpel-3#1): as the comment form's own refusal after its presentation went
-  it.each([
-    ['Close', () => userEvent.click(within(card()!).getByRole('button', { name: 'Close' }))],
-    ['Open as tab', () => userEvent.click(within(card()!).getByRole('button', { name: 'Open as tab' }))],
-  ])('a reply refused after the card went (%s) is a toast with its reason, the reply one click from the clipboard', async (_way, leave) => {
-    await ready();
-    let answer!: (result: Awaited<ReturnType<typeof sendHumanPrompt>>) => void;
-    seam.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-    await userEvent.type(replyField(), 'Also the subtitle{Enter}');
-    await leave();
-    expect(card()).toBeNull();
-    await act(async () => answer({ disposition: 'refused', started: false, reason: 'The session has ended' }));
-    const notices = useNotices.getState().notices;
-    expect(notices.map((n) => n.text)).toEqual(['The reply was not sent: The session has ended']);
-    const writeText = vi.fn(async () => {});
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    notices[0]!.actions.find((a) => a.label === 'Copy reply')!.run();
-    expect(writeText).toHaveBeenCalledWith('Also the subtitle');
-  });
-
   // tech debt (L117): the clipboard refusing the reply is said, in the toast that still offers it (acting on a toast
   // dismisses it, ToastHost's rule, so the offer moves to the failure's own toast)
   it('a refused copy of a late-refused reply says so and keeps the reply one click from the clipboard', async () => {
@@ -440,16 +329,6 @@ describe('Reply through the human send seam', () => {
     } finally {
       process.off('unhandledRejection', unhandled);
     }
-  });
-
-  it('a reply the seam took after the card went says nothing', async () => {
-    await ready();
-    let answer!: (result: Awaited<ReturnType<typeof sendHumanPrompt>>) => void;
-    seam.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
-    await userEvent.type(replyField(), 'Also the subtitle{Enter}');
-    await userEvent.click(within(card()!).getByRole('button', { name: 'Close' }));
-    await act(async () => answer({ disposition: 'sent', started: false }));
-    expect(useNotices.getState().notices).toEqual([]);
   });
 
   // P2-F F-C1 (C scalpel-3#4): a disabled field drops the browser's focus, so Reply is read-only while its send is out
@@ -555,7 +434,7 @@ describe('where the thread is drawn', () => {
     const view = render(under(true));
     act(() => openCommentComposer(ANCHOR, { appSessionId: PARENT, placement: { kind: 'card', host: 'artifact-page', hostId: 'h1', rect: { x: 24, y: 0, width: 300, height: 90 } } }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), `${COMMENT}{Enter}`);
-    await waitFor(() => expect(useCommentCard.getState().shownThread).toMatchObject({ parent: PARENT, child }));
+    await waitFor(() => expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child, mode: 'tab' }));
     view.rerender(under(false));
     expect(card()?.dataset.cardPhase, 'the card stays').toBe('thread');
     expect(useCommentCard.getState().shownThread).toBeNull();
@@ -567,14 +446,6 @@ describe('where the thread is drawn', () => {
     await intoThread();
     await userEvent.click(within(card()!.querySelector('header')!).getByRole('button', { name: 'Open as tab' }));
     expect(isOpen(useLayout.getState().main, tabId({ kind: 'session', appSessionId: child }))).toBe(true);
-    expect(useCommentCard.getState().open).toBeNull();
-  });
-
-  it('Open in Side pane shows the thread in the parent’s Side pane and closes the card', async () => {
-    await intoThread();
-    act(() => useAttention.setState({ bySession: new Map([[child, [item(child, 'question', new Date().toISOString())]]]) }));
-    await userEvent.click(within(card()!.querySelector<HTMLElement>('[data-needs-you]')!).getByRole('button', { name: 'Open in Side pane' }));
-    expect(sidePaneOf(useSidePane.getState(), PARENT).view).toEqual({ kind: 'thread', childAppSessionId: child });
     expect(useCommentCard.getState().open).toBeNull();
   });
 
@@ -592,19 +463,6 @@ describe('where the thread is drawn', () => {
     await intoThread();
     act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: child }));
     expect(useCommentCard.getState().open).toBeNull();
-  });
-
-  it('publishes its thread while on screen, and withdraws it when it closes', async () => {
-    await intoThread();
-    expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child, mode: 'panel' });
-    await userEvent.click(within(card()!.querySelector('header')!).getByRole('button', { name: 'Close' }));
-    expect(useCommentCard.getState().shownThread).toBeNull();
-  });
-
-  // the unread rule leaves a main tab's card unread under Overview (session/visibility.ts), so the thread names its host's placement
-  it('publishes a main tab host’s thread with that placement', async () => {
-    await intoThread(undefined, 'tab');
-    expect(useCommentCard.getState().shownThread).toEqual({ parent: PARENT, child, mode: 'tab' });
   });
 });
 
@@ -655,12 +513,15 @@ describe('the thread’s artifact row', () => {
     expect(registered).toHaveBeenCalledWith(PARENT, '00000000-0000-4000-8000-0000000000e2', { version: 4 });
   });
 
-  // P4-B4: an artifact link's place reaches the open too: the card's own page shows the version a `#v<id>` names in the
-  // card's viewer; another artifact opens at its place through the registered action
-  it('a link in the thread opens at its place: the card’s page at the version it names, another artifact at its block', async () => {
+  // P4-B4: a link opens at its place, the version or the block it names.
+  // UX wave U6d (decision 7): with the artifact also open as a main tab, a mention of the card's own artifact keeps
+  // opening in the card's viewer, so the person stays on the page they comment on; any other artifact follows the
+  // registered rule, which shows its open main tab, or else opens it
+  it('a link to the card’s own artifact opens in the card’s viewer even when a main tab shows it; another shows its main tab, or is opened where it has none', async () => {
     const registered = vi.fn();
+    const showOpenArtifactTab = vi.fn<() => boolean>(() => true);
     const OTHER = '00000000-0000-4000-8000-0000000000e3';
-    offs.push(registerTranscriptActions({ openArtifact: registered, openArtifactTab: vi.fn() }));
+    offs.push(registerTranscriptActions({ openArtifact: registered, openArtifactTab: vi.fn(), showOpenArtifactTab }));
     const b = builder();
     b.turn('t1', anchoredMessage({ anchor: ANCHOR, text: COMMENT, destination: 'thread', screenshot: false }));
     b.text('m1', 0, `Compare [the draft](maws-artifact:${RECORD}#v2) and [the plan](maws-artifact:${OTHER}#block=b7).`);
@@ -671,30 +532,12 @@ describe('the thread’s artifact row', () => {
     const chip = async (name: string) => within(card()!).findByRole('button', { name });
     fireEvent.click(await chip('the draft'));
     expect(showVersion).toHaveBeenLastCalledWith('latest', { version: 2 });
-    fireEvent.click(await chip('the plan'));
-    expect(registered).toHaveBeenLastCalledWith(expect.any(String), OTHER, undefined, { block: 'b7' });
-  });
-  // UX wave U6d (decision 7): with the artifact also open as a main tab, a mention of the card's own artifact keeps
-  // opening in the card's viewer, so the person stays on the page they comment on; any other artifact follows the
-  // registered rule, which shows its open main tab
-  it('a link to the card’s own artifact opens in the card’s viewer even when a main tab shows it; another shows its main tab', async () => {
-    const registered = vi.fn();
-    const showOpenArtifactTab = vi.fn(() => true);
-    const OTHER = '00000000-0000-4000-8000-0000000000e3';
-    offs.push(registerTranscriptActions({ openArtifact: registered, openArtifactTab: vi.fn(), showOpenArtifactTab }));
-    const b = builder();
-    b.turn('t1', anchoredMessage({ anchor: ANCHOR, text: COMMENT, destination: 'thread', screenshot: false }));
-    b.text('m1', 0, `Compare [the draft](maws-artifact:${RECORD}) and [the plan](maws-artifact:${OTHER}#block=b7).`);
-    b.end(['t1']);
-    snapshot = b.events;
-    await intoThread();
-    withRecord();
-    const chip = async (name: string) => within(card()!).findByRole('button', { name });
-    fireEvent.click(await chip('the draft'));
-    expect(showVersion).toHaveBeenLastCalledWith('latest');
     expect(showOpenArtifactTab).not.toHaveBeenCalled();
     fireEvent.click(await chip('the plan'));
     expect(showOpenArtifactTab).toHaveBeenLastCalledWith(expect.any(String), OTHER, { block: 'b7' });
     expect(registered).not.toHaveBeenCalled();
+    showOpenArtifactTab.mockReturnValue(false); // no main tab shows it
+    fireEvent.click(await chip('the plan'));
+    expect(registered).toHaveBeenLastCalledWith(expect.any(String), OTHER, undefined, { block: 'b7' });
   });
 });

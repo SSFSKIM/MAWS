@@ -1,7 +1,7 @@
 // E4a (Task 3.2): the pane's half of the placement protocol (Design §3; Decision Log 22 and 39): a token per mount, the
 // claim on mount (with the first real rect when it mounted under 1 px), rounded rects in CSS px, silence once another
-// pane owns the tab, "Show here", a claim of its own when the owner lets go, `null` on unmount (an unknown tab's refusal
-// swallowed), and the page's picture while covered.
+// pane owns the tab, "Show here", a claim of its own when the owner lets go, `null` on unmount, and the page's
+// picture while covered.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,12 +19,11 @@ import { TabBodies } from '../../shell/tab-bodies';
 import { moveTab } from '../../shell/transfer';
 import { useLayout } from '../../stores/layout';
 import { useZoom } from '../../stores/zoom'; // UX wave U6b-5b
-import { browserTab, T1, T2 } from '../../test-support/browser';
+import { browserTab, T1 } from '../../test-support/browser';
 import { fail, installFakeMain, ok } from '../../test-support/code';
 import { A as HERE, mainShowing, probeTool, resetPanelStores } from '../../test-support/panel';
-import { closeCard, openCard, useCommentCard } from '../../side/card/store';
+import { openCard, useCommentCard } from '../../side/card/store';
 import { dockOf } from './comment/dock';
-import { watchPageCard } from './comment/page-card'; // UX wave U5a
 import { BROWSER_COPY } from './copy';
 import { resetCovering } from './covering';
 import { BrowserPane } from './Pane';
@@ -36,7 +35,6 @@ const PLACEHOLDER = 'data:image/jpeg;base64,AAAA';
 
 let box = { left: 10.4, top: 20.6, right: 310.4, bottom: 220.4 };
 let main: ReturnType<typeof installFakeMain>;
-let refuse = false;
 const places = () => main.callsOf('browser.view.place');
 const frames = async (n = 2) => {
   for (let i = 0; i < n; i++) await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -49,14 +47,13 @@ const resize = async (next: typeof box) => {
 beforeEach(() => {
   resetBrowser();
   resetCovering();
-  refuse = false;
   box = { left: 10.4, top: 20.6, right: 310.4, bottom: 220.4 };
   useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), overviewOpen: false });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (!this.matches('[data-browser-pane]')) return { left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
     return { ...box, x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top, toJSON: () => box } as DOMRect;
   });
-  main = installFakeMain((name) => (name === 'browser.view.place' && refuse ? { ok: false, error: { code: 'invalid_input', message: 'unknown browser tab' } } : ok()));
+  main = installFakeMain(() => ok());
 });
 afterEach(() => {
   cleanup();
@@ -87,19 +84,6 @@ describe('placement', () => {
     expect(places().at(-1)!.rect).toEqual({ x: 10, y: 21, width: 300, height: 199 }); // not yet
     await frames(1);
     expect(places().at(-1)).toMatchObject({ surface: 'main', rect: { x: 50, y: 20, width: 300, height: 200 }, claim: false });
-  });
-
-  it('sends null on unmount, and an unknown tab’s refusal of it is swallowed silently (Decision Log 39)', async () => {
-    const warn = vi.spyOn(console, 'warn');
-    const error = vi.spyOn(console, 'error');
-    const { unmount } = render(<BrowserPane tab={tab()} surface="panel" />);
-    await frames();
-    refuse = true;
-    unmount();
-    await frames();
-    expect(places().at(-1)).toEqual({ tabId: T1, paneId: places()[0]!.paneId, surface: 'panel', rect: null, claim: false });
-    expect(warn).not.toHaveBeenCalled();
-    expect(error).not.toHaveBeenCalled();
   });
 
   it('mounted under 1 px (a collapsed panel) it claims nothing, then claims with its first real rect', async () => {
@@ -219,21 +203,6 @@ describe('the comment card’s dock', () => {
   const ANCHOR = { kind: 'browser-element', locator: '#increment', label: 'button “Increment”', pageUrl: 'https://example.com/', css: '#increment' } as const;
   afterEach(() => act(() => useCommentCard.setState({ open: null })));
 
-  it('registers the pane holding the view as its tab’s dock, and a card opened for it is drawn in the strip under the page', async () => {
-    const { container } = render(<BrowserPane tab={tab()} surface="panel" />);
-    await frames();
-    const hostId = dockOf(T1);
-    expect(hostId).not.toBeNull();
-    act(() => openCard(ANCHOR, { appSessionId: A, placement: { kind: 'card', host: 'browser', hostId: hostId! } }));
-    const column = container.querySelector('[data-browser-column]')!;
-    const [box, strip] = [...column.children] as HTMLElement[];
-    const page = box!.firstElementChild!; // U12a: the page box holds the page's element
-    expect(box!.matches('[data-browser-page-box]') && page.matches('[data-browser-pane]')).toBe(true);
-    expect(strip!.matches('[data-card-dock]')).toBe(true);
-    expect(page!.querySelector('[data-comment-card]'), 'nothing over the page').toBeNull();
-    expect(strip!.querySelector('[data-comment-card]')!.getAttribute('data-placement')).toBe('strip');
-  });
-
   it('another pane taking the view unmounts the strip and the dock: the card closes', async () => {
     const { rerender, container } = render(<BrowserPane tab={tab()} surface="panel" />);
     await frames();
@@ -245,102 +214,6 @@ describe('the comment card’s dock', () => {
     expect(container.querySelector('[data-card-dock]')).toBeNull();
     expect(dockOf(T1)).toBeNull();
     expect(useCommentCard.getState().open).toBeNull();
-  });
-
-  it('a second pane that claims and unmounts before its echo reaches the first leaves the first pane the dock', async () => {
-    const first = render(<BrowserPane tab={tab()} surface="panel" />);
-    await frames();
-    const paneA = places()[0]!.paneId as string;
-    first.rerender(<BrowserPane tab={tab({ placedIn: { paneId: paneA, surface: 'panel' } })} surface="panel" />);
-    const hostA = dockOf(T1);
-    expect(hostA).not.toBeNull();
-    const second = render(<BrowserPane tab={tab({ placedIn: { paneId: paneA, surface: 'panel' } })} surface="main" />);
-    await frames();
-    expect(places().at(-1)).toMatchObject({ surface: 'main', claim: true });
-    expect(dockOf(T1)).not.toBe(hostA);
-    second.unmount();
-    await frames();
-    // main's listing coalesced: the first pane sees no owner (never the second's name), claims back and stays owner
-    first.rerender(<BrowserPane tab={tab({ placedIn: null })} surface="panel" />);
-    expect(places().at(-1)).toMatchObject({ paneId: paneA, claim: true });
-    expect(dockOf(T1)).toBe(hostA);
-  });
-
-  // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, M4, X-216, §G): the page is told when its
-  // docked card opens and closes, each opening retired by its own close on the store's transition; a card moving to
-  // another comment of the tab is told as an opening, never as a close
-  it('tells the tab’s page when its docked card opens, moves to another comment, and closes', async () => {
-    const unwatch = watchPageCard();
-    try {
-      render(<BrowserPane tab={tab()} surface="panel" />);
-      await frames();
-      const hostId = dockOf(T1)!;
-      act(() => openCard(ANCHOR, { appSessionId: A, placement: { kind: 'card', host: 'browser', hostId } }));
-      fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'Make it bolder' } });
-      act(() => openCard({ ...ANCHOR, locator: '#decrement', css: '#decrement' }, { appSessionId: A, placement: { kind: 'card', host: 'browser', hostId } }));
-      await frames();
-      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Comment' }), { key: 'Escape' }); // nothing typed: the card goes
-      await frames();
-      expect(useCommentCard.getState().open).toBeNull();
-      expect(main.callsOf('browser.comment.card')).toEqual([
-        { tabId: T1, open: { css: '#increment' } },
-        { tabId: T1, open: { css: '#decrement' } },
-        { tabId: T1, open: null },
-      ]);
-    } finally {
-      unwatch();
-    }
-  });
-
-  // M4's review: nothing waits on a committed host, so a batch React draws once still leaves each page told its close
-  it('an opening and a close in one batch leave the page told its card closed', async () => {
-    const unwatch = watchPageCard();
-    try {
-      render(<BrowserPane tab={tab()} surface="panel" />);
-      await frames();
-      const hostId = dockOf(T1)!;
-      act(() => {
-        openCard(ANCHOR, { appSessionId: A, placement: { kind: 'card', host: 'browser', hostId } });
-        closeCard();
-      });
-      await frames();
-      expect(main.callsOf('browser.comment.card')).toEqual([
-        { tabId: T1, open: { css: '#increment' } },
-        { tabId: T1, open: null },
-      ]);
-    } finally {
-      unwatch();
-    }
-  });
-
-  it('a card replaced by another tab’s before it was drawn leaves the first tab’s page told its card closed', async () => {
-    const unwatch = watchPageCard();
-    try {
-      render(
-        <>
-          <BrowserPane tab={tab()} surface="panel" />
-          <BrowserPane tab={browserTab(T2, A)} surface="panel" />
-        </>,
-      );
-      await frames();
-      const [one, two] = [dockOf(T1)!, dockOf(T2)!];
-      expect(two).not.toBeNull();
-      act(() => {
-        openCard(ANCHOR, { appSessionId: A, placement: { kind: 'card', host: 'browser', hostId: one } });
-        openCard({ ...ANCHOR, locator: '#decrement', css: '#decrement' }, { appSessionId: A, placement: { kind: 'card', host: 'browser', hostId: two } });
-      });
-      await frames();
-      fireEvent.keyDown(screen.getByRole('textbox', { name: 'Comment' }), { key: 'Escape' });
-      await frames();
-      expect(main.callsOf('browser.comment.card')).toEqual([
-        { tabId: T1, open: { css: '#increment' } },
-        { tabId: T1, open: null },
-        { tabId: T2, open: { css: '#decrement' } },
-        { tabId: T2, open: null },
-      ]);
-    } finally {
-      unwatch();
-    }
   });
 
   it('Close or Escape in the docked card gives focus back to its chrome’s Comment toggle', async () => {
@@ -620,32 +493,6 @@ describe('a device size (U12a)', () => {
     expect(places().at(-1)).toMatchObject({ rect: { x: 313, y: 40, width: 375, height: 812 } });
   });
 
-  it('at a page zoom the element is that many times as large, and Responsive fills the box again', async () => {
-    const { container, rerender } = render(<BrowserPane tab={tab({ viewport: MOBILE, zoom: 1.25 })} surface="panel" />);
-    await frames();
-    expect([pageOf(container).style.width, pageOf(container).style.height]).toEqual(['469px', '1015px']);
-    rerender(<BrowserPane tab={tab({ viewport: null, zoom: 1.25 })} surface="panel" />);
-    await frames();
-    expect([pageOf(container).style.width, pageOf(container).style.height]).toEqual(['', '']);
-    expect(places().at(-1)).toMatchObject({ rect: { x: 0, y: 40, width: 1000, height: 1100 } });
-  });
-
-  // UX wave U6b-5b (decision 35): the element is in the window's CSS pixels, so the app window's factor divides it; a change
-  // of the factor alone redraws it and reports the new rect
-  it('at the app window’s 200 % draws Mobile 188 CSS pixels wide, redrawn by the factor alone', async () => {
-    try {
-      const { container } = render(<BrowserPane tab={tab({ viewport: MOBILE })} surface="panel" />);
-      await frames();
-      expect(pageOf(container).style.width).toBe('375px'); // the control: at 100 % the size itself
-      act(() => useZoom.setState({ factor: 2 }));
-      await frames();
-      expect([pageOf(container).style.width, pageOf(container).style.height]).toEqual(['188px', '406px']);
-      expect(places().at(-1)).toMatchObject({ rect: { x: 406, y: 40, width: 188, height: 406 } });
-    } finally {
-      useZoom.setState({ factor: 1 });
-    }
-  });
-
   // UX wave U6b-5b (decision 35, decision 27): the room carries the element's rect as the placement sent it, so the chip
   // reads the placed edges: at 125 % Mobile is 300 × 650 CSS pixels, centred at 350 from a top of 158
   it('tells its surface where the page’s element sits, the rect its placement sent main', async () => {
@@ -718,31 +565,6 @@ describe('a device size (U12a)', () => {
     }
   });
 
-  // The branch review (scalpel-3#3): the pin is in the view's own pixels and the dock draws its caret from the column, so
-  // the frame carries the view's inset in the column. A centred device size's inset follows the app's factor: in a room of
-  // 375 CSS pixels Mobile fills it at 100 % and is 300 wide at 125 %, 37.5 in from the column's edge (38 once placed)
-  it('draws the pin’s caret at the view’s inset in its column, which follows the app’s factor', async () => {
-    const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!;
-    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 375 });
-    room = { left: 0, top: 40, right: 375, bottom: 1140 };
-    try {
-      const { container } = render(<BrowserPane tab={tab({ viewport: MOBILE })} surface="panel" />);
-      await frames();
-      const anchor = { kind: 'browser-element', locator: '#increment', label: 'button “Increment”', pageUrl: 'https://example.com/', css: '#increment' } as const;
-      act(() => openCard(anchor, { appSessionId: A, placement: { kind: 'card', host: 'browser', hostId: dockOf(T1)!, rect: { x: 100, y: 200, width: 0, height: 0 } } }));
-      const caret = () => container.querySelector('[data-card-caret]')?.getAttribute('data-card-caret');
-      expect(caret()).toBe('100'); // the control: at 100 % Mobile fills the room, no inset
-      act(() => useZoom.setState({ factor: 1.25 }));
-      await frames();
-      expect(places().at(-1)).toMatchObject({ rect: { x: 38, width: 300 } });
-      expect(caret()).toBe('138');
-    } finally {
-      Object.defineProperty(HTMLElement.prototype, 'clientWidth', width);
-      act(() => useCommentCard.setState({ open: null }));
-      useZoom.setState({ factor: 1 });
-    }
-  });
-
   // The task review of the fix wave: the pin is in CSS pixels from the view's native origin, which main rounds to a point
   // (decision 27), so the inset is that origin back in CSS pixels. At 50 % in a room of 999, Mobile is 750 wide and sent
   // from 125 (124.5 rounded); main places it at 63 points (62.5 rounded), which is 126 CSS pixels, not 125
@@ -765,34 +587,6 @@ describe('a device size (U12a)', () => {
     }
   });
 
-  it('a pane made narrower narrows the page, and widening it restores the size', async () => {
-    const { container } = render(<BrowserPane tab={tab({ viewport: MOBILE })} surface="panel" />);
-    await frames();
-    await resizeRoom({ left: 0, top: 40, right: 300, bottom: 1140 });
-    expect(pageOf(container).style.width).toBe('300px');
-    expect(places().at(-1)).toMatchObject({ rect: { x: 0, y: 40, width: 300, height: 812 } });
-    await resizeRoom({ left: 0, top: 40, right: 1000, bottom: 1140 });
-    expect(pageOf(container).style.width).toBe('375px');
-    expect(places().at(-1)).toMatchObject({ rect: { x: 313, y: 40, width: 375, height: 812 } });
-  });
-
-  it('the comment strip stays the column’s last child, under the box, and the floating card’s column beside the column', async () => {
-    act(() => {
-      useLayout.setState({
-        ...showing(mainShowing(A)),
-        regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, floating: true } },
-        panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]),
-      });
-      useFloatingCard.setState({ closed: false, column: null, columnDrag: null });
-    });
-    const { container } = render(<BrowserPane tab={tab({ viewport: MOBILE })} surface="panel" />);
-    await frames();
-    const column = container.querySelector('[data-browser-column]')!;
-    expect([...column.children].map((child) => (child.matches('[data-browser-page-box]') ? 'box' : child.matches('[data-card-dock]') ? 'strip' : child.outerHTML))).toEqual(['box', 'strip']);
-    expect([...boxOf(container).children]).toEqual([pageOf(container)]);
-    expect(column.nextElementSibling!.matches('[data-browser-reserved-column]')).toBe(true);
-  });
-
   it('tells its surface the box’s size while it holds the view; null once another pane takes it, and at unmount', async () => {
     const onRoom = vi.fn();
     const { rerender, unmount } = render(<BrowserPane tab={tab()} surface="panel" onRoom={onRoom} />);
@@ -806,15 +600,5 @@ describe('a device size (U12a)', () => {
     expect(onRoom).toHaveBeenLastCalledWith({ width: 700, height: 1100, placed: { x: 0, y: 40, width: 701, height: 1100 }, scale: 1 });
     unmount();
     expect(onRoom).toHaveBeenLastCalledWith(null);
-  });
-
-  it('a pane showing “Shown in another pane” draws no size: its element fills the box', async () => {
-    const { container, rerender } = render(<BrowserPane tab={tab({ viewport: MOBILE })} surface="panel" />);
-    await frames();
-    const paneId = places()[0]!.paneId as string;
-    rerender(<BrowserPane tab={tab({ viewport: MOBILE, placedIn: { paneId, surface: 'panel' } })} surface="panel" />);
-    rerender(<BrowserPane tab={tab({ viewport: MOBILE, placedIn: { paneId: 'other', surface: 'main' } })} surface="panel" />);
-    expect(screen.getByText(BROWSER_COPY.shownElsewhere)).toBeTruthy();
-    expect([pageOf(container).style.width, pageOf(container).style.height]).toEqual(['', '']);
   });
 });

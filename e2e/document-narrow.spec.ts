@@ -6,16 +6,11 @@
 // drawer. Maximized, the card still floats, and only the page reserves its width plus the two gutters. Captures: `narrow-insert-menu`,
 // `narrow-rail-drawer`, `maximized-rail-beside`. Every launch's userData is its own directory under /tmp; windows are
 // never shown (the e2e quiet mode).
-// P3-F wave S F3: a document's and a dashboard's toolbar (the dashboard's is the document's, DashboardPanel.tsx) in the
-// panel at its 280 px minimum: still one scrolling row, no control squeezed. Capture: `panel-280-toolbars`.
 import { openArtifactInPanel } from './support/shell';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { sidebarRow } from './support/sidebar';
-import { squeezedControls } from './support/toolbar-controls';
-import { CHILD, FIRST_REPLY, invoke, PARENT, sideThreadOf, startSessionCase, value } from './support/library-session'; // UX wave U5a
-import { SideJournal } from './support/side-replay'; // UX wave U5a
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 
@@ -307,116 +302,4 @@ test('in a 600 px panel the comments card floats over the unchanged page; maximi
     await expect(rail).toHaveCount(0);
     await expect.poll(async () => Math.abs((await box(frame)).width - (await box(body)).width), { message: 'closing the card leaves no empty column' }).toBeLessThan(1);
   });
-});
-
-// P3-F wave S, F3 (docs/doperpowers/plans/2026-10-18-p3-f-finish.md, Wave S triage c37, obs 9): the document's toolbar
-// is one scrolling strip (P3-F1), not the deck family's wrapping row; at the panel's 280 px minimum it stays one row
-// and squeezes no control, for a document and for a dashboard, whose toolbar is the document's. Controls scrolled out
-// of the strip's view are not past the panel: the strip scrolls them, so no panel bound is read here.
-test('at the panel’s 280 px minimum a document’s and a dashboard’s toolbar stay one scrolling row, no control squeezed', async () => {
-  test.setTimeout(120_000);
-  const page = await start();
-  await selectPanelSession(page);
-  const panel = page.locator('[data-region="panel"]');
-  const shots: Buffer[] = [];
-  for (const kind of ['document', 'dashboard'] as const) {
-    const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind, title: `Narrowest ${kind}` });
-    // openInPanel's steps, with a dashboard's several editors allowed (its views' captions)
-    const record = await openArtifactInPanel(page, artifact.id);
-    await expect(record.locator('.ds-doc .ProseMirror').first()).toBeVisible({ timeout: 15_000 });
-    if (kind === 'document') await resizePanel(page, 280); // opened at the panel's width, as the case above; the dashboard at 280
-    const toolbar = record.getByRole('toolbar', { name: 'Formatting' });
-    await expect(toolbar).toBeVisible();
-    shots.push(await panel.screenshot());
-    expect(await oneRow(toolbar), `${kind}: one row`).toBe(true);
-    expect((await box(toolbar)).height, `${kind}: one row's height`).toBeLessThan(44);
-    expect(await wrappedLabels(toolbar), `${kind}: every label one line inside its button`).toEqual([]);
-    expect(await squeezedControls(toolbar), `${kind}: no control squeezed`).toEqual([]);
-  }
-  for (const body of shots) await test.info().attach('panel-280-toolbars', { body, contentType: 'image/png' });
-});
-
-// UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, M8; A17, decision 20): when the agent's
-// answer to a document comment arrives, the passage is tinted once, and in a body under 720 px the card, floating over
-// the text there, folds to the passage's mark unless the keyboard is in it. A live parent on C3's replay transport (the
-// library's session case, support/library-session.ts) beside the document in the 600 px panel; the comment, unchecked,
-// becomes its side thread in the card, which takes the keyboard, so the person clicks back into the page first; the
-// thread's replay then holds at a context read until the test asks one, and its answer ends the turn: the signal.
-test('UX wave U5a: in a body under 720 px, a comment’s card that became its side thread folds to the passage’s mark when the answer arrives, once the keyboard is back in the page, and the passage is tinted once', async () => {
-  test.setTimeout(180_000);
-  const c = await startSessionCase((cwd) => {
-    const parent = new SideJournal(PARENT, cwd);
-    parent.turn(FIRST_REPLY); // the case's first prompt
-    const thread = new SideJournal(CHILD, cwd);
-    const first = thread.prompt(); // the comment
-    thread.rename('Fold review'); // the host names the thread by its anchor (the replay matches a write by type and subtype)
-    thread.holdAtContextUsage(); // the thread waits here until the test lets it answer
-    thread.reply(first, 'The date reads Friday now.');
-    thread.completed(first);
-    return [parent, thread];
-  });
-  try {
-    const { page, maws, parent } = c;
-    const { artifact } = value(await invoke(page, 'artifacts.create', { kind: 'document', title: 'Fold review' }));
-    const record = await openArtifactInPanel(page, artifact.id); // the main area on the parent, the document beside it
-    const text = record.locator('.ds-doc .ProseMirror');
-    await expect(text).toBeVisible({ timeout: 15_000 });
-    await resizePanel(page, PANEL_PX);
-    expect((await box(record.locator('.doc-editor-body'))).width, 'a body under 720 px: the card floats over the text').toBeLessThan(720);
-    await text.click();
-    await page.keyboard.type('The review is on Friday.');
-    await expect(text.locator('p')).toHaveText(['The review is on Friday.']);
-
-    // the comment, unchecked: the card becomes its side thread
-    await selectIn(text, 0, 'Friday');
-    await record.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Add comment', exact: true }).click();
-    const card = page.locator('[data-comment-card]');
-    await expect(card).toHaveAttribute('data-anchor-locator', 'Friday');
-    await card.getByRole('textbox', { name: 'Comment' }).fill('Make the date bold.');
-    await expect(card.getByRole('checkbox', { name: 'Send to main' })).not.toBeChecked();
-    await card.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(card).toHaveAttribute('data-card-phase', 'thread', { timeout: 20_000 });
-    const child = await sideThreadOf(page, parent);
-    await expect(text.locator('[data-thread]'), 'the comment’s mark').toHaveCount(1);
-
-    // the keyboard back in the page (the thread's card took it), then the tint counted from here on. The card floats
-    // below the passage's line, over the editor's empty lower part (where the editor's own centre falls), so the person
-    // clicks the line itself, at its start, clear of the card and of the passage's mark
-    const line = text.locator('p').first();
-    const lineBox = await box(line);
-    const cardBox = await box(card);
-    const at = { x: lineBox.x + 2, y: lineBox.y + lineBox.height / 2 };
-    const underCard = at.x >= cardBox.x && at.x <= cardBox.x + cardBox.width && at.y >= cardBox.y && at.y <= cardBox.y + cardBox.height;
-    expect(underCard, `the line's start clear of the card: ${JSON.stringify({ at, cardBox })}`).toBe(false);
-    await line.click({ position: { x: 2, y: lineBox.height / 2 } });
-    await expect.poll(() => card.evaluate((el) => el.contains(document.activeElement)), { message: 'the keyboard is out of the card' }).toBe(false);
-    await expect(card, 'the card stays as its thread meanwhile').toHaveAttribute('data-card-phase', 'thread');
-    await text.evaluate((root) => {
-      const seen = { tints: 0, on: false };
-      (window as unknown as { __u5aTint: typeof seen }).__u5aTint = seen;
-      new MutationObserver(() => {
-        const on = root.querySelector('.doc-answered') !== null;
-        if (on && !seen.on) seen.tints += 1;
-        seen.on = on;
-      }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
-    });
-
-    // the answer: the thread's turn ends. Its engine takes requests only once it is ready; the card shows that when it
-    // draws the thread's own row of the comment as taken (no `data-pending`, so no longer waiting in MAWS's queue): the
-    // host wrote the prompt to the engine, which it does only once the child's process is ready
-    await expect(card.locator('[data-card-thread] section.transcript-user:not([data-pending])'), 'the comment taken by the thread').toBeVisible({ timeout: 20_000 });
-    // ...and the thread bound: the host names it through its engine after the prompt (the journal's rename, which the
-    // replay holds the context read behind), and its setup intent goes only once that rename is answered (setup.ts,
-    // finishBinding). A read before it meets the replay still waiting for the rename and is answered as unrecorded.
-    await expect.poll(async () => value(await invoke(page, 'session.intent.get', { appSessionId: child as never })), { message: 'the thread bound, its rename answered', timeout: 20_000 }).toBeNull();
-    value(await invoke(page, 'session.getContextUsage', { appSessionId: child as never, detail: 'summary' }));
-    await expect(card, 'folded to the passage’s mark').toHaveCount(0, { timeout: 20_000 });
-    await expect(text.locator('[data-thread]'), 'the mark stays').toHaveCount(1);
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __u5aTint: { tints: number } }).__u5aTint.tints), { message: 'the passage tinted' }).toBe(1);
-    await expect(text.locator('.doc-answered'), 'the tint fades').toHaveCount(0, { timeout: 5_000 });
-    expect(await page.evaluate(() => (window as unknown as { __u5aTint: { tints: number } }).__u5aTint.tints), 'tinted once').toBe(1);
-    expect(maws.consoleErrors()).toEqual([]);
-  } finally {
-    await c.cleanup();
-  }
 });

@@ -16,7 +16,6 @@ import type { ReviewState } from '../../tools/code/review/ReviewTool';
 import { useViewer } from '../../tools/code/viewer/viewer-store';
 import { useTranscriptStore, type TurnId } from '../../transcript';
 import type { CodeHarnessApi, CodeHarnessReview, CodeHarnessSection, CodeHarnessViewer, ReviewSurface } from './api';
-import { transcriptKey } from './CodeHarnessBlock';
 
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -267,8 +266,6 @@ export const codeProbes: CodeHarnessApi = {
   review,
   selectScope: (scope) => click(mustRoot('panel'), `[data-chip="${scope}"]`, `${scope} chip`),
   selectFile: (path, surface) => void bringIntoView(mustRoot(surface), path),
-  nextHunk: (surface) => click(mustRoot(surface), 'button[aria-label="Next hunk"]', 'Next hunk'),
-  prevHunk: (surface) => click(mustRoot(surface), 'button[aria-label="Previous hunk"]', 'Previous hunk'),
   setMode(mode, surface) {
     const root = mustRoot(surface);
     if ((root.dataset.mode === 'split' ? 'split' : 'unified') === mode) return;
@@ -305,8 +302,4 @@ export const codeProbes: CodeHarnessApi = {
     const tab = activeTab(useLayout.getState().main);
     if (tab?.kind === 'file') useViewer.getState().toggleSource(tab.id);
   },
-  transcriptKey,
-  storeKeys: () => Object.keys(useTranscriptStore.getState().entries),
-  changedTurns: (key) => (useTranscriptStore.getState().entries[key]?.rows ?? []).flatMap((row) => (row.kind === 'divider' && row.files?.length && row.turnId ? [row.turnId] : [])),
-  openTab: (target) => useLayout.getState().openTab(target),
 };

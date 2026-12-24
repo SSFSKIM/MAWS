@@ -108,10 +108,10 @@ const TaskFiles = z.array(BoardFileSchema).max(20);
 const ActFiles = z.array(BoardFileSchema).max(8);
 
 /** The set's version from which the door takes a line's files and the readers give a task's, a comment's and an outcome's. */
-export const SET_FILES = 7;
+const SET_FILES = 7;
 
 /** Whether a read whose answer carried `set` is of a command that keeps files and takes a line that names them. */
-export const setTakesFiles = (set: number | undefined): boolean => set !== undefined && set >= SET_FILES;
+const setTakesFiles = (set: number | undefined): boolean => set !== undefined && set >= SET_FILES;
 
 /**
  * Whether a read may be drawn with its files and a card attach under it (Y23): the reader's `set` is 7 or more, and the
@@ -132,7 +132,7 @@ const Day = z.string().regex(DATE);
 export { isCalendarDay }; // ./day.ts's, which imports nothing, so the live rigs' notice reader can load it
 
 /** The set's version from which the door takes a `dismiss` and a reader gives who closed a task (B8's M5). */
-export const SET_DISMISS = 9;
+const SET_DISMISS = 9;
 
 /** Whether a read whose answer carried `set` is of a command that says who closed a task and takes a `dismiss`. */
 export const setTakesDismiss = (set: number | undefined): boolean => set !== undefined && set >= SET_DISMISS;
@@ -260,7 +260,7 @@ const ReopenSchema = z.object({ seq: Int1, at: Time, text: text(0, 10_000), was:
 export type BoardReopen = z.infer<typeof ReopenSchema>;
 
 /** The set's version from which the door takes a reopen and a reader gives a task's `updatedAt` and `reopens`. */
-export const SET_REOPENS = 6;
+const SET_REOPENS = 6;
 
 /**
  * Whether a read whose answer carried `set` (absent: a reader older than the set's version 6) is of a command that
@@ -284,7 +284,7 @@ export type BoardSend = z.infer<typeof BoardSendSchema>;
  * nothing kept), and sminos's own word for the settlement (`sent?` and `woken?` among them; null where none is kept).
  */
 // its time one the calendar and the clock have, since the line formats it (a shape alone lets `2026-13-01T…` through to a NaN)
-export const BoardDeliverySchema = z.object({ state: z.enum(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']), at: nullable(Time.refine(isStoreTime, 'a time the calendar and the clock have')), answer: nullable(z.string()) });
+const BoardDeliverySchema = z.object({ state: z.enum(['delivered', 'woken', 'owed', 'not-delivered', 'unknown']), at: nullable(Time.refine(isStoreTime, 'a time the calendar and the clock have')), answer: nullable(z.string()) });
 export type BoardDelivery = z.infer<typeof BoardDeliverySchema>;
 // An outcome's `delivery` (the set's version 10): the reader's judgment, or null; one that does not read is read as absent
 const OutcomeDelivery = z.preprocess((value) => (value === undefined || value === null || BoardDeliverySchema.safeParse(value).success ? value : undefined), nullable(BoardDeliverySchema).optional());

@@ -80,7 +80,7 @@ const ItemIdSchema = z.strictObject({ client: z.number().int().nonnegative().max
 export const SuggestionRangeSchema = z.strictObject({ start: ItemIdSchema, end: ItemIdSchema });
 const SuggestionRanges = z.array(SuggestionRangeSchema).min(1).max(1_000);
 
-export const ARTIFACT_REFUSALS = ['notFound', 'invalid', 'tooLarge', 'handleTaken', 'designSystemInUse', 'storeTooNew', 'unavailable', 'exportUnavailable' /* M7 */, 'exportTooLarge' /* P3-E (E1 M5; Decision Log 26): {board, w, h, maxScale} */] as const;
+const ARTIFACT_REFUSALS = ['notFound', 'invalid', 'tooLarge', 'handleTaken', 'designSystemInUse', 'storeTooNew', 'unavailable', 'exportUnavailable' /* M7 */, 'exportTooLarge' /* P3-E (E1 M5; Decision Log 26): {board, w, h, maxScale} */] as const;
 export const ArtifactRefusalSchema = z.strictObject({ reason: z.enum(ARTIFACT_REFUSALS), data: z.record(z.string(), z.unknown()) });
 export type ArtifactRefusal = z.infer<typeof ArtifactRefusalSchema>;
 

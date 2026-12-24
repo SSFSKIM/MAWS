@@ -1,7 +1,7 @@
 // The wire's handlers over the board (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §16, §17; Q3): each
 // command answers what B2's service or the watch answers, and a board read a window made feeds the watch. The service and
-// the watch are scripted here; a window's lines reaching the door as it wrote them are the daemon's suite's
-// (src/mawsd/process-task-board-wire.test.ts), over the real service and the board's stand-in. B7 (§32): a
+// the watch are scripted here; a window's lines reaching the door as it wrote them are the service's own suite's
+// (./service.test.ts), over the board's stand-in. B7 (§32): a
 // file's page and a staging's four steps are the service's, a piece handed on as the bytes its base64 says. B7c: a closed
 // read and a task's read a window made are handed to the board's named text as well.
 import { describe, expect, it } from 'vitest';

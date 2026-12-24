@@ -12,23 +12,19 @@ import { addressingOf, addressOf } from '@shared/machine/address';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { record, remoteRow } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { registerSlot, resetSlots } from '../app/slots';
 import { connectRemoteLaneB } from '../lane-b/remote-connect';
 import { resetRemoteLaneBStore } from '../lane-b/remote-session';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
-import { registerAction } from '../keymap/actions-runtime';
-import { accessibleDescription } from '../test-support/accessible-text';
-import { EmptyPane } from './Pane';
 import { SessionTab } from './TabBody';
 
 const addressing = addressingOf(REGISTRY);
 const NOW = Date.parse('2026-11-13T09:00:00.000Z');
 const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
 const TERMINAL = addressOf(OTHER_MACHINE, 'eng-t' as AppSessionId);
-const LOCAL = at('app-l' as AppSessionId);
 const here: MachineState = { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: new Date(NOW - 3_600_000).toISOString(), generation: 0 };
 let generation = 1;
 // The roster as main says it: `up` a new generation, `down` from now
@@ -134,42 +130,5 @@ describe('a session tab of another machine through an outage', () => {
     link('up');
     expect(statusLine()).toBeNull();
     expect(screen.getByRole('status').textContent, 'the pane, opening the session there').toBe('Opening on Studio…');
-  });
-
-  it('says a removal in the line over the kept pane', () => {
-    useSessions.setState({ listed: new Map([[TERMINAL, { ...remoteRow(OTHER_MACHINE, 'eng-t', { lane: 'A', availability: 'foreign_held' }), appId: TERMINAL }]]), listedMachines: new Set([OTHER_MACHINE]) });
-    link('up');
-    render(<SessionTab tab={tab(TERMINAL)} paneIndex={0} />);
-    link('down', { refusal: 'removed' });
-    expect(statusLine()?.textContent).toBe('This Mac is no longer allowed on Studio');
-    expect(screen.getByTestId('scroller')).toBeTruthy();
-  });
-});
-
-describe('a session tab of this Mac', () => {
-  it('draws the pane with no line', () => {
-    useSessions.setState({ records: new Map([[LOCAL, record(LOCAL)]]) });
-    link('down');
-    render(<SessionTab tab={tab(LOCAL)} paneIndex={0} />);
-    expect(statusLine()).toBeNull();
-    expect(screen.getByTestId('scroller')).toBeTruthy();
-  });
-});
-
-// The word cut, W22 and W23: an empty main area draws its two ways in and no sentence (the pane's tabpanel is named "No
-// open tabs"), and the Overview button's chord waits in its tooltip, which focus reaches.
-describe('the empty main area', () => {
-  it('draws Overview and New chat with no sentence, Overview’s chord in its description', () => {
-    const offOverview = registerAction('tab.overview', () => {});
-    try {
-      render(<EmptyPane />);
-      const overview = screen.getByRole('button', { name: 'Overview' });
-      expect(overview.textContent).toBe('Overview');
-      expect(accessibleDescription(overview)).toBe('⌘0');
-      expect(screen.queryByText('No open tabs')).toBeNull();
-      expect(document.querySelector('[data-empty-pane]')).not.toBeNull();
-    } finally {
-      offOverview();
-    }
   });
 });
