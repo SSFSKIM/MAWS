@@ -12,10 +12,11 @@
 //   drops, sleep and a carrier switch). `paused` and `resumed` pass through and are no discontinuity. A `snapshot` or
 //   `missing` subscription after the first, an `omitted` message (the subscription is opened afresh), or a fresh
 //   subscription after the endpoint ended one is a reset: `{reset: true}`, then that snapshot. An `ended` is retried with
-//   backoff from 1 s doubling to 30 s, announced as `paused` until the fresh snapshot, then `resumed`; only the link's own
+//   backoff from 1 s doubling to 5 s, announced as `paused` until the fresh snapshot, then `resumed`; only the link's own
 //   close ends the watch (`{ended}`). The page's end (`clientGone`) ends its watches. RW4: while the session's main view
 //   stays without its fresh snapshot for `lapseMs` after such an `ended`, the state's link reason says so and no control
 //   acts, though the link is up: the machine's sminos may be restarting, and what is drawn is not known to be current.
+//   So the backoff's bound is also how long a session that is back stays closed here, in every window that shows it.
 // - A subagent's own transcript (2026-11-06, the remote drill-in): a `laneA.watch` naming `agentId` is a watch of that
 //   transcript, its own subscription naming the agent (`rl2.agent-scope`; the endpoint holds an upstream of the agent's
 //   own in sminos), under the same view rules; it carries that transcript alone, so the session's state, its reads and
@@ -92,7 +93,7 @@ export const REMOTE_LANE_A_TIMING: RemoteLaneATiming = {
   sendQueueMax: 8,
   readMs: 10_000,
   hydrateEveryMs: 10_000,
-  backoffMs: [1000, 30_000],
+  backoffMs: [1000, 5000],
   lapseMs: 2000,
   deadlineSlackMs: 200,
 };
@@ -348,7 +349,7 @@ export function createRemoteLaneA(deps: RemoteLaneADeps): RemoteLaneA {
             w.paused = reason;
             emitPlane(s, { watch: w.id, paused: reason });
           }
-          if (w.started && reason !== 'grade' && w.agentId === null) w.lapse ??= setTimeout(() => ((w.lapsed = true), changed(s)), timing.lapseMs);
+          if (w.started && w.agentId === null) w.lapse ??= setTimeout(() => ((w.lapsed = true), changed(s)), timing.lapseMs);
           const delay = w.backoffMs;
           w.backoffMs = Math.min(w.backoffMs * 2, timing.backoffMs[1]);
           w.retry = setTimeout(() => {

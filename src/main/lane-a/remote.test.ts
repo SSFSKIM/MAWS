@@ -20,12 +20,13 @@ afterEach(() => void vi.useRealTimers());
 
 it('says a session’s updates stopped when its machine ended the subscription and is still reachable, until a snapshot comes', async () => {
   const sinks: SubscriptionSink[] = [];
+  let down = false; // the machine's sminos: every subscription is ended as it opens
   const act = vi.fn(() => new Promise(() => {}));
   const link = {
     name: 'mini', machine: 'm-mini', state: () => 'up', refusal: () => null, carrier: () => 'direct',
     caps: () => ({ member: 'me', clientClass: 'app', machine: { grades: [] } }), onState: () => () => {}, onCaps: () => () => {},
     peerCapabilities: () => null, call: () => new Promise(() => {}), act,
-    subscribe: (_input: unknown, sink: SubscriptionSink) => (sinks.push(sink), { close: () => {} }),
+    subscribe: (_input: unknown, sink: SubscriptionSink) => (sinks.push(sink), down && queueMicrotask(() => sink.ended('unavailable')), { close: () => {} }),
   } as unknown as RemoteLink;
   let state: LaneAState | null = null;
   const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: (_machine, name, payload) => void (name === 'laneA.changed' && (state = (payload as { state: LaneAState | null }).state)) });
@@ -46,15 +47,19 @@ it('says a session’s updates stopped when its machine ended the subscription a
   expect(reason()).toBeNull();
 
   // one that lasts: each retry is ended too
+  down = true;
   sinks.at(-1)!.ended('unavailable');
-  await vi.advanceTimersByTimeAsync(1_000);
-  sinks.at(-1)!.ended('unavailable');
-  await vi.advanceTimersByTimeAsync(1_500);
+  await vi.advanceTimersByTimeAsync(2_500);
   expect(reason()).toBe('mini stopped sending this session’s updates');
   expect(await lane.dispatch(link, 'laneA.interrupt', { appSessionId: S }, ctx)).toMatchObject({ ok: true, value: { state: 'refused', message: 'mini stopped sending this session’s updates' } });
   expect(act).not.toHaveBeenCalled();
 
-  await vi.advanceTimersByTimeAsync(2_000);
+  // back after a long outage: asked again within 5 s, so the controls are not held closed long after
+  await vi.advanceTimersByTimeAsync(40_000);
+  down = false;
+  const asked = sinks.length;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(sinks.length).toBe(asked + 1);
   snap();
   expect(reason()).toBeNull();
   lane.stop();
