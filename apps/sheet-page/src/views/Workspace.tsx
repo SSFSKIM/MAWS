@@ -11,6 +11,9 @@ import { chosenOf, type BoardStore } from '../board/store';
 import { pageSheetHost } from '../host';
 import type { Connection } from '../live';
 import { sweepMemory } from '../memory';
+import { MESSAGES } from '../copy';
+import { MessagesView } from '../messages/MessagesView';
+import type { MessagesStore } from '../messages/store';
 import type { Outline } from '../outline/state';
 import type { Place } from '../route';
 import type { SheetStore, StoreState } from '../store';
@@ -25,6 +28,7 @@ export interface WorkspaceProps {
   store: SheetStore;
   // the Task Board's store and host, App's own, given together; a frame given none draws nothing at the board's place
   board?: { store: BoardStore; host: TaskBoardHost };
+  messages?: MessagesStore; // App's own; a frame given none draws nothing at Messages' place
   api: Api;
   connection: Connection;
   outline: Outline;
@@ -34,9 +38,10 @@ export interface WorkspaceProps {
 
 const isOnScreen = (shown: StoreState['shown'], session: string): boolean => shown !== null && (shown.session === session || (shown.model?.session ?? null) === session);
 
-export default function Workspace({ place, store, board, api, connection, outline, navigate, setBar }: WorkspaceProps) {
+export default function Workspace({ place, store, board, messages, api, connection, outline, navigate, setBar }: WorkspaceProps) {
   const state = useSyncExternalStore(store.subscribe, store.state);
   const boardState = useSyncExternalStore(board?.store.subscribe ?? NO_BOARD.subscribe, board?.store.state ?? NO_BOARD.state);
+  const inbox = useSyncExternalStore(messages?.subscribe ?? NO_BOARD.subscribe, messages?.state ?? NO_BOARD.state);
   // every write is held while the model on screen is not fresh (B3): the store is read when the write is asked
   // C8: a Send names the model's session, which the address on screen may only resolve to (a keeper's address)
   const host = useMemo(() => pageSheetHost({ api, writable: (session) => isOnScreen(store.state().shown, session) && store.state().shown?.fresh === true }), [api, store]);
@@ -47,16 +52,18 @@ export default function Workspace({ place, store, board, api, connection, outlin
   const storage = state.shown !== null && state.shown.session === session && state.shown.model ? state.shown.model.session : undefined;
   const summary = session === null ? undefined : summaryAt(state.sessions, session, storage);
   const chosen = place.at === 'board' && place.task !== null && boardState !== null ? chosenOf(boardState, place.task) : null;
-  const title = summary ? titleNameOf(summary) : chosen !== null && chosen !== 'none' && 'task' in chosen ? chosen.task.title : null;
+  const project = place.at === 'messages' && place.project !== null ? inbox?.projects?.find((each) => each.id === place.project) : undefined;
+  const title = project ? (project.name ?? MESSAGES.noProject) : summary ? titleNameOf(summary) : chosen !== null && chosen !== 'none' && 'task' in chosen ? chosen.task.title : null;
   const stopped = summary?.live === false;
   const tasks = boardState?.on === true;
   useEffect(() => setBar({ title, stopped, tasks }), [setBar, title, stopped, tasks]);
-  const tab = titleOf(place, state.sessions, boardState?.board?.ok ? boardCounts(boardState.board.board.tasks).blocking : null, storage);
+  const tab = titleOf(place, state.sessions, boardState?.board?.ok ? boardCounts(boardState.board.board.tasks).blocking : null, storage, inbox?.projects?.reduce((sum, each) => sum + each.unread, 0));
   useEffect(() => {
     document.title = tab;
   }, [tab]);
 
   if (place.at === 'board') return board ? <BoardView board={board.store} task={place.task} host={board.host} navigate={navigate} /> : null;
+  if (place.at === 'messages') return messages ? <MessagesView store={messages} project={place.project} navigate={navigate} /> : null;
   if (place.at === 'overview') return <Overview sessions={state.sessions} open={(next) => navigate({ at: 'sheet', session: next })} />;
   if (state.shown === null || state.shown.session !== place.session) return null;
   return <SheetView shown={state.shown} live={summary?.live ?? null} door={state.door} connection={connection} host={host} outline={outline} navigate={navigate} adopted={store.adopted} />;

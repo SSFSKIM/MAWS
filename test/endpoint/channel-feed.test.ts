@@ -193,9 +193,9 @@ describe('lane A’s host messages, handed to the journal', () => {
     await until(() => f.services.recorded.length >= 3, 'three entries');
     const src = (seq: number) => `${PROJECT}/mini%2Fla-1/${seq}`;
     expect(f.services.recorded).toEqual([
-      { project: PROJECT, appSessionId: null, engineSessionId: 'la-1', lane: 'A', kind: 'message', text: 'the build is green', at: at(1), src: src(1) },
-      { project: PROJECT, appSessionId: null, engineSessionId: 'la-1', lane: 'A', kind: 'question', text: 'Which?\n\nAnd why?', choices: ['A', 'B'], at: at(2), src: src(2) },
-      { project: PROJECT, appSessionId: null, engineSessionId: 'la-1', lane: 'A', kind: 'answered', text: 'A', at: at(3), src: src(3) },
+      { project: PROJECT, appSessionId: null, engineSessionId: 'la-1', lane: 'A', kind: 'message', text: 'the build is green', at: at(1), src: src(1), call: 'u#0' },
+      { project: PROJECT, appSessionId: null, engineSessionId: 'la-1', lane: 'A', kind: 'question', text: 'Which?\n\nAnd why?', choices: ['A', 'B'], at: at(2), src: src(2), call: 'toolu_q' },
+      { project: PROJECT, appSessionId: null, engineSessionId: 'la-1', lane: 'A', kind: 'answered', text: 'A', at: at(3), src: src(3), call: 'toolu_q' },
     ]);
   });
 

@@ -332,6 +332,7 @@
 "events.attention.changed":[".appSessionId AppSessionId",".items[].appSessionId AppSessionId",".items[].id AttentionId",".silent[] AttentionId"],
 "events.attention.navigate":[".appSessionId AppSessionId",".attentionId AttentionId"],
 "events.attention.notified":[".appSessionId AppSessionId",".attentionId AttentionId"],
+"events.attention.showAsked":[".appSessionId AppSessionId"],
 "events.browser.agent.acting":[".actingSessionId AppSessionId",".appSessionId AppSessionId"],
 "events.browser.agent.activity":[".appSessionId AppSessionId"],
 "events.browser.comment.picked":[".appSessionId AppSessionId"],

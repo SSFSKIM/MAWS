@@ -20,7 +20,8 @@
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetClosedLineSchema, SheetClosedQuestionSchema, type SheetClosedLine, type SheetClosedQuestion } from '@shared/sheet/closed';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
-import type * as z from 'zod';
+import * as z from 'zod';
+import { MessagesOverviewSchema, MessagesPageSchema, type MessagesOverview, type MessagesPage, type MessagesRead } from '@shared/messages/model';
 import { lineText } from '@shared/task-board/lines';
 import { ATTACHED_KINDS, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
 import type { StageAnswer } from '@shared/attached-files/stage';
@@ -60,6 +61,15 @@ export type FrameAnswer = { ok: true; url: string } | { ok: false; why: 'failed'
 // A sealed frame's ticket, which both the board's host and the sheet's ask for (C9, §I4): one call, one implementation
 export interface FrameApi {
   frame(document: string): Promise<FrameAnswer>; // a ticket for a sealed frame's document; not made, refused or not answered: `failed`
+}
+
+// The Messages page's requests (docs/doperpowers/specs/2026-12-24-messages-page-design.md), each answer held to its schema
+export type MessagesAnswer<T> = { ok: true; read: T } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
+export interface MessagesApi {
+  messages(): Promise<MessagesAnswer<MessagesOverview>>;
+  project(id: string, asked: { unread: boolean; before: string | null }): Promise<MessagesAnswer<MessagesPage>>;
+  read(mark: MessagesRead): Promise<MessagesAnswer<MessagesOverview>>; // what was read, answered with the counts since
+  open(session: string): Promise<boolean>; // MAWS asked to show it; false where its app is not open, or it was not asked
 }
 
 export interface Api extends FrameApi {
@@ -123,7 +133,7 @@ export interface ApiDeps {
 
 const REFUSED_CODE = new Set(['expired', 'none']);
 
-export function createApi(deps: ApiDeps): Api & BoardApi {
+export function createApi(deps: ApiDeps): Api & BoardApi & { inbox: MessagesApi } {
   const send = (url: string, init: RequestInit) => (deps.fetch ?? fetch)(url, { ...init, credentials: 'omit', cache: 'no-store' });
   const read = async (response: Response): Promise<Record<string, unknown>> => {
     try {
@@ -142,7 +152,7 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
     return send(url, { ...init, headers: { ...init.headers, Authorization: `Bearer ${pairing.credential}` } });
   }
 
-  // A board read: the service's answer held to its schema
+  // A read of the board's or of Messages: the service's answer held to its schema
   async function boardGet<T>(url: string, schema: z.ZodType<T>): Promise<{ ok: true; read: T } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' }> {
     let response: Response | 'unproven';
     try {
@@ -155,6 +165,19 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
     if (response.status !== 200) return { ok: false, why: 'failed' };
     const parsed = schema.safeParse(await read(response));
     return parsed.success ? { ok: true, read: parsed.data } : { ok: false, why: 'failed' };
+  }
+
+  // A JSON body posted, its answer held to its schema
+  async function post<T>(url: string, body: unknown, schema: z.ZodType<T>): Promise<MessagesAnswer<T>> {
+    try {
+      const response = await authorized(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+      if (response === 'unproven') return { ok: false, why: 'unproven' };
+      if (response.status === 503) return { ok: false, why: 'unavailable' };
+      const parsed = schema.safeParse(response.status === 200 ? await read(response) : null);
+      return parsed.success ? { ok: true, read: parsed.data } : { ok: false, why: 'failed' };
+    } catch {
+      return { ok: false, why: 'failed' };
+    }
   }
 
   // One member of a read's answer held to its schema, or null where it was not had
@@ -291,6 +314,16 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
     previousQuestion: (session, id) => readMember(closedPath(session, id), 'question', SheetClosedQuestionSchema),
     previousBody: (session, id, ref) => bodyAt(`${closedPath(session, id)}/body?ref=${ref}`),
     previousBytes: async (session, id, ref, signal) => (HASH.test(ref) ? bytesAt(`${closedPath(session, id)}/body?ref=${ref}`, signal) : { ok: false, why: 'gone' }),
+
+    inbox: {
+      messages: () => boardGet('/api/messages', MessagesOverviewSchema),
+      project: (id, { unread, before }) => boardGet(`/api/messages/project/${encodeURIComponent(id)}?unread=${unread ? 1 : 0}${before === null ? '' : `&before=${before}`}`, MessagesPageSchema),
+      read: (mark) => post('/api/messages/read', mark, MessagesOverviewSchema),
+      open: async (session) => {
+        const answer = await post('/api/messages/open', { session }, z.strictObject({ opened: z.boolean() }));
+        return answer.ok && answer.read.opened;
+      },
+    },
 
     board: () => boardGet('/api/tasks', BoardReadSchema),
     closed: () => boardGet('/api/tasks/closed', BoardReadSchema),

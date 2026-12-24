@@ -22,14 +22,15 @@ import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { marksOf } from '@shared/owner/marks';
 import { isMessageTool, messageCallText } from '@shared/owner/message-call';
 import { relayedOf } from '@shared/owner/relayed';
-import { PERSON_FACTS_VERSION, PersonFactsSchema, type PersonFacts } from '@shared/triage/facts';
+import { PERSON_FACTS_VERSION, PersonFactsSchema, WORDS_MAX, type PersonFacts } from '@shared/triage/facts';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
 import { createBackfillContext, isNoResponseMarker, recordToEvents, type BackfillContext } from './backfill';
 
 type FileHandle = Awaited<ReturnType<typeof open>>;
 type Moment = { uuid: MessageUuid; at: string };
+type Word = { id: string; at: string; told: boolean }; // `told`: a message, which addresses the person where a program prompted too
 interface Standing {
-  promptAt: string | null; promptUuid: string | null; addressed: Moment | null; told: Moment | null; error: Moment | null; failure: Moment | null;
+  promptAt: string | null; promptUuid: string | null; addressed: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
   turn: 'person' | 'other' | 'unseen'; answer: Moment | null; stopped: boolean; unseenEnd: string | null; calls: ReadonlySet<string>;
 }
 
@@ -58,6 +59,7 @@ export class FactFold {
   private presentAt: string | null = null;
   private addressed: Moment | null = null;
   private told: Moment | null = null; // of what addressed them, the newest message: all there is where a program prompted
+  private words: readonly Word[] = []; // each thing that addressed them since that prompt
   private error: Moment | null = null; // of a turn that is over: only the person's prompt ends it
   private failure: Moment | null = null; // of the open turn, which goes on if the engine answers after it
   // Whose the open turn is, and whether an answer of its own ended it: the next answer without a new opener is still its.
@@ -132,10 +134,12 @@ export class FactFold {
     const before = this.settled ? null : (this.from ?? stamp); // no row further up is later than this
     const answer = this.turn === 'person' && !script ? this.answer : null;
     const unseenEnd = this.turn === 'unseen' && this.answer !== null ? this.answer.at : this.unseenEnd;
+    const words = [...(script ? this.words.filter(({ told }) => told) : this.words), ...(this.stopped && answer !== null ? [{ id: answer.uuid, at: answer.at }] : [])].slice(-WORDS_MAX);
     return PersonFactsSchema.parse({
       v: PERSON_FACTS_VERSION, promptAt: this.promptAt, presentAt: this.presentAt, error: this.failure ?? this.error,
       addressed: script ? this.told : this.stopped && answer !== null ? answer : this.addressed,
       unsure: this.promptAt !== null ? null : (unseenEnd ?? before), script,
+      ...(words.length > 0 && { words: words.map(({ id, at }) => ({ id, at })) }),
       ...(answer !== null && !this.stopped && { answer }),
       ...(before !== null && !this.failed && !failuresRead && { errorUnsure: before }),
     });
@@ -144,7 +148,7 @@ export class FactFold {
   private event(event: SessionEvent, record: TranscriptRecord): void {
     switch (event.kind) {
       case 'turn.started':
-        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, addressed: this.addressed, told: this.told, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
+        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, addressed: this.addressed, told: this.told, words: this.words, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
         this.calls = new Set();
         this.answerStands();
         this.failureStands();
@@ -181,17 +185,17 @@ export class FactFold {
       case 'tool.result':
         if (!this.calls.has(event.toolUseId)) return;
         this.calls = new Set([...this.calls].filter((call) => call !== event.toolUseId));
-        if (!event.isError) this.told = this.addressed = { uuid: event.messageUuid ?? (event.id as string as MessageUuid), at: event.at };
+        if (!event.isError) this.tell({ uuid: event.messageUuid ?? (event.id as string as MessageUuid), at: event.at }, event.toolUseId);
         return;
       case 'subagent.message': {
         const relayed = relayedOf(event);
-        if (relayed?.direction === 'from_child') this.told = this.addressed = { uuid: record.uuid as MessageUuid, at: event.at };
+        if (relayed?.direction === 'from_child') this.tell({ uuid: record.uuid as MessageUuid, at: event.at }, record.uuid as string);
         else if (relayed !== null) this.presentAt = event.at; // the person answered a subagent: they were there, and asked the session nothing
         return;
       }
       case 'assistant.block.complete':
         if (event.block.type === 'text' && typeof event.block.text === 'string' && MARK.test(event.block.text) && marksOf(event.block.text, event).length > 0) {
-          this.told = this.addressed = { uuid: event.messageUuid, at: event.at };
+          this.tell({ uuid: event.messageUuid, at: event.at }, event.messageUuid);
         }
         return;
     }
@@ -219,6 +223,7 @@ export class FactFold {
     this.promptUuid = uuid;
     this.presentAt = null;
     this.addressed = this.told = this.error = this.failure = null;
+    this.words = [];
     this.wentOn();
     this.turn = 'person';
   }
@@ -248,7 +253,14 @@ export class FactFold {
 
   private ended(end: Moment): void {
     if (this.turn === 'unseen') this.unseenEnd = end.at;
-    if (this.turn === 'person' && end.at !== this.addressed?.at) this.addressed = end;
+    if (this.turn !== 'person' || end.at === this.addressed?.at) return;
+    this.addressed = end;
+    this.words = [...this.words, { id: end.uuid, at: end.at, told: false }].slice(-WORDS_MAX);
+  }
+
+  private tell(moment: Moment, id: string): void {
+    this.told = this.addressed = moment;
+    this.words = [...this.words, { id, at: moment.at, told: true }].slice(-WORDS_MAX);
   }
 }
 

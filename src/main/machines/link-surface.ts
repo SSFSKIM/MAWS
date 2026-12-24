@@ -39,7 +39,8 @@ const CLIENT_RULES = {
   names: ['attention.navigate', 'attention.notified', 'attention.windowFocusChanged' /* ticket 979: a page's own native window */, 'engine.budget', 'host.status', 'host.supervisorStatus', 'clientPort.request', 'daemon.engineHandover', 'host.browserIdle', 'engine.prestart' /* ticket 851 (R4-6): the engine host's word to mawsd's endpoint about a prestart's hidden row, heard by no app and no link */, 'projects.act.request', 'projects.act.withdrawn' /* the project registry's M12: mawsd's request to its own app and its withdrawal, never a link's */, 'mods.foldSummariesChanged',
     'sheet.changed' /* the question sheet's C3 M2: this machine's sheets to its own app, which no profile's mawsd relays; C6.2: main's adapter says it for an RL2 machine from that machine's `sheet` feed (src/main/lane-b/remote-sheet.ts) */,
     'taskBoard.changed' /* the Task Board's B3 M1: this machine's board to its own app; no remote caller reads the board until B4 */,
-    'triage.changed' /* the attention sidebar: the person's own view of their sessions, this machine's to its own app */],
+    'triage.changed' /* the attention sidebar: the person's own view of their sessions, this machine's to its own app */,
+    'attention.showAsked' /* the Messages page's press, this machine's to its own app */],
 };
 
 const placedBy = (rules: { namespaces: string[]; names: string[] }) => (name: string) => rules.names.includes(name) || rules.namespaces.includes(name.slice(0, name.indexOf('.')));

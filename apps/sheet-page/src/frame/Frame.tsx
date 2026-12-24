@@ -7,12 +7,15 @@
 // does). On the Task Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md K18) the page's name is
 // "Tasks", then "This Mac"; below 900 px of window, on a task, the link back "All tasks" and the task's title in its
 // place, the list standing apart from the card there (K1). At its right, before the menu, a quiet link to the sheet's
-// overview, "Sheet", and on the overview the same link back, "Tasks", while the board is on (`tasks`).
+// overview, "Sheet", and on the overview the same link back, "Tasks", while the board is on (`tasks`). Messages
+// (docs/doperpowers/specs/2026-12-24-messages-page-design.md) stands as the board does, a project in a task's place; each
+// of the three places links to the other two.
 import { DropdownMenu } from 'radix-ui';
-import type { MouseEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { GLYPH_BUTTON, NamedGlyph } from '../../../../src/renderer/src/ui/glyph';
-import { BOARD, PAGE } from '../copy';
+import { BOARD, MESSAGES, PAGE } from '../copy';
 import { pathOf, type Place } from '../route';
+import { PageLink, plainClick } from './PageLink';
 import { Band } from './Band';
 import { MenuIcon, OutlineIcon } from './icons';
 
@@ -31,31 +34,14 @@ export interface FrameProps {
 const MENU = 'z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const MENU_ITEM = 'flex h-(--row-h) cursor-default items-center rounded-sm px-2.5 outline-none select-none data-highlighted:bg-bg-hover';
 
-// A plain click moves the page without a load; a modified or middle click is the browser's, as on any link
-const plainClick = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-
 const QUIET_LINK = 'flex-none rounded-sm text-fg-muted underline decoration-border-strong underline-offset-[3px] outline-accent hover:text-fg focus-visible:outline-2';
-
-// An in-page link: a plain click moves the page without a load
-function PageLink({ to, navigate, className, children }: { to: Place; navigate(place: Place): void; className: string; children: ReactNode }) {
-  return (
-    <a
-      href={pathOf(to)}
-      onClick={(event) => {
-        if (!plainClick(event)) return;
-        event.preventDefault();
-        navigate(to);
-      }}
-      className={className}
-    >
-      {children}
-    </a>
-  );
-}
 
 export function Frame({ place, title = null, stopped = false, outline, band = null, tasks = false, navigate, unpair, children }: FrameProps) {
   const onSheet = place.at === 'sheet';
   const onBoard = place.at === 'board';
+  const onMessages = place.at === 'messages';
+  // Below 900 px one of a list stands alone: a task of the board, a project of Messages, with the link back to the list
+  const alone: { list: Place; back: string } | null = onBoard && place.task !== null ? { list: { at: 'board', task: null }, back: BOARD.allTasks } : onMessages && place.project !== null ? { list: { at: 'messages', project: null }, back: MESSAGES.allProjects } : null;
   const overview: Place = { at: 'overview' };
   return (
     <div className="flex h-full flex-col bg-bg text-ui text-fg">
@@ -65,7 +51,7 @@ export function Frame({ place, title = null, stopped = false, outline, band = nu
             <OutlineIcon />
           </NamedGlyph>
         )}
-        <span className="flex-none font-medium">{onBoard ? BOARD.name : PAGE.name}</span>
+        <span className="flex-none font-medium">{onBoard ? BOARD.name : onMessages ? MESSAGES.name : PAGE.name}</span>
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-baseline gap-1.5 whitespace-nowrap text-fg-muted">
           {onSheet ? (
             <>
@@ -90,11 +76,11 @@ export function Frame({ place, title = null, stopped = false, outline, band = nu
                 </>
               )}
             </>
-          ) : onBoard && place.task !== null ? (
+          ) : alone !== null ? (
             <>
               <span className="min-[900px]:hidden flex min-w-0 items-baseline gap-1.5" data-bar-task="">
-                <PageLink to={{ at: 'board', task: null }} navigate={navigate} className={QUIET_LINK}>
-                  {BOARD.allTasks}
+                <PageLink to={alone.list} navigate={navigate} className={QUIET_LINK}>
+                  {alone.back}
                 </PageLink>
                 {title !== null && (
                   <>
@@ -111,14 +97,19 @@ export function Frame({ place, title = null, stopped = false, outline, band = nu
             <span>{PAGE.thisMac}</span>
           )}
         </nav>
-        {onBoard && (
+        {(onBoard || onMessages) && (
           <PageLink to={overview} navigate={navigate} className={QUIET_LINK}>
             {BOARD.toSheet}
           </PageLink>
         )}
-        {place.at === 'overview' && tasks && (
+        {(place.at === 'overview' || onMessages) && tasks && (
           <PageLink to={{ at: 'board', task: null }} navigate={navigate} className={QUIET_LINK}>
             {BOARD.toBoard}
+          </PageLink>
+        )}
+        {(place.at === 'overview' || onBoard) && (
+          <PageLink to={{ at: 'messages', project: null }} navigate={navigate} className={QUIET_LINK}>
+            {MESSAGES.name}
           </PageLink>
         )}
         <DropdownMenu.Root modal={false}>

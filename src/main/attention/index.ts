@@ -23,7 +23,7 @@ import { startNotifier, type NotifierDeps, type NotifierView } from './notifier'
 // question sheet's C6.2: `remoteQuestions`, the sheet questions of other machines accounted for (./remote-questions.ts).
 export function startAttention(
   view: NotifierView,
-  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'>; mods?: Pick<ModNoticeDeps, 'hosts' | 'view'> },
+  deps: { actions?: NotificationActions; settings(): Settings; port: Pick<ClientPort, 'notify' | 'badge' | 'focus'> } & Pick<NotifierDeps, 'remoteTitle' | 'remoteQuestions'> & { remote?: NonNullable<NotifierDeps['remote']> & Pick<RemoteAttention, 'sayAgain'>; mods?: Pick<ModNoticeDeps, 'hosts' | 'view'>; onShowAsked?(listener: (appSessionId: AppSessionId) => void): () => void },
 ): () => void {
   const viewing = new Map<ClientId, { appSessionId: AppSessionId | null; release(): void }>();
   registerMainHandler('attention.viewing', ({ appSessionId }, { client }) => {
@@ -56,6 +56,12 @@ export function startAttention(
     return { navigate: relay.take() };
   });
   followAppPages(app, relay.pageGone);
+  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): a session's name pressed there, shown by
+  // the road a pressed notification takes
+  const offShown = deps.onShowAsked?.((appSessionId) => {
+    deps.port.focus(null, 'bring');
+    relay.deliver({ appSessionId, attentionId: null, source: 'notification' });
+  });
 
   const isFocused = () => appWindows().some((win) => win.isFocused()); // E2: app windows only
   // Listen immediately, including during store retries; only restored arrivals are silent.
@@ -70,7 +76,7 @@ export function startAttention(
     if (notices) for (const { appSessionId } of viewing.values()) if (appSessionId !== null && isViewing(appSessionId)) notices.seen(appSessionId);
   };
   app.on('browser-window-focus', seen);
-  return () => { stop(); notices?.stop(); for (const page of viewing.values()) page.release(); };
+  return () => { stop(); offShown?.(); notices?.stop(); for (const page of viewing.values()) page.release(); };
 }
 
 // E2 start (E2 execution document, Design §7, Decision Log 21): only an app window's page load or close makes the page

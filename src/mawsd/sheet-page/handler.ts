@@ -33,6 +33,9 @@
 // load this chunk before the bind and the switch is asked after it. Its live message is board-live.ts's: a connection joins once its `paired` was written and leaves
 // where it ends, and nothing of the board touches the sheet's snapshot state or the connection's `heard`.
 //
+// The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): `/messages` is the shell, and its data
+// routes are messages-routes.ts's, handed over after the credential's check as the sheet's are.
+//
 // The frame host (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33; the holder's J2):
 // a ticket's document is frames.ts's, answered with its own headers and never through the standing ones; a mint asks
 // the credential as the sheet's routes do, and is served whatever the board's switch says. A browser's tickets go at its
@@ -50,6 +53,8 @@ import { createBoardRoutes, isBoardRoute } from './board-routes';
 import { admit } from './checks';
 import { createFrames } from './frames';
 import { isRefusal, pageOrigin, refusal, refusalBytes, refusalHeaders, STANDING_HEADERS, type Refusal } from './headers';
+import type { MessagesAccess } from './messages-access';
+import { createMessagesRoutes, isMessagesRoute } from './messages-routes';
 import { createPairing, type BrowserList } from './pairing';
 import { readBody, sendBytes } from './respond';
 import { createSheetRoutes, isSheetRoute } from './sheet-routes';
@@ -71,6 +76,7 @@ export interface HandlerDeps {
   bundleDir: string;
   file: string; // <profile>/mawsd/sheet-page.json
   sheets: SheetAccess;
+  messages: MessagesAccess; // the Messages page's service through the spine (messages-access.ts)
   board: BoardAccess; // the Task Board's service through the spine (board-access.ts)
   boardOn(): boolean | null; // the board's switch: false until the page listens, null while it is being asked (§11)
   home(): string | null; // the sminos home the page found, null until it listens or where there is none
@@ -138,6 +144,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   let spine = deps.spine;
   const sheetRoutes = createSheetRoutes({ port: deps.port, sheets: deps.sheets, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
   const boardRoutes = createBoardRoutes({ port: deps.port, board: deps.board, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const messagesRoutes = createMessagesRoutes({ messages: deps.messages, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
   const frames = createFrames({ port: deps.port, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused), paired: (browser) => pairing.valid(browser) }); // valid, not seen: a ticket's load is no use of the pairing
   const boardLive = createBoardLive({ boardOn: deps.boardOn, home: deps.home });
   const wss = new WebSocketServer({ noServer: true, maxPayload: FRAME_MAX, perMessageDeflate: false, clientTracking: false });
@@ -384,6 +391,10 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
         if (browser === null) return refuse(res, refusal(401));
         if (deps.boardOn() !== true) return refuse(res, refusal(404));
         return void boardRoutes(route, req, res, () => pairing.check(credential!) !== null, browser.id).catch(failed); // the act and a staging ask again before the command
+      }
+      if (isMessagesRoute(route)) {
+        if (pairing.check(credential!) === null) return refuse(res, refusal(401));
+        return void messagesRoutes(route, req, res, () => pairing.check(credential!) !== null).catch(failed);
       }
       if (!isSheetRoute(route)) return;
       // rule 1: everything that reads or changes a sheet requires a credential this server knows, and nothing of the

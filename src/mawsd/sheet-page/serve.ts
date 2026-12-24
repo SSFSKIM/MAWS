@@ -53,6 +53,7 @@ import { NO_BOARD, type BoardAccess } from './board-access';
 import { removeBoardRegistration, writeBoardRegistration } from './board-registration';
 import type { SheetPageChunk, SheetPageHandler } from './handler';
 import { HEADERS_MAX, pageOrigin, refusal, refusalBytes, refusalHeaders, SHEET_HOST, SHEET_PORT, type Refusal } from './headers';
+import { NO_MESSAGES, type MessagesAccess } from './messages-access';
 import type { BrowserList, SheetPairAnswer } from './pairing';
 import { registrationName, removeRegistration, writeRegistration } from './registration';
 import type { SheetAccess } from './sheets';
@@ -77,6 +78,7 @@ export interface SheetPageOptions {
   bundleDir: string; // beside the build: join(dirname(<the entry's real path>), '..', 'sheet-page')
   sheets: SheetAccess; // §N: C3's service through the spine (sheets.ts)
   board?: BoardAccess; // the Task Board's service through the spine (board-access.ts); a page given none serves no board and asks no switch
+  messages?: MessagesAccess; // the Messages page's service through the spine (messages-access.ts)
   discovery(): Promise<void>; // T29: the daemon's discovery wake, as for a session.list that is not the app's
   onEvent(listener: (owner: 'engine-host' | 'pty-host' | 'machine', message: { name: string; payload: unknown }) => void): () => void; // DaemonServices.onEvent
   hold(reason: string, standing?: boolean): () => void; // DaemonServices.hold (T15)
@@ -374,6 +376,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
           file: join(options.dir, 'sheet-page.json'),
           sheets: options.sheets,
           board: options.board ?? NO_BOARD,
+          messages: options.messages ?? NO_MESSAGES,
           boardOn: () => (state !== 'listening' ? false : (board ?? (options.board ? null : false))), // read at each use; null while it is being asked (§11)
           home: () => (state === 'listening' ? (home ?? null) : null),
           discovery: options.discovery,
