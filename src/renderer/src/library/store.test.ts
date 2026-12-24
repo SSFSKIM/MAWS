@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryRow, LibrarySpace } from '@shared/ipc/schema/library';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import {
-  connectLibrary, library, libraryList, libraryRow, librarySpaces, resetLibrary, spaceInstructionsOf, spaceInstructionsReadOf, watchLibraryList,
+  connectLibrary, library, libraryList, libraryRow, librarySpaces, refreshLibrary, resetLibrary, spaceInstructionsOf, spaceInstructionsReadOf, watchLibraryList,
   watchLibraryRow, watchLibrarySpaces, watchSpaceInstructions,
 } from './store';
 import { TEST_MACHINE } from '../../../../test/support/machine';
