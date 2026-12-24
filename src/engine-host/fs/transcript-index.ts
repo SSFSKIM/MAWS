@@ -618,16 +618,17 @@ export class TranscriptIndex implements DeliveryRecorder {
   }
 
   /**
-   * Whether the main conversation called a message tool before `end` (follow.ts `messageBefore`): a scan of the kind and
-   * tool-name columns back from there, which reads no event and stops at the newest such call.
+   * Whether the main conversation called a message tool, or a subagent's message to the person stands, before `end`
+   * (follow.ts `messageBefore`): a scan of the kind and tool-name columns back from there, which reads no event and stops
+   * at the newest one.
    */
   messageBefore(end: number): boolean {
     const { kind, toolName, flags } = this.cols;
-    const use = this.kinds.find('tool.use');
+    const uses = [this.kinds.find('tool.use'), this.kinds.find('subagent.message')].filter((id) => id >= 0);
     const tools = MESSAGE_TOOLS.map((name) => this.names.find(name)).filter((id) => id >= 0);
-    if (use < 0 || tools.length === 0) return false;
+    if (uses.length === 0 || tools.length === 0) return false;
     for (let p = Math.min(end, this.count) - 1; p >= 0; p--) {
-      if (kind[p] !== use) continue;
+      if (!uses.includes(kind[p]!)) continue;
       const extras = flags[p]! & EXTRAS ? this.extras.get(p) : undefined;
       const name = toolName[p] === NO_NAME ? extras?.toolName : toolName[p];
       if (name !== undefined && tools.includes(name) && extras?.agentId === undefined && extras?.parentToolUseId === undefined) return true;

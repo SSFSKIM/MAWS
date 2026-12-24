@@ -20,6 +20,7 @@ import { localCommandText } from '@shared/engine/engine-markers';
 import { isBridgeRow, isMirrorLine } from '@shared/engine/sminos-delivery';
 import { notificationText, taskNotificationBlocks, type TaskNotificationBlock } from '@shared/engine/task-notification';
 import { isMadeUpFinalAnswer } from '@shared/owner/message-call';
+import { relayedEvent, relayedOfRow } from '@shared/owner/relayed';
 import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut';
 
 // The three engine strings that name a spilled result (SPEC 12.12 and 20.10); the structured field wins when present.
@@ -957,6 +958,8 @@ function systemEvents(record: TranscriptRecord, arrivals: Arrival[], afterAppend
       // UX wave U3 (UC-2, rule 5): the bridge's mirror of a delivery it appended is that delivery's second carrier
       if (afterAppended && isMirrorLine(record)) return;
       if (sminosDelivery(record, ctx, base, events)) return;
+      const relayed = relayedOfRow(record); // the to-human plugin's row of a subagent's message to the person, or of their reply
+      if (relayed !== null) return void events.push({ ...base(), ...relayedEvent(relayed) });
       const blocked = blockedPrompt(record);
       if (blocked === null) {
         const text = typeof record.content === 'string' ? withoutMirroredCut(record.content).trim() : '';

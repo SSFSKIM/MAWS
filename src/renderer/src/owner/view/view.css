@@ -20,6 +20,8 @@
    tool's row. */
 .owner-message-ink { padding-inline-start: 2ch; color: var(--fg); }
 .owner-message-label { margin-inline-start: -2ch; color: var(--accent); font-weight: 600; }
+/* Which subagent a message is from, or a reply went to: quieter than the label, its task a link's text. */
+.owner-message-of { color: var(--fg-muted); font-weight: 400; }
 .owner-message-bullet { display: inline-block; width: 2ch; white-space: pre; }
 /* A grouping div is a block of the answer; the blocks inside space themselves as the answer's own do (Streamdown's
    space-y-4 on a completed answer), the first under the label and the last flush with the wrapper. */

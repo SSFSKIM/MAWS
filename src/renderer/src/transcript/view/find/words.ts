@@ -18,7 +18,7 @@ import { asksAsRun } from '../../surface/adapters';
 import { heldAlone } from '../../surface/Tools';
 import { blockedStateOf, cellLineWords, drawnCell, waitsForApproval } from '../cells/CellLine';
 import { Disclosures, NO_ACTIONS, TranscriptProvider, type TranscriptContextValue } from '../context';
-import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow';
+import { RelayedMessageRow, ToHumanMessageRow } from '../../../owner/to-human/MessageRow';
 import { assistantPresentation } from '../../../owner/to-human/Presenter';
 import { ReportOnly } from '../../../owner/view/Message';
 import { AssistantDrawing } from '../../surface/Rows';
@@ -45,6 +45,7 @@ function ownDrawing(row: Row): ReactNode {
     case 'assistant_text':
       return createElement(ReportOnly, { value: row.reportOnly === true }, row.cut ? createElement(CutTextRow, { row }) : createElement(AssistantDrawing, { row, presentation: assistantPresentation(row.markdown), forHuman: false }));
     case 'to_human': return createElement(ToHumanMessageRow, { row });
+    case 'relayed': return createElement(RelayedMessageRow, { row });
     case 'local_command': return createElement(LocalCommandRow, { row });
     default: return null; // no other kind has a part read from its drawing
   }

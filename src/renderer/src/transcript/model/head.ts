@@ -54,6 +54,7 @@ export function headRole(event: SessionEvent, turn: TurnId): HeadRole {
     case 'peer.message':
       return 'arrival';
     case 'subagent.message':
+      if (event.task !== undefined) return 'quiet'; // between a subagent and the person: neither the turn's work nor what opened it
       return event.direction === 'from_child' ? 'arrival' : 'work';
     case 'task.started': // a subagent's or a workflow's row; a background command's task only marks its call's cell
       return event.taskType === 'local_agent' || event.taskType === 'local_workflow' ? 'work' : 'silent';

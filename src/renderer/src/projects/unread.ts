@@ -11,6 +11,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
 import { machineOf } from '@shared/machine/address';
+import { relayedMessageOf, relayedWords } from '@shared/owner/relayed';
 import { finishedTextOf, messageOfCall } from '@shared/owner/to-human-items';
 import { parse } from '@shared/owner/to-human-parser';
 import { readable, useWhileShown } from '../app/shown';
@@ -62,6 +63,11 @@ export function messagesSince(events: readonly SessionEvent[], since: number, ru
         const text = calls.get(event.toolUseId);
         calls.delete(event.toolUseId);
         if (text !== undefined && !event.isError) said.push({ id: event.toolUseId, at: event.at, text });
+        break;
+      }
+      case 'subagent.message': {
+        const message = relayedMessageOf(event);
+        if (message !== null) said.push({ id: event.id, at: event.at, text: relayedWords(message) });
         break;
       }
       case 'assistant.block.complete': {

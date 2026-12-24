@@ -30,6 +30,10 @@ export interface TranscriptActions {
   // `conversation`, the engine session the session was in when that mount drew the child's rows (the branch panel); a
   // mount may ignore both.
   openFile(path: string, line?: number, appSessionId?: AppSessionId | null, options?: { main?: boolean; agent?: string; conversation?: SessionId }): void;
+  // The picture a message to the person links (markdown/pictures.tsx): its `data:` source, read through the session's own
+  // file reads (tools/code/picture-file.ts), or null where the file is none of the session's, is gone, is no picture this
+  // window draws, or is too large. Absent on a mount that reads no session's files (the desk), whose messages keep links.
+  readPicture?(appSessionId: AppSessionId, path: string): Promise<string | null>;
   // C5: layout.openExternal. P5 O7 M3: `appSessionId` is the session of the row the link is in, when it is in a mounted
   // transcript: a loopback link of another machine's session opens forwarded in the in-app browser (App.tsx's E4d block).
   // UX wave U6b-4b (R3, decision 13): `external`, a ⌘-click, asks for the system browser where the mount would open the

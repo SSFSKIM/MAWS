@@ -224,6 +224,10 @@ export type Row = RowBase &
     // in view when its turn's work folds whatever the owner lane says: a message is always addressed to the human, as
     // a `<message>` span is, which the presenter draws with the lane off and so keeps (derive.ts, `isPersistentRow`).
     | { kind: 'to_human'; toolUseId: ToolUseId; text: string; pending: boolean }
+    // A subagent's message to the person (`from`), or their reply to one (`to`), which the main conversation keeps
+    // (`@shared/owner/relayed`): drawn as a message under the subagent's task, no work of its turn, never folded.
+    // `agent` opens the subagent; null where the row names none.
+    | { kind: 'relayed'; direction: 'from' | 'to'; task: string; agent: SubagentRef | null; text: string }
     // UX wave U3b (decision 17, Interfaces §E): what the session is doing now that no turn line says, at the drawn list's
     // end: placed by the view (`view/compacting.ts`), never derived and never in the store's rows; `since` when this
     // window first saw the session compacting

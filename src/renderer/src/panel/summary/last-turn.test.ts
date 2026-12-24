@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
+import type { AgentId } from '@shared/graph/ids';
 import { turnRows } from '../../transcript/model/derive';
 import { rowId, turnId } from '../../transcript/model/keys';
 import { applyEvents, createState } from '../../transcript/model/reduce';
@@ -39,6 +40,26 @@ describe('what a session said and did last', () => {
     expect(failures).toEqual(line.kind === 'divider' && line.outcome.failed.map((one) => ({ ...one, turnId: TURN('u1') })));
     expect(failures).toHaveLength(1);
     expect(failures[0]!.reason).toContain('certificate has expired');
+  });
+
+  it.each([['while its turn runs', true], ['while no turn runs', false]])('a subagent’s message that came %s is the words told', (_, running) => {
+    const b = builder();
+    b.turn('u1');
+    b.text('a1', 0, 'I started an agent.');
+    if (!running) b.end(['u1']);
+    const sent = b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as AgentId, toAgentId: null, task: 'Count the gauges', text: 'Two are **off**.' });
+    if (running) b.end(['u1']);
+    expect(saidAndDone(reduce(b.events)).said).toMatchObject({ text: 'Two are off.', toPerson: true, row: rowId.relayed(sent.id), turnId: TURN('u1') });
+  });
+
+  it('a subagent’s message gives way to the answer its turn ended with after it', () => {
+    const b = builder();
+    b.turn('u1');
+    b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as AgentId, toAgentId: null, task: 'Count the gauges', text: 'Two are off.' });
+    b.text('a1', 0, 'Both gauges are fixed.');
+    expect(saidAndDone(reduce(b.events)).said).toMatchObject({ text: 'Two are off.' }); // until it ends, those are its working words
+    b.end(['u1']);
+    expect(saidAndDone(reduce(b.events)).said).toMatchObject({ text: 'Both gauges are fixed.', toPerson: true });
   });
 
   it('a message that was refused told nobody anything', () => {

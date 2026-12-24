@@ -22,7 +22,7 @@ import { liveMarkedRowIds, mirrorRows } from './mirror';
 const KINDS: Record<Row['kind'], true> = {
   time: true, user: true, assistant_text: true, divider: true, group: true, cell: true, receipt: true, subagent: true, agent_message: true, thinking: true, plan: true, question: true, sheet: true,
   request_slot: true, error: true, gap: true, boundary: true, bash: true, notice: true, local_command: true, ask: true, delivery: true, side_thread: true, agent_list: true, artifact: true,
-  browser_action: true, browser_activity: true, record_fold: true, to_human: true, activity: true, mod_row: true,
+  browser_action: true, browser_activity: true, record_fold: true, to_human: true, relayed: true, activity: true, mod_row: true,
 };
 
 const lane = (state: TranscriptState) => withUi(state, { ...state.ui, ownerLane: true, noTurnFold: true, version: state.ui.version + 1, global: state.ui.global + 1 });
@@ -165,7 +165,7 @@ describe('keptIdsOf: the id the row asks its site under, kind by kind', () => {
     ['local_command', { messageUuid: 'lc1' }, ['lc1']],
     ['time', {}, []], ['divider', {}, []], ['receipt', {}, []], ['record_fold', { stretch: 't1', open: false }, []], ['activity', {}, []],
     ['gap', {}, []], ['boundary', {}, []], ['error', {}, []], ['side_thread', {}, []], ['request_slot', { toolUseId: 't1' }, []],
-    ['browser_activity', { toolUseId: 't1' }, []], ['bash', { command: 'ls' }, []], ['mod_row', { requestId: 'r1' }, []],
+    ['browser_activity', { toolUseId: 't1' }, []], ['bash', { command: 'ls' }, []], ['mod_row', { requestId: 'r1' }, []], ['relayed', { direction: 'from', task: 'Count', agent: null, text: 'x' }, []],
   ])('%s asks no site of its own', (kind, fields, ids) => {
     const row = { id: `${kind}:1`, turnId: null, at: '2026-09-28T10:00:00.000Z', kind, ...fields } as unknown as Row;
     expect(keptIdsOf(row, undefined)).toEqual(ids);

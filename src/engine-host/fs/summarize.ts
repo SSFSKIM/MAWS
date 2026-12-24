@@ -9,6 +9,7 @@ import { asTyped } from '@shared/engine/grant';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { marksOf } from '@shared/owner/marks'; // MAWS #1047
 import { isMadeUpFinalAnswer, isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7
+import { relayedOfRow } from '@shared/owner/relayed';
 import { messageLine, previewLine } from '@shared/owner/preview';
 import { isRingDropRecord } from '@shared/maws/sheet-ring'; // the question sheet's C5 (F39)
 import { branchName } from '@shared/sessions/branch';
@@ -468,6 +469,9 @@ function lastAssistantLine(records: TranscriptRecord[]): string | null {
   const refused = new Map<string, boolean>(); // tool-use id → whether its result is an error
   for (const record of records) {
     if (isMadeUpFinalAnswer(record)) continue;
+    const relayed = relayedOfRow(record);
+    const told = relayed?.direction === 'from_child' ? messageLine(relayed.text, TEXT_CAP) : null;
+    if (told !== null) return told;
     const content = (record.message as { content?: unknown } | undefined)?.content;
     const blocks = (Array.isArray(content) ? content.filter(isBlock) : []) as CallBlock[];
     if (record.type === 'user') {

@@ -7,6 +7,7 @@ import type { PersonFacts } from '@shared/triage/facts';
 import { HEAD_TAIL_BYTES } from './summarize';
 import { PersonFactsReader } from './person-facts';
 import { pullTell } from '@shared/engine/pull-tell';
+import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
 
 // Rows in the shapes the engine writes them, as the recorded transcripts have them (test/fixtures/transcripts,
 // spikes/protocol-probe/fixtures/uxwave). The recorded files themselves are read at the end.
@@ -105,6 +106,16 @@ describe('who a turn addresses', () => {
     const rows = [peer('Report ready'), calls('mcp__to-human__message', { text: 'Which one?' }, 'm1'), sent, calls('Bash', { command: 'cat log' }, 't1'), result('t1', 'x'.repeat(200_000)), said('Noted.')];
     expect((await read(rows)).addressed).toMatchObject({ at: sent.timestamp });
     expect((await read([peer('Report ready'), calls('mcp__to-human__message', { text: 'Which one?' }, 'm1'), result('m1', 'no', true), said('Noted.')])).addressed).toBeNull();
+  });
+
+  it('counts a subagent’s message as a word to the person, and their reply to it as presence, no prompt', async () => {
+    const prompt = typed('Fix the build');
+    const kept = { agentId: 'a1', text: 'Which port?' };
+    const asked = relayedRow({ ...kept, from: 'Check the ports', uuid: uuid(701), timestamp: at() });
+    const rows = [prompt, said('Started an agent.'), ended(), asked];
+    expect((await read(rows)).addressed).toEqual({ uuid: asked.uuid, at: asked.timestamp });
+    const replied = replyRow({ ...kept, to: 'Check the ports', text: '8080', uuid: uuid(702), timestamp: at() });
+    expect(await read([...rows, replied])).toMatchObject({ promptAt: prompt.timestamp, presentAt: replied.timestamp });
   });
 
   it('counts a question or an essential the agent marked, and none it only wrote of', async () => {

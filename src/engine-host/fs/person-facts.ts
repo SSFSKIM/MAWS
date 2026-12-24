@@ -21,6 +21,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { marksOf } from '@shared/owner/marks';
 import { isMessageTool, messageCallText } from '@shared/owner/message-call';
+import { relayedOf } from '@shared/owner/relayed';
 import { PERSON_FACTS_VERSION, PersonFactsSchema, type PersonFacts } from '@shared/triage/facts';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
 import { createBackfillContext, isNoResponseMarker, recordToEvents, type BackfillContext } from './backfill';
@@ -182,6 +183,12 @@ export class FactFold {
         this.calls = new Set([...this.calls].filter((call) => call !== event.toolUseId));
         if (!event.isError) this.told = this.addressed = { uuid: event.messageUuid ?? (event.id as string as MessageUuid), at: event.at };
         return;
+      case 'subagent.message': {
+        const relayed = relayedOf(event);
+        if (relayed?.direction === 'from_child') this.told = this.addressed = { uuid: record.uuid as MessageUuid, at: event.at };
+        else if (relayed !== null) this.presentAt = event.at; // the person answered a subagent: they were there, and asked the session nothing
+        return;
+      }
       case 'assistant.block.complete':
         if (event.block.type === 'text' && typeof event.block.text === 'string' && MARK.test(event.block.text) && marksOf(event.block.text, event).length > 0) {
           this.told = this.addressed = { uuid: event.messageUuid, at: event.at };

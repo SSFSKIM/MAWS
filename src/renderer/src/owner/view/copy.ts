@@ -15,7 +15,16 @@ export const RECORD = {
 export const MESSAGE = {
   bullet: '● ',
   label: 'message',
+  reply: 'your reply',
   streaming: ' …',
+} as const;
+
+// A subagent's message to the person, and their reply to one (to-human 0.16.2, `spanRows`' head and `replyRows`): what
+// stands before the subagent's task on the line of the label, `message` or `your reply`.
+export const RELAYED = {
+  from: 'from subagent',
+  to: 'to subagent',
+  open: 'Open this subagent',
 } as const;
 
 // The switch above the composer (the band's `control`, 1957 to 1963): its dim caption, then the button that names the
