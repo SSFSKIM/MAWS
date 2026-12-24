@@ -42,9 +42,12 @@ export const SHELL_MEMORY_FILE = 'shell-environment.json'; // in the profile's f
 export interface ShellSource {
   read(): Promise<Environment>;
   lasting(): Promise<Environment>;
-  /** Whether the shell itself has answered here; until then nothing is known to be missing from the person's PATH. */
+  /**
+   * Whether the shell has said what it will: its own environment, or that it fails, which leaves what is known as the
+   * definite answer. Until then nothing is known to be missing from the person's PATH.
+   */
   answered(): boolean;
-  /** Told at each answer of the shell. */
+  /** Told at each answer of the shell, and once where it fails instead. */
   onAnswer(listener: () => void): () => void;
 }
 
@@ -88,7 +91,7 @@ export class LoginShell implements ShellSource {
   }
 
   answered(): boolean {
-    return this.answer !== null;
+    return this.answer !== null || this.failedAt !== null;
   }
 
   onAnswer(listener: () => void): () => void {
@@ -111,7 +114,11 @@ export class LoginShell implements ShellSource {
   }
 
   private known(): Environment {
-    return this.answer ?? { ...stringsOnly((this.options.host ?? (() => process.env))()), ...this.remembered() };
+    if (this.answer !== null) return this.answer;
+    const host = stringsOnly((this.options.host ?? (() => process.env))());
+    const remembered = this.remembered();
+    if (remembered !== null) for (const name of KEPT_NAMES) delete host[name]; // one the shell unsets is remembered by its absence
+    return { ...host, ...remembered };
   }
 
   private shell(): string {
@@ -131,7 +138,9 @@ export class LoginShell implements ShellSource {
       (error: unknown) => {
         this.asked = null;
         this.stale = this.answer !== null;
+        const first = this.answer === null && this.failedAt === null;
         this.failedAt = this.now();
+        if (first) for (const listener of [...this.answerListeners]) listener();
         console.warn(`[host] shell environment capture failed (${shell} -ilc 'env -0'): ${messageOf(error)}; going on with what is known`);
       },
     );

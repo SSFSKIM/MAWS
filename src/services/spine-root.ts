@@ -158,7 +158,7 @@ export interface SpineData {
   readonly paths: { client: string; machine: string };
   // P5 O7 M9: the engine's environment the machine route's legacy route is resolved under, told by startSpine (its
   // deps' login-shell capture); until then, setting the machine route as the default is refused
-  bindEngineEnv?(env: () => Promise<Record<string, string>>): void;
+  bindEngineEnv?(shell: ShellSource): void;
   readonly systemRoot?: string; // P5 O7 M9: the tests' seam, the root the machine's managed settings are read beneath
 }
 
@@ -178,13 +178,14 @@ export async function openSpineData(profile: string, { build, lock: given, syste
   // P5 O7 M9: choosing `machine` writes, as the legacy field an older build here reads, the legacy route of the machine's
   // base URL resolved with no project (the user and managed settings, the global config, the engine's environment);
   // an uncertain resolution keeps the field as it is
-  let engineEnv: (() => Promise<Record<string, string>>) | null = null;
+  let shell: ShellSource | null = null;
   const legacyOfMachine = async (): Promise<LegacyRoute> => {
-    if (engineEnv === null) throw new Error('The machine route is not set as the default yet: the engine’s environment is still being read.');
-    return legacyOfResolution(await machineBaseUrl({ env: await engineEnv(), systemRoot }, { cwd: null }), machineSettings.state().gateway.defaultRoute);
+    if (shell === null) throw new Error('The machine route is not set as the default yet: the engine’s environment is still being read.');
+    const login = shell;
+    return legacyOfResolution(await machineBaseUrl({ env: await login.read(), shellAnswered: () => login.answered(), systemRoot }, { cwd: null }), machineSettings.state().gateway.defaultRoute);
   };
   const machineSettings = startMachineSettings(paths.machine, { refused: lock.refused ?? split?.machineRefused ?? null, unsplit: split?.unsplit, legacyOfMachine });
-  return { lock, refused: lock.refused, machineSettings, paths, bindEngineEnv: (env) => void (engineEnv = env), ...(systemRoot !== undefined && { systemRoot }) };
+  return { lock, refused: lock.refused, machineSettings, paths, bindEngineEnv: (given) => void (shell = given), ...(systemRoot !== undefined && { systemRoot }) };
 }
 
 // P5 O3-D M2: `replay`, a host adapter that replays what it held while the spine loaded (mawsd's; sessions/index.ts).
@@ -292,7 +293,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   const engineEnv = () => deps.shell.read();
   const lastingEnv = deps.shell.lasting();
   const machineSettings = data.machineSettings;
-  data.bindEngineEnv?.(engineEnv); // P5 O7 M9: the machine route's legacy route resolves under the engine's environment
+  data.bindEngineEnv?.(deps.shell); // P5 O7 M9: the machine route's legacy route resolves under the engine's environment
   const spineRuns = data.refused === null;
   const parts: Part[] = []; // in today's shutdown order (D21), each stopped whatever an earlier one threw
   const releasers: Part[] = []; // the Task Board's B3 M4 (HR4): the parts told when a release begins, each whatever an earlier one threw
@@ -712,6 +713,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       bootstraps: new BootstrapNotes(join(sessionsDir, 'bootstraps')),
       userData: profile,
       chatFolders: chatFoldersParent({ profile, env: deps.env, home: deps.home, platform: process.platform }),
+      shellAnswered: () => deps.shell.answered(),
       env: lastingEnv, // and each answer of the shell after it (setEnvironment, below)
       emit: bus.emit,
       trash: trashFor(deps.env, deps.trash), // the e2e seam (MAWS_E2E_TRASH_DIR) or the OS trash

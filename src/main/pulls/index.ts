@@ -48,7 +48,7 @@ export function startPulls({ register, emit, view, invoke, send, file, accounts:
   };
   // what was asked without the shell's own PATH and sign-in is asked again, of all that is on screen
   const offShell = shell().onAnswer(() => {
-    reads.forget([]);
+    reads.askAfresh();
     emit('pulls.changed', { pulls: null });
   });
   // a session's engine reported a push to one, or opened, edited or merged it: what is on screen of it is read again

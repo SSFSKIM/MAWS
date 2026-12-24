@@ -248,6 +248,7 @@ export class SessionService {
       spawnerProofs: this.spawnerProofs, // P5 O12 M11
       hostLists: (capability) => this.hostLists(capability), // P5 O7 M9
       sheet: this.deps.sheet ?? null, // the question sheet's C5
+      shellAnswered: this.deps.shellAnswered,
       systemRoot: this.deps.systemRoot, // P5 O7 M9
       aboveCeiling: (mode) => this.deps.aboveCeiling?.(mode) ?? true, // observation set 4's review
       askedElsewhere: this.askedElsewhere,

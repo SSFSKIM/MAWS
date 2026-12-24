@@ -404,6 +404,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
 
   let history: { read: ListingRead; at: number } | null = null;
   let historyRunning: Promise<ListingRead> | null = null;
+  let historyEpoch = 0; // moves as the login shell answers: a failure of a read begun before it is not kept
 
   function listing(): Promise<ListingRead> {
     if (rechecking !== null) return rechecking.then(listing);
@@ -418,6 +419,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
 
   // what failed without the shell's own PATH is read again, the history kept for ten minutes included
   const offShell = deps.shell.onAnswer(() => {
+    historyEpoch += 1;
     if (history?.read.ok === false) history = null;
     if (kept === null || !kept.read.ok) signal('signal');
   });
@@ -432,10 +434,11 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     history() {
       if (history !== null && clock.now() - history.at < timing.historyEveryMs) return Promise.resolve(history.read);
       if (historyRunning !== null) return historyRunning;
+      const epoch = historyEpoch;
       const current = read(HISTORY, () => true).then((answer) => {
         historyRunning = null;
         const settled = answer ?? { ok: false as const, why: 'failed' as const, detail: DETAIL.stopped }; // an ask's own read always runs
-        history = { read: settled, at: clock.now() }; // a failure too: a failing history read is not run again per ask
+        if (settled.ok || epoch === historyEpoch) history = { read: settled, at: clock.now() }; // a failure too: a failing history read is not run again per ask
         return settled;
       });
       historyRunning = current;

@@ -74,7 +74,7 @@ describe('the one owner of the login shell’s environment', { timeout: 30_000 }
     void (shellNow = fakeShell(`echo x >> '${dir}/starts'\nwhile [ ! -e '${dir}/go' ]; do sleep 0.05; done\nprintf '%s\\0' ${pairs.map((pair) => `'${pair}'`).join(' ')}`));
   const letGo = () => writeFileSync(join(dir, 'go'), '');
   const memory = () => join(dir, SHELL_MEMORY_FILE);
-  const owner = (file: string | null = null) => new LoginShell({ shell: () => shellNow, host: () => HOST, file: () => file, now: () => clock });
+  const owner = (file: string | null = null) => new LoginShell({ shell: () => shellNow, host: () => (file === null ? HOST : { ...HOST, CLAUDE_CONFIG_DIR: '/inherited' }), file: () => file, now: () => clock });
 
   it('gives what is known while the shell is slow, and the shell’s own answer once it has spoken, from the one shell', async () => {
     slowShell('PATH=/mine', 'KEY=x');
@@ -100,7 +100,7 @@ describe('the one owner of the login shell’s environment', { timeout: 30_000 }
     expect(statSync(memory()).mode & 0o777).toBe(0o600);
     rmSync(join(dir, 'go'));
     const next = owner(memory());
-    expect(await next.read(50)).toEqual({ ...HOST, PATH: '/mine', SMINOS_HOME: '/s' });
+    expect(await next.read(50)).toEqual({ ...HOST, PATH: '/mine', SMINOS_HOME: '/s' }); // CLAUDE_CONFIG_DIR, which the host has and the shell unset, stays unset
     letGo();
     await vi.waitFor(() => expect(next.answered()).toBe(true), { timeout: 20_000 });
     slowShell('PATH=/newer');
@@ -132,7 +132,10 @@ describe('the one owner of the login shell’s environment', { timeout: 30_000 }
   it('asks a shell that failed again after a minute, and not before', async () => {
     shellNow = fakeShell(`echo x >> '${dir}/starts'; exit 3`);
     const shell = owner();
+    const told = vi.fn();
+    shell.onAnswer(told);
     expect(await shell.read(20_000)).toEqual(HOST);
+    expect([shell.answered(), told.mock.calls.length]).toEqual([true, 1]); // it says no more: what is missing now is missing
     slowShell('PATH=/mine');
     letGo();
     clock += SHELL_FAILED_KEPT_MS - 1;
