@@ -32,7 +32,7 @@ import {
   type StoreRead,
   type StoreRecord,
 } from 'org-protocol';
-import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
+import { encodeEnrollmentCodeV2, MACHINE_ORG_STATE_PATH, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TestOrg } from '../../apps/desk-hub/test/support/rl1';
 import { StoreMember, type Way } from '../../apps/desk-hub/test/support/store-member';
@@ -78,6 +78,8 @@ class Wire {
   readonly calls: string[] = [];
   /** A file's upload waits on this before it leaves, where set. */
   hold: Promise<void> | null = null;
+  /** A read of the org's state waits on this before it leaves, where set: until one is answered the engine asks for no press and sends no answer. */
+  holdOrg: Promise<void> | null = null;
   /** The answers' call fails as a network would, where set: the hub never hears the answer. */
   loseAnswers = false;
   /** The press keys of each answers call, as it went out and was answered (`sent`) or was lost (`lost`). */
@@ -91,6 +93,7 @@ class Wire {
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
     if (url.pathname.startsWith('/machine/store/')) this.calls.push(`${method} ${url.pathname}`);
     if (method === 'PUT' && url.pathname.startsWith(STORE_PATHS.bytes) && this.hold !== null) await this.hold;
+    if (url.pathname === MACHINE_ORG_STATE_PATH && this.holdOrg !== null) await this.holdOrg;
     if (method === 'POST' && url.pathname === STORE_PATHS.answers) {
       const keys = (JSON.parse(String(init?.body)) as StoreAnswersCall).answers.map((answer) => answer.key);
       (this.loseAnswers ? this.lost : this.sent).push(...keys);
@@ -111,10 +114,11 @@ class Wire {
 /** The machine: its profile, its endpoint, its kind over `kindDir`, and its wire; the last two new at each start. */
 type Machine = { services: FakeServices; ref: string; kindDir: string; endpoint: Endpoint; kind: TestKind; wire: Wire };
 
-/** An endpoint over `services`, given a new kind over `kindDir` (its watch the real one) and a new wire. */
-async function startOver(services: FakeServices, kindDir: string): Promise<{ endpoint: Endpoint; kind: TestKind; wire: Wire }> {
+/** An endpoint over `services`, given a new kind over `kindDir` (its watch the real one) and a new wire, its `holdOrg` as given. */
+async function startOver(services: FakeServices, kindDir: string, holdOrg: Promise<void> | null = null): Promise<{ endpoint: Endpoint; kind: TestKind; wire: Wire }> {
   const kind = new TestKind(kindDir, { watch: 'real', debounceMs: 50 });
   const wire = new Wire();
+  wire.holdOrg = holdOrg;
   const endpoint = createEndpoint({ build: 'h3-m1-suite', sleep: (ms) => sleep(Math.min(ms, 50)), fetch: wire.fetch, store: { kinds: [kind], timing: TIMING } });
   await endpoint.start(services);
   cleanups.push(() => endpoint.stop());
@@ -148,13 +152,24 @@ async function enroll(endpoint: Endpoint, ref: string, name: string): Promise<vo
   await until(() => endpoint.hub.connected, 'the hub link’s welcome');
 }
 
-/** The machine stopped, and started again over the same profile and kind's directory; linked again. */
+/**
+ * The machine stopped, and started again over the same profile and kind's directory; sminos linked again before the
+ * engine's first sweep, so that sweep asks the hub for presses. A sweep that comes before sminos's link asks for none and
+ * sends the answers already held (H8, road.ts), which the hub takes with nothing handed again: a right order too, and
+ * store-presses.test.ts's. The sweep waits for the org's state read on the link, so that read is held until then.
+ */
 async function restart(m: Machine): Promise<void> {
   await m.endpoint.stop();
   const services = fakeServices({ ref: m.services.machine.ref, profileDir: m.services.machine.profileDir });
-  Object.assign(m, { services }, await startOver(services, m.kindDir));
-  await until(() => m.endpoint.hub.connected, 'the hub link’s welcome after the restart');
-  await linkSminos(services.machine.stateDir);
+  let readOrg: () => void = () => {};
+  Object.assign(m, { services }, await startOver(services, m.kindDir, new Promise<void>((resolve) => (readOrg = resolve))));
+  try {
+    await until(() => m.endpoint.hub.connected, 'the hub link’s welcome after the restart');
+    await linkSminos(services.machine.stateDir);
+    await until(() => m.endpoint.rl10.members.linked(), 'sminos’s link whole after the restart');
+  } finally {
+    readOrg();
+  }
 }
 
 // --- what the member reads, through the member routes -------------------------------------------------------------------
