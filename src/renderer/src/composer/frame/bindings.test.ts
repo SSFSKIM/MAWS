@@ -342,11 +342,13 @@ describe('the model chip names the model and the effort the engine uses', () => 
 
   // A session a terminal ran and nothing runs now: its record names no model and no mode, its transcript does
   it('what a session last ran names its chips where nothing nearer does, and never a model still being asked for', () => {
-    const last = { model: 'claude-opus-5-5[1m]', effort: 'medium' as const, mode: { value: 'plan' as const, at: '2026-12-01T10:00:00.000Z' }, at: '2026-12-01T10:00:00.000Z' };
-    const none = record(APP, { model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: null, effective: null, refusal: null } });
+    const last = { model: 'claude-opus-5-5[1m]', effort: 'medium' as const, foreign: true, mode: { value: 'plan' as const, at: '2026-12-01T10:00:00.000Z' }, at: '2026-12-01T10:00:00.000Z' };
+    const none = record(APP, { model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'auto', effective: 'auto', refusal: null } });
     const atRest = withLastRun(liveBindings(null, none, { modelNames: catalogue }), last, catalogue);
     expect(atRest.model).toMatchObject({ label: 'Opus 5.5 Medium', requested: false });
     expect(atRest.mode).toMatchObject({ value: 'plan', reportedAt: Date.parse(last.at) });
+    const ours = withLastRun(liveBindings(null, none, { modelNames: catalogue }), { ...last, foreign: false }, catalogue);
+    expect(ours.mode, 'a mode MAWS set stands').toMatchObject({ value: 'auto' });
     expect(withLastRun(endedBindings(), last, []).model.label).toBe('Opus 5.5 Medium');
     const asked = liveBindings(null, record(APP, { model: { requested: 'fable', resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue });
     expect(withLastRun(asked, last, catalogue).model).toBe(asked.model);

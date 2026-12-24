@@ -73,13 +73,14 @@ export interface LastRun {
   model: string;
   effort: Effort | null;
   mode: { value: PermissionMode; at: string } | null; // as its transcript says it
+  foreign: boolean; // MAWS never ran it, so what a record says of it is a new record's default
   at: string;
 }
 export function lastRunOf(facts: ObservedFactsAnswer | null, own: string | null): LastRun | null {
   const model = facts?.model ?? null;
   if (model === null || (own !== null && model.launchId !== TRANSCRIPT_LAUNCH)) return null;
   const mode = facts?.mode ?? null;
-  return { model: model.value, effort: facts?.effort?.value ?? null, mode: mode?.launchId === TRANSCRIPT_LAUNCH ? { value: mode.value, at: mode.at } : null, at: model.at };
+  return { model: model.value, effort: facts?.effort?.value ?? null, mode: mode?.launchId === TRANSCRIPT_LAUNCH ? { value: mode.value, at: mode.at } : null, foreign: own === null, at: model.at };
 }
 export function useLastRun(appSessionId: AppSessionId, { enabled, own }: { enabled: boolean; own: string | null }): LastRun | null {
   const { facts } = useObservedFacts(appSessionId, { enabled });

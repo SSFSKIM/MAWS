@@ -99,6 +99,7 @@
     // P5 O7 M4 (milestone review): src/main/lane-b/remote-checkout-git-store.test.ts runs the renderer's git store over
     // main's remote checkout; listed for the same reason as C8a's
     "src/renderer/src/stores/git.ts",
+    "src/renderer/src/ipc/busy.ts",
     "src/renderer/src/ipc/client.ts",
     "src/renderer/src/ipc/machine.ts",
     "src/renderer/src/artifacts/machines.ts", // P5 O7 M5a: the renderer's client asks it which machine an artifact is on

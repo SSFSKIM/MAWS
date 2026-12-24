@@ -76,6 +76,7 @@ import { useEffectiveEffort } from './effective-effort'; // W3
 import { autoFallbackNotice } from '@shared/sessions/models'; // W3
 import { workingFolder } from '@shared/sessions/working-folder';
 import { GONE, isFolderMissing, useGone } from '../sessions/gone-folder';
+import { useLastRun } from '../sessions/observed';
 import { OfferButton } from '../sessions/GoneFolder';
 import { ResubmitLine } from './InlineEdit'; // W3 (B6)
 import { endedBindings, intentBindings, withLastRun, workspaceDirectoriesOf, type FrameBindings } from './frame/bindings';

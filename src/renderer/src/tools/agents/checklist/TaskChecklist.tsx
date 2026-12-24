@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionRecord } from '@shared/graph/session';
 import type { PersistedTask } from '@shared/wire/store';
+import type { PersistedTask } from '@shared/wire/store';
 import { Icon } from '../../../app/IconButton';
 import { actionClass } from '../../../panel/summary/Section';
 import { agentWorkClient } from '../client';
@@ -35,7 +36,7 @@ export function useChecklist(status: EngineSessionStatus | null, session: Sessio
   const appSessionId = session?.appId ?? status?.appSessionId ?? null;
   const machine = machineFor(appSessionId);
   // P5 O7 M8: the read names its session, so another machine admits it as that session's own list
-  const tasks = useQuery({ queryKey: ['fs.tasks', listId, machine], queryFn: () => agentWorkClient().tasks(machine, listId!, appSessionId), enabled: listId !== null, refetchInterval: againWhenBusy });
+  const tasks = useQuery<PersistedTask[]>({ queryKey: ['fs.tasks', listId, machine], queryFn: () => agentWorkClient().tasks(machine, listId!, appSessionId), enabled: listId !== null, refetchInterval: againWhenBusy });
   const list = listId !== null && tasks.data ? checklistOf(tasks.data) : null;
   // Why it could not be read stands while it asks again by itself, and goes when the person asks
   const [last, setLast] = useState<{ of: string | null; error: Error } | null>(null);

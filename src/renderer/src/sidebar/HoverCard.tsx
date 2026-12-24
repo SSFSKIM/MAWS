@@ -24,6 +24,7 @@
 // that comes under a pointer at rest (one listed above it moves the tree down) gets the boundary events at
 // the pointer's unchanged position and no pointermove, and a card opened then stood over the main area unasked, taking
 // the next click there (the hosted Macs' requests.spec Show all, 2026-12).
+import { QueryClientProvider } from '@tanstack/react-query';
 import { HoverCard as Radix } from 'radix-ui';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -38,6 +39,7 @@ import { plainLine } from '@shared/owner/plain-line';
 import { removedWords, useMachineMark, type MachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { useNow } from '../app/use-now';
+import { queryClient } from '../ipc/query';
 import { BRIDGED_LINE, heldLine, waitingItem } from '../attention/derive';
 import { GlyphMark } from '../attention/GlyphMark';
 import { glyphFor, listedGlyph, wordAtRest, type Glyph } from '../attention/glyph';
@@ -273,7 +275,7 @@ export function focusVisible(element: HTMLElement): boolean {
 
 export function SessionHoverCard({ record, children }: { record: SessionRecord; children: ReactNode }) {
   const reply = useQuickReply(record.appId);
-  return <SidebarHoverCard label={displayTitle(record)} content={<Body appSessionId={record.appId} reply={reply} />} closesOnActivate>{children}</SidebarHoverCard>;
+  return <SidebarHoverCard label={displayTitle(record)} content={<QueryClientProvider client={queryClient}><Body appSessionId={record.appId} reply={reply} /></QueryClientProvider>} closesOnActivate>{children}</SidebarHoverCard>;
 }
 
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;

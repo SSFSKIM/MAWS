@@ -271,7 +271,8 @@ export function liveBindings(status: EngineSessionStatus | null, record: Session
 }
 
 // A session's chips over what it last ran (`useLastRun`, ../../sessions/observed.ts), where neither its record nor its bridge
-// says: the model it is on, by the words the Environment card uses, and the mode it was in. A model still being asked for
+// says: the model it is on, by the words the Environment card uses, and the mode it was in (a record of a session MAWS never
+// ran has the default there, which nobody chose). A model still being asked for
 // keeps its own name. Only the words change: what a choice does is the port's.
 export function withLastRun(bindings: FrameBindings, last: LastRun | null, names: readonly ModelInfo[]): FrameBindings {
   if (last === null) return bindings;
@@ -280,7 +281,7 @@ export function withLastRun(bindings: FrameBindings, last: LastRun | null, names
   return {
     ...bindings,
     ...(!model.requested && { model: { ...model, ...modelWords(modelName(last.model, known, { effort: last.effort })) } }),
-    ...(last.mode !== null && mode.value === null && { mode: { ...mode, value: last.mode.value, unreported: false, reportedAt: Date.parse(last.mode.at), ...(mode.unreported && { disabled: LANE_A_WORDS.mode }) } }),
+    ...(last.mode !== null && mode.reportedAt === undefined && (mode.value === null || last.foreign) && { mode: { ...mode, value: last.mode.value, unreported: false, reportedAt: Date.parse(last.mode.at), ...(mode.unreported && { disabled: LANE_A_WORDS.mode }) } }),
   };
 }
 
