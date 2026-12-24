@@ -70,9 +70,13 @@ const inFlight = (memory: SheetMemory, id: string, draft: QuestionDraft | undefi
   draft !== undefined &&
   memory.acts.some((act) => act.id === id && act.draft === draft && (act.state === 'sending' || (memory.sending?.lines.some((line) => line.key === act.key) ?? false)));
 
-function noteOf(act: SentAct, sent: SheetSent, store: StoreReconcile | undefined): string | null {
+// A Take back that came too late, by the kind of the line it names: a dismissal is delivered to nobody (the set's version
+// 8), so its question reads as dismissed, never as an answer delivered
+const tooLateNote = (id: string, target: SheetSent | undefined): string => (target?.kind === 'dismiss' ? SHEET_WORDS.notes.dismissed(id) : SHEET_WORDS.notes.tooLate(id));
+
+function noteOf(act: SentAct, sent: SheetSent, store: StoreReconcile | undefined, known: ReadonlyMap<string, SheetSent>): string | null {
   const id = act.id ?? ('id' in sent && typeof sent.id === 'string' ? sent.id : '');
-  if (sent.state === 'too-late') return SHEET_WORDS.notes.tooLate(id);
+  if (sent.state === 'too-late') return tooLateNote(id, known.get(sent.target));
   if (sent.state !== 'closed') return null;
   if (store !== undefined) return SHEET_WORDS.store.notApplied.closed(store.mac); // the owner's F4, on a store's sheet
   return SHEET_WORDS.notes[sent.how === 'answered' ? 'answered' : sent.how === 'dismissed' ? 'dismissed' : sent.how === 'withdrawn' ? 'withdrawn' : 'unknown'](id);
@@ -129,7 +133,7 @@ export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreR
       if (act.draft !== null && !hasAnswer(now)) drafts.set(act.id, withImages(act.draft, now?.images ?? []));
       marked.add(act.id);
     }
-    const note = act.note ?? noteOf(act, entry, store);
+    const note = act.note ?? noteOf(act, entry, store, sent);
     if (act.state === entry.state && act.note === note) acts.push(act);
     else {
       actsChanged = true;
@@ -420,7 +424,7 @@ function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: readonly 
     else if (sent.state === 'stale' && listed.has(sent.id)) made.push({ key: sent.key, kind, id: sent.id, draft: null, sentAt: now, state: 'stale', note: null });
     else if (sent.state === 'too-late') {
       const id = targets.get(sent.target) ?? null;
-      made.push({ key: sent.key, kind: 'retract', id, draft: null, sentAt: now, state: 'too-late', note: id === null ? NA.tooLateElsewhere : SHEET_WORDS.notes.tooLate(id) });
+      made.push({ key: sent.key, kind: 'retract', id, draft: null, sentAt: now, state: 'too-late', note: id === null ? NA.tooLateElsewhere : tooLateNote(id, model.sent.find((entry) => entry.key === sent.target)) });
     } else continue;
     held.add(sent.key);
   }

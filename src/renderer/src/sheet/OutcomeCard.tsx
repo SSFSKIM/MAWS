@@ -1,5 +1,7 @@
 // An outcome a session accepted and has not delivered yet (the composite's §4.3, "Accepted"; frame 2): read-only, on the
-// column's ground, in the receipt's shape, `q4 Clash rule → Keep the earlier sailing`. It leaves when delivered. The
+// column's ground, in the receipt's shape, `q4 Clash rule → Keep the earlier sailing`. It leaves when delivered. A
+// dismissal is delivered to nobody from the set's version 8 on, so it has no card and goes straight to the previous
+// questions; one is drawn here only from a record in which an earlier sminos left it pending. The
 // question sheet's C6.1 (N16, Y2): one a remote view sent as too large to show is its header and the sentence that says
 // so, with no answer. The question sheet's C8 (N4, N23): under its receipt, an outcome held at a keeper change says that
 // it was accepted before the move and is delivered once it is known not to have arrived; one the fallback marked not

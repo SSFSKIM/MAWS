@@ -9,6 +9,7 @@ import type { SheetHistory } from './host';
 import { EMPTY_MEMORY } from './memory';
 import { SessionSheet } from './SessionSheet';
 import { fixtureHost } from './test-support/fixture-host';
+import { pinModel } from './test-support/pin';
 import { CLASH, FIXTURE, sheetOf } from './test-support/questions';
 import { TEXT_REFERENCE } from './test-support/references';
 
@@ -51,6 +52,13 @@ describe('the previous questions', () => {
     await act(async () => redraw({ ...model, seq: 2, closed: { ...model.closed, q5: answered } }));
     expect(asks.list).toHaveBeenCalledTimes(2);
     expect(screen.getAllByRole('listitem').map((item) => item.getAttribute('data-sheet-previous-line'))).toEqual(['q5', 'q1']);
+  });
+
+  it('lists a dismissed question at once as Dismissed, with no card that says it waits to be delivered', async () => {
+    drawn(pinModel('dismiss-applied', 'after')!, { list: async () => [line('q1', { how: 'dismissed', receipt: undefined })] });
+    expect(document.querySelector('[data-sheet-outcome]')).toBeNull();
+    await press(fold(1));
+    expect(screen.getByRole('listitem').textContent).toContain(SHEET_WORDS.dismissed);
   });
 
   it('opens a line to the whole card, its pick and its note, with nothing to answer by and no recording asked for', async () => {

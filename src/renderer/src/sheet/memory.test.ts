@@ -56,6 +56,13 @@ describe('reconcile', () => {
     expect(reconcile(next, model('two-surfaces', 'after'))).toBe(next);
     expect(closeNote(next, 'cli-0401b002').acts).toEqual([]);
   });
+
+  it('says of a Take back too late for a dismissal that the question was dismissed, never that an answer was delivered', () => {
+    const m = model('dismiss-applied', 'after');
+    const late: SheetModel = { ...m, sent: [...m.sent, { key: 'page-0601r002', state: 'too-late', verdict: 'too-late', kind: 'retract', at: '2026-11-23T10:00:01.000Z', target: 'page-0601d001' }] };
+    const memory: SheetMemory = { ...EMPTY_MEMORY, acts: [{ key: 'page-0601r002', kind: 'retract', id: 'q1', draft: null, sentAt: 0, state: 'sending', note: null }] };
+    expect(reconcile(memory, late).acts).toMatchObject([{ state: 'too-late', note: 'q1 was already dismissed' }]);
+  });
 });
 
 describe('the acts', () => {
