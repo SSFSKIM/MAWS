@@ -6394,7 +6394,7 @@ test('(to-human, from the peer) a lane-on session the peer started and kept is d
     await showSession(second.page, id, `session:${await addressed(second.page, id)}`);
     const main = second.page.locator('[data-region="main"]');
     await expect(main.getByText(TO_HUMAN_ROWS.said, { exact: true }), 'the message').toBeVisible({ timeout: 20_000 });
-    await expect(main.locator(`[data-row-id="record-fold:closed:${TO_HUMAN_ROWS.call}"]`).getByRole('button'), 'the work’s record line').toHaveText('› working record');
+    await expect(main.locator(`[data-row-id="record-fold:closed:${TO_HUMAN_ROWS.call}"]`).getByRole('button'), 'the work’s record line').toHaveText(/^› /);
     await expect(main.locator('[data-view-switch]'), 'the switch above the composer').toHaveText('to-human view · full transcript ›');
     await expect(main.getByRole('group', { name: 'Session view', exact: true }), 'no bar').toHaveCount(0);
     await expect(main.locator('[data-owner-bar]')).toHaveCount(0);
@@ -6458,7 +6458,7 @@ test('(to-human, to the peer) a session this build launched at 9, with new summa
       await expect(peerBar(theirs.page), `${peer.label} draws its bar`).toBeVisible({ timeout: 20_000 });
       await expect(peerRecordRow(theirs.page).first(), `${peer.label} draws its record row`).toContainText('Working record');
     } else {
-      await expect(recordLine(theirs.page), `${peer.label} draws MAWS's mirror: the record line`).toHaveText('› working record', { timeout: 20_000 });
+      await expect(recordLine(theirs.page), `${peer.label} draws MAWS's mirror: the record line`).toHaveText(/^› /, { timeout: 20_000 });
       await expect(peerBar(theirs.page), `${peer.label} draws no bar`).toHaveCount(0);
     }
     await startResume(theirs, peer, id);
@@ -6540,7 +6540,7 @@ test('(to-human, on the peer’s daemon) this build’s window on the peer’s u
       await showSession(run.page, id, `session:${await addressed(run.page, id)}`);
       const main = run.page.locator('[data-region="main"]');
       await expect(main.getByText(TO_HUMAN_ROWS.said, { exact: true }), 'the message').toBeVisible({ timeout: 20_000 });
-      await expect(main.locator(`[data-row-id="record-fold:closed:${TO_HUMAN_ROWS.call}"]`).getByRole('button'), 'the mirror’s record line').toHaveText('› working record');
+      await expect(main.locator(`[data-row-id="record-fold:closed:${TO_HUMAN_ROWS.call}"]`).getByRole('button'), 'the mirror’s record line').toHaveText(/^› /);
       await expect(main.locator('[data-view-switch]'), 'the mirror’s switch').toHaveText('to-human view · full transcript ›');
       await expect(main.getByRole('group', { name: 'Session view', exact: true }), 'no bar').toHaveCount(0);
       expect(run.output().split('\n').filter((l) => MAIN_REFUSES.test(l)), `${here.label}'s main refuses nothing`).toEqual([]);

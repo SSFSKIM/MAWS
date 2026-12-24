@@ -1,7 +1,7 @@
 // The record line's words where MAWS draws the to-human view (UX wave U2b; the execution document, Interfaces §M,
 // "Which run a line reads" and "The label's rule"; decisions 27, 28 and 31). Pure. A closed stretch's line reads its
-// newest call while the stretch still grows, the summary the to-human mod stored for it once it does not, else nothing
-// (`› working record`). The summaries are the mod's, read from its file by the owner service and held by the window
+// newest call while the stretch still grows, the summary the to-human mod stored for it once it does not, else what
+// its calls did (`doneIn`), else nothing (`› working record`). The summaries are the mod's, read from its file by the owner service and held by the window
 // (`stores/folds.ts`); MAWS makes none and names no model. Each clause names the function of the mod it ports, read on
 // the mod's branch at e511aad9 (`to-human/hooks/mods/folds.tsx` and `message.tsx`, by line), the commit the shared
 // table of cases (`fold-label-cases.json`, which `label-cases.test.ts` runs) was taken from.
@@ -9,6 +9,9 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { StoredRun } from '@shared/owner/folds';
 import type { TurnState } from '../../transcript/model/reduce';
 import type { Cell, Row, TurnId } from '../../transcript/model/rows';
+import { isCuaJsTool, MCP_TOOL } from '../../transcript/model/classify';
+import { runText, runWords } from '../../transcript/model/run-line';
+import { makesSomething, serverName, toolDoing } from '../../transcript/model/told';
 import { assistantInput, messageCarrier, noticeCarrier, sentInput } from '../../transcript/surface/adapters';
 import type { Stretch } from './mirror';
 
@@ -430,8 +433,11 @@ function lineFor(tool: string, field: (name: string) => string | undefined, list
       return query === undefined ? undefined : `Tool search "${query}"`;
     }
   }
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
-  return mcp === null ? undefined : `${mcp[1]}: ${mcp[2]}`;
+  const mcp = MCP_TOOL.exec(tool);
+  if (mcp === null) return undefined;
+  // MAWS's own, where the mod writes `server: tool`: the words the call's row reads, never a tool's internal name
+  const given = makesSomething(mcp[2]!) ? undefined : (field('title') ?? field('description'));
+  return given ?? toolDoing(tool) ?? (isCuaJsTool(tool) ? 'Computer use' : `${serverName(mcp[1]!)} · ${mcp[2]}`);
 }
 
 /** One tool call as one line, from the call's name and raw input (`lineOf`); MAWS's own caption of the call is not used. */
@@ -511,4 +517,21 @@ function recordLabel(stretch: Stretch, rows: readonly Row[], labels: StretchLabe
  */
 export function labelsOf(rows: readonly Row[], labels: StretchLabels | undefined): ((stretch: Stretch, last: boolean) => string | undefined) | undefined {
   return labels === undefined ? undefined : (stretch, last) => recordLabel(stretch, rows, labels, last);
+}
+
+// A stretch's own line, kept by its first row while its rows are the same objects
+const doneMemo = new WeakMap<Row, { rows: readonly Row[]; words: string | undefined }>();
+/**
+ * What a closed stretch did, in the words its calls' one run would read (`run-line.ts`): MAWS's own, for a stretch the
+ * mod stored no summary of, as one the mod never saw. Undefined for one with no call of its own.
+ */
+export function doneIn({ rows }: Pick<Stretch, 'rows'>): string | undefined {
+  const first = rows[0];
+  if (first === undefined) return undefined;
+  const known = doneMemo.get(first);
+  if (known !== undefined && known.rows.length === rows.length && known.rows.every((row, i) => row === rows[i])) return known.words;
+  const cells = rows.flatMap((row): Cell[] => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
+  const words = (cells.length === 0 ? '' : runText(runWords(cells))) || undefined;
+  doneMemo.set(first, { rows, words });
+  return words;
 }

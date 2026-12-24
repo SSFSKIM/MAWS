@@ -44,11 +44,14 @@ export function NowCard({ appSessionId }: { appSessionId: AppSessionId }) {
       {away ? (
         <Standing inCard className="px-0! pb-0!" state={{ kind: 'away', machine: machine.name, since: machine.since, returns: COPY.returns }} />
       ) : (
-        <div className="flex min-h-[22px] min-w-0 items-center gap-2">
-          {standMark(stand.kind) !== null && <RunMark state={standMark(stand.kind)!} />}
-          <h3 data-part="headline" title={stand.headline} className="m-0 min-w-0 truncate text-prose leading-[22px] font-semibold">
-            {stand.headline}
-          </h3>
+        // over: its time goes under words that leave it no room; while it runs the line never wraps
+        <div className={`flex min-h-[22px] min-w-0 items-center gap-x-2 ${stand.ended === null ? '' : 'flex-wrap'}`}>
+          <span className="flex max-w-full min-w-0 flex-auto items-center gap-2">
+            {standMark(stand.kind) !== null && <RunMark state={standMark(stand.kind)!} />}
+            <h3 data-part="headline" title={stand.headline} className="m-0 min-w-0 truncate text-prose leading-[22px] font-semibold">
+              {stand.headline}
+            </h3>
+          </span>
           <StandTime session={appSessionId} stand={stand} />
         </div>
       )}
@@ -69,7 +72,7 @@ function StandTime({ session, stand }: { session: AppSessionId; stand: Stand }) 
   const fast = useTicker(running);
   const slow = useTicker(!running && stand.ended !== null, SLOW_TICK_MS);
   const text = running ? formatElapsed(ranFor(session, stand, fast)) : stand.ended === null ? null : COPY.ended(formatAgo(Math.max(0, slow - Date.parse(stand.ended.at))), stand.ended.tookMs === null || stand.ended.tookMs < 1_000 ? null : tookWords(stand.ended.tookMs));
-  return text === null ? null : <span data-part="time" className="ml-auto shrink-0 text-ui-sm whitespace-nowrap text-fg-muted tabular-nums">{text}</span>;
+  return text === null ? null : <span data-part="time" className="shrink-0 text-ui-sm whitespace-nowrap text-fg-muted tabular-nums">{text}</span>;
 }
 
 /** How long it has run, by the clock of its own events where they are read, as the conversation's own line counts it. */

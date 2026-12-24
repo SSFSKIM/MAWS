@@ -2,8 +2,8 @@
 // its agents apart: commands, workflows and monitors, the sessions it started, and its scheduled prompts, in the order
 // they started. A command's row opens its last output in place (./output-tail.ts) and offers Stop, which asks no question,
 // as in the Background tasks panel; a session's row goes to that session; a workflow's or a monitor's to the panel; a
-// prompt's to the call that made it. What ended is a count that opens in place; a failure stays named, with its last two
-// lines under it, until its row is pressed. While the pointer is in the card no row leaves it. It reads what the panel reads: the graph of a session live
+// prompt's to the call that made it. What ended is a count that opens in place; the newest failures stay named, with their
+// last two lines under them, until their rows are pressed or the same is started again. While the pointer is in the card no row leaves it. It reads what the panel reads: the graph of a session live
 // here; else the graph's workflows with the jobs a terminal's transcript gives, merged by the panel's one rule.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
@@ -205,7 +205,7 @@ export function BackgroundCard({ appSessionId }: { appSessionId: AppSessionId })
       {over > 0 && <MoreButton expanded={false} onClick={rest.onToggle}>{COPY.more(over)}</MoreButton>}
       {ended.length > 0 && (
         <MoreButton expanded={done.open} onClick={done.onToggle}>
-          {COPY.finished(ended.length)}
+          {COPY.finished(ended.length, ended.filter(failedTask).length)}
         </MoreButton>
       )}
       {done.open && ended.map((item) => row(item, false))}

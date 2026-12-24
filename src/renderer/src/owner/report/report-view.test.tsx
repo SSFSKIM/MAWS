@@ -68,7 +68,7 @@ function session() {
   return b.events;
 }
 
-const records = () => screen.queryAllByRole('button', { name: '› working record' });
+const records = () => screen.queryAllByRole('button', { name: /^› / });
 const folds = () => screen.queryAllByRole('button', { name: '‹ fold to report' });
 const dividers = () => [...document.querySelectorAll('[data-kind="divider"] .transcript-divider > .transcript-disclosure')] as HTMLElement[];
 const turnLines = () => [...document.querySelectorAll('[data-kind="divider"] .transcript-turn-line')] as HTMLElement[];
@@ -94,6 +94,7 @@ describe('the report view', () => {
     await mounted(session());
     await waitFor(() => expect(records()).toHaveLength(2)); // the first turn's work, and the second's (in force by time)
     expect(records()[0].getAttribute('aria-expanded')).toBe('false');
+    expect(records().map((line) => line.textContent)).toEqual(['› Ran ls', '› Ran pwd']); // no summary is stored: what its calls did
     expect(screen.getByText('The plan is to add the table.', { exact: false })).toBeTruthy();
     expect(screen.queryByText('Unmarked closing words.')).toBeNull();
     expect(screen.queryByText('A plain answer.')).toBeNull();
@@ -118,16 +119,16 @@ describe('the report view', () => {
   it('hands focus within the pane pressed: two panes of one session, each press focuses that pane’s other line', async () => {
     const source = sourceOf(session());
     const panes = [render(<Transcript source={source} variant="session" ownerLane />), render(<Transcript source={source} variant="session" ownerLane />)];
-    const within = (pane: number, name: string) => [...panes[pane].container.querySelectorAll('button')].filter((button) => button.textContent === name);
-    await waitFor(() => expect(within(1, '› working record')).toHaveLength(2));
+    const within = (pane: number, mark: '› ' | '‹ ') => [...panes[pane].container.querySelectorAll('button')].filter((button) => button.textContent?.startsWith(mark));
+    await waitFor(() => expect(within(1, '› ')).toHaveLength(2));
     for (const pane of [1, 0]) {
-      within(pane, '› working record')[0].focus();
-      fireEvent.click(within(pane, '› working record')[0]);
-      await waitFor(() => expect(within(pane, '‹ fold to report')).toHaveLength(1));
-      expect(document.activeElement).toBe(within(pane, '‹ fold to report')[0]);
-      fireEvent.click(within(pane, '‹ fold to report')[0]);
-      await waitFor(() => expect(within(pane, '‹ fold to report')).toEqual([]));
-      expect(document.activeElement).toBe(within(pane, '› working record')[0]);
+      within(pane, '› ')[0].focus();
+      fireEvent.click(within(pane, '› ')[0]);
+      await waitFor(() => expect(within(pane, '‹ ')).toHaveLength(1));
+      expect(document.activeElement).toBe(within(pane, '‹ ')[0]);
+      fireEvent.click(within(pane, '‹ ')[0]);
+      await waitFor(() => expect(within(pane, '‹ ')).toEqual([]));
+      expect(document.activeElement).toBe(within(pane, '› ')[0]);
     }
   });
 });

@@ -35,6 +35,15 @@ describe('what the Background card lists', () => {
     expect(ids().finished).not.toContain('old-broke');
   });
 
+  it('names the newest failures and counts the older, and one that was started again since', () => {
+    const many = applyTaskEvents(emptyGraph(), [
+      ...[1, 2, 3, 4].flatMap((n) => [shell(`f${n}`, n * 10, n * 2), ends(`f${n}`, n * 10 + 5, n * 2 + 1, 'failed')]),
+      event('task.started', { taskId: 'retry', toolUseId: 'toolu_retry', taskType: 'local_bash', description: 'f4' }, { seq: 20, at: at(60) }),
+    ]);
+    expect(ids({ graph: many })).toEqual({ items: ['f2', 'f3', 'retry'], finished: ['f4', 'f1'] });
+    expect(ids({ graph: many, since: at(100) }).finished).toEqual(['f4', 'f1']); // counted until seen, whatever is asked next
+  });
+
   it('counts what works, not the sessions at rest', () => {
     expect(backgroundList({ ...facts, peers: [peer('works', 1, 'working'), peer('rests', 2, 'idle')] })).toMatchObject({ running: 3, failed: 1 });
   });

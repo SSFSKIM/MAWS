@@ -333,7 +333,7 @@ async function mirroredStream(harness: MawsLaunch, label: string, folds: string 
   expect(shown, 'a closed record line in view far up the history').not.toBeNull();
   const closedWords = await list.locator('[data-row-id^="record-fold:closed:"]').getByRole('button').allTextContents();
   if (folds !== null) expect(closedWords.filter((words) => /^› Checked fixture batch \d+; its cases pass$/.test(words)).length, 'the mounted record lines read their stored summaries').toBeGreaterThan(0);
-  else expect(new Set(closedWords), 'with no folds file every line reads working record').toEqual(new Set(['› working record']));
+  else expect(closedWords.filter((words) => !/^› \S/.test(words) || / its cases pass$/.test(words)), 'with no folds file every line reads what its calls did').toEqual([]);
   const stretch = shown!.slice('record-fold:closed:'.length);
   await list.locator(rowSelector(shown!)).getByRole('button').click();
   await expect(list.locator(rowSelector(`record-fold:open:${stretch}`)).getByRole('button')).toHaveAttribute('aria-expanded', 'true');
@@ -408,7 +408,7 @@ test('the mirrored view whose record lines read a folds file’s summaries mount
 
 // UX wave U2b (A13): the to-human view where MAWS draws it, over the synthetic session in that view
 // (`synthetic/20/report`; the harness's unit suite pins that the fifth turn's first text is commentary inside a
-// stretch). Each stretch of work is one closed `› working record` line; a press opens it onto the plain transcript's
+// stretch). Each stretch of work is one closed line that says what its calls did; a press opens it onto the plain transcript's
 // rows, with its turn's line (no chevron) and `‹ fold to report` under its last row, and hands focus to that line; a
 // press there folds it again. A jump to a row inside a closed record opens that record and lands on the row.
 test('the to-human view folds by stretch, opens, folds again, and a jump opens the record that holds its target', async ({ harness }) => {
@@ -425,7 +425,7 @@ test('the to-human view folds by stretch, opens, folds again, and a jump opens t
 
   // Folded: messages in sight, each stretch of work one line, no work mounted, no turn's line (the running turn's is at
   // the end, out of the mounted range) and no turn's fold.
-  await expect(closedLines.first().getByRole('button')).toHaveText('› working record');
+  await expect(closedLines.first().getByRole('button')).toHaveText(/^› (?!working record)\S/);
   await expect(closedLines.first().getByRole('button')).toHaveAttribute('aria-expanded', 'false');
   await expect(openLines).toHaveCount(0);
   await expect(list.locator('.owner-message-ink > .owner-message-label').first()).toHaveText('● message');
@@ -2709,7 +2709,7 @@ test('the to-human view folds work by stretch, draws each message as the mod doe
     }
     // Every turn ended: the first turn's call and its text's own words, and the last turn's unmarked answer, each a
     // stretch behind its record line.
-    const closedLines = pane.getByRole('button', { name: '› working record', exact: true });
+    const closedLines = pane.getByRole('button', { name: /^› / });
     await expect(closedLines).toHaveCount(3);
     await expect(pane.getByText('Nothing else for now.', { exact: true })).toHaveCount(0);
 

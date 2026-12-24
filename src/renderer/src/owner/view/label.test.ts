@@ -16,7 +16,9 @@ describe('lineOf: a call as one line, the mod’s table', () => {
     ['MessageAgent to another session\'s subagent', 'MessageAgent', { to: '@doperpowers/224621e3-c23b-4219-b137-be4f443d9c73.a85f1c37a51205dcd', message: 'hi' }, 'Message to subagent a85f1c37a51205dcd'],
     ['MessageAgent broadcast to a channel', 'MessageAgent', { to: '@fleet/all', message: 'hi' }, 'Broadcast to fleet'],
     ['MessageAgent note in a channel log', 'MessageAgent', { to: '@fleet/log', message: 'hi' }, "Note in fleet's log"],
-    ['a server’s tool reads its server and tool', 'mcp__notes__append_line', { line: 'x' }, 'notes: append_line'],
+    ['a server’s tool reads as its row does', 'mcp__claude_ai_Linear__create_issue', { title: 'Broken link' }, 'Creating an issue in Linear'],
+    ['a server’s tool that says what it does reads that', 'mcp__plugin_cua_cua_repl__js', { title: 'Read the page', code: 'x' }, 'Read the page'],
+    ['computer use by its name', 'mcp__plugin_cua_cua_repl__js', { code: 'x' }, 'Computer use'],
     ['a tool whose input lacks what its line is made of reads its name', 'Read', { offset: 3 }, 'Read'],
     ['an input that is no object reads the name', 'Grep', 'TODO', 'Grep'],
   ])('%s', (_name, tool, input, line) => {

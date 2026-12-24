@@ -80,7 +80,7 @@ describe('a message tool’s call in a mounted transcript', () => {
     const cards = () => [...document.querySelectorAll('[data-kind="to_human"] .owner-message-ink')].map((element) => element.textContent);
     const cells = () => [...document.querySelectorAll('[data-kind="cell"]')].map((element) => element.closest('[data-row-id]')?.getAttribute('data-row-id')); // board ticket 852: a run of one draws no call until it opens
     await waitFor(() => expect(cards()).toEqual(['● messageStage 1 is done.']));
-    const record = screen.getByRole('button', { name: '› working record' }); // the call is the message, not one of the calls
+    const record = screen.getByRole('button', { name: /^› / }); // the call is the message, not one of the calls
     expect(record.getAttribute('aria-expanded')).toBe('false');
     expect(cells()).toEqual([]);
     expect(document.querySelector('[data-kind="to_human"] [data-to-human-call="c1"]')).not.toBeNull();
@@ -97,7 +97,7 @@ describe('a message tool’s call in a mounted transcript', () => {
 
     fireEvent.click(fold);
     await waitFor(() => expect(cells()).toEqual([]));
-    expect(screen.getByRole('button', { name: '› working record' }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('button', { name: /^› / }).getAttribute('aria-expanded')).toBe('false');
     expect(document.querySelector('[data-kind="divider"]')).toBeNull(); // a closed turn's line shows only with a record of it open
     expect(cards()).toEqual(['● messageStage 1 is done.']);
   });

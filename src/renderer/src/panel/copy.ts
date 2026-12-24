@@ -176,7 +176,7 @@ export const CARDS_COPY = {
     running: 'running',
     scheduled: 'scheduled',
     failed: 'failed',
-    finished: (n: number) => `${n} finished`,
+    finished: (n: number, failed: number) => [n > failed ? `${n - failed} finished` : null, failed > 0 ? `${failed} failed earlier` : null].filter((part) => part !== null).join(', '),
     more: (n: number) => `${n} more`,
     ended: 'finished',
     atRest: 'at rest',

@@ -46,7 +46,7 @@ import type { SessionEvent } from '@shared/graph/events'; // UX wave U3b
 import { useSessions } from '../../stores/sessions'; // UX wave U6b-4c (the branch panel)
 import type { SheetSessionKnown } from '../../stores/sheet'; // the question sheet's C6.2
 import { holdsMessage, liveMarkedRowIds, liveMarksOf, mirrorRows, mirrorsView } from '../../owner/view/mirror'; // UX wave U2b
-import { labelsOf } from '../../owner/view/label'; // UX wave U2b (M7)
+import { doneIn, labelsOf } from '../../owner/view/label'; // UX wave U2b (M7)
 import { foldMoments, momentWatch, type FoldMoments } from '../../stores/folds'; // UX wave U2b (M7)
 import type { StoredRun } from '@shared/owner/folds'; // UX wave U2b (M7)
 import { followsOf, publishFollows } from '../surface/follow'; // UX wave U2b (M5)
@@ -969,7 +969,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     [mirrored, summaries, queued, working, storeKey],
   );
   const merged = useMemo(
-    () => (mirrored ? mirrorRows(queued, { openStretches }, liveMarksOf(storedMarks, tail), labels) : queued),
+    () => (mirrored ? mirrorRows(queued, { openStretches }, liveMarksOf(storedMarks, tail), (stretch, last) => labels?.(stretch, last) ?? doneIn(stretch)) : queued),
     [queued, mirrored, openStretches, storedMarks, tail, labels],
   );
   // P2-E1: a mount that starts later in the session shows the rows from `startAt`'s index, none while it answers null
