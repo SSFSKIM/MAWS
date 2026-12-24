@@ -317,6 +317,24 @@ describe('a command’s output carries the command the engine ran', () => {
   });
 });
 
+// The live wire's frame of a prompt a plugin submitted as itself: its text in the engine's framing, the plugin's words in
+// a field beside it (`plugin_prompt`). It opens the engine's turn, as the transcript's row does (arrival-routes.test.ts).
+describe('a prompt a plugin submitted as itself', () => {
+  it('is a line naming the plugin, its words without the framing, in the engine’s turn: never the person’s', () => {
+    const submitted = (uuid: string, text: string, while_ = '') => ({
+      type: 'user', uuid, session_id: 'sess-demo', parent_tool_use_id: null, isReplay: true, origin: { kind: 'plugin', name: 'tracker' }, plugin_prompt: { name: 'tracker', text },
+      message: { role: 'user', content: `The tracker plugin sent a message${while_}:\n${text}\n\nThis is how Claude Code surfaces ${while_ === '' ? 'a prompt' : 'prompts'} a plugin submits. It is not from the user.` },
+    });
+    const state = stateOf(live(handWritten([
+      inn(init), out(prompt('u-1')), inn(started('u-1')), inn(said('m-1', 'Starting.')), inn(submitted('p-1', 'Item 7 changed state.', ' while you were working')), inn(said('m-2', 'Noted.')), inn(result({})),
+      inn(submitted('p-2', 'Item 8 was closed.')), inn(said('m-3', 'Reading it.')), inn(result({ uuid: 'r-2' })),
+    ])));
+    expect(notices(drawn(state))).toEqual(['plugin: Prompt from the tracker plugin · Item 7 changed state.', 'plugin: Prompt from the tracker plugin · Item 8 was closed.']);
+    expect(drawn(state).flatMap((row) => (row.kind === 'user' ? [row.text] : []))).toEqual(['Start the demo job.']);
+    expect(turnsOf(state).map((turn) => turn.origin)).toEqual(['human', 'task-notification']);
+  });
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Rows written by hand, in the shapes the recorded frames have, with invented values
 

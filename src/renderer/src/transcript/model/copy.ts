@@ -294,6 +294,7 @@ export const NOTICE = {
   answered: (words: string) => `answered: ${words}`,
   dismissed: 'dismissed', // the bridge's dismissal of a question (decision 18)
   wake: 'Woken to read a message', // the word cut (T70)
+  plugin: (name: string, firstLine: string) => `Prompt from the ${name} plugin · ${firstLine}`, // the engine's own name for it, in its terminal
   openOutput: 'Open output',
 } as const;
 // A notice's line as copied: its text and, where the engine gave one, its duration in the turn line's words.

@@ -216,6 +216,18 @@ describe('made by hand: a person’s words and an envelope in a row of an origin
   });
 });
 
+describe('made by hand: a prompt a plugin submitted', () => {
+  it('the search text: the plugin’s words, nothing of the engine’s framing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'maws-search-plugin-'));
+    try {
+      const path = join(dir, 'session.jsonl');
+      const content = 'The tracker plugin sent a message:\nItem 7 changed state.\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.';
+      await writeFile(path, `${JSON.stringify({ type: 'user', uuid: 'b0b0b0b0-0000-4000-8000-000000000717', parentUuid: null, timestamp: '2026-12-24T10:00:00.000Z', origin: { kind: 'plugin', name: 'tracker' }, pluginPrompt: { name: 'tracker', text: 'Item 7 changed state.' }, message: { role: 'user', content } })}\n`);
+      expect(await wholeText(path)).toBe('Item 7 changed state.');
+    } finally { await rm(dir, { recursive: true }); }
+  });
+});
+
 // The branch panel's finding 2 and the landing session's ruling (2026-11-16): a shell row is no person's text to read
 // envelopes out of. The worker passes it over by the backfill's own test of a shell row (`parseBash`, run from its
 // source), so the search text holds what the window draws of it: the whole command, the whole output.

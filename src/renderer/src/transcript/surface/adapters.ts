@@ -1,7 +1,8 @@
 // Desktop surface inputs over X3. Draw-time adapters do not mutate transcript history, folds, or classifications.
 // The source turn retains the original X1 tool input and output; the compact cell detail alone is not that contract.
-import { carriedOf } from '@shared/engine/arrival-schema';
+import { carriedOf, pluginPromptOf } from '@shared/engine/arrival-schema';
 import { handbackReport, messageText, parsePeerMessage, peerLabel } from '@shared/engine/peer-envelope';
+import { unescaped } from '@shared/engine/task-notification';
 import { engineQuestionsOf, type TranscriptProps, type TranscriptSite, type TurnDurationProps } from '@shared/engine/surface-rows';
 import type { ContentBlock, SessionEvent } from '@shared/graph/events';
 import type { ToolUseId } from '@shared/graph/ids';
@@ -319,6 +320,7 @@ export function arrivalInput(row: ArrivalRow, turn: TurnState | undefined, { rev
   const carried = row.kind === 'notice' ? noticeCarrier(row, turn) : null;
   if (carried !== null && drawingOwner(carried, revealed, drawn) !== row.id) return null; // another notice asks for the carrier
   if (row.kind === 'notice' && row.class === 'answer') return row.toolUseId !== null && receiptCarried(state, row.toolUseId) ? ownLineInput(row, turn, expanded, carried?.carrier ?? null) : null;
+  if (row.kind === 'notice' && row.class === 'plugin') return ownLineInput(row, turn, expanded, carried?.carrier ?? null); // whatever markup the plugin's words hold
   // the session's own sending (to a subagent, or a message tool's send to another session), which no arrival carries
   if (row.kind === 'agent_message' && (row.direction === 'to_child' || row.peer?.sender === null)) return null;
   const carrier = row.kind === 'notice' ? carried?.carrier ?? null : messageCarrier(row, turn);
@@ -343,6 +345,7 @@ function originOf(row: ArrivalRow): Pick<TranscriptProps['UserMessage'], 'origin
   switch (row.class) {
     case 'task': return { origin: { kind: 'task-notification' }, task: { ...(row.taskId !== null && { id: row.taskId }), ...(row.outcome !== null && { status: row.outcome }), ...(row.toolUseId !== null && { toolUseId: row.toolUseId }) } };
     case 'schedule': return { origin: { kind: 'scheduled-trigger' } };
+    case 'plugin': return { origin: { kind: 'plugin', name: row.plugin ?? '' } };
     case 'wake': case 'answer': return { origin: { kind: 'plugin', name: 'sminos' } };
   }
 }
@@ -487,7 +490,8 @@ function noticeIndex(events: readonly SessionEvent[]): ReadonlyMap<RowId, Notice
     const ids: RowId[] = [];
     e.arrival.forEach((entry, n) => {
       const known = carriedOf([entry])[0];
-      const id = known === undefined || known.class === 'consent' ? null : rowId.notice(known.class === 'task' ? known.runId : null, e.messageUuid ?? e.id, n);
+      const drawn = known === undefined ? pluginPromptOf([entry]) !== null : known.class !== 'consent';
+      const id = !drawn ? null : rowId.notice(known?.class === 'task' ? known.runId : null, e.messageUuid ?? e.id, n);
       if (id !== null && !index.has(id) && !ids.includes(id)) ids.push(id);
     });
     const carried = { carrier: e, ids };
@@ -518,7 +522,7 @@ function engineUserProps(text: string, isExpanded: boolean, line: RowOf<'agent_m
     const duration = Number(tagText(text, 'duration_ms'));
     const field = (name: string) => tagText(text, name) || undefined;
     const task = { id: field('task-id'), status: field('status'), type: field('task-type'), toolUseId: field('tool-use-id'), durationMs: Number.isFinite(duration) && duration > 0 ? duration : undefined };
-    return { text: summary.replace(/&(?:amp|lt|gt);/g, (entity) => ENTITIES[entity]!), origin: { kind: 'task-notification' }, isExpanded, task: Object.fromEntries(Object.entries(task).filter(([, value]) => value !== undefined)) };
+    return { text: unescaped(summary), origin: { kind: 'task-notification' }, isExpanded, task: Object.fromEntries(Object.entries(task).filter(([, value]) => value !== undefined)) };
   }
   return null;
 }
@@ -539,7 +543,6 @@ function envelopeText(text: string, tag: string): string | null {
 }
 
 const LATE_RESULT = /^<task-notification>\n<tool-use-id>[^\n]*<\/tool-use-id>\n<task-type>tool_call<\/task-type>\n/; // `fMt`, near line 433387
-const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>' };
 // The text of a carrier's first element of the name, as the engine's task renderer reads it; null when it has none.
 const tagText = (text: string, name: string): string | null => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1] ?? null;
 // A speaker's name as the engine draws it (`sw`, near line 648548): format and control characters dropped, trimmed, cut to 64.

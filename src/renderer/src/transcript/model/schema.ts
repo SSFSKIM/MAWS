@@ -95,7 +95,7 @@ export const TurnSummarySchema = z.strictObject({
 const base = { id: z.string(), turnId: nullable(z.string()), at: z.string() };
 const LineCountsSchema = z.strictObject({ added: z.number().int().nonnegative(), removed: z.number().int().nonnegative() }); // UX wave U2
 const SubagentStatusSchema = z.enum(['started', 'working', 'finished', 'finished_with_errors', 'stopped']);
-const ARRIVAL_CLASSES = ['peer', 'subagent', 'task', 'schedule', 'answer', 'command', 'own', 'wake', 'consent'] as const; // U3: `Arrival['class']`
+const ARRIVAL_CLASSES = ['peer', 'subagent', 'task', 'schedule', 'answer', 'command', 'own', 'wake', 'consent', 'plugin'] as const; // U3: `Arrival['class']`
 // E7 start: a message between sessions (rows.ts's PeerMessage)
 const MessagePartySchema = z.strictObject({ name: z.string(), address: nullable(z.string()), agent: SubagentRefSchema.optional(), delivery: z.enum(['sent', 'held', 'failed', 'unknown']), why: nullable(z.string()) });
 const PeerMessageSchema = z.strictObject({
@@ -148,8 +148,8 @@ export const RowSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...base, kind: z.literal('bash'), command: z.string(), stdout: z.string(), stderr: z.string(), exitCode: nullable(z.number()), cwd: nullable(z.string()) }),
   // U3 start
   z.strictObject({
-    ...base, kind: z.literal('notice'), class: z.enum(['task', 'schedule', 'answer', 'wake']), outcome: nullable(z.enum(['completed', 'failed', 'stopped'])),
-    text: z.string(), durationMs: nullable(z.number()), detail: nullable(z.string()), taskId: nullable(z.string()), toolUseId: nullable(z.string()), outputFile: nullable(z.string()),
+    ...base, kind: z.literal('notice'), class: z.enum(['task', 'schedule', 'answer', 'wake', 'plugin']), outcome: nullable(z.enum(['completed', 'failed', 'stopped'])),
+    text: z.string(), durationMs: nullable(z.number()), detail: nullable(z.string()), taskId: nullable(z.string()), toolUseId: nullable(z.string()), outputFile: nullable(z.string()), plugin: z.string().optional(),
   }),
   // U3 end
   z.strictObject({

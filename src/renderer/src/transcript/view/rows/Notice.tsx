@@ -1,5 +1,5 @@
 // What the engine told the agent of a background task's end, a scheduled prompt's firing, an answer to a question asked
-// without waiting, or the sminos bridge's wake: one line led by a dot in its outcome's colour (UX wave U3, O-28; UC-2
+// without waiting, the sminos bridge's wake, or a prompt a plugin submitted as itself: one line led by a dot in its outcome's colour (UX wave U3, O-28; UC-2
 // "The rows"): green for completed, red for failed, yellow for stopped, muted for no outcome and for the other classes.
 // The engine's duration, where it gave one, follows dim. The line is cut with an ellipsis at the column's edge, so it is
 // always the control that shows under it its whole sentence, what the engine delivered with it (`detail`) and, where it

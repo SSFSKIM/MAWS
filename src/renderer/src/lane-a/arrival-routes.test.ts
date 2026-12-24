@@ -206,6 +206,41 @@ describe('deliveries no probe recorded, on both routes (Acceptance 2)', () => {
   });
 });
 
+// Prompts a plugin submitted as itself, as the engine keeps them: its framing around the plugin's words, which stand
+// alone in a field beside it. The words, the plugin and the questions are invented.
+const byPlugin = (name: string, text: string): JsonObject => ({
+  type: 'user', origin: { kind: 'plugin', name }, promptSource: 'system', turnOrigin: 'system', pluginPrompt: { name, text },
+  message: { role: 'user', content: `The ${name} plugin sent a message:\n${text}\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns. It is not from the user.` },
+});
+const takenMidTurn = (name: string, text: string): JsonObject => ({ type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt', origin: { kind: 'plugin', name } } });
+
+describe('a prompt a plugin submitted as itself, on both routes', () => {
+  it('is a line naming the plugin, its words without the engine’s framing, never the person’s; between turns and taken into a running one', async () => {
+    const text = transcript(
+      { type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Tidy the notes.' } }, said('Tidying.'), takenMidTurn('tracker', 'Item 7 changed state.'), said('Noted.'), ended(),
+      byPlugin('tracker', 'Item 8 was closed.\n\nIts reviewer left a remark.'), said('Reading the remark.'), ended(),
+    );
+    const { file } = await bothRoutes(text);
+    expect(await both(text)).toMatchObject({ pending: 0, users: ['Tidy the notes.'] });
+    expect(ofKind(drawn(file), 'notice').map((row) => [row.class, row.plugin, row.text, row.detail])).toEqual([
+      ['plugin', 'tracker', 'Prompt from the tracker plugin · Item 7 changed state.', null],
+      ['plugin', 'tracker', 'Prompt from the tracker plugin · Item 8 was closed.', 'Item 8 was closed.\n\nIts reviewer left a remark.'],
+    ]);
+    expect(turnsOf(file).map((turn) => turn.origin)).toEqual(['human', 'task-notification']);
+    // One it submitted as the person is the person's
+    expect((await both(transcript(submitted('Rerun the lint.'), said('Rerunning.'), ended()))).users).toEqual(['Rerun the lint.']);
+  });
+});
+
+// The engine escapes every field of a notification's block for its XML
+describe('a finished background command’s row, on both routes', () => {
+  it('says the command as it was written, its XML escaping read once', async () => {
+    const block = '<task-notification>\n<task-id>bt1</task-id>\n<status>failed</status>\n<summary>Background command "make a &amp;&amp; grep \'&amp;lt;b&gt;\' &lt; out 2&gt;&amp;1" failed with exit code 2</summary>\n</task-notification>';
+    const drawing = await both(transcript({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: block } }, said('It failed.'), ended()));
+    expect(drawing.rows[0]).toBe('● task failed: Background command "make a && grep \'&lt;b>\' < out 2>&1" failed with exit code 2');
+  });
+});
+
 describe('a scheduled prompt’s firing, from the file (Acceptance 7)', () => {
   // UX wave U2 (O-15; the U2a document's C5): each fired turn only answers, so the fire's row stands and the turn has no line
   it('a headless session’s meta row and a terminal’s fire row each open the engine’s turn, which only answers and has no line', async () => {
