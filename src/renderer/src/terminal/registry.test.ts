@@ -787,6 +787,19 @@ describe('terminal registry lifecycle', () => {
     expect(registry.list()).toEqual([]);
   });
 
+  it('closed before its spawn is answered, kills the pty the answer names', async () => {
+    const registry = makeRegistry();
+    const held = deferred<{ ptyId: string; pid: number }>();
+    ipc.handlers['pty.spawn'] = () => held.promise;
+    const id = registry.open({ appSessionId: A, label: 't1', cwd: '/tmp/a' });
+    registry.mount(id, parent());
+    await settle();
+    await registry.close(id);
+    held.resolve({ ptyId: 'pty-new', pid: 5 });
+    await settle();
+    expect(ipc.inputs('pty.kill')).toEqual([{ ptyId: 'pty-new' }]);
+  });
+
   it('keeps a terminal whose pty.kill failed, and rethrows so the tool can say so', async () => {
     const registry = makeRegistry();
     const { id, renderer } = await openRunning(registry);

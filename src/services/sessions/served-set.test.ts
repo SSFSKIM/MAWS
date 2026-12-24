@@ -1,14 +1,15 @@
 // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F4, F5, §R; A.h's launch): a
 // resume of a session whose record holds a sheet is served with the engine's question tool, on a host that lists
 // engine.questionSheet, and its stored set is not touched; a launch of the engine's question tool names the sheet's home.
+// C7's flip: a new conversation's `maws` is served as the engine's, after an older host's check, and a kept one as it is.
 import { describe, expect, it } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
-import { ENGINE_QUESTION_SHEET_CAPABILITY, PEER_CAPABILITIES } from '@shared/host/socket-protocol';
+import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY, PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set';
 import type { SheetModel, SheetRecordRead } from '@shared/sheet/model';
 import type { TranscriptSummary } from '@shared/wire/store';
 import type { Continuation } from '../index/sessions';
-import { resumeSheetLaunch, sheetHomeFor, sheetOverride } from './served-set';
+import { MAWS_TOOLS_UNSUPPORTED, resumeSheetLaunch, servedSet, sheetHomeFor, sheetOverride, wantedOf } from './served-set';
 import type { Setup } from './setup-steps';
 
 const ENGINE_ID = 'e0000000-0000-4000-8000-0000000000c5' as SessionId;
@@ -21,10 +22,13 @@ const HOLDING = { ...EMPTY, pending: [{ id: 'q1', key: 'k-answer-1' }] } as unkn
 // C8: what the index holds of the session's transcript (`summary`, its continuation fields alone) and an edge from it,
 // joined or set apart, as `anyContinuationFrom` answers it (`edge`), for the predecessor the record cannot name yet
 type Moved = { summary?: Pick<TranscriptSummary, 'continuedIn' | 'continuedAt' | 'continuedThenWrote'> | null; edge?: Pick<Continuation, 'to' | 'state'> | null };
-function setup(opts: { holds?: boolean | SheetRecordRead | Error; lists?: readonly string[]; sheet?: false; moved?: Moved } = {}) {
+// C7: the e2e seam that serves a new session's `maws` as `ask`, as before the flip
+const SERVE_ASK = { MAWS_E2E: '1', MAWS_E2E_SERVE_ASK: '1' };
+function setup(opts: { holds?: boolean | SheetRecordRead | Error; lists?: readonly string[]; sheet?: false; moved?: Moved; env?: Record<string, string> } = {}) {
   const asked: SessionId[] = [];
   const logs: string[] = [];
-  const s: Pick<Setup, 'hostLists' | 'sheet' | 'log'> & { sessions: Pick<Setup['sessions'], 'summaryOfTranscript' | 'anyContinuationFrom'> } = {
+  const s: Pick<Setup, 'hostLists' | 'sheet' | 'log' | 'env'> & { sessions: Pick<Setup['sessions'], 'summaryOfTranscript' | 'anyContinuationFrom'> } = {
+    env: opts.env ?? {},
     sessions: {
       summaryOfTranscript: (id) => (opts.moved?.summary ? ({ sessionId: id, ...opts.moved.summary } as TranscriptSummary) : null),
       anyContinuationFrom: (from) => (opts.moved?.edge ? ({ from, ...opts.moved.edge } as Continuation) : null),
@@ -122,7 +126,7 @@ describe('a resume of a session whose conversation went on in another (C8)', () 
   const before: Moved = { summary: { continuedIn: SUCCESSOR, continuedAt: 1_000, continuedThenWrote: false } };
   const launch = async (stored: MawsToolSet, opts: Parameters<typeof setup>[0]) => {
     const { s, logs } = setup(opts);
-    const served = await resumeSheetLaunch(s, stored, ENGINE_ID);
+    const served = await resumeSheetLaunch(s, { kind: 'kept', set: stored }, ENGINE_ID);
     if ('refused' in served) throw new Error(served.refused);
     return { tool: served.set.question, proof: served.sminosHome !== null, logs };
   };
@@ -199,5 +203,62 @@ describe('sheetHomeFor (F4)', () => {
     const asked: string[] = [];
     expect(await sheetHomeFor({ ...s, hostLists: lists(PEER_CAPABILITIES.engineHost, asked) }, FULL_MAWS_TOOL_SET)).toBeNull();
     expect(asked).toEqual([]);
+  });
+});
+
+// C7, the flip (the composite's C7 and §9; the owner's word of 2026-12-24): a new conversation's `maws` is served as the
+// engine's, after an older host's check; one MAWS launched before keeps its tool, so its prompt is not rendered anew.
+describe('the flip (C7)', () => {
+  const DEFAULT: MawsToolSet = { ...FULL_MAWS_TOOL_SET, question: 'engine' };
+  const OLDER = PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_MAWS_TOOLS_CAPABILITY && c !== ENGINE_QUESTION_SHEET_CAPABILITY);
+
+  it('a new session whose question tool is maws is served the engine’s, every other group as given; a kept set, and a Default, as given', async () => {
+    const { s } = setup();
+    for (const set of [FULL_MAWS_TOOL_SET, PARTIAL]) {
+      const before = structuredClone(set);
+      expect(await servedSet(s, { kind: 'new', set })).toEqual({ set: { ...set, question: 'engine' } });
+      expect(await servedSet(s, { kind: 'kept', set })).toEqual({ set });
+      expect(set, 'the set given is not changed').toEqual(before);
+    }
+    for (const kind of ['new', 'kept'] as const) expect(await servedSet(s, { kind, set: DEFAULT })).toEqual({ set: DEFAULT });
+  });
+
+  it('under the e2e seam alone a new session is served maws as before; MAWS_E2E_SERVE_ASK outside an e2e run is no seam', async () => {
+    expect(await servedSet(setup({ env: SERVE_ASK }).s, { kind: 'new', set: FULL_MAWS_TOOL_SET })).toEqual({ set: FULL_MAWS_TOOL_SET });
+    expect(await servedSet(setup({ env: { MAWS_E2E_SERVE_ASK: '1' } }).s, { kind: 'new', set: FULL_MAWS_TOOL_SET })).toEqual({ set: DEFAULT });
+  });
+
+  it('a host without engine.mawsTools: the full set as before, a new session’s whatever it wanted; a kept set that is not full refused', async () => {
+    const { s } = setup({ lists: OLDER });
+    expect(await servedSet(s, { kind: 'kept', set: FULL_MAWS_TOOL_SET })).toEqual({ set: FULL_MAWS_TOOL_SET });
+    for (const set of [FULL_MAWS_TOOL_SET, PARTIAL, DEFAULT]) expect(await servedSet(s, { kind: 'new', set })).toEqual({ set: FULL_MAWS_TOOL_SET });
+    for (const set of [PARTIAL, DEFAULT]) expect(await servedSet(s, { kind: 'kept', set })).toEqual({ refused: MAWS_TOOLS_UNSUPPORTED });
+    expect(await resumeSheetLaunch(s, { kind: 'new', set: FULL_MAWS_TOOL_SET }, ENGINE_ID)).toEqual({ set: FULL_MAWS_TOOL_SET, sminosHome: null });
+  });
+
+  it('a record MAWS launched before is kept, by its set, its route or who began its transcript; one it only found on disk is new, at the full set', () => {
+    const gateway = { routed: null, baseUrl: null, autoModeServer: 'unknown' } as const;
+    const begunBy = (entrypoint: string | null) => ({ summaryOfTranscript: () => ({ entrypoint }) as TranscriptSummary });
+    const terminals = begunBy('cli');
+    const found = { gateway, engineSessionId: ENGINE_ID };
+    expect(wantedOf(terminals, found)).toEqual({ kind: 'new', set: FULL_MAWS_TOOL_SET });
+    expect(wantedOf({ summaryOfTranscript: () => null }, found)).toEqual({ kind: 'new', set: FULL_MAWS_TOOL_SET });
+    expect(wantedOf(terminals, { ...found, mawsTools: PARTIAL })).toEqual({ kind: 'kept', set: PARTIAL });
+    expect(wantedOf(terminals, { ...found, gateway: { ...gateway, route: 'machine' } })).toEqual({ kind: 'kept', set: FULL_MAWS_TOOL_SET });
+    expect(wantedOf(terminals, { ...found, gateway: { ...gateway, routed: false } })).toEqual({ kind: 'kept', set: FULL_MAWS_TOOL_SET });
+    // the record a `/clear` made for the conversation left behind holds neither a set nor a route
+    expect(wantedOf(begunBy('sdk-ts'), found)).toEqual({ kind: 'kept', set: FULL_MAWS_TOOL_SET });
+  });
+
+  it('the first launch of a session found on disk: the engine’s tool and the sheet’s home, nothing said of a stored tool; a predecessor’s the built-in, with no proof', async () => {
+    const wanted = { kind: 'new', set: FULL_MAWS_TOOL_SET } as const;
+    for (const holds of [false, true]) {
+      const { s, asked, logs } = setup({ holds });
+      expect(await resumeSheetLaunch(s, wanted, ENGINE_ID)).toEqual({ set: DEFAULT, sminosHome: '/tmp/maws-served-set-sminos' });
+      expect(asked).toEqual([ENGINE_ID]);
+      expect(logs).toEqual([]);
+    }
+    const { s } = setup({ holds: { status: 'predecessor', keeper: 'e0000000-0000-4000-8000-0000000000c8' } });
+    expect(await resumeSheetLaunch(s, wanted, ENGINE_ID)).toEqual({ set: DEFAULT, sminosHome: null });
   });
 });

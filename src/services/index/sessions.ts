@@ -12,8 +12,9 @@
 // empty title.
 //
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E): a record's set of MAWS's tools
-// (`maws_tools`) is written once, when its first launch's record is made, and only when it is not the full set; nothing
-// updates it after, but a `/clear`, whose record for the old transcript takes the same set.
+// (`maws_tools`) is written once, when its first launch's record is made, and only when it is not the full set, or, for a
+// session found on disk, at the first launch MAWS makes of it (`fixMawsTools`); nothing updates it after, but a `/clear`,
+// whose record for the old transcript takes the same set.
 //
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): when the engine moves a conversation to
 // a new session id (the background host's successor), the record is re-pointed to it and keeps its app id. The table
@@ -814,6 +815,14 @@ export class SessionStore {
   // bootstrap launch's id)
   setRoute(appId: AppSessionId, route: Route): SessionRecord | null {
     return this.get(appId) === null ? null : this.set(appId, { gateway_route: route }, 'update');
+  }
+
+  // The question sheet's C7: the set of MAWS's tools the first launch MAWS makes of a session found on disk serves, written
+  // whole (the full set too, so its later launches read it as the conversation's own) and once
+  fixMawsTools(appId: AppSessionId, set: MawsToolSet): void {
+    this.db.transaction(() => {
+      if (this.write(this.row(appId), { maws_tools: this.row(appId).maws_tools ?? JSON.stringify(set) })) this.changed(appId, 'update');
+    });
   }
 
   // C10's rename with provenance (the override of the Title rule; null clears it), archive, and a launch's worktree

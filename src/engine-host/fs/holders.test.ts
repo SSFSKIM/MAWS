@@ -10,12 +10,16 @@ import { StoreFixture } from '../../../test/support/store-fixture';
 import { HolderRegistry, PARK_RESOLVE_MS } from './holders';
 
 // A read of `fault.path` fails as unreadable without touching the file, so nothing in the idle listing changes when it
-// stops failing; every other read is the real one.
-const fault = vi.hoisted(() => ({ path: null as string | null }));
+// stops failing; every other read is the real one, after which `fault.read` runs, before the refresh has its answer.
+const fault = vi.hoisted(() => ({ path: null as string | null, read: null as (() => Promise<void>) | null }));
 vi.mock('./sidecars', async (original) => {
   const actual = await original<typeof import('./sidecars')>();
-  const readJsonWithRetry: typeof actual.readJsonWithRetry = (path, parse, accept) =>
-    path === fault.path ? Promise.resolve({ status: 'unreadable', code: 'EIO' } as const) : actual.readJsonWithRetry(path, parse, accept);
+  const readJsonWithRetry: typeof actual.readJsonWithRetry = async (path, parse, accept) => {
+    if (path === fault.path) return { status: 'unreadable', code: 'EIO' } as const;
+    const answer = await actual.readJsonWithRetry(path, parse, accept);
+    await fault.read?.();
+    return answer;
+  };
   return { ...actual, readJsonWithRetry };
 });
 
@@ -233,6 +237,21 @@ describe('holders come from live sessions/<pid>.json records', () => {
       await chmod(fixture.paths.sessions, 0o755);
       errors.mockRestore();
     }
+  });
+
+  it('a fresh read (fs.holders) asked while a refresh runs reads the registry again: a terminal that took the session meanwhile is answered', async () => {
+    const record = { kind: 'interactive', cwd: '/scratch/work', entrypoint: 'cli' };
+    await fixture.addRegistryRecord(process.pid, { ...record, sessionId: S1 });
+    const holders = create();
+    await holders.start();
+    let asked!: ReturnType<HolderRegistry['liveNow']>;
+    fault.read = async () => {
+      fault.read = null;
+      await fixture.addRegistryRecord(process.pid, { ...record, sessionId: S2 }); // after the running refresh read it
+      asked = holders.liveNow({ sessionIds: [S2], directories: null });
+    };
+    await holders.refresh();
+    expect(await asked).toEqual([{ sessionId: S2, holder: { kind: 'terminal', pid: process.pid }, cwd: '/scratch/work', entrypoint: 'cli' }]);
   });
 
   it('polls liveness while a holder is known, so a killed process whose record stays behind stops holding', async () => {

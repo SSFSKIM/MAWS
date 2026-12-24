@@ -151,9 +151,9 @@ function transcriptRow<T>(label: string, observed: Observed, fact: (facts: Obser
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, A4 and §H): the set of MAWS's tools a session MAWS
 // is running is served. The question sheet's C7 (the flip; docs/doperpowers/specs/2026-11-23-question-sheet-design.md):
-// the launch's own, as its engine host says it, since a resume whose sheet holds questions, and under the flip (held,
-// 2026-12-23) every launch, is served the engine's question tool while the record keeps the set the session started with
-// (D1). An older host's status says none, and the record's stands in, absent meaning the full set.
+// the launch's own, as its engine host says it, since a resume whose sheet holds questions is served the engine's question
+// tool while the record keeps the set the session started with (D1). An older host's status says none, and the record's
+// stands in, absent meaning the full set.
 // With no engine status the session may be one MAWS never launched, whose record holds no set and which has no `maws`
 // tools; no row guesses for it.
 export function mawsToolsRows(record: SessionRecord, status: EngineSessionStatus | null): InfoRow[] {

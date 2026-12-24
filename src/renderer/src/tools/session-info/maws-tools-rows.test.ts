@@ -32,7 +32,7 @@ describe("Session info's MAWS tools rows", () => {
     expect(mawsToolsRows(record('s'), null)).toEqual([]);
   });
 
-  // The question sheet's C7: a record's set with MAWS's question whose launch is served the engine's (a sheet's resume, or the flip)
+  // The question sheet's C7: a record's set with MAWS's question whose launch is served the engine's (a sheet's resume)
   it('names the set the launch is served over the record’s: a record with MAWS’s question and a launch served Default', () => {
     const rec = record('s', { mawsTools: { ...FULL_MAWS_TOOL_SET } });
     expect(mawsToolsRows(rec, { ...status('s'), mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } })).toEqual([

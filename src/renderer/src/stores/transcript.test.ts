@@ -794,6 +794,18 @@ describe('detached transcripts', () => {
     expect(store.getState().entries[keyOf(0)]!.state.ui.expandedTurns.has(first)).toBe(true);
   });
 
+  it('a key left and opened again keeps its rows while it is open, however many others are left after it', async () => {
+    const store = createTranscriptStore();
+    await opened(store, KEY);
+    store.getState().detach(KEY);
+    await opened(store, KEY);
+    for (let n = 0; n <= DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    expect(store.getState().rows(KEY)).not.toEqual([]);
+  });
+
   it('counts a key from its last detach: one shown again since is kept, and an attached key is never let go', async () => {
     const store = createTranscriptStore();
     await opened(store, 'held');

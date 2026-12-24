@@ -259,7 +259,8 @@ test('the held Tools pick with the prestart on: the choice still being written w
   expect(await phasesOf(id), 'nothing starts while the choice is being written').toEqual([]);
   rmSync(hold);
   await expect.poll(() => phasesOf(id), { timeout: 30_000 }).toContain('ready');
-  const off = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'maws' };
+  // the question sheet's C7, the flip: the choice served with the engine's question tool in place of MAWS's ask
+  const off = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' };
   expect(value(await invoke(page, 'session.get', { appSessionId: id as never }))!.mawsTools, 'the record holds the choice').toEqual(off);
   const status = value(await invoke(page, 'session.status', { appSessionId: id as never }));
   expect(spawnRowOf(s.userData, id, status.launchId)?.mawsTools, 'the choice in the launch’s own spawn row').toEqual(off);
