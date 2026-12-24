@@ -206,7 +206,10 @@ async function world(options: { registry?: string } = {}) {
       kind.stop();
       await d!.stop();
     };
-    cleanups.push(stop);
+    cleanups.push(async () => {
+      kind.stop();
+      await d!.over();
+    });
     const connect = () => {
       welcome.value = hub.welcomeCapabilities();
       kind.hubMoved();

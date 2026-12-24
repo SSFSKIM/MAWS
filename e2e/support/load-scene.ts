@@ -387,6 +387,9 @@ interface EventReadRecorder {
  */
 export async function eventFollowStep(scene: Scene, o: { count: number; bytes: number; quietMs: number; reopen?: { labels: Map<string, string> } }) {
   const { page } = scene;
+  // Off the sidebar before the sessions exist: its lists hold still under the pointer, so one discovered while the click
+  // that showed the last session still rests there is not drawn, its project opened or not (src/renderer/src/sidebar/hold.ts)
+  await page.mouse.move(700, 20);
   const writeFrom = Date.now();
   const written = Array.from({ length: o.count }, (_, i) => {
     const t = { sessionId: eventReadSession(i + 1), bytes: o.bytes };

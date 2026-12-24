@@ -297,6 +297,35 @@ describe('replay transport plays a fixture and advances on the adapter\'s writes
     expect(frameOf(items[0]!)).toMatchObject({ response: { request_id: 'M-1', response: { recorded: true } } });
   });
 
+  // the launch of pass3/p1-maws-ask-async, whose host answered the engine's MCP handshake before it asked its status:
+  // cross-build's "(envelope, to the peer)" failed where the two came the other way round
+  it('plays the first prompt after a launch whose reads came before the MCP answer recorded ahead of them, each answered as recorded', async () => {
+    const journal = [
+      row(1, 'in', { type: 'control_request', request_id: 'eng-1', request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 1, method: 'tools/list' } } }),
+      row(2, 'out', { type: 'control_response', response: { subtype: 'success', request_id: 'eng-1', response: {} } }),
+      row(3, 'out', { type: 'control_request', request_id: 'rec-1', request: { subtype: 'get_status' } }),
+      row(4, 'in', { type: 'control_response', response: { subtype: 'success', request_id: 'rec-1', response: { sections: ['recorded'] } } }),
+      row(5, 'out', { type: 'control_request', request_id: 'rec-2', request: { subtype: 'get_context_usage', detail: 'summary' } }),
+      row(6, 'in', { type: 'control_response', response: { subtype: 'success', request_id: 'rec-2', response: { totalTokens: 7 } } }),
+      row(7, 'out', { type: 'user', uuid: 'rec-u', message: { role: 'user', content: 'hi' }, parent_tool_use_id: null }),
+      row(8, 'in', { type: 'command_lifecycle', command_uuid: 'rec-u', state: 'queued' }),
+      row(9, 'meta', { event: 'exit', code: 0, signal: null }),
+    ];
+    const transport = replayEngine(journal, { prelude, surfaceReads: true });
+    const it = transport.frames[Symbol.asyncIterator]();
+    const next = async () => frameOf((await it.next()).value as TransportItem);
+    await next(); // the engine's ask, not answered yet
+    void transport.write({ type: 'control_request', request_id: 'M-1', request: { subtype: 'get_status' } });
+    expect(await next()).toMatchObject({ response: { request_id: 'M-1', response: { sections: ['recorded'] } } });
+    void transport.write({ type: 'control_request', request_id: 'M-2', request: { subtype: 'get_context_usage', detail: 'summary' } });
+    expect(await next()).toMatchObject({ response: { request_id: 'M-2', response: { totalTokens: 7 } } });
+    void transport.write({ type: 'control_response', response: { subtype: 'success', request_id: 'eng-1', response: {} } });
+    void transport.write({ type: 'user', uuid: 'MINT-U', message: { role: 'user', content: 'hi' }, parent_tool_use_id: null });
+    expect(await next()).toMatchObject({ type: 'command_lifecycle', command_uuid: 'MINT-U' });
+    expect((await it.next()).done).toBe(true);
+    await expect(transport.exited).resolves.toEqual({ code: 0, signal: null });
+  });
+
   it('replays stderr rows, reports the exit row\'s code and signal, and ends a row-less tail on kill', async () => {
     const withExit = replayEngine([row(1, 'stderr', { text: 'warning line' }), row(2, 'meta', { event: 'exit', code: 1, signal: null })], { prelude });
     const errs: string[] = [];

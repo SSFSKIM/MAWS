@@ -3,7 +3,7 @@
 // for every session: `main`, `regions.panel` and `panelWidths` are the shown space's, `spaces` the others', and the side
 // tabs of each are where they were (`panelBySession`). The transitions are the pure functions of `spaces.ts` and
 // `layout-model.ts`; every act here lands one of their results in one write. Reading `layout.json` is `layout-read.ts`'s,
-// and writing it `layout-persist.ts`'s.
+// and writing it `layout-persist.ts`'s, which this module never imports (`layout-stored.ts` says why).
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -35,11 +35,11 @@ import { sameJson, sameRefs } from './side-scopes';
 import { clampShare, groupOf, sideGroups, surfaceRefs, surfaceSession, surfaceTabs, type SideGroupName } from '../panel/surface-model'; // UX wave U8b
 import { isWideColumn, shellGeometry } from '../app/shell-geometry'; // UX wave U8b
 import type { SettingsSection } from '../settings-tab/SettingsView'; // UX wave U7b: a type only, so no view loads with the store
-import { openProjectOf } from './layout-persist';
 import { readLayout, type ReadOptions, type Unstored } from './layout-read';
+import { openProjectOf } from './layout-stored';
 
 export { groupsAfterMove } from './side-scopes';
-export { persistLayout, LAYOUT_WRITE_DELAY_MS, storedLayout } from './layout-persist';
+export { storedLayout } from './layout-stored';
 export { PANEL_WIDTHS_DEFAULT } from './spaces';
 
 type Pane = 0 | 1;

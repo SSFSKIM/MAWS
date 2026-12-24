@@ -3,7 +3,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { EMPTY_STRIP, LAYOUT_DEFAULTS, NO_PROJECT, storedMain, type LayoutMain, type PanelSurfaces, type TabRef } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
-import { createLayoutStore, LAYOUT_WRITE_DELAY_MS, persistLayout, storedLayout } from '../stores/layout';
+import { createLayoutStore, storedLayout } from '../stores/layout';
+import { LAYOUT_WRITE_DELAY_MS, persistLayout } from '../stores/layout-persist';
 import { sideGroups, surfaceSession, surfaceTabs } from './surface-model';
 
 const A = at('app-a' as AppSessionId);
