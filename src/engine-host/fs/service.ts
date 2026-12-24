@@ -787,22 +787,23 @@ export class FsService {
   // `journal`, the launch's message uuids, is read once the transcript has been: a message of the launch it already
   // holds has reached the stream by then, so the seam is never past it; null when they cannot place it.
   // perf-under-load M12's Mac diagnostic: `page`, which page the seam is read for (a live session's first page, or the
-  // page before a still-reading cursor), named on the probe only.
+  // page before a still-reading cursor), named on the probe; and RW5's (Follow.seamCursor): what a follow's look at a file
+  // it had read none of found answers the cursor's asks, never a first page's.
   async historySeam(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older' = 'first'): Promise<EventId | null> {
     if (this.replays?.snapshot(appSessionId)) return null;
-    if (!probing()) return this.seamOf(appSessionId, journal);
+    if (!probing()) return this.seamOf(appSessionId, journal, page);
     const info: AnswerInfo = { bytesRead: 0, from: 'log', waited: false };
-    return this.probedRead('historySeam', page, appSessionId, () => this.seamOf(appSessionId, journal, info), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'), info);
+    return this.probedRead('historySeam', page, appSessionId, () => this.seamOf(appSessionId, journal, page, info), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'), info);
   }
 
-  private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, info?: AnswerInfo): Promise<EventId | null> {
+  private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older', info?: AnswerInfo): Promise<EventId | null> {
     const follow = await this.historyFollow(appSessionId, true);
     await backfilled(follow);
     // perf-under-load M12's review: still reading (a long transcript, read again after its follow was let go) is not "no
     // history before the seam": the caller gets SEAM_READING and asks again. A read that failed has none.
     if (!follow.backfillDone) return follow.state === 'error' ? null : SEAM_READING;
     const launched = await journal();
-    const seam = launched === null ? null : await follow.seamCursor(launched, info, journal);
+    const seam = launched === null ? null : await follow.seamCursor(launched, info, journal, page);
     if (seam !== SEAM_READING) this.usable.get(follow)?.();
     return seam;
   }
@@ -1478,6 +1479,9 @@ export class FsService {
       runs: (word) => this.conversationRun(appSessionId, sessionId, word), // board 940
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
+      // RW5: a seam's look at a file its follow has read none of is this follow's poke as any other, behind the agent
+      // listing (`pokeFollows`); a follow let go meanwhile is poked by none
+      look: () => this.pokeFollows((entry) => entry.follow === follow),
     };
     // perf-under-load M12: named apart in a heap snapshot. The transcript index (its spec, M2 and M4): every follow holds
     // an index and no log, reads through the service's page cache, and an index that throws is read again (IX-18); under

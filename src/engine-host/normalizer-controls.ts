@@ -40,6 +40,7 @@ export interface InboundEntry {
   agentId: AgentId | null;
   mcp: McpCall | null; // E1: a `tools/call` of the `maws` server (kind 'mcp'), else null
   join?: true; // board ticket 1120: the engine's plugin join question (`pluginJoinOf`)
+  request: ControlRequestFrame['request']; // what it asked, compared with the same id sent again (`sameRequest`)
 }
 // E1: one call of the `maws` server, remembered by its raw name and arguments (as the wire carried them) until the host's
 // answer; `admitted` whether the arguments parse with the tool's input schema, decided once at the call (residue 1:
@@ -56,6 +57,21 @@ export interface McpCall {
   admitted: boolean;
 }
 export type InboundTable = Map<RequestId, InboundEntry>;
+
+// RL2's request-bound answer: whether the engine, sending a request id again, asked the same thing. The broker (is the item
+// it holds still the request?) and the normaliser (does the redelivery need an event of its own?) must agree on it. Both are
+// parsed JSON. Not `node:util`'s comparison: the harness page bundles the normaliser for the browser, which has none.
+export function sameRequest(a: ControlRequestFrame['request'], b: ControlRequestFrame['request']): boolean {
+  return sameJsonValue(a, b);
+}
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJsonValue(left[key], right[key]));
+}
 // E1 M2: the asks whose `maws.ask.opened` was emitted and that are not yet answered or cancelled; an answer or a
 // cancellation yields its event only for one of them.
 export type OpenAsks = Set<string>;
@@ -68,8 +84,8 @@ export const CLEAR_AND_IMPLEMENT_MESSAGE = 'Plan approved; MAWS is clearing cont
 export function mapInboundRequest(inbound: InboundTable, frame: ControlRequestFrame, out: EventSink, attribution: Attribution, openAsks: OpenAsks = new Set() /* E1 */, fromSubagent: (toolUseId: ToolUseId | null) => boolean = () => false): void {
   const requestId = frame.request_id as RequestId;
   const request = frame.request;
-  const remember = (entry: Omit<InboundEntry, 'parentToolUseId' | 'agentId' | 'mcp'> & { mcp?: McpCall }, agentId: AgentId | null = attribution.agentId) =>
-    inbound.set(requestId, { ...entry, mcp: entry.mcp ?? null, parentToolUseId: attribution.parentToolUseId, agentId });
+  const remember = (entry: Omit<InboundEntry, 'parentToolUseId' | 'agentId' | 'mcp' | 'request'> & { mcp?: McpCall }, agentId: AgentId | null = attribution.agentId) =>
+    inbound.set(requestId, { ...entry, request, mcp: entry.mcp ?? null, parentToolUseId: attribution.parentToolUseId, agentId });
   switch (request.subtype) {
     case 'can_use_tool': {
       const req = CanUseToolRequestSchema.parse(request) as z.infer<typeof CanUseToolRequestSchema> & Record<string, unknown>;

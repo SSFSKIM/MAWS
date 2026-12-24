@@ -114,4 +114,14 @@ export const ENDPOINT_CAPABILITIES = [
   // put back to an older build, or switched off, is not shown.
   'rl2.store-task',
   'rl2.store-question',
+  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md):
+  // this endpoint takes `session.interrupt`'s `presented` for an identified turn and hands it to an engine host
+  // that checks it (`engine.turnBoundStop`), refusing it `unavailable`, unrun, where its engine host does not. A device
+  // sends a bound Stop only where its `h2` listed it (the act `requires` it), and sends none unbound in its place.
+  'rl2.turn-bound-stop', // TURN_BOUND_STOP_CAPABILITY
+  // RL2's request-bound answer: this endpoint takes
+  // `session.answer`'s `presentedEventId`, the request event the answer's window showed, and hands it only to an engine
+  // host that compares it at its claim (`engine.requestBoundAnswer`), refusing it `unavailable`, unrun, where its engine
+  // host does not. A device sends a bound answer only where its `h2` listed this, and sends none unbound in its place.
+  'rl2.request-bound-answer', // REQUEST_BOUND_ANSWER_CAPABILITY
 ] as const;

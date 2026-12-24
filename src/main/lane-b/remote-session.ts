@@ -318,6 +318,12 @@ export class RemoteSession {
     return typeof status.launchId === 'string' && typeof status.engineSessionId === 'string' ? { launchId: status.launchId, engineSessionId: status.engineSessionId } : null;
   }
 
+  /** RW1's delayed controls: the open turn's id on the status the stream last delivered, or null when none is open. */
+  turnId(): string | null {
+    const turn = this.state.status?.turn as { id?: unknown } | null | undefined;
+    return typeof turn?.id === 'string' ? turn.id : null;
+  }
+
   /** Whether a launch is on its way to `ready` (`starting`, `initializing`): an act waits for it rather than resuming. */
   launching(): boolean {
     const process = this.state.status?.process;

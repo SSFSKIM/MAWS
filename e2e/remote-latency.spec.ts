@@ -57,7 +57,7 @@ import { FIXTURE_ENGINE_VERSION } from '../test/support/engine-pin';
 import { LATENCY_STUB, markerOf, writeLatencyEngine } from '../test/support/latency-engine';
 import { parseLogText, positionOf, readLogLines } from '../test/support/main-log';
 import { boundsOf, budgetMisses, CARRIERS, invalidReasons, loadVerdict, remoteLine, rttStats, type Bounds, type Carrier, type Exchange, type RemoteMeasures } from '../test/support/remote-latency';
-import { besideOutcome, boundMissMessage, historyReadsBeside, historySeen, INJECT_AFTER_STALL_MS, lastPageIn, linkPending, ruleBContext, RESUME_PAGE_EVENTS, markersNotOnce, placeOfEvent, readWake, sixMissing, sixSubscriptions, subscriptionsIn, unavailableSummary, VOID_LOAD, WAKE_CASE, wakeSummary, wakeTimingSummary, wakeVerdict, type LoadInstant, type LoadRead, type WakeRecord } from '../test/support/remote-wake';
+import { besideOutcome, boundMissMessage, historyReadsBeside, historySeen, INJECT_AFTER_STALL_MS, lastPageIn, linkPending, ruleBContext, RESUME_PAGE_EVENTS, markersNotOnce, placeOfEvent, readWake, subscriptionMismatches, wakeSubscriptions, subscriptionsIn, unavailableSummary, VOID_LOAD, WAKE_CASE, wakeSummary, wakeTimingSummary, wakeVerdict, type LoadInstant, type LoadRead, type WakeRecord } from '../test/support/remote-wake';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { QUIET_BUDGET_MS, quietWait, type QuietAdmission } from './support/quiet';
 import { cleanupAll, lastTurn, linkOf, localCase, main, measureTurns, now, openToFirstRow, pings, probe, prompt, raw, roundTrips, statsOf, trust, TURN_MS, writtenOf, type CaseResult } from './support/remote-latency-page';
@@ -437,7 +437,7 @@ async function within<T>(read: (leftMs: number) => T | Promise<T>, done: (value:
 
 const READ_WITHIN_MS = 30_000; // each wait for what the logs and the panes should show after the restore
 
-// The wake case's timeout, from its waits (Decision Log 37). Per carrier: the launch to the six answered and both panes
+// The wake case's timeout, from its waits (Decision Log 37). Per carrier: the launch to the subscriptions answered and both panes
 // shown, about 2 min; from the stall to the inject's earliest, INJECT_AFTER_STALL_MS (158 s; B's writes, 45 to 65 s, run
 // inside it); the settle, at most QUIET_BUDGET_MS (180 s); the drawn wait, at most 3 s; the reads after the restore,
 // five bounded waits of READ_WITHIN_MS (the link, the feed's last page, the two panes, the final reading: 150 s); the
@@ -478,7 +478,7 @@ test('a wake after a silent cut: every subscription answered within 1 s of the r
     const project = await b.request<{ id: string }>('session.projects.add', { directory: checkout });
     const sessions: BSession[] = [];
     for (const title of ['B’s first wake session', 'B’s second wake session']) sessions.push(await startBSession(scene, project.id, checkout, samplesDir, title));
-    const expected = sixSubscriptions(sessions.map((s) => s.app));
+    const expected = wakeSubscriptions(sessions.map((s) => s.app));
     const mainLog = () => readLogLines(MAIN_LOG(aUserData));
     const hostLog = join(b.userData, 'supervisor', 'host.log');
 
@@ -494,7 +494,7 @@ test('a wake after a silent cut: every subscription answered within 1 s of the r
       await keepLastEvents(page, b.ref); // before any tab of B's: no stream of B's runs yet
 
       // 1. Up over the carrier, both sessions open side by side and their histories shown to their last turns, and the
-      //    six subscriptions answered since the launch
+      //    all subscriptions answered since the launch
       await expect.poll(async () => {
         const m = await linkOf(page, b.ref);
         return m === undefined ? null : `${m.state}/${m.carrier ?? ''}`;
@@ -509,7 +509,7 @@ test('a wake after a silent cut: every subscription answered within 1 s of the r
         const last = markerOf(seen[i]!, BENCH.markersPerTurn).trim();
         await expect.poll(async () => (await paneText(page, i)).includes(last), { timeout: 60_000, message: `A's pane ${i} shows B's session ${s.app} to its last turn (${last})` }).toBe(true);
       }
-      await expect.poll(() => sixMissing(expected, subscriptionsIn(mainLog(), b.ref, launchedAt)), { timeout: READ_WITHIN_MS, message: `main.log's subbed lines since the launch give the link's six subscriptions (received: what they lack)` }).toEqual([]);
+      await expect.poll(() => subscriptionMismatches(expected, subscriptionsIn(mainLog(), b.ref, launchedAt)), { timeout: READ_WITHIN_MS, message: `main.log's subbed lines since the launch give the link's expected subscriptions (received: what they lack)` }).toEqual([]);
       const ids = [...subscriptionsIn(mainLog(), b.ref, launchedAt).values()].map((held) => held.id);
       // The cursor each stream holds at the stall, established from B's side: both sessions are idle, so B's last event
       // is the last the stream can deliver, and A's renderer showing that very event received is A's sink holding it

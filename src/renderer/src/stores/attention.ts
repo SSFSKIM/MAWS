@@ -11,11 +11,12 @@ import { create } from 'zustand';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AgentId, AppSessionId, AttentionId, ToolUseId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, AttentionId, EventId, ToolUseId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandResult, EventPayload, MawsBridge } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
+import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending'; // RW1
 import { waitingAgents, waitingByCall, waits } from '@shared/attention/kinds';
 import { waitingForms, waitingRequests } from '@shared/attention/waiting'; // UX wave U1b
 import { needsYou, type NeedsYouRow } from '../attention/derive';
@@ -56,8 +57,12 @@ export interface AttentionState {
   // again, or another placement of the same item, reads the one state. One answer in flight per item; `sent` until the
   // item leaves the session's list; `not_pending` for NOT_PENDING_MS, then `closed` (drawn by no placement) until the
   // item leaves; `failed` with the answer a Retry sends again. An entry goes when its item leaves the list.
+  // RW1: `unconfirmed`, main could not tell whether an answer it sent was applied: no Retry and no second answer for that
+  // incarnation of the request, whose card says so until the item leaves or is replaced, or a late outcome settles it:
+  // applied, `sent`; proven never applied, `failed`, its controls and Retry back. A `failed` with no answer to send again:
+  // the request was sent again under a new event, which is read afresh for the person to answer (`REQUEST_CHANGED`).
   deliveries: ReadonlyMap<AttentionId, Delivery>;
-  deliver(item: AttentionItem, answer: RequestAnswer): Promise<Outcome>; // the card's submit: the session's port (`connectAnswers`), its outcome, the receipt
+  deliver(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<Outcome>; // the card's submit: the session's port (`connectAnswers`), its outcome, the receipt
   // UX wave U1b M3 (the architect's ruling of 2026-11-15): the test reset's (`fillStores`), which no `setState` reaches:
   // the answers held in flight, so a case that left one out keeps no later case's answer from being sent. The app never
   // calls it.
@@ -94,8 +99,24 @@ export type Receipt = { answers: Record<string, string> } | { dismissed: true } 
 
 /** UX wave U1b (Interfaces §G "The delivery"): where a card's answer stands, by its item. `closed`: answered elsewhere and
  * said so for NOT_PENDING_MS; no placement draws the card again until its item leaves the list. */
-export type Delivery = { phase: 'answering' | 'sent' | 'not_pending' | 'closed' } | { phase: 'failed'; detail: string | null; answer: RequestAnswer };
-export type Outcome = 'delivered' | 'not_pending' | 'write_failed';
+// RW1: a failure keeps, beside its answer, the event the answer was given on (`presented`), so a Retry sends the two as they
+// were: an item's id names its request alone, and a replacement under the same request id must never take the old answer.
+export type Delivery =
+  | { phase: 'answering' | 'sent' | 'not_pending' | 'closed' }
+  | { phase: 'failed'; detail: string | null; answer: RequestAnswer | null; presented?: EventId | null }
+  | { phase: 'unconfirmed'; detail: string };
+export type Outcome = 'delivered' | 'not_pending' | 'write_failed' | 'unconfirmed';
+/** RW1: main's refusal for a bound remote answer whose result it could not resolve: it may or may not have been applied. */
+export const ANSWER_UNCONFIRMED = 'answer-unconfirmed';
+/** RW1: main's refusal of an answer whose request the machine has sent again under another event than the one answered. */
+export const REQUEST_CHANGED = 'request-changed';
+/** RW1: how long an answer to another machine is waited on before its card says it is unconfirmed: past main's own bound
+ * on sending it, so an answer never sent says so first. Main answers at the outcome, however late. */
+export const ANSWER_CONFIRM_MS = REMOTE_ACT_PENDING_MS + 5_000;
+const refusalOf = (result: CommandResult<'session.answer'>): string | null => {
+  const refusal = result.ok ? undefined : (result.error.issues as { refusal?: unknown } | undefined)?.refusal;
+  return typeof refusal === 'string' ? refusal : null;
+};
 export const NOT_PENDING_MS = 2_000;
 /** What a card says while its answer was too late (`not_pending`), and, after (decision 8a), its question's receipt: the
  * race's own words for the same fact (`lane-a/race.ts`; the word cut, N107). */
@@ -108,11 +129,14 @@ export interface Settling { id: AttentionId; call: ToolUseId | null; agentId: Ag
  * controls port and lane A's race. Both import MAWS's IPC client, which this store must not: a row's view imports the
  * store, and desk web bundles the rows. */
 export interface AnswerPort {
-  send(item: AttentionItem, answer: RequestAnswer): Promise<CommandResult<'session.answer'>>;
+  send(item: AttentionItem, answer: RequestAnswer, presented?: EventId | null): Promise<CommandResult<'session.answer'>>; // RW1: `presented`, the event answered
   terminalOnly(item: AttentionItem): boolean; // a request the terminal alone answers now: answered elsewhere puts it back to pending
+  reload(item: AttentionItem): void; // RW1: reads the item's request again (`loadRequest` with the card's client)
+  // RW1: what a card says of an answer unsettled past ANSWER_CONFIRM_MS, for a lane B session on another machine; null: no such bound
+  unconfirmedWords(item: AttentionItem): string | null;
 }
 const NOT_CONNECTED: CommandResult<'session.answer'> = { ok: false, error: ipcError('internal', 'No answer path is connected') };
-const NO_PORT: AnswerPort = { send: () => Promise.resolve(NOT_CONNECTED), terminalOnly: () => false };
+const NO_PORT: AnswerPort = { send: () => Promise.resolve(NOT_CONNECTED), terminalOnly: () => false, reload: () => {}, unconfirmedWords: () => null };
 let answerPort: AnswerPort = NO_PORT;
 /** Gives the store its answer path; the returned function takes it back. */
 export function connectAnswers(port: AnswerPort): () => void {
@@ -139,6 +163,21 @@ function receiptOfAnswer(item: AttentionItem, answer: RequestAnswer): Receipt | 
 }
 
 export const REQUEST_RETRY_MS = 1_000; // the wait before a failed `attention.request` read is retried, once
+
+// RW1: an item's id names its request alone (`${app}:${requestId}`), which a replacement (a later launch asking again)
+// reuses; the moment it was raised tells one incarnation from the next, and stays the same however often a list says it.
+const incarnationOf = (item: AttentionItem): string => `${item.createdAt}\u0000${item.request.toolUseId ?? ''}`;
+// Every listed item's incarnation, read from the lists themselves (whoever wrote them), once per lists map.
+const incarnationsCache = new WeakMap<ReadonlyMap<AppSessionId, AttentionItem[]>, ReadonlyMap<AttentionId, string>>();
+function incarnationsOf(bySession: ReadonlyMap<AppSessionId, AttentionItem[]>): ReadonlyMap<AttentionId, string> {
+  let found = incarnationsCache.get(bySession);
+  if (!found) {
+    const all = new Map<AttentionId, string>();
+    for (const items of bySession.values()) for (const one of items) all.set(one.id, incarnationOf(one));
+    incarnationsCache.set(bySession, (found = all));
+  }
+  return found;
+}
 
 // The unreadable items that no longer wait (answered or retired) are forgotten, with the null their read left cached.
 function forgetSettled(state: Pick<AttentionState, 'requests' | 'unreadable'>, bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> {
@@ -198,8 +237,12 @@ interface Partition {
 }
 
 export function createAttentionStore() {
-  const inFlight = new Map<AttentionId, Promise<void>>();
-  const answering = new Map<AttentionId, Promise<Outcome>>(); // U1b: the one answer in flight per item
+  // RW1: each read in flight with the incarnation it was asked for and its own ticket; a read whose entry is gone or
+  // another's (its incarnation left or was replaced) lands nowhere
+  const inFlight = new Map<AttentionId, { incarnation: string; ticket: object; promise: Promise<void> }>();
+  // RW1: the store's own reads (not a view another writer seeded, as lane A's mirror does) by the incarnation each is of
+  const reads = new Map<AttentionId, { incarnation: string; value: SessionEvent | null }>();
+  const answering = new Map<AttentionId, { incarnation: string; ticket: object; promise: Promise<Outcome> }>(); // U1b: the one answer in flight per item
   // U1b (M2's review, on the ruling on M1's D-2): how many times each session left this window (`forgetReceipts`). A
   // delivery writes its receipt only when its session has not left since the answer went out: the leaving is said once,
   // at its edge, and an outcome arriving after it would otherwise write the session's receipts again.
@@ -226,6 +269,11 @@ export function createAttentionStore() {
     return outstanding.length === 0 ? null : new Map(outstanding.flatMap((p) => [...p.buffer!]));
   };
   return create<AttentionState>()((set, get) => {
+    // RW1: `item` is of an incarnation the lists have replaced since (an item not listed is nobody's replacement)
+    const replacedSince = (item: AttentionItem): boolean => {
+      const listed = incarnationsOf(get().bySession).get(item.id);
+      return listed !== undefined && listed !== incarnationOf(item);
+    };
     // P5 O7 M6: the greyed sessions once the partition's sessions were `before`: theirs as the partition now says.
     const greyedAfter = (p: Partition, before: Iterable<AppSessionId>): ReadonlySet<AppSessionId> => {
       const greyed = new Set(get().greyed);
@@ -253,6 +301,42 @@ export function createAttentionStore() {
       bySession.set(id, listOf(p, id, bySession.get(id))!);
       p.sessions.add(id);
     };
+    // Every list write's forgetting: what no longer waits (drafts, deliveries, an unreadable read), and (RW1) what belongs to
+    // an incarnation no longer listed: a replaced item's drafts, delivery and answer in flight, and a store read, or a read
+    // in flight, of an incarnation that was replaced or left. A list that says the same incarnation again forgets nothing.
+    const forgetting = (bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> => {
+      const now = incarnationsOf(bySession);
+      const before = incarnationsOf(get().bySession);
+      const gone = (id: AttentionId, incarnation: string) => (now.has(id) ? now.get(id) !== incarnation : before.has(id));
+      const replaced = new Set([...now].filter(([id, incarnation]) => before.has(id) && before.get(id) !== incarnation).map(([id]) => id));
+      for (const [id, read] of inFlight) if (gone(id, read.incarnation)) inFlight.delete(id);
+      // A feed may remove the item and only later publish its successor. Keep coalescing
+      // the same pending answer across that gap, never a replacement's under the same id.
+      for (const [id, attempt] of answering) {
+        if (now.has(id) && now.get(id) !== attempt.incarnation) answering.delete(id);
+      }
+      const state = get();
+      const stale = [...reads].filter(([id, read]) => gone(id, read.incarnation));
+      let { requests, unreadable } = state;
+      if (stale.length > 0) {
+        requests = new Map(requests);
+        unreadable = new Map(unreadable);
+        for (const [id, read] of stale) {
+          reads.delete(id);
+          if (requests.get(id) === read.value) requests.delete(id); // a view written over it since is not the store's
+          unreadable.delete(id);
+        }
+      }
+      const kept = <M extends ReadonlyMap<AttentionId, unknown>>(map: M): M => ([...replaced].some((id) => map.has(id)) ? (new Map([...map].filter(([id]) => !replaced.has(id))) as unknown as M) : map);
+      const drafts = kept(state.drafts);
+      const textDrafts = kept(state.textDrafts);
+      const elicitationDrafts = kept(state.elicitationDrafts);
+      const deliveries = kept(state.deliveries);
+      const base = { requests, unreadable, drafts, textDrafts, elicitationDrafts };
+      const settled = forgetSettled(base, bySession);
+      for (const id of reads.keys()) if (!(settled.requests ?? requests).has(id)) reads.delete(id);
+      return { ...base, deliveries, ...settled, ...forgetClosedDrafts(base, bySession), ...forgetClosedDeliveries(deliveries, bySession) };
+    };
     // The machine's snapshot over its own sessions: `items` null keeps what it holds; its buffer replays over it.
     const settle = (machine: MachineRef, items: AttentionItem[] | null) => {
       const p = partition(machine);
@@ -262,7 +346,7 @@ export function createAttentionStore() {
       if (items !== null) replace(p, bySession, items);
       for (const [appSessionId, replacement] of p.buffer ?? []) writeFeed(p, bySession, appSessionId, replacement);
       p.buffer = null;
-      set({ bySession, version: get().version + 1, loaded: true, pendingReplacements: buffered(), greyed: greyedAfter(p, before), ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession) });
+      set({ bySession, version: get().version + 1, loaded: true, pendingReplacements: buffered(), greyed: greyedAfter(p, before), ...forgetting(bySession) });
     };
     return {
       loaded: false,
@@ -297,7 +381,7 @@ export function createAttentionStore() {
         const bySession = new Map(get().bySession);
         writeFeed(p, bySession, appSessionId, items);
         const greyed = p.greyed && !get().greyed.has(appSessionId) ? greyedAfter(p, []) : get().greyed;
-        set({ bySession, greyed, version: get().version + 1, ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession) });
+        set({ bySession, greyed, version: get().version + 1, ...forgetting(bySession) });
       },
       applyMirrored({ appSessionId, items }, machine) {
         const p = partition(machine);
@@ -309,7 +393,7 @@ export function createAttentionStore() {
         const list = items.length === 0 ? (theirs !== undefined && theirs.length > 0 ? theirs : items) : listOf(p, appSessionId, undefined)!;
         const bySession = new Map(get().bySession).set(appSessionId, list);
         const greyed = p.greyed && !get().greyed.has(appSessionId) ? greyedAfter(p, []) : get().greyed;
-        set({ bySession, greyed, version: get().version + 1, ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession) });
+        set({ bySession, greyed, version: get().version + 1, ...forgetting(bySession) });
       },
       // Main's word, newer than anything an `attention.list` of the machine still outstanding could say (an RL2 machine's
       // roster can come up before its rows say it is listed): from here the feed alone speaks for the partition (`fed`),
@@ -322,38 +406,45 @@ export function createAttentionStore() {
         p.buffer = null;
         p.fed = true;
         p.greyed = grey;
-        set({ bySession, version: get().version + 1, pendingReplacements: buffered(), greyed: greyedAfter(p, before), ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession) });
+        set({ bySession, version: get().version + 1, pendingReplacements: buffered(), greyed: greyedAfter(p, before), ...forgetting(bySession) });
       },
       applyNotified({ delivery }) {
         if (delivery !== 'in-app') set({ notificationDelivery: delivery });
       },
       loadRequest(client, item) {
+        const incarnation = incarnationOf(item);
+        if (replacedSince(item)) return Promise.resolve(); // RW1: a replaced incarnation's card reads nothing
         if (get().requests.has(item.id)) return Promise.resolve();
-        const keep = (event: SessionEvent | null) => set({ requests: new Map(get().requests).set(item.id, event) });
+        const keep = (event: SessionEvent | null) => {
+          reads.set(item.id, { incarnation, value: event });
+          set({ requests: new Map(get().requests).set(item.id, event) });
+        };
         const { requestId } = item.request;
         if (requestId === null) {
           keep(null);
           return Promise.resolve();
         }
-        let pending = inFlight.get(item.id);
-        if (!pending) {
-          const read = () => client.invoke('attention.request', { appSessionId: item.appSessionId, requestId });
-          pending = (async () => {
-            let result = await read();
-            if (!result.ok) {
-              console.warn(`[attention] attention.request ${item.id} unavailable; retrying once`, result.error);
-              await new Promise((resolve) => setTimeout(resolve, REQUEST_RETRY_MS));
-              result = await read();
-            }
-            inFlight.delete(item.id);
-            if (result.ok) return keep(result.value.event);
-            console.warn(`[attention] attention.request ${item.id} unavailable`, result.error);
-            set({ unreadable: new Map(get().unreadable).set(item.id, result.error.message) });
-            keep(null);
-          })();
-          inFlight.set(item.id, pending);
-        }
-        return pending;
+        const held = inFlight.get(item.id);
+        if (held?.incarnation === incarnation) return held.promise;
+        const ticket = {};
+        const current = () => inFlight.get(item.id)?.ticket === ticket; // RW1: its incarnation still listed (or never was)
+        const read = () => client.invoke('attention.request', { appSessionId: item.appSessionId, requestId });
+        const promise = (async () => {
+          let result = await read();
+          if (!result.ok && current()) {
+            console.warn(`[attention] attention.request ${item.id} unavailable; retrying once`, result.error);
+            await new Promise((resolve) => setTimeout(resolve, REQUEST_RETRY_MS));
+            if (current()) result = await read();
+          }
+          if (!current()) return;
+          inFlight.delete(item.id);
+          if (result.ok) return keep(result.value.event);
+          console.warn(`[attention] attention.request ${item.id} unavailable`, result.error);
+          set({ unreadable: new Map(get().unreadable).set(item.id, result.error.message) });
+          keep(null);
+        })();
+        inFlight.set(item.id, { incarnation, ticket, promise });
+        return promise;
       },
       retryRequest(client, item) {
         if (!get().unreadable.has(item.id)) return get().loadRequest(client, item);
@@ -404,27 +495,52 @@ export function createAttentionStore() {
       forgetAnswersInFlight() {
         answering.clear();
       },
-      deliver(item, answer) {
+      deliver(item, answer, presented) {
+        // RW1: an answer drawn for an incarnation the list has replaced since answers nothing: that request waits no more
+        if (replacedSince(item)) return Promise.resolve('not_pending');
         const out = answering.get(item.id);
-        if (out) return out; // one answer in flight per item: a second call sends nothing
+        if (out?.incarnation === incarnationOf(item)) return out.promise;
         const held = get().deliveries.get(item.id);
-        if (held !== undefined && held.phase !== 'failed') return Promise.resolve(held.phase === 'sent' ? 'delivered' : 'not_pending'); // answered already
+        if (held !== undefined && held.phase !== 'failed') return Promise.resolve(held.phase === 'sent' ? 'delivered' : held.phase === 'unconfirmed' ? 'unconfirmed' : 'not_pending'); // answered already
         const entry: Delivery = { phase: 'answering' };
+        let mine: Delivery | null = entry; // this answer's entry as it last wrote it
+        const owns = () => mine !== null && get().deliveries.get(item.id) === mine;
         const write = (next: Delivery | null) => {
-          if (get().deliveries.get(item.id) !== entry) return; // the item left the list meanwhile, and its entry with it
+          if (!owns()) return; // the item left the list meanwhile, and its entry with it
           const deliveries = new Map(get().deliveries);
           if (next === null) deliveries.delete(item.id);
           else deliveries.set(item.id, next);
+          mine = next;
           set({ deliveries });
         };
         set({ deliveries: new Map(get().deliveries).set(item.id, entry) });
         const departed = departuresOf(item.appSessionId);
-        const sent = (async (): Promise<Outcome> => {
-          const result = await answerPort.send(item, answer);
-          answering.delete(item.id);
+        const ticket = {};
+        // `late`: past the bound, the card saying it is unconfirmed
+        const conclude = (result: CommandResult<'session.answer'>, late: boolean): Outcome => {
+          const refusal = refusalOf(result);
+          // Past the bound only a result that says what became of the answer changes the card: a failure that names no
+          // refusal (a broken call) proves nothing, and a Retry of an answer already applied would be a second one.
+          if (!result.ok && (refusal === ANSWER_UNCONFIRMED || (late && refusal === null))) {
+            if (!late) write({ phase: 'unconfirmed', detail: result.error.message });
+            return 'unconfirmed';
+          }
+          if (refusal === REQUEST_CHANGED && !result.ok) {
+            // the request stands under a new event: the one shown is dropped and read again, and the person answers that
+            if (!owns()) return 'write_failed';
+            write({ phase: 'failed', detail: result.error.message, answer: null });
+            const requests = new Map(get().requests);
+            requests.delete(item.id);
+            reads.delete(item.id);
+            set({ requests });
+            answerPort.reload(item);
+            return 'write_failed';
+          }
           const outcome: Outcome = result.ok ? result.value.outcome : 'write_failed';
           const call = questionCall(item);
-          const stayed = departuresOf(item.appSessionId) === departed; // its session has not left this window meanwhile
+          // its session has not left this window meanwhile, nor (RW1) has its item been replaced by a later incarnation, whose
+          // row a receipt of this answer must not speak for
+          const stayed = departuresOf(item.appSessionId) === departed && !replacedSince(item);
           if (outcome === 'delivered') {
             // the receipt is the answer's, whether or not its item is still listed (an asynchronous question's leaves at once)
             const receipt = receiptOfAnswer(item, answer);
@@ -444,10 +560,23 @@ export function createAttentionStore() {
                 if (get().deliveries.get(item.id) === said) set({ deliveries: new Map(get().deliveries).set(item.id, { phase: 'closed' }) });
               }, NOT_PENDING_MS);
             }
-          } else write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer });
+          } else write({ phase: 'failed', detail: result.ok ? null : result.error.message, answer, ...(presented !== undefined && { presented }) });
           return outcome;
+        };
+        const sent = (async (): Promise<Outcome> => {
+          const sending = answerPort.send(item, answer, presented);
+          const words = answerPort.unconfirmedWords(item);
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const overdue = words === null ? null : new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ANSWER_CONFIRM_MS)));
+          const result = await (overdue === null ? sending : Promise.race([sending, overdue]));
+          clearTimeout(timer);
+          if (answering.get(item.id)?.ticket === ticket) answering.delete(item.id); // a replacement's answer may be out by now
+          if (result !== null) return conclude(result, false);
+          write({ phase: 'unconfirmed', detail: words! });
+          void sending.then((settled) => conclude(settled, true), (error: unknown) => console.warn(`[attention] the answer to ${item.id} stays unconfirmed`, error));
+          return 'unconfirmed';
         })();
-        answering.set(item.id, sent);
+        answering.set(item.id, { incarnation: incarnationOf(item), ticket, promise: sent });
         return sent;
       },
     };
