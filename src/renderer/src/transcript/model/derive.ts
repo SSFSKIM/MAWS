@@ -48,7 +48,7 @@ import { SHEET_ROW, sheetDeliveryWords } from './copy'; // the question sheet's 
 import { isSheetUse, sheetRowOf } from './sheet'; // the question sheet's C3 M5
 import { isSheetCall } from '@shared/sheet/call'; // the tool's two forms, and which of the two answered
 import { askedOfSheetCall, maySheetAnswer } from '@shared/sheet/form';
-import { isSheetRing, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // the question sheet's C3 M5; C5, the ring
+import { isSheetRing, pluginPromptOf, sheetDeliveriesOf } from '@shared/engine/arrival-schema'; // the question sheet's C3 M5; C5, the ring
 import { answeredWords } from './answered'; // UX wave U3
 import { INTERRUPT_CUT, parseInterruptCut } from '@shared/lane-a/interrupt-cut'; // P5 O9
 import { parseListing } from './agent-listing'; // E7
@@ -606,6 +606,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
             const known = carriedOf([entry])[0];
             const sheet = known === undefined ? sheetDeliveriesOf([entry]) : [];
             if (sheet.length > 0 || (known === undefined && isSheetRing([entry]))) return arrive({ kind: 'later', row: () => sheetNotice(event, sheet, n, turn.id) }, 'answer'); // the question sheet's C3 M5: as today's answer draws; C5, MAWS's ring too
+            const prompt = known === undefined ? pluginPromptOf([entry]) : null;
+            if (prompt !== null) return arrive({ kind: 'later', row: () => pluginNotice(event, prompt, n, turn.id) }, 'plugin');
             if (known === undefined || known.class === 'consent') return; // a class this build does not know; consent is the person's prompt
             arrive({ kind: 'later', row: () => noticeOf(event, known, n, turn.id, questionsOf) }, known.class);
           });
@@ -1053,11 +1055,11 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
       if (call !== undefined && showsBlock.has(call)) resolved.splice(i, 1);
     }
   }
-  // A task's end with an outcome and a scheduled fire that came before the turn's work stand above its divider, where a
+  // A task's end with an outcome, a scheduled fire and a plugin's prompt that came before the turn's work stand above its divider, where a
   // prompt stands (above the prompt, in a turn the person's prompt opened); every other arrival there is the first row
   // under it. A turn the person did not start names on its divider what opened it (`opener`).
   const standsAbove = (entry: (typeof resolved)[number]): entry is { kind: 'row'; row: RowOf<'notice'> } =>
-    heads.has(entry) && entry.kind === 'row' && entry.row.kind === 'notice' && (entry.row.class === 'schedule' || (entry.row.class === 'task' && entry.row.outcome !== null));
+    heads.has(entry) && entry.kind === 'row' && entry.row.kind === 'notice' && (entry.row.class === 'schedule' || entry.row.class === 'plugin' || (entry.row.class === 'task' && entry.row.outcome !== null));
   const above = resolved.filter(standsAbove).map((entry) => entry.row);
   const stream = above.length === 0 ? resolved : resolved.filter((entry) => !standsAbove(entry));
   const head = resolved.find((entry) => heads.has(entry));
@@ -1663,15 +1665,15 @@ export function artifactTitlesIn(state: TranscriptState | null, turn: TurnState)
 }
 
 
-// UX wave U3 (O-28, the fold table of the U3a document's Interfaces D): a task's end that reports an outcome and a
-// scheduled fire stay in view when their turn folds; a notice with no outcome and the wake's fold with it. UX wave U1b
+// UX wave U3 (O-28, the fold table of the U3a document's Interfaces D): a task's end that reports an outcome, a scheduled
+// fire and a plugin's prompt, which starts a turn as a fire does, stay in view when their turn folds; a notice with no outcome and the wake's fold with it. UX wave U1b
 // (decision 9, U3a's hand-over): an answer's notice folds with the turn it reached the agent in, now that its question's
 // row carries the answer; it is still derived there, the head row a turn's `opener` is read from. As the turn's only
 // work it stays in view (deriveTurn, `quiet`).
 const isAnswerNotice = (row: Row): boolean => row.kind === 'notice' && row.class === 'answer';
 
 function isPersistentNotice(row: Row): boolean {
-  return row.kind === 'notice' && (row.class === 'schedule' || (row.class === 'task' && row.outcome !== null));
+  return row.kind === 'notice' && (row.class === 'schedule' || row.class === 'plugin' || (row.class === 'task' && row.outcome !== null));
 }
 
 // Whether a peer user.message is drawn by its companion event (E7): an envelope (peer.message, subagent.message), or, UX
@@ -1853,6 +1855,15 @@ function sheetNotice(event: Event<'user.message'>, deliveries: readonly SheetDel
   return {
     id: rowId.notice(null, event.messageUuid ?? event.id, index), turnId, at: event.at, kind: 'notice', class: 'answer', outcome: null,
     text: deliveries.length === 0 ? SHEET_ROW.ring : sheetDeliveryWords(answered, dismissed), durationMs: null, detail: null, taskId: null, toolUseId: null, outputFile: null,
+  };
+}
+
+// A prompt a plugin submitted as itself: the plugin's name and its words' first line, the rest under the line.
+function pluginNotice(event: Event<'user.message'>, { name, text }: { name: string; text: string }, index: number, turnId: TurnId | null): RowOf<'notice'> {
+  const first = firstLineOf(text);
+  return {
+    id: rowId.notice(null, event.messageUuid ?? event.id, index), turnId, at: event.at, kind: 'notice', class: 'plugin', outcome: null,
+    text: NOTICE.plugin(name, first), durationMs: null, detail: previewHidesBody(text, first) ? text : null, taskId: null, toolUseId: null, outputFile: null, plugin: name,
   };
 }
 type SheetDeliveryBlock = ReturnType<typeof sheetDeliveriesOf>[number];
@@ -2182,6 +2193,8 @@ function looseRows(state: TranscriptState, events: SessionEvent[], after: TurnId
             const known = carriedOf([entry])[0];
             const sheet = known === undefined ? sheetDeliveriesOf([entry]) : [];
             if (sheet.length > 0 || (known === undefined && isSheetRing([entry]))) rows.push(sheetNotice(event, sheet, n, null)); // the question sheet's C3 M5; C5, MAWS's ring
+            const prompt = known === undefined ? pluginPromptOf([entry]) : null;
+            if (prompt !== null) rows.push(pluginNotice(event, prompt, n, null));
             if (known !== undefined && known.class !== 'consent') rows.push(noticeOf(event, known, n, null, (call) => callQuestions(null, state, call as ToolUseId)));
           }
         } else if (event.origin === INTERRUPT_CUT) { // P5 O9: a recorded cut whose turn is not loaded (a page starting at its marker)

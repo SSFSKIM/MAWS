@@ -107,6 +107,8 @@ export type LaunchResult = z.infer<typeof LaunchResultSchema>;
 // disk read's `seek`: where the page stands to the message a jump looks for (HistorySoughtSchema). `cronHistory`, on a
 // disk-backed newest window with older history, is the cron calls before it that a whole-history read counts, with their
 // results and their turns' starts (history-window.ts `cronHistoryOf`), so the Scheduled section lists every job.
+// `olderMessage` (present only as true, beside `earlier`) says the history before the answer holds a message the agent
+// sent the person with a message tool, so the to-human view is in force over a window that holds none.
 // P5 O7 M4 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, acceptance 12): `omitted` (present only with a
 // `maxBytes` read) is what a page left out because it alone passes the budget: one transcript event (`seq` null), or one
 // row of a live launch (its `seq`, its `events`). Such a page carries no events, and its cursor moves past what it left
@@ -116,7 +118,7 @@ export const EventsOmittedSchema = z.strictObject({ events: z.number().int().pos
 // 2026-11-24, tail-first (minor 63): `provisional`, a newest window the engine host read from the transcript's end while
 // its read from the start runs, answered only to a read that asked for one; that read's `fs.followState` `following`
 // says the window it then answers is there.
-export const EventsSnapshotSchema = z.strictObject({ events: z.array(SessionEventSchema), lastSeq: z.number().int(), complete: z.boolean(), historyUnavailable: z.literal(true).optional(), earlier: EventIdSchema.optional(), sought: HistorySoughtSchema.optional(), cronHistory: z.array(SessionEventSchema).optional(), omitted: EventsOmittedSchema.optional(), provisional: z.literal(true).optional() });
+export const EventsSnapshotSchema = z.strictObject({ events: z.array(SessionEventSchema), lastSeq: z.number().int(), complete: z.boolean(), historyUnavailable: z.literal(true).optional(), earlier: EventIdSchema.optional(), sought: HistorySoughtSchema.optional(), cronHistory: z.array(SessionEventSchema).optional(), omitted: EventsOmittedSchema.optional(), provisional: z.literal(true).optional(), olderMessage: z.literal(true).optional() });
 export type EventsSnapshot = z.infer<typeof EventsSnapshotSchema>;
 
 // C7's `session.catalog` (coordinator, C7's asks): the engine's command catalogue as the wire carries it.

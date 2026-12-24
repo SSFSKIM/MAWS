@@ -150,12 +150,12 @@ export type Row = RowBase &
     | { kind: 'boundary'; boundaryKind: 'compaction' | 'reset' | 'retraction' | 'rewind'; text: string; secondary?: string; detail: string | null; hiddenRows: number; revealed: boolean }
     | { kind: 'bash'; command: string; stdout: string; stderr: string; exitCode: number | null; cwd: string | null }
     // UX wave U3 (UC-2, "The rows"; the U3a document, Interfaces D): what the engine told the agent of a background task's
-    // end, a scheduled prompt's firing, an answer to a question asked without waiting, or the sminos bridge's wake, as one
-    // line. `text` is the engine's sentence for a task; `detail` what it delivered with it (opened under the line);
+    // end, a scheduled prompt's firing, an answer to a question asked without waiting, the sminos bridge's wake, or a prompt
+    // a plugin submitted as itself (`plugin`, its name, on that class alone), as one line. `text` is the engine's sentence for a task; `detail` what it delivered with it (opened under the line);
     // `outputFile` the task's output, which "Open output" opens where the mount gives an act for it
     | {
-        kind: 'notice'; class: 'task' | 'schedule' | 'answer' | 'wake'; outcome: 'completed' | 'failed' | 'stopped' | null;
-        text: string; durationMs: number | null; detail: string | null; taskId: TaskId | null; toolUseId: ToolUseId | null; outputFile: string | null;
+        kind: 'notice'; class: 'task' | 'schedule' | 'answer' | 'wake' | 'plugin'; outcome: 'completed' | 'failed' | 'stopped' | null;
+        text: string; durationMs: number | null; detail: string | null; taskId: TaskId | null; toolUseId: ToolUseId | null; outputFile: string | null; plugin?: string;
       }
     // the engine's `<local-command-stdout>` echo after a slash command (C3's `origin: 'local-command'`), tags stripped; never
     // a bubble. UX wave U3b (Interfaces B): drawn as a light line, with four marks, each present only where it says something

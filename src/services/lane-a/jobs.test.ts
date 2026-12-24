@@ -145,6 +145,11 @@ describe('the agents half beside the vectors', () => {
     expect(body.jobs.map((j) => [j.taskId, j.status])).toEqual([['shellS', 'running']]);
   });
 
+  it('a block’s sentence is read out of its XML escaping', () => {
+    const body = derive(ledgerOf([...shell('toolu_S', 'shellS'), queued(notice('<task-id>shellS</task-id>\n<status>completed</status>\n<summary>Background command "make a &amp;&amp; make b" completed (exit code 0)</summary>'))]), { ...noAgents, ...running });
+    expect(body.jobs[0]).toMatchObject({ taskId: 'shellS', status: 'completed', summary: 'Background command "make a && make b" completed (exit code 0)' });
+  });
+
   it('a background agent’s result row other than its launch is not its end', () => {
     const ledger = ledgerOf([callRow('toolu_B', 'Agent', { description: 'Draft', run_in_background: 'true' }), resultRow('toolu_B', { status: 'completed' })]);
     const metas = [meta('agentB', { toolUseId: 'toolu_B' })];

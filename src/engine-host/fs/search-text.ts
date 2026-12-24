@@ -4,6 +4,7 @@ import { Worker } from 'node:worker_threads';
 import { isMadeUpFinalAnswer } from '@shared/owner/message-call';
 import { envelopeSlices, MAX_ENVELOPE_CHECKS, pastedBodies, takeEnvelopesOut } from '@shared/engine/arrival'; // ticket 704: the envelope's reader, run from its source
 import { answerOutsideTranscript } from '@shared/engine/persons-message';
+import { pluginPrompt } from '@shared/engine/plugin-prompt';
 import { answeredBlock, ASK_STEER_OPENING, askSteerOpening } from '@shared/maws/ask';
 import { parseBash } from './backfill';
 import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
@@ -56,6 +57,7 @@ const answeredBlock = ${answeredBlock};
 const envelopeSlices = ${envelopeSlices};
 const takeEnvelopesOut = ${takeEnvelopesOut}; // the reader's one loop, read again until a reading takes nothing out (16 at most)
 const answerOutsideTranscript = ${answerOutsideTranscript};
+const pluginPrompt = ${pluginPrompt}; // a plugin's own prompt: searched by its words, not the engine's framing of them
 const parseBash = ${parseBash}; // the backfill's own test of a shell row, which the split never reads
 // A person's text with each answer envelope read as an answer reads outside the transcript, on a line of its own after
 // the person's words; read again until a reading takes nothing out, by the reader's own loop, as the split does (an
@@ -77,6 +79,8 @@ function blocksOf(line) {
   let row;
   try { row = JSON.parse(line.toString('utf8')); } catch { return null; }
   if (row && ['user', 'assistant'].includes(row.type) && row.isMeta !== true && !isMadeUpFinalAnswer(row)) {
+    const plugins = pluginPrompt(row);
+    if (plugins !== null) return [plugins.text];
     const content = row.message?.content;
     const texts = typeof content === 'string' ? [content] : Array.isArray(content)
       ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text) : [];
