@@ -898,7 +898,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
   describe('the still-reading cursor is tied to what issued it', () => {
     const OTHER_SESSION = '33333333-3333-4333-8333-333333333333';
     // the transcripts written and a follow that reads each slowly; `id` bound to the long one
-    const slowService = async (id: AppSessionId) => {
+    const slowService = async (id: AppSessionId, readMs = 5_000) => {
       await fixture.addTranscript(LONG_DIR, LONG_SESSION, longTranscript(6));
       await fixture.addTranscript(LONG_DIR, OTHER_SESSION, longTranscript(2));
       fs = new FsService({
@@ -906,7 +906,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
         emit: () => true,
         openReader: (locate) => {
           const reader = new FsFileReader(locate);
-          return { stat: () => reader.stat(), read: async (offset, length) => (await new Promise((resolve) => setTimeout(resolve, 5_000)), reader.read(offset, length)) };
+          return { stat: () => reader.stat(), read: async (offset, length) => (await new Promise((resolve) => setTimeout(resolve, readMs)), reader.read(offset, length)) };
         },
       });
       await fs.start();
@@ -962,6 +962,25 @@ describe('the live first page while the transcript is read again (perf-under-loa
       expect(page.events.length, 'the pages before the seam, once read').toBeGreaterThan(0);
       expect(reads).not.toHaveBeenCalled(); // the launch's stream was not read again to place it
       reads.mockRestore();
+    });
+
+    // RW4: most opens of a long transcript leave with this cursor, so it must last as the seam's own does
+    it('once the transcript is read, reads the pages before the seam after a stop and a relaunch, though none was asked before', { timeout: 30_000 }, async () => {
+      const id = 'app-placed' as AppSessionId;
+      const service = await slowService(id, 300);
+      let read: EventId | null = null;
+      const { host, stop, first, before } = await launched(service, id, { diskSeam: async (appSessionId, journal, page) => (read = await service.historySeam(appSessionId, journal, page)) });
+      const cursor = (await first()).earlier!;
+      expect(cursor).toMatch(/^history-seam-reading:/);
+      await until(() => read !== null, 'the seam read');
+      const launch = host.statuses(id).at(-1)!.launchId;
+      await stop();
+      await host.call('session.launch', { spec: spec({ appSessionId: id }) });
+      await until(() => host.statuses(id).some((s) => s.launchId !== launch && s.process === 'ready'), 'the relaunch ready');
+      const page = await before(cursor);
+      expect(page.events.length).toBeGreaterThan(0);
+      await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript
+      await expect(before(cursor)).rejects.toThrow(lost(cursor));
     });
 
     it('is lost at a relaunch', { timeout: 30_000 }, async () => {

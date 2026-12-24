@@ -810,10 +810,10 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         if (machine !== client.localMachine && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine, subscription?.ended.signal);
         if (subscription?.ended.signal.aborted) return []; // board 952: let go while it waited; its hydration discards any answer
         // RW4: another machine's app events are asked beside its history, not after it, which would cost the open a second
-        // round trip; one posted meanwhile is in the held batches. An answer that is no list, or is from before a history
-        // that took a second ask to come (the link may have dropped what was posted between), is asked again below.
+        // round trip. No stream brings another machine's app events, so one posted between the two answers draws at the
+        // next hydration, as one posted after the open does; a history slower than a re-ask's step asks them again below.
         const asked = performance.now();
-        const beside = machine === client.localMachine ? null : client.invoke('session.appEvents', { appSessionId }).catch(() => null);
+        const beside = machine === client.localMachine || selectOffline(useMachines.getState(), machine) ? null : client.invoke('session.appEvents', { appSessionId }).catch(() => null);
         const read = valueOf(await eventsOnceKnown(client, appSessionId, subscription, machine === client.localMachine));
         if (subscription?.ended.signal.aborted) return []; // let go while it was read: a late answer asks nothing more
         const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows

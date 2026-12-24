@@ -2885,8 +2885,7 @@ describe('another machine’s history read that failed for a transport reason (b
     return { fake, hydrated };
   };
 
-  // RW4: one round trip to an open, not two; a history slower than a re-ask's first step reads them afresh, as what was
-  // posted before a drop could be in neither the early answer nor the held batches
+  // RW4: one round trip to an open, not two; a history slower than a re-ask's first step reads them afresh
   it.each([
     ['once, beside the history', 200, 1],
     ['again after a history that was slow to come', UNREACHABLE_REASK_MS[0], 2],
@@ -2894,7 +2893,7 @@ describe('another machine’s history read that failed for a transport reason (b
     const invoke = vi.fn();
     const { fake, hydrated } = await opened('up', (client) => {
       const inner = client.invoke;
-      client.invoke = ((name: never, input: never, options: never) => (invoke(name), inner(name, input, options))) as typeof inner;
+      client.invoke = ((name: CommandName, input: never) => (invoke(name), inner(name, input))) as typeof inner;
     });
     const asked = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
     expect(asked(), 'while the history is on its way').toBe(1);
