@@ -17,6 +17,10 @@
 // recorded answer for the same ask (a render's by its component and instance) as of the cursor (the latest at or before
 // it, else the next after it), or an empty success when the fixture has none, and their recorded rows are passed over.
 // What the person does to a plugin's drawing (presses, inputs, picks, a pane closed) is still held and matched in order.
+// Under `surfaceReads` too, a read the host writes before its turn is answered at once from its own recorded row, which
+// is passed over (`readAhead`): a launch's `get_status` races the host's answers to the engine's MCP handshake, and a
+// row left standing for a read already made would hold the replay, then end it as a mismatch at the first prompt. The
+// conformance harness issues each read as its row is held, so there every row still holds.
 // E10 (Design 12): with `rowDelayMs` the replay waits that long before each `in` row it plays, so a replay streams at a
 // pace (a kept session goes on streaming while the app is away); without it, `in` rows play at once.
 // P3-F L242: `onFirstUser` hears the first `user` write the replay takes, as written: the moment the engine accepts a
@@ -123,6 +127,10 @@ function isReplayRead(request: { subtype: string; dry_run?: unknown; max_thinkin
     || (request.subtype === 'set_max_thinking_tokens' && request.max_thinking_tokens === null && request.thinking_display === 'summarized');
 }
 
+// What the host writes by itself, with no person: its launch and after-turn reads (session.ts), and its answers to these asks.
+const HOST_READS: ReadonlySet<string> = new Set(['get_status', 'get_context_usage', 'mcp_status', 'set_max_thinking_tokens']);
+const HOST_ANSWERED: ReadonlySet<string> = new Set(['mcp_message', 'hook_callback']);
+
 const noop = (): void => undefined;
 
 export function replayEngine(
@@ -130,20 +138,30 @@ export function replayEngine(
   opts: { prelude: JournalRow[]; onHold?: (row: JournalRow) => void; surfaceReads?: boolean; rowDelayMs?: number; onFirstUser?: (written: StdinFrame) => Promise<void> | void },
 ): ReplayTransport {
   const rows = journal;
-  // R2: the recorded surface reads (their out row's index, key and the engine's answer), and the rows the cursor passes over
+  // the `in` row that answers the request recorded at `index`, or -1
+  const answerOf = (index: number): number => {
+    const id = (rows[index]!.frame as ControlRequest).request_id;
+    return rows.findIndex((r, i) => i > index && r.direction === 'in' && (r.frame as Frame).type === 'control_response' && (r.frame as ControlResponse).response.request_id === id);
+  };
+  // R2: the recorded surface reads (their out row's index, key and the engine's answer), and the rows the cursor
+  // passes over (theirs, and those of a read answered before its turn)
   const surfaceReads: { index: number; key: string; response: Frame }[] = [];
   const passedOver = new Set<number>();
   if (opts.surfaceReads) {
     rows.forEach((row, index) => {
       const f = row.frame as Frame;
       if (row.direction !== 'out' || f.type !== 'control_request' || !SURFACE_READ_SUBTYPES.has((f as ControlRequest).request.subtype)) return;
-      const id = (f as ControlRequest).request_id;
-      const answer = rows.findIndex((r, i) => i > index && r.direction === 'in' && (r.frame as Frame).type === 'control_response' && (r.frame as ControlResponse).response.request_id === id);
+      const answer = answerOf(index);
       passedOver.add(index);
       if (answer === -1) return;
       passedOver.add(answer);
       surfaceReads.push({ index, key: surfaceKey((f as ControlRequest).request as unknown as Frame), response: rows[answer]!.frame as Frame });
     });
+  }
+  // the recorded ids of the engine's asks the host answers by itself, with no person (`readAhead`)
+  const hostAnswered = new Set<string>();
+  for (const { direction, frame } of rows) {
+    if (direction === 'in' && (frame as Frame).type === 'control_request' && HOST_ANSWERED.has((frame as ControlRequest).request.subtype)) hostAnswered.add((frame as ControlRequest).request_id);
   }
   let cursor = 0; // index of the next row to consider
   let ended = false;
@@ -195,7 +213,7 @@ export function replayEngine(
     while (cursor < rows.length) {
       const row = rows[cursor]!;
       if (passedOver.has(cursor)) {
-        cursor += 1; // R2: a surface read, answered by lookup
+        cursor += 1; // answered already: a surface read (R2), or a read made before its turn
         continue;
       }
       if (row.direction === 'in' || row.direction === 'out') return row;
@@ -217,6 +235,29 @@ export function replayEngine(
       if (passedOver.has(i)) continue; // R2
       if (row.direction === 'out' && skip-- === 0) return row;
       if (row.direction === 'meta' && (row.frame as Frame).event === 'exit') return null;
+    }
+    return null;
+  };
+
+  // The recorded row of a read written before its turn, and the row that answers it; null where the read is the next
+  // `out` row (matched in order) or none is near. The look goes past the rows the host writes by itself and
+  // stops at any other write (a person's read among them), at a turn's result and at the exit: a read beyond those
+  // belongs to a later moment, and may be another's.
+  const readAhead = (written: Frame): { index: number; answer: number; recorded: Frame } | null => {
+    const next = nextOut();
+    if (!next || sameControl(next.frame as Frame, written)) return null;
+    for (let i = rows.indexOf(next); i < rows.length; i += 1) {
+      const row = rows[i]!;
+      const recorded = row.frame as Frame;
+      if (passedOver.has(i)) continue;
+      if ((row.direction === 'in' && recorded.type === 'result') || (row.direction === 'meta' && recorded.event === 'exit')) return null;
+      if (row.direction !== 'out') continue;
+      if (matches(recorded, written, idMap)) {
+        const answer = answerOf(i);
+        return answer === -1 ? null : { index: i, answer, recorded };
+      }
+      const byHost = recorded.type === 'control_request' ? HOST_READS.has((recorded as ControlRequest).request.subtype) : recorded.type === 'control_response' && hostAnswered.has((recorded as ControlResponse).response.request_id);
+      if (!byHost) return null;
     }
     return null;
   };
@@ -387,6 +428,16 @@ export function replayEngine(
           // ended with its own end_session (`stop`) is answered the same way; any other differing end_session is still
           // a mismatch.
           setTimeout(() => finish({ code: 0, signal: null }), 0);
+          return Promise.resolve();
+        }
+      }
+      if (opts.surfaceReads && f.type === 'control_request' && isReplayRead((f as ControlRequest).request)) {
+        const ahead = readAhead(f);
+        if (ahead) {
+          learnIds(ahead.recorded, f);
+          passedOver.add(ahead.index).add(ahead.answer);
+          injected.push({ frame: rewrite(rows[ahead.answer]!.frame), raw: '', error: null });
+          wake?.();
           return Promise.resolve();
         }
       }
