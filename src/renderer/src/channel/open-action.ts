@@ -61,10 +61,11 @@ export function usePaletteChannels(): { project: string; name: string; waiting: 
   const listed = useSessions((s) => s.listed);
   const bySession = useAttention((s) => s.bySession);
   const greyed = useAttention((s) => s.greyed);
+  const answerable = useAttention((s) => s.answerable); // H8
   const summaries = useSheets((s) => s.summaries);
   const memories = useSheets((s) => s.memories);
   return channelProjects(index).map((entry) => {
-    const waiting = waitingFor({ project: entry.project, index, projects, records, listed, bySession, greyed });
+    const waiting = waitingFor({ project: entry.project, index, projects, records, listed, bySession, greyed, answerable });
     return { ...entry, waiting: waiting.length + heldSheets(waiting, { project: entry.project, index, projects, records, listed, greyed, summaries, held: (id) => selectSheetHeld({ summaries, memories }, id, 'unsettled') }).length };
   });
 }

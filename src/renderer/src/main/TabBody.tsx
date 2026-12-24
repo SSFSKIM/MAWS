@@ -14,6 +14,8 @@ import { LinkMiddleWords, LinkStatusLine, usePaneToKeep } from '../lane-b/link-s
 import { EditorHostScopeContext, useEditorHostRegistration, type EditorHostScope } from '../panel/editor-host'; // P3-G
 import { EditorHeader } from '../panel/PanelHeader'; // P3-G
 import { ToolBody } from '../panel/ToolBody';
+import { useWhatWaits } from '../session/offline/what-waits'; // the hosted store's H8
+import { WhatWaitsHere } from '../session/offline/WhatWaitsHere'; // the hosted store's H8
 import { SessionPane } from '../session/SessionPane';
 import { cardSession, expandPane } from '../shell/floating'; // P3-G; P4-B3: expandPane
 import { ShowChat } from '../shell/ShowChat'; // UX wave U10b (O-43): Show chat, before Restore split
@@ -123,17 +125,22 @@ function TabContent({ tab, scope, paneIndex }: { tab: MainTabRef; scope: EditorH
 // its machine's link does, one status line above it carrying the phase's words; only a tab that has never had such a pane
 // in this run says them in its middle, until the link is up (lane-b/link-status.tsx). The pane sits in the same place of
 // the tree whether or not the line shows, so the line coming and going never remounts it.
+// The hosted store's H8 (session/offline): while its Mac is offline, what waits there is drawn under that line, over the
+// chat this window has read, or as the whole of the tab where it has read none.
 export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind: 'session' }>; paneIndex: PaneIndex }) {
   const inCard = useLayout((s) => cardSession(s) === tab.appSessionId);
   const machine = useMachineMark(tab.appSessionId);
   useRemoteTranscriptHold(tab.appSessionId);
   const keeps = usePaneToKeep(tab.appSessionId);
   const words = phaseWords(machine.phase, machine.name);
-  if (words !== null && !keeps) return <LinkMiddleWords phase={machine.phase} words={words} />;
+  const { waits, onAt } = useWhatWaits(tab.appSessionId, machine.phase === 'offline'); // H8
+  if (words !== null && !keeps && waits === null) return <LinkMiddleWords phase={machine.phase} words={words} />;
+  const page = waits?.page === true;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {words !== null && <LinkStatusLine phase={machine.phase} words={words} />}
-      <div className="min-h-0 flex-1">{inCard ? <div data-session-in-card className="h-full" /> : <SessionPane appSessionId={tab.appSessionId} paneIndex={paneIndex} />}</div>
+      {words !== null && !page && <LinkStatusLine phase={machine.phase} words={words} />}
+      {waits !== null && <WhatWaitsHere appSessionId={tab.appSessionId} waits={waits} onAt={onAt} />}
+      {!page && <div className="min-h-0 flex-1">{inCard ? <div data-session-in-card className="h-full" /> : <SessionPane appSessionId={tab.appSessionId} paneIndex={paneIndex} />}</div>}
     </div>
   );
 }

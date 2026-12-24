@@ -109,7 +109,7 @@ import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import { holdsToSchema, type SessionRanks } from './authorize';
-import { marksFor } from './board-mark';
+import { isMark, marksFor, viewsMarked } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
 import { Epoch, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SHEET_ATTEMPTS, verdictKey, viewableNow, type EntrySession } from './channel-view';
 import { writeBytes } from './bytes';
@@ -179,6 +179,8 @@ export type CallsContext = {
    * as the record acts place it (targets.ts' `placeRecord`), for `record.policy`.
    */
   sminos?(): readonly string[] | null;
+  /** H8: whether the members held say what sessions there are: false from this process's start until sminos has restated them. */
+  restated?(): boolean;
   placeRecord?(appSessionId: string): Promise<RecordPlacement>;
   /** P5 O8 M4b: `endpoint.grants` for `member`, the step that makes its answer as it goes (grants.ts' `grantsAnswer`). */
   grants?(member: string): Promise<() => Result>;
@@ -457,7 +459,7 @@ export class Calls {
     else if (row?.executor === 'machine') run = this.#daemonStatus(dispatch);
     else if (m.name === 'record.policy' && row?.executor === 'endpoint') run = this.#recordPolicy(channel.member, m.input);
     else if (m.name === 'endpoint.grants' && row?.executor === 'endpoint') run = this.ctx.grants?.(channel.member) ?? Promise.resolve({ ok: false, code: 'unavailable' });
-    else if (m.name === 'endpoint.listings') run = this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
+    else if (m.name === 'endpoint.listings') run = this.ctx.restated?.() === false ? Promise.resolve({ ok: false, code: 'unavailable' }) : this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
     else run = Promise.resolve({ ok: false, code: 'unavailable' });
     const failed = (error: unknown) => {
       if (error instanceof DecisionMoved) return channel.closed ? undefined : decision.again === undefined ? answer({ ok: false, code: 'unavailable' }) : decision.again();
@@ -849,12 +851,13 @@ export class Calls {
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
+      const keptMark = (id: string | null) => id !== null && seen(id).every((placement) => viewsMarked(ranks, placement, admits === VIEWED));
       // a sheet item goes where the check admits it on its own engine session in this step, and only on the keeper the
       // item names (A-F2, `admitsItem`); one the check cannot judge (the bindings unreadable) is withheld (N23). Any other
       // item goes by its app session's placements, a blocking task's mark only to one of the machine's owners (MAWS
       // #994). The sessions go by the earliest item of each kept, ties by their ids, each one's items in the machine's
       // order (`bySession`)
-      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
+      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? (isMark(item) ? keptMark(sessionOf(item)) : kept(sessionOf(item))) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
       return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
     };
   }

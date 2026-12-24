@@ -16,6 +16,8 @@ import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import { flushSync } from 'react-dom';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { localTaskOf, taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { isAddress, machineOf } from '@shared/machine/address';
+import { linkPhaseNow } from '../app/machine-mark';
 import { ipc } from '../ipc/client';
 import { openCardSession, useFloatingCard } from '../shell/floating';
 import { selectWaitingRequests, useAttention } from '../stores/attention';
@@ -95,6 +97,9 @@ export function showWaiting(appSessionId: AppSessionId, attentionId: AttentionId
     if (!answers.includes('shown')) sayGone();
     return;
   }
+  // The hosted store's H8: a session of a Mac that is offline has no chat to come, and its place says what waits for that Mac
+  // (../session/offline). Remembered, the request would take the keyboard whenever the Mac came back.
+  if (isAddress(appSessionId) && linkPhaseNow(machineOf(appSessionId)) === 'offline') return;
   // Each caller opens the session synchronously before it calls (its tab, the card), so the front read now is the one
   // the navigation made. Any change of it that leaves the session out, to another session or to none (a page, the
   // Overview), is the person leaving. A front that never held the session (a caller whose session shows in no tab or

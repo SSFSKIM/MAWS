@@ -523,6 +523,11 @@ export function watchSheet(key: string, ids: readonly string[] = [], client: Maw
   };
 }
 
+/** H8: another machine's watched sheet read once more: its memory names lines no read of it has asked the fate of. */
+export function readSheetAgain(key: string): void {
+  if (connected !== null && remoteOf(key) !== null && watchers.has(key)) read(connected, key);
+}
+
 /** A sheet's summary by its key: this Mac's or another machine's; null where none is held (a sheet with nothing on it has none there). */
 export const selectSheetSummary = (state: Pick<SheetsState, 'summaries' | 'remote'>, key: string | null): SheetSummary | null => {
   if (key === null) return null;

@@ -15,7 +15,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { isSheetItem } from '@shared/attention/sheet-item';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
-import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
+import { TaskLine } from '../attention/other-board'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 import { MachineChip } from '../app/MachineChip';
 import { ipc } from '../ipc/client';
@@ -35,13 +35,14 @@ const sessionsStore = readable(useSessions); // perf-under-load M7: read while s
 export function Waiting({ project }: { project: string }) {
   const bySession = useWhileShown(attentionStore, (s) => s.bySession);
   const greyed = useWhileShown(attentionStore, (s) => s.greyed);
+  const answerable = useWhileShown(attentionStore, (s) => s.answerable); // H8
   const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // perf-under-load M7 (board 951): the row a record files under, which no append moves
   const projects = useWhileShown(sessionsStore, (s) => s.projects);
   const listed = useWhileShown(sessionsStore, (s) => s.listed);
   const index = useWhileShown(sessionsStore, (s) => selectOrgIndex(s, ipc.localMachine));
   const summaries = useSheets((s) => s.summaries);
   const memories = useSheets((s) => s.memories);
-  const items = waitingFor({ project, index, projects, records, listed, bySession, greyed });
+  const items = waitingFor({ project, index, projects, records, listed, bySession, greyed, answerable });
   const held = heldSheets(items, { project, index, projects, records, listed, greyed, summaries, held: (id) => selectSheetHeld({ summaries, memories }, id, 'unsettled') });
   if (items.length === 0 && held.length === 0) return null;
   return (
@@ -83,7 +84,7 @@ function TaskCard({ item }: { item: AttentionItem }) {
         <span className="truncate font-medium text-fg">{title}</span>
         <MachineChip address={item.appSessionId} />
       </div>
-      <BoardLine item={item} local={ipc.localMachine} actions={actions} />
+      <TaskLine item={item} actions={actions} />
     </div>
   );
 }

@@ -65,15 +65,17 @@ function useSessionLabel(appSessionId: AppSessionId, lastKnown?: string): TabLab
   const listing = useWhileShown(sessionsStore, (s) => s.listed.get(appSessionId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, appSessionId));
   const greyed = useWhileShown(attentionStore, (s) => s.greyed.has(appSessionId));
+  const answerable = useWhileShown(attentionStore, (s) => s.answerable); // H8: of a greyed session's items, those that are not
   const unstarted = useUnstartedTitle(appSessionId);
   const fallback = lastKnown ?? unstarted.title;
   const remote = record ? listedStateOf(digest, listing) : listing?.state;
-  const waiting = !greyed && !record?.archived && (pending.some(isActionable) || remote === 'waiting');
+  const live = greyed ? pending.filter((item) => answerable.has(item.id)) : pending;
+  const waiting = !record?.archived && (live.some(isActionable) || (!greyed && remote === 'waiting'));
   return {
     title: record ? displayTitle(record) : listing?.title.trim() || fallback,
     secondary: null,
     glyph: record ? glyphFor(record, digest ?? null, pending, listing) : listing ? listedGlyph(listing.state, pending) : null,
-    waiting: waiting ? (calmWaiting(pending) ? 'calm' : 'warning') : undefined,
+    waiting: waiting ? (calmWaiting(live) ? 'calm' : 'warning') : undefined,
     file: false,
   };
 }

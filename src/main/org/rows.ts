@@ -40,7 +40,8 @@
 // revision: a higher revision from either source replaces the record (the other's older one no longer holds), an older
 // one is ignored (a delayed hub `gone` included), and a `gone` at a higher revision removes the row from both. A hub
 // snapshot's completion clears only the hub's membership of the keys it lacked, and a channel answer only the channel's
-// of its machine's keys it lacked; a call that failed (a dropped link) clears nothing. A row is drawn while either
+// of its machine's keys it lacked; a call that failed (a dropped link; a machine just started, whose sminos has not said yet
+// what sessions there are) clears nothing, and is made again after ROWS_RETRY_MS, doubling to ROWS_CHANNEL_MS. A row is drawn while either
 // holds, so a session that goes private moves from the hub's snapshot to the channel's without its row blinking. A
 // record waiting on verification remembers which sources showed it, and a held one keeps no row once neither holds.
 // When a `gone` lands for a row the channel held (the hub's withdrawal arriving before the channel's private listing),
@@ -174,7 +175,7 @@ const holds = (h: Held): boolean => h.hub === h.record.body.revision || h.channe
 const HUB: ReadonlySet<Source> = new Set(['hub']);
 const CHANNEL: ReadonlySet<Source> = new Set(['channel']);
 /** A machine's channel, as the rows read it: one `endpoint.listings` call out at a time (`again`: one more after it). */
-type Watch = { ref: MachineRef; link: ListingsLink; up: boolean; asking: boolean; again: boolean; timer: ReturnType<typeof setTimeout> | null; off: () => void };
+type Watch = { ref: MachineRef; link: ListingsLink; up: boolean; asking: boolean; again: boolean; failed: number; timer: ReturnType<typeof setTimeout> | null; off: () => void };
 
 export function createRemoteRows(deps: RemoteRowsDeps): RemoteRows {
   const timing = orgTiming(deps.timing);
@@ -552,12 +553,13 @@ export function createRemoteRows(deps: RemoteRowsDeps): RemoteRows {
       .then((result) => {
         void enqueue('a channel answer', () => channelAnswer(watch, reader, result));
         watch.asking = false;
+        watch.failed = result.ok ? 0 : watch.failed + 1;
         if (watch.again) return ask(watch);
         if (closed || !watch.up || watched.get(watch.ref) !== watch) return;
         watch.timer = setTimeout(() => {
           watch.timer = null;
           ask(watch);
-        }, timing.ROWS_CHANNEL_MS);
+        }, watch.failed === 0 ? timing.ROWS_CHANNEL_MS : Math.min(timing.ROWS_CHANNEL_MS, timing.ROWS_RETRY_MS * 2 ** Math.min(watch.failed - 1, 16)));
         (watch.timer as { unref?: () => void }).unref?.();
       });
   }
@@ -582,12 +584,15 @@ export function createRemoteRows(deps: RemoteRowsDeps): RemoteRows {
       if (watched.has(ref)) continue;
       const link = deps.link(ref);
       if (link === null) continue;
-      const watch: Watch = { ref, link, up: false, asking: false, again: false, timer: null, off: () => {} };
+      const watch: Watch = { ref, link, up: false, asking: false, again: false, failed: 0, timer: null, off: () => {} };
       watched.set(ref, watch);
       const onState = (state: LinkState) => {
         const was = watch.up;
         watch.up = state === 'up';
-        if (watch.up && !was) ask(watch);
+        if (watch.up && !was) {
+          watch.failed = 0;
+          ask(watch);
+        }
         if (!watch.up && watch.timer !== null) {
           clearTimeout(watch.timer);
           watch.timer = null;

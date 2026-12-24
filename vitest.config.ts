@@ -63,6 +63,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/message-store.local.test.ts', // the hosted store's H5 M7: its acceptance with built mawsd daemons, the scripted words door and sminos's RL10 side, and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/store-file.local.test.ts', // the hosted store's H3 M1: the engine and desk-hub's Worker in Miniflare together with a file and a door, an endpoint in process given the kind made for H2's tests
   'test/endpoint/task-store.local.test.ts', // the hosted store's H3 M5: its acceptance with built mawsd daemons, the board's stand-in and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/question-app.local.test.ts', // the hosted store's H8 Q3: an answer to an offline Mac's question from the app's client, over the same
   'test/endpoint/store-app.local.test.ts', // the hosted store's H8 T3: the app's client over desk-hub's Worker in Miniflare and built mawsd daemons, the board's stand-in behind them
   'src/mawsd/task-store-seam.test.ts', // the hosted store's H3 M2: the board seam's watch of the store's directory on real file events
   'test/endpoint/task-kind.test.ts', // the hosted store's H3 M3: the board kind's link wait and file copies on real timers

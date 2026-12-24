@@ -73,6 +73,9 @@ export function fillStores(bare: Scenario, opts: { loaded?: boolean } = {}): voi
     deliveries: new Map(), // UX wave U1b: no card's answer held from an earlier case
     settling: new Map(), // UX wave U1b (M3): no settling receipt held from an earlier case
     greyed: new Set(), // P5 O7 M6
+    offline: new Set(), // the hosted store's H8
+    answerable: new Set(), // the hosted store's H8
+    stored: new Map(),
   });
   useAttention.getState().forgetAnswersInFlight(); // UX wave U1b (M3): no answer left in flight by an earlier case
 }

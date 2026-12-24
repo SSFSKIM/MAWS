@@ -2,6 +2,8 @@
 // strings). The strings the composite fixes and the ones the drawn example or the composite's writer settled are marked
 // by where they come from; the rest are this child's own until the owner sees the built look (M6).
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** A reason as a sentence of its own: a machine's or the hub's may come with its full stop or without. */
+const sentence = (why: string) => (/[.!?]$/.test(why) ? why : `${why}.`);
 
 export const SHEET_WORDS = {
   tab: 'Sheet', // the side column's tool (the writer's settlement)
@@ -15,6 +17,7 @@ export const SHEET_WORDS = {
   rest: (n: number) => `${n} more after this`, // Send's rest: confirmed drafts past one Send's fifty inbox lines
   sendAgain: 'Send again', // a Send that failed, or whose answer never came: the same inbox lines again
   notSent: 'Not sent.', // beside Send again, the door's reason under it
+  unsure: (why: string) => `${sentence(why)} Sending again is safe.`, // own (H8), in place of the two above: a Send its Mac may have taken, `why` being "‹Mac› took the request but hasn’t confirmed it"
   notSentNote: (reason: string) => `Not sent: ${reason}`, // a Send the door refused: its hold released, its drafts kept
   placeholder: 'Type your own answer',
   answerName: (id: string) => `Your answer to ${id}`, // the text field's accessible name
@@ -111,6 +114,7 @@ export const SHEET_WORDS = {
     thisMac: 'this Mac', // own (S15): the Mac's name where a store's sheet is given no machine
     copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
     copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
+    offline: (mac: string, age: string | null | undefined) => `${mac} is offline${age === undefined ? '' : ` · as of ${age === null ? 'just now' : `${age} ago`}`}`, // H8, the board's words: where the surface knows it; undefined: since when is not known
     noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's sheets
     waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS11: the owner's F4
     handedTo: (mac: string) => `Sent · ${mac} has it`, // own (KS11; ux-wave): an answer its Mac has taken and not answered; proposed to the owner in place of F4's words there
@@ -124,6 +128,13 @@ export const SHEET_WORDS = {
     // the card says before it does
     takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
     takeBackAllConfirm: 'Take back all', // own
+    unsureWaits: (why: string) => sentence(why), // H8: over `againWaits`, in place of "Not sent.", for a Send its Mac may have taken
+    againWaits: (mac: string) => `Send again once ${mac} is back.`, // own (H8): a Send over the link that its copy cannot carry as it was answered
+    unreadReply: (mac: string, when: string | null, title: string) => `${mac} replied to your answer${when === null ? '' : ` from ${when}`} on “${title}”, and this version cannot read the reply.`, // own, as the board's (H8): a notice; it may have been applied
+    beside: (mac: string) => `Only ${mac} can take an answer to this one. It can be answered once ${mac} is back.`, // own (H8): a question asked too late to reach the hub
+    pictureWaits: (mac: string) => `Its picture is at the hub, which does not have this question from ${mac} as you answered it yet.`, // own (H8): a picture pasted while the Mac was offline, sent once it is back
+    // own, as the board's (H8): in Send's place while the hub cannot be used
+    hubDown: { unreachable: 'Nothing can be sent until the hub is back.', clock: 'Nothing can be sent until this Mac’s clock is right.', refused: 'Nothing can be sent until the hub accepts this Mac again.' },
     keepSent: 'Keep', // own: leaves the Send as it waits
     movedOn: 'Open the sheet it moved to', // own (H4's table: the successor linked only where the `fell-back` receipt names it)
     // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line
@@ -142,8 +153,10 @@ export const SHEET_WORDS = {
       'file-missing': (mac: string) => `Not applied: ${mac} did not get the pictures this answer brings. Paste them again.`, // own
       'too-old': (mac: string) => `Not applied: ${mac} was not reached within 30 days.`, // own: a machine's `too-old`, and the hub's `expired`
       'machine-gone': (mac: string) => `Not applied: ${mac} has not been heard from for 30 days.`, // own: the hub's end
+      neverArrived: (mac: string) => `Not applied: it never reached ${mac}.`, // own, as the board's (H8): the hub refused it as it came in, or never had it
       unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
       unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer.`, // own: a receipt this build cannot read
+      takenBack: 'Taken back. Its field holds another answer.', // own (H8): over the answer that was sent
       tooLateElsewhere: 'A Take back sent from another page came too late.', // KS12: a retract's `too-late` that names no question here
     },
     // KS10's kin on a sheet (S14): in Send's place, where the part takes no press

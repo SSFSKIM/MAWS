@@ -4,7 +4,8 @@
 // be shown by two mounts at once, or by none, so every change below is a function of the memory as it is when applied,
 // and a Send in flight is named by its attempt and settled only against that attempt. `reconcile` is the one place a new
 // model changes it; the acts below are the person's.
-import { isSheetSession, type SheetLine, type SheetModel, type SheetPutResult, type SheetQuestion, type SheetSent, type SheetSentState } from '@shared/sheet/model';
+import { isSheetSession, readsVerdict, type SheetLine, type SheetModel, type SheetPutResult, type SheetQuestion, type SheetSent, type SheetSentState } from '@shared/sheet/model';
+import { pressable, type SheetShown } from '@shared/sheet/store-host';
 import { hasAnswer, type QuestionDraft } from '@shared/sheet/words';
 import type { Pressed, PressStanding, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
@@ -23,6 +24,14 @@ export interface SentAct {
   // H7: on a store's host, the press its host answered `recorded` or `unknown` with, until the host's presses show it:
   // its question waits meanwhile, so it is not sent again under a new key (`seenPresses` lets it go)
   press?: string;
+  // H8: it went through the store, so a sheet drawn from the Mac's link waits for it only where the store still shows its
+  // press: nothing the link says may ever name it
+  stored?: true;
+  // H8: its line was tried over a link whose answer never came, so it may be in the record already, or arrive there
+  // later: a Take back of the press that carries it now must also withdraw the line itself
+  tried?: true;
+  // H8: what it sent could not go back into its field, which holds another answer: its note shows it
+  apart?: true;
 }
 
 export interface SheetMemory {
@@ -31,20 +40,30 @@ export interface SheetMemory {
   marked: ReadonlySet<string>;
   headers: ReadonlyMap<string, string>; // the header of each question drawn, while it is listed or hidden: the hidden line's (the model's `hidden` has none)
   acts: readonly SentAct[];
-  // the lines of one Send, held from the press until the door answers; `attempt` names the call that carries them now
-  sending: { attempt: string; lines: readonly SheetLine[]; state: 'sending' | 'failed'; note: string | null } | null;
+  // the lines of one Send, held from the press until the door answers; `attempt` names the call that carries them now;
+  // `unsure` (H8): a failed one its machine may have taken, which is not said to be unsent
+  sending: { attempt: string; lines: readonly SheetLine[]; state: 'sending' | 'failed'; note: string | null; unsure?: true } | null;
   // H7: on a store's host, the verdicts' keys this memory made an act of or whose note the person closed, so that a
-  // verdict the hub still holds is folded once (`foldVerdicts`, `closeStoreNote`); absent: none. A door's sheet never sets it.
+  // verdict the hub still holds is folded once (`foldVerdicts`, `closeStoreNote`); absent: none. A door's sheet sets it only
+  // for a line of a press (H8, `reconcileLink`).
   folded?: ReadonlySet<string>;
+  // H8: a Send held to be sent again that the copy cannot carry (its question is not there as it was answered), set aside
+  // while the sheet is the store's, so the sheet's other questions can be answered; held again where it can be sent
+  parked?: { attempt: string; lines: readonly SheetLine[]; state: 'failed'; note: string | null; unsure?: true };
+  // H8: this device's presses whose lines the Mac has judged, by its link's word: nothing of them is under way, whatever
+  // the hub still says, so the link's sheet draws them no more, until main has noted it for every window and both roads
+  over?: ReadonlySet<string>;
 }
 
 export const EMPTY_MEMORY: SheetMemory = { drafts: new Map(), seen: new Map(), marked: new Set(), headers: new Map(), acts: [], sending: null };
 
+const NOWHERE: ReadonlySet<string> = new Set();
 const MAX_IMAGES = 8; // an inbox line's bound (the composite's §4.1)
 const withImages = (draft: QuestionDraft, images: readonly string[]): QuestionDraft => {
   const all = [...new Set([...draft.images, ...images])].slice(0, MAX_IMAGES);
   return all.length === draft.images.length ? draft : { ...draft, images: all };
 };
+const sameAnswer = (a: QuestionDraft, b: QuestionDraft): boolean => a.text.trim() === b.text.trim() && a.picks.length === b.picks.length && a.picks.every((pick) => b.picks.includes(pick));
 // A draft that is the one an act in flight carries, or one whose lines are held to be sent again: what the person sent,
 // not what they may still change. An act whose Send the door released carries nothing.
 const inFlight = (memory: SheetMemory, id: string, draft: QuestionDraft | undefined): boolean =>
@@ -75,8 +94,11 @@ export interface StoreReconcile {
  * H7 (`store`, M4): on a store's sheet an applied line is forgotten at its verdict as well, since a copy never says
  * `delivered` and what follows is drawn from its outcomes alone; `closed` reads the owner's F4 words with the Mac's
  * name; and an act that gains a note keeps its question's header, which the note names once the question is gone.
+ *
+ * H8 (`elsewhere`): the questions this model does not list and the machine's other road does (its link, or its copy at the
+ * hub), which it may be drawn from next: what the person did there is kept.
  */
-export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreReconcile): SheetMemory {
+export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreReconcile, elsewhere: ReadonlySet<string> = NOWHERE): SheetMemory {
   const listed = new Map(model.open.map((question) => [question.id, question]));
   const sent = new Map(model.sent.map((entry) => [entry.key, entry]));
   const drafts = new Map(memory.drafts);
@@ -116,11 +138,12 @@ export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreR
     }
   }
 
-  for (const id of [...drafts.keys()]) if (!listed.has(id)) drafts.delete(id);
-  for (const id of [...seen.keys()]) if (!listed.has(id)) seen.delete(id);
-  for (const id of [...marked]) if (!listed.has(id)) marked.delete(id);
+  const gone = (id: string) => !listed.has(id) && !elsewhere.has(id);
+  for (const id of [...drafts.keys()]) if (gone(id)) drafts.delete(id);
+  for (const id of [...seen.keys()]) if (gone(id)) seen.delete(id);
+  for (const id of [...marked]) if (gone(id)) marked.delete(id);
   const hidden = new Set(model.hidden.map((entry) => entry.id));
-  for (const id of [...headers.keys()]) if (!listed.has(id) && !hidden.has(id)) headers.delete(id);
+  for (const id of [...headers.keys()]) if (gone(id) && !hidden.has(id)) headers.delete(id);
   for (const question of model.open) {
     if (question.header !== undefined && question.header !== '') headers.set(question.id, question.header);
     else headers.delete(question.id); // a revision without a header
@@ -146,6 +169,8 @@ export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreR
     acts: actsChanged ? acts : memory.acts,
     sending: memory.sending,
     ...(memory.folded === undefined ? {} : { folded: memory.folded }),
+    ...(memory.parked === undefined ? {} : { parked: memory.parked }),
+    ...(memory.over === undefined ? {} : { over: memory.over }),
   };
 }
 
@@ -172,30 +197,34 @@ export function editDraft(memory: SheetMemory, question: SheetQuestion, next: Qu
  * person saw when they pressed Send), not the draft as it is when the Send is applied: a draft changed in between (an
  * image landed) is not the one sent, and stays a draft when the model shows the answer. One Send holds the memory at a
  * time: a new Send is applied only where none is held, and a Send sent again only over the very hold it was drawn for
- * (`over`, its attempt); otherwise the memory is answered unchanged, and the caller makes no call.
+ * (`over`, its attempt); otherwise the memory is answered unchanged, and the caller makes no call. `tried` (H8): the
+ * lines were sent over the machine's link before, with no answer, and go by another road now.
  */
 export function startSend(
   memory: SheetMemory,
   lines: readonly SheetLine[],
   now: number,
   attempt: string,
-  { drafts, over = null, targets = new Map() }: { drafts: ReadonlyMap<string, QuestionDraft>; over?: string | null; targets?: ReadonlyMap<string, string> },
+  { drafts, over = null, targets = new Map(), tried = false }: { drafts: ReadonlyMap<string, QuestionDraft>; over?: string | null; targets?: ReadonlyMap<string, string>; tried?: boolean },
 ): SheetMemory {
   if ((memory.sending?.attempt ?? null) !== over) return memory; // another Send holds the slot, or the one drawn for is gone
   const acts = [...memory.acts];
   lines.forEach((line, i) => {
     const at = acts.findIndex((act) => act.key === line.key);
     if (at >= 0) {
-      acts[at] = { ...acts[at], state: 'sending', sentAt: now };
+      const was = { ...acts[at]! };
+      delete was.stored; // it goes by the road of this Send from now
+      acts[at] = { ...was, state: 'sending', sentAt: now, ...(tried ? { tried: true as const } : {}) };
       return;
     }
     const next = lines[i + 1];
     const travelsWith = next?.kind === 'answer' ? (next.id ?? null) : null;
     const id = line.kind === 'retract' ? (travelsWith ?? targets.get(line.target ?? '') ?? null) : (line.id ?? null);
     const draft = line.kind === 'answer' && id !== null ? (drafts.get(id) ?? null) : null;
-    acts.push({ key: line.key, kind: line.kind, id, draft, sentAt: now, state: 'sending', note: null });
+    acts.push({ key: line.key, kind: line.kind, id, draft, sentAt: now, state: 'sending', note: null, ...(tried ? { tried: true as const } : {}) });
   });
-  return { ...memory, acts, sending: { attempt, lines, state: 'sending', note: null } };
+  // one its machine may have taken stays so, whatever becomes of the next try
+  return { ...memory, acts, sending: { attempt, lines, state: 'sending', note: null, ...(memory.sending?.unsure && { unsure: true as const }) } };
 }
 
 const RELEASED: readonly string[] = ['refused', 'no-sheet', 'unavailable'];
@@ -209,18 +238,18 @@ const RELEASED: readonly string[] = ['refused', 'no-sheet', 'unavailable'];
  * again, keys and all. `press` (H7): on a store's host, the press that carries the lines, which each of their acts names
  * until the host's presses show it.
  */
-export function settle(memory: SheetMemory, attempt: string, result: SheetPutResult, press: string | null = null): SheetMemory {
+export function settle(memory: SheetMemory, attempt: string, result: SheetPutResult & { unsure?: true }, press: string | null = null): SheetMemory {
   const held = memory.sending;
   if (held === null || held.attempt !== attempt || held.state !== 'sending') return memory;
   if (result.ok && press !== null) {
     const keys = new Set(held.lines.map((line) => line.key));
-    return { ...memory, sending: null, acts: memory.acts.map((act) => (keys.has(act.key) && act.state === 'sending' ? { ...act, press } : act)) };
+    return { ...memory, sending: null, acts: memory.acts.map((act) => (keys.has(act.key) && act.state === 'sending' ? { ...act, press, stored: true as const } : act)) };
   }
   if (result.ok) return { ...memory, sending: null };
   const keys = new Set(held.lines.map((line) => line.key));
   if (!RELEASED.includes(result.why)) {
     const acts = memory.acts.map((act) => (keys.has(act.key) ? { ...act, state: 'failed' as const } : act));
-    return { ...memory, acts, sending: { ...held, state: 'failed', note: result.message } };
+    return { ...memory, acts, sending: { ...held, state: 'failed', note: result.message, ...(result.unsure && { unsure: true as const }) } };
   }
   const drafts = new Map(memory.drafts);
   const mine = memory.acts.filter((act) => keys.has(act.key));
@@ -278,8 +307,10 @@ type Answered = Extract<PressStanding, { state: 'answered' }>;
 const NA = SHEET_WORDS.store.notApplied;
 
 /** Why a press ended with nothing appended, in KS12's words (H4's table): null for the hub's `cancelled`, which says
- *  nothing; undefined for a receipt that appended its lines, which each line's verdict settles. */
-function endWords(standing: Answered, mac: string): string | null | undefined {
+ *  nothing; undefined for a receipt that appended its lines, which each line's verdict settles. `lost` (H8): one the hub
+ *  never had. */
+export function endWords(standing: Answered | { state: 'lost' }, mac: string): string | null | undefined {
+  if (standing.state === 'lost') return NA.neverArrived(mac);
   if ('end' in standing) return standing.end === 'cancelled' ? null : standing.end === 'expired' ? NA['too-old'](mac) : NA['machine-gone'](mac);
   if ('refusal' in standing) {
     const { refusal } = standing;
@@ -317,6 +348,9 @@ function withHeaders(memory: SheetMemory): SheetMemory {
  * `cancelled`. An act whose question is gone keeps its own draft and note, which shows the answer that was sent, since
  * `reconcile` would drop a draft put back. A line with a verdict, or one a Send in flight still holds, is not touched.
  * A `fell-back` receipt that names the session the conversation moved on to leaves it on each note (`successor`).
+ * A press the hub never had (`lost`, H8) ended so as well, and a line whose verdict this build does not read. Where the
+ * field holds another answer (H8: typed here before the question was answered elsewhere), that one stands, and a note
+ * shows the one that was sent, for `cancelled` too.
  */
 function endPresses(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string): SheetMemory {
   const listed = new Set(model.open.map((question) => question.id));
@@ -325,25 +359,28 @@ function endPresses(memory: SheetMemory, model: SheetModel, presses: readonly St
   let drafts: Map<string, QuestionDraft> | null = null;
   for (const press of presses) {
     const { standing } = press;
-    if (press.record !== model.session || press.lines === null || standing.state !== 'answered') continue;
-    const why = endWords(standing, mac);
-    if (why === undefined) continue;
+    if (press.record !== model.session || press.lines === null || (standing.state !== 'answered' && standing.state !== 'lost')) continue;
     const verdicts = 'verdicts' in standing ? standing.verdicts : {};
+    const over = endWords(standing, mac);
+    if (over === undefined && !hasUnread(press)) continue;
+    const why = over === undefined ? NA.unreadable(mac) : over;
     const successor = 'receipt' in standing ? successorOf(standing.receipt) : undefined;
     let noted = false;
     for (const line of press.lines) {
-      if (Object.hasOwn(verdicts, line.key) || held.has(line.key)) continue;
+      if (held.has(line.key) || (Object.hasOwn(verdicts, line.key) ? readsVerdict(verdicts[line.key]!.verdict) : over === undefined)) continue;
       const act = acts.find((entry) => entry.key === line.key && entry.state === 'sending');
       if (act === undefined) continue;
       const gone = act.kind !== 'retract' && act.id !== null && !listed.has(act.id);
+      let apart = false;
       if (!gone && act.id !== null && act.draft !== null) {
         drafts ??= new Map(memory.drafts);
         const now = drafts.get(act.id);
         if (now === undefined || !hasAnswer(now)) drafts.set(act.id, withImages(act.draft, now?.images ?? []));
+        else apart = !sameAnswer(now, act.draft);
       }
-      const keep = why !== null && (gone || !noted);
-      if (keep && !gone) noted = true;
-      acts = keep ? acts.map((entry): SentAct => (entry === act ? { ...act, state: 'failed', note: why, ...(gone ? {} : { draft: null }), ...(successor === undefined ? {} : { successor }) } : entry)) : acts.filter((entry) => entry !== act);
+      const keep = apart || (why !== null && (gone || !noted));
+      if (keep && !gone && !apart) noted = true;
+      acts = keep ? acts.map((entry): SentAct => (entry === act ? { ...act, state: 'failed', note: why ?? NA.takenBack, ...(gone ? {} : apart ? { apart: true as const } : { draft: null }), ...(successor === undefined ? {} : { successor }) } : entry)) : acts.filter((entry) => entry !== act);
     }
   }
   return acts === memory.acts && drafts === null ? memory : { ...memory, acts, drafts: drafts ?? memory.drafts };
@@ -360,13 +397,15 @@ function endPresses(memory: SheetMemory, model: SheetModel, presses: readonly St
  *   it), else KS12's "A Take back sent from another page came too late.";
  * - `stale`, where its question is listed: the card's stale mark, which the person's edit clears (`editDraft`), as for a
  *   door's refused answer, with no draft to give back.
- * `applied` and `retracted` make nothing: the copy and the card say them.
+ * `applied` and `retracted` make nothing: the copy and the card say them. Nor does a verdict of a press that is told
+ * elsewhere or not yet (`StorePress.quiet`, H8).
  */
 function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now: number): SheetMemory {
   const held = new Set(memory.acts.map((act) => act.key));
   const listed = new Set(model.open.map((question) => question.id));
   const targets = targetsOf(model, presses);
   const made: SentAct[] = [];
+  const quiet = new Set(presses.flatMap(({ quiet: still, standing }) => (still === true && 'verdicts' in standing ? Object.keys(standing.verdicts) : [])));
   const seen: string[] = []; // a verdict an act of this memory holds is folded by `reconcile`, and once
   for (const sent of model.sent) {
     if (sent.state === 'queued' || memory.folded?.has(sent.key)) continue;
@@ -374,6 +413,7 @@ function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: readonly 
       seen.push(sent.key);
       continue;
     }
+    if (quiet.has(sent.key)) continue;
     const header = 'id' in sent && typeof sent.id === 'string' ? memory.headers.get(sent.id) : undefined;
     const kind = sent.kind === 'dismiss' ? ('dismiss' as const) : ('answer' as const);
     if (sent.state === 'closed') made.push({ key: sent.key, kind, id: sent.id, draft: null, sentAt: now, state: 'closed', note: NA.closed(mac), ...(header === undefined ? {} : { header }) });
@@ -415,10 +455,105 @@ function seenPresses(memory: SheetMemory, model: SheetModel, presses: readonly S
 /** A store's sheet's memory against its model and its host's presses: each act's header kept, each press now shown let
  *  go, what ended, what the verdicts no act holds make, then `reconcile`'s store mode. Answers the same memory when
  *  nothing changed. */
-export function reconcileStore(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now = Date.now()): SheetMemory {
+export function reconcileStore(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now = Date.now(), elsewhere?: ReadonlySet<string>): SheetMemory {
   // headers kept before `reconcile` drops a question that left, and after it lists one newly drawn
-  return withHeaders(reconcile(foldVerdicts(endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac), model, presses, mac, now), model, { mac }));
+  return withHeaders(reconcile(foldVerdicts(endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac), model, presses, mac, now), model, { mac }, elsewhere));
 }
+
+// ---- The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6, "A Send keeps its lines
+// and their keys until it is settled"): one memory of a sheet that is drawn from another Mac's link while that Mac is
+// awake and from its copy at the hub while it is offline. A line keeps its key across the two, so the door applies it once
+// whichever way it comes.
+
+/**
+ * A Send held to be sent again, met by the sheet on either road. Its lines are let go where the sheet already shows
+ * every one of them in the record: it arrived, and its card says so; and, on a sheet drawn from the store, where a press
+ * still under way carries them, whose card then stands for
+ * them, with its Take back. One the copy cannot carry as it was answered is set aside (`parked`) until
+ * it can be, or (`shown` null) until the sheet is the link's again.
+ */
+export function carryHold(memory: SheetMemory, model: SheetModel, shown: SheetShown | null, presses: readonly StorePress<SheetLine>[] = []): SheetMemory {
+  const { sending, parked } = memory;
+  const hold = parked ?? (sending?.state === 'failed' ? sending : undefined);
+  if (shown !== null && hold !== undefined && presses.some((press) => press.record === model.session && isOut(press) && hold.lines.every((line) => press.lines?.some((entry) => entry.key === line.key)))) {
+    const rest = { ...memory };
+    delete rest.parked;
+    const keys = new Set(hold.lines.map((line) => line.key));
+    return { ...rest, sending: hold === sending ? null : sending, acts: memory.acts.map((act) => (keys.has(act.key) && act.state === 'failed' ? { ...act, state: 'sending' as const, note: null, stored: true as const } : act)) };
+  }
+  if (sending?.state === 'failed') {
+    const there = keysIn(model);
+    if (sending.lines.every((line) => there.has(line.key))) return { ...memory, sending: null };
+    if (shown !== null && parked === undefined && !pressable(sending.lines, shown)) return { ...memory, sending: null, parked: { ...sending, state: 'failed' } };
+  }
+  if (parked !== undefined && sending === null && (shown === null || pressable(parked.lines, shown))) {
+    const { parked: held, ...rest } = memory;
+    return { ...rest, sending: held! };
+  }
+  return memory;
+}
+
+/** Whether a press's answer names a verdict this build does not read. */
+const hasUnread = ({ lines, standing }: StorePress<SheetLine>): boolean =>
+  'verdicts' in standing && (lines ?? []).some((line) => Object.hasOwn(standing.verdicts, line.key) && !readsVerdict(standing.verdicts[line.key]!.verdict));
+
+/** Whether a press may still reach its Mac. */
+const isOut = ({ standing }: StorePress<SheetLine>): boolean => standing.state === 'waiting' || standing.state === 'handed' || standing.state === 'unknown';
+
+/** The lines a model shows in its record: queued on a question or as a dismissal, or judged. */
+const keysIn = (model: SheetModel): Set<string> =>
+  new Set([...model.open.flatMap((question) => (question.queued === undefined ? [] : [question.queued.key])), ...model.hidden.map((entry) => entry.key), ...model.sent.map((entry) => entry.key), ...model.pending.map((outcome) => outcome.key)]);
+
+/**
+ * The memory of a sheet drawn from a Mac's link, against its model, where presses of its own may still stand at the hub
+ * (`presses`, this device's of this record): each press's answers are acts of this memory, whichever window or run of the
+ * app made it, so the link is asked what became of them and a Send again carries their words; one of which the link gives a
+ * verdict is over (`over`) and drawn no more; a press taken back when the sheet returned to the link gives its words back to their
+ * field, as any press that ended with nothing appended does, and the rest is the door's `reconcile`.
+ */
+export function reconcileLink(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, elsewhere?: ReadonlySet<string>): SheetMemory {
+  const judged = new Set([...model.sent.flatMap((entry) => (entry.state === 'queued' ? [] : [entry.key])), ...model.pending.map((outcome) => outcome.key)]);
+  const mine = presses.filter((press) => press.record === model.session && press.lines !== null && memory.over?.has(press.key) !== true);
+  const over = mine.filter((press) => press.lines!.some((line) => judged.has(line.key)));
+  const under = mine.filter((press) => !over.includes(press));
+  const held = under.filter((press) => isOut(press) || (endWords(press.standing as Answered | { state: 'lost' }, mac) === undefined && !hasUnread(press)));
+  const recalled = held.reduce((current, press) => recallSend(current, press.lines!, press.recorded === null ? Date.now() : Date.parse(press.recorded)), memory);
+  // the link's verdict is the one folded, so the same one from the hub later makes nothing
+  const said = over.flatMap((press) => press.lines!.map((line) => line.key));
+  const known = over.length === 0 ? recalled : { ...recalled, over: new Set([...(memory.over ?? []), ...over.map((press) => press.key)]), folded: new Set([...(memory.folded ?? []), ...said]) };
+  const carried = under.length === 0 ? seenPresses(known, model, presses) : endPresses(seenPresses(withHeaders(known), model, presses), model, under, mac);
+  return reconcile(carryHold(carried, model, null), model, undefined, elsewhere);
+}
+
+/**
+ * A Send of a run of the app before this one, told now as not applied, put back into the memory as if this window had made
+ * it: folded with its press's answer, its words return to their questions where those still wait, and else stand under
+ * their note. A line this memory knows is left as it is.
+ */
+export function recallSend(memory: SheetMemory, lines: readonly SheetLine[], sentAt: number): SheetMemory {
+  const known = new Set(memory.acts.map((act) => act.key));
+  const acts = lines.flatMap((line): SentAct[] => {
+    if (line.kind === 'retract' || line.id === undefined || known.has(line.key) || memory.folded?.has(line.key)) return [];
+    const draft = line.kind === 'answer' ? { revision: line.revision ?? 1, picks: line.picks ?? [], text: line.text ?? '', images: line.images ?? [] } : null;
+    return [{ key: line.key, kind: line.kind, id: line.id, draft, sentAt, state: 'sending', note: null, stored: true }];
+  });
+  return acts.length === 0 ? memory : { ...memory, acts: [...memory.acts, ...acts] };
+}
+
+/** Takes out again what `recallSend` put in (`recalled`, its acts) where another window gave the words back first: those not
+ * edited since. */
+export function unrecallSend(memory: SheetMemory, recalled: readonly SentAct[]): SheetMemory {
+  const keys = new Set(recalled.map((act) => act.key));
+  const words = new Set(recalled.map((act) => act.draft));
+  const acts = memory.acts.filter((act) => !(keys.has(act.key) && (act.state === 'sending' || act.apart === true)));
+  const drafts = new Map([...memory.drafts].filter(([, draft]) => !words.has(draft)));
+  return acts.length === memory.acts.length && drafts.size === memory.drafts.size ? memory : { ...memory, acts, drafts };
+}
+
+/** The lines a Take back of a press must withdraw beside it: its answers and dismissals tried over a link before, by this
+ * memory or, for a press of another window or run of the app, by what was kept with the press. */
+export const triedLines = (memory: SheetMemory, press: Pick<StorePress<SheetLine>, 'lines' | 'tried'>): string[] =>
+  (press.lines ?? []).flatMap((line) => (line.kind !== 'retract' && (press.tried === true || memory.acts.some((act) => act.key === line.key && act.tried === true)) ? [line.key] : []));
 
 /** The person closed a note on a store's sheet: as `closeNote`, and its key is not noted again for the page's life. */
 export const closeStoreNote = (memory: SheetMemory, key: string): SheetMemory => ({ ...closeNote(memory, key), folded: new Set(memory.folded).add(key) });

@@ -9,7 +9,7 @@ import type { AttachedKind } from '@shared/attached-files/kinds';
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { SheetBodyRequest, SheetLine, SheetPutResult } from '@shared/sheet/model';
 import type { RemoteSheetBody } from '@shared/sheet/view';
-import type { SheetHost } from '../host';
+import type { SheetHost, SheetSendResult } from '../host';
 
 export interface RecordingHost extends SheetHost {
   readonly sent: { session: string; lines: SheetLine[] }[];
@@ -26,7 +26,7 @@ export interface RecordingHost extends SheetHost {
 
 export interface FixtureHostOptions {
   by?: SheetHost['by'];
-  send?: (session: string, lines: SheetLine[]) => Promise<SheetPutResult>;
+  send?: (session: string, lines: SheetLine[]) => Promise<SheetSendResult>;
   body?: (session: string, of: SheetBodyRequest) => Promise<RemoteSheetBody>; // a remote host's may be too large (C6.1)
   saveImage?: boolean; // offer pasting; each saved image answers `uploads/maws-fixture-<n>.png`
   openFile?: boolean;
