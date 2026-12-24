@@ -3,7 +3,8 @@
 // `lineFor` and `oneLine`, folds.tsx 140 to 195 at the mod's e511aad9). Which run a line reads, and when its live call, is
 // `label-cases.test.ts`'s. Every input is invented.
 import { describe, expect, it } from 'vitest';
-import { lineOf } from './label';
+import type { Row } from '../../transcript/model/rows';
+import { doneIn, lineOf } from './label';
 
 describe('lineOf: a call as one line, the mod’s table', () => {
   it.each<[string, string, unknown, string]>([
@@ -35,5 +36,18 @@ describe('lineOf: a call as one line, the mod’s table', () => {
     expect(Array.from(line)).toHaveLength(120);
     expect(line).toBe(`${'a'.repeat(118)}😀…`);
     expect(lineOf('Bash', { description: 'b'.repeat(120) })).toBe('b'.repeat(120));
+  });
+});
+
+describe('doneIn: a stretch with no stored summary and no call', () => {
+  const row = (fields: Record<string, unknown>) => ({ id: 'r', turnId: null, at: '2026-12-25T10:00:00.000Z', ...fields }) as unknown as Row;
+  const thought = row({ kind: 'thinking', text: '', live: false, durationMs: 12_000 });
+  const text = (markdown: string, live = false) => row({ kind: 'assistant_text', markdown, live });
+  it('reads what it says last, never a streaming text’s first words, else that it thought', () => {
+    expect(doneIn({ head: null, rows: [thought, text('First.'), text('\n**The links** are next.\nMore.'), text('Th', true)] })).toBe('The links are next.');
+    expect(doneIn({ head: null, rows: [thought, text('Th', true)] })).toBe('Thought for 12s');
+  });
+  it('a mixed text alone reads its words outside its messages', () => {
+    expect(doneIn({ head: text('<message>Done.</message>\n\nNext: the links.'), rows: [] })).toBe('Next: the links.');
   });
 });
