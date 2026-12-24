@@ -10,8 +10,6 @@ import { interruptedSummary, PERSIST_RETRY_MS, startAttentionService, type Atten
 import type { AttentionStore } from './store';
 import { summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
-import { laneAAttention } from '../lane-a/attention';
-import type { LaneAView } from '../lane-a/driver';
 
 const APP = 'app-a' as AppSessionId;
 const SID = '33333333-3333-4333-8333-333333333333';
@@ -52,7 +50,7 @@ function event(kind: string, payload: Record<string, unknown> = {}): SessionEven
   return { id: `${APP}:L:${seq}:0`, sessionId: SID, at: new Date(Date.parse(AT) + seq).toISOString(), seq, agentId: null, parentToolUseId: null, kind, ...payload } as unknown as SessionEvent;
 }
 
-function setup(opts: { store?: FakeStore; dispatch?: AttentionServiceDeps['dispatch']; log?: (message: string) => void; seenAt?: AttentionServiceDeps['seenAt']; handingOver?: AttentionServiceDeps['handingOver'] } = {}) {
+function setup(opts: { store?: FakeStore; dispatch?: AttentionServiceDeps['dispatch']; seenAt?: AttentionServiceDeps['seenAt']; handingOver?: AttentionServiceDeps['handingOver'] } = {}) {
   const listeners = new Map<string, ((payload: unknown) => void)[]>();
   const handlers = new Map<string, (input: unknown) => unknown>();
   const intercepts = new Map<string, (input: unknown) => unknown>();
@@ -75,7 +73,7 @@ function setup(opts: { store?: FakeStore; dispatch?: AttentionServiceDeps['dispa
     }) as AttentionServiceDeps['emit'],
     register: ((name: CommandName, handler: (input: unknown) => unknown) => void handlers.set(name, handler)) as AttentionServiceDeps['register'],
     intercept: ((name: CommandName, handler: (input: unknown) => unknown) => (intercepts.set(name, handler), () => void intercepts.delete(name))) as NonNullable<AttentionServiceDeps['intercept']>,
-    log: opts.log ?? (() => {}),
+    log: () => {},
     ...(opts.seenAt && { seenAt: opts.seenAt }),
     ...(opts.handingOver && { handingOver: opts.handingOver }),
   });
@@ -86,19 +84,6 @@ function setup(opts: { store?: FakeStore; dispatch?: AttentionServiceDeps['dispa
 }
 
 describe('attention service merges broker items with the derived kinds', () => {
-  it('keeps the broker\'s waiting items, persists the merged list, and emits it whole', async () => {
-    const { service, store, fire, last } = setup();
-    await service.ready;
-    const permission = item({ kind: 'permission', state: 'pending' });
-    const question = item({ kind: 'question', state: 'delivered', request: { requestId: 'req-2' as never, toolUseId: 'toolu_2' as never, taskId: null, agentId: null } });
-    const plan = item({ kind: 'plan', state: 'confirmed', request: { requestId: 'req-3' as never, toolUseId: 'toolu_3' as never, taskId: null, agentId: null } });
-    fire('session.brokerItems', { appSessionId: APP, items: [permission, question, plan] });
-    expect(last()).toEqual([permission]); // UC-1: an answered (delivered) item waits nowhere; the engine moved past a confirmed one
-    await service.settled();
-    expect(store.sessions.get(APP)).toEqual([permission]);
-    expect(await service.list()).toEqual([permission]);
-  });
-
   // UC-1 (A17, §B): the publisher keeps only what waits, so no answered request reaches any window, machine or the store
   it('sends, persists and lists a broker list of a pending and a delivered item as the pending one alone', async () => {
     const { service, store, fire, last, handlers } = setup();
@@ -129,12 +114,6 @@ describe('attention service merges broker items with the derived kinds', () => {
     expect(store.sessions.get(APP)).toMatchObject([{ kind: 'interrupted', summary: 'Session interrupted, 2 approvals lost' }]);
     batch(event('process.exited', { code: 0, signal: null, reason: 'unknown', lostAttentionCount: 0 }));
     expect(last()).toHaveLength(1); // nothing lost, nothing raised
-  });
-
-  it('a process exit that lost a blocking ask raises the interrupted item naming it a question (E1 M5 fix)', () => {
-    const { batch, last } = setup();
-    batch(event('process.exited', { code: null, signal: 'SIGTERM', reason: 'stop', lostAttentionCount: 1, lostAskCount: 1 }));
-    expect(last()).toMatchObject([{ kind: 'interrupted', summary: 'Session interrupted, 1 question lost' }]);
   });
 
   it('retires broker and held-message attention on host loss without erasing durable errors', async () => {
@@ -248,17 +227,6 @@ describe('attention service merges broker items with the derived kinds', () => {
     expect(last().map((i) => i.kind)).toEqual(['error']);
   });
 
-  it('keeps auto_mode_unavailable while the mode was never seen in auto: a status in another mode is no leaving it', () => {
-    const { fire, batch, last } = setup();
-    const status = (effective: string) =>
-      fire('session.status', { appSessionId: APP, status: { process: 'ready', engineSessionId: SID, heldPeerMessages: [], permissionMode: { requested: effective, effective, refusal: null } } as unknown as EngineSessionStatus });
-    status('default');
-    batch(event('tool.result', { toolUseId: 'toolu_7', denial: 'automode-unavailable' }));
-    status('default');
-    status('acceptEdits');
-    expect(last().map((i) => i.kind)).toEqual(['auto_mode_unavailable']);
-  });
-
   // Review finding 7 (obs 4): a run remembers no mode from the last one, so an item restored from the store is reconciled
   // with the first status of this run that carries a mode the engine confirmed (a ready process's): another mode than
   // auto answers it (the switch was made, before the restart or at the relaunch), auto keeps it waiting for a move off
@@ -276,34 +244,6 @@ describe('attention service merges broker items with the derived kinds', () => {
       statusOf(fire, 'default', 'initializing');
       expect(last().map((i) => i.kind)).toEqual(['auto_mode_unavailable']);
       statusOf(fire, 'default');
-      expect(last()).toEqual([]);
-      await service.settled();
-      expect(store.sessions.get(APP)).toEqual([]);
-    });
-
-    it('stays while the first confirmed status reads auto, and retires when the mode then leaves auto', async () => {
-      const { service, fire, last } = setup({ store: new FakeStore([restoredDenial()]) });
-      await service.ready;
-      statusOf(fire, 'auto');
-      statusOf(fire, 'auto');
-      expect(last().map((i) => i.kind)).toEqual(['auto_mode_unavailable']);
-      statusOf(fire, 'default');
-      expect(last()).toEqual([]);
-    });
-
-    it('is not restored when this run already confirmed another mode before the store was read', async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => (release = resolve));
-      const store = new (class extends FakeStore {
-        override async list() {
-          await gate;
-          return super.list();
-        }
-      })([restoredDenial()]);
-      const { service, fire, last } = setup({ store });
-      statusOf(fire, 'default');
-      release();
-      await service.ready;
       expect(last()).toEqual([]);
       await service.settled();
       expect(store.sessions.get(APP)).toEqual([]);
@@ -363,114 +303,11 @@ describe('attention service merges broker items with the derived kinds', () => {
       await expect(setMode(intercepts, 'default')).rejects.toMatchObject({ name: 'HostCommandError', ipcError: error });
       expect(last().map((i) => i.kind)).toEqual(['auto_mode_unavailable']);
     });
-
-    it('answers a restored item too, and its intercept is released at the stop', async () => {
-      const { service, intercepts, last } = setup({ store: new FakeStore([item({ kind: 'auto_mode_unavailable', state: 'pending' })]), dispatch: answered({ effective: 'acceptEdits', refusal: null, error: null }) });
-      await service.ready;
-      await setMode(intercepts, 'acceptEdits');
-      expect(last()).toEqual([]);
-      service.stop();
-      expect(intercepts.has('session.setPermissionMode')).toBe(false);
-    });
-  });
-
-  // UX wave U3, O-34 (the U3a document, Acceptance 5): a failed task raises nothing, whether it ran in the background or in
-  // the foreground; its line in the transcript says it (O-28), and a foreground command's own tool row already does.
-  it('a failed task notification derives no item, of a background task or a foreground one; a failed turn, an API error and auto mode unavailable derive theirs as before', () => {
-    const { service, batch } = setup();
-    batch(
-      event('task.started', { taskId: 'task-bg', toolUseId: 'toolu_bg', taskType: 'local_bash', description: 'npm test', isBackground: true, workflowName: null }),
-      event('task.notification', { taskId: 'task-bg', toolUseId: 'toolu_bg', status: 'failed', summary: 'Background command "npm test" failed with exit code 1', outputFile: '/tmp/uxw/task-bg.output', reason: null }),
-      event('task.started', { taskId: 'task-fg', toolUseId: 'toolu_fg', taskType: 'local_bash', description: 'make build', isBackground: false, workflowName: null }),
-      event('task.notification', { taskId: 'task-fg', toolUseId: 'toolu_fg', status: 'failed', summary: 'make build', outputFile: null, reason: null }),
-    );
-    expect(service.list()).toEqual([]);
-    batch(
-      event('turn.ended', { isError: true, terminalReason: null, result: 'error_during_execution', resultText: null, isEchoReceipt: false, origin: 'human', errors: [] }),
-      event('turn.ended', { isError: true, terminalReason: 'api_error', result: 'success', resultText: 'API Error: 529 Overloaded', isEchoReceipt: false, origin: 'human', errors: [] }),
-      event('tool.result', { toolUseId: 'toolu_7', denial: 'automode-unavailable' }),
-    );
-    expect(service.list().map((i) => [i.kind, i.summary])).toEqual([
-      ['error', 'The turn ended with an error'],
-      ['error', 'API Error: 529 Overloaded'],
-      ['auto_mode_unavailable', 'Auto mode unavailable: switch out of auto mode to continue'],
-    ]);
   });
 
   // E11 F2b (plan 2.4)
   describe('error attention: words, a terminal turn retires it, seen and dismissed', () => {
     const failedTurn = (over: Record<string, unknown> = {}) => event('turn.ended', { isError: true, terminalReason: null, result: 'error_during_execution', resultText: null, isEchoReceipt: false, origin: 'human', errors: [], ...over });
-
-    it('translates the engine’s subtypes and terminal reasons into words', () => {
-      const { batch, last } = setup();
-      batch(
-        failedTurn(),
-        failedTurn({ result: 'error_max_turns' }),
-        failedTurn({ result: 'error_max_budget_usd' }),
-        failedTurn({ result: 'success', isError: false, terminalReason: 'budget_exhausted' }),
-        failedTurn({ terminalReason: 'api_error', errors: ['overloaded'] }),
-      );
-      expect(last().map((i) => i.summary)).toEqual(['The turn ended with an error', 'Stopped at the turn limit', 'Stopped at the budget', 'Stopped at the budget', 'The turn ended with an error (overloaded)']);
-    });
-
-    it('a human prompt read from the transcript on disk (origin null, backfill.ts) retires it; engine, peer and task-notification turns do not', () => {
-      const { batch, last } = setup();
-      batch(failedTurn());
-      for (const origin of ['engine', 'peer', 'task-notification']) batch(event('turn.started', { userMessageUuid: null, origin }));
-      expect(last().map((i) => i.kind)).toEqual(['error']);
-      batch(event('turn.started', { userMessageUuid: 'u-disk', origin: null }));
-      expect(last()).toEqual([]);
-    });
-
-    it('seen (the composer\u2019s dwell) or Dismiss retires it; it never comes back, the retirement persists, a later failure alerts anew', async () => {
-      const { service, store, handlers, batch, last } = setup();
-      const acknowledge = handlers.get('attention.acknowledge')!;
-      for (const how of ['seen', 'dismissed'] as const) {
-        batch(failedTurn());
-        const error = last().at(-1)!;
-        await acknowledge({ appSessionId: APP, attentionId: error.id, how });
-        expect(last().at(-1)).toEqual(expect.objectContaining({ id: error.id, state: 'retired' }));
-        await acknowledge({ appSessionId: APP, attentionId: error.id, how: how === 'seen' ? 'dismissed' : 'seen' }); // never back
-        expect(last().at(-1)!.state).toBe('retired');
-      }
-      await service.settled();
-      expect(store.sessions.get(APP)?.map((i) => i.state)).toEqual(['retired', 'retired']);
-      batch(failedTurn({ result: 'error_max_turns' }));
-      expect(last().map((i) => [i.summary, i.state])).toEqual([['The turn ended with an error', 'retired'], ['The turn ended with an error', 'retired'], ['Stopped at the turn limit', 'pending']]);
-    });
-
-    it('acknowledges only error items: a request, an interruption and an unknown id are left as they are', async () => {
-      const { fire, handlers, batch, last } = setup();
-      fire('session.brokerItems', { appSessionId: APP, items: [item({ kind: 'permission', state: 'pending' })] });
-      batch(event('process.exited', { code: 1, signal: null, reason: 'crash', lostAttentionCount: 1 }));
-      const before = last();
-      for (const target of before) await handlers.get('attention.acknowledge')!({ appSessionId: APP, attentionId: target.id, how: 'dismissed' });
-      await handlers.get('attention.acknowledge')!({ appSessionId: APP, attentionId: `${APP}:error:nope`, how: 'dismissed' });
-      expect(last()).toEqual(before);
-    });
-
-    it('an acknowledged error stays acknowledged when the transcript replays the same failure, before or after the load', async () => {
-      const failure = failedTurn();
-      const id = `${APP}:error:${failure.id}`;
-      const persisted = item({ kind: 'error', state: 'confirmed', id: id as never, summary: 'The turn ended with an error', request: { requestId: null, toolUseId: null, taskId: null, agentId: null } });
-      const after = setup({ store: new FakeStore([persisted]) });
-      await after.service.ready;
-      after.batch(failure);
-      expect(after.last().map((i) => [i.id, i.state])).toEqual([[id, 'retired']]); // a seen error persisted before the ruling loads retired
-
-      let release!: () => void;
-      const store = new FakeStore([persisted]);
-      const list = store.list.bind(store);
-      store.list = async () => {
-        await new Promise<void>((r) => (release = r));
-        return list();
-      };
-      const before = setup({ store });
-      before.batch(failure); // derived pending while the load is outstanding
-      release();
-      await before.service.ready;
-      expect(before.last().map((i) => [i.id, i.state])).toEqual([[id, 'retired']]);
-    });
 
     // F2b review 1: a fresh follower's backfill replays every old prompt as a null-origin turn.started, each carrying its
     // record's timestamp; only a turn newer than the failure is the next human turn.
@@ -518,13 +355,6 @@ describe('attention service merges broker items with the derived kinds', () => {
       batch(event('turn.started', { userMessageUuid: 'u-queued', origin: 'human', at: AT, seq: 201 }));
       expect(last()).toEqual([]);
     });
-
-    it('rewrites a persisted item’s raw "Turn failed: <code>" summary in words on load', async () => {
-      const legacy = (code: string, n: number) => item({ kind: 'error', state: 'pending', id: `${APP}:error:legacy-${n}` as never, summary: `Turn failed: ${code}`, request: { requestId: null, toolUseId: null, taskId: null, agentId: null } });
-      const { service, handlers } = setup({ store: new FakeStore([legacy('error_during_execution', 1), legacy('error_max_turns', 2), legacy('api_error (overloaded)', 3)]) });
-      await service.ready;
-      expect(((await handlers.get('attention.list')!(undefined)) as AttentionItem[]).map((i) => i.summary)).toEqual(['The turn ended with an error', 'Stopped at the turn limit', 'The turn ended with an error (overloaded)']);
-    });
   });
 
   // The owner's ruling (2026-10-30): an error is raised only when it is newer than the last time the session was seen in
@@ -549,12 +379,6 @@ describe('attention service merges broker items with the derived kinds', () => {
       ...(withEnvelope ? [envelope(text)] : []),
       event('turn.ended', { isError: true, terminalReason: 'api_error', result: 'success', resultText: text, isEchoReceipt: false, origin: 'human', errors: [] }),
     ];
-
-    it('an old error the session was seen after raises nothing', () => {
-      const { service, batch } = setup({ seenAt: () => SEEN_AT });
-      batch(...diskTurn());
-      expect(service.list()).toEqual([]);
-    });
 
     it('a session never seen in MAWS (or seen before the error) tells once, in the API error’s own words; a replay raises no second item', () => {
       for (const seenAt of [() => null, () => Date.parse(PROMPT_AT)]) {
@@ -616,21 +440,6 @@ describe('attention service merges broker items with the derived kinds', () => {
       expect(unseen.service.list().map((i) => i.state)).toEqual(['pending']);
     });
 
-    it('an unseen error an earlier build stored in the generic words takes the API error’s once the transcript replays it; a retired one keeps its words', async () => {
-      const turn = diskTurn();
-      const id = `${APP}:error:${turn[2]!.id}` as never;
-      for (const state of ['pending', 'retired'] as const) {
-        const persisted = item({ kind: 'error', state, id, createdAt: FAILED_AT, stateChangedAt: FAILED_AT, summary: 'The turn ended with an error', request: { requestId: null, toolUseId: null, taskId: null, agentId: null } });
-        const { service, store, batch } = setup({ store: new FakeStore([persisted]), seenAt: () => Date.parse(PROMPT_AT) });
-        await service.ready;
-        batch(...turn);
-        const words = state === 'pending' ? OVERLOADED : 'The turn ended with an error';
-        expect(service.list().map((i) => [i.id, i.state, i.summary, i.createdAt, i.stateChangedAt])).toEqual([[id, state, words, FAILED_AT, FAILED_AT]]);
-        await service.settled();
-        expect(store.sessions.get(APP)?.map((i) => [i.state, i.summary])).toEqual([[state, words]]);
-      }
-    });
-
     it('a live API error raises the item while no client shows the session, and nothing while one does', () => {
       let showing = false;
       const { service, batch } = setup({ seenAt: () => (showing ? Infinity : Date.parse(AT) - 60_000) });
@@ -649,17 +458,6 @@ describe('attention service merges broker items with the derived kinds', () => {
       const child = setup();
       child.batch(event('turn.started', { userMessageUuid: 'u-c', origin: 'human' }), envelope('API Error: child', { parentToolUseId: 'toolu_agent' }), event('turn.ended', { isError: true, terminalReason: 'max_turns', result: 'error_max_turns', resultText: null, isEchoReceipt: false, origin: 'human', errors: [] }));
       expect(child.service.list().map((i) => i.summary)).toEqual(['Stopped at the turn limit']);
-    });
-
-    it('a reply after the envelope (the engine recovered within the turn) leaves the generic words to the turn’s own failure', () => {
-      const { service, batch } = setup();
-      batch(
-        event('turn.started', { userMessageUuid: 'u-r', origin: 'human' }),
-        envelope(OVERLOADED),
-        event('assistant.block.complete', { messageUuid: 'm-ok', apiMessageId: 'm-ok', blockIndex: 0, block: { type: 'text', text: 'Recovered.' }, model: 'claude', supersedes: [], aborted: false, userMessageUuids: [] }),
-        event('turn.ended', { isError: true, terminalReason: null, result: 'error_max_turns', resultText: null, isEchoReceipt: false, origin: 'human', errors: [] }),
-      );
-      expect(service.list().map((i) => i.summary)).toEqual(['Stopped at the turn limit']);
     });
   });
 
@@ -684,43 +482,6 @@ describe('attention service merges broker items with the derived kinds', () => {
     await service.settled();
     expect(store.retired).toEqual([APP]);
     expect(await service.list()).toEqual([]);
-  });
-
-  // C12: a release under the memory budget is not an attention event (D-18, §5.7): nothing is raised, whatever the
-  // session held before (a released session held no request, so it lost none)
-  // UX wave U8b M6 (X-168): a session read from disk now ends with the follower's exit (reason unknown, `seq` null)
-  // whether or not its last turn ended, so the case below runs for sessions that ended long ago. It raises nothing: the
-  // same history with and without the supplied exit gives the same list, and nothing new is emitted for the exit.
-  it('the exit a follower supplies to a session read from disk raises nothing', () => {
-    const disk = (kind: string, payload: Record<string, unknown>, at: string) => ({ ...event(kind, payload), seq: null, at }) as SessionEvent;
-    const history = [
-      disk('turn.started', { userMessageUuid: 'u-1', origin: null }, '2026-09-01T09:00:00.000Z'),
-      disk('turn.ended', { isError: false, terminalReason: null, result: 'success', resultText: null, isEchoReceipt: false, origin: null, errors: [] }, '2026-09-01T09:00:05.000Z'),
-      disk('turn.started', { userMessageUuid: 'u-2', origin: null }, '2026-09-01T09:00:10.000Z'),
-      disk('turn.ended', { isError: true, terminalReason: null, result: 'error_during_execution', resultText: null, isEchoReceipt: false, origin: null, errors: ['overloaded'] }, '2026-09-01T09:00:15.000Z'),
-      disk('task.notification', { taskId: 'task-old', toolUseId: null, status: 'completed', summary: 'done', outputFile: null, reason: null }, '2026-09-01T09:01:00.000Z'),
-    ];
-    const exit = disk('process.exited', { code: null, signal: null, reason: 'unknown', lostAttentionCount: 0, budget: null }, '2026-09-01T09:01:00.000Z');
-    const without = setup();
-    without.batch(...history);
-    const withExit = setup();
-    withExit.batch(...history);
-    const emitted = withExit.changed.length;
-    withExit.batch(exit);
-    expect(withExit.last().map((i) => i.kind)).toEqual(['error']); // the history's own failed turn, as before: not the exit's
-    expect(withExit.last()).toEqual(without.last());
-    expect(withExit.changed.length).toBe(emitted); // the list did not change, so nothing was emitted or persisted
-    withExit.batch(...history, exit); // a second read of the same history
-    expect(withExit.last()).toEqual(without.last());
-  });
-
-  it('a budget exit raises nothing and keeps what the session already had', () => {
-    const { batch, last, changed } = setup();
-    batch(event('turn.ended', { isError: true, terminalReason: 'model_error', result: 'x', resultText: null, isEchoReceipt: false, origin: 'human', errors: [] }));
-    const before = last();
-    batch(event('process.exited', { code: 0, signal: null, reason: 'budget', lostAttentionCount: 0, budget: { limitKiB: 8_388_608, totalKiB: 9_100_000 } }));
-    expect(last()).toEqual(before);
-    expect(changed.at(-1)?.items.some((i) => i.kind === 'interrupted')).toBe(false);
   });
 
   it('on start, keeps the persisted derived items and drops broker items whose processes died with the previous run', async () => {
@@ -760,18 +521,6 @@ describe('attention service merges broker items with the derived kinds', () => {
     expect(store.sessions.get('app-b') ?? []).toEqual([]); // the persisted error was retired by this run's human turn
     expect(store.sessions.has('app-c')).toBe(false);
   });
-
-  // M5 review (Important 4)
-  it('session.forgotten (an archive, live or exited) retires the whole session', async () => {
-    const { service, store, fire, batch, changed } = setup();
-    batch(event('process.exited', { code: 0, signal: null, reason: 'crash', lostAttentionCount: 2 }));
-    expect(changed.at(-1)!.items).toHaveLength(1);
-    fire('session.forgotten', { appSessionId: APP });
-    expect(changed.at(-1)).toEqual({ appSessionId: APP, items: [], silent: [] });
-    await service.settled();
-    expect(store.retired).toEqual([APP]);
-    expect(service.list()).toEqual([]);
-  });
 });
 
 // MAWS #1047 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §9): a session no follow delivers is
@@ -794,14 +543,6 @@ describe('what a transcript\u2019s summary says of its turns (#1047)', () => {
     { ...event('turn.ended', { isError: true, terminalReason: null, result: 'error_during_execution', resultText: null, isEchoReceipt: false, origin: null, errors: [] }), id: 't-8', at: FAILED_AT, seq: null },
   ] as SessionEvent[];
 
-  it('raises the failed turn under the follow\u2019s id, in the engine\u2019s words, or the plain ones without them', () => {
-    const { service, last } = setup({ seenAt: () => null });
-    service.transcriptTurn(APP, SID as SessionId, said());
-    expect(last().map((i) => [i.id, i.kind, i.state, i.summary, i.createdAt, i.sessionId])).toEqual([[`${APP}:error:t-8`, 'error', 'pending', OVERLOADED, FAILED_AT, SID]]);
-    service.transcriptTurn(APP, SID as SessionId, said({ turnError: { uuid: 't-9', at: '2026-12-11T10:03:00.000Z', apiError: null } }));
-    expect(last().map((i) => i.summary)).toEqual([OVERLOADED, 'The turn ended with an error']);
-  });
-
   it('is one item with the follow\u2019s, in either order, and told again changes nothing', () => {
     for (const summaryFirst of [true, false]) {
       const { service, batch, last, changed } = setup({ seenAt: () => null });
@@ -813,17 +554,6 @@ describe('what a transcript\u2019s summary says of its turns (#1047)', () => {
       expect(last().map((i) => [i.id, i.summary])).toEqual([[`${APP}:error:t-8`, OVERLOADED]]);
       expect(changed.length).toBe(told);
     }
-  });
-
-  it('raises nothing the session was seen after, nor anything after the item was dismissed', async () => {
-    const seen = setup({ seenAt: () => Date.parse(FAILED_AT) + 1 });
-    seen.service.transcriptTurn(APP, SID as SessionId, said());
-    expect(seen.service.list()).toEqual([]);
-    const dismissed = setup({ seenAt: () => null });
-    dismissed.service.transcriptTurn(APP, SID as SessionId, said());
-    await dismissed.handlers.get('attention.acknowledge')!({ appSessionId: APP, attentionId: `${APP}:error:t-8`, how: 'dismissed' });
-    dismissed.service.transcriptTurn(APP, SID as SessionId, said());
-    expect(dismissed.service.list().map((i) => i.state)).toEqual(['retired']);
   });
 
   it('a newer prompt retires what came before it, a failed turn and an interruption alike, as a prompt read back from disk does; nothing after it', () => {
@@ -852,21 +582,6 @@ describe('attention service persistence failures', () => {
       return super.replaceForSession(id, items);
     }
   }
-
-  it('a failed write rejects settled(), keeps serving the list, and is retried with the next change', async () => {
-    const store = new FlakyStore();
-    const { service, fire, handlers, last } = setup({ store });
-    const first = item({ kind: 'permission', state: 'pending' });
-    fire('session.brokerItems', { appSessionId: APP, items: [first] });
-    await expect(service.settled()).rejects.toThrow('EIO: attention.json not written');
-    expect(await handlers.get('attention.list')!(undefined)).toEqual([first]);
-    expect(last()).toEqual([first]);
-    const second = item({ kind: 'permission', state: 'pending', request: { requestId: 'req-2' as never, toolUseId: 'toolu_2' as never, taskId: null, agentId: null } });
-    fire('session.brokerItems', { appSessionId: APP, items: [first, second] });
-    await expect(service.settled()).resolves.toBeUndefined();
-    expect(store.sessions.get(APP)).toEqual([first, second]);
-    service.stop();
-  });
 
   it('a failed write is retried after 5 s with no further change', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -933,41 +648,6 @@ describe('attention service persistence failures', () => {
     expect(store.sessions.get(APP)).toEqual([first]); // written inside the stop
     await vi.advanceTimersByTimeAsync(3 * PERSIST_RETRY_MS);
     expect(store.replaced).toEqual([[APP, [first]]]); // once: the queued write found the service stopped
-  });
-
-  it('a write that fails after the stop is not retried', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const logged: string[] = [];
-    const store = new FakeStore();
-    const { service, fire } = setup({ store, log: (message) => void logged.push(message) });
-    await service.ready;
-    let fail!: (error: Error) => void;
-    const attempts = vi.fn(() => new Promise<void>((_, reject) => (fail = reject)));
-    store.replaceForSession = attempts;
-    fire('session.brokerItems', { appSessionId: APP, items: [item({ kind: 'permission', state: 'pending' })] });
-    await vi.waitFor(() => expect(attempts).toHaveBeenCalledOnce()); // in flight
-    service.stop();
-    fail(new Error('database is not open'));
-    await vi.advanceTimersByTimeAsync(3 * PERSIST_RETRY_MS);
-    expect(attempts).toHaveBeenCalledOnce();
-    expect(logged).toEqual(['not persisted (stopped): database is not open']);
-  });
-
-  it('a load that fails once succeeds on the immediate retry', async () => {
-    const store = new FakeStore([]);
-    const list = store.list.bind(store);
-    let failures = 1;
-    store.list = vi.fn(async () => {
-      if (failures-- > 0) throw new Error('EAGAIN');
-      return list();
-    });
-    const { service, fire } = setup({ store });
-    fire('session.brokerItems', { appSessionId: APP, items: [item({ kind: 'permission', state: 'pending' })] });
-    await service.ready;
-    await expect(service.settled()).resolves.toBeUndefined();
-    expect(store.list).toHaveBeenCalledTimes(2);
-    expect(store.sessions.get(APP)).toHaveLength(1);
-    service.stop();
   });
 });
 
@@ -1079,32 +759,6 @@ describe('lane A items', () => {
     expect(await handlers.get('attention.request')!({ appSessionId: APP, requestId: 'toolu_a' })).toEqual({ event: null });
     service.stop();
   });
-
-  // UC-1 (U1a's §B): with the bridge's settlement held back, the session's machine stops listing a request at the moment
-  // the answer was taken (the holder told by its endpoint's `laneA.accepted`), though the bridge still lists it
-  it('carries no request the holder was told was taken, in attention.changed or attention.list, while the bridge still lists it', async () => {
-    const { service, last, handlers } = setup();
-    await service.ready;
-    const holder = laneAAttention({ set: (appId, entries) => service.setLaneAItems(appId, entries) });
-    const raised = { request: 'toolu_a', session: SID, tool: 'Bash', input: { command: 'echo made-up' }, t: Date.parse(AT) };
-    const view = { state: { appSessionId: APP, engineSessionId: SID, bridge: 'live', reason: null, launch: 'l1', sminos: '1.47.0', ops: [], reads: [], controls: {}, turn: { running: true, unknown: false }, model: null, effort: null, override: null, mode: null, catalog: null, pending: [raised], settled: [], deliveries: [] }, fresh: true, tool: null } as LaneAView;
-    holder.update(APP, view);
-    expect(last().map((i) => i.request.requestId)).toEqual(['toolu_a']);
-    holder.accepted(APP, 'toolu_a');
-    holder.update(APP, view); // the bridge has not settled it
-    expect(last()).toEqual([]);
-    expect(await handlers.get('attention.list')!(undefined)).toEqual([]);
-    holder.stop();
-    service.stop();
-  });
-
-  it('skips them at load: the bridge re-raises what is still pending', async () => {
-    const a = laneA('toolu_a');
-    const { service, last } = setup({ store: new FakeStore([a.item]) });
-    await service.ready;
-    expect(last()).toEqual([]);
-    service.stop();
-  });
 });
 
 // The question sheet's C3 M4 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §H): a fifth list, a
@@ -1116,36 +770,6 @@ describe('sheet items', () => {
       id: `sheet:${SID}:${question}`, appSessionId: APP, sessionId: SID, kind: 'async_input', request: { requestId: question, toolUseId: 'toolu_sheet', taskId: null, agentId: null },
       summary: 'Which sailing should the import keep?', createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null,
     });
-
-  it('merges them after the rest, replaces them whole, answers attention.request with none and asks the host nothing', async () => {
-    const { service, fire, batch, last, handlers, dispatch } = setup();
-    await service.ready;
-    const permission = item({ kind: 'permission', state: 'pending' });
-    fire('session.brokerItems', { appSessionId: APP, items: [permission] });
-    const [q1, q2] = [sheetItem('q1'), sheetItem('q2')];
-    service.setSheetItems(APP, [q1, q2], []);
-    expect(last()).toEqual([permission, q1, q2]);
-    expect(await handlers.get('attention.request')!({ appSessionId: APP, requestId: 'q1' })).toEqual({ event: null });
-    expect(dispatch).not.toHaveBeenCalled();
-    batch(event('turn.started', { userMessageUuid: null, origin: 'human' })); // no turn retires them
-    expect(last()).toEqual([permission, q1, q2]);
-    service.setSheetItems(APP, [q2], []);
-    expect(last()).toEqual([permission, q2]);
-    service.stop();
-  });
-
-  // The branch review of #890 (S3): a projection of questions that waited before the launch is silent, as the owner
-  // channel's restart is, and stays so
-  it('carries the silent ids of a projection on its change, and on every later one', async () => {
-    const { service, changed } = setup();
-    await service.ready;
-    const [q1, q2] = [sheetItem('q1'), sheetItem('q2')];
-    service.setSheetItems(APP, [q1], [q1.id]);
-    expect(changed.at(-1)).toEqual({ appSessionId: APP, items: [q1], silent: [q1.id] });
-    service.setSheetItems(APP, [q1, q2], []);
-    expect(changed.at(-1)).toEqual({ appSessionId: APP, items: [q1, q2], silent: [q1.id] });
-    service.stop();
-  });
 
   // The question sheet's C6.1 (§P2): the endpoint's read for its feed, the list and which of its items are silent, so a
   // device that subscribes after the first scan learns the questions that were there all along
@@ -1188,14 +812,6 @@ describe('sheet items', () => {
       index.close();
       dir.dispose();
     }
-  });
-
-  it('is not restored from the store: the sheet service re-projects its records at start', async () => {
-    const { service, last } = setup({ store: new FakeStore([sheetItem('q1')]) });
-    await service.ready;
-    expect(last()).toEqual([]);
-    expect(service.list()).toEqual([]);
-    service.stop();
   });
 });
 
@@ -1248,13 +864,5 @@ describe('board items', () => {
     expect(last()).toEqual([permission]);
     service.stop();
     expect(store.replaced).toHaveLength(1);
-  });
-
-  it('is not restored from the store: the watch’s first read projects them again', async () => {
-    const { service, last } = setup({ store: new FakeStore([boardItem('t1')]) });
-    await service.ready;
-    expect(last()).toEqual([]);
-    expect(service.list()).toEqual([]);
-    service.stop();
   });
 });

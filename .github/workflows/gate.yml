@@ -117,24 +117,22 @@ env:
   # every runner (chromiumSandbox). sheet-page and fleet-web drive Playwright's own Chromium as desk-web does, and no
   # Electron.
   POOL_E2E: desk-web sheet-page fleet-web
-  # The groups that render documents through LibreOffice (P3-B's DOCX-to-PDF case, P3-C's render-and-compare).
-  LIBREOFFICE_E2E: document presentations
-  # Poppler CLI users, derived from the specs and their imports by poppler-dependencies.test.mjs.
-  # Keep live/scale users here too: if their placement changes, they still exercise the same PDF path.
-  POPPLER_E2E: dashboard design design-live design-scale presentations
+  # The groups that render documents through LibreOffice (P3-C's render-and-compare).
+  LIBREOFFICE_E2E: presentations
+  # The groups whose specs call Poppler's CLI, the measured ones too: a spec that starts to call it puts its group here.
+  POPPLER_E2E: dashboard design design-scale presentations
   # The paid live groups, each one spec that skips itself unless its run flag is `1` (MAWS_LIBRARY_LIVE for library-live,
   # MAWS_LIVE_DOCUMENT for document-live and document-provisional-live (P4-A2, the edit seen as it is written on the installed
   # engine), MAWS_LIVE for the rest (presentations-provisional-live among them: P4-A2 G2, a slide's publish seen as it is
-  # written); design-live and dashboard-live set theirs in their package scripts) and caps its own spend. A `Live: yes`
-  # run sets the flags on the e2e job and takes these groups
-  # alone, since `default`'s bare `pnpm e2e` collects every one of their specs; any other run refuses them, since
-  # design-live and dashboard-live would spend under their scripts' own flag (Decision Log 75). tool-time-heavy-live
+  # written)) and caps its own spend. A `Live: yes` run sets the flags on the e2e job and takes these groups alone, since
+  # `default`'s bare `pnpm e2e` collects every one of their specs; any other run refuses them, since a group whose script
+  # sets its own flag would spend and the rest would build and skip (Decision Log 75). tool-time-heavy-live
   # (P4-A2, X34) is the tool-time guard's heavy-case fixture, a vitest file of the `live` project that sets MAWS_LIVE in
   # its script and spends nothing; LIVE_GUARD_E2E adds it to every live run, so every gate that runs the live specs holds
   # the heaviest known cases under the guard's bound.
   # The core app-level live runs, by hand on the owner's MacBook until no engine ran there (P5 Decision Log 29), keep their
-  # specs' own flags: available-live MAWS_P2A_LIVE, plugins-library-live and plugins-live MAWS_E8_LIVE, p1-live
-  # MAWS_P1_LIVE, tools-live MAWS_E1_LIVE, agents-live MAWS_C8B_LIVE. Each script names its cap, and, where
+  # specs' own flags: plugins-live MAWS_E8_LIVE, p1-live MAWS_P1_LIVE, tools-live MAWS_E1_LIVE,
+  # agents-live MAWS_C8B_LIVE. Each script names its cap, and, where
   # its spec reads test/support/engine-pin, the installer's ~/.local/bin/claude as MAWS_E2E_ENGINE_BIN, so every group runs
   # the engine a fresh install of MAWS finds (the one the others resolve themselves), never the fixtures' retained pin.
   # Their own logs go under test-results/, which --evidence uploads. agents-live builds out/ with the renderer's
@@ -147,7 +145,7 @@ env:
   # (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md): the app built from the head, driven by Playwright's
   # Electron over a scratch with the plugins installed, its sessions MAWS's own, skipped unless MAWS_LIVE is 1, its spend
   # under the run's own cap through a model stand-in, its evidence under test-results/board-app-live.
-  LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live design-systems-live design-live dashboard-live available-live plugins-library-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live board-live board-app-live
+  LIVE_E2E: library-live document-live document-provisional-live presentations-live presentations-provisional-live plugins-live p1-live tools-live agents-live ask-interrupt-live tool-time-heavy-live board-live board-app-live
   LIVE_GUARD_E2E: tool-time-heavy-live
   # The live groups a run that is not live may take: run with no run flag they call no model. board-live's dry run
   # (BOARD_LIVE_DRY=1, which the e2e job's env sets for its group) does everything the live run does but start a session, and its
@@ -163,13 +161,10 @@ env:
   # command, so the build's own load never lands in what it measures; the job timeout adds each guard's 15 minutes to
   # the usual 30. tool-time-heavy-live (P4-A2, X34) holds
   # per-call bounds too: its 24-board design's create and publish ran 463 to 727 ms at a load of 18 to 25 on the MacBook,
-  # and one of them passed the 1,000 ms bound at a load of about 75. document-scale-repeat (P4-R6) repeats row 5's first
-  # batch after a read in one launch, recorded with no bound, so its strays are counted and named in the same posture.
+  # and one of them passed the 1,000 ms bound at a load of about 75.
   # dashboard-scale and design-scale admit any trial started below a load of 10, looser than their bounds hold:
   # dashboard-scale's replace row read 432 ms against its 500 at a load under 3, and beside foreign load at 5 to 6 its
   # replace read 510 and its cold open 1,299 against 1,000 (p4-r6-func, 2026-10-21; 634 relaunched quiet).
-  # presentations-drag (P4-B2 M0) is the deck drag's fast group: no-agent control trials alternating with agent trials
-  # that republish through the host, the class-1 drag case under MAWS_PRESENTATIONS_PERF=1.
   # local-latency-daemon (P5 O2 M7; P5 O1, OX7) is the local path's latency bench: a stub-engine session's delta to frame
   # and command round trip on the daemon shape, `mawsd`'s relay on the measured path, held to the baseline
   # test/support/local-latency.ts records from three runs on the mini in detached mode, and OX7's budget over it.
@@ -182,17 +177,7 @@ env:
   # O2's M9, mawsd and the engine host's physical footprint and CPU holding one kept idle session over 600 s, held to the
   # bound test/support/daemon-idle.ts derives from the detached supervisor's recorded baseline (P5 O15 M1: re-derived
   # only from a checkout that still has that supervisor, which the file names).
-  # daemon-idle-floor (P5 Decision Logs 54 and 57), the same spec's other case, is the bare Electron runtime's footprint
-  # as Node, the share of mawsd's footprint that is the runtime's: a diagnostic, outside the bound.
-  # daemon-idle-mawsd (P5 O2 M5, Decision Log 57's early check), the spec's third case, is mawsd alone, idle with no hosts
-  # and no app: its footprint beside what the combined bound leaves it once the engine host's baseline is counted.
-  # daemon-idle-enrolled (P5 O10 M10, Decision Log 114), the spec's fourth case, is the increment an enrolled endpoint
-  # adds to the daemon shape: the same scene's window unenrolled, then with its mawsd enrolled and listed in an org on
-  # desk-hub's local runner (wrangler dev on loopback), recorded without a bound; about 27 minutes, two windows.
-  # daemon-idle-spine (P5 O3-C M5), the spec's sixth case, is the spine alone, what O3-D moves into mawsd: the built
-  # services entry composing it over a profile-sized fixture with no host and no client, read idle while loaded and after
-  # its data is released, recorded without a bound; about 20 minutes, two windows, within a measured build's 60.
-  # daemon-idle-session-host (P5 O16 M6), the spec's ninth case, is one session host's own cost: the daemon shape's scene
+  # daemon-idle-session-host (P5 O16 M6), in the same spec, is one session host's own cost: the daemon shape's scene
   # with its session on the stub engine under a real session host, the host's footprint read over 300 s and held to its
   # own 4 MiB bound (test/support/daemon-idle.ts), outside the two-process bound; about 7 minutes past the build.
   # prestart-latency (ticket 851, M5; docs/doperpowers/plans/2026-11-24-prestart-engine.md, D14 (a)) is the prestart's
@@ -200,8 +185,8 @@ env:
   # path today) and flag-on (the engine prestarted at the first keystroke) in alternating order, 3 s of typing each, the
   # Send-to-first-row medians reported and flag-on's held at least 1.5 s below flag-off's, one engine start per Send.
   # prestart-engine (D14 (b)) is its acceptance on the pinned engine (provisioned below, as for discover) with three
-  # 200 ms SessionStart hooks, against the loopback Messages stand-in: the same runs, both medians reported, no bound,
-  # nothing spent. Both run in the foreground: the paint is read through a frame a covered window never draws.
+  # 200 ms SessionStart hooks, against the loopback Messages stand-in: one launch, no timing read, nothing spent. Both run
+  # in the foreground: a covered window never draws the frame the paint is read through.
   # prestart-engine also runs what a release costs (perf-under-load M16, e2e/release-cost.spec.ts): the same engine and
   # stand-in, resumed after the idle release at 1 MB and 100 MB, five times each, recorded with no bound in
   # test-results/release-cost.json (about 10 more minutes).
@@ -210,13 +195,13 @@ env:
   # recorded with no bound, the -ab groups comparing the base build, this tree and the base again in one job
   # (PEER_NAMED_E2E below); load-diag (MAWS_LOAD_DIAG) replays the scene's diagnostics. All read in the bounds' posture.
   # A group with a timing bound turns its timed cases on with a switch, MAWS_<name>_PERF or MAWS_<name>_SCALE set to 1 in
-  # its package script, each such spec skipping without it or asserting its bounds only under it (presentations-drag's
-  # one class-1 trial in e2e:presentations logs its p95), and is on this list: ci-kit's VM contract above rests on it.
-  MEASURED_E2E: artifacts-perf daemon-idle daemon-idle-floor daemon-idle-mawsd daemon-idle-enrolled daemon-idle-spine daemon-idle-mawsd-spine daemon-idle-render daemon-idle-session-host dashboard-scale design-scale document-scale document-scale-repeat local-latency-daemon prestart-engine prestart-latency presentations-drag presentations-scale remote-latency tool-time-heavy-live load load-stress load-ab load-ab-idle load-ab-stream load-diag
+  # its package script, each such spec skipping without it or asserting its bounds only under it, and is on this list:
+  # ci-kit's VM contract above rests on it.
+  MEASURED_E2E: artifacts-perf daemon-idle daemon-idle-render daemon-idle-session-host dashboard-scale design-scale document-scale local-latency-daemon prestart-engine prestart-latency presentations-scale remote-latency tool-time-heavy-live load load-stress load-ab load-ab-idle load-ab-stream load-diag
   # A group whose own run needs more than its class's minutes (30; a measured group's 45, or 60 when its script builds
   # out/): name=minutes, before the Mac wait is added (gate-plan.mjs); the plan refuses an entry that is not a positive
-  # whole number of minutes for a group with a package script. p1-live runs every sitting in one invocation (S3, S6's twenty resumes, A-47, S2's three cases): about 5 minutes at
-  # E11's pace, but its waits run to minutes each (a turn's 5, a terminal's 3), which a slow engine stretches past 30.
+  # whole number of minutes for a group with a package script. p1-live runs both its sittings in one invocation (S3's
+  # four cases and S2(b)): its waits run to minutes each (a turn's 5), which a slow engine stretches past 30.
   # daemon-idle-render (P5 O17 M7) runs three cases once M7's engine host lists host.browserWork: the render seam's, the
   # browser warm to idle and the four kept sessions, each a scene, a 120 s settle and a 600 s window (about 13 minutes,
   # the spec's 20-minute case bound), so about 40 with its scenes, which its build and two settle guards outgrow in 60.
@@ -275,7 +260,7 @@ env:
   # reaches the latency-budget helpers or enables a PERF/SCALE switch; artifacts' measured case stays skipped.
   # terminal stays held; design stays host-only.
   # default (CI-opt, 2026-11-13): it restores e2e-build's plain out/ in the guest (the plan's variantOf); its own specs
-  # are the same wherever it runs, since the derivation reads only the run's group names (gate-plan.test.mjs).
+  # are the same wherever it runs, since the derivation reads only the run's group names.
   MAC_VM_E2E: >-
     document-app widgets to-human transcript panel c7 code scm library document settings tools dashboard side presentations
     deliverables browser browser-comment browser-import agents c12 available design-systems browser-chrome
@@ -343,7 +328,7 @@ env:
   # 40812578726 (9 passed, 1 flaky at lane-a.spec.ts:129, green on its retry) and 40814382935 (10 passed), each against
   # the `Lane: no-hosted` baseline 40831064338 on the same tree (10 passed, on ci-kit-mac-ec2). The flake was begin()
   # waiting expect's default 5 s for the main window after launchMaws, short of a fresh hosted Mac's first launch; it
-  # now waits 60 s, as c12-prerun does.
+  # now waits 60 s.
   # remote (P5 O7 M2, CI-opt): 3/3 green under `Lane: hosted` at master 3adf9c979 (tree aaf2effe6) in runs
   # 41231090341 (#410's merge gate), 41233011088 and 41233011061 (1 passed each), against the `Lane: no-hosted`
   # baseline 41233011649 on the same tree (1 passed, on ci-kit-mac-ec2).
@@ -962,7 +947,6 @@ jobs:
       MAWS_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_LIBRARY_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_LIVE_DOCUMENT: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
-      MAWS_P2A_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_E8_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_P1_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}
       MAWS_E1_LIVE: ${{ needs.plan.outputs.live == 'true' && '1' || '' }}

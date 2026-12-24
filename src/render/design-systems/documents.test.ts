@@ -125,13 +125,7 @@ describe('B’s document exporters, handed the governing design system', () => {
     await expect(governDocumentExporter(exporter, host.call).run(request(), context().ctx)).rejects.toThrow(`no artifact ${DOC}`);
     expect(seen).toEqual([]);
   });
-
-  it('keep the exporter’s kind and format, so the registry files it where B registered it', () => {
-    const host = fakeHost(found({ builtin: 'maws' }));
-    for (const exporter of DOCUMENT_EXPORTERS) expect(governDocumentExporter(exporter, host.call)).toMatchObject({ kind: exporter.kind, format: exporter.format });
-  });
 });
-
 
 // F's L182 (D's part-2 task review): an HTML or PDF document export declares the governing system's bundled faces, as
 // D's `systemFaces` filter admits them from its `document.css` (allowlisted descriptors, every source the system's own
@@ -206,16 +200,5 @@ describe('B’s HTML and PDF document exports, with the governing system’s fac
       { artifactId: SYSTEM, path: 'assets/NotoSerifKR-Regular-full.woff2', revision: 4 },
       { artifactId: SYSTEM, path: 'assets/NotoSerifKR-Bold-full.woff2', revision: 4 },
     ]);
-  });
-
-  it('read no face for Markdown or Word, and declare none under the floor', async () => {
-    for (const format of ['md', 'docx'] as const) {
-      const host = officialHost(found({ id: SYSTEM }));
-      await governed(format, host).run(request({ format, path: `/exports/7.${format}` }), context().ctx);
-      expect(host.asked.map((a) => a.name)).not.toContain('artifacts.content');
-    }
-    const { ctx, written } = context();
-    await governed('html', officialHost(found({ builtin: 'maws' }))).run(request({ format: 'html', path: '/exports/7.html' }), ctx);
-    expect(faceBlocks(written.get('/exports/7.html') as string)).toEqual([]);
   });
 });

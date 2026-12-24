@@ -79,16 +79,6 @@ export const timingQuestion = (n: number): Stored =>
       { label: 'Dashboard', preview: MOCKUPS.dashboard, previewFormat: 'html' },
     ],
   });
-/** A question whose previews are Markdown alone, which keeps the two columns from 560 px. */
-export const markdownQuestion = (n: number): Stored =>
-  stored(n, {
-    header: 'Wording',
-    question: 'Which wording should the banner use?',
-    options: [
-      { label: 'Short', recommended: true, preview: 'Saved.' },
-      { label: 'Long', preview: 'Your changes were saved a moment ago.' },
-    ],
-  });
 
 /** A question of plain options whose context is long, to stand below a preview and scroll it away. */
 export const longQuestion = (n: number): Stored =>

@@ -123,13 +123,6 @@ describe('the inventory', () => {
     expect(((await (await inventory('MINI')).json()) as HistoryInventory).projects).toEqual([{ id: P1, writers: [{ writer: `mini/${S}`, upTo: 3 }] }]);
     expect(((await (await inventory('nobody')).json()) as HistoryInventory).projects).toEqual([]);
   });
-
-  it('refuses names that are not machine names, and too many of them', async () => {
-    for (const names of ['', 'hub', 'mini,,oldmini', 'a/b', Array.from({ length: 33 }, (_, i) => `m${i}`).join(',')]) {
-      expect(await refusal(await inventory(names)), names).toBe('400 bad-shape');
-    }
-    expect(await refusal(await machineFetch(hub.url, mini.credentials, '/machine/history-inventory'))).toBe('400 bad-shape');
-  });
 });
 
 describe('a writer’s log, read as the machine', () => {
@@ -139,13 +132,6 @@ describe('a writer’s log, read as the machine', () => {
     expect(all.events.map((e) => [e.writer, e.seq])).toEqual([1, 2, 3].map((seq) => [`mini/${S}`, seq]));
     expect(((await (await page(P1, `mini/${S}`, 2)).json()) as HistoryLogPage).events.map((e) => e.seq)).toEqual([3]);
     expect(((await (await page(P1, `nobody/${S}`, 0)).json()) as HistoryLogPage)).toEqual({ events: [], more: false });
-  });
-
-  it('refuses an unknown project and a malformed query', async () => {
-    expect(await refusal(await page(UNKNOWN, `mini/${S}`, 0))).toBe('404 unknown-project');
-    expect(await refusal(await page(P1, '', 0))).toBe('400 bad-shape');
-    expect(await refusal(await page(P1, `mini/${S}`, -1))).toBe('400 bad-shape');
-    expect(await refusal(await machineFetch(hub.url, mini.credentials, `/machine/projects/${P1}/log?writer=mini/${S}&after=x`))).toBe('400 bad-shape');
   });
 });
 

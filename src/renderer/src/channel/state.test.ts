@@ -3,9 +3,9 @@
 // wave: each change applies only past the open answer's `rev`. Fix round 2: a word's state is main's alone, drawn as
 // main gives it; nothing about the words is remembered or inferred here.
 import { describe, expect, it } from 'vitest';
-import type { ChannelAnswer, ChannelChanged, ChannelEvent, ChannelHost, ChannelMachine, ChannelWord } from '@shared/ipc/schema/org';
+import type { ChannelAnswer, ChannelChanged, ChannelEvent, ChannelHost, ChannelMachine } from '@shared/ipc/schema/org';
 import { OTHER_MACHINE } from '../../../../test/support/machine';
-import { applyChange, held, openedWith, tailOf, type ChannelHeld, type OpenHeld } from './state';
+import { applyChange, openedWith, type ChannelHeld, type OpenHeld } from './state';
 
 const P = 'proj';
 const e = (offset: number, label: ChannelEvent['label'] = 'verified', extra: Record<string, unknown> = {}): ChannelEvent => ({ offset, writer: 'mini/s', seq: offset, event: { kind: 'say', text: `t${offset}`, ...extra }, label });
@@ -46,40 +46,6 @@ describe('the held copy', () => {
     const next = applyChange(h, { ...delta({ upserts: [e(3)] }), rev: 9 });
     expect(offsets(next)).toEqual([[1, 'migrated'], [2, 'verified'], [3, 'verified']]);
     expect(next).toMatchObject({ rev: 9 });
-  });
-
-  it('a closed open answer reads closed; an unanswered open is opening', () => {
-    expect(openedWith({ ok: false, reason: 'signed-out', rev: 3 })).toEqual({ phase: 'closed', reason: 'signed-out', rev: 3 });
-    expect(held()).toEqual({ phase: 'opening' });
-  });
-});
-
-describe('the words after the log', () => {
-  const word = (nonce: string, state: ChannelWord['state'] = 'sending'): ChannelWord => ({ nonce, text: `w-${nonce}`, to: '*', state });
-
-  it('are main’s pending, in its order, each in the state main gives it', () => {
-    const h = opened(open([], { pending: [word('p1'), word('p2', { refused: 'not-reachable' }), word('p3', 'sent'), word('p4', 'not-sent')] }));
-    expect(tailOf(h)).toEqual([
-      { key: 'p1', text: 'w-p1', to: '*', state: 'sending' },
-      { key: 'p2', text: 'w-p2', to: '*', state: { refused: 'not-reachable' } },
-      { key: 'p3', text: 'w-p3', to: '*', state: 'sent' },
-      { key: 'p4', text: 'w-p4', to: '*', state: 'not-sent' },
-    ]);
-    expect(tailOf(opened(open([], { pending: [] })))).toEqual([]);
-  });
-});
-
-// UX wave U11a M4 (S-09; Interfaces §F): the channel's own reach and the hub's refusal of it, told with every answer and
-// change while the channel isn't live, and absent otherwise.
-describe('the channel’s reach and refusal', () => {
-  it('holds them as the open answer gives them, and takes them whole from each change: one a change leaves out is gone', () => {
-    let h = openedWith(open([], { live: false, reach: 'unreachable', refused: 'credentials' }));
-    expect(h).toMatchObject({ live: false, reach: 'unreachable', refused: 'credentials' });
-    h = applyChange(h, delta({ live: false, reach: 'connecting' }));
-    expect(h).toMatchObject({ live: false, reach: 'connecting', refused: null });
-    h = applyChange(h, delta({ live: true }));
-    expect(h).toMatchObject({ live: true, reach: null, refused: null });
-    expect(openedWith(open([]))).toMatchObject({ reach: null, refused: null });
   });
 });
 

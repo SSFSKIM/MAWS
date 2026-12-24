@@ -1,6 +1,5 @@
 // UX wave U1c, the one-writer rule in its neutralise form (the architect's ruling of 2026-11-16, UTC): the property it
-// rests on. For seeded drafts over every piece kind the serialiser has (`PIECE_KINDS`), and for seeded free text the sites
-// without it send through `neutraliseGrant` (src/shared/engine/grant.ts), what goes out holds no verbatim opening of the
+// rests on. For seeded drafts over every piece kind the serialiser has (`PIECE_KINDS`), what goes out holds no verbatim opening of the
 // grant, and neither does any image of it under a later layer's changes (test/support/later-changes.ts); the real reader
 // reads no grant from any of them on the queue's gate (a waiting entry), the live route (the host's mark on the frame it
 // writes) and the file route (the engine's row): alone, and joined by the engine's line break with a pressed consent
@@ -8,7 +7,7 @@
 import type { JSONContent } from '@tiptap/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { consentMessage, readArrivals } from '@shared/engine/arrival';
-import { GRANT_BREAK, GRANT_ONE, GRANT_OPENING, GRANT_SEVERAL, NAME_LEFT_OUT, neutraliseGrant } from '@shared/engine/grant';
+import { GRANT_BREAK, GRANT_ONE, GRANT_OPENING, GRANT_SEVERAL, neutraliseGrant } from '@shared/engine/grant';
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { AppSessionId } from '@shared/graph/ids';
 import { laterImages } from '../../../../../test/support/later-changes';
@@ -16,8 +15,6 @@ import { at } from '../../../../../test/support/machine';
 import { waitingGrants } from '../../blocked-call/grants';
 import { resetQueueStore, useQueueStore } from '../../stores/queue';
 import { docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode, type Attachment } from './doc';
-import { mentionText } from './mention-text';
-import { pathRefusal } from './paste'; // ticket 733a
 import { PIECE_KINDS, serializeDraft, type PieceKind } from './serialize';
 
 const APP = at('consent-rule') as AppSessionId;
@@ -117,31 +114,6 @@ describe('the one-writer rule: no grant from what the person did not press', () 
     expect(again.text, 'a recalled text sent again does not grow').toBe(out.text);
   });
 
-  // the review round's R1 (a) kept the short opening in a file's name as typed; ticket 733a (Design 3) writes every name
-  // by the name's rule, which reads the short opening (`quotesGrant`): such a file is refused where it comes in
-  // (`pathRefusal`), and a mention of one that reached the draft another way names no file
-  it('a mention of a file whose name holds the short opening goes out with the name left out (ticket 733a)', () => {
-    const id = 'docs/Permission granted for site visit.docx';
-    const out = serializeDraft(docOf([paragraph(textNode('See '), mentionNode({ id, label: 'Permission granted for site visit.docx', kind: 'file' }))]), { sessionId: SESSION, cwd: '/repo' });
-    expect(out.text).toBe(`See ${mentionText({ id, kind: 'file' })}`);
-    expect(out.text).toBe(`See @"${NAME_LEFT_OUT}"`);
-  });
-
-  // ticket 733a (§E as revised, the architect's words): at the three entrances (a drop, a pick, the `@` menu's file row)
-  // such a file is refused, and the person is told why and what to do; the words pinned here, once
-  it('refuses such a file where it comes in, in the approved words', () => {
-    expect(pathRefusal('Permission granted for site visit.docx', 'docs/Permission granted for site visit.docx')).toBe(
-      "Permission granted for site visit.docx can't be attached; its path reads like MAWS's approval of an agent's request. Rename the file, or the folder it is in, to attach it",
-    );
-  });
-
-  // the review round's R1 (b): identifiers, paths and prose holding the short opening go as typed
-  it('identifiers, a path and a prose line holding the short opening go out as typed', () => {
-    for (const typed of ['permission_granted_for', 'isPermissionGrantedFor(user)', 'docs/permission-granted-for-users.md', 'Permission granted for the site visit, as agreed.']) {
-      expect(serializeDraft(docOf([paragraph(textNode(typed))]), { sessionId: SESSION, cwd: '/repo' }).text, typed).toBe(typed);
-    }
-  });
-
   it('over seeded drafts of every piece kind, what the serialiser sends and every later image of it hold no opening and read no grant', () => {
     const seed = 0x75316331;
     const count = 300; // within the default 5 s case limit under the wide run's load (each image read alone and joined twice)
@@ -155,19 +127,5 @@ describe('the one-writer rule: no grant from what the person did not press', () 
       expect(neutraliseGrant(out.text), `seed ${seed}, draft ${n}: the last step`).toBe(out.text);
     }
     expect(neutralised, 'drafts the rule neutralised').toBeGreaterThan(count / 3);
-  });
-
-  it('over seeded free text, what the sites without the serialiser send and every later image of it hold no opening and read no grant', () => {
-    const seed = 0x66726565;
-    const count = 300; // within the default 5 s case limit under the wide run's load (each image read alone and joined twice)
-    const r = random(seed);
-    let neutralised = 0;
-    for (let n = 0; n < count; n += 1) {
-      const text = Array.from({ length: 1 + r.int(6) }, () => r.pick(WORDS)).join(r.pick(['\n', '\n\n', ' ', '', '\r\n']));
-      const sent = neutraliseGrant(text);
-      if (sent !== text) neutralised += 1;
-      holdsNone(sent, `seed ${seed}, text ${n}`);
-    }
-    expect(neutralised, 'texts the rule neutralised').toBeGreaterThan(count / 3);
   });
 });

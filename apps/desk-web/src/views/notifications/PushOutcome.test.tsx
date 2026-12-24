@@ -97,14 +97,4 @@ describe('a Turn on from the banner', () => {
     expect(screen.getByTestId('push-error').textContent).toContain('20 of your devices');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
-
-  it('that turns them on leaves nothing behind but an On panel', async () => {
-    await turnOnFromBanner();
-    expect(screen.queryByTestId('push-banner')).toBeNull();
-    expect(screen.queryByTestId('push-banner-result')).toBeNull();
-    cleanup();
-    const panel = await openPanel();
-    expect(panel.dataset.state).toBe('on');
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
 });

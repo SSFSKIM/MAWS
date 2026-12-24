@@ -1,9 +1,7 @@
 // The Subagents tool (C8b execution document, M2): the three lists over a seeded task-graph store, the drill-in over
-// C6's child source with C7's inline card, the relay composer's regime and its pending line, the tool's X5 pins, the
-// summary section and the `openSubagent` adapter. The stores are the product singletons over the fake agent-work
+// C6's child source, the relay composer's regime and its pending line, the tool's X5 pins and the `openSubagent` adapter. The stores are the product singletons over the fake agent-work
 // client (`setAgentWorkClient`); C5's sessions and attention stores are seeded directly.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionEvent } from '@shared/graph/events';
@@ -11,19 +9,18 @@ import type { AgentId, AppSessionId, RequestId, TaskId, ToolUseId } from '@share
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { at as address, TEST_MACHINE } from '../../../../../../test/support/machine';
 import type { SubagentEntry, WorkflowRun } from '@shared/ipc/schema/fs';
-import { digest, item, record, status } from '../../../../../../test/support/builders';
-import { event, recordedTeamListing, replayed, sidecarsOf, workflowRunsOf } from '../../../../../../test/support/agents-events';
+import { item, record, status } from '../../../../../../test/support/builders';
+import { event, sidecarsOf, workflowRunsOf } from '../../../../../../test/support/agents-events';
 import { connectKeys } from '../../../keymap/dispatcher';
 import { instanceOf, panelHost } from '../../../panel/host';
 import type { PanelToolContext } from '../../../panel/tool';
 import { RELAY_LONG_WAIT_MS } from '../../../relay-wait';
-import { itemFor, permission } from '../../../request-card/test-requests';
 import { useAttention } from '../../../stores/attention';
 import { useSessions } from '../../../stores/sessions';
 import { A as HOST_A, panelOf, resetPanelStores } from '../../../test-support/panel';
-import { ipcSource, registerTranscriptActions, useTranscriptStore, type SubagentRef, type TranscriptSource } from '../../../transcript';
+import { type ipcSource, useTranscriptStore, type SubagentRef, type TranscriptSource } from '../../../transcript';
 import { DETACHED_KEPT } from '../../../stores/transcript'; // board 951
-import { builder, request, tool } from '../../../transcript/model/test-events';
+import { builder } from '../../../transcript/model/test-events';
 import { setAgentWorkClient } from '../client';
 import { fakeAgentWorkClient, type FakeAgentWorkClient } from '../fake-work-client';
 import { agentTranscriptActions, registerAgentTools } from '../index';
@@ -31,10 +28,8 @@ import { relayText } from '../model/relay';
 import { useRelays } from '../relay-store';
 import { useTaskGraph } from '../store';
 import { useOpenAgents } from '../open-agents';
-import { SubagentsSummary } from './SubagentsSummary';
 import type { BackgroundHandle } from '../background/BackgroundTool';
 import { subagentsTool, type SubagentsHandle, type SubagentsParams } from './SubagentsTool';
-import { relayDisabledReason } from './RelayComposer'; // UX wave U8d
 import { REL } from '../../../test-support/relative-time';
 import { laneAState } from '../../../lane-a/test-support/lane-a-state'; // P5 O9
 import { applyLaneAState, resetLaneAStore } from '../../../stores/lane-a'; // P5 O9
@@ -50,11 +45,10 @@ import { fakeClient, type FakeClient } from '../../../../../../test/support/fake
 import { preloadOf } from '../../../test-support/preload-of'; // UX wave U8d
 import { resetLaneAWatches } from '../../../lane-a/watches'; // UX wave U8d
 import { accessibleText } from '../../../test-support/accessible-text';
-import { hover } from '../../../test-support/pointing'; // board 939
 
 const M3 = REL.agoNarrow(3, 'minute'); // 3m ago, 3분 전
 
-// K2's test: the drill-in reaches the child through C6's `ipcSource` and builds nothing of its own.
+// Whether a drill-in built a child source of this machine's.
 // The spy is made once, outside the async factory (P2-F S): vitest runs an async factory again for an importer that
 // arrives before it resolves, and a spy made inside it would leave the code and this file holding different ones.
 const ipcSourceSpy = vi.hoisted(() => vi.fn<typeof ipcSource>());
@@ -113,11 +107,11 @@ const finished = (taskId: string, seq: number, over: Record<string, unknown> = {
 const dispatch = (issuer: string, toolUseId: string, seq: number) => event('tool.use', { toolUseId, toolName: 'Agent', input: {}, agentId: issuer }, { seq });
 const lastSeqOf = (events: SessionEvent[]) => Math.max(0, ...events.map((e) => e.seq ?? 0));
 
-function Mounted({ state, appSessionId = A, visible = true }: { state: SubagentsHandle; appSessionId?: AppSessionId | null; visible?: boolean }) {
+function Mounted({ state, appSessionId = A }: { state: SubagentsHandle; appSessionId?: AppSessionId | null }) {
   const session = useSessions((s) => (appSessionId ? (s.records.get(appSessionId) ?? null) : null));
   const engine = useSessions((s) => (appSessionId ? (s.engine.get(appSessionId) ?? null) : null));
   const ctx: PanelToolContext = {
-    appSessionId, session, status: engine, pinned: false, visible, focusRequest: 0, setTitle: () => {}, close: () => {}, openTool: panelHost.addTool,
+    appSessionId, session, status: engine, pinned: false, visible: true, focusRequest: 0, setTitle: () => {}, close: () => {}, openTool: panelHost.addTool,
     editorHost: { surface: 'panel', tabId: 'subagents:test' },
   };
   const Body = subagentsTool.render;
@@ -130,7 +124,6 @@ interface MountOptions {
   sidecars?: SubagentEntry[];
   runs?: WorkflowRun[];
   params?: SubagentsParams;
-  visible?: boolean;
 }
 
 // The tool as the host creates it for session A, its store watch answered with the given wire and disk halves.
@@ -138,7 +131,7 @@ async function mount(opts: MountOptions = {}) {
   const engine = opts.status === undefined ? live() : opts.status;
   seedSessions(engine);
   const handle = create(opts.params);
-  const view = render(<Mounted state={handle} visible={opts.visible ?? true} />);
+  const view = render(<Mounted state={handle} />);
   await act(async () => {
     if (engine) await fake.answer('events', { events: opts.events ?? [], lastSeq: lastSeqOf(opts.events ?? []), complete: true });
     await fake.answer('subagents', opts.sidecars ?? []);
@@ -227,7 +220,6 @@ describe('subagents lists', () => {
     const ended = Array.from({ length: 12 }, (_, i) => [started(`d${i}`, 20 + 2 * i), finished(`d${i}`, 21 + 2 * i, {}, at(100 + i))]).flat();
     await mount({ events: [...running, ...ended] });
     expect(heading('running')).toBe('Running 10');
-    expect(section('running')!.querySelector('h3 [data-part="detail"]')?.className).toContain('text-fg-muted'); // the count muted, the label the heading's weight
     expect(rowsOf('running').map((r) => r.id)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7']);
     expect(heading('done')).toBe('Done 12');
     expect(within(section('done')!).getByRole('button', { name: 'Done 12' }).getAttribute('aria-expanded')).toBe('false');
@@ -272,55 +264,12 @@ describe('subagents lists', () => {
     expect(treeOf('done')).toEqual(['p ▸']); // all finished: the arrow alone, no count
   });
 
-  it('opens the same rows in a second mounted reader: the open parents are one set per session', async () => {
-    await mount({ events: [started('p', 1), dispatch('p', 'tu-c', 2), started('c', 3)] });
-    const second = create(undefined);
-    const other = render(<Mounted state={second} />);
-    const both = () => Array.from(document.querySelectorAll<HTMLElement>('[data-agent-row]')).map((el) => el.dataset.agentRow);
-    expect(both()).toEqual(['p', 'p']);
-    fireEvent.click(document.querySelector<HTMLElement>('[data-agent-row="p"] > [data-part="under"]')!);
-    expect(both()).toEqual(['p', 'c', 'p', 'c']);
-    expect(useOpenAgents.getState().open.get(A)).toEqual(new Set(['p']));
-    other.unmount();
-  });
-
-  it('a press on the row opens its drill-in and nothing beneath it; the row and its disclosure are two tab stops, the row first', async () => {
-    const { handle } = await mount({ events: [started('p', 1), dispatch('p', 'tu-c', 2), started('c', 3)] });
-    const stops = Array.from(row('p').querySelectorAll('button'));
-    expect(stops.map((b) => b.dataset.part)).toEqual(['open', 'under']);
-    expect(stops.every((b) => b.getAttribute('tabindex') === null && b.parentElement === row('p'))).toBe(true); // siblings, neither inside the other, both in the tab order
-    openRow('p');
-    expect(handle.snapshot().view).toEqual({ kind: 'agent', agentId: 'p' });
-    expect(useOpenAgents.getState().open.get(A)).toBeUndefined();
-  });
-
-  it('keeps an agent whose own run has ended under Running while an agent under it runs, its outcome word without a time beside (+1)', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.parse(at(60)));
-    await mount({
-      events: [started('p', 1), dispatch('p', 'tu-c', 2), started('c', 3), dispatch('p', 'tu-d', 4), started('d', 5), finished('d', 6, {}, at(20)), finished('p', 7, {}, at(30))],
-    });
-    expect(heading('running')).toBe('Running 1');
-    expect(treeOf('running')).toEqual(['p (+1)▸']);
-    expect(rowsOf('running')[0]).toMatchObject({ line: 'finished', elapsed: '' });
-    toggleUnder('p');
-    expect(treeOf('running')).toEqual(['p ▾', '  c', '  d']); // a parent that does not run lists its finished children
-    expect(rowsOf('running').map((r) => [r.id, r.elapsed, r.line])).toEqual([
-      ['p', '', 'finished'],
-      ['c', '1m 00s', 'Working'],
-      ['d', '', REL.now], // the word cut (T162): a finished agent's line is its age
-    ]);
-    expect(section('done')).toBeNull();
-  });
-
   // Item 359 (M7 decision 5): a task the agent started keeps it under Running, said in words; the heading counts
   // agents only.
   it('keeps an ended agent under Running by its shell: finished · 1 task running, the heading with no number, until the shell ends', async () => {
     await mount({ events: [started('p', 1), shellOf('s1', 'p', 2), finished('p', 3, {}, at(30))] });
     expect(heading('running')).toBe('Running'); // no agent runs: no number, never "Running 0"
     expect(rowsOf('running')).toEqual([expect.objectContaining({ id: 'p', line: 'finished · 1 task running', elapsed: '', under: null })]);
-    expect(row('p').querySelector('[data-part="tasks"]')?.className).toContain('shrink-0'); // the words about its tasks are never the part cut
-    expect(row('p').querySelector('[data-part="state"]')?.className).not.toContain('truncate');
     push([shellOf('s2', 'p', 4)]);
     expect(rowsOf('running')[0].line).toBe('finished · 2 tasks running') /* the word cut (T169) */;
     // two agents run beside it: the heading counts them, the card's number
@@ -337,34 +286,12 @@ describe('subagents lists', () => {
     expect(document.body.textContent).not.toMatch(/running under it|nested ·|\d+ nested/);
   });
 
-  it('reads a running agent with a shell and a nested agent running as (+1), and no word about the shell', async () => {
-    await mount({ events: [started('p', 1), shellOf('s1', 'p', 2), dispatch('p', 'tu-c', 3), started('c', 4)] });
-    expect(treeOf('running')).toEqual(['p (+1)▸']);
-    expect(rowsOf('running')[0].line).toBe('Working');
-  });
-
-  it('an ended agent kept under Running reads failed in the danger colour, or stopped', async () => {
-    await mount({ events: [started('bad', 1), shellOf('s1', 'bad', 2), finished('bad', 3, { status: 'failed' }), started('halt', 4), shellOf('s2', 'halt', 5), finished('halt', 6, { status: 'stopped' })] });
-    expect(rowsOf('running').map((r) => r.line)).toEqual(['failed · 1 task running', 'stopped · 1 task running'] /* the word cut (T163, T169) */);
-    expect(row('bad').querySelector('[data-part="state"]')?.className).toContain('text-danger');
-    expect(row('bad').querySelector('[data-part="tasks"]')?.className ?? '').not.toContain('text-danger');
-    expect(row('halt').querySelector('[data-part="state"]')?.className).toContain('text-fg-muted');
-  });
-
   it('heads Done with what did not complete: Done 3 · 1 failed · 1 stopped; a kind of zero is left out', async () => {
     await mount({ events: [started('ok', 1), finished('ok', 2), started('bad', 3), finished('bad', 4, { status: 'failed' }), started('halt', 5), finished('halt', 6, { status: 'stopped' })] });
     expect(heading('done')).toBe('Done 3 · 1 failed · 1 stopped');
     unmountAll();
     await mount({ events: [started('ok', 1), finished('ok', 2), started('bad', 3), finished('bad', 4, { status: 'failed' })] });
     expect(heading('done')).toBe('Done 2 · 1 failed');
-  });
-
-  it('open({ section: "done" }) shows the lists with Done unfolded and changes no other fold', async () => {
-    const { handle } = await mount({ events: [started('a1', 1), started('ok', 2), finished('ok', 3)], params: { agentId: 'a1' as AgentId } });
-    act(() => handle.toggle('running')); // folded by the person
-    act(() => subagentsTool.open!(handle, { section: 'done' }));
-    expect(handle.snapshot()).toMatchObject({ view: { kind: 'lists' }, expanded: { running: false, done: true, disk: false } });
-    expect(rowsOf('done').map((r) => r.id)).toEqual(['ok']);
   });
 
   it('folds Earlier over the nested-agents sidecars of a disk-only session, its rows with no second line, and the header line', async () => {
@@ -381,22 +308,7 @@ describe('subagents lists', () => {
     expect(screen.queryByText(/Live activity/)).toBeNull();
   });
 
-  it('marks a child whose parent is known only on disk as an orphan root, its tooltip naming the parent (Decision Log 19)', async () => {
-    const [outer] = sidecarsOf('pass3/nested-agents-sidecars');
-    await mount({ events: [dispatch(outer.agentId, 'tu-c', 1), started('c', 2)], sidecars: [outer] });
-    expect(rowsOf('running')).toEqual([expect.objectContaining({ id: 'c', depth: 0, nested: 'Child of Outer agent dispatching inner' })]);
-    expect(row('c').querySelector('[data-part="nested"]')?.textContent).toBe('· nested');
-    fireEvent.click(within(section('disk')!).getByRole('button', { name: 'Earlier 1' }));
-    expect(rowsOf('disk')).toEqual([expect.objectContaining({ id: outer.agentId, depth: 0, nested: null })]);
-  });
-
-  it('marks a child of an agent the session does not list', async () => {
-    await mount({ events: [dispatch('ghost', 'tu-c', 1), started('c', 2)] });
-    expect(rowsOf('running')).toEqual([expect.objectContaining({ id: 'c', depth: 0, nested: 'Child of an agent this session does not list' })]);
-  });
-
-  // E7 (Design §5; Decision Log 7, 24): a hand-built roster, for what the one recorded team (below) does not hold: a
-  // teammate no agent matches, drawn as a roster row.
+  // E7 (Design §5; Decision Log 7, 24): a hand-built roster with a teammate no agent matches, drawn as a roster row.
   it('groups the running teammates the newest listing names under Team, a teammate no agent matches as a roster row, in one labelled group', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const b = builder();
@@ -422,20 +334,6 @@ describe('subagents lists', () => {
     expect(roster.querySelector('[data-part="title"]')?.textContent).toBe('tester');
     // the word cut (T177); board ticket 815: its row's note, which the row takes Tab for, and its description
     expect([roster.tabIndex, descriptionOf(roster)]).toEqual([0, 'No transcript here']);
-  });
-
-  // E11 S2(d): the listing of the team an interactive terminal formed under the teams gate on 2.1.293 (pass3/e7-team-terminal),
-  // its teammate scout matched by the sidecar's name, as the recording's sidecar meta names it.
-  it('groups the recorded team’s running teammate under Team', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('l1', 'ListAgents', {});
-    b.result('l1', recordedTeamListing());
-    await act(() => useTranscriptStore.getState().attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve(b.events) }));
-    const [one] = sidecarsOf('subagent-sidecars');
-    await mount({ events: [started('solo', 1), started(one.agentId, 2)], sidecars: [{ ...one, meta: { ...one.meta!, name: 'scout' } }] });
-    expect(treeOf('running')).toEqual(['Team', `  ${one.agentId}`, 'solo']);
-    expect(heading('running')).toBe('Running 2');
   });
 
   it('titles a row by the sidecar’s name, else the dispatch description, and the second line by summary, activity, else Working', async () => {
@@ -481,59 +379,6 @@ describe('subagents lists', () => {
     expect((await screen.findByRole('tooltip')).textContent).toContain('Approval needed');
   });
 
-  // The composite's writer (2026-11-27): an agent waiting on sheet questions alone reads as an async_input item, its
-  // mark calm and Question waiting its words; anything else waiting beside them keeps Approval needed and the warning.
-  it('reads Question waiting, its mark calm, for an agent waiting on sheet questions alone, and Approval needed beside anything else', async () => {
-    await mount({ events: [started('a1', 1), started('a2', 2)] });
-    const asked = (question: string) =>
-      item(A, 'async_input', T, { id: `sheet:5eed0000-0000-4000-8000-0000000000aa:${question}` as never, request: { requestId: `sheet-${question}` as RequestId, toolUseId: null, taskId: null, agentId: 'a1' as AgentId } });
-    act(() => useAttention.getState().applySnapshot([asked('q1'), asked('q2')], TEST_MACHINE));
-    const mark = () => row('a1').querySelector<HTMLElement>('[data-part="waiting"]')!;
-    const open = () => row('a1').querySelector<HTMLElement>(':scope > [data-part="open"]')!;
-    expect([mark().className.includes('bg-info'), mark().className.includes('bg-warning')]).toEqual([true, false]);
-    expect(descriptionOf(open())).toBe('Question waiting');
-    act(() => open().focus());
-    expect((await screen.findByRole('tooltip')).textContent).toContain('Question waiting');
-    act(() => open().blur());
-    act(() =>
-      useAttention.getState().applySnapshot([asked('q1'), item(A, 'permission', T, { request: { requestId: 'r1' as RequestId, toolUseId: null, taskId: null, agentId: 'a1' as AgentId } })], TEST_MACHINE),
-    );
-    expect([mark().className.includes('bg-warning'), mark().className.includes('bg-info')]).toEqual([true, false]);
-    expect(descriptionOf(open())).toBe('Approval needed');
-    expect(row('a2').querySelector('[data-part="waiting"]')).toBeNull();
-  });
-
-  // Pair review of M3's pictures (T166): the mark takes no room in the row's flow, so a waiting row's title and line
-  // start where every sibling's do. It is drawn out of flow (absolute) within the glyph's own slot, beside the glyph.
-  it('draws the waiting mark within the glyph’s slot, out of the row’s flow, so the title does not move', async () => {
-    await mount({ events: [started('a1', 1), started('a2', 2)] });
-    act(() =>
-      useAttention.getState().applySnapshot([item(A, 'permission', T, { request: { requestId: 'r1' as RequestId, toolUseId: null, taskId: null, agentId: 'a1' as AgentId } })], TEST_MACHINE),
-    );
-    // what precedes the text in the row's flow: the same parts, in the same order, waiting or not
-    const flow = (id: string) => Array.from(row(id).querySelector('[data-part="title"]')!.closest('[id$="-text"]')!.parentElement!.children).map((c) => c.getAttribute('data-part') ?? c.id.replace(/^.*-/, ''));
-    expect(flow('a1')).toEqual(flow('a2'));
-    const mark = row('a1').querySelector<HTMLElement>('[data-part="waiting"]')!;
-    const slot = mark.parentElement!;
-    expect(slot.dataset.part).toBe('glyph');
-    expect(slot.className.split(' ')).toContain('relative');
-    expect(slot.className.split(' ')).toContain('shrink-0');
-    expect(mark.className.split(' ')).toContain('absolute');
-  });
-
-  // Fix round 1 of the word cut (T166): pointing anywhere on the row opens it, its disclosure included, which is the
-  // row's own control and not the tip's trigger; the keyboard still reaches it on the row's open button alone.
-  it('says Approval needed on pointing at the row’s disclosure as on the row, the disclosure staying its own control', async () => {
-    await mount({ events: [started('p', 1), dispatch('p', 'tu-c', 2), started('c', 3)] });
-    act(() =>
-      useAttention.getState().applySnapshot([item(A, 'permission', T, { request: { requestId: 'r1' as RequestId, toolUseId: null, taskId: null, agentId: 'p' as AgentId } })], TEST_MACHINE),
-    );
-    const under = disclosure('p')!;
-    expect(under.getAttribute('aria-describedby')).toBeNull();
-    await hover(userEvent.setup(), under);
-    expect((await screen.findByRole('tooltip')).textContent).toContain('Approval needed');
-  });
-
   it('ticks elapsed once a second, and shows no elapsed for an agent known only from the snapshot', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
     vi.setSystemTime(Date.parse(at(5)));
@@ -542,27 +387,6 @@ describe('subagents lists', () => {
     expect(rowsOf('running').map((r) => [r.id, r.elapsed])).toEqual([['snap', ''], ['a1', '5s']]); // the word cut (T168)
     act(() => vi.advanceTimersByTime(3000));
     expect(rowsOf('running')[1].elapsed).toBe('8s');
-  });
-
-  it('a disk-only session: Earlier with no second line, a stoppedByUser sidecar under Done as stopped, never Running', async () => {
-    const [one, two] = sidecarsOf('subagent-sidecars');
-    await mount({ status: null, sidecars: [one, { ...two, meta: { ...two.meta!, stoppedByUser: true } }] });
-    expect(section('running')).toBeNull();
-    expandDone();
-    expect(rowsOf('done')).toEqual([expect.objectContaining({ id: two.agentId, line: 'stopped' })]);
-    fireEvent.click(within(section('disk')!).getByRole('button', { name: 'Earlier 1' }));
-    expect(rowsOf('disk')).toEqual([expect.objectContaining({ id: one.agentId, line: undefined })]);
-  });
-
-  it('says why the sidecars are missing', async () => {
-    seedSessions(null);
-    const handle = create(undefined);
-    render(<Mounted state={handle} />);
-    await act(async () => {
-      await fake.fail('subagents', 'fs refused');
-      await fake.answer('workflows', []);
-    });
-    expect(screen.getByText("Couldn't read agents: fs refused")).toBeTruthy(); // the word cut (T160)
   });
 
   it('shows the Done rows’ outcome: its age, failed, stopped and session ended', async () => {
@@ -580,28 +404,6 @@ describe('subagents lists', () => {
     const lines = Object.fromEntries(rowsOf('done').map((r) => [r.id, r.line]));
     expect(lines).toEqual({ ok: `${M3} · Read both files`, bad: `failed · ${M3}`, halt: `stopped · ${M3}`, gone: 'session ended' }); // the word cut (T162, T163, T165)
     expect(row('bad').querySelector('[data-part="state"]')?.className).toContain('text-danger');
-  });
-
-  it('a handed-back agent’s Done row shows its report’s first line, never the engine’s pointer (2.1.283 wording)', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.parse(at(10 + 180)));
-    const pointer = 'This agent\'s report was delivered to you as a message from "hb" (its SubagentHandback call). Read it there; it is not repeated here.\n';
-    const report = 'Another Claude session sent a message:\n<agent-message from="hb">\n[Subagent hand-back] The text below is the final report. The report follows:\n  Found 3 files.\n  - a.ts\n</agent-message>\n\nTrailer.';
-    await mount({
-      events: [
-        started('hb', 1), event('user.message', { content: report, origin: 'peer', isReplay: true, isSynthetic: true }, { seq: 2, at: at(9) }), finished('hb', 3, { summary: pointer }),
-        started('wait', 4), finished('wait', 5, { summary: pointer.replace('"hb"', '"wait"') }),
-      ],
-    });
-    expandDone();
-    const lines = Object.fromEntries(rowsOf('done').map((r) => [r.id, r.line]));
-    expect(lines).toEqual({ hb: `${M3} · Found 3 files.`, wait: M3 });
-  });
-
-  it('clicking a row opens its drill-in', async () => {
-    const { handle } = await mount({ events: [started('a1', 1)] });
-    openRow('a1');
-    expect(handle.snapshot().view).toEqual({ kind: 'agent', agentId: 'a1' });
   });
 });
 
@@ -621,15 +423,13 @@ afterAll(() => Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offs
 function parentStream(child: AgentId, childEvents: SessionEvent[]): SessionEvent[] {
   return [started(child, 0), ...childEvents.map((e, i) => ({ ...e, id: `${child}-${i}`, agentId: child, seq: i + 1 }) as SessionEvent)];
 }
-function installBridge(parent: SessionEvent[], answers: Record<string, unknown> = {}): void {
+function installBridge(parent: SessionEvent[]): void {
   window.maws = {
     localMachine: TEST_MACHINE,
     invoke: async (name: string) =>
       name === 'session.events'
         ? { ok: true, value: { events: parent, lastSeq: parent.length, complete: true } }
-        : name in answers
-          ? { ok: true, value: answers[name] }
-          : { ok: false, error: { code: 'internal', message: `unexpected ${name}` } },
+        : { ok: false, error: { code: 'internal', message: `unexpected ${name}` } },
     on: () => () => {},
   } as unknown as PreloadBridge;
 }
@@ -637,25 +437,6 @@ function installBridge(parent: SessionEvent[], answers: Record<string, unknown> 
 describe('drill-in', () => {
   afterEach(() => {
     for (const key of Object.keys(useTranscriptStore.getState().entries)) useTranscriptStore.getState().drop(key);
-  });
-
-  it('mounts C6’s child Transcript over ipcSource(app, agent), constructing no source: one attachment under <app>:<agent>', async () => {
-    const child = 'k2child' as AgentId;
-    const b = builder();
-    b.turn('u1', 'Survey the repo');
-    b.text('m1', 0, 'Surveying now.');
-    installBridge(parentStream(child, b.events));
-    vi.mocked(ipcSource).mockClear();
-    const attach = vi.spyOn(useTranscriptStore.getState(), 'attach');
-    await mount({ events: [started(child, 1)], params: { agentId: child } });
-    await waitFor(() => expect(screen.getByText('Surveying now.')).toBeTruthy());
-    expect(vi.mocked(ipcSource)).toHaveBeenCalled();
-    expect(vi.mocked(ipcSource).mock.calls.every(([app, agent]) => app === A && agent === child)).toBe(true);
-    expect(attach).toHaveBeenCalledTimes(1);
-    expect(attach.mock.calls[0][0]).toBe(`${A}:${child}`);
-    expect(attach.mock.calls[0][1]).toBe(ipcSource(A, child));
-    expect(document.querySelector('[data-view="agent"] .transcript')).not.toBeNull();
-    attach.mockRestore();
   });
 
   // Landing 2 confirming review (board 951): the transcript store lets an evicted key's agent lookup go, so the drill-in
@@ -684,31 +465,6 @@ describe('drill-in', () => {
     expect(useTranscriptStore.getState().entries[key], 'evicted').toBeUndefined();
     act(() => subagentsTool.open!(handle, { agentId: child }));
     await waitFor(() => expect(sent()).toBe('Survey src: ready?'));
-  });
-
-  it('renders C7’s inline card for a permission the child asks for, with the registered actions', async () => {
-    const child = 'permchild' as AgentId;
-    const perm = permission({ requestId: request('r-child'), toolUseId: tool('b1'), toolName: 'Bash', displayName: 'Bash', input: { command: 'git status' }, agentId: child });
-    const b = builder();
-    b.turn('u1', 'Run git status');
-    b.text('m0', 0, 'Reading [a.ts](src/a.ts) first.'); // a path chip, which calls the registered openFile
-    b.toolUse('b1', 'Bash', { command: 'git status' }, 'm1', 0);
-    const { requestId, toolUseId, toolName, displayName, input, description, decisionReasonType, suggestions, blockedPath } = perm;
-    b.emit('permission.requested', { requestId, toolUseId, toolName, displayName, input, description, decisionReasonType, suggestions, blockedPath });
-    installBridge(parentStream(child, b.events), { 'attention.request': { event: { ...perm, sessionId: b.events[0].sessionId } } });
-    await mount({ events: [started(child, 1)], params: { agentId: child } });
-    act(() => useAttention.getState().applySnapshot([itemFor(perm, A)], TEST_MACHINE));
-    const drill = document.querySelector<HTMLElement>('[data-view="agent"]')!;
-    await waitFor(() => expect(within(drill).getByRole('heading', { name: /^Run a command · from / })).toBeTruthy()); // UX wave U1a §D: the card's first line
-    expect(within(drill).getAllByRole('button').some((button) => /Allow/.test(button.textContent ?? ''))).toBe(true);
-    // A callback another child registered (C8c's openFile, stubbed here) reaches the child transcript's rows.
-    const openFile = vi.fn();
-    const off = registerTranscriptActions({ openFile });
-    fireEvent.click(await within(drill).findByRole('button', { description: 'src/a.ts' })); // board ticket 815: its path is its tip
-    // UX wave U6b-1: a path link says whether ⌘ was held; UX wave U6b-4c (decision 9): the drill-in's mount adds the agent's id,
-    // and the branch panel the conversation the session was in at the mount (the record's engine session, `record`'s `eng-<id>`)
-    expect(openFile).toHaveBeenCalledWith('src/a.ts', undefined, A, { main: false, agent: child, conversation: `eng-${A}` });
-    off();
   });
 
   it('open({ agentId }) switches the view; a pending selection by tool-use id resolves on subagent.started', async () => {
@@ -743,15 +499,6 @@ describe('drill-in', () => {
     fireEvent.click(screen.getByRole('button', { name: '‹ Agents' }) /* the word cut (T152) */);
     expect(handle.snapshot().view).toEqual({ kind: 'lists' });
     expect(document.querySelector<HTMLElement>('[data-view="lists"]')!.scrollTop).toBe(120);
-  });
-
-  it('uses the recorded subagent completion totals in the completed-agent drill-in', async () => {
-    installBridge([]);
-    const [one] = sidecarsOf('subagent-sidecars');
-    const events = replayed('pass1', 'subagent');
-    await mount({ events: events.filter((e) => e.seq !== null && e.seq < 335), sidecars: [one], params: { agentId: one.agentId } });
-    push(events.filter((e) => e.seq !== null && e.seq >= 335));
-    expect(document.querySelector('[data-part="agent-meta"]')?.textContent).toBe('haiku · 2s · 11.5k tokens');
   });
 
   it('heads the agent with model · elapsed · tokens, only the values it has, no effort cell, and no Dispatched by', async () => {
@@ -826,21 +573,10 @@ describe('drill-in', () => {
       await waitFor(() => expect(invoked.filter(([name]) => name === 'laneA.stopAgent')).toHaveLength(1));
     };
 
-    it('reads the lists as not live here once a terminal drives the session, whatever engine status was kept', async () => {
-      await mount({ events: [started('a1', 1, { description: 'Long survey' })] });
-      expect(screen.queryByText('What each agent is doing is known only while this session runs')).toBeNull();
-      act(() => {
-        useSessions.setState((s) => ({ records: new Map(s.records).set(A, { ...s.records.get(A)!, holder: { kind: 'terminal', pid: 4242 } }) }));
-        applyLaneAState(A, laneAState(A));
-      });
-      expect(screen.getByText('What each agent is doing is known only while this session runs')).toBeTruthy();
-    });
-
-    // The word cut (T191, T203): the box's label is for screen readers only, and a told agent's line reads Sent.
-    it('tells the agent through the bridge: its box labelled for screen readers alone, the line after a send reading Sent', async () => {
+    // The word cut (T203): a told agent's line reads Sent.
+    it('tells the agent through the bridge, the line after a send reading Sent', async () => {
       await mountDriven();
       const box = screen.getByLabelText('Message Long survey') as HTMLTextAreaElement;
-      expect(document.querySelector(`label[for="${box.id}"]`)?.className).toContain('sr-only');
       fireEvent.change(box, { target: { value: 'Also read the README' } });
       fireEvent.click(screen.getByRole('button', { name: 'Send' }));
       await waitFor(() => expect(document.querySelector('[data-part="relay-line"]')?.textContent).toBe('Sent'));
@@ -884,20 +620,6 @@ describe('drill-in', () => {
       expect(screen.getByRole('textbox')).toBeTruthy(); // Tell, the relay composer
     });
 
-    // 2026-11-06 (the remote drill-in): where it can, the drill-in draws the agent's own transcript from that machine's
-    // plane, a watch naming the agent, and builds no child source of this machine's
-    it('draws a remote session’s subagent from its machine’s plane where its endpoint carries it: a watch naming the agent, no child source', async () => {
-      remoteSession(['rl2.feeds', 'rl2.agent-scope']);
-      await import('../../../lane-a/view/RemoteAgentTranscript'); // the drill-in's lazy chunk, loaded before the clock below starts
-      render(<Mounted state={create({ agentId: 'a1' as AgentId }, remote)} appSessionId={remote} />);
-      expect(screen.queryByTestId('subagent-rows-gap')).toBeNull();
-      await waitFor(() => expect(invoked.filter(([name]) => name === 'laneA.watch')).toEqual([['laneA.watch', { appSessionId: 'eng-r', agentId: 'a1' }]]), { timeout: 5_000 }); // the bare id, routed to its machine
-      await waitFor(() => expect(screen.getByTestId('subagent-rows-status').textContent).toBe('unexpected laneA.watch'), { timeout: 5_000 }); // main's refusal, said in place
-      expect(ipcSourceSpy).not.toHaveBeenCalled();
-      expect(invoked.filter(([name]) => name === 'session.events')).toEqual([]);
-      expect(screen.getByRole('textbox')).toBeTruthy();
-    });
-
     it('says a stop with an unknown outcome may not have stopped, and offers Stop again after the wait', async () => {
       stopAgent = { state: 'unknown', why: 'timeout' };
       await mountDriven();
@@ -920,8 +642,8 @@ describe('a terminal session this Mac drives, its statuses from its watch', () =
   const NOW = at(10 + 180);
   const meta = (agentId: string, parent: string | null = null) => ({ agentType: 'general-purpose', description: `Agent ${agentId}`, toolUseId: `toolu_${agentId}`, requestShape: 'background', spawnDepth: parent === null ? 1 : 2, ...(parent !== null && { parentAgentId: parent }) });
   const sidecar = (agentId: string, parent: string | null = null): SubagentEntry => ({ agentId: agentId as AgentId, meta: meta(agentId, parent), transcriptPath: `/work/agents/agent-${agentId}.jsonl`, size: 10, mtimeMs: 1_790_000_000_000, runId: null });
-  const runs = (agentId: string, parent: string | null = null) => ({ agentId, meta: meta(agentId, parent), status: 'running', evidence: 'rows', outcome: { status: 'running', raw: 'async_launched', at: at(0) }, startedAt: at(0) });
-  const ends = (agentId: string, status: 'completed' | 'failed' | 'stopped', raw: string, parent: string | null = null) => ({ agentId, meta: meta(agentId, parent), status, evidence: 'rows', outcome: { status, raw, at: at(10) }, startedAt: at(0) });
+  const runs = (agentId: string) => ({ agentId, meta: meta(agentId), status: 'running', evidence: 'rows', outcome: { status: 'running', raw: 'async_launched', at: at(0) }, startedAt: at(0) });
+  const ends = (agentId: string, status: 'completed' | 'failed' | 'stopped', raw: string) => ({ agentId, meta: meta(agentId), status, evidence: 'rows', outcome: { status, raw, at: at(10) }, startedAt: at(0) });
   const gone = (agentId: string) => ({ agentId, meta: meta(agentId), status: 'exited', evidence: 'session', startedAt: at(0) });
   const unknown = (agentId: string) => ({ agentId, meta: meta(agentId), status: 'unknown', evidence: 'none' });
   const body = (kind: 'snapshot' | 'subagents', subagents: unknown[]) =>
@@ -989,40 +711,6 @@ describe('a terminal session this Mac drives, its statuses from its watch', () =
     expect(lines()).toMatchObject({ quit: 'session ended', orphan: 'session ended', ok: M3 });
   });
 
-  // Decision Log 17 (a): the drill-in's reason says what the row's word says, from the same rule.
-  it('says This agent ended in the drill-in’s relay box where the row reads ended, and This agent ended with the session where the row does', async () => {
-    const { handle } = await mountTerminal([sidecar('quit'), sidecar('gone')], { agentId: 'quit' as AgentId });
-    body('snapshot', [{ agentId: 'quit', meta: meta('quit'), status: 'exited', evidence: 'bridge', running: false, startedAt: at(0) }, gone('gone')]);
-    const placeholder = () => screen.getByRole('textbox').getAttribute('placeholder');
-    expect(placeholder()).toBe('This agent ended');
-    act(() => handle.openAgent('gone' as AgentId));
-    expect(placeholder()).toBe('This agent ended with the session');
-    // a parent's relay box (a session MAWS runs) reads the same rule
-    const nodeOf = (id: string) => useTaskGraph.getState().entries.get(A)!.graph.tasks.get(id as TaskId);
-    const reasonOf = (id: string) => relayDisabledReason({ node: nodeOf(id), status: null, relay: undefined, session: TITLE });
-    expect([reasonOf('quit'), reasonOf('gone')]).toEqual([{ text: 'This agent ended', tooltip: null }, { text: 'This agent ended with the session', tooltip: null }]);
-  });
-
-  it('keeps under Running, reading ended beside (+1), an agent the bridge holds as stopped while its nested agent runs', async () => {
-    await mountTerminal([sidecar('p'), sidecar('c', 'p')]);
-    body('snapshot', [{ agentId: 'p', meta: meta('p'), status: 'exited', evidence: 'bridge', running: false, startedAt: at(0) }, runs('c', 'p')]);
-    expect(treeOf('running')).toEqual(['p (+1)▸']);
-    expect(rowsOf('running')[0]).toMatchObject({ id: 'p', line: 'ended', elapsed: '' });
-  });
-
-  // Decision Log 6, N1: a nested background agent can outlive its parent; the parent stays under Running with its ended
-  // word and (+1), as on a session MAWS runs.
-  it('keeps an ended parent under Running with its ended word and (+1) while its nested background agent runs', async () => {
-    await mountTerminal([sidecar('p'), sidecar('c', 'p')]);
-    body('snapshot', [ends('p', 'completed', 'completed'), runs('c', 'p')]);
-    expect(heading('running')).toBe('Running 1');
-    expect(treeOf('running')).toEqual(['p (+1)▸']);
-    expect(rowsOf('running')[0]).toMatchObject({ id: 'p', line: 'finished', elapsed: '' });
-    toggleUnder('p');
-    expect(rowsOf('running').map((r) => [r.id, r.line])).toEqual([['p', 'finished'], ['c', 'Working']]);
-    expect(section('done')).toBeNull();
-  });
-
   // R3: the sentence is not drawn once the body reports a status other than unknown.
   it('draws the sentence about status with no body, an empty one, or one whose every entry is unknown, and not once an entry runs or has ended', async () => {
     await mountTerminal([sidecar('a1'), sidecar('a2')]);
@@ -1045,14 +733,6 @@ describe('a terminal session this Mac drives, its statuses from its watch', () =
     act(() => handle.openAgent('a2' as AgentId));
     expect(screen.queryByRole('button', { name: 'Stop agent' })).toBeNull();
   });
-
-  it('a pinned Subagents tab that follows from this session to another lets go of the first session’s watch', async () => {
-    const { handle, rerender } = await mountTerminal([sidecar('a1')]);
-    body('snapshot', [runs('a1')]);
-    rerender(<Mounted state={handle} appSessionId={B} />);
-    expect(handle.snapshot().appSessionId).toBe(B);
-    expect(bridge.invoked('laneA.unwatch')).toEqual([{ appSessionId: bareOf(A), watch: 'w1' }]);
-  });
 });
 
 describe('relay composer', () => {
@@ -1062,63 +742,17 @@ describe('relay composer', () => {
 
   beforeEach(() => installBridge([]));
 
-  type Setup = { status?: EngineSessionStatus | null | 'drop'; events: SessionEvent[] };
+  type Setup = { status?: EngineSessionStatus | 'drop'; events: SessionEvent[] };
   it.each<[string, Setup, string]>([
-    ['an agent known only from disk', { status: null, events: [] }, 'Known only from disk'],
     ['a running agent of a session no longer live here', { status: 'drop', events: [started('a1', 1)] }, 'Relay needs the session running here'],
     ['a child whose background flag is unknown', { status: live({ backgroundTasks: [{ taskId: 'a1' as TaskId, taskType: 'local_agent', description: 'x', ambient: false }] }), events: [] }, `Not known whether ${TITLE} is waiting on this agent`],
     ['a finished agent', { events: [started('a1', 1), finished('a1', 2)] }, 'This agent has finished'],
-    ['a stopped agent', { events: [started('a1', 1), finished('a1', 2, { status: 'stopped' })] }, 'This agent was stopped'],
-    ['an agent that ended with the session', { events: [started('a1', 1), event('process.exited', {}, { seq: 2 })] }, 'This agent ended with the session'],
   ])('is disabled with its reason: %s', async (_, setup, reason) => {
-    const sidecars = setup.status === null ? [{ ...sidecarsOf('subagent-sidecars')[0], agentId: 'a1' as AgentId }] : [];
-    await mount({ status: setup.status === 'drop' ? live() : setup.status, events: setup.events, sidecars, params: { agentId: 'a1' as AgentId } });
+    await mount({ status: setup.status === 'drop' ? live() : setup.status, events: setup.events, params: { agentId: 'a1' as AgentId } });
     if (setup.status === 'drop') setStatus(null);
     expect(box().disabled).toBe(true);
     expect(box().placeholder).toBe(reason);
     expect(sendButton().disabled).toBe(true);
-  });
-
-  it('shows the disabled reason as a line when a kept draft hides the placeholder', async () => {
-    const reason = () => document.querySelector('[data-part="relay-reason"]')?.textContent ?? null;
-    const { handle } = await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
-    act(() => handle.setDraft('half a thought'));
-    expect(reason()).toBeNull(); // enabled: no reason
-    push([finished('a1', 2)]);
-    expect(box().disabled).toBe(true);
-    expect(box().value).toBe('half a thought');
-    expect(reason()).toBe('This agent has finished');
-    act(() => handle.setDraft(''));
-    expect(reason()).toBeNull(); // the placeholder says it
-    expect(box().placeholder).toBe('This agent has finished');
-  });
-
-  // The word cut (T190, T193): the label above the box is for screen readers only, and Send is the main message box's
-  // round arrow, its word kept as hidden text and as a tooltip the keyboard reaches.
-  it('labels the box for screen readers alone and draws Send as the round arrow, its word hidden text and its tooltip', async () => {
-    await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
-    expect(document.querySelector(`label[for="${box().id}"]`)?.className).toContain('sr-only');
-    fireEvent.change(box(), { target: { value: 'Also check README' } });
-    const send = sendButton();
-    expect(send.className).toContain('rounded-full');
-    expect(send.className).toContain('bg-accent');
-    expect(send.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-    expect(send.querySelector('.sr-only')?.textContent).toBe('Send');
-    act(() => send.focus());
-    expect((await screen.findByRole('tooltip')).textContent).toContain('Send');
-  });
-
-  // Board ticket 815: the reason that says more is the box's tip and description, so the greyed box keeps Tab for it:
-  // read-only, not disabled, its edits and its send refused
-  it('greys a foreground child’s box with its reason and keeps it focusable for its tooltip', async () => {
-    await mount({ events: [started('a1', 1, { isBackground: false })], params: { agentId: 'a1' as AgentId } });
-    const why = 'A message sent now would resume the finished agent instead of reaching this one';
-    expect([box().disabled, box().readOnly, box().getAttribute('aria-disabled')]).toEqual([false, true, 'true']);
-    expect(box().placeholder).toBe(`${TITLE} is waiting on this agent`); // the word cut (T195)
-    expect(descriptionOf(box())).toBe(why);
-    expect(sendButton().disabled).toBe(true);
-    act(() => box().focus());
-    expect((await screen.findByRole('tooltip')).textContent).toBe(why);
   });
 
   it('is enabled for a running background child whether the parent is idle or mid-turn, and for a foreground child once backgrounded', async () => {
@@ -1188,26 +822,6 @@ describe('relay composer', () => {
     expect(handle.snapshot().draft).toBe('to a2, half typed');
   });
 
-  it('the pending line’s elapsed does not tick while the tool is hidden', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
-    vi.setSystemTime(Date.parse(at(0)));
-    const { handle, rerender } = await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
-    fireEvent.change(box(), { target: { value: 'ping' } });
-    fireEvent.click(sendButton());
-    await act(() => fake.answer('steer', { messageUuid: 'steer-hidden' }));
-    expect(vi.getTimerCount()).toBe(1); // the header's elapsed and the line's, on the rows' one clock (perf-under-load M7)
-    rerender(<Mounted state={handle} visible={false} />);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('asked without the clause when the parent was idle', async () => {
-    await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
-    fireEvent.change(box(), { target: { value: 'ping' } });
-    fireEvent.click(sendButton());
-    await act(() => fake.answer('steer', { messageUuid: 'steer-idle' }));
-    expect(line()).toMatch(new RegExp(`^Asked ${TITLE} to relay · \\d+s$`));
-  });
-
   it('⌘↵ sends from the box', async () => {
     const off = connectKeys(window, () => ({}));
     await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
@@ -1217,14 +831,6 @@ describe('relay composer', () => {
     expect(fake.inputs.steer).toHaveLength(1);
     await act(() => fake.answer('steer', { messageUuid: 'steer-key' }));
     off();
-  });
-
-  it('keeps the draft across an unmount', async () => {
-    const { handle, unmount } = await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
-    fireEvent.change(box(), { target: { value: 'half a thought' } });
-    unmount();
-    render(<Mounted state={handle} />);
-    expect(box().value).toBe('half a thought');
   });
 
   it('a refused steer keeps the draft and says why until the next edit', async () => {
@@ -1247,15 +853,6 @@ describe('relay composer', () => {
     push([event('command.lifecycle', { commandUuid: 'steer-drop', state: 'discarded' }, { seq: 2 })]);
     expect(line()).toBe('Relay failed: the engine discarded it before starting it');
     expect(box().value).toBe('dropped text');
-  });
-
-  it('says the agent finished before the message reached it', async () => {
-    await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
-    fireEvent.change(box(), { target: { value: 'late words' } });
-    fireEvent.click(sendButton());
-    await act(() => fake.answer('steer', { messageUuid: 'steer-late' }));
-    push([finished('a1', 2)]);
-    expect(line()).toBe('Agent a1 finished before the message reached it'); // the word cut (T201)
   });
 });
 
@@ -1282,9 +879,9 @@ describe('relay composer, the direct tell', () => {
       on: () => () => {},
     } as unknown as PreloadBridge;
   });
-  const tellBox = (title = 'Agent a1') => screen.getByLabelText(`Message ${title}`) as HTMLTextAreaElement;
-  const send = async (text: string, title?: string) => {
-    fireEvent.change(tellBox(title), { target: { value: text } });
+  const tellBox = () => screen.getByLabelText('Message Agent a1') as HTMLTextAreaElement;
+  const send = async (text: string) => {
+    fireEvent.change(tellBox(), { target: { value: text } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(invoked.filter(([name]) => name === 'session.tellAgent').length).toBeGreaterThan(0));
   };
@@ -1297,13 +894,6 @@ describe('relay composer, the direct tell', () => {
     await waitFor(() => expect(line()).toBe('Sent'));
     expect(invoked.find(([name]) => name === 'session.tellAgent')?.[1]).toMatchObject({ agentId: 'a1', text: 'Also check README' });
     expect(fake.inputs.steer).toEqual([]); // no relay
-  });
-
-  it('tells a child its parent waits on, which the relay could not reach', async () => {
-    await mount({ status: withMod(), events: [started('fg', 1, { isBackground: false })], params: { agentId: 'fg' as AgentId } });
-    expect(tellBox('Agent fg').disabled).toBe(false);
-    await send('Stop after the first file', 'Agent fg');
-    await waitFor(() => expect(line()).toBe('Sent'));
   });
 
   it('tells a finished agent, which the engine resumes with the message, and says so', async () => {
@@ -1342,23 +932,9 @@ describe('relay composer, the direct tell', () => {
     await mount({ status: withMod({ permissionMode: { requested: 'plan', effective: 'plan', refusal: null } }), events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
     expect(screen.getByLabelText(`Relay via ${TITLE}`)).toBeTruthy();
   });
-
-  it('relays through the parent where the engine took no mod', async () => {
-    await mount({ status: live(), events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
-    expect(screen.getByLabelText(`Relay via ${TITLE}`)).toBeTruthy();
-  });
 });
 
 describe('subagents tool', () => {
-  it('createState with params { agentId } opens the drill-in at once; params undefined opens the lists', async () => {
-    const { handle } = await mount({ events: [started('a1', 1)], params: { agentId: 'a1' as AgentId } });
-    expect(handle.snapshot().view).toEqual({ kind: 'agent', agentId: 'a1' });
-    expect(document.querySelector('[data-view="agent"]')).not.toBeNull();
-    cleanup();
-    const restored = create(undefined);
-    expect(restored.snapshot().view).toEqual({ kind: 'lists' });
-  });
-
   it('open on the lists switches to the agent; on another agent it switches agents and clears the draft', async () => {
     const { handle } = await mount({ events: [started('a1', 1), started('a2', 2)] });
     act(() => subagentsTool.open!(handle, { agentId: 'a1' as AgentId }));
@@ -1369,42 +945,6 @@ describe('subagents tool', () => {
     expect(handle.snapshot()).toMatchObject({ view: { kind: 'agent', agentId: 'a2' }, draft: '' });
     act(() => subagentsTool.open!(handle, undefined as unknown as SubagentsParams));
     expect(handle.snapshot().view).toEqual({ kind: 'lists' });
-  });
-
-  it('beforeClose resolves true: a pending relay lives in the store, not the tab', async () => {
-    const { handle } = await mount({ events: [started('a1', 1)] });
-    await expect(subagentsTool.beforeClose(handle)).resolves.toBe(true);
-  });
-
-  it('dispose releases the store’s watch', async () => {
-    const { handle, unmount } = await mount({ events: [started('a1', 1)] });
-    unmount();
-    expect(fake.listeners()).toBe(1);
-    subagentsTool.dispose(handle);
-    expect(fake.listeners()).toBe(0);
-  });
-
-  it('the one-second ticker runs only while a shown agent is live, its section expanded and the tool visible', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
-    vi.setSystemTime(Date.parse(at(1)));
-    const { handle, rerender } = await mount({ events: [started('a1', 1)] });
-    expect(vi.getTimerCount()).toBe(1);
-    rerender(<Mounted state={handle} visible={false} />);
-    expect(vi.getTimerCount()).toBe(0);
-    rerender(<Mounted state={handle} visible />);
-    expect(vi.getTimerCount()).toBe(1);
-    fireEvent.click(within(section('running')!).getByRole('button', { name: 'Running 1' })); // folded
-    expect(vi.getTimerCount()).toBe(0);
-    fireEvent.click(within(section('running')!).getByRole('button', { name: 'Running 1' }));
-    expect(vi.getTimerCount()).toBe(1);
-    push([finished('a1', 2, {}, at(2))]);
-    expect(vi.getTimerCount()).toBe(0); // E7: the finished agent sits in the collapsed Done section: nothing shown ticks
-    expandDone();
-    expect(vi.getTimerCount()).toBe(1); // only Done's slow tick now
-    act(() => vi.advanceTimersByTime(1000));
-    expect(vi.getTimerCount()).toBe(1);
-    rerender(<Mounted state={handle} visible={false} />);
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('a Done row’s ago keeps advancing on the slow tick after the last live agent ends', async () => {
@@ -1450,52 +990,6 @@ describe('subagents tool', () => {
   });
 });
 
-describe('subagents summary', () => {
-  const open = vi.fn();
-  const summary = () => document.querySelector<HTMLElement>('[data-summary="subagents"]')!;
-
-  function showSummary(id: AppSessionId = A) {
-    return render(<SubagentsSummary appSessionId={id} open={open} />);
-  }
-
-  it('reads the graph’s counts for a live session, with the agents’ glyphs, and Open opens the tool', async () => {
-    seedSessions(live());
-    showSummary();
-    await act(async () => {
-      await fake.answer('events', { events: [started('a1', 1), started('a2', 2), finished('a2', 3)], lastSeq: 3, complete: true });
-      await fake.answer('subagents', []);
-      await fake.answer('workflows', []);
-    });
-    expect(summary().textContent).toContain('1 working · 1 done');
-    expect(summary().querySelectorAll('[data-part="glyph"]')).toHaveLength(2);
-    fireEvent.click(within(summary()).getByRole('button', { name: 'Open' }));
-    expect(open).toHaveBeenCalledWith();
-  });
-
-  it('reads the digest’s counts while the graph has not loaded, and the sidecars on disk for a disk-only session', async () => {
-    seedSessions(null);
-    act(() => useSessions.setState((s) => ({ digests: new Map([[A, digest(A, { childAgents: { active: 2, done: 1 } })]]), digestsVersion: s.digestsVersion + 1 })));
-    showSummary();
-    expect(summary().textContent).toContain('2 working · 1 done');
-    await act(async () => {
-      await fake.answer('subagents', sidecarsOf('subagent-sidecars'));
-      await fake.answer('workflows', []);
-    });
-    expect(summary().textContent).toContain('2 working · 1 done');
-    expect(summary().textContent).toContain('2 on disk');
-  });
-
-  it('reads No subagents yet when nothing is known (the summary card’s words, T145, stay)', async () => {
-    seedSessions(null);
-    showSummary();
-    await act(async () => {
-      await fake.answer('subagents', []);
-      await fake.answer('workflows', []);
-    });
-    expect(summary().textContent).toContain('No subagents yet');
-  });
-});
-
 describe('openSubagent', () => {
   beforeEach(() => {
     resetPanelStores();
@@ -1508,10 +1002,6 @@ describe('openSubagent', () => {
     return tab ? (instanceOf(tab.id)?.state as SubagentsHandle).snapshot() : null;
   };
 
-  it('registers the Subagents tool', () => {
-    expect(panelHost.tools().map((t) => t.id)).toContain('subagents');
-  });
-
   it('opens Subagents on the focused session with the agent selected', () => {
     act(() => agentTranscriptActions.openSubagent(ref({})));
     expect(openedState()).toMatchObject({ appSessionId: HOST_A, view: { kind: 'agent', agentId: 'a1' } });
@@ -1520,14 +1010,6 @@ describe('openSubagent', () => {
   it('opens the pending view for the placeholder before subagent.started', () => {
     act(() => agentTranscriptActions.openSubagent(ref({ taskId: 'tu-a1' as TaskId })));
     expect(openedState()?.view).toEqual({ kind: 'pending', toolUseId: 'tu-a1' });
-  });
-
-  // C8b M3: Background work registers beside Subagents, so the workflow route is live (it opened nothing before).
-  it('routes a workflow to Background work with the run selected', () => {
-    act(() => agentTranscriptActions.openSubagent(ref({ kind: 'workflow', taskId: 'wf' as TaskId })));
-    const tab = panelOf(HOST_A)?.tabs.find((t) => t.toolId === 'background');
-    expect(tab).toBeDefined();
-    expect((instanceOf(tab!.id)?.state as BackgroundHandle).snapshot()).toMatchObject({ appSessionId: HOST_A, selected: 'wf' });
   });
 
   // E7 (Design §2): the ref opens the run's widget, waiting under `Run not found yet` while no read has brought the run

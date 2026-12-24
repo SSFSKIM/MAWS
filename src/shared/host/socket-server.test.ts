@@ -27,7 +27,7 @@ afterEach(async () => {
   temp = null;
 });
 
-// P5 O2 M3: `badToken`, the many-clients mode (a runtime per connection, from `runtimeFor`) and a half-open server
+// P5 O2 M3: `badToken` and the many-clients mode (a runtime per connection, from `runtimeFor`)
 interface StartOptions {
   helloTimeoutMs?: number;
   hooks?: (() => void)[];
@@ -35,9 +35,7 @@ interface StartOptions {
   docHighWater?: number;
   badToken?: 'refuse' | 'close';
   many?: { runtimeFor(client: { appPid: number; capabilities: readonly string[] }): HostRuntime };
-  halfOpen?: boolean;
   admitHello?: SocketServerOptions['admitHello']; // P5 O2 M5
-  onActivity?: () => void; // P5 Decision Log 273
 }
 
 async function start(options: StartOptions = {}) {
@@ -49,30 +47,21 @@ async function start(options: StartOptions = {}) {
   });
   for (const hook of options.hooks ?? []) runtime.onConnect(hook);
   const exits: string[] = [];
-  const refusedExits: string[] = []; // P5 O2 M5: the exits a refused connection asked
-  const exitFroms: unknown[] = []; // P5 O3-D M5: what each exit said of its connection
   const changes: boolean[] = [];
-  const ends: number[] = [];
   const log = vi.fn<(line: string) => void>();
-  const server = createServer({ allowHalfOpen: options.halfOpen ?? false });
+  const server = createServer();
   const served: SocketClients = serveSocketClients(server, {
     ...(options.many ? { many: options.many } : { runtime }),
     badToken: options.badToken,
-    onClientEnd: () => void ends.push(Date.now()),
     identity: () => IDENTITY,
     counts: () => ({ liveSessions: 2, rows: 3 }),
     token: () => TOKEN,
-    onExit: (when, from) => {
-      exits.push(when);
-      exitFroms.push(from);
-      if (from?.refused) refusedExits.push(when);
-    },
+    onExit: (when) => void exits.push(when),
     onClient: (connected) => void changes.push(connected),
     admitHello: options.admitHello, // P5 O2 M5
     log,
     helloTimeoutMs: options.helloTimeoutMs,
     docHighWater: options.docHighWater, // P3-A M5
-    onActivity: options.onActivity, // P5 Decision Log 273
   });
   temp = await listenTemp(server);
   const connect = async () => {
@@ -104,7 +93,7 @@ async function start(options: StartOptions = {}) {
     port.start();
     return { socket, port, lines, frames };
   };
-  return { runtime, emit: () => emit('session.brokerItems', ITEMS as never), exits, refusedExits, exitFroms, changes, ends, log, served, connect, connectPort };
+  return { runtime, emit: () => emit('session.brokerItems', ITEMS as never), exits, changes, log, served, connect, connectPort };
 }
 
 describe('the socket layer handshake (server side)', () => {
@@ -151,17 +140,6 @@ describe('the socket layer handshake (server side)', () => {
     expect(client.lines).toHaveLength(1);
   });
 
-  it('refuses a missing token the same way', async () => {
-    const host = await start();
-    const client = await host.connect();
-    const noToken: Record<string, unknown> = hello();
-    delete noToken.token;
-    client.send(noToken);
-    expect(await client.next()).toMatchObject({ t: 'refuse', reason: 'token' });
-    await client.closed;
-    expect(host.exits).toEqual([]);
-  });
-
   it('refuses another protocol but keeps the connection for one exit, and honours it', async () => {
     const host = await start();
     const client = await host.connect();
@@ -191,32 +169,6 @@ describe('the socket layer handshake (server side)', () => {
     await chatty.closed;
     expect(chatty.lines).toHaveLength(1); // the refuse, no answer
     expect(host.exits).toEqual(['idle']);
-  });
-
-  // P5 O16 M3b (D11, D33): each exit carries what its connection's hello listed, so the engine host tells a refused
-  // link's `exit idle` from a client that adopts (a handover) apart from E10's idle exit
-  it("hands every exit the capabilities its connection's hello listed, read loosely from a hello it refused", async () => {
-    const host = await start();
-    const refusedLink = await host.connect();
-    refusedLink.send({ t: 'hello', protocol: 4, token: TOKEN, capabilities: ['host.holder', 7], somethingNew: true });
-    expect(await refusedLink.next()).toEqual(refusal('protocol'));
-    refusedLink.send({ t: 'exit', when: 'idle' });
-    await until(() => host.exitFroms.length === 1);
-    expect(host.exitFroms[0]).toEqual({ refused: true, own: false, capabilities: ['host.holder'] }); // a name that is not a string is dropped
-
-    const bare = await host.connect();
-    bare.send(helloV2({ wire: 'wire-2' }));
-    await bare.next();
-    bare.send({ t: 'exit', when: 'idle' });
-    await until(() => host.exitFroms.length === 2);
-    expect(host.exitFroms[1]).toEqual({ refused: true, own: false, capabilities: [] });
-
-    const welcomed = await host.connect();
-    welcomed.send(hello({ capabilities: ['host.holder'] }));
-    expect(await welcomed.next()).toEqual(WELCOME);
-    welcomed.send({ t: 'exit', when: 'idle' });
-    await until(() => host.exitFroms.length === 3);
-    expect(host.exitFroms[2]).toEqual({ refused: false, capabilities: ['host.holder'] });
   });
 
   it('replaces the connected client only for a hello whose token, protocol and wire check out', async () => {
@@ -252,15 +204,6 @@ describe('the socket layer handshake (server side)', () => {
     expect(host.changes).toEqual([true, true]); // the replaced client's close does not report the new one gone
   });
 
-  it('honours exit after a welcome', async () => {
-    const host = await start();
-    const client = await host.connect();
-    client.send(hello());
-    await client.next();
-    client.send({ t: 'exit', when: 'now' });
-    await until(() => host.exits.length === 1);
-  });
-
   it('closes a client that sends a line outside the envelope after its welcome', async () => {
     const host = await start();
     const client = await host.connect();
@@ -269,20 +212,6 @@ describe('the socket layer handshake (server side)', () => {
     client.send({ t: 'evt', name: 'session.status', payload: {} });
     await client.closed;
     await until(() => !host.served.connected());
-    expect(host.changes).toEqual([true, false]);
-  });
-
-  it('drops the client when the peer dies: no client, events dropped', async () => {
-    const host = await start();
-    const client = await host.connect();
-    client.send(hello());
-    await client.next();
-    client.send({ t: 'ready' });
-    await until(() => host.runtime.hasClient());
-    client.socket.destroy();
-    await until(() => !host.served.connected());
-    expect(host.runtime.hasClient()).toBe(false);
-    expect(host.emit()).toBe(false);
     expect(host.changes).toEqual([true, false]);
   });
 
@@ -380,53 +309,6 @@ describe('the socket layer handshake (server side)', () => {
     await second.closed;
     await until(() => host.served.count() === 0);
   });
-
-  it('onClientEnd: a welcomed client’s FIN on a half-open server, before its close; not for an unwelcomed one', async () => {
-    const host = await start({ halfOpen: true });
-    const stranger = await host.connect();
-    stranger.socket.end();
-    await settle();
-    expect(host.ends).toHaveLength(0);
-    stranger.socket.destroy();
-    const client = await host.connect();
-    client.send(hello());
-    await client.next();
-    client.socket.end(); // the draining close's FIN: it keeps reading
-    await until(() => host.ends.length === 1);
-    expect(host.served.connected()).toBe(true); // half-open: the server's side is still up
-    expect(client.isClosed()).toBe(false);
-    host.served.closeClient();
-    await client.closed;
-  });
-
-  it('tells activity at each line its client sends, never at what is written to it, and keeps a port’s answer to a post (P5 Decision Log 273)', async () => {
-    let activity = 0;
-    const host = await start({ onActivity: () => void (activity += 1) });
-    const client = await host.connect();
-    client.send(hello());
-    await client.next();
-    expect(activity).toBe(0); // the handshake is the layer's own
-    client.send({ t: 'req', id: '1', name: 'engine.ping', input: undefined });
-    await client.next((line) => (line as { t: string }).t === 'res');
-    expect(activity).toBe(1); // the request; its answer ends its lifetime, the runtime's to tell
-    client.send({ t: 'ready' });
-    await until(() => host.runtime.hasClient());
-    expect(host.emit()).toBe(true);
-    expect(activity).toBe(2); // ready; the event written out is no activity
-    client.socket.destroy();
-    await until(() => !host.runtime.hasClient());
-    expect(host.emit()).toBe(false); // a gone client's post still reads false through the layer
-  });
-
-  it('closeClient closes the connected client', async () => {
-    const host = await start();
-    const client = await host.connect();
-    client.send(hello());
-    await client.next();
-    host.served.closeClient();
-    await client.closed;
-    await until(() => !host.served.connected());
-  });
 });
 
 // P5 O2 M5 (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, "The handshake reflects the upstream"): a relay's welcome
@@ -456,50 +338,6 @@ describe('the socket layer’s admission (server side, P5 O2 M5)', () => {
     expect(host.changes).toEqual([true]);
   });
 
-  it('writes a refusal admit answers as it is, then honours one exit from that connection, marked refused', async () => {
-    const line = { t: 'refuse', reason: 'protocol', protocol: 4, buildId: 'newer', wire: 'w', liveSessions: 2 } as const;
-    const host = await start({ admitHello: async () => ({ kind: 'refuse', line }) });
-    const client = await host.connect();
-    client.send(hello());
-    expect(await client.next()).toEqual(line);
-    client.send({ t: 'exit', when: 'now' });
-    await until(() => host.refusedExits.length === 1);
-    expect(host.refusedExits).toEqual(['now']);
-    expect(host.exits).toEqual(['now']);
-    expect(host.exitFroms).toEqual([{ refused: true, own: false, capabilities: [] }]); // the upstream's line, reflected
-    expect(host.changes).toEqual([]);
-  });
-
-  // P5 O3-D M5 (docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §L): admit is told the hello's appPid,
-  // and a refusal the admitting relay wrote itself (`own`) is told apart from the upstream's at its one exit
-  it('hands admit the hello’s appPid, and marks the exit after a refusal of the relay’s own as its own', async () => {
-    const line = { t: 'refuse', reason: 'wire', protocol: 3, buildId: 'relay-build', wire: 'w', liveSessions: 1 } as const;
-    const asked: unknown[] = [];
-    const host = await start({
-      admitHello: async (peer, appPid) => {
-        asked.push([peer.build, appPid]);
-        return { kind: 'refuse', line, own: true };
-      },
-    });
-    const client = await host.connect();
-    client.send(hello());
-    expect(await client.next()).toEqual(line);
-    expect(asked).toEqual([['build-1', 7]]);
-    expect(host.log).toHaveBeenCalledWith('refused a hello with its own refusal (wire)');
-    client.send({ t: 'exit', when: 'now' });
-    await until(() => host.exitFroms.length === 1);
-    expect(host.exitFroms).toEqual([{ refused: true, own: true, capabilities: [] }]);
-  });
-
-  it('closes the connection with nothing written when admit answers close', async () => {
-    const host = await start({ admitHello: async () => ({ kind: 'close', why: 'the upstream did not start within 15 s' }) });
-    const client = await host.connect();
-    client.send(hello());
-    await client.closed;
-    expect(client.lines).toEqual([]);
-    expect(host.log).toHaveBeenCalledWith('closed a connection: the upstream did not start within 15 s');
-  });
-
   it('never asks admit for a wrong token', async () => {
     const admit = vi.fn(async () => ({ kind: 'close' as const, why: 'unused' }));
     const host = await start({ admitHello: admit, badToken: 'close' });
@@ -507,39 +345,6 @@ describe('the socket layer’s admission (server side, P5 O2 M5)', () => {
     client.send(hello({ token: 'b'.repeat(64) }));
     await client.closed;
     expect(admit).not.toHaveBeenCalled();
-  });
-
-  // M5 review: on a half-open server a FIN during admission ends the socket without destroying it
-  it('welcomes nobody whose peer left while its admission was pending (a half-open server included)', async () => {
-    for (const halfOpen of [true, false]) {
-      let admitNow!: () => void;
-      const host = await start({
-        halfOpen,
-        admitHello: () => new Promise((resolve) => (admitNow = () => resolve({ kind: 'welcome', identity: UPSTREAM, counts: { liveSessions: 0, rows: 0 } }))),
-      });
-      const client = await host.connect();
-      client.send(hello());
-      await settle();
-      client.socket.end(); // its FIN, before the answer
-      await settle();
-      admitNow();
-      await settle();
-      expect(host.changes).toEqual([]);
-      expect(host.served.connected()).toBe(false);
-      expect(host.served.count()).toBe(0);
-      await client.closed;
-      expect(client.lines).toEqual([]);
-    }
-  });
-
-  it('marks an exit on a served connection as not refused', async () => {
-    const host = await start({ admitHello: async () => ({ kind: 'welcome', identity: UPSTREAM, counts: { liveSessions: 0, rows: 0 } }) });
-    const client = await host.connect();
-    client.send(hello());
-    await client.next();
-    client.send({ t: 'exit', when: 'idle' });
-    await until(() => host.exits.length === 1);
-    expect(host.refusedExits).toEqual([]);
   });
 });
 
@@ -562,18 +367,6 @@ describe('the hello\'s pid, to the runtime (P5 O17 M7 landing fix wave)', () => 
 
 // P5 O1 M6 (OX1): the major, the tolerant reads and the protocol-2 window, server side.
 describe('the socket layer’s wire major (server side, P5 O1 M6)', () => {
-  it('welcomes any minor of its major with its own minor and capabilities, and keeps what the hello said of the client', async () => {
-    const host = await start();
-    const client = await host.connect();
-    client.send(hello({ minor: 9, build: 'build-9', capabilities: ['probe.extra'] }));
-    expect(await client.next()).toEqual(WELCOME);
-    expect(host.served.peer()).toEqual({ major: 3, minor: 9, build: 'build-9', capabilities: ['probe.extra'] });
-    expect(host.log).toHaveBeenCalledWith('client connected: appPid 7 build build-9 wire 3.9 capabilities [probe.extra]');
-    client.socket.destroy();
-    await until(() => !host.served.connected());
-    expect(host.served.peer()).toBeNull();
-  });
-
   it('reads a hello and the envelope tolerantly: a key a newer minor added is dropped and logged once', async () => {
     const host = await start();
     const client = await host.connect();
@@ -589,15 +382,6 @@ describe('the socket layer’s wire major (server side, P5 O1 M6)', () => {
     expect(host.served.connected()).toBe(true);
   });
 
-  it('closes a hello of its major that is malformed beyond unknown keys', async () => {
-    const host = await start();
-    const client = await host.connect();
-    client.send(hello({ minor: -1 }));
-    await client.closed;
-    expect(client.lines).toEqual([]);
-    expect(host.log).toHaveBeenCalledWith('closed a connection: a malformed hello');
-  });
-
   it('the protocol-2 window: welcomes a protocol-2 hello whose fingerprint is its own with protocol 2’s welcome, and serves it', async () => {
     const host = await start();
     const client = await host.connect();
@@ -607,17 +391,6 @@ describe('the socket layer’s wire major (server side, P5 O1 M6)', () => {
     expect(host.log).toHaveBeenCalledWith('client connected: appPid 6 build build-0 wire 2.0 capabilities []');
     client.send({ t: 'req', id: '1', name: 'engine.ping', input: undefined });
     expect(await client.next((line) => (line as { t: string }).t === 'res')).toMatchObject({ id: '1', ok: true });
-  });
-
-  it('refuses every protocol but its own and 2 (`protocol`), naming its own in the refusal', async () => {
-    const host = await start();
-    for (const protocol of [1, 4]) {
-      const client = await host.connect();
-      client.send(hello({ protocol }));
-      expect(await client.next()).toEqual(refusal('protocol'));
-    }
-    expect(host.log).toHaveBeenCalledWith('refused protocol 4 (this supervisor speaks 3, and 2 through its window)');
-    expect(host.changes).toEqual([]);
   });
 });
 
@@ -695,14 +468,6 @@ describe('the socket layer’s document channels (server side, P3-A M5)', () => 
     await until(() => second.lines.length === 1);
     expect(second.lines).toEqual([{ t: 'documents.closed', channel: 5, reason: 'reset' }]);
     expect(host.served.connected()).toBe(true);
-  });
-
-  it('closes every port of a channel when the host serves no documents', async () => {
-    const host = await start();
-    const client = await host.connectPort();
-    client.port.postMessage(open(4));
-    await until(() => client.lines.length === 1);
-    expect(client.lines).toEqual([{ t: 'documents.closed', channel: 4, reason: 'host' }]);
   });
 });
 

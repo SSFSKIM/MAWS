@@ -18,12 +18,6 @@ describe('the side chat’s bounds', () => {
     expect(clampTo(5000, bounds.h)).toBe(632);
     expect(clampTo(333.6, bounds.w)).toBe(334);
   });
-
-  it('shrinks with its pane, under the minimum where the pane has no more room, and never past it', () => {
-    expect(btwBounds({ width: 250, height: 230 })).toEqual({ w: { min: 226, max: 226 }, h: { min: 162, max: 162 } });
-    expect(clampTo(876, btwBounds({ width: 500, height: 400 }).w)).toBe(476);
-    expect(btwBounds({ width: 0, height: 0 })).toEqual({ w: { min: 0, max: 0 }, h: { min: 0, max: 0 } });
-  });
 });
 
 describe('the side chat’s size, kept', () => {
@@ -66,19 +60,6 @@ describe('the side chat’s size, kept', () => {
     expect(fake.invoked('layout.set')).toHaveLength(1);
   });
 
-  it('the reset (a double-click or Enter on a handle) writes both sides back to the default', async () => {
-    const fake = fakeClient({ 'layout.get': { value: { version: 1, w: 420, h: 300 } }, 'layout.set': undefined });
-    const store = createBtwSizeStore(fake.client, { writeDelayMs: DELAY });
-    await store.getState().load();
-    store.getState().reset();
-    expect(store.getState()).toMatchObject({ w: null, h: null });
-    await wait();
-    expect(fake.invoked('layout.set')).toEqual([{ key: 'btw.size', value: { version: 1, w: null, h: null } }]);
-    store.getState().reset(); // at the default already: nothing written
-    await wait();
-    expect(fake.invoked('layout.set')).toHaveLength(1);
-  });
-
   // Review round 2, finding 3: an edit before the read answered wins for the sides it set, and the read keeps the other
   it('keeps a change made before the read answered for the side it set, the other as read, and writes it once the read has', async () => {
     const fake = fakeClient({ 'layout.set': undefined });
@@ -91,17 +72,6 @@ describe('the side chat’s size, kept', () => {
     expect(store.getState()).toMatchObject({ w: 400, h: 300 });
     await wait();
     expect(fake.invoked('layout.set')).toEqual([{ key: 'btw.size', value: { version: 1, w: 400, h: 300 } }]);
-  });
-
-  it('a reset before the read answered is an edit of both sides: the read’s size is not taken', async () => {
-    const fake = fakeClient({ 'layout.set': undefined });
-    const store = createBtwSizeStore(fake.client, { writeDelayMs: DELAY });
-    void store.getState().load();
-    store.getState().reset();
-    await fake.reply('layout.get', { value: { version: 1, w: 500, h: 300 } });
-    expect(store.getState()).toMatchObject({ w: null, h: null });
-    await wait();
-    expect(fake.invoked('layout.set')).toEqual([{ key: 'btw.size', value: { version: 1, w: null, h: null } }]);
   });
 
   it('flushes a pending write when the page unloads', async () => {

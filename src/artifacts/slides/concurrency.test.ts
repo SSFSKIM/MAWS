@@ -1,5 +1,5 @@
 // P3-C M2 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D2, D5): S6's concurrency scenarios
-// (spikes/p3-store/s6/exp/concurrency.ts), 200 trials each on two replicas with random clientIDs (Yjs breaks concurrent
+// (spikes/p3-store/s6/exp/concurrency.ts), 30 trials each on two replicas with random clientIDs (Yjs breaks concurrent
 // ties by clientID): every trial converges to the same deck files, and each scenario's outcome is the model's rule. The
 // states only concurrency produces are resolved by the adapter's repair, run as the host runs it after an update.
 import { describe, expect, it } from 'vitest';
@@ -11,10 +11,8 @@ import { DECK_PATH, slidePath } from './deck';
 import { deckFiles, deleteElementTree, moveInto, moveSlide, readFlat, readSlide, resolveAnchor, setStyle, setText, slideOrder, zOrder } from './model';
 import { publishDeck } from './publish';
 
-const TRIALS = 200;
-// Each case runs its scenarios 200 times on fresh replica pairs: load-sensitive (measured 3.5 to 5.3 s under a load
-// average of about 255), so a case takes the timing projects' budget rather than vitest's 5 s default (P3-F slide-model sweep#3).
-const CASE_TIMEOUT = 30_000;
+// The clientIDs break a tie one way or the other, so 30 fresh pairs see both outcomes in all but one run in 2^29.
+const TRIALS = 30;
 const HUMAN: Actor = { kind: 'human' };
 const adapter = createPresentationAdapter();
 const BASE_SLIDE = `<section id="s1" style="background:#ffffff; padding:128px">
@@ -73,7 +71,7 @@ function run(scenario: (a: Doc, b: Doc) => string): Record<string, number> {
   return outcomes;
 }
 
-describe('the model under concurrency (S6, 200 trials per scenario)', { timeout: CASE_TIMEOUT }, () => {
+describe('the model under concurrency (S6)', () => {
   it('a concurrent move of one element lands as one replica’s whole position, in one transaction or two', () => {
     const one = run((a, b) => {
       setStyle(a, 's1', 'e1', { left: '111px', top: '222px' });
@@ -94,18 +92,6 @@ describe('the model under concurrency (S6, 200 trials per scenario)', { timeout:
       return s.left === '111px' && s.top === '222px' ? 'A' : s.left === '333px' && s.top === '444px' ? 'B' : 'MIXED';
     });
     expect(two.MIXED).toBeUndefined();
-  });
-
-  it('a move and a restyle of one element both land', () => {
-    expect(
-      run((a, b) => {
-        setStyle(a, 's1', 'e1', { left: '111px', top: '222px' });
-        setStyle(b, 's1', 'e1', { color: '#ff0000', 'font-size': '40px' });
-        sync(a, b);
-        const s = el(a, 'e1')!.style;
-        return s.left === '111px' && s.color === '#ff0000' && s['font-size'] === '40px' ? 'both' : 'lost';
-      }),
-    ).toEqual({ both: TRIALS });
   });
 
   it('z-order: different maxima are deterministic; the same key minted twice is broken by id and repaired identically', () => {

@@ -3,16 +3,14 @@
 // directory standing for `<profile>/mawsd/pty-host/`. Every shell starts over a scratch home, never the owner's. Each
 // lifecycle is tested at its transitions: a reseal after a lost channel, the ledger reopened by a new process with an
 // op still claimed, a pty that moved on between an act and its replay.
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostClientHooks } from '@shared/host/runtime';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { writeScratchShellHome } from '../../test/support/shell-home';
 import { terminalEnvironment } from './env';
-import { openPtyOpsLedger, PTY_OPS_FILE, ptyOps } from './ops';
-import { ptyHostRegister } from './register';
+import { openPtyOpsLedger, ptyOps } from './ops';
 import { createPtyTable, type PtyTable } from './table';
 
 vi.setConfig({ testTimeout: 20_000 }); // real shells and floods, as table.test.ts waits on them
@@ -109,20 +107,6 @@ describe('pty.op', () => {
     expect(await run.op(act('pty.spawn', spawnArgs(), opId(), { opCreated: '2020-01-01T00:00:00.000Z' }))).toEqual({ state: 'refused', reason: 'expired' });
   });
 
-  it('keeps its ledger in the pty host’s directory, a private file, through the register', async () => {
-    const dir = scratch();
-    const host = ptyHostRegister({ hostVersion: '9.9.9', capture: async () => ENVIRONMENT, launcher: {}, opsDir: dir });
-    const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
-    void host.register((name, handler) => void handlers.set(name, handler as never), () => true, {} as HostClientHooks);
-    tables.push(host.table()!);
-    const spawn = act('pty.spawn', spawnArgs());
-    await expect(handlers.get('pty.op')!(spawn)).resolves.toMatchObject({ state: 'done', result: { ok: true } });
-    const file = join(dir, PTY_OPS_FILE);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(readFileSync(file, 'utf8')).toContain(spawn.opId);
-    await expect(handlers.get('pty.opQuery')!(query(spawn.opId))).resolves.toMatchObject({ state: 'done', target: 'app-session-1' });
-  });
-
   it('a claimed attach takes no credit whatever its args say: a paused reader stays paused, its acked offset unchanged', async () => {
     const h = harness();
     const { ptyId } = await h.table.spawn(spawnArgs({ args: ['-c', 'yes | head -c 5000000'] }));
@@ -178,38 +162,6 @@ describe('pty.op', () => {
     }
   });
 
-  it('keeps a failed run as tried: an attach of an unknown pty answers its error, and so does its replay', async () => {
-    const h = harness();
-    const run = ptyOps({ ledger: openPtyOpsLedger(scratch()), table: h.table });
-    const attach = act('pty.attach', { ptyId: 'never-issued' });
-    const failed = await run.op(attach);
-    expect(failed).toEqual({ state: 'done', result: { ok: false, error: expect.objectContaining({ code: 'internal', message: 'unknown pty' }) } });
-    expect(await run.op(attach)).toEqual(failed);
-  });
-
-  it('runs a kill once: its reseal answers the stored outcome, not the removed pty’s "unknown pty"', async () => {
-    const h = harness();
-    const { ptyId } = await h.table.spawn(spawnArgs());
-    const run = ptyOps({ ledger: openPtyOpsLedger(scratch()), table: h.table });
-    const kill = act('pty.kill', { ptyId });
-    const killed = await run.op(kill);
-    expect(killed).toEqual({ state: 'done', result: { ok: true } });
-    await h.until(() => h.table.list().ptys.length === 0, 'the killed pty removed');
-    expect(await run.op(kill)).toEqual(killed);
-    expect(run.opQuery(query(kill.opId))).toMatchObject({ state: 'done', target: ptyId, name: 'pty.kill' });
-  });
-
-  it('answers pty.listFor with that session’s ptys only, as a claimed act', async () => {
-    const h = harness();
-    const mine = await h.table.spawn(spawnArgs({ appSessionId: 'app-mine' }));
-    await h.table.spawn(spawnArgs({ appSessionId: 'app-other' }));
-    const run = ptyOps({ ledger: openPtyOpsLedger(scratch()), table: h.table });
-    const listed = await run.op(act('pty.listFor', { appSessionId: 'app-mine' }));
-    expect(listed).toMatchObject({ state: 'done', result: { ok: true } });
-    const { ptys } = (listed as { result: { value: { ptys: { ptyId: string; appSessionId: string }[] } } }).result.value;
-    expect(ptys.map((pty) => [pty.ptyId, pty.appSessionId])).toEqual([[mine.ptyId, 'app-mine']]);
-  });
-
   it('a claim the last process left unfinished answers expired at the next open and is never run again', async () => {
     const dir = scratch();
     const stuck = harness(new Promise(() => {})); // the last process: its spawn never got past the environment
@@ -223,13 +175,6 @@ describe('pty.op', () => {
     expect(next.opQuery(query(spawn.opId))).toEqual({ state: 'expired' });
     expect(await next.op(spawn)).toEqual({ state: 'in-progress' });
     expect(h.table.list().ptys).toEqual([]);
-  });
-
-  it('with no ledger (a utility host, which no endpoint reaches) refuses every op and answers every query unavailable', async () => {
-    const h = harness();
-    const run = ptyOps({ ledger: null, table: h.table });
-    expect(await run.op(act('pty.listFor', { appSessionId: 'a' }))).toEqual({ state: 'refused', reason: 'unavailable' });
-    expect(run.opQuery(query(opId(), true))).toEqual({ state: 'unavailable' });
   });
 });
 

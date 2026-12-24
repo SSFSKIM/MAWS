@@ -1,19 +1,16 @@
 // Signing in, in a browser (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M4; acceptance 3, 10's page
 // half and 11): the built page at the site's own `https` origin, paired at the admin's Mac, signs in by one gesture of a
-// virtual authenticator through the site's Worker and holds the hub's `__Host-` cookie for the site's host; signs in
-// again with its passkey, with no Mac, once its storage was emptied whole; ends at its next start a session whose record
-// it lost; says a session it could not end is still alive at the hub; shows another Access identity's session as what
-// it is and reads the store again once the first is back; and, removed at a Mac, is told so by its feed's `4403`, which
-// crosses the site's Worker and the rig's bridge, and is refused a sign-in with that passkey.
+// virtual authenticator through the site's Worker and holds the hub's `__Host-` cookie for the site's host, still signed
+// in at the next start; signs in again with its passkey, with no Mac, once its storage was emptied whole; and, removed
+// at a Mac, is told so by its feed's `4403`, which crosses the site's Worker and the rig's bridge, and is refused a
+// sign-in with that passkey. What becomes of a session whose record alone was lost, and of one another Access identity
+// opens on, is test/session.test.ts's.
 import type { BrowserContext, CDPSession, Page } from '@playwright/test';
 import { ADMIN, type Admin } from './admin';
 import { expect, test } from './fixtures';
 import { SITE, type Rig } from './rig';
 
 test.describe.configure({ mode: 'serial' });
-
-/** A second member of the org, whom Access signs in as in the other-identity test. */
-const OTHER = 'second@example.com';
 
 let context: BrowserContext;
 let page: Page;
@@ -57,16 +54,6 @@ const deleteDatabase = () =>
       }),
   );
 
-/** What a request of the page's origin, with the cookie `cookie` in place of its own, is answered. */
-async function readWith(cookie: string): Promise<number> {
-  const held = await context.cookies(SITE);
-  await context.addCookies([{ name: '__Host-store-session', value: cookie, url: `${SITE}/`, secure: true, httpOnly: true, sameSite: 'Strict' }]);
-  const status = await page.evaluate(async () => (await fetch('/api/store/machines')).status);
-  await context.clearCookies();
-  if (held.length > 0) await context.addCookies(held);
-  return status;
-}
-
 const storeCalls = (rig: Rig, from: number) => rig.requests.slice(from).filter((r) => r.path.startsWith('/api/store/')).map((r) => `${r.method} ${r.path}`);
 
 async function pairAtTheMac(admin: Admin) {
@@ -91,8 +78,7 @@ async function pairAtTheMac(admin: Admin) {
 const signedIn = () => expect(page.locator('[data-fleet-shell]')).toBeVisible({ timeout: 15_000 });
 
 test.beforeAll(async ({ browser, admin }) => {
-  // Access's other identity is a member of the org; the command has no verb that adds one.
-  await admin.accept((s) => void s.members.push({ id: 'f'.repeat(32), email: OTHER, role: 'member', devices: [] }));
+  void admin; // the org rooted
   context = await browser.newContext();
   // Every close code a socket of the page's is told, kept here across the page's documents (a page that drew the store
   // leaves its signed-in state by a new one): the feed's `4403` is read from here.
@@ -115,9 +101,7 @@ test.beforeAll(async ({ browser, admin }) => {
   });
 });
 
-test.afterAll(async ({ rig }) => {
-  rig.as(ADMIN);
-  rig.answer(null);
+test.afterAll(async () => {
   await context?.close();
 });
 
@@ -150,49 +134,17 @@ test('signs a browser whose storage was emptied whole in again with its passkey,
   // which aborts this reload: either way the next document is the page's start
   await page.reload().catch(() => page.waitForLoadState('load'));
   await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible({ timeout: 15_000 });
+  const from = rig.requests.length;
   await page.getByRole('button', { name: 'Paired already? Sign in with your passkey' }).click();
   await signedIn();
   expect(await sessionRecord(org)).toMatchObject({ confirmed: true, device });
-});
-
-test('ends at its next start a session whose record it lost, before the sign-in shows, and says one it could not end is still alive', async ({ rig }) => {
-  const [{ value: cookie }] = await context.cookies(SITE);
-  await deleteDatabase();
-  // The hub out of reach for the ending: the page says the browser is still signed in, never the plain sign-in.
-  rig.answer((r) => (r.method === 'DELETE' && r.path === '/api/store/session' ? { status: 502, body: 'unreachable' } : null));
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'This browser may still be signed in' })).toBeVisible();
-  await expect(page.getByLabel('Pairing code')).toHaveCount(0);
-  expect(await readWith(cookie)).toBe(200);
-  rig.answer(null);
-  const from = rig.requests.length;
-  await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
-  expect(storeCalls(rig, from)).toEqual(['DELETE /api/store/session']);
-  expect(await readWith(cookie)).toBe(401);
-});
-
-test('shows a session of another Access identity as what it is, ends nothing, and reads the store again once the first is back', async ({ rig }) => {
-  await page.getByRole('button', { name: 'Paired already? Sign in with your passkey' }).click();
-  await signedIn();
-  const from = rig.requests.length;
-  rig.as(OTHER);
-  await page.reload();
-  await expect(page.getByRole('heading', { name: 'Signed in as another account' })).toBeVisible();
-  await expect(page.getByText(`You are signed in to Access as ${OTHER}. This browser is still signed in to Fleet as a different account. Only that account can sign it out.`)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Sign out of Access' })).toHaveAttribute('href', '/cdn-cgi/access/logout');
-  await expect(page.getByLabel('Pairing code')).toHaveCount(0);
-  await expect(page.locator('[data-fleet-shell]')).toHaveCount(0);
-  expect(storeCalls(rig, from).filter((call) => call.startsWith('DELETE'))).toEqual([]);
-  rig.as(ADMIN);
-  await page.getByRole('button', { name: 'Try again' }).click();
-  await signedIn();
+  // its feed open, for the removal the next test makes
+  await expect.poll(() => rig.requests.slice(from).some((r) => r.path === '/api/store/socket')).toBe(true);
 });
 
 test('removed at a Mac, is signed out by its feed’s 4403 through the site’s Worker, and refused a sign-in with that passkey', async ({ rig, admin }) => {
   test.setTimeout(90_000);
   const device = (await sessionRecord(await orgOf(rig)))!.device!;
-  await expect.poll(() => rig.requests.some((r) => r.path === '/api/store/socket')).toBe(true);
   const closesBefore = closes.length;
   // After `--`: a device id is random base64url, and one starting with '-' would otherwise read as an option.
   const removed = admin.run(['remove-device', '--yes', '--', device]);

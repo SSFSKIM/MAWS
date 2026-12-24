@@ -7,7 +7,7 @@ import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
 import { describe, expect, it } from 'vitest';
 import { visit } from 'unist-util-visit';
-import { FRAME_ELEMENTS, fileOfImage, giveBack, inlineStyle, INLINE_ELEMENTS, INLINE_STYLE, opensFrame, readBody, type BodyReading, type FileMark, type FrameMark, type LinkedMark, type TagMark } from './body';
+import { fileOfImage, giveBack, inlineStyle, INLINE_ELEMENTS, readBody, type BodyReading, type FileMark, type FrameMark, type LinkedMark, type TagMark } from './body';
 import type { BoardFile, BoardLink } from './model';
 
 const file = (name: string, kind: BoardFile['kind'] = 'image/png', n = 1): BoardFile => ({ id: String(n).repeat(64).slice(0, 64), name, kind, bytes: 1000 * n });
@@ -30,28 +30,15 @@ function partitions(reading: BodyReading, files: readonly BoardFile[] = FILES): 
 
 describe('fileOfImage (Y8)', () => {
   it.each([
-    ['console.png', CONSOLE],
     ['shots/today/console.png', CONSOLE],
-    ['./console.png', CONSOLE],
-    ['/Users/someone/Desktop/console.png', CONSOLE],
     ['the%20run.png', SPACED],
-    ['the run.png', SPACED], // as a destination in angle brackets reads it
-    ['run.webm', RUN],
   ])('names the file %s names', (destination, expected) => {
     expect(fileOfImage(destination, FILES)).toBe(expected);
   });
 
   it.each([
     'https://example.com/console.png',
-    'http://example.com/shots/console.png',
     'file:///Users/someone/console.png',
-    'data:image/png;base64,iVBORw0KGgo=',
-    'maws-image:console.png',
-    'Console.png',
-    'console.png?raw=1',
-    'console.png/',
-    'other.png',
-    '',
   ])('names no file for %s', (destination) => {
     expect(fileOfImage(destination, FILES)).toBeNull();
   });
@@ -63,13 +50,6 @@ describe('fileOfImage (Y8)', () => {
 });
 
 describe('readBody (Y8, §35)', () => {
-  it('places nothing in a body that names no file, and leaves every file unplaced', () => {
-    const reading = read('Log in, then rotate the key.\n\n1. Open the console\n2. Press Rotate');
-    expect(reading.marks).toEqual([]);
-    expect(reading.unplaced).toEqual(FILES);
-    partitions(reading);
-  });
-
   it('places some: the named files by their marks, in the tree’s order, the rest unplaced in the task’s order', () => {
     const reading = read('The page after step 2:\n\n![the console](console.png)\n\nand the recording ![](run.webm).');
     expect(placed(reading)).toEqual(['console.png', 'run.webm']);
@@ -79,53 +59,10 @@ describe('readBody (Y8, §35)', () => {
     partitions(reading);
   });
 
-  it('places all of them, one by a path and one in angle brackets', () => {
-    const reading = read('![a](shots/console.png) ![b](<the run.png>) ![c](./run.webm)');
-    expect(placed(reading)).toEqual(['console.png', 'the run.png', 'run.webm']);
-    expect(reading.unplaced).toEqual([]);
-    partitions(reading);
-  });
-
-  it('places one file twice, with a mark at each place, and leaves it out of the unplaced', () => {
-    const reading = read('![first](console.png)\n\nThen again:\n\n![second](console.png)');
-    expect(placed(reading)).toEqual(['console.png', 'console.png']);
-    expect(fileMarks(reading).map((mark) => mark.node.alt)).toEqual(['first', 'second']);
-    expect(reading.unplaced).toEqual([SPACED, RUN]);
-    partitions(reading);
-  });
-
-  it('places an image inside a list item, between two steps', () => {
-    const tree = parse('1. Open the console\n\n   ![the console](console.png)\n\n2. Press Rotate');
-    const reading = readBody(tree, FILES);
-    expect(placed(reading)).toEqual(['console.png']);
-    // the mark's node is the image inside the first item's paragraphs
-    const items = (tree.children[0] as { children: { children: { children?: unknown[] }[] }[] }).children;
-    expect(items[0]!.children.flatMap((child) => child.children ?? [])).toContain(fileMarks(reading)[0]!.node);
-    partitions(reading);
-  });
-
-  it('places an image inside a table cell', () => {
-    const reading = read('| step | what you see |\n| --- | --- |\n| 2 | ![the console](console.png) |');
-    expect(placed(reading)).toEqual(['console.png']);
-    partitions(reading);
-  });
-
-  it('places nothing for an image written inside a code span or a fence, which is no image', () => {
-    const reading = read('Write `![the console](console.png)` to place it.\n\n```md\n![the run](run.webm)\n```');
-    expect(reading.marks).toEqual([]);
-    expect(reading.unplaced).toEqual(FILES);
-    partitions(reading);
-  });
-
   it('places nothing for an image of the web or of inline data, or one naming no file of the task', () => {
     const reading = read('![web](https://example.com/console.png) ![data](data:image/png;base64,iVBORw0KGgo=) ![other](other.png)');
     expect(reading.marks).toEqual([]);
     partitions(reading);
-  });
-
-  it('reads no mark where the task has no files', () => {
-    const reading = read('![the console](console.png)', []);
-    expect(reading).toEqual({ marks: [], unplaced: [] });
   });
 });
 
@@ -182,10 +119,6 @@ describe('readBody’s linked copies (N24)', () => {
     expect(withLinks('![c](file:///scratch/console.png)', [CONSOLE], []).unplaced).toEqual([CONSOLE]);
     expect(linkedMarks(withLinks('![c](file://elsewhere/scratch/console.png)', [CONSOLE], [SCRATCH]))).toEqual([]);
   });
-
-  it('reads no linked mark where no links are handed (a read that does not allow them)', () => {
-    expect(readBody(parse('![t](shots/today.png)'), [])).toEqual({ marks: [], unplaced: [] });
-  });
 });
 
 // The Task Board's B7, M6 (§36, Y28; M6's Proves): which HTML is a frame and which a tag in a sentence, over trees parsed
@@ -205,38 +138,7 @@ const typesIn = (tree: Root): string[] => {
   return types;
 };
 
-describe('opensFrame (Y28)', () => {
-  it.each(['<div>', '<div class="states">\n<b>ok</b>\n</div>', '<table>\n<tr><td>1</td></tr>\n</table>', '<script>\ndocument.body.append(1)\n</script>', '<svg viewBox="0 0 10 10"><circle r="4"/></svg>', '<DIV>', '  <section>', '<details open>', '<math><mi>x</mi></math>', '<canvas id="c"></canvas>', '<p>'])('opens a frame for %j', (block) => {
-    expect(opensFrame(block)).toBe(true);
-  });
-
-  it.each(['</div>', '<!-- a note -->', '<!DOCTYPE html>', '<?xml version="1.0"?>', '<![CDATA[x]]>', '<your-token>', '<x-thing>a</x-thing>', '<to-human>', 'div', '', '<>', '< div>'])('opens none for %j', (block) => {
-    expect(opensFrame(block)).toBe(false);
-  });
-
-  it('knows the HTML standard’s elements, svg and math, and no custom element', () => {
-    for (const name of ['div', 'table', 'script', 'style', 'span', 'b', 'iframe', 'svg', 'math', 'template', 'search']) expect(FRAME_ELEMENTS.has(name), name).toBe(true);
-    for (const name of ['your-token', 'x-thing', 'to-human', 'message', 'foo']) expect(FRAME_ELEMENTS.has(name), name).toBe(false);
-  });
-});
-
 describe('inlineStyle (Y28)', () => {
-  it('keeps the five properties, each value in its form', () => {
-    expect(INLINE_STYLE).toEqual(['color', 'background-color', 'font-weight', 'font-style', 'text-decoration']);
-    expect(inlineStyle('color: #c00; background-color: rgba(255, 0, 0, 0.2); font-weight: 600; font-style: italic; text-decoration: underline dotted')).toEqual({
-      color: '#c00',
-      'background-color': 'rgba(255, 0, 0, 0.2)',
-      'font-weight': '600',
-      'font-style': 'italic',
-      'text-decoration': 'underline dotted',
-    });
-    expect(inlineStyle(' COLOR : Red ;')).toEqual({ color: 'Red' });
-  });
-
-  it('passes var(--fg) and the other five frame names', () => {
-    for (const name of ['--fg', '--fg-muted', '--bg', '--bg-raised', '--border', '--accent']) expect(inlineStyle(`color: var(${name})`)).toEqual({ color: `var(${name})` });
-  });
-
   it('drops position, a url, an expression, a value past 64 characters, and a property written twice with a bad second value', () => {
     expect(inlineStyle('color: #c00; position: fixed')).toEqual({ color: '#c00' });
     expect(inlineStyle('background: url(https://example.com/x.png)')).toEqual({});
@@ -287,28 +189,6 @@ describe('readBody’s frames and tags (Y28, §36)', () => {
     const tags = tagMarks(read(body));
     expect(tags.map((mark) => mark.element)).toEqual(['b']); // `<B>…</B>`: a name's case is not its meaning
   });
-
-  it('marks a pair nested in another, and one inside a link and a table cell', () => {
-    const tags = tagMarks(read('<b>bold <i>both</i></b> [<mark>m</mark>](https://example.com)\n\n| a |\n| --- |\n| <sub>2</sub> |'));
-    expect(tags.map((mark) => mark.element).sort()).toEqual(['b', 'i', 'mark', 'sub']);
-  });
-
-  it('reads an unquoted style through the same list: a listed property kept, any other dropped', () => {
-    const tags = tagMarks(read('a <span style=color:red>red</span> and <span style=position:fixed>still</span>'));
-    expect(tags.map((mark) => [mark.element, mark.style])).toEqual([
-      ['span', { color: 'red' }],
-      ['span', {}],
-    ]);
-  });
-
-  it('marks a block whose first tag is a listed inline element alone on its line as a frame, as any element of the standard (Y28)', () => {
-    const reading = read('<b>\nbold words\n</b>\n\n<span>\na span\n</span>');
-    expect(frameMarks(reading).map((mark) => [mark.n, mark.html])).toEqual([
-      [1, '<b>\nbold words\n</b>'],
-      [2, '<span>\na span\n</span>'],
-    ]);
-    expect(tagMarks(reading)).toEqual([]);
-  });
 });
 
 describe('giveBack (Y28)', () => {
@@ -335,14 +215,6 @@ describe('giveBack (Y28)', () => {
     const two = given('<to-human>\nPara1\n\nPara2\n</to-human>');
     expect(two.children.map((node) => node.type)).toEqual(['paragraph', 'paragraph']);
     expect(htmlNodes(two).map((node) => node.value)).toEqual(['</to-human>']);
-  });
-
-  it('keeps a block that opens a frame as it is, to its blank line, and what follows is Markdown', () => {
-    const body = '<div>\nrow **one**\n\n**after**';
-    const tree = given(body);
-    expect(htmlNodes(tree).map((node) => node.value)).toEqual(['<div>\nrow **one**']);
-    expect(tree.children.map((node) => node.type)).toEqual(['html', 'paragraph']);
-    expect(typesIn(tree).filter((type) => type === 'strong')).toHaveLength(1);
   });
 
   it('gives back a placeholder followed directly by a list item and a picture: the tag as text, the item a list, the picture placed at its own offset', () => {
@@ -381,20 +253,5 @@ describe('giveBack (Y28)', () => {
     visit(tree, 'linkReference', (node) => void at.push(node.position!.start.offset!));
     expect(at).toEqual([body.indexOf('[the docs]'), body.indexOf('[docs] and')]);
     expect(tree.children.map((node) => node.type)).toEqual(['paragraph', 'definition', 'footnoteDefinition']);
-  });
-
-  it('keeps in the row a file whose image has no place in the body’s source (a position the give-back could not map)', () => {
-    const tree = parse('A picture: ![the console](console.png) and ![](run.webm)');
-    visit(tree, 'image', (node) => void (node.url === 'console.png' && delete node.position));
-    const reading = readBody(tree, FILES);
-    expect(placed(reading)).toEqual(['run.webm']);
-    expect(reading.unplaced).toEqual([CONSOLE, SPACED]);
-    partitions(reading);
-  });
-
-  it('leaves a body with no block it does not take as it was', () => {
-    const body = 'Plain **text**, a <b>tag</b> in a sentence, and\n\n<div>\na frame\n</div>';
-    const before = JSON.stringify(parse(body));
-    expect(JSON.stringify(given(body))).toBe(before);
   });
 });

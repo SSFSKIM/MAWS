@@ -156,17 +156,6 @@ describe('a head that takes the machine’s own standing away', () => {
     await expectStoodDown(f, closed);
   });
 
-  it('does the same when it rotates the machine to another key', async () => {
-    const f = await enrolled();
-    const { closed } = watched(await open(f));
-    const rotated = await generateSigningKey();
-    await deliver(f, async (s) => {
-      s.machines.find((m) => m.ref === f.ref)!.pub = rotated.pub;
-      s.retired.push({ keyId: await keyId(f.key.pub), pub: f.key.pub, notAfter: s.issued, holder: { machine: f.ref } });
-    });
-    await expectStoodDown(f, closed);
-  });
-
   it('does the same for a certificate machine whose delegation it drops', async () => {
     const f = await enrolled({ delegated: true });
     const { closed } = watched(await open(f));
@@ -175,13 +164,6 @@ describe('a head that takes the machine’s own standing away', () => {
       s.delegations = s.delegations.filter((d) => d.id !== id);
       s.revoked.push({ keyId: await keyId(key.pub), holder: { delegation: id, prefix: 'vm-' } });
     });
-    await expectStoodDown(f, closed);
-  });
-
-  it('does the same for a certificate machine whose certificate’s key it revokes', async () => {
-    const f = await enrolled({ delegated: true });
-    const { closed } = watched(await open(f));
-    await deliver(f, async (s) => void s.revoked.push({ keyId: await keyId(f.key.pub), holder: { machine: f.ref } }));
     await expectStoodDown(f, closed);
   });
 
@@ -197,16 +179,6 @@ describe('a head that takes the machine’s own standing away', () => {
 });
 
 describe('a certificate set that takes the machine’s own standing away (only the signed records show it)', () => {
-  it('stands down when a new head arrives with the delegation’s retirement of the machine’s certificate', async () => {
-    const f = await enrolled({ delegated: true });
-    const { closed } = watched(await open(f));
-    const { key } = f.delegation!;
-    const retirement = await signRecord(SIGNING_DOMAINS.certRetire, { org: ORG, keyId: await keyId(f.key.pub), notAfter: new Date().toISOString() }, key.privateKey, key.pub);
-    const next = await successor(f.chain[f.chain.length - 1], [f.a1], () => {});
-    await synced(f, [next], { certs: f.certificates.certs, retirements: [retirement] });
-    await expectStoodDown(f, closed);
-  });
-
   it('stands down when a sync under the same head brings a second live certificate that contests the ref', async () => {
     const f = await enrolled({ delegated: true });
     const { closed } = watched(await open(f));

@@ -56,7 +56,7 @@ export type OrgChange = { head: SignedOrgState; certificates: Certificates };
 
 const DAY_MS = 86_400_000;
 /** The chain window keeps the states issued this recently, and the head always (the endpoint's rule). */
-export const CHAIN_WINDOW_MS = 30 * DAY_MS;
+const CHAIN_WINDOW_MS = 30 * DAY_MS;
 /** The most pages one sync reads (a page is about 1 MiB and holds at least one state). */
 const MAX_PAGES = 1000;
 /** A re-read for one reason runs at most this often. */

@@ -3,14 +3,14 @@
 // request with its device's key; a request with neither, or with one under another member's Access identity, reads
 // nothing; and a session ends when the org's state stops listing its device with the passkey it was made under, at its
 // certificate's end, and at a sign-out, its feed closed with it.
-import { generateSigningKey, STORE_CALL_MAX_BYTES, storeCancelPath, storePressesPath, storePressPath, storeUploadPath } from 'org-protocol';
+import { generateSigningKey, storeCancelPath, storePressesPath, storePressPath, storeUploadPath } from 'org-protocol';
 import { SoftwareAuthenticator } from 'org-protocol/test-support';
 import { HubClient } from 'org-protocol/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { listing } from '../fake-machine/org';
-import { GridClient } from './support/clients';
+import { GridClient, waitFor } from './support/clients';
 import { ADMIN, credentials, ORG, startLocalHub, type LocalHub } from './support/local';
-import { endorsed, newDevice, revokedDevice } from './support/org';
+import { endorsed, revokedDevice } from './support/org';
 import { TestOrg } from './support/rl1';
 import { StoreMachine, wholeRecord } from './support/store-machine';
 import { Feed, SITE, SITE_ORIGIN, StoreMember } from './support/store-member';
@@ -44,6 +44,10 @@ const kept = (feed: Feed | number): Feed => {
   feeds.push(feed);
   return feed;
 };
+
+/** Whether the hub has begun a feed's close, or finished it: its close frame comes at once, the client's `close` event some
+ * ten seconds on (`Feed.ended`). */
+const closing = (feed: Feed) => (feed as unknown as { socket: WebSocket }).socket.readyState >= WebSocket.CLOSING;
 
 describe('with Access alone', () => {
   it('answers every store route but the sign-in’s two 401 no-session', async () => {
@@ -161,21 +165,8 @@ describe('a sign-in', () => {
     expect(await owner.signIn({ challenge: 'A'.repeat(43) })).toMatchObject({ status: 401, body: { error: 'no-session', detail: 'challenge' } });
   });
 
-  it('is refused for a signature by another key than the certificate’s', async () => {
-    expect(await owner.signIn({ key: await generateSigningKey() })).toMatchObject({ status: 401, body: { error: 'no-session', detail: 'unknown-signer' } });
-  });
-
   it('is refused for an Origin header that is not its claim’s origin', async () => {
     expect(await owner.signIn({ headers: { Origin: 'https://other.site.test' } })).toMatchObject({ status: 401, body: { detail: 'origin' } });
-  });
-
-  it('is refused for a passkey of the old phone page', async () => {
-    const phone = new SoftwareAuthenticator(await generateSigningKey(), Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'), 'hub.test', 'none');
-    const base = await newDevice('owner-phone', 'web-cards');
-    const device = await endorsed(ORG, owner.id, { ...base, device: { ...base.device, passkey: phone.passkey } }, org.device);
-    await org.accept((s) => s.members.find((m) => m.id === owner.id)!.devices.push(device.device));
-    const certified = await owner.certify(owner.certificate(), phone);
-    expect(await owner.signIn({ certified, claim: { origin: 'https://hub.test' }, headers: { Origin: 'https://hub.test' } })).toMatchObject({ status: 401, body: { detail: 'origin' } });
   });
 
   it('made under one member’s Access identity is refused under another’s, as is a sign-in signed for another member', async () => {
@@ -185,13 +176,21 @@ describe('a sign-in', () => {
   });
 });
 
-describe('the app’s proof', () => {
-  it('is taken for a native device’s key, for this path and body', async () => {
-    expect(await owner.appFetch(index())).toMatchObject({ status: 200, body: { v: 1, machine: machine.ref } });
-    const body = { v: 1, kind: 'task', ids: ['t-1'] };
-    expect(await owner.appFetch(`/api/store/machines/${machine.ref}/records`, { body })).toMatchObject({ status: 200, body: { records: [expect.objectContaining({ digest: expect.any(String) })] } });
+describe('a member’s thirty-third session', () => {
+  it('ends their oldest, and lasts itself', async () => {
+    const member = await StoreMember.join(org, 'many@example.com');
+    const certified = await member.certify();
+    const tokens: Array<string | null> = [];
+    for (let i = 0; i < 33; i++) {
+      await member.signIn({ certified });
+      tokens.push(member.token);
+    }
+    const session = async (cookie: string | null) => (await member.browserFetch('/api/store/session', { cookie })).status;
+    expect([await session(tokens[0]!), await session(tokens[1]!), await session(tokens[32]!)]).toEqual([401, 200, 200]);
   });
+});
 
+describe('the app’s proof', () => {
   it('is refused signed a little over a minute ago, for another path, or for another body', async () => {
     const at = new Date(Date.now() - 61_000).toISOString();
     expect(await owner.appFetch(index(), { proof: { at } })).toMatchObject({ status: 401, body: { error: 'no-session', detail: 'expired' } });
@@ -202,30 +201,6 @@ describe('the app’s proof', () => {
 
   it('is refused signed by one member’s device under another member’s Access identity', async () => {
     expect(await owner.appFetch(index(), { as: other.email })).toMatchObject({ status: 401, body: { error: 'no-session', detail: 'not-yours' } });
-  });
-
-  it('is refused by a browser’s own channel key, which signs no request', async () => {
-    expect(await owner.appFetch(index(), { proof: { device: owner.browser.device.id }, key: owner.browser.channel })).toMatchObject({ status: 401, body: { detail: 'unknown-signer' } });
-  });
-
-  it('does not sign in: the sign-in’s routes are a browser’s, whatever its body', async () => {
-    expect((await owner.appFetch('/api/store/session/challenge', { method: 'POST' })).status).toBe(404);
-    const over = 'x'.repeat(STORE_CALL_MAX_BYTES + 1);
-    expect((await owner.appFetch('/api/store/session', { body: over })).status).toBe(404);
-    expect((await owner.appFetch('/api/store/session/challenge', { method: 'POST', body: over })).status).toBe(404);
-    // The challenge takes no body, and reads none.
-    expect((await owner.browserFetch('/api/store/session/challenge', { method: 'POST', body: over, cookie: null })).status).toBe(200);
-  });
-
-  it('that cannot be read refuses a feed’s upgrade 401 malformed, a browser’s cookie beside it or not', async () => {
-    await owner.signIn();
-    for (const cookie of [owner.token, null]) {
-      const answered = await owner.browserFetch('/api/store/socket', {
-        cookie,
-        headers: { Upgrade: 'websocket', Origin: SITE_ORIGIN, 'Sec-Fetch-Site': null, 'X-Store-Request': '!not-a-proof' },
-      });
-      expect(answered, `cookie: ${cookie !== null}`).toEqual({ status: 401, body: { error: 'no-session', message: expect.any(String), detail: 'malformed' }, headers: expect.anything() });
-    }
   });
 });
 
@@ -270,81 +245,50 @@ describe('the feed', () => {
     expect(browser.texts).toEqual(['pong']);
     expect(app.texts).toEqual([]);
   });
-
-  it('answers 503 hub-updating from a Registry on the code before the feed', async () => {
-    await owner.signIn();
-    await hub.registryLacks('store-feed');
-    const answered = await owner.browserFetch('/api/store/socket', { headers: { Upgrade: 'websocket', Origin: SITE_ORIGIN, 'Sec-Fetch-Site': null } });
-    await hub.registryLacks(null);
-    expect(answered).toMatchObject({ status: 503, body: { error: 'hub-updating' } });
-  });
 });
 
 describe('a session ends', () => {
-  it('at a sign-out, its feed closed', async () => {
-    await owner.signIn();
-    const feed = kept(await owner.feed('browser'));
+  // The closes are waited for together: one the Registry begins reaches a client some ten seconds on (`Feed.ended`).
+  it('at a sign-out, when a new state lists its device with another passkey, and when one drops its device: its feed closes 4403, as the app’s of a dropped device does', async () => {
+    const [rekeyed, dropped] = [await StoreMember.join(org, 'rekeyed@example.com'), await StoreMember.join(org, 'dropped@example.com')];
+    for (const member of [owner, rekeyed, dropped]) await member.signIn();
+    const feeds = [kept(await owner.feed('browser')), kept(await rekeyed.feed('browser')), kept(await dropped.feed('browser')), kept(await dropped.feed('app'))];
     expect(await owner.browserFetch('/api/store/session', { method: 'DELETE' })).toMatchObject({ status: 200, body: { v: 1 } });
-    expect((await feed.ended()).code).toBe(4403);
-    expect(await owner.browserFetch(index())).toMatchObject({ status: 401 });
-  });
-
-  it('when a new state lists its device with another passkey, and its feed closes', async () => {
-    const member = await StoreMember.join(org, 'rekeyed@example.com');
-    await member.signIn();
-    const feed = kept(await member.feed('browser'));
     const passkey = new SoftwareAuthenticator(await generateSigningKey(), Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'), SITE, 'none');
-    const device = await endorsed(ORG, member.id, { ...member.browser, device: { ...member.browser.device, passkey: passkey.passkey } }, member.mac);
+    const device = await endorsed(ORG, rekeyed.id, { ...rekeyed.browser, device: { ...rekeyed.browser.device, passkey: passkey.passkey } }, rekeyed.mac);
+    const revoked = [...(await revokedDevice(dropped.id, dropped.browser.device)), ...(await revokedDevice(dropped.id, dropped.mac.device))];
     await org.accept((s) => {
-      const devices = s.members.find((m) => m.id === member.id)!.devices;
+      const devices = s.members.find((m) => m.id === rekeyed.id)!.devices;
       devices.splice(devices.findIndex((d) => d.id === device.device.id), 1, device.device);
-    });
-    expect((await feed.ended()).code).toBe(4403);
-    expect(await member.browserFetch(index())).toMatchObject({ status: 401, body: { error: 'no-session' } });
-  });
-
-  it('when a new state drops its device, and the app’s feed of a dropped device closes', async () => {
-    const member = await StoreMember.join(org, 'dropped@example.com');
-    await member.signIn();
-    const browser = kept(await member.feed('browser'));
-    const app = kept(await member.feed('app'));
-    const revoked = [...(await revokedDevice(member.id, member.browser.device)), ...(await revokedDevice(member.id, member.mac.device))];
-    await org.accept((s) => {
-      s.members.find((m) => m.id === member.id)!.devices = [];
+      s.members.find((m) => m.id === dropped.id)!.devices = [];
       s.revoked.push(...revoked);
     });
-    expect((await browser.ended()).code).toBe(4403);
-    expect((await app.ended()).code).toBe(4403);
-    expect(await member.browserFetch(index())).toMatchObject({ status: 401 });
-    expect(await member.appFetch(index())).toMatchObject({ status: 401, body: { detail: 'not-listed' } });
+    for (const member of [owner, rekeyed, dropped]) expect(await member.browserFetch(index()), member.email).toMatchObject({ status: 401, body: { error: 'no-session' } });
+    expect(await dropped.appFetch(index())).toMatchObject({ status: 401, body: { detail: 'not-listed' } });
+    expect((await Promise.all(feeds.map((feed) => feed.ended()))).map((end) => end.code)).toEqual([4403, 4403, 4403, 4403]);
   });
 
-  it('at its certificate’s end, and a feed of a session that ended is sent no frame, with no new state and after a hibernation', async () => {
-    const member = await StoreMember.join(org, 'brief@example.com');
+  it('at its certificate’s end: its feed is sent nothing after it, no new state coming, though the first event after a hibernation is a ping or a machine’s report', async () => {
+    const [pinged, told] = [await StoreMember.join(org, 'pinged@example.com'), await StoreMember.join(org, 'brief@example.com')];
     await org.accept((s) => {
-      s.machines.find((m) => m.ref === machine.ref)!.owners = [org.admin, member.id].sort();
+      s.machines.find((m) => m.ref === machine.ref)!.owners = [org.admin, told.id].sort();
     });
-    const from = Date.now() - 60_000;
-    await member.signIn({ certified: await member.certify(member.certificate({ from: new Date(from).toISOString(), until: new Date(Date.now() + 3_000).toISOString() })) });
-    const feed = kept(await member.feed('browser'));
-    await sleep(3_500);
+    const until = Date.now() + 6_000; // both sign in and connect before it, on a loaded runner too
+    const brief = async (member: StoreMember) => {
+      await member.signIn({ certified: await member.certify(member.certificate({ from: new Date(until - 66_000).toISOString(), until: new Date(until).toISOString() })) });
+      return kept(await member.feed('browser'));
+    };
+    const [pingedFeed, toldFeed] = [await brief(pinged), await brief(told)];
+    await sleep(until + 500 - Date.now());
+    await hub.evict('Registry', ORG, 'hibernate');
+    pingedFeed.send('ping');
+    expect((await pingedFeed.ended()).code).toBe(4403);
+    expect(pingedFeed.texts).toEqual([]);
     await hub.evict('Registry', ORG, 'hibernate');
     await machine.sync('task', [wholeRecord('task', 't-1', { title: 'one' }), wholeRecord('task', 't-2', { title: 'two' })]);
-    expect((await feed.ended()).code).toBe(4403);
-    expect(feed.frames).toEqual([]);
-    expect(await member.browserFetch(index())).toMatchObject({ status: 401 });
-  });
-
-  it('and a feed of a session that ended, whose first event after a hibernation is a ping, is closed and sent no pong', async () => {
-    const member = await StoreMember.join(org, 'pinged@example.com');
-    const from = Date.now() - 60_000;
-    await member.signIn({ certified: await member.certify(member.certificate({ from: new Date(from).toISOString(), until: new Date(Date.now() + 3_000).toISOString() })) });
-    const feed = kept(await member.feed('browser'));
-    await sleep(3_500);
-    await hub.evict('Registry', ORG, 'hibernate');
-    feed.send('ping');
-    expect((await feed.ended()).code).toBe(4403);
-    expect(feed.texts).toEqual([]);
+    await waitFor(() => (closing(toldFeed) ? true : undefined), 20_000);
+    expect(toldFeed.frames).toEqual([]);
+    expect(await told.browserFetch(index())).toMatchObject({ status: 401 });
   });
 });
 

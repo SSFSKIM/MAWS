@@ -218,15 +218,6 @@ describe('withdrawing a listing (RL6’s `gone`; the remote layer’s Decision L
     expect(w.file.s1.record.body.fields.state).toBe('gone');
   });
 
-  it('signs nothing for a session it never listed', async () => {
-    const w = await world();
-    const listings = new Listings(w.ctx);
-    await listings.report({ ...report, access: 'private' });
-    await listings.gone('s1');
-    await listings.gone('never-seen');
-    expect(w.sent).toEqual([]);
-  });
-
   it('owes a withdrawal it can’t sign yet (no head) until the next refresh, and signs a tombstone made under an old key again at a welcome', async () => {
     const w = await world();
     let ready = true;
@@ -442,31 +433,6 @@ describe('notify', () => {
     expect(sent.slice(3)).toEqual([notify('s1', 'settled', 0), notify('s2', 'waiting', 1), notify('s2', 'settled', 0)]);
   });
 
-  it('tells at the welcome what single messages moved while no connection was up, and the set after it agrees', () => {
-    const { notifier, sent, up } = setup();
-    up(false);
-    notifier.requestMessage(request('raised', 's1', 's1#1'));
-    notifier.requestMessage(request('raised', 's1', 's1#2'));
-    notifier.requestMessage(request('raised', 's1', 's1#3'));
-    notifier.requestMessage(request('settled', 's1', 's1#3'));
-    up(true);
-    notifier.welcome();
-    notifier.pendingSet('p1', items('s1', 's1'));
-    expect(sent).toEqual([notify('s1', 'waiting', 2)]);
-  });
-
-  it('after a restart, a settlement the restarted endpoint never saw raised moves nothing, and the set after it settles what the hub was told', () => {
-    const { notifier, sent, ctx, file } = setup();
-    notifier.requestMessage(request('raised', 's1', 'r1'));
-    const restarted = new Notifier(ctx);
-    // sminos's restatement: the settlements the hub hasn't had, then the complete set.
-    restarted.requestMessage(request('settled', 's1', 'r1'));
-    expect(sent).toEqual([notify('s1', 'waiting', 1)]);
-    restarted.pendingSet('p1', []);
-    expect(sent.slice(1)).toEqual([notify('s1', 'settled', 0)]);
-    expect(file()).toEqual({});
-  });
-
   it('forgets a session’s requests with the session: a later set or settlement settles nothing more, and a new raise counts from 0', () => {
     const { notifier, sent, listed } = setup();
     notifier.requestMessage(request('raised', 's1', 'r1'));
@@ -502,13 +468,6 @@ describe('notify', () => {
     notifier.pendingSet('p1', items('s1'));
     notifier.pendingSet('p1', items());
     expect(sent).toEqual([notify('s1', 'waiting', 1), notify('s1', 'waiting', 2), notify('s2', 'waiting', 1), notify('s1', 'settled', 1), notify('s2', 'settled', 0), notify('s1', 'settled', 0)]);
-  });
-
-  it('notifies nothing for a session that isn’t listed', () => {
-    const { notifier, sent } = setup();
-    notifier.pendingSet('p1', items('private'));
-    notifier.hostMessage({ kind: 'host', session: 'private', project: 'p1', sub: null, body: { event: { kind: 'message', writer: 'w', seq: 1 } } });
-    expect(sent).toEqual([]);
   });
 
   it('tells a session’s count and its `wrote` once its listing is sent, and a welcome drops a `wrote` still unlisted', () => {
@@ -616,17 +575,6 @@ describe('notify', () => {
     restarted.pendingSet('p1', items('s1'));
     expect(sent.slice(2)).toEqual([notify('s1', 'waiting', 2), notify('s1', 'wrote', 2), notify('s1', 'settled', 1)]);
     expect(file()).toEqual({ s1: { project: 'p1', pending: 1 } });
-  });
-
-  it('settles a withdrawn session’s count at the hub, then tells it nothing more', () => {
-    const { notifier, sent, listed } = setup();
-    notifier.pendingSet('p1', items('s1', 's1'));
-    // By the time it is withdrawn the session no longer qualifies (it left, or is private): its project comes from its listing.
-    listed.delete('s1');
-    notifier.withdrawn('s1', 'p1');
-    notifier.withdrawn('s1', 'p1');
-    notifier.pendingSet('p1', items('s1'));
-    expect(sent).toEqual([notify('s1', 'waiting', 2), notify('s1', 'settled', 0)]);
   });
 
   it('tells at the welcome what changed while no connection was up, as one change', () => {

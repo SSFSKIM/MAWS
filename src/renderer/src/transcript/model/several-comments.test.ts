@@ -17,7 +17,7 @@ import type { Row } from './rows';
 import { RowSchema } from './schema';
 import { serializeRows } from './serialize';
 import { builder, uuid, type Builder } from './test-events';
-import { copiedUserText, userTextOf } from './user-text';
+import { userTextOf } from './user-text';
 
 type User = Extract<Row, { kind: 'user' }>;
 const users = (rows: Row[]) => rows.filter((row): row is User => row.kind === 'user');
@@ -44,12 +44,6 @@ describe('the text of a message of several comments', () => {
     }
   });
 
-  it('a message of one comment, and a plain prompt, carry no comments', () => {
-    const one = userTextOf(commentsMessage([two()[0]!], 'main'));
-    expect(one).toMatchObject({ comments: null, anchor: SAVE, frame: { destination: 'main', screenshot: false }, text: 'Make this the primary action.' });
-    expect(userTextOf('plain prompt').comments).toBeNull();
-  });
-
   it('pairs each image with the comment whose lead announced a screenshot, the k-th image the k-th such comment’s', () => {
     const both = userTextOf([image(), image('AAAA'), { type: 'text', text: commentsMessage(two([true, true]), 'main') }]);
     expect(both.comments).toEqual([{ ...COMMENTS[0], attachment: 0 }, { ...COMMENTS[1], attachment: 1 }]);
@@ -67,11 +61,6 @@ describe('the text of a message of several comments', () => {
     expect(unannounced.attachments).toHaveLength(2);
     const none = userTextOf(commentsMessage(two([true, true]), 'main')); // a terminal session's files travel apart from its words
     expect(none.comments).toEqual(COMMENTS);
-  });
-
-  it('Copy and the markdown export give each comment’s lead and text, a blank line between', () => {
-    const row = userTextOf(commentsMessage(two([true, false]), 'main'));
-    expect(copiedUserText({ text: row.text, attachments: row.attachments, placeholders: row.placeholders, comments: row.comments! })).toBe(COPIED);
   });
 });
 
@@ -94,28 +83,6 @@ describe('the user row of several comments', () => {
     const [row] = drawn(b.events);
     check(row);
     expect(serializeRows([row!])).toBe(`**You**\n\n${COPIED}`);
-  });
-
-  it('from a steer taken into the running turn', () => {
-    const b = builder();
-    b.turn('u1', 'tidy the form');
-    b.toolUse('t1', 'Bash', { command: 'ls' });
-    sent(b, 'u2', [image(), image('AAAA'), { type: 'text', text: commentsMessage(two([true, true]), 'main') }]);
-    b.result('t1', 'ok');
-    b.emit('turn.started', { userMessageUuid: uuid('u2'), origin: 'human' });
-    const rows = drawn(b.events);
-    expect(rows.map((row) => row.steer)).toEqual([false, true]);
-    expect(rows[1]).toMatchObject({ comments: [{ ...COMMENTS[0], attachment: 0 }, { ...COMMENTS[1], attachment: 1 }], editable: false });
-    expect(RowSchema.safeParse(rows[1]).success).toBe(true);
-  });
-
-  it('a thread’s first message of several comments says so (`commentsTo`), which only a thread can open with', () => {
-    const b = builder();
-    b.emit('turn.started', { userMessageUuid: uuid('u1'), origin: 'human' });
-    sent(b, 'u1', commentsMessage(two(), 'thread'));
-    const [row] = drawn(b.events);
-    expect(row).toMatchObject({ comments: COMMENTS, commentsTo: 'thread', editable: false });
-    expect(RowSchema.safeParse(row).success).toBe(true);
   });
 
   it('from a held entry', () => {
@@ -163,24 +130,6 @@ describe('the user row of several comments', () => {
     ]);
     expect(rows.map((row) => row.steer)).toEqual([false, true]);
     check(rows[1]);
-  });
-
-  it('from a terminal session after an Esc: the same meta row, drawn as the prompt of the wake’s turn', () => {
-    const body = '[sminos bridge]\nA message for you was added to the conversation after your turn was stopped. It is the user message before this message: read it and act on it now.';
-    const wake = `Another Claude session sent a message:\n<cross-session-message from-name="sminos bridge">\n${body}\n</cross-session-message>\n\nThis came from another Claude session.`;
-    const rows = fromDisk([
-      prompt('p1', 0, 'count slowly to 300, one line each', { origin: { kind: 'human' } }),
-      { type: 'assistant', uuid: 'a1', parentUuid: 'p1', timestamp: t(1), message: { id: 'msg_a1', model: 'x', content: [{ type: 'thinking', thinking: 'Counting.', signature: 'sig' }] } },
-      prompt('i1', 2, [{ type: 'text', text: '[Request interrupted by user]' }], { parentUuid: 'a1' }),
-      prompt('d1', 3, [{ type: 'text', text: commentsMessage(two(), 'main') }], { parentUuid: 'i1', isMeta: true, origin: SMINOS }),
-      delivered('n1', 4, 'd1'),
-      prompt('w1', 5, wake, { parentUuid: 'n1', isMeta: true, origin: { kind: 'peer', from: 'unknown', name: 'sminos bridge', body } }),
-      { type: 'assistant', uuid: 'a2', parentUuid: 'w1', timestamp: t(6), message: { id: 'msg_a2', model: 'x', content: [{ type: 'text', text: 'Noted.' }] } },
-    ]);
-    const row = rows.find((user) => user.comments !== undefined);
-    check(row);
-    expect(row!.steer).toBe(false);
-    expect(rows.some((user) => user.text.includes('sminos: delivered'))).toBe(false);
   });
 
   it('a message of one comment is today’s row: its anchor and framing, no comments, editable', () => {

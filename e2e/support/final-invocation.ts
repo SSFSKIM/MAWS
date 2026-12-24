@@ -5,7 +5,7 @@
 // `--only-changed`, a test list, a project, a shard, a stop after failures), so the runner's command line is compared,
 // token for token, with the script's `playwright test` arguments; the config's own selection must be unnarrowed; a
 // group that declares its files' case counts must run exactly those, and a group that does not must forbid `test.only`;
-// every file the script names must run, and no other. Free of Playwright, so test/support/final-invocation.test.ts runs it.
+// every file the script names must run, and no other.
 import { basename, resolve } from 'node:path';
 
 type Grep = RegExp | readonly RegExp[];

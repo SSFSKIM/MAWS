@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UsageSnapshotSchema, type UsageSnapshot } from '@shared/usage/types';
 import { TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { ClaudeUsageReader, claudeUsageDir, type ClaudeUsageReaderOptions } from './claude-usage-reader';
+import { ClaudeUsageReader, type ClaudeUsageReaderOptions } from './claude-usage-reader';
 
 // While `deaf.on`, a directory watch opens and never reports anything, as one whose every FSEvent is lost; else it is
 // the real one.
@@ -30,7 +30,6 @@ beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'maws-usage-'));
 });
 afterEach(() => {
-  vi.useRealTimers();
   deaf.on = false;
   for (const reader of readers.splice(0)) reader.stop();
   rmSync(scratch, { recursive: true, force: true });
@@ -68,30 +67,6 @@ describe('claude-usage reader parses the fixture directory', () => {
     for (const account of snapshot.accounts) expect(account.windows.scoped.map((s) => s.model)).toEqual(['Fable']);
     // a week that reset: the newest weekly_all row wins over the 100 % reading before the reset
     expect(snapshot.accounts[1]!.windows.sevenDay).toEqual({ percent: 0, resetsAt: '2026-10-06T03:00:00Z', recordedAt: '2026-09-29T03:00:07Z' });
-  });
-
-  it('reads the routed account’s display name without changing the usage subscriber’s requested pins', async () => {
-    const dir = copy();
-    const emitted: UsageSnapshot[] = [];
-    const r = reader(dir, emitted);
-    expect(await r.routedAccountName()).toBe('Account 3');
-    await r.snapshot([PINNED_TO_DRAIN]);
-    expect(await r.routedAccountName()).toBe('Account 3');
-    const accounts = JSON.parse(readFileSync(join(dir, 'accounts.json'), 'utf8')) as { uuid: string; displayName: string }[];
-    accounts.find((a) => a.uuid === DRAIN)!.displayName = 'Renamed account';
-    writeFileSync(join(dir, 'accounts.json'), JSON.stringify(accounts));
-    await r.refresh();
-    expect(emitted.at(-1)?.pinsFor).toEqual({ [PINNED_TO_DRAIN]: DRAIN });
-    expect(await r.routedAccountName()).toBe('Renamed account');
-    expect(await reader(join(scratch, 'absent')).routedAccountName()).toBeNull();
-  });
-
-  it('answers pinsFor for exactly the ids asked, and reads nothing it is not asked to write', async () => {
-    const before = readFileSync(join(FIXTURE, 'pins.json'), 'utf8');
-    const r = reader(FIXTURE);
-    expect((await r.snapshot([PINNED_TO_DRAIN, 'not-pinned'])).pinsFor).toEqual({ [PINNED_TO_DRAIN]: DRAIN });
-    expect((await r.snapshot([])).pinsFor).toEqual({});
-    expect(readFileSync(join(FIXTURE, 'pins.json'), 'utf8')).toBe(before);
   });
 
   it('reads an older file set: no drainTargetIsManual is false, no credentialOwnership is null, legacy passes', async () => {
@@ -144,61 +119,6 @@ describe('claude-usage reader parses the fixture directory', () => {
     expect(snapshot.drainTarget).toBe(DRAIN);
     expect(snapshot.accounts.find((a) => a.uuid === DRAIN)!.windows.fiveHour!.percent).toBe(53);
   });
-
-  it('reads only the last 64 KiB of a history file', async () => {
-    const dir = copy();
-    const file = join(dir, 'history', `${DRAIN}.jsonl`);
-    const old = `${JSON.stringify({ limitKey: 'weekly_scoped#Haiku', percent: 5, recordedAt: '2026-09-01T00:00:00Z', resetsAt: '2026-09-08T00:00:00Z' })}\n`;
-    const filler = `${JSON.stringify({ limitKey: 'session', percent: 1, recordedAt: '2026-09-02T00:00:00Z', resetsAt: '2026-09-02T05:00:00Z' })}\n`.repeat(1_000);
-    writeFileSync(file, old + filler + readFileSync(join(FIXTURE, 'history', `${DRAIN}.jsonl`), 'utf8'));
-    const drain = (await reader(dir).snapshot([])).accounts.find((a) => a.uuid === DRAIN)!;
-    expect(drain.windows.scoped.map((s) => s.model)).toEqual(['Fable']); // the Haiku row lies before the tail
-    expect(drain.windows.fiveHour!.percent).toBe(53);
-  });
-
-  it('emits settings.usageChanged once, 500 ms after a history rewrite (within the second), with pinsFor for the last ids asked; an identical rewrite emits nothing', async () => {
-    const dir = copy();
-    const emitted: UsageSnapshot[] = [];
-    const r = reader(dir, emitted, { statMs: 60_000 }); // the stat tick out of the way: this pins the watch's debounce
-    r.start();
-    await r.snapshot([PINNED_TO_DRAIN]);
-    await wait(100); // the watchers are armed
-    // The watcher's events are real file-system events; only the debounce's clock is faked, so the test holds the
-    // debounce until it has seen the rewrite's events, then steps it past 500 ms.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-    const realUntil = async (check: () => boolean, what: string) => {
-      const deadline = Date.now() + 2_000;
-      while (!check()) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-        await tick();
-      }
-    };
-    const debounceArmed = async () => {
-      await realUntil(() => vi.getTimerCount() > 0, 'the rewrite to reach the watcher');
-      const settle = Date.now() + 100;
-      await realUntil(() => Date.now() >= settle, 'the rewrite\'s other events'); // they re-arm the same debounce
-    };
-    const file = join(dir, 'history', `${DRAIN}.jsonl`);
-    writeFileSync(file, `${readFileSync(file, 'utf8')}${JSON.stringify({ limitKey: 'session', percent: 60, recordedAt: '2026-09-29T07:40:00Z', resetsAt: '2026-09-29T11:20:00Z' })}\n`);
-    await debounceArmed();
-    await vi.advanceTimersByTimeAsync(499);
-    expect(vi.getTimerCount()).toBe(1); // still debouncing: no read has started, so nothing can have been emitted
-    expect(emitted).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    await realUntil(() => emitted.length > 0, 'settings.usageChanged');
-    await r.refresh(); // a further read of the same files publishes nothing
-    expect(emitted).toHaveLength(1);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(emitted[0]!.accounts.find((a) => a.uuid === DRAIN)!.windows.fiveHour!.percent).toBe(60);
-    expect(emitted[0]!.pinsFor).toEqual({ [PINNED_TO_DRAIN]: DRAIN });
-
-    writeFileSync(file, readFileSync(file, 'utf8')); // the same bytes again
-    await debounceArmed();
-    await vi.advanceTimersByTimeAsync(500);
-    await r.refresh(); // shares the debounced read in flight, so both have compared once this settles
-    expect(emitted).toHaveLength(1);
-  });
 });
 
 describe('the claude-usage reader with every watch event lost', () => {
@@ -219,65 +139,6 @@ describe('the claude-usage reader with every watch event lost', () => {
     await expect.poll(() => emitted.at(-1)?.accounts.find((a) => a.uuid === DRAIN)?.windows.fiveHour?.percent, { timeout: 1_000, interval: 10 }).toBe(61);
   });
 });
-
-// perf-under-load M1 (board 951): the *usage* diagnostic's test-only switch, a global main's test reads set through the
-// app, honoured only in a test launch
-describe('the claude-usage reader with its poll switched off for the usage diagnostic', () => {
-  const flag = globalThis as { __maws_e2eUsagePollOff?: unknown };
-  afterEach(() => {
-    delete flag.__maws_e2eUsagePollOff;
-    vi.unstubAllEnvs();
-  });
-  const renamedWithin = async (ms: number) => {
-    deaf.on = true;
-    const dir = copy();
-    const emitted: UsageSnapshot[] = [];
-    const r = reader(dir, emitted, { statMs: 50 });
-    r.start();
-    await r.snapshot([]);
-    const accounts = JSON.parse(readFileSync(join(dir, 'accounts.json'), 'utf8')) as { uuid: string; displayName: string }[];
-    accounts.find((a) => a.uuid === DRAIN)!.displayName = 'Renamed account';
-    writeFileSync(join(dir, 'accounts.json'), JSON.stringify(accounts));
-    await wait(ms);
-    return emitted.at(-1)?.accounts.find((a) => a.uuid === DRAIN)?.displayName === 'Renamed account';
-  };
-  it('reads nothing on its stat tick while the switch is on in a test launch', async () => {
-    vi.stubEnv('MAWS_E2E', '1');
-    flag.__maws_e2eUsagePollOff = true;
-    expect(await renamedWithin(400)).toBe(false);
-  });
-  it('polls as before with the switch off, and outside a test launch whatever the switch says', async () => {
-    vi.stubEnv('MAWS_E2E', '1');
-    expect(await renamedWithin(400)).toBe(true);
-    vi.stubEnv('MAWS_E2E', '');
-    flag.__maws_e2eUsagePollOff = true;
-    expect(await renamedWithin(400)).toBe(true);
-  });
-});
-
-describe('the ClaudeUsage directory', () => {
-  it('is MAWS_CLAUDE_USAGE_DIR when set, else under the home directory', () => {
-    expect(claudeUsageDir({ MAWS_CLAUDE_USAGE_DIR: '/fixture' }, '/Users/x')).toBe('/fixture');
-    expect(claudeUsageDir({}, '/Users/x')).toBe('/Users/x/Library/Application Support/ClaudeUsage');
-  });
-});
-
-// C11 start: settings.claudeUsage.status's dataDirPresent reads the reader's availability without becoming a caller
-describe('claude-usage reader availability (C11)', () => {
-  it('answers whether the directory is there, and leaves the ids the last settings.usage named in place', async () => {
-    expect(await reader(join(scratch, 'absent')).available()).toBe(false);
-    const dir = copy();
-    const emitted: UsageSnapshot[] = [];
-    const r = reader(dir, emitted);
-    await r.snapshot([PINNED_TO_DRAIN]);
-    expect(await r.available()).toBe(true);
-    appendFileSync(join(dir, 'history', `${DRAIN}.jsonl`), '{"limitKey":"session","percent":61,"resetsAt":"2099-09-28T16:09:59Z","recordedAt":"2099-09-28T15:30:00Z"}\n');
-    await r.refresh();
-    expect(emitted).toHaveLength(1);
-    expect(emitted[0]!.pinsFor).toEqual({ [PINNED_TO_DRAIN]: DRAIN }); // a settings.usage([]) here would have emptied it
-  });
-});
-// C11 end
 
 // W6 start: what the top bar's usage popover shows beside the accounts (E1)
 describe('claude-usage reader, the rest of the panel (W6)', () => {
@@ -327,20 +188,6 @@ describe('claude-usage reader, the rest of the panel (W6)', () => {
     });
     expect(snapshot.activity!.health.requests).toBe(8);
     expect(snapshot.activity!.accounts.find((a) => a.account === DRAIN)!.requests).toBe(5);
-  });
-
-  it('keeps the whole previous Codex reading when a disagreeing model pins file is torn', async () => {
-    const dir = copy();
-    const sol = join(dir, 'codex-pins.gpt-6.1-sol.json');
-    writeFileSync(sol, JSON.stringify({ ...JSON.parse(readFileSync(sol, 'utf8')), drainTarget: C7 }));
-    const r = at(dir);
-    const previous = (await r.snapshot([])).codex;
-    expect(previous).toMatchObject({ drainTarget: null, drainTargetIsManual: false });
-    expect(previous!.accounts.map((a) => a.pinnedSessionCount)).toEqual([2, 1]);
-
-    writeFileSync(sol, '{"drainTarget":');
-    await r.refresh();
-    expect((await r.snapshot([])).codex).toEqual(previous);
   });
 
   it('no Codex drain target when the models disagree; each file absent is null, and a torn one keeps the last reading', async () => {

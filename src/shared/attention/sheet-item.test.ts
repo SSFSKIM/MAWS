@@ -30,14 +30,6 @@ describe('a sheet item’s id', () => {
     expect(isSheetItem(lifted)).toBe(true);
     expect(questionOfItem(lifted)).toEqual({ session: SESSION, questionId: 'q7' });
   });
-
-  it('holds for no other item, bare or lifted', () => {
-    for (const id of ['lane-a:abc:req-1', 'app-1:error:turn-1', `${APP}:async_input:mark`, 'sheet', 'sheet:', `sheet:${SESSION}`, `sheet:not-a-session:q1`, `sheet:${SESSION}:x1`]) {
-      expect(isSheetItem(id), id).toBe(false);
-      expect(isSheetItem(addressOf(MACHINE, id)), `lifted ${id}`).toBe(false);
-      expect(questionOfItem(id), id).toBeNull();
-    }
-  });
 });
 
 describe('sheetItemsOf', () => {

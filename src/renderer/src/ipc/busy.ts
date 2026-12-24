@@ -7,7 +7,7 @@
 import type { IpcError } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 
-const UNANSWERED = /^(?:[\w-]+ did not answer [\w.]+ within [\d.]+ s|[\w.]+: machine .+ did not answer in time)$/;
+const UNANSWERED = /^(?:[\w-]+ did not answer [\w.]+ within [\d.]+ s|(?:[\w.]+: )?machine .+ did not answer (?:in time|(?:[\w.]+ )?within [\d.]+ s))$/;
 
 export const tooBusy = (machine: string | null): string => `${machine ?? 'This Mac'} was too busy to answer`;
 

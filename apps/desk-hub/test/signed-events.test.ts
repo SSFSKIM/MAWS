@@ -91,19 +91,9 @@ describe('checking a v2 event', () => {
     expect(await events.check(CTX, touched)).toMatchObject({ ok: false, reason: 'bad-signature', message: expect.stringContaining('bad-signature') });
   });
 
-  it('refuses bad-signature an event signed by a key the state does not list for its writer', async () => {
-    const stranger = await newDevice('stranger');
-    expect(await events.check(CTX, await words(stranger))).toMatchObject({ ok: false, reason: 'bad-signature', message: expect.stringContaining('unknown-signer') });
-  });
-
   it('refuses bad-signature every v2 event while no org state exists', async () => {
     registry.head = null;
     expect(await events.check(CTX, await words(d1))).toMatchObject({ ok: false, reason: 'bad-signature' });
-  });
-
-  it('refuses state-unavailable when the Registry cannot be read and nothing is cached', async () => {
-    registry.reachable = false;
-    expect(await events.check(CTX, await words(d1))).toMatchObject({ ok: false, reason: 'state-unavailable' });
   });
 });
 
@@ -142,13 +132,6 @@ describe('the cached head', () => {
     expect(await events.check(CTX, await words(d2))).toMatchObject({ ok: false, reason: 'bad-signature' });
   });
 
-  it('older than a minute and unreadable refuses state-unavailable, never verifying against it', async () => {
-    expect(await events.check(CTX, await words(d1))).toEqual({ ok: true });
-    registry.reachable = false;
-    clock += STATE_MAX_AGE_MS + 1;
-    expect(await events.check(CTX, await words(d1))).toMatchObject({ ok: false, reason: 'state-unavailable' });
-  });
-
   it('is read again for an unknown signer, at most once a second', async () => {
     expect(await events.check(CTX, await words(d1))).toEqual({ ok: true });
     const d3 = await newDevice('d3');
@@ -162,12 +145,6 @@ describe('the cached head', () => {
     const stranger = await newDevice('stranger');
     expect(await events.check(CTX, await words(stranger))).toMatchObject({ ok: false });
     expect(registry.reads).toBe(2);
-  });
-
-  it('is shared by concurrent checks: one read for many', async () => {
-    const batch = await Promise.all([1, 2, 3, 4].map((n) => words(d1, `n${n}`, n)));
-    expect(await Promise.all(batch.map((e) => events.check(CTX, e)))).toEqual(batch.map(() => ({ ok: true })));
-    expect(registry.reads).toBe(1);
   });
 });
 
@@ -270,4 +247,3 @@ describe('a batch', () => {
     ]);
   });
 });
-

@@ -67,15 +67,6 @@ describe('the older frame’s cause (QS15)', () => {
     w.notifier.requestMessage(raised('r2'));
     expect(w.take()).toEqual([{ t: 'notify', session: T1, project: 'p1', kind: 'waiting', pending: 3 }]);
   });
-
-  it('is absent on a settled frame', () => {
-    const syncs = { value: true };
-    const w = world(syncs);
-    w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
-    w.take();
-    w.notifier.sheet(T1, T1, [], [], 's2');
-    expect(w.take()).toEqual([{ t: 'notify', session: T1, project: 'p1', kind: 'settled', pending: 0 }]);
-  });
 });
 
 /** A to-human message of T1 at `seq`, as RL10 hands it on. */

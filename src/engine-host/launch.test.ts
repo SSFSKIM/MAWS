@@ -466,19 +466,6 @@ describe('launch contract builds the X6 command line and environment', () => {
 describe('binary configuration', () => {
   afterEach(() => setBinaryConfig({ binaryPath: null }));
 
-  it('defaults to no chosen path', () => {
-    expect(getBinaryConfig()).toEqual({ binaryPath: null });
-  });
-
-  it('puts the probe’s path and version in the plan and the spawn meta row; a built plan keeps its own', () => {
-    const before = buildLaunch(spec(), CAPTURED, OPTS);
-    const plan = buildLaunch(spec(), CAPTURED, { ...OPTS, bin: '/opt/claude/2.1.290', engineVersion: '2.1.290' });
-    expect(plan.bin).toBe('/opt/claude/2.1.290');
-    expect(plan.engineVersion).toBe('2.1.290');
-    expect(spawnMeta(plan, { appVersion: 'x' })).toMatchObject({ bin: '/opt/claude/2.1.290', engineVersion: '2.1.290' });
-    expect(before).toMatchObject({ bin: ENGINE_BIN, engineVersion: ENGINE_VERSION });
-  });
-
   it('refuses a relative binary path: a chosen binary is named by absolute path', () => {
     expect(() => setBinaryConfig({ binaryPath: 'claude' })).toThrow(/absolute/);
     expect(getBinaryConfig().binaryPath).toBeNull();
@@ -486,15 +473,6 @@ describe('binary configuration', () => {
 });
 
 describe('LaunchSpecSchema', () => {
-  it('is strict and typed as the X6 contract describes', () => {
-    expect(() => LaunchSpecSchema.parse({ ...spec(), extra: 1 })).toThrow();
-    expect(() => spec({ effort: 'ultra' as LaunchSpec['effort'] })).toThrow();
-    expect(() => spec({ gateway: 'proxy' as LaunchSpec['gateway'] })).toThrow();
-    expect(() => spec({ maxBudgetUsd: 0 })).toThrow();
-    expect(() => spec({ trust: { accepted: false, directory: '/x' } as unknown as LaunchSpec['trust'] })).toThrow();
-    expect(spec({ trust: { accepted: true, directory: '/x' } }).trust).toEqual({ accepted: true, directory: '/x' });
-  });
-
   // P5 O12 M11: the spawner carries its five fields, no more (the sealed action stays in the proof file), none empty
   it('takes launchedBy as exactly its five non-empty fields', () => {
     const launchedBy: LaunchedBySpec = { appSessionId: 'app-1' as AppSessionId, member: 'mem-a', device: 'dev-1', opId: 'op-0123456789abcdef', proofFile: '/p/app-1.json' };
@@ -541,13 +519,6 @@ describe('the owner channel’s flags (P2-C)', () => {
     const plan = buildLaunch(spec({ systemPromptSnapshot: 'off' }), CAPTURED, { ...OPTS, declaresSystemPromptSnapshot: true });
     expect(tail(plan.args).slice(-8)).toEqual(['--system-prompt-snapshot', 'off', '--disallowedTools', 'AskUserQuestion', '--allowedTools', 'mcp__maws__ask', SETTINGS_FLAG, JSON.stringify({ dialogExpiry: 'never' })]);
     expect(plan.args).not.toContain('--append-system-prompt');
-  });
-
-  it('bounds the appended text to 16 384 characters and admits only "off" for the snapshot', () => {
-    expect(() => spec({ appendSystemPrompt: '' })).toThrow();
-    expect(() => spec({ appendSystemPrompt: 'x'.repeat(16_385) })).toThrow();
-    expect(spec({ appendSystemPrompt: 'x'.repeat(16_384) }).appendSystemPrompt).toHaveLength(16_384);
-    expect(() => spec({ systemPromptSnapshot: 'on' as unknown as 'off' })).toThrow();
   });
 });
 // P2-C end

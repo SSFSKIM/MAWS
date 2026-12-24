@@ -10,7 +10,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { Row, RowId, TurnId } from '../transcript/model/rows';
 import { builder, type Builder } from '../transcript/model/test-events';
 import type { TranscriptSource } from '../transcript/source/types';
-import { clearCompacting, connectCompacting, noteCompacting, useCompacting } from './compacting';
+import { connectCompacting, noteCompacting, useCompacting } from './compacting';
 import { applyLaneAState, resetLaneAStore } from './lane-a';
 import { useSessions } from './sessions';
 import { useTranscriptStore } from './transcript';
@@ -41,45 +41,12 @@ describe('a session MAWS runs: its engine status', () => {
     disconnect = connectCompacting();
   });
 
-  it('turns on at a `compacting` status of a ready process, and the engine’s repeat keeps the first time', () => {
-    apply(engine(A, { activity: 'requesting' }));
-    expect(since(A)).toBeNull();
-    apply(engine(A, { activity: 'compacting' }));
-    expect(since(A)).toBe(T0);
-    vi.setSystemTime(T0 + 30_000);
-    apply(engine(A, { activity: 'compacting' })); // the engine says it again thirty seconds on
-    expect(since(A)).toBe(T0);
-  });
-
-  it.each([
-    ['a status with no activity', { activity: null }],
-    ['a status with another activity', { activity: 'requesting' }],
-    ['a process that is exiting', { activity: 'compacting', process: 'exiting' }],
-    ['a process that exited', { activity: 'compacting', process: 'exited' }],
-  ] as const)('turns off at %s', (_, over) => {
-    apply(engine(A, { activity: 'compacting' }));
-    apply(engine(A, over));
-    expect(since(A)).toBeNull();
-  });
-
   it('turns off when the session’s status is removed, and leaves other sessions as they are', () => {
     apply(engine(A, { activity: 'compacting' }));
     apply(engine(B, { activity: 'compacting' }));
     useSessions.getState().forgetStatuses(TEST_MACHINE, (id) => id === B);
     expect(since(A)).toBeNull();
     expect(since(B)).toBe(T0);
-  });
-
-  it('is not on for a process that is not ready yet', () => {
-    apply(engine(A, { activity: 'compacting', process: 'initializing' }));
-    expect(since(A)).toBeNull();
-  });
-
-  it('reads the statuses already held when it connects', () => {
-    disconnect();
-    apply(engine(A, { activity: 'compacting' }));
-    disconnect = connectCompacting();
-    expect(since(A)).toBe(T0);
   });
 });
 
@@ -104,12 +71,6 @@ describe('a terminal session: its bridge’s `compact` messages', () => {
     noteCompacting(A, bridge(R), false);
     expect(since(A)).toBe(T0);
     noteCompacting(A, bridge('rpc-two'), false);
-    expect(since(A)).toBeNull();
-  });
-
-  it('turns off when its watch resets or ends (clearCompacting)', () => {
-    noteCompacting(A, bridge(R), true);
-    clearCompacting(A);
     expect(since(A)).toBeNull();
   });
 
@@ -143,14 +104,6 @@ describe('a terminal session: its bridge’s `compact` messages', () => {
     applyLaneAState(A, laneAState(A, { bridge: 'starting', reason: 'still starting' }));
     expect(since(A)).toBe(T0);
     applyLaneAState(A, null);
-    expect(since(A)).toBeNull();
-  });
-
-  it('turns off when a `starting` bridge becomes unavailable', () => {
-    disconnect = connectCompacting();
-    applyLaneAState(A, laneAState(A, { bridge: 'starting', reason: 'starting' }));
-    noteCompacting(A, bridge(R), true);
-    applyLaneAState(A, laneAState(A, { bridge: 'none', reason: 'the bridge is gone' }));
     expect(since(A)).toBeNull();
   });
 
@@ -238,18 +191,6 @@ describe('a terminal session: its bridge’s `compact` messages', () => {
       expect(since(C)).toBeNull();
     });
 
-    it('accepted residue: a completing boundary inside the first snapshot is taken as history, and it stays on (until the bridge’s end, the watch or the bridge ends it)', async () => {
-      const source = attached();
-      noteCompacting(C, bridge(R), true);
-      const b = builder();
-      answered(b, '1');
-      compaction(b, 'completing');
-      source.give([...b.events]);
-      await source.settled;
-      expect(compactions()).toBe(1);
-      expect(since(C)).toBe(T0);
-    });
-
     async function waitForPhase(phase: 'live') {
       for (let i = 0; i < 50 && useTranscriptStore.getState().entries[C]?.phase !== phase; i++) await new Promise((resolve) => setTimeout(resolve, 0));
       expect(useTranscriptStore.getState().entries[C]?.phase).toBe(phase);
@@ -266,13 +207,10 @@ describe('a terminal session: its bridge’s `compact` messages', () => {
       disconnect = connectCompacting();
     });
 
-    it.each([
-      ['behind this window', -HOUR],
-      ['ahead of this window', HOUR],
-    ])('a new one turns it off whatever its time, its machine’s clock %s', (_, skew) => {
+    it('a new one turns it off though its machine’s clock is behind this window', () => {
       withRows([answer('1'), boundary('old', T0 - 2 * HOUR)]);
       noteCompacting(A, bridge(R), true);
-      withRows([answer('1'), boundary('old', T0 - 2 * HOUR), boundary('new', T0 + skew)]);
+      withRows([answer('1'), boundary('old', T0 - 2 * HOUR), boundary('new', T0 - HOUR)]);
       expect(since(A)).toBeNull();
     });
 

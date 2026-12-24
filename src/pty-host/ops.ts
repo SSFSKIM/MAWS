@@ -37,7 +37,7 @@ type OpOutput = CommandOutput<'pty.op'>;
 type OpQueryInput = CommandInput<'pty.opQuery'>;
 type OpQueryOutput = CommandOutput<'pty.opQuery'>;
 
-export const PTY_OPS_FILE = 'pty-ops.jsonl';
+const PTY_OPS_FILE = 'pty-ops.jsonl';
 
 /** The ledger in the pty host's directory, a claim the last process left unfinished orphaned. */
 export function openPtyOpsLedger(dir: string, log: (line: string) => void = (line) => console.warn(`[pty-ops] ${line}`)): OpLedger {

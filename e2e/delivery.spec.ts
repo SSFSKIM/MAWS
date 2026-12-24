@@ -14,15 +14,14 @@
 //          nothing and removes the export's file; after it, an app relaunched within the spine's quiet period still reads
 //          the receipt in the library's row, the machine having kept it.
 //   drive: the gws CLI's stand-in (support/fake-gws.mjs) on a login-shell PATH the scratch shell home pins. The CLI absent
-//          (the sheet says so, offers its install, sends nothing); present and signed out; a refused login, once
-//          answered by the CLI and once a login that never ends (0.22.5's, ended by the owner's Cancel), the CLI still
-//          signed out and MAWS holding nothing; then the CLI's own login completed and the upload of the document as a
-//          Word file under its title, with its receipt. P5 O4 M2: gws runs in the profile's `mawsd`, with the environment
+//          (the sheet says so, offers its install, sends nothing); present and signed out; a refused login that never
+//          ends (0.22.5's, ended by the owner's Cancel), the CLI still signed out and MAWS holding nothing; then the
+//          CLI's own login completed and the upload of the document as a Word file under its title, with its receipt.
+//          P5 O4 M2: gws runs in the profile's `mawsd`, with the environment
 //          its own login shell gives it; the daemon inherits the scratch shell home (ZDOTDIR), and the launch names zsh as
-//          the login shell, so the capture reads the scratch zsh profile whatever shell the runner's account has. D38: a
-//          send to Drive while gws is absent is refused before anything is exported.
+//          the login shell, so the capture reads the scratch zsh profile whatever shell the runner's account has. (A
+//          refusal the CLI ends itself is gws.test.ts's; D38, a send refused before any export, send.test.ts's.)
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,7 +33,6 @@ import { invoke, value, wait, withScene } from './support/connector-scene';
 import { launchMaws } from './support/launch';
 import { coldHttpDelivery } from './support/connector-cold-delivery';
 import { MainOutput } from './support/connector-direct-oauth';
-import { HOLD_MAX_MS } from '../src/main/delivery/e2e-hold';
 import { daemonPaths } from '@shared/daemon/files';
 
 test.skip(process.env.MAWS_DELIVERY_E2E !== '1', 'the delivery group runs under MAWS_DELIVERY_E2E=1 (pnpm e2e:delivery)');
@@ -206,13 +204,9 @@ function gwsScratch(): GwsScratch {
   const scratch = { root, bin: join(root, 'bin'), state: join(root, 'gws-state'), openLog: join(root, 'open.log') };
   for (const dir of [scratch.bin, scratch.state]) mkdirSync(dir);
   symlinkSync(process.execPath, join(scratch.bin, 'node')); // the stand-in is a Node script, as the npm shim is
-  writeFileSync(join(scratch.state, 'state.json'), JSON.stringify({ client: true, signedIn: false, refusal: 'exit' }));
+  writeFileSync(join(scratch.state, 'state.json'), JSON.stringify({ client: true, signedIn: false, refusal: 'hang' }));
   return scratch;
 }
-const gwsState = (scratch: GwsScratch, patch: Record<string, unknown>) => {
-  const file = join(scratch.state, 'state.json');
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...patch }));
-};
 const gwsRuns = (scratch: GwsScratch) => {
   const log = join(scratch.state, 'log.jsonl');
   return existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { argv: string[]; pid: number; ppid: number; envKeys: string[]; upload?: { path: string; size: number }; contentType?: string; json?: { name?: string } }) : [];
@@ -241,13 +235,12 @@ const alive = (pid: number) => {
   }
 };
 
-test('drive: gws absent, a refused login and a cancelled one leave it signed out with nothing kept by MAWS; its own login, then the upload', async () => {
+test('drive: gws absent; a refused login the owner cancels leaves it signed out with nothing kept by MAWS; its own login, then the upload', async () => {
   const info = test.info();
   const scratch = gwsScratch();
   const maws = await launchMaws({
     // P5 O4 M2: zsh named as the login shell, so the daemon's capture reads the scratch zsh profile below (ZDOTDIR)
-    // the export hold (src/main/delivery/e2e-hold.ts) lets the absent step see that no export starts
-    env: { MAWS_HARNESS: '0', MAWS_E2E_OPEN_LOG: scratch.openLog, SHELL: '/bin/zsh', MAWS_E2E_DELIVERY_HOLD: join(scratch.root, 'delivery-hold') },
+    env: { MAWS_HARNESS: '0', MAWS_E2E_OPEN_LOG: scratch.openLog, SHELL: '/bin/zsh' },
     prepare: ({ shellHome }) => {
       // the login shell's PATH holds the scratch bin and the system's alone, so no real gws is ever found
       const profile = `export PATH=${sh(scratch.bin)}:/usr/bin:/bin:/usr/sbin:/sbin\nexport FAKE_GWS_DIR=${sh(scratch.state)}\n`;
@@ -256,7 +249,7 @@ test('drive: gws absent, a refused login and a cancelled one leave it signed out
   });
   try {
     const { page } = maws;
-    const { id } = await writeDocument(page);
+    await writeDocument(page);
     await header(page).getByRole('button', { name: 'Send to…' }).click();
     await sheetOf(page).getByRole('radio', { name: 'Google Drive' }).click();
     await expect(sheetOf(page)).toHaveAttribute('data-send-to', 'drive');
@@ -269,23 +262,6 @@ test('drive: gws absent, a refused login and a cancelled one leave it signed out
       await expect(sheetOf(page).getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
       await info.attach('drive-absent', { body: await page.screenshot(), contentType: 'image/png' });
       expect(gwsRuns(scratch)).toEqual([]);
-      // P5 O4 M2 (D38): a send asked all the same (a page that did not read the status again) is refused before the export.
-      // The export hold is in place: an export would be written and then held up to HOLD_MAX_MS, so an answer well inside
-      // that, with the hold still there and no export on disk, is main's own refusal before the export, not the machine's
-      const hold = join(scratch.root, 'delivery-hold');
-      writeFileSync(hold, '');
-      try {
-        const bound = HOLD_MAX_MS / 4;
-        let answer: Awaited<ReturnType<typeof invoke<'delivery.send'>>> | null = null;
-        void invoke(page, 'delivery.send', { runId: randomUUID(), target: 'drive', artifactId: id, format: 'docx', destination: { kind: 'default' } }).then((given) => (answer = given));
-        await expect.poll(() => answer, { timeout: bound, message: 'answered while the hold stands: no export was held' }).not.toBeNull();
-        expect(value(answer!), 'refused as absent').toEqual({ ok: false, why: 'absent' });
-        expect(existsSync(hold), 'the hold still in place').toBe(true);
-        expect(exportsOf(maws.userData, id), 'nothing was exported').toEqual([]);
-        expect(gwsRuns(scratch), 'nothing was uploaded').toEqual([]);
-      } finally {
-        rmSync(hold, { force: true });
-      }
     });
 
     await test.step('installed, signed out: the CLI’s own login is offered', async () => {
@@ -296,20 +272,9 @@ test('drive: gws absent, a refused login and a cancelled one leave it signed out
       await expect(connection(page).getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
     });
 
-    await test.step('a refused login the CLI answers: said, still signed out', async () => {
+    await test.step('a refused login that never ends (0.22.5’s): the owner’s Cancel ends the CLI’s login', async () => {
       await connection(page).getByRole('button', { name: 'Sign in with Google' }).click();
       const url = await signInUrl(scratch, 0);
-      expect(url.hostname).toBe('accounts.google.com');
-      await callback(url, 'error=access_denied').catch(() => 0); // the stand-in drops the connection and exits 2, as the proxy path does
-      await expect(status(page)).toHaveText(/^The sign-in was refused\./, { timeout: 30_000 });
-      await expect(connection(page)).toHaveAttribute('data-send-to-connection', 'signedOut');
-      await info.attach('drive-refused', { body: await page.screenshot(), contentType: 'image/png' });
-    });
-
-    await test.step('a refused login that never ends (0.22.5’s): the owner’s Cancel ends the CLI’s login', async () => {
-      gwsState(scratch, { refusal: 'hang' });
-      await connection(page).getByRole('button', { name: 'Sign in with Google' }).click();
-      const url = await signInUrl(scratch, 1);
       expect(await callback(url, 'error=access_denied')).toBe(400); // "No `code` in URL", and the login keeps waiting
       await expect(connection(page)).toHaveText(/Finish signing in in your browser\. If you declined, cancel here\./);
       const login = gwsRuns(scratch).filter((run) => run.argv[0] === 'auth' && run.argv[1] === 'login').at(-1)!;
@@ -322,12 +287,11 @@ test('drive: gws absent, a refused login and a cancelled one leave it signed out
     });
 
     await test.step('its own login completed, then the upload', async () => {
-      gwsState(scratch, { refusal: 'exit' });
       await header(page).getByRole('button', { name: 'Send to…' }).click();
       await sheetOf(page).getByRole('radio', { name: 'Google Drive' }).click();
       await expect(connection(page)).toHaveAttribute('data-send-to-connection', 'signedOut', { timeout: 30_000 });
       await connection(page).getByRole('button', { name: 'Sign in with Google' }).click();
-      expect(await callback(await signInUrl(scratch, 2), 'code=granted')).toBe(200);
+      expect(await callback(await signInUrl(scratch, 1), 'code=granted')).toBe(200);
       await expect(connection(page)).toHaveAttribute('data-send-to-connection', 'ready', { timeout: 30_000 });
       await expect(sheetOf(page).getByRole('combobox', { name: 'Format' })).toHaveValue('docx');
       await sheetOf(page).getByRole('button', { name: 'Send', exact: true }).click();

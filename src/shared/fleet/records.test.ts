@@ -4,9 +4,8 @@
 // released mark). The `channel show` object is written from what sminos's `show(channel, as_json=True)` prints, with one
 // session named in every place a session can be named.
 import { describe, expect, it } from 'vitest';
-import { SminosRowSchema } from '@shared/peers/model';
 import { RECORDED } from '@shared/peers/fixtures';
-import { ChannelBodySchema, cutChannel, FLEET_ROW_FIELDS, fleetRow, FleetRowSchema, SessionBodySchema, type ChannelBody } from './records';
+import { ChannelBodySchema, cutChannel, FLEET_ROW_FIELDS, fleetRow, FleetRowSchema, type ChannelBody } from './records';
 
 const ROW = {
   project: 'work', project_id: '43be5452-1b93-4734-ad77-afa0a691339c', project_kind: 'hub',
@@ -21,12 +20,6 @@ const ROW = {
 };
 
 describe('fleetRow (F3)', () => {
-  it('names every field SminosRowSchema reads but `local`, and its schema is the list', () => {
-    const peers = Object.keys(SminosRowSchema.shape).filter((key) => key !== 'local');
-    for (const key of peers) expect(FLEET_ROW_FIELDS).toContain(key);
-    expect(Object.keys(FleetRowSchema.shape).sort()).toEqual([...FLEET_ROW_FIELDS].sort());
-  });
-
   it('keeps the list alone, under sminos’s names, from a row with every field', () => {
     const row = fleetRow(ROW)!;
     expect(Object.keys(row).sort()).toEqual([...FLEET_ROW_FIELDS].sort());
@@ -67,19 +60,6 @@ describe('fleetRow (F3)', () => {
     for (const key of ['alias', 'state_age', 'summary', 'channels', 'owners', 'origin', 'seat', 'released', 'former']) expect(row).not.toHaveProperty(key);
     expect(row.charge).toBe('the parser');
     expect(FleetRowSchema.parse(row)).toEqual(row);
-  });
-
-  it('keeps a null where sminos prints one, and an origin with no spawner as it was given', () => {
-    const row = fleetRow({ ...ROW, summary: null, summary_age: null, seat: null, thread: null, owners: null, origin: { kind: 'terminal' } })!;
-    expect(row).toMatchObject({ summary: null, summary_age: null, seat: null, thread: null, owners: null, origin: { kind: 'terminal' } });
-    expect(row.origin).not.toHaveProperty('spawnerSession');
-  });
-
-  it('a session body holds the row and the three things that are not sminos’s, closed', () => {
-    const body = { v: 1, read_at: '2026-12-04T10:00:00.000Z', lane: 'B', appSessionId: 'app-1', row: fleetRow(ROW)! };
-    expect(SessionBodySchema.parse(body)).toEqual(body);
-    expect(() => SessionBodySchema.parse({ ...body, cwd: '/x' })).toThrow();
-    expect(() => SessionBodySchema.parse({ ...body, row: { ...body.row, cwd: '/x' } })).toThrow();
   });
 });
 

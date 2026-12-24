@@ -181,3 +181,11 @@ The branch was finished on 2026-12-05 and held. Master had gained about 1,780 co
 ### Held (2026-12-23)
 
 The flip landed as `a074d7de5` (#1054) on 2026-12-22 and reached no installed app. The owner then said "Don't do it yet. Don't swap the default question tool yet.", so the default, its two controls and the tests that pin them went back to what they were before it, and the e2e seam with them. Lane B's key, the status's `mawsTools` (minor 87), Session info's reading of it, the recordings and the rig's scenes 18 to 20 stay; the three scenes need the flip. A revert of that change turns the flip on again; it waits for the owner's word.
+
+### On again (2026-12-24)
+
+The owner: "I think we can flip default question tool to new one -- but be careful of current running session's cache breaking due to tool change though". What that changed of the flip as it had landed:
+
+- **As #1054 built it, an existing session's first resume lost its whole prompt cache.** Served the engine's tool in place of `ask`, it was appended supplement 5 in place of 3, so its launch passed `--system-prompt-snapshot off` and the engine rendered the prompt anew, `ask` gone from its tools. A conversation MAWS has launched before now keeps its question tool in a resume, a fork, a side thread and after a `/clear`. Only a new session, and the first launch MAWS makes of a session found on disk, take the sheet.
+- **The rig's scene 20 is the check:** each of three sessions from before the flip, resumed after it, must repeat its last request whole. The three resumed on the real model to ask through the sheet are gone from it, since none does now.
+- **A terminal session loses nothing.** Measured from the usage of the owner's own sessions (Opus 5.6) that were resumed within the hour while sminos's default was on (2026-12-22): four of four took the sheet, and the first request of each read from the cache all that its last one had held (285,000 to 468,000 tokens). The engine offers a resumed conversation its tools as it recorded them. A process that is running keeps the tool it started with.

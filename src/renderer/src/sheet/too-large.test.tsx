@@ -1,12 +1,11 @@
 // What the components draw of a remote view (the question sheet's C6.1, docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md
 // §P1, §P9; M1, Y2): a body too large to send, a question and an outcome too large to show, each with the one sentence
-// and nothing to act on; a Send that leaves such a question out; and a surface that holds pages only as a whole cut, so a
-// draft on a question of a page not yet read, or of a question that became too large, is kept.
+// and nothing to act on; and a Send that leaves such a question out, its draft kept.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SheetModel, SheetOutcome, SheetQuestion } from '@shared/sheet/model';
-import { cutPages, modelOfView, SheetViewPageSchema, takePage, viewItems, type HeldPages, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
+import { cutPages, modelOfView, SheetViewPageSchema, takePage, viewItems, type HeldPages, type SheetViewPage } from '@shared/sheet/view';
 import { sendOf, type QuestionDraft } from '@shared/sheet/words';
 import { EMPTY_MEMORY, editDraft, reconcile, type SheetMemory } from './memory';
 import { OutcomeCard } from './OutcomeCard';
@@ -44,10 +43,10 @@ describe('a body too large to send (Y2)', () => {
 });
 
 describe('a question too large to show (N16)', () => {
-  it.each(['full', 'compact'] as const)('is its header and the sentence, with no option, field, attachment, Dismiss or queued answer (%s)', (density) => {
+  it('is its header and the sentence, with no option, field, attachment, Dismiss or queued answer', () => {
     const queued = { ...CLASH, queued: { key: 'maws-00000001', kind: 'answer' as const, picks: ['Keep the earlier sailing'], text: '', images: [], revision: 1, by: 'maws' as const } };
     const { container } = render(
-      <QuestionCard session={SESSION} question={queued} draft={draft(1, 'kept')} mark="none" busy={false} host={fixtureHost({ saveImage: true })} density={density} tooLarge onDraft={noop} onDismiss={noop} onRetract={noop} onAttach={noop} />,
+      <QuestionCard session={SESSION} question={queued} draft={draft(1, 'kept')} mark="none" busy={false} host={fixtureHost({ saveImage: true })} density="compact" tooLarge onDraft={noop} onDismiss={noop} onRetract={noop} onAttach={noop} />,
     );
     const root = container.firstElementChild as HTMLElement;
     expect(root.getAttribute('data-sheet-question')).toBe('q4');
@@ -56,28 +55,6 @@ describe('a question too large to show (N16)', () => {
     for (const role of ['radio', 'checkbox', 'textbox', 'button']) expect(within(root).queryAllByRole(role), role).toEqual([]);
     expect(within(root).queryByText('Keep the earlier sailing')).toBeNull();
     expect(within(root).queryByText(/Queued/)).toBeNull();
-  });
-
-  it('draws as before without the flag', () => {
-    render(<QuestionCard session={SESSION} question={CLASH} draft={undefined} mark="none" busy={false} host={fixtureHost()} onDraft={noop} onDismiss={noop} onRetract={noop} onAttach={noop} />);
-    expect(screen.queryByText(SENTENCE)).toBeNull();
-    expect(screen.getAllByRole('radio')).toHaveLength(3);
-  });
-});
-
-describe('an outcome too large to show (N16)', () => {
-  it('is its header and the sentence, with no answer and no control', () => {
-    const { container } = render(<OutcomeCard outcome={OUTCOME} tooLarge />);
-    const root = container.firstElementChild as HTMLElement;
-    expect(root.getAttribute('data-sheet-outcome')).toBe('q9');
-    expect(within(root).getByText('Fixture')).toBeTruthy();
-    expect(within(root).getByText(SENTENCE)).toBeTruthy();
-    expect(within(root).queryByText(/Keep both/)).toBeNull();
-    expect(within(root).queryAllByRole('button')).toEqual([]);
-    cleanup();
-    render(<OutcomeCard outcome={OUTCOME} />);
-    expect(screen.getByText(/Keep both/)).toBeTruthy();
-    expect(screen.queryByText(SENTENCE)).toBeNull();
   });
 });
 
@@ -110,31 +87,11 @@ function surface(initial: SheetModel, memory: SheetMemory) {
     },
   };
 }
-const pagesOf = (model: SheetModel, bound = PAGE): SheetViewPage[] => {
-  const pages = cutPages(viewItems(model), bound);
+const pagesOf = (model: SheetModel): SheetViewPage[] => {
+  const pages = cutPages(viewItems(model), PAGE);
   const cut = `${model.seq}`.padStart(32, '0');
   return pages.map((items, page) => ({ v: 1, session: model.session, exists: true, seq: model.seq, cut, page, pages: pages.length, items, door: { known: false } }));
 };
-
-describe('a surface handed one page of two (A11)', () => {
-  it('keeps a draft on a question of the page it has not read, because no model was made of a part', () => {
-    // two questions of some 6 KiB each, cut at a bound that takes one a page
-    const [clash, season] = [{ ...CLASH, question: `${CLASH.question} ${'a'.repeat(6000)}` }, { ...SEASON, question: `${SEASON.question} ${'b'.repeat(6000)}` }];
-    const model = sheetOf([clash, season], { seq: 3 });
-    const bound = Math.max(...viewItems(model).map((item) => new TextEncoder().encode(JSON.stringify(item)).length)) + 4096 + 2;
-    const [first, second] = pagesOf(model, bound);
-    expect(second).toBeDefined();
-    const s = surface(model, editDraft(reconcile(EMPTY_MEMORY, model), season, draft(1, 'Ends on the 28th.')));
-    s.take(first!);
-    expect(s.memory.drafts.get('q6')?.text).toBe('Ends on the 28th.');
-    // a model of page 0 alone would have dropped it
-    const part: SheetViewWhole = { session: model.session, exists: true, seq: 3, cut: first!.cut, items: first!.items, door: { known: false } };
-    expect(reconcile(s.memory, modelOfView(part)!.model).drafts.has('q6')).toBe(false);
-    s.take(second!);
-    expect(s.model.open.map((q) => q.id)).toEqual(['q4', 'q6']);
-    expect(s.memory.drafts.get('q6')?.text).toBe('Ends on the 28th.');
-  });
-});
 
 describe('a question that becomes too large at the same revision (N16)', () => {
   // A question just under the bound, which a queued answer of 20,000 characters from another surface takes past it

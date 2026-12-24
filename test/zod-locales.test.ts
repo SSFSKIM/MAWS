@@ -1,7 +1,6 @@
 // The O17 footprint fix (patches/zod@4.6.5.patch): the installed zod's CommonJS entries load its 62 non-English locales
 // only when `locales` is read, not with zod, which mawsd and the engine host require (about 0.7 MiB of heap each). Run in
-// a child Node so its module cache is zod's alone. e2e/supervisor-packaged.spec.ts runs the same script over the zod the
-// packaged app ships.
+// a child Node so its module cache is zod's alone.
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { runZodLocales, zodLocaleProblems } from '../e2e/support/zod-locales';

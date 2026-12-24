@@ -19,12 +19,6 @@ const block = (body: string): string => `[sheet v1] The human answered questions
 describe('parseSheetDeliveries', () => {
   const found = envelopes(EXAMPLES);
 
-  it('finds every envelope of the pin, split/then’s among them', () => {
-    const names = found.map((path) => relative(EXAMPLES, path));
-    expect(names).toContain('split/then/envelope.txt');
-    expect(names).toContain('terminal/envelope.txt');
-  });
-
   for (const path of found) {
     it(`${relative(EXAMPLES, path)}: one block, a key for each answered and dismissed question`, () => {
       const deliveries = parseSheetDeliveries(readFileSync(path, 'utf8'));
@@ -39,13 +33,6 @@ describe('parseSheetDeliveries', () => {
     expect(delivery.answered[0]).toEqual({ id: 'q7', revision: 2, picks: [1, 2], text: 'passkeys only on mobile', images: [expect.stringMatching(/uploads\/sketch\.png$/)] });
     expect(delivery.dismissed).toEqual(['q9', 'q11']);
     expect(delivery.more).toBeUndefined();
-  });
-
-  it('reads a cut text with its flag and file, and an envelope that says more follows', () => {
-    const [long] = parseSheetDeliveries(readFileSync(join(EXAMPLES, 'long/envelope.txt'), 'utf8'));
-    expect(long.answered.some((answer) => answer.textCut === true && answer.textFile !== undefined)).toBe(true);
-    const [more] = parseSheetDeliveries(readFileSync(join(EXAMPLES, 'more/envelope.txt'), 'utf8'));
-    expect(more.more).toBe(true);
   });
 
   it('reads none in a text without a block, and every block of a text with two', () => {

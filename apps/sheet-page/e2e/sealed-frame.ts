@@ -1,13 +1,13 @@
 // The sealed frame in a real browser (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md
-// §33, Y27, M3's Proves): what the browser suite (sealed-frame.spec.ts), the Mac check of Chrome and Safari
-// (sealed-frame-browsers.rig.ts) and the app's own witnesses (e2e/lane-a.spec.ts, M4) share. No page of the bundle frames anything before B7's M6, so the specs stand in for
-// the two parts M6 builds: the frame's document, whose script reports what it could reach and posts its height and each
-// link pressed (`frameDocument`), and the frame component's listener on the parent page (`listenForFrame`), which acts on
-// a post only from its own frame's window and records what the browser said of the press when the post arrived.
+// §33, Y27, M3's Proves): what the Mac check of Chrome and Safari (sealed-frame-browsers.rig.ts) and the app's own
+// witnesses (e2e/lane-a.spec.ts, M4) share, and the servers html-preview.spec.ts also uses. They stand in for the two
+// parts of B7's M6: the frame's document, whose script reports what it could reach and posts its height and each link
+// pressed (`frameDocument`), and the frame component's listener on the parent page (`listenForFrame`), which acts on a
+// post only from its own frame's window and records what the browser said of the press when the post arrived.
 //
 // Every record crosses to Node without the spec touching the page while it is made: a Playwright evaluation is run as
 // if by the user (CDP's `userGesture`), which itself gives the page a user activation for a few seconds. So the parent
-// writes each record to its console (the browser suite reads it from there) and keeps it in `window.__sealedRecords`
+// writes each record to its console (`recordsOf` reads it there) and keeps it in `window.__sealedRecords`
 // (read once, at the end, where no console can be read: Safari through safaridriver).
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';

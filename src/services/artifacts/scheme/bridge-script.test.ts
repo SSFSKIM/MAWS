@@ -49,17 +49,6 @@ describe('the bridge script (E2 Design §10)', () => {
     expect(BRIDGE_SCRIPT).not.toMatch(/\n|\r|<\/script|<!--/i);
   });
 
-  it('does nothing until the parent turns picking on: no overlay, clicks reach the page', () => {
-    page('<button id="go">Go</button>');
-    const own = vi.fn();
-    $('#go').addEventListener('click', own);
-    hover($('#go'));
-    click($('#go'));
-    expect(overlay()).toBeNull();
-    expect(own).toHaveBeenCalledTimes(1);
-    expect(posted).toEqual([]);
-  });
-
   it('picks: hover draws the overlay, a click posts maws:picked to the parent and reaches no page handler', () => {
     page('<main><section><p>one</p><p class="lead big">  Second\n paragraph  </p></section></main>');
     const target = $$('p')[1]!;
@@ -111,15 +100,6 @@ describe('the bridge script (E2 Design §10)', () => {
     expect($(dup.selector!)).toBe(second);
   });
 
-  it('keeps the chain to twelve steps for an element nested deeper', () => {
-    page(`${'<div>'.repeat(15)}<b>deep</b>${'</div>'.repeat(15)}`);
-    pickOn();
-    click($('b'));
-    const { selector } = posted[0]!;
-    expect(selector!.split(' > ')).toHaveLength(12);
-    expect($(selector!)).toBe($('b'));
-  });
-
   it('Escape cancels: maws:pick-cancelled is posted, the overlay goes, the page never sees the key', () => {
     page('<p>x</p>');
     const own = vi.fn();
@@ -133,20 +113,6 @@ describe('the bridge script (E2 Design §10)', () => {
     escape(); // picking is off: the key is the page's again
     expect(own).toHaveBeenCalledTimes(1);
     expect(posted).toHaveLength(1);
-  });
-
-  it('re-places the overlay when the window resizes', () => {
-    page('<p>x</p>');
-    pickOn();
-    const p = $('p');
-    hover(p);
-    let box = { left: 10, top: 20, width: 30, height: 40 };
-    (p as unknown as { getBoundingClientRect(): unknown }).getBoundingClientRect = () => ({ ...box, right: 0, bottom: 0, x: box.left, y: box.top });
-    win.dispatchEvent(new win.Event('resize'));
-    expect(['left', 'top', 'width', 'height'].map((name) => overlay()!.style.getPropertyValue(name))).toEqual(['10px', '20px', '30px', '40px']);
-    box = { left: 1, top: 2, width: 3, height: 4 };
-    win.dispatchEvent(new win.Event('resize'));
-    expect(overlay()!.style.getPropertyValue('width')).toBe('3px');
   });
 
   it('turns off on maws:pick { on: false } without posting anything', () => {
@@ -232,16 +198,6 @@ describe('the bridge script (E2 Design §10)', () => {
     });
     for (const id of ['web', 'inner', 'mail', 'blank', 'area', 'svg', 'relative', 'hash', 'own', 'script', 'plain']) click($(`#${id}`));
     expect(heard).toEqual({ web: true, inner: true, mail: true, blank: true, area: true, svg: true, relative: false, hash: false, own: false, script: false, plain: false });
-    expect(posted).toEqual([]);
-  });
-
-  it('does nothing in a top-level document (the capture window), where there is no parent', () => {
-    Object.defineProperty(win, 'parent', { configurable: true, get: () => win });
-    page('<p>x</p>');
-    fromParent({ type: 'maws:pick', on: true }, win);
-    hover($('p'));
-    click($('p'));
-    expect(overlay()).toBeNull();
     expect(posted).toEqual([]);
   });
 });

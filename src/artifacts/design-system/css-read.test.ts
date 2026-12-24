@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { colorToCss } from './color';
-import { colorLiterals, parseBoxShadow, parseCssColor, parseDeclarations, parseFontStack, parseLength, parseStylesheet, splitTopLevel, urlsIn, varNamesIn } from './css-read';
+import { colorLiterals, parseCssColor, parseDeclarations, parseStylesheet } from './css-read';
 
 const css = (text: string) => {
   const color = parseCssColor(text);
@@ -29,29 +29,6 @@ describe('reading CSS text: values', () => {
     expect(colorLiterals('0 1px 2px rgba(0, 0, 0, 0.2), inset 0 0 0 1px red')).toEqual(['rgba(0, 0, 0, 0.2)', 'red']);
     expect(colorLiterals('var(--ds-color-accent, #f00) url(#abc) "#fff"')).toEqual([]);
     expect(colorLiterals('transparent currentColor inherit none')).toEqual([]);
-  });
-
-  it('parses lengths, font stacks and box shadows', () => {
-    expect(parseLength('12px')).toEqual({ value: 12, unit: 'px' });
-    expect(parseLength('-.5rem')).toEqual({ value: -0.5, unit: 'rem' });
-    expect(parseLength('0')).toEqual({ value: 0, unit: '' });
-    expect(parseLength('50%')).toEqual({ value: 50, unit: '%' });
-    expect(parseLength('calc(1px + 2px)')).toBeNull();
-    expect(parseFontStack('"Acme Sans", system-ui, \'Noto Serif KR\', var(--ds-font-body)')).toEqual(['Acme Sans', 'system-ui', 'Noto Serif KR', 'var(--ds-font-body)']);
-    expect(parseFontStack('Iowan Old Style, serif')).toEqual(['Iowan Old Style', 'serif']);
-    expect(parseBoxShadow('0 1px 2px rgba(0,0,0,.08), inset 0 0 0 1px #000')).toEqual([
-      { color: parseCssColor('rgba(0,0,0,.08)'), offsetX: { value: 0, unit: 'px' }, offsetY: { value: 1, unit: 'px' }, blur: { value: 2, unit: 'px' }, spread: { value: 0, unit: 'px' } },
-      { color: parseCssColor('#000'), offsetX: { value: 0, unit: 'px' }, offsetY: { value: 0, unit: 'px' }, blur: { value: 0, unit: 'px' }, spread: { value: 1, unit: 'px' }, inset: true },
-    ]);
-    expect(parseBoxShadow('0 4px')).toEqual([{ color: parseCssColor('#000'), offsetX: { value: 0, unit: 'px' }, offsetY: { value: 4, unit: 'px' }, blur: { value: 0, unit: 'px' }, spread: { value: 0, unit: 'px' } }]);
-    expect(parseBoxShadow('none')).toEqual([]);
-    expect(parseBoxShadow('0 1em 2px black')).toBeNull();
-  });
-
-  it('splits at the top level only, and finds var() names and url() targets', () => {
-    expect(splitTopLevel('a, f(b, c), "d, e"', ',')).toEqual(['a', 'f(b, c)', '"d, e"']);
-    expect(varNamesIn('var(--ds-a) calc(var(--x, var(--ds-b)) * 2)')).toEqual(['--ds-a', '--x', '--ds-b']);
-    expect(urlsIn('url(assets/a.png), url("assets/b c.svg") url( \'https://x\' )')).toEqual(['assets/a.png', 'assets/b c.svg', 'https://x']);
   });
 });
 

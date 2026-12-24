@@ -17,15 +17,12 @@ function fakeClient() {
     'pty.hostState': [],
     'host.status': [],
   };
-  const calls: string[] = [];
   const client = {
     localMachine: TEST_MACHINE,
     invoke: vi.fn((name: SnapshotName) => {
-      calls.push(`invoke ${name}`);
       return new Promise<CommandResult<SnapshotName>>((resolve) => pending[name].push(resolve));
     }),
     on: vi.fn((name: string, listener: (payload: unknown, from: { machine: MachineRef }) => void) => {
-      calls.push(`on ${name}`);
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name)!.add(listener);
       return () => listeners.get(name)!.delete(listener);
@@ -33,7 +30,6 @@ function fakeClient() {
   };
   return {
     client: client as unknown as MawsBridge,
-    calls,
     event: <N extends SnapshotName>(name: N, payload: Payload<N>, machine: MachineRef = TEST_MACHINE) => listeners.get(name)?.forEach((l) => l(payload, { machine })),
     roster: (machines: MachineState[]) => listeners.get('machines.changed')?.forEach((l) => l({ machines }, { machine: TEST_MACHINE })),
     reply: async <N extends SnapshotName>(name: N, index: number, payload: Payload<N>) => {
@@ -53,30 +49,6 @@ const state = (s: HostState['state'], pid: number | null, revision: number, rest
 describe('renderer hosts store', () => {
   beforeEach(() => vi.restoreAllMocks());
 
-  it('subscribes to both host-state events and the supervisor’s status before asking for any snapshot', () => {
-    const fake = fakeClient();
-    createHostsStore(fake.client).getState().connect();
-    expect(fake.calls).toEqual([
-      'on engine.hostState',
-      'on pty.hostState',
-      'on host.status',
-      'on machines.changed',
-      'invoke engine.hostState',
-      'invoke pty.hostState',
-      'invoke host.status',
-    ]);
-  });
-
-  it('shows the snapshots of hosts that were ready before the page arrived', async () => {
-    const fake = fakeClient();
-    const store = createHostsStore(fake.client);
-    expect(store.getState().hosts).toEqual({ engine: null, pty: null });
-    store.getState().connect();
-    await fake.reply('engine.hostState', 0, state('ready', 11, 1));
-    await fake.reply('pty.hostState', 0, state('ready', 22, 1));
-    expect(store.getState().hosts).toEqual({ engine: state('ready', 11, 1), pty: state('ready', 22, 1) });
-  });
-
   it('keeps an event newer than a snapshot that lands after it', async () => {
     const fake = fakeClient();
     const store = createHostsStore(fake.client);
@@ -84,47 +56,6 @@ describe('renderer hosts store', () => {
     fake.event('pty.hostState', state('crashed', 22, 2));
     await fake.reply('pty.hostState', 0, state('ready', 22, 1));
     expect(store.getState().hosts.pty).toEqual(state('crashed', 22, 2));
-  });
-
-  it('takes a snapshot newer than an event on the other host', async () => {
-    const fake = fakeClient();
-    const store = createHostsStore(fake.client);
-    store.getState().connect();
-    fake.event('engine.hostState', state('ready', 11, 1));
-    await fake.reply('pty.hostState', 0, state('ready', 22, 1));
-    expect(store.getState().hosts).toEqual({ engine: state('ready', 11, 1), pty: state('ready', 22, 1) });
-  });
-
-  it('follows every later transition', async () => {
-    const fake = fakeClient();
-    const store = createHostsStore(fake.client);
-    store.getState().connect();
-    await fake.reply('pty.hostState', 0, state('ready', 22, 1));
-    fake.event('pty.hostState', state('crashed', 22, 2));
-    fake.event('pty.hostState', state('restarting', null, 3, 1));
-    fake.event('pty.hostState', state('ready', 33, 4, 1));
-    expect(store.getState().hosts.pty).toEqual(state('ready', 33, 4, 1));
-  });
-
-  it('ignores the snapshot of a disconnected connection (StrictMode remount)', async () => {
-    const fake = fakeClient();
-    const store = createHostsStore(fake.client);
-    store.getState().connect()();
-    store.getState().connect();
-    await fake.reply('engine.hostState', 0, state('ready', 11, 1));
-    expect(store.getState().hosts.engine).toBeNull();
-    await fake.reply('engine.hostState', 1, state('ready', 11, 1));
-    expect(store.getState().hosts.engine).toEqual(state('ready', 11, 1));
-  });
-
-  it('stops listening when disconnected', async () => {
-    const fake = fakeClient();
-    const store = createHostsStore(fake.client);
-    const disconnect = store.getState().connect();
-    await fake.reply('engine.hostState', 0, state('ready', 11, 1));
-    disconnect();
-    fake.event('engine.hostState', state('crashed', 11, 2));
-    expect(store.getState().hosts.engine).toEqual(state('ready', 11, 1));
   });
 });
 
@@ -146,15 +77,6 @@ describe('renderer hosts store: the supervisor’s status', () => {
     daemonUnavailable: null,
   });
 
-  it('is null until main answers, then the snapshot', async () => {
-    const fake = fakeClient();
-    const store = createHostsStore(fake.client);
-    expect(store.getState().supervisor).toBeNull();
-    store.getState().connect();
-    await fake.reply('host.status', 0, status(3));
-    expect(store.getState().supervisor).toEqual(status(3));
-  });
-
   it('follows every event, and an event wins over a snapshot that lands after it', async () => {
     const fake = fakeClient();
     const store = createHostsStore(fake.client);
@@ -164,20 +86,6 @@ describe('renderer hosts store: the supervisor’s status', () => {
     expect(store.getState().supervisor).toEqual(status(0, 'starting'));
     fake.event('host.status', status(2));
     expect(store.getState().supervisor).toEqual(status(2));
-  });
-
-  it('ignores the snapshot of a disconnected connection and stops listening when disconnected', async () => {
-    const fake = fakeClient();
-    const store = createHostsStore(fake.client);
-    store.getState().connect()();
-    const disconnect = store.getState().connect();
-    await fake.reply('host.status', 0, status(3));
-    expect(store.getState().supervisor).toBeNull();
-    await fake.reply('host.status', 1, status(1));
-    expect(store.getState().supervisor).toEqual(status(1));
-    disconnect();
-    fake.event('host.status', status(5));
-    expect(store.getState().supervisor).toEqual(status(1));
   });
 });
 

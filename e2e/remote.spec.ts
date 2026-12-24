@@ -2160,7 +2160,8 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
         // B's profile under a realpathed root of its own: the replay writes the session's transcript (which B's index
         // lists, and its agents' directory with it) only into a config home that is its own real path
         root: '/tmp',
-        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1' },
+        // the question sheet's C7: B's spine serves the spawn MAWS's ask under the e2e seam alone (served-set.ts)
+        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', MAWS_E2E_SERVE_ASK: '1' },
         prepare: ({ claudeConfigDir }) => {
           writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
           writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));
@@ -2586,7 +2587,7 @@ test('ticket 851: a New chat prestarts its engine on A as the person types; choo
 // replay list) and then the session (the second), the tab moves to it and its row shows in A's group; B's status names
 // the login its machine route reached, and A's Session info names it in the Route row.
 // Not driven: a non-owner's greyed item. The scene's org has one member, who owns B; a non-owner is a second member
-// signed in on an app of their own, which the local org does not stage. sessions/MachineMenu.test.tsx holds the greyed
+// signed in on an app of their own, which the local org does not stage. composer/frame/MachineMenu.test.tsx holds the greyed
 // item and its reason, test/endpoint/setup-rows.test.ts the endpoint's `owners-only` for a member and a grant-holder.
 const M9_SPAWNED = 'b0c0d0e0-0000-4000-8000-0000000000b7'; // the engine session id the session's journal pins
 const M9_TITLE = 'B’s session set up from A';
@@ -5087,7 +5088,7 @@ test('U6f: with B’s endpoint listing no rl2.outside-files, Open File… is dis
 //
 // Cases 1 to 3 run once for each kind, in one scene per kind with a session per case; 4, 7, 8 and 9 for the terminal session
 // alone; 5 and 6 hold a session of each kind in a scene of their own, B restarted in place (`b.restart`). Notices are
-// read as the window hears them (`attention.notified`, the way e2e/c12-prerun.spec.ts collects them), A's window in front
+// read as the window hears them (`attention.notified`), A's window in front
 // from before A first hears of B: a sheet question of another machine is told in-app only, and only while the app is
 // focused.
 const SHEET_PROJECT = 'e2e-remote-sheet'; // sminos's project id for the folder of B's terminal sessions
@@ -5517,7 +5518,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
 
         test(`case 7 (B8 in the app), ${which}: a question too large for a page draws its header and the sentence ahead of a small one drawn as a card; answering the small one sends one line`, async () => {
           const { page, b } = s;
-          // C6.1's built record (test/endpoint/sheet-rows.test.ts, A10): a question past the view's page ahead of a small one
+          // C6.1's built record (src/services/sheet/remote.test.ts, the view of a record past the bound): a question past the view's page ahead of a small one
           seedRecord(b.sminosHome, 'two-surfaces', 'before', large.engine, (state) => {
             const q1 = state.questions.find((q) => q.id === 'q1')!;
             return { ...state, nextId: 3, questions: [{ ...q1, id: 'q2', question: 'i'.repeat(600 * 1024), callId: 'toolu_01C62Large', importedFrom: { callId: 'toolu_01C62Large', index: 0 } }, q1] };

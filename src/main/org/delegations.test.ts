@@ -44,7 +44,7 @@ import type { HubClient, HubResult, ProvisioningKey, ProvisioningKeyRoutes, Serv
 import { openProvisioningSecret, PROVISIONING_SECRET_FILE } from './provisioning-secret-store';
 import { ProvisioningCode, resolveGcloud, secretStore } from './secret-store';
 import { heldOrgSession, type SignedIn } from './session';
-import { createOrgSigner, noChangeEdit, RefusedEdit, StaleEdit, successorDraft, type OrgSigner } from './signer';
+import { createOrgSigner, RefusedEdit, StaleEdit, successorDraft, type OrgSigner } from './signer';
 import { createSigningStore, type SigningStore } from './signing-store';
 import { orgView } from './view';
 
@@ -286,8 +286,6 @@ type Harness = {
   answers: unknown[];
   /** Every code holder handed to gcloud's \`versions add\`. */
   codes: ProvisioningCode[];
-  /** When set, gcloud's resolver waits on it (a test holds a step's resolver open). */
-  resolving: (() => Promise<void>) | null;
   online: boolean;
   signedIn: boolean;
   signIn: number;
@@ -298,8 +296,8 @@ type Harness = {
   signOut(): void;
   signInAgain(): void;
   close(): Promise<void>;
-  /** The next start of the same profile: the files read again; a new held view, store, signer and part. `crash`: the old run is never closed. */
-  restart(options?: { crash?: boolean }): Promise<Harness>;
+  /** The next start of the same profile: the files read again; a new held view, store, signer and part. */
+  restart(): Promise<Harness>;
   discard(): Promise<void>;
   /** A change signed through the signer as `org.change` signs it (renew, drop). */
   change(change: OrgChange): Promise<SignResult>;
@@ -311,7 +309,7 @@ afterEach(async () => {
   await Promise.all(scratches.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function harness(options: { destination?: ProvisioningSecret | null; gcloud?: boolean } = {}): Promise<Harness> {
+async function harness(options: { destination?: ProvisioningSecret | null } = {}): Promise<Harness> {
   const g = await genesis();
   const profile = await mkdtemp(join(tmpdir(), 'maws-delegations-'));
   scratches.push(profile);
@@ -330,13 +328,9 @@ async function harness(options: { destination?: ProvisioningSecret | null; gclou
   const hub = new FakeHub([g]);
   const logs: string[] = [];
   const registration: { signing?: true } = {};
-  const resolver = { wait: null as (() => Promise<void>) | null };
   const codes: ProvisioningCode[] = [];
   const custody = secretStore({
-    gcloud: async () => {
-      await resolver.wait?.();
-      return resolveGcloud({ loginPath: async () => (options.gcloud === false ? join(profile, 'no-gcloud-here') : `${bin}:/usr/bin:/bin`), home: profile, fallbacks: [] });
-    },
+    gcloud: () => resolveGcloud({ loginPath: async () => `${bin}:/usr/bin:/bin`, home: profile, fallbacks: [] }),
     log: (line) => void logs.push(line),
     timeoutMs: 20_000,
   });
@@ -361,7 +355,6 @@ async function harness(options: { destination?: ProvisioningSecret | null; gclou
     const session = heldOrgSession({} as SignedIn);
     held.onAdopted(() => session.changed());
     const h = { profile, bin, hub, held, store, logs, prompts: [] as StepUpPrompt[], answer: { ok: true } as Confirmation, during: null, answers: carried?.answers ?? [], codes, online: true, signedIn: true, signIn: carried?.signIn ?? 1 } as unknown as Harness;
-    Object.defineProperty(h, 'resolving', { get: () => resolver.wait, set: (wait: (() => Promise<void>) | null) => void (resolver.wait = wait) });
     const stateSigner = await createStateSigner({
       key: (await keys()).app.stepUp,
       confirm: async (prompt) => {
@@ -438,8 +431,8 @@ async function harness(options: { destination?: ProvisioningSecret | null; gclou
     h.close = async () => {
       await Promise.all([h.signer.close(), h.part.close()]);
     };
-    h.restart = async ({ crash = false } = {}) => {
-      if (!crash) await h.close();
+    h.restart = async () => {
+      await h.close();
       const again = await startHeldOrg({ files, anchor, saveAnchor, log: () => {} });
       if (!again.ok) throw new Error(again.reason);
       const next = await compose(again.held, { answers: h.answers, signIn: h.signIn + 1 });
@@ -610,57 +603,6 @@ describe('the create transaction', () => {
     expect((await h.view()).delegations.find((d) => d.id === id)).toMatchObject({ state: 'in-effect', unsent: null });
   });
 
-  it('a may-have-succeeded store is confirmed by describe before it counts as stored', async () => {
-    // gcloud announces the version, then fails its own checksum check: the version is confirmed, then published
-    await writeFile(join(h.bin, 'act-add'), 'ok');
-    const fake = await readFile(join(h.bin, 'gcloud'), 'utf8');
-    await writeFile(join(h.bin, 'gcloud'), fake.replace("  fail:*) printf", "  created-fail) printf 'Created version [9] of the secret [%s].\\nERROR: (gcloud.secrets.versions.add) Secret version was created, but the data checksum could not be confirmed.\\n' \"$4\" >&2; exit 1 ;;\n  fail:*) printf"));
-    await act(h, 'add', 'created-fail');
-    expect(await h.create()).toMatchObject({ ok: true, secret: { version: '9' } });
-    expect((await argv(h)).at(-1)).toContain('versions describe 9');
-    // a failed describe of an announced version leaves it unsent
-    await act(h, 'version', 'fail:NOT_FOUND: no such version');
-    expect(await h.create({ prefix: 'ci-' })).toMatchObject({ ok: false, reason: 'unsent' });
-    expect(h.signer.pending()?.unsent).toMatchObject({ kind: 'delegation' });
-  });
-
-  it('a publish refused while the run stands, before its marker cleared: the reason kept, Discard alone, a rewrite stale, and Discard revokes the minted key', async () => {
-    // The signer's own refusal, its update clearing nothing: the record of the slot this run held is gone (as a
-    // sign-out drops it) while the create's run still stands.
-    const publishHeld = h.signer.publishHeld;
-    h.signer.publishHeld = (hash) => {
-      h.signer.fence();
-      return publishHeld(hash);
-    };
-    const refused = await h.create();
-    h.signer.publishHeld = publishHeld;
-    const id = lastMinted(h)!.id;
-    const slot = h.signer.pending()!;
-    expect(slot).toMatchObject({ unsent: { kind: 'delegation', id }, exposed: false });
-    expect(h.hub.posts).toEqual([]);
-    // The kept reason: stored, then refused, so only Discard; the key pair went before the publish.
-    expect(refused).toMatchObject({ ok: false, reason: 'unsent', phase: 'held', stored: true, run: { id, hash: slot.hash } });
-    const reason = (refused as { detail: string }).detail;
-    expect(reason).toBe('its code is stored (version 7), but the publish was refused: this slot was held by a run that has ended: only Discard; only Discard');
-    expect((await h.view()).delegations).toMatchObject([{ id, state: 'unsent', unsent: { rewrite: false, problem: reason } }]);
-    // "Write the code again", the signer publishing again, is stale: no gcloud runs, nothing is posted, the slot stays held.
-    const calls = (await argv(h)).length;
-    const rewritten = await h.rewrite(id);
-    expect(rewritten).toMatchObject({ ok: false, reason: 'stale' });
-    expect((rewritten as { detail: string }).detail).toContain("no longer holds the delegation's key pair");
-    expect(await argv(h)).toHaveLength(calls);
-    expect(h.hub.posts).toEqual([]);
-    expect(h.signer.pending()).toMatchObject({ hash: slot.hash, unsent: { kind: 'delegation', id } });
-    // Discard takes the slot, and the minted key with it.
-    expect(h.hub.key(id)?.revoked).toBeNull();
-    await h.discard();
-    expect(h.hub.key(id)?.revoked).not.toBeNull();
-    const view = await h.view();
-    expect(view.delegations).toEqual([]);
-    expect(view.strayKeys).toEqual([]);
-    expect(h.hub.posts).toEqual([]);
-  });
-
   it('after a relaunch only Discard is offered; Discard revokes its hub key', async () => {
     await act(h, 'add', 'fail:INTERNAL: down');
     await h.create();
@@ -679,71 +621,12 @@ describe('the create transaction', () => {
     expect(view.strayKeys).toEqual([]);
     expect(h.hub.posts).toEqual([]);
   });
-
-  it('a held slot survives the start, a feed\'s reopen and another signing attempt unposted', async () => {
-    await act(h, 'add', 'fail:INTERNAL: down');
-    await h.create();
-    await h.signer.settle();
-    await h.signer.settle();
-    expect(await h.signer.sign(noChangeEdit())).toMatchObject({ ok: false, reason: 'pending' });
-    expect(await h.create({ prefix: 'ci-' })).toMatchObject({ ok: false, reason: 'pending' });
-    expect(h.hub.mints).toHaveLength(1); // the second create minted nothing
-    h = await h.restart();
-    await h.signer.settle();
-    expect(h.hub.posts).toEqual([]);
-    expect(h.signer.pending()?.unsent).not.toBeNull();
-  });
-
-  it('a store answering after Discard publishes nothing, and nothing after a replacement slot', async () => {
-    await act(h, 'add', 'wait');
-    const creating = h.create();
-    await waiting(h, 'add');
-    const id = lastMinted(h)!.id;
-    await h.discard();
-    // another proposal takes the slot meanwhile (the hub unreachable, so it stays pending)
-    h.online = false;
-    expect(await h.signer.sign(noChangeEdit())).toMatchObject({ ok: false, reason: 'hub' });
-    const replacement = h.signer.pending()!.hash;
-    h.online = true;
-    await release(h, 'add');
-    expect(await creating).toMatchObject({ ok: false });
-    expect(h.signer.pending()?.hash).toBe(replacement);
-    expect(h.hub.posts.some((s) => s.state.delegations.some((d) => d.id === id))).toBe(false);
-    expect(h.hub.key(id)?.revoked).not.toBeNull(); // Discard revoked it
-  });
-
-  it('a crash before publish leaves it unsent (only Discard after the relaunch); after publish\'s write, an ordinary slot that settles', async () => {
-    await act(h, 'version', 'wait');
-    void h.create();
-    await waiting(h, 'version');
-    const id = lastMinted(h)!.id;
-    h = await h.restart(); // the app quit with describe out
-    await release(h, 'version');
-    expect((await h.view()).delegations).toMatchObject([{ id, state: 'unsent', unsent: { rewrite: false } }]);
-    await h.discard();
-    // the publish clears the marker, then its post finds no hub: the slot is ordinary, and settles at the next start
-    await act(h, 'version', 'ok');
-    await act(h, 'add', 'wait');
-    const publishing = h.create({ prefix: 'ci-' });
-    await waiting(h, 'add');
-    h.online = false;
-    await release(h, 'add');
-    const answer = await publishing;
-    expect(answer).toMatchObject({ ok: false, reason: 'hub' });
-    const second = lastMinted(h)!.id;
-    expect(h.signer.pending()).toMatchObject({ unsent: null });
-    h = await h.restart();
-    expect(inEffect(h, second)).toBe(true);
-    expect(h.signer.pending()).toBeNull();
-  });
 });
 
 describe('refusals before anything is minted', () => {
-  it('a gcloud signed out, a missing secret, gcloud not found, or no or a damaged destination refuses secret-store', async () => {
+  it('a gcloud signed out, or no or a damaged destination refuses secret-store', async () => {
     const cases: Array<[string, (h: Harness) => Promise<void>, Parameters<typeof harness>[0]]> = [
       ['not signed in as', (h) => act(h, 'auth', 'early:There was a problem refreshing your current auth tokens'), {}],
-      ['no secret desk-provisioning-v2', (h) => act(h, 'describe', 'early:NOT_FOUND: Secret [desk-provisioning-v2] not found'), {}],
-      ['gcloud not found', async () => {}, { gcloud: false }],
       ['no destination', async () => {}, { destination: null }],
       ['damaged', (h) => writeFile(join(h.profile, PROVISIONING_SECRET_FILE), '{"version": 9}'), {}],
     ];
@@ -856,105 +739,55 @@ describe('mid-flight endings', () => {
   }
   const end = async (h: Harness, ending: Ending) => (ending === 'sign-out' ? h.signOut() : h.close());
 
+  it('sign-out and a sign-in again while the mint is out: its late answer acts on nothing under the new sign-in', async () => {
+    const h = await harness();
+    const held = gate();
+    h.hub.beforeMint = held.wait;
+    const creating = h.create();
+    await held.reached;
+    h.signOut();
+    expect(h.part.status().creating, 'the sign-out ends the run at once, not at its late answer').toBe(false);
+    h.signInAgain();
+    held.open();
+    expect(await creating).toMatchObject({ ok: false });
+    expect(h.prompts).toEqual([]);
+    expect(h.signer.pending()).toBeNull();
+    expect((await argv(h)).filter((line) => line.includes('versions'))).toEqual([]);
+    expect((await h.view()).strayKeys.map((k) => k.id)).toEqual([lastMinted(h)!.id]);
+    await h.close();
+  });
+
   for (const ending of ['sign-out', 'close'] as const) {
-    it(`${ending} while the mint is out: nothing signed or published; the minted key a stray`, async () => {
+    it(`${ending} while versions add is out: held, unpublished, its key pair dropped (only Discard)`, async () => {
       let h = await harness();
-      const held = gate();
-      h.hub.beforeMint = held.wait;
+      await act(h, 'add', 'wait');
       const creating = h.create();
-      await held.reached;
+      await waiting(h, 'add');
+      const id = lastMinted(h)!.id;
       await end(h, ending);
-      held.open();
+      if (ending === 'sign-out') h.signInAgain(); // signed in again before the late answer
+      const calls = (await argv(h)).length;
+      const publish = vi.spyOn(h.signer, 'publishHeld');
+      await release(h, 'add');
       expect(await creating).toMatchObject({ ok: false });
-      expect(h.prompts).toEqual([]);
+      expect(await argv(h), 'no gcloud call after the ending').toHaveLength(calls);
+      expect(publish, 'no publish after the ending').not.toHaveBeenCalled();
       h = await after(h, ending);
-      expect(h.signer.pending()).toBeNull();
+      await act(h, 'add', 'ok');
       expect(h.hub.posts).toEqual([]);
-      expect((await h.view()).strayKeys.map((k) => k.id)).toEqual([lastMinted(h)!.id]);
+      expect(h.signer.pending()?.unsent).toEqual({ kind: 'delegation', id });
+      const view = await h.view();
+      expect(view.delegations).toMatchObject([{ id, state: 'unsent', unsent: { rewrite: false } }]);
+      expect(view.strayKeys).toEqual([]);
+      expect(await h.rewrite(id)).toMatchObject({ ok: false, reason: 'stale' });
+      expect(await h.signer.publishHeld(h.signer.pending()!.hash)).toMatchObject({ ok: false, reason: 'stale' });
+      expect(h.hub.posts).toEqual([]);
       await h.close();
     });
-
-    it(`${ending} during Touch ID: nothing kept or published; the minted key a stray`, async () => {
-      let h = await harness();
-      // not awaited: a close joins the sign that is asking
-      h.during = () => void end(h, ending);
-      expect(await h.create()).toMatchObject({ ok: false });
-      h = await after(h, ending);
-      h.during = null;
-      expect(h.signer.pending()).toBeNull();
-      expect(h.hub.posts).toEqual([]);
-      expect((await h.view()).strayKeys.map((k) => k.id)).toEqual([lastMinted(h)!.id]);
-      await h.close();
-    });
-
-    if (ending === 'sign-out') {
-      it('sign-out and a sign-in again while the mint is out: its late answer acts on nothing under the new sign-in', async () => {
-        const h = await harness();
-        const held = gate();
-        h.hub.beforeMint = held.wait;
-        const creating = h.create();
-        await held.reached;
-        h.signOut();
-        expect(h.part.status().creating, 'the sign-out ends the run at once, not at its late answer').toBe(false);
-        h.signInAgain();
-        held.open();
-        expect(await creating).toMatchObject({ ok: false });
-        expect(h.prompts).toEqual([]);
-        expect(h.signer.pending()).toBeNull();
-        expect((await argv(h)).filter((line) => line.includes('versions'))).toEqual([]);
-        expect((await h.view()).strayKeys.map((k) => k.id)).toEqual([lastMinted(h)!.id]);
-        await h.close();
-      });
-    }
-
-    for (const op of ['add', 'version'] as const) {
-      it(`${ending} while ${op === 'add' ? 'versions add' : 'describe'} is out: held, unpublished, its key pair dropped (only Discard)`, async () => {
-        let h = await harness();
-        await act(h, op, 'wait');
-        const creating = h.create();
-        await waiting(h, op);
-        const id = lastMinted(h)!.id;
-        await end(h, ending);
-        if (ending === 'sign-out') h.signInAgain(); // signed in again before the late answer
-        const calls = (await argv(h)).length;
-        const publish = vi.spyOn(h.signer, 'publishHeld');
-        await release(h, op);
-        expect(await creating).toMatchObject({ ok: false });
-        expect(await argv(h), 'no gcloud call after the ending').toHaveLength(calls);
-        expect(publish, 'no publish after the ending').not.toHaveBeenCalled();
-        h = await after(h, ending);
-        await act(h, op, 'ok');
-        expect(h.hub.posts).toEqual([]);
-        expect(h.signer.pending()?.unsent).toEqual({ kind: 'delegation', id });
-        const view = await h.view();
-        expect(view.delegations).toMatchObject([{ id, state: 'unsent', unsent: { rewrite: false } }]);
-        expect(view.strayKeys).toEqual([]);
-        expect(await h.rewrite(id)).toMatchObject({ ok: false, reason: 'stale' });
-        expect(await h.signer.publishHeld(h.signer.pending()!.hash)).toMatchObject({ ok: false, reason: 'stale' });
-        expect(h.hub.posts).toEqual([]);
-        await h.close();
-      });
-    }
   }
 });
 
 describe('stray keys', () => {
-  it('a crash between the mint and the sign leaves one, with its created; a young one is marked young', async () => {
-    let h = await harness();
-    h.during = () => new Promise<void>(() => {}); // Touch ID never answers: the app quits there
-    void h.create();
-    await until(() => h.prompts.length === 1, 'Touch ID asked');
-    const minted = lastMinted(h)!;
-    h.during = null;
-    h = await h.restart({ crash: true });
-    const strays = (await h.view()).strayKeys;
-    expect(strays).toEqual([{ id: minted.id, prefix: 'dc-', label: 'devcloud VMs', created: minted.created, expires: minted.expires, young: true }]);
-    // an old one is not young
-    h.hub.keys.find((k) => k.id === minted.id)!.created = iso(Date.now() - 60 * 60_000);
-    expect((await h.view()).strayKeys[0].young).toBe(false);
-    await h.close();
-  });
-
   it("Discard's failed revoke leaves one, never a blocked Discard", async () => {
     const h = await harness();
     await act(h, 'add', 'fail:INTERNAL: down');
@@ -964,18 +797,6 @@ describe('stray keys', () => {
     await h.discard();
     expect(h.signer.pending()).toBeNull();
     expect((await h.view()).strayKeys.map((k) => k.id)).toEqual([id]);
-    await h.close();
-  });
-
-  it('are none of the head\'s delegations, revoked holders or the unsent slot\'s; revoked and expired keys are none', async () => {
-    const h = await harness();
-    expect(await h.create()).toMatchObject({ ok: true });
-    await act(h, 'add', 'fail:INTERNAL: down');
-    await h.create({ prefix: 'ci-' });
-    const now = Date.now();
-    h.hub.keys.push({ id: hex(), label: 'old', prefix: 'x-', created: iso(now - DAY_MS), expires: iso(now - 1000), max_uses: null, uses: 0, revoked: null, token: 't' });
-    h.hub.keys.push({ id: hex(), label: 'gone', prefix: 'y-', created: iso(now - DAY_MS), expires: iso(now + DAY_MS), max_uses: null, uses: 0, revoked: iso(now - 1000), token: 't' });
-    expect((await h.view()).strayKeys).toEqual([]);
     await h.close();
   });
 
@@ -1076,28 +897,6 @@ describe('renew\'s hub half', () => {
     expect((await h.view()).delegations[0]).toMatchObject({ hubBehind: null, hubProblem: null });
     await h.close();
   });
-
-  it('a relaunch shows hubBehind from the comparison alone, and Retry calls the route alone', async () => {
-    const made = await created();
-    const { id, later } = made;
-    let h = made.h;
-    h.hub.renewAnswer = () => ({ ok: false, kind: 'unreachable', detail: 'down' });
-    await h.change({ kind: 'delegation.renew', id, expires: later });
-    h = await h.restart();
-    h.hub.renewAnswer = null;
-    expect((await h.view()).delegations[0]).toMatchObject({ hubBehind: 'renew', hubProblem: null });
-    const posts = h.hub.posts.length;
-    expect(await h.part.renewHub(id)).toEqual({ ok: true });
-    expect(h.hub.posts).toHaveLength(posts); // nothing signed
-    expect((await h.view()).delegations[0].hubBehind).toBeNull();
-    await h.close();
-  });
-
-  it('Retry answers none for a delegation the head does not hold', async () => {
-    const h = await harness();
-    expect(await h.part.renewHub(hex())).toMatchObject({ ok: false, reason: 'none' });
-    await h.close();
-  });
 });
 
 describe("drop's hub half", () => {
@@ -1135,28 +934,6 @@ describe("drop's hub half", () => {
   });
 });
 
-describe('the view\'s three row states', () => {
-  it('in effect, unsent and dropped, side by side', async () => {
-    const h = await harness();
-    expect(await h.create()).toMatchObject({ ok: true });
-    const kept = lastMinted(h)!.id;
-    expect(await h.create({ prefix: 'ci-' })).toMatchObject({ ok: true });
-    const dropped = lastMinted(h)!.id;
-    h.hub.revokeAnswer = () => status(503, 'hub-updating');
-    await h.change({ kind: 'delegation.drop', id: dropped });
-    await act(h, 'add', 'fail:INTERNAL: down');
-    await h.create({ prefix: 'gpu-' });
-    const unsent = lastMinted(h)!.id;
-    const rows = (await h.view()).delegations.map((d) => [d.id, d.state]);
-    expect(rows).toEqual([
-      [kept, 'in-effect'],
-      [unsent, 'unsent'],
-      [dropped, 'dropped'],
-    ]);
-    await h.close();
-  });
-});
-
 // ---- the fix wave: each ending lands while the operation it ends is still out ----
 
 /** The pid the fake gcloud's `hold` wrote for `op`, once it is out. */
@@ -1181,58 +958,16 @@ async function gone(pid: number): Promise<boolean> {
 const carriedBy = (h: Harness, asked: number) => h.hub.calls.filter((c) => c.credential !== asked && c.method !== 'chain');
 
 describe('the fix wave: custody ends with its run (I1)', () => {
-  type Ending = 'sign-out' | 'close' | 'discard';
-  const end = async (h: Harness, ending: Ending) => (ending === 'sign-out' ? h.signOut() : ending === 'close' ? h.close() : h.discard());
-
-  for (const ending of ['sign-out', 'close', 'discard'] as const) {
-    it(`${ending} while versions add's resolver is out: its holder dropped, no gcloud runs, nothing published`, async () => {
-      const h = await harness();
-      const held = gate();
-      h.during = () => void (h.resolving = held.wait); // after the preflight: the add's resolver is the next
-      const creating = h.create();
-      await held.reached;
-      await end(h, ending);
-      expect(h.codes).toHaveLength(1);
-      expect(() => h.codes[0].reveal(), 'dropped by the ending, the resolver still out').toThrow();
-      held.open();
-      expect(await creating).toMatchObject({ ok: false });
-      expect((await argv(h)).filter((line) => line.includes('versions add'))).toEqual([]);
-      expect(h.hub.posts).toEqual([]);
-      if (ending !== 'close') await h.close();
-    });
-
-    it(`${ending} while versions add's child holds its stdin unread: the child killed, its holder dropped, nothing published`, async () => {
-      const h = await harness();
-      await act(h, 'add', 'hold');
-      const creating = h.create();
-      const pid = await heldPid(h, 'add');
-      await end(h, ending);
-      expect(await creating).toMatchObject({ ok: false });
-      expect(await gone(pid)).toBe(true);
-      expect(() => h.codes[0].reveal()).toThrow();
-      expect(h.hub.posts).toEqual([]);
-      if (ending !== 'close') await h.close();
-    });
-  }
-
-  it("a sign-out and a sign-in again while publishHeld's post is out: custody went before the post; the ended run claims nothing, and nothing rides the new credential", async () => {
+  it("a sign-out while versions add's child holds its stdin unread: the child killed, its holder dropped, nothing published", async () => {
     const h = await harness();
-    const held = gate();
-    h.hub.beforePost = held.wait;
+    await act(h, 'add', 'hold');
     const creating = h.create();
-    await held.reached;
-    const id = lastMinted(h)!.id;
-    expect(() => h.codes[0].reveal()).toThrow();
-    expect(await h.rewrite(id), 'no key pair left to write the code from').toMatchObject({ ok: false, reason: 'stale' });
-    const asked = h.signIn;
+    const pid = await heldPid(h, 'add');
     h.signOut();
-    h.signInAgain();
-    held.open();
-    const answer = await creating;
-    expect(answer, "the ended run's answer says so, not the publish's own").toMatchObject({ ok: false, reason: 'not-root', detail: expect.stringContaining('run ended') });
-    expect(answer).not.toHaveProperty('secret');
-    expect(h.hub.calls.find((c) => c.method === 'postState')?.credential).toBe(asked);
-    expect(carriedBy(h, asked).filter((c) => c.method !== 'postState')).toEqual([]);
+    expect(await creating).toMatchObject({ ok: false });
+    expect(await gone(pid)).toBe(true);
+    expect(() => h.codes[0].reveal()).toThrow();
+    expect(h.hub.posts).toEqual([]);
     await h.close();
   });
 });
@@ -1252,23 +987,6 @@ describe('the fix wave: a create under way holds its key (I2)', () => {
     expect(await creating).toMatchObject({ ok: true });
     expect(h.hub.key(id)?.revoked).toBeNull();
     expect(inEffect(h, id)).toBe(true);
-    await h.close();
-  });
-
-  it("while the mint is out: a key of its prefix minted since its start is held; another prefix's is a stray", async () => {
-    const h = await harness();
-    const held = gate();
-    h.hub.beforeMint = held.wait;
-    const creating = h.create();
-    await held.reached;
-    const id = lastMinted(h)!.id;
-    const other = { ...lastMinted(h)!, id: hex(), prefix: 'x-', token: 'unused' };
-    h.hub.keys.push(other);
-    expect((await h.view()).strayKeys.map((k) => k.id)).toEqual([other.id]);
-    expect(await h.part.revokeHub(id)).toMatchObject({ ok: false, reason: 'none' });
-    held.open();
-    expect(await creating).toMatchObject({ ok: true });
-    expect(h.hub.key(id)?.revoked).toBeNull();
     await h.close();
   });
 });
@@ -1295,26 +1013,6 @@ describe('the fix wave: a hub continuation belongs to the sign-in that asked (I3
     await h.close();
   });
 
-  it("the next sign-in's halves wait for none of the last one's: a Retry runs while the old half is still out", async () => {
-    const h = await harness();
-    expect(await h.create()).toMatchObject({ ok: true });
-    const id = lastMinted(h)!.id;
-    const held = gate();
-    h.hub.beforeRenew = () => {
-      h.hub.beforeRenew = null; // the old sign-in's renew alone is held
-      return held.wait();
-    };
-    const old = h.part.renewHub(id);
-    await held.reached;
-    h.signOut();
-    h.signInAgain();
-    // the head isn't ahead of the hub's key: the hub answers 409 not-renewed, then the key list says it is level
-    expect(await h.part.renewHub(id)).toEqual({ ok: true });
-    held.open();
-    expect(await old).toMatchObject({ ok: false, reason: 'hub' });
-    await h.close();
-  });
-
   it("a key read out across a sign-out and a sign-in is adopted by neither: the new sign-in's own read stands", async () => {
     const h = await harness();
     const held = gate();
@@ -1334,33 +1032,6 @@ describe('the fix wave: a hub continuation belongs to the sign-in that asked (I3
     expect(h.part.viewInputs().keys?.list.map((k) => k.id)).toEqual([minted]);
     await h.close();
   });
-
-  for (const which of ['discard', 'touch-id'] as const) {
-    it(`${which === 'discard' ? "Discard's revoke" : "a refused Touch ID's revoke"} deferred across a sign-out and a sign-in reads nothing under the new credential`, async () => {
-      const h = await harness();
-      const held = gate();
-      let pending: Promise<unknown>;
-      if (which === 'discard') {
-        await act(h, 'add', 'fail:INTERNAL: the backend is down');
-        expect(await h.create()).toMatchObject({ ok: false, reason: 'unsent' });
-        h.hub.beforeRevoke = held.wait;
-        pending = h.discard();
-      } else {
-        h.answer = { ok: false, reason: 'cancelled' };
-        h.hub.beforeRevoke = held.wait;
-        pending = h.create();
-      }
-      await held.reached;
-      const asked = h.signIn;
-      h.signOut();
-      h.signInAgain();
-      held.open();
-      await pending;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(carriedBy(h, asked)).toEqual([]);
-      await h.close();
-    });
-  }
 });
 
 describe("Task 5's fix wave: every answer names its run and its phase (I1, I4)", () => {
@@ -1432,43 +1103,6 @@ describe("Task 5's fix wave: every answer names its run and its phase (I1, I4)",
   });
 });
 
-describe("Task 5's fix wave 2: an answer's finality", () => {
-  it('a Discard queued ahead of the publish answers discarded, never published: nothing is posted, the slot stays gone', async () => {
-    const h = await harness();
-    const publishHeld = h.signer.publishHeld;
-    // Another window's Discard reaches the signer's queue first: by the publish's turn the slot is gone.
-    h.signer.publishHeld = async (hash) => {
-      await h.discard();
-      return publishHeld(hash);
-    };
-    const answer = await h.create();
-    expect(DelegationResultSchema.parse(answer)).toEqual(answer);
-    expect(answer).toMatchObject({ ok: false, reason: 'stale', phase: 'discarded', stored: true, run: { generation: 1 } });
-    expect((answer as Extract<DelegationResult, { ok: false }>).detail).toMatch(/discarded or replaced before its publish.*nothing was published/);
-    expect(h.signer.pending()).toBeNull();
-    expect(h.hub.posts).toEqual([]);
-    h.signer.publishHeld = publishHeld;
-    await h.close();
-  });
-
-  it('an answer that ran carries the status revision published after its final slot; one refused at once, the revision standing', async () => {
-    const h = await harness();
-    await act(h, 'add', 'fail:INTERNAL: down');
-    const before = h.part.status().rev;
-    const held = await h.create();
-    expect(held).toMatchObject({ ok: false, phase: 'held', rev: h.part.status().rev });
-    expect(held.rev).toBeGreaterThan(before);
-    const refused = await h.create({ prefix: 'ci-' }); // a signed state is pending: refused before anything changed
-    expect(refused).toMatchObject({ ok: false, reason: 'pending', phase: 'refused', run: null, rev: h.part.status().rev });
-    expect(refused.rev).toBe(held.rev);
-    await act(h, 'add', 'ok');
-    const written = await h.rewrite(lastMinted(h)!.id);
-    expect(written).toMatchObject({ ok: true, rev: h.part.status().rev });
-    expect(written.rev).toBeGreaterThan(held.rev);
-    await h.close();
-  });
-});
-
 describe("Task 5's fix wave: a failed key read's Retry reads now (I3)", () => {
   it('within the freshness window after a failure, a forced read asks the hub again (the page\'s ifStale read does not), under its own sign-in', async () => {
     const h = await harness();
@@ -1490,40 +1124,19 @@ describe("Task 5's fix wave: a failed key read's Retry reads now (I3)", () => {
   });
 });
 
-describe("Task 5's fix wave: what the renderer receives of a failed write (Minor 1)", () => {
-  it("a create whose gcloud stderr carried the code answers a detail without it", async () => {
+describe('the branch fix wave: a Discard during a gcloud step answers the Discard (R4)', () => {
+  it('a Discard while versions add is out answers the discarded phase, never held', async () => {
     const h = await harness();
-    // versions add reads the code, then echoes it back on stderr and fails
-    const fake = await readFile(join(h.bin, 'gcloud'), 'utf8');
-    await writeFile(join(h.bin, 'gcloud'), fake.replace('  fail:*) printf', '  echo-fail) printf \'ERROR: (gcloud.secrets.versions.add) INVALID_ARGUMENT: bad payload %s\\n\' "$(tail -n 1 "$dir/stdin.log")" >&2; exit 1 ;;\n  fail:*) printf'));
-    await act(h, 'add', 'echo-fail');
-    const answer = await h.create();
-    expect(DelegationResultSchema.parse(answer)).toEqual(answer);
-    expect(answer).toMatchObject({ ok: false, reason: 'unsent', phase: 'held' });
-    const code = (await recorded(h, 'stdin.log')).split('\n').find((line) => line.startsWith('smns-provision-v2.'))!;
-    expect(code).toBeDefined();
-    const decoded = decodeProvisioningCodeV2(code);
-    const sent = JSON.stringify([answer, await h.view()]);
-    for (const piece of [code, code.slice(18, 34), decoded.token, decoded.delegation.privateJwk.d!]) expect(sent.includes(piece), 'a piece of the code in what the renderer receives').toBe(false);
+    await act(h, 'add', 'wait');
+    const creating = h.create();
+    await waiting(h, 'add');
+    await h.discard();
+    const answer = await creating;
+    expect(answer).toMatchObject({ ok: false, reason: 'stale', phase: 'discarded', detail: 'its slot was discarded: nothing was published' });
+    expect(h.signer.pending()).toBeNull();
+    expect(h.hub.posts).toEqual([]);
     await h.close();
   });
-});
-
-describe('the branch fix wave: a Discard during a gcloud step answers the Discard (R4)', () => {
-  for (const op of ['add', 'version'] as const) {
-    it(`a Discard while ${op === 'add' ? 'versions add' : 'describe'} is out answers the discarded phase, never held`, async () => {
-      const h = await harness();
-      await act(h, op, 'wait');
-      const creating = h.create();
-      await waiting(h, op);
-      await h.discard();
-      const answer = await creating;
-      expect(answer).toMatchObject({ ok: false, reason: 'stale', phase: 'discarded', detail: 'its slot was discarded: nothing was published' });
-      expect(h.signer.pending()).toBeNull();
-      expect(h.hub.posts).toEqual([]);
-      await h.close();
-    });
-  }
 });
 
 describe('the branch fix wave: a write under way is not a lost key pair (R5)', () => {

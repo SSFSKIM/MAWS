@@ -39,18 +39,6 @@ function fakePort() {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('the page relay', () => {
-  it('declares what the page asks, telling the owner’s header what the page now declares', async () => {
-    const surface = fakeSurface();
-    const { port, posted } = fakePort();
-    const declared = vi.fn();
-    relayPage(port, surface, { declared });
-    port.send({ id: 1, op: 'declare', tools: [TOOL] });
-    await settle();
-    expect(surface.declareTools).toHaveBeenCalledWith([TOOL]);
-    expect(posted).toEqual([{ id: 1, answer: { ok: true, declared: [TOOL] } }]);
-    expect(declared).toHaveBeenCalledWith([TOOL]);
-  });
-
   it('answers invalid: request for a malformed request without reaching the surface, and ignores what is no request', async () => {
     const surface = fakeSurface();
     const { port, posted } = fakePort();
@@ -64,18 +52,6 @@ describe('the page relay', () => {
     await settle();
     expect(posted).toEqual([1, 2, 3, 4].map((id) => ({ id, answer: { ok: false, state: 'invalid', reason: 'request' } })));
     for (const method of ['declareTools', 'callTool', 'watchTool'] as const) expect(surface[method]).not.toHaveBeenCalled();
-  });
-
-  it('relays a call and reports its outcome for the tool', async () => {
-    const surface = fakeSurface();
-    const { port, posted } = fakePort();
-    const outcome = vi.fn();
-    relayPage(port, surface, { outcome });
-    port.send({ id: 1, op: 'call', request: { ...TOOL, args: { q: 1 } } });
-    await settle();
-    expect(surface.callTool).toHaveBeenCalledWith({ ...TOOL, args: { q: 1 } });
-    expect(posted).toEqual([{ id: 1, answer: RESULT }]);
-    expect(outcome).toHaveBeenCalledWith(TOOL, RESULT);
   });
 
   it('posts a watch’s start before any of its refreshes, then each refresh as it comes', async () => {

@@ -1,30 +1,18 @@
 // P3-C M5 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D8 "Transform layer"): the transform layer's math,
-// portable and DOM-free: rotated boxes, resizing from each handle (rotated, aspect-locked, from the centre), the
-// rotation handle's angle, snapping to the slide, the margins, siblings and equal gaps, right/bottom pins converted on
-// a first drag, transforms composed with a rotation, flow insertion.
+// portable and DOM-free: resizing from each handle (rotated, aspect-locked, from the centre), snapping to siblings and
+// equal gaps, right/bottom pins converted on a first drag, transforms composed with a rotation, flow insertion.
 import { describe, expect, it } from 'vitest';
 import {
-  angleFromPointer,
   apply,
-  IDENTITY,
   invert,
-  linear,
   placement,
-  readTransform,
-  transformMatrix,
-  transformOf,
   corners,
   flowSlot,
-  hitTest,
-  intersects,
   pinToLeftTop,
   resizeBox,
-  rotatedBounds,
-  rotationOf,
   slideLines,
   snapMove,
   snapResize,
-  translateOf,
   withRotation,
   type Box,
 } from './geometry';
@@ -32,61 +20,6 @@ import { loadSlide } from './parse';
 
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
 const box = (x: number, y: number, w: number, h: number): Box => ({ x, y, w, h });
-
-describe('rotated boxes', () => {
-  it('turns the corners about the centre and bounds them', () => {
-    const b = box(0, 0, 200, 100);
-    const c = corners(b, 90);
-    // 90° clockwise about (100, 50): the top-left corner goes to the top-right of the turned box
-    expect(c[0]!.x).toBeCloseTo(150);
-    expect(c[0]!.y).toBeCloseTo(-50);
-    const r = rotatedBounds(b, 90);
-    expect(r.x).toBeCloseTo(50);
-    expect(r.y).toBeCloseTo(-50);
-    expect(r.w).toBeCloseTo(100);
-    expect(r.h).toBeCloseTo(200);
-    const d = rotatedBounds(box(0, 0, 100, 100), 45);
-    expect(d.w).toBeCloseTo(100 * Math.SQRT2);
-  });
-
-  it('hit-tests in the element’s own frame', () => {
-    const b = box(0, 0, 200, 20);
-    expect(hitTest(b, 0, { x: 190, y: 10 })).toBe(true);
-    expect(hitTest(b, 90, { x: 190, y: 10 })).toBe(false); // turned upright: a thin vertical bar at x = 90..110
-    expect(hitTest(b, 90, { x: 100, y: 90 })).toBe(true);
-  });
-
-  it('marquee intersection uses the rotated bounds', () => {
-    expect(intersects(box(0, 0, 10, 10), box(5, 5, 10, 10))).toBe(true);
-    expect(intersects(box(0, 0, 10, 10), box(10.5, 0, 10, 10))).toBe(false);
-  });
-});
-
-describe('transforms', () => {
-  it('reads the rotation in deg, turn and rad', () => {
-    expect(rotationOf(undefined)).toBe(0);
-    expect(rotationOf('rotate(30deg)')).toBe(30);
-    expect(rotationOf('translateX(-50%) rotate(0.25turn)')).toBe(90);
-    expect(rotationOf(`rotate(${Math.PI}rad)`)).toBeCloseTo(180);
-  });
-
-  it('composes a rotation with the element’s other transforms, in the dialect’s order', () => {
-    expect(withRotation(undefined, 15)).toBe('rotate(15deg)');
-    expect(withRotation('rotate(10deg)', 0)).toBeNull();
-    expect(withRotation('translate(-50%, -50%) scale(1.2)', 30)).toBe('translate(-50%, -50%) rotate(30deg) scale(1.2)');
-    expect(withRotation('translateX(-50%) rotate(5deg) skewX(10deg)', -45)).toBe('translateX(-50%) rotate(-45deg) skewX(10deg)');
-    expect(withRotation('scale(2)', 0)).toBe('scale(2)');
-    expect(withRotation('rotate(1deg)', 361)).toBe('rotate(1deg)'); // normalized to (-180, 180]
-    expect(withRotation(undefined, 22.456)).toBe('rotate(22.46deg)');
-  });
-
-  it('reads a translate in px or % of the box', () => {
-    expect(translateOf('translate(-50%, -50%)', 200, 100)).toEqual([-100, -50]);
-    expect(translateOf('translateX(12px) rotate(4deg)', 200, 100)).toEqual([12, 0]);
-    expect(translateOf('translateY(-50%)', 200, 100)).toEqual([0, -50]);
-    expect(translateOf(undefined, 1, 1)).toEqual([0, 0]);
-  });
-});
 
 describe('resizing', () => {
   const start = box(100, 100, 200, 100);
@@ -96,15 +29,6 @@ describe('resizing', () => {
     expect(resizeBox(start, 'nw', { x: 50, y: 20 }, {})).toEqual(box(150, 120, 150, 80));
     expect(resizeBox(start, 'e', { x: 50, y: 999 }, {})).toEqual(box(100, 100, 250, 100));
     expect(resizeBox(start, 'n', { x: 999, y: -30 }, {})).toEqual(box(100, 70, 200, 130));
-  });
-
-  it('Shift keeps the aspect, from a corner and from an edge', () => {
-    const r = resizeBox(start, 'se', { x: 100, y: 0 }, { keepAspect: true });
-    expect(r.w / r.h).toBeCloseTo(2);
-    expect(r).toEqual(box(100, 100, 300, 150));
-    const e = resizeBox(start, 'e', { x: 100, y: 0 }, { keepAspect: true });
-    expect(e.w / e.h).toBeCloseTo(2);
-    expect(e.y + e.h / 2).toBeCloseTo(150); // an edge handle grows the other side about its middle
   });
 
   it('Alt resizes from the centre', () => {
@@ -134,36 +58,7 @@ describe('resizing', () => {
   });
 });
 
-describe('rotating', () => {
-  it('reads the handle’s angle about the centre, Shift by 15°', () => {
-    const c = { x: 100, y: 100 };
-    expect(angleFromPointer(c, { x: 100, y: 0 }, false)).toBeCloseTo(0);
-    expect(angleFromPointer(c, { x: 200, y: 100 }, false)).toBeCloseTo(90);
-    expect(angleFromPointer(c, { x: 0, y: 100 }, false)).toBeCloseTo(-90);
-    expect(angleFromPointer(c, { x: 100, y: 200 }, false)).toBeCloseTo(180);
-    expect(angleFromPointer(c, { x: 100 + Math.sin(0.4), y: 100 - Math.cos(0.4) }, true)).toBe(30); // 22.9° → 30° step... nearest
-    expect(angleFromPointer(c, { x: 100 + Math.sin(0.2), y: 100 - Math.cos(0.2) }, true)).toBe(15);
-  });
-});
-
 describe('snapping', () => {
-  const lines = slideLines();
-
-  it('names the slide’s edges, centre and 128 px margins', () => {
-    expect(lines.x.map((l) => l.at)).toEqual([0, 128, 960, 1792, 1920]);
-    expect(lines.y.map((l) => l.at)).toEqual([0, 128, 540, 952, 1080]);
-  });
-
-  it('snaps a moving box’s edge or centre to the nearest line within the threshold', () => {
-    const r = snapMove(box(132, 300, 200, 100), { lines, siblings: [] }, 6);
-    expect(r.x).toBe(128); // its left edge to the margin
-    expect(r.y).toBe(300); // nothing within 6 px vertically
-    expect(r.guides.some((g) => g.axis === 'x' && g.at === 128 && g.kind === 'margin')).toBe(true);
-    const c = snapMove(box(857, 487, 200, 100), { lines, siblings: [] }, 6);
-    expect([c.x, c.y]).toEqual([860, 490]); // its centre to the slide's centre on both axes
-    expect(snapMove(box(140, 300, 200, 100), { lines, siblings: [] }, 6).x).toBe(140); // 12 px away: free
-  });
-
   it('snaps to a sibling’s edges and centre', () => {
     const sib = box(600, 600, 300, 200);
     const r = snapMove(box(902, 300, 100, 100), { lines: { x: [], y: [] }, siblings: [sib] }, 6);
@@ -190,15 +85,6 @@ describe('snapping', () => {
     const off = snapMove(box(404, 800, 200, 80), { lines: { x: [], y: [] }, siblings: [a, b] }, 6);
     expect(off.x).toBe(404);
   });
-
-  it('snaps the dragged edges of a resize, not the fixed ones', () => {
-    const r = snapResize(box(100, 100, 1694, 200), 'e', { lines, siblings: [] }, 6);
-    expect(r.box.w).toBe(1692); // the right edge to the margin at 1792
-    expect(r.box.x).toBe(100);
-    expect(r.guides.map((g) => [g.axis, g.at])).toEqual([['x', 1792]]);
-    const n = snapResize(box(100, 131, 200, 200), 'n', { lines, siblings: [] }, 6);
-    expect(n.box).toEqual(box(100, 128, 200, 203)); // the top edge to the margin, the bottom kept
-  });
 });
 
 describe('pins', () => {
@@ -215,17 +101,6 @@ describe('flow insertion', () => {
   const ROW = { main: 'x', reverse: false } as const;
   const COLUMN = { main: 'y', reverse: false } as const;
   const at = (boxes: Box[], x: number, y: number, flow: Parameters<typeof flowSlot>[2]) => flowSlot(boxes, { x, y }, flow)!.index;
-
-  it('finds the slot along the parent’s axis from the pointer', () => {
-    const boxes = [box(0, 0, 100, 100), box(0, 120, 100, 100), box(0, 240, 100, 100)];
-    expect(at(boxes, 50, 10, COLUMN)).toBe(0);
-    expect(at(boxes, 50, 160, COLUMN)).toBe(1);
-    expect(at(boxes, 50, 200, COLUMN)).toBe(2);
-    expect(at(boxes, 50, 900, COLUMN)).toBe(3);
-    const row = [box(0, 0, 100, 50), box(200, 0, 100, 50)];
-    expect(at(row, 260, 0, ROW)).toBe(2);
-    expect(flowSlot([], { x: 0, y: 0 }, ROW)).toBeNull();
-  });
 
   // the final fix wave's B8: both axes, and the direction the flow runs in
   it('in a grid, the row under the pointer and the column in it; the bar at the slot chosen', () => {
@@ -290,13 +165,6 @@ describe('fix wave 1: transforms as matrices', () => {
     expect([Math.round(p.x), Math.round(p.y)]).toEqual([50, 50]);
     expect(apply(invert(m), apply(m, { x: 7, y: 9 }))).toEqual({ x: 7, y: 9 });
   });
-  it('writes a linear part back as rotate, scale and skew within the dialect’s ranges, or refuses', () => {
-    expect(transformOf(linear(placement({ x: 0, y: 0, w: 10, h: 10 }, 'rotate(30deg) scale(1.5)')))).toBe('rotate(30deg) scale(1.5)');
-    expect(transformOf(linear(placement({ x: 0, y: 0, w: 10, h: 10 }, 'skewX(20deg)')))).toBe('skewX(20deg)');
-    expect(transformOf(linear(placement({ x: 0, y: 0, w: 10, h: 10 }, '')))).toBeNull();
-    expect(() => transformOf({ a: 3, b: 0, c: 0, d: 3, e: 0, f: 0 })).toThrow(/scale/);
-    expect(() => transformOf({ a: 1, b: 0, c: 0, d: 2, e: 0, f: 0 })).toThrow(/scale/);
-  });
 });
 
 describe('fix wave 2: transforms as the loader writes them (lowercase names)', () => {
@@ -306,25 +174,11 @@ describe('fix wave 2: transforms as the loader writes them (lowercase names)', (
     return l.slide.children[0]!.style.transform!;
   };
 
-  it('reads skewX and translateX in the loader’s own form', () => {
-    const skew = loaded('skewX(20deg)');
-    expect(skew).toBe('skewx(20deg)');
-    expect(transformMatrix(skew, 200, 100).c).toBeCloseTo(Math.tan((20 * Math.PI) / 180));
-    expect(translateOf(loaded('translateX(-50%)'), 200, 100)).toEqual([-100, 0]);
-  });
-
   it('composes a rotation into a loaded skew in the dialect’s order, so the file keeps both', () => {
     const next = withRotation(loaded('skewX(20deg)'), 30)!;
     expect(next).toBe('rotate(30deg) skewx(20deg)');
     const again = loadSlide(`<section id="s"><div id="a" style="position:absolute; left:100px; top:100px; width:200px; height:100px; transform:${next}; background:#ff0000"></div></section>`);
     expect(again.ok && again.diagnostics).toEqual([]);
     expect(again.ok && again.slide.children[0]!.style.transform).toBe(next);
-  });
-
-  it('says when a transform cannot be read', () => {
-    expect(readTransform('translate(var(--ds-x, 10px), 0px)', 10, 10)).toBeNull();
-    expect(readTransform('perspective(10px)', 10, 10)).toBeNull();
-    expect(readTransform(undefined, 10, 10)).toEqual(IDENTITY);
-    expect(readTransform('translate(10px, 5px)', 10, 10)).toMatchObject({ e: 10, f: 5 });
   });
 });

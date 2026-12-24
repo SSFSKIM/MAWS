@@ -126,11 +126,6 @@ export function enterOpenPhase(paths: Pick<OAuthFixturePaths, 'control'>): OAuth
   return next(paths, { phase: 'open' });
 }
 
-// The access-token lifetime (stamped at issuance) and revocation availability, in whichever phase is current.
-export function updateOAuthControl(paths: Pick<OAuthFixturePaths, 'control'>, change: Partial<Pick<OAuthControl, 'accessTtlSeconds' | 'revocation'>>): OAuthControl {
-  return next(paths, change);
-}
-
 // Before an engine starts or observes the fixture.
 export function assertOpenPhase(paths: Pick<OAuthFixturePaths, 'control'>): void {
   const control = readControl(paths);
@@ -396,9 +391,6 @@ export function writeLegacySealed(directory: string, connectionId: string, base6
   renameSync(temporary, path);
   return path;
 }
-
-// The base64 body of a format 1 file no safeStorage sealed: random bytes, so no sealer opens them to a record.
-export const unopenableLegacy = (): string => randomBytes(96).toString('base64');
 
 // P5 O4 M4: a version 1 record's JSON with no server behind it, for a scene that needs a grant to adopt but signs
 // nothing in (e2e/cross-build.spec.ts): the shape the adoption validates (src/services/connectors/oauth-store.ts, the

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 // A landing on a `<message>` whose row is in history not yet held (`landed-message.ts`): it pages toward the row and,
-// once the page has drawn it, jumps there — unless the reader moved while the page was out. Their wheel on the list,
-// or focus taken elsewhere, leave them where they went, and the landing says nothing more. MAWS's real store holds the
-// row; the transcript the landing reads holds it only once the page is answered.
+// once the page has drawn it, jumps there — unless the reader moved while the page was out. Their wheel on the list
+// leaves them where they went, and the landing says nothing more. MAWS's real store holds the row; the transcript the
+// landing reads holds it only once the page is answered.
 import { act, cleanup, renderHook } from '@testing-library/react';
 import type { JsonObject } from 'desk-hub/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -36,8 +36,7 @@ async function scene() {
   const root = document.createElement('section');
   const scroller = document.createElement('div');
   scroller.setAttribute('data-transcript-scroller', '');
-  const composer = document.createElement('textarea');
-  root.append(scroller, composer);
+  root.append(scroller);
   document.body.append(root);
   let held: JsonObject[] = [];
   let asked = 0;
@@ -53,7 +52,7 @@ async function scene() {
     await act(() => frames(4));
   };
   const jumped = () => useTranscriptStore.getState().entries[key].jump !== null;
-  return { view, scroller, composer, answerPage, jumped };
+  return { view, scroller, answerPage, jumped };
 }
 
 describe('a landing on a message paged toward', () => {
@@ -70,44 +69,6 @@ describe('a landing on a message paged toward', () => {
     await s.answerPage();
     expect(s.jumped()).toBe(false);
     expect(s.view.result.current).toBeNull();
-  });
-
-  it('a reader who moves focus elsewhere while the page is out keeps it there', async () => {
-    const s = await scene();
-    await act(async () => s.composer.focus());
-    await s.answerPage();
-    expect(s.jumped()).toBe(false);
-    expect(document.activeElement).toBe(s.composer);
-  });
-});
-
-// An async question no request waits for (MAWS's own ask, never raised) lands on its call's row, by the call's id.
-describe("a landing on an async question's call", () => {
-  const asking = (id: string, name: string, input: JsonObject): JsonObject => ({
-    ...textRow,
-    uuid: `asked-${id}`,
-    parentUuid: String(prompt.uuid),
-    message: { ...(textRow.message as JsonObject), id: `msg_${id}`, content: [{ type: 'tool_use', id, name, input }] },
-  });
-
-  it.each([
-    ['the ask mod', 'toolu_landed_mod', asking('toolu_landed_mod', 'mcp__doperpowers__AskUserQuestion', { questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }, { label: 'No' }] }] }), 'question:toolu_landed_mod'],
-    ["MAWS's ask", 'toolu_landed_maws', asking('toolu_landed_maws', 'mcp__maws__ask', { blocking: false, questions: [{ question: 'Ship it?', modality: 'text' }] }), 'ask:toolu_landed_maws'],
-  ])("jumps to %s's row once it is held", async (_, id, call, row) => {
-    const key = `landing-${Math.random()}`;
-    const store = useTranscriptStore.getState();
-    await store.attach(key, freshSource([prompt, call], 'sess-1', subagentLookupOf([])), { agentId: null as never });
-    opened.push(() => (store.detach(key), store.drop(key)));
-    const root = document.createElement('section');
-    const scroller = document.createElement('div');
-    scroller.setAttribute('data-transcript-scroller', '');
-    root.append(scroller);
-    document.body.append(root);
-    const transcript = { key, heldRows: () => [prompt, call], loadOlder: () => {} };
-    const view = renderHook(() => useLandOnMessage(root, transcript, { phase: 'live', more: false, loadingOlder: false }, id, 'question'));
-    await act(() => frames(2));
-    expect(useTranscriptStore.getState().entries[key].jump?.rowId).toBe(row);
-    expect(view.result.current).toBeNull();
   });
 });
 

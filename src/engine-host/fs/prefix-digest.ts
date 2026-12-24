@@ -1,45 +1,38 @@
 // SB-7 to SB-9: a first read seals one digest segment. A load checks the stored segments separately (a
 // finished hash cannot be extended), and seals just the bytes it folded after them.
-import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 import type { FileReader, FileStat } from './chain-follower';
 import { CheckpointFormatError } from './checkpoint-bytes';
 
-export type DigestFunction = 'sha256' | 'sha1' | 'md5' | 'crc32';
 // SU-1 (2026-12-19): CRC-32. The digest guards against accidental change, not an adversary; it catches every burst of
-// 32 bits or fewer, and the rows' fingerprints (B-8) and the segment bounds sit beside it. The other functions stay for
-// the bench's comparison
-export const PREFIX_FUNCTION: DigestFunction = 'crc32';
+// 32 bits or fewer, and the rows' fingerprints (B-8) and the segment bounds sit beside it.
+export const PREFIX_FUNCTION = 'crc32';
 
 export interface PrefixDigest {
   fn: string;
   segments: { start: number; end: number; hash: string }[];
 }
 
-const HEX: Record<DigestFunction, RegExp> = { sha256: /^[a-f0-9]{64}$/, sha1: /^[a-f0-9]{40}$/, md5: /^[a-f0-9]{32}$/, crc32: /^[a-f0-9]{8}$/ };
+const HEX = /^[a-f0-9]{8}$/;
 
-function hasher(fn: DigestFunction): { update(bytes: Buffer): void; finish(): string } {
-  if (fn === 'crc32') {
-    let value = 0;
-    return { update: (bytes) => { value = crc32(bytes, value); }, finish: () => value.toString(16).padStart(8, '0') };
-  }
-  const hash = createHash(fn);
-  return { update: (bytes) => hash.update(bytes), finish: () => hash.digest('hex') };
+function hasher(): { update(bytes: Buffer): void; finish(): string } {
+  let value = 0;
+  return { update: (bytes) => { value = crc32(bytes, value); }, finish: () => value.toString(16).padStart(8, '0') };
 }
 
-// One whole buffer's hash under `fn`, as a sealed segment of it would read
-export function hashOf(bytes: Buffer, fn: DigestFunction = PREFIX_FUNCTION): string {
-  const h = hasher(fn);
+// One whole buffer's hash, as a sealed segment of it would read
+export function hashOf(bytes: Buffer): string {
+  const h = hasher();
   h.update(bytes);
   return h.finish();
 }
 
-export function prefixEnd(digest: PrefixDigest, fn: DigestFunction = PREFIX_FUNCTION): number {
-  if (digest.fn !== fn) throw new CheckpointFormatError('digest function');
+export function prefixEnd(digest: PrefixDigest): number {
+  if (digest.fn !== PREFIX_FUNCTION) throw new CheckpointFormatError('digest function');
   let end = 0;
   for (const segment of digest.segments) {
     if (segment.start !== end || !Number.isSafeInteger(segment.end) || segment.end <= end) throw new CheckpointFormatError('digest bounds');
-    if (typeof segment.hash !== 'string' || !HEX[fn].test(segment.hash)) throw new CheckpointFormatError('digest hash');
+    if (typeof segment.hash !== 'string' || !HEX.test(segment.hash)) throw new CheckpointFormatError('digest hash');
     end = segment.end;
   }
   return end;
@@ -50,9 +43,9 @@ export class PrefixHasher {
   private readonly hash: ReturnType<typeof hasher>;
   private end: number;
 
-  constructor(private readonly fn: DigestFunction = PREFIX_FUNCTION, private readonly prefix: PrefixDigest = { fn, segments: [] }) {
-    this.start = this.end = prefixEnd(prefix, fn);
-    this.hash = hasher(fn);
+  constructor(private readonly prefix: PrefixDigest = { fn: PREFIX_FUNCTION, segments: [] }) {
+    this.start = this.end = prefixEnd(prefix);
+    this.hash = hasher();
   }
 
   update(bytes: Buffer): void {
@@ -63,7 +56,7 @@ export class PrefixHasher {
   finish(end: number): PrefixDigest {
     if (end !== this.end) throw new CheckpointFormatError('unhashed bytes');
     if (end === this.start) return this.prefix;
-    return { fn: this.fn, segments: [...this.prefix.segments, { start: this.start, end, hash: this.hash.finish() }] };
+    return { fn: PREFIX_FUNCTION, segments: [...this.prefix.segments, { start: this.start, end, hash: this.hash.finish() }] };
   }
 }
 
@@ -79,7 +72,7 @@ export function sameStat(a: FileStat, b: FileStat): boolean {
 export async function checkPrefix(reader: FileReader, digest: PrefixDigest, stopped: () => boolean = () => false): Promise<'mismatch' | 'short' | null> {
   prefixEnd(digest);
   for (const { start, end, hash } of digest.segments) {
-    const candidate = hasher(PREFIX_FUNCTION);
+    const candidate = hasher();
     for (let at = start; at < end;) {
       const length = Math.min(end - at, 1024 * 1024);
       const bytes = await reader.read(at, length);

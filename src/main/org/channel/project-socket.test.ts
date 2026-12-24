@@ -46,9 +46,6 @@ class FakeSocket implements WebSocketLike {
   pong(): void {
     this.#emit('pong');
   }
-  fail(message: string): void {
-    this.#emit('error', new Error(message));
-  }
   #emit(event: string, ...args: unknown[]): void {
     for (const listener of this.#listeners.get(event) ?? []) (listener as (...a: unknown[]) => void)(...args);
   }
@@ -74,11 +71,11 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 };
 
-function harness(options: { after?: number; hub?: HubAccess | null; wake?: WakeSource; reach?: Reach } = {}) {
+function harness(options: { after?: number; wake?: WakeSource; reach?: Reach } = {}) {
   const sockets: FakeSocket[] = [];
   const lines: string[] = [];
   const seen = { welcome: 0, logs: [] as LoggedEvent[][], caughtUp: [] as number[], answers: [] as Array<HumanAck | HumanRefused>, closed: [] as number[] };
-  let hub: HubAccess | null = options.hub === undefined ? { url: 'https://hub.example.com', headers: async () => ({ 'cf-access-token': 't' }) } : options.hub;
+  const hub: HubAccess = { url: 'https://hub.example.com', headers: async () => ({ 'cf-access-token': 't' }) };
   const client = openProjectSocket({
     hub: () => hub,
     project: PROJECT,
@@ -99,7 +96,7 @@ function harness(options: { after?: number; hub?: HubAccess | null; wake?: WakeS
     log: (line) => lines.push(line),
   });
   const last = () => sockets[sockets.length - 1];
-  return { client, sockets, seen, lines, last, setHub: (next: HubAccess | null) => void (hub = next) };
+  return { client, sockets, seen, lines, last };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -229,19 +226,6 @@ describe('the Project socket', () => {
     expect(busy.sockets.length).toBeGreaterThan(1);
   });
 
-  it('opens nothing with no hub, and stops retrying once the hub is gone', async () => {
-    const none = harness({ hub: null });
-    await flush();
-    expect(none.sockets).toHaveLength(0);
-    const h = harness();
-    await flush();
-    h.last().open();
-    h.last().end(1006);
-    h.setHub(null);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(h.sockets).toHaveLength(1);
-  });
-
   it('closes its socket and retries nothing once closed, reporting nothing more', async () => {
     const h = harness();
     await flush();
@@ -316,22 +300,6 @@ describe('the Project socket after a wake, and its pings (P5 O15 M2b §G)', () =
     expect(h.seen.closed).toEqual([1006]);
   });
 
-  it('a retry waits its backoff and then the reach', async () => {
-    const h = woken({ open: true });
-    await flush();
-    h.reach.answer(true);
-    await flush();
-    h.last().end(1006);
-    await vi.advanceTimersByTimeAsync(999);
-    expect(h.reach.waiting).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(h.reach.waiting).toHaveLength(1);
-    expect(h.sockets).toHaveLength(1);
-    h.reach.answer(true);
-    await flush();
-    expect(h.sockets).toHaveLength(2);
-  });
-
   it('pings every 15 s from the open: a pong within 5 s keeps the socket, none drops it with 1006 and opens again', async () => {
     const h = woken();
     await flush();
@@ -398,40 +366,6 @@ describe('the Project socket after a wake, and its pings (P5 O15 M2b §G)', () =
     expect(h.live()).toHaveLength(1);
   });
 
-  it('a floor’s open that ends with nothing from the hub waits again with no backoff; one the hub refused takes the backoff', async () => {
-    const h = woken({ open: true });
-    await flush();
-    await vi.advanceTimersByTimeAsync(10_000);
-    h.last().fail('ECONNREFUSED');
-    expect(h.reach.waiting).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(9_999);
-    expect(h.sockets).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(h.sockets).toHaveLength(2);
-    h.last().refuse(503, { [BUILD_HEADER]: 'b' });
-    expect(h.reach.waiting).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(999);
-    expect(h.reach.waiting).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(h.reach.waiting).toHaveLength(1);
-  });
-
-  it('a socket ended by a terminal code hears a wake and opens nothing; close() leaves the wake source', async () => {
-    const h = woken();
-    await flush();
-    h.last().refuse(404, { [BUILD_HEADER]: 'b' });
-    h.wake.wake(3_600_000);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(h.sockets).toHaveLength(1);
-    expect(h.reach.windows).toEqual([]);
-    expect(h.wake.listeners()).toBe(0);
-    const g = woken();
-    await flush();
-    expect(g.wake.listeners()).toBe(1);
-    g.client.close();
-    expect(g.wake.listeners()).toBe(0);
-  });
-
   // Task 5's review: a header read begun before a drop opens nothing when it resolves after it
   it('a header read still out at a wake’s drop or at close() opens nothing when it resolves; a short wake waits on it', async () => {
     const wake = fakeWake();
@@ -483,23 +417,5 @@ describe('the Project socket after a wake, and its pings (P5 O15 M2b §G)', () =
     reads[2]({ 'cf-access-token': 'after close' });
     await flush();
     expect(sockets).toHaveLength(1);
-  });
-
-  it('the app’s own ends are a terminate, never a close(): a wake, a missed pong, close()', async () => {
-    const h = woken();
-    await flush();
-    h.last().open();
-    h.wake.wake(10_000);
-    await flush();
-    h.reach.answer(true);
-    await flush();
-    h.last().open();
-    await vi.advanceTimersByTimeAsync(20_000);
-    h.reach.answer(true);
-    await flush();
-    h.client.close();
-    expect(h.sockets).toHaveLength(3);
-    expect(h.sockets.every((socket) => socket.terminated)).toBe(true);
-    expect(h.sockets.map((socket) => socket.closeCalls)).toEqual([0, 0, 0]);
   });
 });

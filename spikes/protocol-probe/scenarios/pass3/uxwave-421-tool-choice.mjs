@@ -7,7 +7,7 @@
 //                                `_meta["anthropic/alwaysLoad"]: true` (ask) sent without `defer_loading`, and every
 //                                other maws tool deferred; the scripted model calls the ask directly. Recorded again by
 //                                the plan's M2 with MAWS's own list and paragraph (./uxwave-421-maws-tools.json, a full
-//                                set's, which src/shared/maws/tools.test.ts pins to the source), so it answers A7
+//                                set's as it was then; no test compares it with the source), so it answers A7
 //   uxwave-421-ask-upfront-unset the same list with ENABLE_TOOL_SEARCH absent (what MAWS leaves a direct launch with);
 //                                the stub's address is not Anthropic's, so this records the engine's default for a
 //                                third-party base URL only
@@ -52,12 +52,12 @@ const NEW_LIST=[{...ASK,description:'PROBE-421-NEW-ASK: with blocking false (the
 const INSTRUCTIONS='PROBE-421-PARAGRAPH: MAWS artifacts are the user\'s documents. To find one, call mcp__maws__artifact_search.';
 const CHANGED_INSTRUCTIONS='PROBE-421-CHANGED-PARAGRAPH: this session has no MAWS artifact tools.';
 const CHANGED=[SHOW_PANE,CREATE,READ,PUBLISH,SEARCH,EDIT]; // ask and artifact_dataset gone, artifact_edit added
-// M2: MAWS's own `tools/list` and paragraph for a full-set session (mawsToolList() and the instructions, dumped beside
-// this file; the unit test that pins it says how to write it again)
+// M2: MAWS's own `tools/list` and paragraph for a full-set session (mawsToolList() and mawsServerInstructions(), dumped
+// beside this file; a new recording writes it from them again)
 const MAWS_OWN=JSON.parse(readFileSync(new URL('./uxwave-421-maws-tools.json',import.meta.url),'utf8'));
 const OWN_LIST={tools:MAWS_OWN.tools,instructions:MAWS_OWN.instructions,served:'uxwave-421-maws-tools.json'};
 // The refusal MAWS's host answers an ask that leaves `blocking` out (TOOL_ERRORS.askBlockingRequired in
-// src/shared/maws/tools.ts; src/shared/maws/tools.test.ts holds the recorded fixture's to it)
+// src/shared/maws/tools.ts)
 const ASK_BLOCKING_REQUIRED='ask: pass blocking: false to keep working while the user answers, or blocking: true to wait for the answers.';
 
 class MawsServer extends SdkServer{

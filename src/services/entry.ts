@@ -5,4 +5,3 @@
 // imports nothing of it (lint rule B, and the bundle check on main's graph).
 export { openSpineData, startSpine, type SpineData, type SpineDeps, type SpineHosts, type SpineRoot } from './spine-root';
 export { takeSpineLock, type SpineLock } from './settings/spine-lock'; // P5 O3-D M2: mawsd takes the lock once per process and opens each load's data under it
-export { idleReading, type IdleReading, type IdleReadingOptions } from './idle-reading'; // M5: e2e:daemon-idle-spine's subject

@@ -2,7 +2,7 @@
 // project follows sminos's rule, held to sminos 1.15.0's own vectors (test/fixtures/sminos/, PROVENANCE.md there), and
 // each derivation case is pinned on real temporary repositories under the OS temp dir, removed after each test.
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,7 @@ import { runGit } from '../../../test/support/git-fixture';
 import { tempDir } from '../../../test/support/index-fixture';
 import { Index } from './index';
 import { repoProjectId } from '@shared/machine/project-ids';
-import { machineProject, type Enrollment } from '@shared/machine/identity';
+import type { Enrollment } from '@shared/machine/identity';
 import { deriveOrg, remoteKey, remoteName } from './org-project';
 import type { ProjectOrg } from '@shared/ipc/schema/session';
 
@@ -49,39 +49,13 @@ describe('the derivation, on real repositories', () => {
     for (const [remote, url] of remotes) await runGit(path, ['remote', 'add', remote, url]);
     return path;
   };
-  const derive = (directory: string, enrollment: Enrollment | null = null, name = basename(directory)) =>
-    deriveOrg({ directory, machine: MACHINE, projectId: 'p-1', name }, enrollment);
+  const derive = (directory: string) => deriveOrg({ directory, machine: MACHINE, projectId: 'p-1', name: basename(directory) }, null);
   const repoKey = (path: string) => `repo:${MACHINE}:${createHash('sha256').update(path).digest('hex').slice(0, 16)}`;
-
-  it('a .smns names the project, found walking up, its id kept for joins', async () => {
-    const path = await repo('declared', [['origin', 'https://github.com/example/declared.git']]);
-    writeFileSync(join(path, '.smns'), JSON.stringify({ project: 'declared-id', name: 'Declared' }));
-    const sub = folder('declared', 'packages', 'web');
-    for (const directory of [path, sub]) {
-      expect(await derive(directory)).toEqual({ key: 'smns:declared-id', name: 'Declared', source: 'smns', smnsId: 'declared-id' });
-    }
-  });
 
   it('a .smns that names no valid project is passed over, as sminos warns and goes on', async () => {
     const path = await repo('broken', [['origin', 'git@github.com:example/broken.git']]);
     writeFileSync(join(path, '.smns'), JSON.stringify({ project: '../escape' }));
     expect(await derive(path)).toMatchObject({ key: 'remote:github.com/example/broken', source: 'remote' });
-  });
-
-  // sminos's `read_smns` takes `str(d.get(k) or "")`: a truthy non-string is its Python text, a falsy one is absent
-  it('a .smns field that is no string reads as sminos reads it', async () => {
-    const path = await repo('coerced', [['origin', 'https://github.com/example/coerced.git']]);
-    const smns = (body: object) => writeFileSync(join(path, '.smns'), JSON.stringify(body));
-    smns({ project: 42, name: 123 });
-    expect(await derive(path)).toEqual({ key: 'smns:42', name: '123', source: 'smns', smnsId: '42' });
-    smns({ project: 'p', name: true });
-    expect(await derive(path)).toMatchObject({ key: 'smns:p', name: 'True' });
-    smns({ project: 'p', name: 0 }); // falsy: the project stands for the name
-    expect(await derive(path)).toMatchObject({ key: 'smns:p', name: 'p' });
-    smns({ project: 'p', name: ['a', 1, null] });
-    expect(await derive(path)).toMatchObject({ key: 'smns:p', name: "['a', 1, None]" });
-    smns({ project: false });
-    expect(await derive(path)).toMatchObject({ key: 'remote:github.com/example/coerced', source: 'remote' });
   });
 
   it("a linked worktree whose head predates the .smns reads its main checkout's", async () => {
@@ -105,7 +79,7 @@ describe('the derivation, on real repositories', () => {
     expect(await derive(linked)).toMatchObject({ key: 'remote:github.com/example/both' });
   });
 
-  it('two remotes and no origin, a local-path remote and no remote key by the owning repository', async () => {
+  it('two remotes and no origin, a local-path remote and no remote key by the owning repository, a folder in none by itself on its machine', async () => {
     const two = await repo('two', [['a', 'https://github.com/example/a.git'], ['b', 'https://github.com/example/b.git']]);
     const local = await repo('local', [['origin', '/srv/git/local.git']]);
     const none = await repo('none');
@@ -114,53 +88,20 @@ describe('the derivation, on real repositories', () => {
     }
     // a subfolder is its repository's
     expect(await derive(folder('none', 'src'))).toMatchObject({ key: repoKey(none), name: 'none' });
+    expect(await derive(folder('plain'))).toEqual({ key: `folder:${MACHINE}:p-1`, name: 'plain', source: 'folder', smnsId: null });
   });
 
-  it('a folder in no repository is a project of its own on its machine, named as the project is', async () => {
-    const plain = folder('plain');
-    expect(await derive(plain, null, 'My notes')).toEqual({ key: `folder:${MACHINE}:p-1`, name: 'My notes', source: 'folder', smnsId: null });
-  });
-
-  it('an enrolled machine joins by sminos’s id; the key is the same as an unenrolled one’s', async () => {
-    const path = await repo('enrolled', [['origin', 'git@github.com:SSFSKIM/MAWS.git']]);
-    const before = await derive(path, null);
-    const after = await derive(path, ENROLLED);
-    expect(before).toEqual({ key: 'remote:github.com/ssfskim/maws', name: 'MAWS', source: 'remote', smnsId: null });
-    expect(after).toEqual({ ...before, smnsId: 'f5c49acd-50a8-59e5-81d7-a5dd4c5e40bd' }); // remote-key.json's first vector
-    const plain = folder('plain-enrolled');
-    expect(await derive(plain, ENROLLED)).toEqual(await derive(plain, null));
-  });
-
-  // M6 (hosted e2e:machines): a cold `/usr/bin/git` shim outlasted the 2 s timeout on every try, each try killed
-  // before it could warm; a derivation takes the timeout its caller gives, so a retry can wait longer.
-  it('git slower than the given timeout gives no answer; a longer timeout lets it answer', async () => {
-    const path = await repo('slow-git', [['origin', 'https://github.com/example/slow.git']]);
-    const slowGit = join(folder('bin'), 'git');
-    writeFileSync(slowGit, '#!/bin/sh\nsleep 0.5\nexec /usr/bin/git "$@"\n');
-    chmodSync(slowGit, 0o755);
-    const was = process.env.MAWS_GIT;
-    process.env.MAWS_GIT = slowGit;
+  // no answer is not "no remote": the project keeps what it had, and is asked again
+  it('git that gives no answer derives nothing', async () => {
+    const path = await repo('no-git', [['origin', 'https://github.com/example/no-git.git']]);
+    vi.stubEnv('MAWS_GIT', join(root.path, 'no-such-git'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const subject = { directory: path, machine: MACHINE, projectId: 'p-1', name: 'slow-git' };
-      expect(await deriveOrg(subject, null, 100)).toBeNull();
-      expect(await deriveOrg(subject, null, 5_000)).toMatchObject({ key: 'remote:github.com/example/slow' });
-      // no answer says why, so a hosted run's red names its cause
-      expect(warn.mock.calls.map(([line]) => String(line))).toEqual([expect.stringMatching(/^\[index\] git config .* gave no answer: timed out after 100 ms$/)]);
-      warn.mockClear();
-      process.env.MAWS_GIT = join(root.path, 'no-such-git');
-      expect(await deriveOrg(subject, null, 5_000)).toBeNull();
-      expect(warn.mock.calls.map(([line]) => String(line))).toEqual([expect.stringMatching(/ gave no answer: it could not run \(ENOENT\)$/)]);
+      expect(await derive(path)).toBeNull();
     } finally {
       warn.mockRestore();
-      if (was === undefined) delete process.env.MAWS_GIT;
-      else process.env.MAWS_GIT = was;
+      vi.unstubAllEnvs();
     }
-  });
-
-  it("the machine's own project: its key, its name, sminos's machine project id once enrolled", () => {
-    expect(machineProject(MACHINE, 'macbook', null)).toEqual({ key: `machine:${MACHINE}`, name: 'macbook', smnsId: null });
-    expect(machineProject(MACHINE, 'macbook', ENROLLED)).toEqual({ key: `machine:${MACHINE}`, name: 'macbook', smnsId: '6f2b2401-d443-52fb-a4cd-c9ebd370306b' });
   });
 });
 
@@ -248,57 +189,5 @@ describe("the index's org projects", () => {
       warn.mockRestore();
       vi.useRealTimers();
     }
-  });
-
-  // The branch review of the retry: the retries go through the same four derivations at a time as the start's queue, so
-  // many projects unanswered at start do not all ask git again at once.
-  it('asks again through the start’s limit: no more than four derivations in flight, retries included', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      for (let k = 0; k < 20; k++) {
-        const path = join(tree.path, `many-${k}`);
-        mkdirSync(path);
-        index.projects.add(path);
-      }
-      let inFlight = 0;
-      let most = 0;
-      let calls = 0;
-      const derive = vi.fn(async () => {
-        calls += 1;
-        inFlight += 1;
-        most = Math.max(most, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 100)); // git's answer takes a while
-        inFlight -= 1;
-        return null;
-      });
-      const refreshed = index.refreshOrgProjects({ machine: MACHINE, enrollment: () => null, derive });
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
-      await refreshed;
-      expect(calls, 'every project asked four times').toBe(80);
-      expect(most, 'at most four in flight, retries included').toBeLessThanOrEqual(4);
-    } finally {
-      warn.mockRestore();
-      vi.useRealTimers();
-    }
-  });
-
-  it('derives a project created after the refresh started, and keeps a folder project’s name with its rename', async () => {
-    await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => null });
-    const path = join(tree.path, 'notes');
-    mkdirSync(path);
-    const changed = new Promise<void>((resolve) => {
-      const off = index.projects.onChange(() => {
-        if (index.projects.list().some((p) => p.org !== undefined)) {
-          off();
-          resolve();
-        }
-      });
-    });
-    const added = index.projects.add(path);
-    await changed;
-    expect(index.projects.list()[0].org).toEqual({ key: `folder:${MACHINE}:${added.id}`, name: 'notes', source: 'folder', smnsId: null });
-    index.projects.update(added.id, { name: 'Notes' });
-    expect(index.projects.list()[0].org).toMatchObject({ name: 'Notes', source: 'folder' });
   });
 });

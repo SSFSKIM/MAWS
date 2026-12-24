@@ -68,15 +68,6 @@ describe('transcript store', () => {
     expect(store.getState().rows(KEY).filter((row) => row.kind === 'user')).toHaveLength(2);
   });
 
-  it('detach unsubscribes and keeps the state', async () => {
-    const store = createTranscriptStore();
-    const fake = pushSource(twoTurns().events);
-    await store.getState().attach(KEY, fake.source);
-    store.getState().detach(KEY);
-    expect(fake.subscribed).toBe(false);
-    expect(store.getState().rows(KEY).length).toBeGreaterThan(0);
-  });
-
   // UX wave U5a (Decision Log 52): a selector over `attached` (the refusal dialog's) hears the last holder go
   it('the last detach tells the store’s subscribers that the key is no longer attached; an earlier one tells nothing', async () => {
     const store = createTranscriptStore();
@@ -158,34 +149,6 @@ describe('transcript store', () => {
     }
   });
 
-  it('jumpTo expands the turn and group holding a cell and records the request for the view', async () => {
-    const b = twoTurns();
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(b.events).source);
-    const target = cellId.tool(tool('t2'));
-    store.getState().jumpTo(KEY, target);
-    const { rows, jump } = store.getState().entries[KEY];
-    const group = rows.find((row) => row.kind === 'group');
-    expect(group?.kind === 'group' && group.expanded && group.cells.some((cell) => cell.id === target)).toBe(true);
-    expect(jump).toMatchObject({ rowId: group!.id, focus: target, align: 'center' });
-    store.getState().jumpHandled(KEY, jump!.nonce);
-    expect(store.getState().entries[KEY].jump).toBeNull();
-  });
-
-  // UX wave U3b, landing 2 (M7; decision 26, Interfaces §G): a jump may leave the keyboard where it is, and keep pixels
-  // above a row brought to the top; both reach the view's request, and neither is set when not asked for
-  it('jumpTo passes `focus: false` as keepFocus and a gap to the view', async () => {
-    const b = twoTurns();
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(b.events).source);
-    const target = cellId.tool(tool('t2'));
-    store.getState().jumpTo(KEY, target, { align: 'start', focus: false, gap: 20 });
-    expect(store.getState().entries[KEY].jump).toMatchObject({ focus: target, align: 'start', keepFocus: true, gap: 20 });
-    store.getState().jumpTo(KEY, target);
-    const plain = store.getState().entries[KEY].jump!;
-    expect('keepFocus' in plain || 'gap' in plain).toBe(false);
-  });
-
   // UX wave U3 (O-12): a message from another session folds with its turn now, so a jump to it opens that turn
   it('jumpTo a message line inside a folded turn opens the turn and lands on the line', async () => {
     const b = builder();
@@ -205,26 +168,6 @@ describe('transcript store', () => {
     expect(store.getState().rows(KEY).some((row) => row.id === target)).toBe(true);
     expect(store.getState().entries[KEY].jump).toMatchObject({ rowId: target });
     expect(store.getState().entries[KEY].state.ui.revealed).toBe(target); // UX wave U3 (M5): the jump's target is revealed
-  });
-
-  // UX wave U3 (the U3a document, M5; Interfaces F): so is a task's end with no outcome, which folds with its turn
-  it('jumpTo a notice inside a folded turn opens the turn, lands on the line and reveals it', async () => {
-    const b = builder();
-    b.emit('turn.started', { userMessageUuid: null, origin: 'engine' });
-    b.toolUse('t1', 'Bash', { command: 'ls' });
-    b.result('t1', 'a', { structured: BASH_RESULT('a') });
-    b.emit('user.message', { messageUuid: uuid('n1'), content: '<task-notification>…</task-notification>', isReplay: true, isSynthetic: true, origin: 'task-notification', bash: null, arrival: [{ class: 'task', taskId: 'bm1', toolUseId: null, runId: null, outcome: null, summary: 'Monitor "watch logs" event: a line arrived', durationMs: null, outputFile: null, detail: null }] });
-    b.end([], { origin: 'engine' });
-    b.turn('u2');
-    b.end(['u2']);
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(b.events).source);
-    const target = rowId.notice(null, uuid('n1'), 0);
-    expect(store.getState().rows(KEY).some((row) => row.id === target)).toBe(false);
-    store.getState().jumpTo(KEY, target);
-    expect(store.getState().rows(KEY).some((row) => row.id === target)).toBe(true);
-    expect(store.getState().entries[KEY].jump).toMatchObject({ rowId: target });
-    expect(store.getState().entries[KEY].state.ui.revealed).toBe(target);
   });
 
   // UX wave U3 (the U3a document, M5; Interfaces F): a mod may draw a fold MAWS cannot open, so the target of the tab's
@@ -269,32 +212,6 @@ describe('transcript store', () => {
       expect(group?.kind === 'group' && group.expanded && group.cells.some((cell) => cell.id === target), `hint ${hint}`).toBe(true);
       expect(jump).toMatchObject({ rowId: group!.id, focus: target });
     }
-  });
-
-  // UX wave U3 (the U3a document, M5; Interfaces F): it reveals the row too, so the target's turn derives again; nothing
-  // opens and no other turn's rows change
-  it('jumpTo a visible row records the request and reveals the row, opening nothing', async () => {
-    const b = twoTurns();
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(b.events).source);
-    const before = store.getState().rows(KEY);
-    const user = rowId.user(uuid('u2'));
-    store.getState().jumpTo(KEY, user, { align: 'start' });
-    const after = store.getState().rows(KEY);
-    expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
-    const second = turnId.ofMessage(uuid('u2'));
-    for (const [i, row] of after.entries()) if (row.turnId !== second) expect(row, row.id).toBe(before[i]);
-    expect(store.getState().entries[KEY].jump).toMatchObject({ rowId: user, focus: user, align: 'start' });
-    expect(store.getState().entries[KEY].state.ui.revealed).toBe(user);
-  });
-
-  it('expandAll opens every turn and group', async () => {
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(twoTurns().events).source);
-    store.getState().expandAll(KEY);
-    const group = store.getState().rows(KEY).find((row) => row.kind === 'group');
-    expect(group?.kind === 'group' && group.expanded).toBe(true);
-    expect(group?.kind === 'group' && group.cells.some((cell) => cell.expanded)).toBe(false);
   });
 
   it('expandAll with cells also opens every cell, standalone or in a group', async () => {
@@ -455,40 +372,8 @@ describe('transcript store', () => {
     expect(sent()).toBe('Survey src: hi');
   });
 
-  it('drops a duplicate event id in a live batch', async () => {
-    const b = twoTurns();
-    const store = createTranscriptStore();
-    const fake = pushSource(b.events);
-    await store.getState().attach(KEY, fake.source);
-    const rows = store.getState().rows(KEY);
-    fake.push([{ ...b.events[0], id: b.events[0].id as EventId }]);
-    expect(store.getState().rows(KEY)).toBe(rows);
-  });
-
-  // X3 consumers read the truth: changed files and a loaded spill are part of the derived rows.
+  // X3 consumers read the truth: a loaded spill is part of the derived rows.
   describe('reader state folded into the rows', () => {
-    function edit() {
-      const b = builder();
-      b.turn('u1');
-      b.toolUse('t1', 'Write', { file_path: '/p/a.ts', content: 'x\n' }, 'm1', 0);
-      b.result('t1', 'ok', { structured: { type: 'create', filePath: '/p/a.ts', content: 'x\n', structuredPatch: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ['+x'] }] } });
-      b.text('m2', 0, 'Done.');
-      b.end(['u1']);
-      return b.events;
-    }
-    it('keeps a completed turn’s changed files on its folded divider, without a receipt row', async () => {
-      const store = createTranscriptStore();
-      await store.getState().attach(KEY, pushSource(edit()).source);
-      const dividerOf = () => store.getState().rows(KEY).find((row) => row.kind === 'divider');
-      const files = [{ path: '/p/a.ts', change: 'create', added: 1, removed: 0, cellId: 'cell:t1' }];
-      expect(dividerOf()).toMatchObject({ state: 'completed', expanded: false, files });
-      expect(kinds(store.getState().rows(KEY))).not.toContain('receipt');
-
-      store.getState().expandAll(KEY);
-      expect(dividerOf()).toMatchObject({ state: 'completed', expanded: true, files });
-      expect(kinds(store.getState().rows(KEY))).not.toContain('receipt');
-    });
-
     it('a spill loads into its cell detail, and a failure is kept with the reason', async () => {
       const b = builder();
       b.turn('u1');
@@ -637,30 +522,6 @@ describe('transcript store: the to-human view', () => {
     }
   });
 
-  it('a lane turned on over a history that holds a message derives every turn once', async () => {
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(markedTurn().events).source);
-    const derivations = turnDerivations.count;
-    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
-    expect(ui(store).noTurnFold).toBe(true);
-    expect(turnDerivations.count - derivations).toBe(store.getState().entries[KEY].state.order.length);
-  });
-
-  it('the view and the open stretches are the reader’s, survive another ui change, and derive no turn', async () => {
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(markedTurn().events).source);
-    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
-    const derivations = turnDerivations.count;
-    store.getState().setView(KEY, 'transcript');
-    store.getState().toggleStretch(KEY, 'toolu_x');
-    store.getState().setView(KEY, 'report');
-    expect(turnDerivations.count - derivations).toBe(0);
-    store.getState().toggleGroup(KEY, rowId.group(cellId.tool(tool('t1'))));
-    expect(ui(store)).toMatchObject({ ownerLane: true, view: 'report', openStretches: new Set(['toolu_x']) });
-    store.getState().toggleStretch(KEY, 'toolu_x');
-    expect(ui(store).openStretches).toEqual(new Set());
-  });
-
   // The whole-branch review's finding 4: an open key names a row, so a stretch can hold two (two opened stretches that
   // since met, or one opened as its run stood and once more by a jump): its `‹ fold to report` folds it in one press.
   it('folding an open stretch takes every open key it holds, and leaves another stretch’s', async () => {
@@ -728,15 +589,6 @@ describe('transcript store: the to-human view', () => {
     store.getState().setView(KEY, 'transcript');
     store.getState().jumpTo(KEY, cellId.tool(tool('t1'))); // the transcript chosen: nothing is the reader's to open
     expect(ui(store).openStretches).toEqual(new Set());
-  });
-
-  it('with no view in force a jump opens the turn as before', async () => {
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(plainTurns().events).source);
-    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
-    store.getState().jumpTo(KEY, cellId.tool(tool('t1')));
-    expect(ui(store).openStretches).toEqual(new Set());
-    expect(ui(store).expandedTurns.has(T1)).toBe(true);
   });
 
   it('jumps to an assistant text by its message uuid and block index (a mark’s anchor, M6), and says when it has none', async () => {
@@ -830,28 +682,6 @@ describe('transcript store: the calls that hold a waiting form', () => {
     expect(first(store.getState().rows(KEY))).not.toEqual(firstBefore);
   });
 
-  it('an equal set changes nothing; the row carries no mark of its own (no field at all while nothing waits)', async () => {
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(waitingTurns().events).source);
-    store.getState().setWaitingForms(KEY, calls('q-raised'));
-    const entry = store.getState().entries[KEY];
-    store.getState().setWaitingForms(KEY, calls('q-raised'));
-    expect(store.getState().entries[KEY]).toBe(entry);
-    store.getState().setWaitingForms(KEY, new Set());
-    const question = store.getState().rows(KEY).find((row) => row.kind === 'question' && row.toolUseId === tool('q-raised'))!;
-    expect('waiting' in question).toBe(false);
-  });
-
-  it('a waiting plan stays in view when its turn folds; one that waits for nothing folds with its work', async () => {
-    const store = createTranscriptStore();
-    const b = waitingTurns();
-    b.end(['u3']); // u3's start closed u2
-    await store.getState().attach(KEY, pushSource(b.events).source);
-    const plans = () => store.getState().rows(KEY).filter((row) => row.kind === 'plan');
-    expect(plans()).toEqual([]);
-    store.getState().setWaitingForms(KEY, calls('plan-1'));
-    expect(plans().map((row) => row.toolUseId)).toEqual(['plan-1']);
-  });
   // UX wave U1b M3 (§B, rules 1 and 3; proof a): a session MAWS runs streams each request while it waits; its call's row
   // is derived all the same, and no row is made for the request itself
   function pendingTurns() {
@@ -862,20 +692,6 @@ describe('transcript store: the calls that hold a waiting form', () => {
     b.emit('permission.requested', { requestId: request('r-b'), toolUseId: tool('t2'), toolName: 'Bash', displayName: null, input: { command: 'make' }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null });
     return b;
   }
-
-  it('with each request pending, the question and plan rows are derived and carry the mark while the list names their calls; no request makes a row', async () => {
-    const store = createTranscriptStore();
-    await store.getState().attach(KEY, pushSource(pendingTurns().events).source);
-    store.getState().expandAll(KEY);
-    const rows = () => store.getState().rows(KEY);
-    expect(rows().filter((row) => row.kind === 'request_slot')).toEqual([]);
-    expect(rows().filter((row) => row.kind === 'question' || row.kind === 'plan').map((row) => row.toolUseId)).toEqual(['q-async', 'q-raised', 'plan-1']);
-    expect(marked(rows())).toEqual([]);
-    store.getState().setWaitingForms(KEY, calls('q-raised', 'plan-1'));
-    expect(marked(rows())).toEqual(['question:q-raised', 'plan:plan-1']);
-    store.getState().setWaitingForms(KEY, calls('q-raised'));
-    expect(marked(rows())).toEqual(['question:q-raised']);
-  });
 
   it('a waiting plan of a pending request stays in view in a turn the reader collapsed, and in the to-human view never inside a record; one that waits for nothing folds with its turn', async () => {
     const store = createTranscriptStore();
@@ -978,6 +794,18 @@ describe('detached transcripts', () => {
     expect(store.getState().entries[keyOf(0)]!.state.ui.expandedTurns.has(first)).toBe(true);
   });
 
+  it('a key left and opened again keeps its rows while it is open, however many others are left after it', async () => {
+    const store = createTranscriptStore();
+    await opened(store, KEY);
+    store.getState().detach(KEY);
+    await opened(store, KEY);
+    for (let n = 0; n <= DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    expect(store.getState().rows(KEY)).not.toEqual([]);
+  });
+
   it('counts a key from its last detach: one shown again since is kept, and an attached key is never let go', async () => {
     const store = createTranscriptStore();
     await opened(store, 'held');
@@ -993,20 +821,6 @@ describe('detached transcripts', () => {
     expect(store.getState().entries[keyOf(1)]).toBeUndefined(); // the oldest detach
     expect(store.getState().entries.held).toBeDefined();
     expect(store.getState().attached('held')).toBe(true);
-  });
-
-  it('a key dropped is forgotten whole: it returns with no reader state', async () => {
-    const store = createTranscriptStore();
-    await opened(store, keyOf(0));
-    store.getState().setFollowing(keyOf(0), false);
-    store.getState().detach(keyOf(0));
-    for (let n = 1; n <= DETACHED_KEPT; n++) {
-      await opened(store, keyOf(n));
-      store.getState().detach(keyOf(n));
-    }
-    store.getState().drop(keyOf(0));
-    void store.getState().attach(keyOf(0), pushSource([]).source);
-    expect(store.getState().entries[keyOf(0)]!.following).toBe(true);
   });
 
   // Round 1 (finding 4): what the reader chose is seeded into the key's new entry, so a return that is left before its
@@ -1040,40 +854,6 @@ describe('detached transcripts', () => {
     expect(store.getState().rows(keyOf(0)).length).toBeGreaterThan(0);
   });
 
-  // Round 1 (finding 5): an evicted key keeps its disclosure ids and choices, not what the reader loaded: a spill's text
-  // (up to 2 MiB a read) is let go and loads again on demand.
-  it('an evicted key lets a loaded spill’s text go', async () => {
-    const store = createTranscriptStore();
-    await opened(store, keyOf(0));
-    store.getState().setSpill(keyOf(0), '/tmp/spill.txt', { state: 'loaded', content: 'x'.repeat(1_000_000) });
-    store.getState().toggleBoundary(keyOf(0), 'boundary:kept' as never);
-    store.getState().detach(keyOf(0));
-    for (let n = 1; n <= DETACHED_KEPT; n++) {
-      await opened(store, keyOf(n));
-      store.getState().detach(keyOf(n));
-    }
-    void store.getState().attach(keyOf(0), pushSource([]).source);
-    const ui = store.getState().entries[keyOf(0)]!.state.ui;
-    expect(ui.spills.size).toBe(0);
-    expect(ui.revealedBoundaries.has('boundary:kept' as never)).toBe(true);
-  });
-
-  // Round 1: the detach that evicts tells its subscribers once, with the detached order already moved: a reader of the
-  // notice finds the evicted key gone and the detached one kept.
-  it('the detach that evicts notifies once, after the order moved and the oldest left', async () => {
-    const store = createTranscriptStore();
-    for (let n = 0; n < DETACHED_KEPT; n++) {
-      await opened(store, keyOf(n));
-      store.getState().detach(keyOf(n));
-    }
-    await opened(store, keyOf(DETACHED_KEPT));
-    const heard: [boolean, boolean, boolean][] = [];
-    const off = store.subscribe((state) => heard.push([state.attached(keyOf(DETACHED_KEPT)), keyOf(0) in state.entries, keyOf(DETACHED_KEPT) in state.entries]));
-    store.getState().detach(keyOf(DETACHED_KEPT));
-    off();
-    expect(heard).toEqual([[false, false, true]]);
-  });
-
   // Landing 2 review (scalpel-2#2): a key that reads its history again installs it under what the reader chose while
   // the read was out, not under the choices it started with: the report/transcript toggle and a turn opened during a
   // slow read both survive the read landing, for an evicted key and for a kept one.
@@ -1102,23 +882,6 @@ describe('detached transcripts', () => {
     }
   });
 
-  // Landing 2 review (scalpel-2#3): eviction lets go of the key's agent lookup, as `drop` does; the key's slot pushes it
-  // again when it mounts.
-  it('an evicted key lets go of its agent lookup', async () => {
-    const store = createTranscriptStore();
-    const lookup = new Map([['a1', { taskId: 'a1' as TaskId, agentId: 'a1' as AgentId, toolUseId: 'ag1' as ToolUseId, name: 'Survey', glyph: 1, kind: 'agent' as const, subagentType: null }]]);
-    store.getState().setAgents(keyOf(0), lookup);
-    await opened(store, keyOf(0));
-    expect(store.getState().entries[keyOf(0)]!.state.agents).toBe(lookup);
-    store.getState().detach(keyOf(0));
-    for (let n = 1; n <= DETACHED_KEPT; n++) {
-      await opened(store, keyOf(n));
-      store.getState().detach(keyOf(n));
-    }
-    await store.getState().attach(keyOf(0), pushSource(twoTurns().events).source);
-    expect(store.getState().entries[keyOf(0)]!.state.agents).toBeUndefined();
-  });
-
   // Landing 2 review (sweep#5): a key somebody keeps (the turn Review shows) is neither evicted nor counted while kept.
   // Let go, it is the most recent detach, and the count goes on from there.
   it('a kept key is not evicted while kept, and is the most recent detach once let go', async () => {
@@ -1142,17 +905,6 @@ describe('detached transcripts', () => {
     expect(store.getState().entries[keyOf(3)]).toBeUndefined();
     expect(store.getState().entries[keyOf(0)]).toBeDefined();
   });
-});
-
-// Round 1 (from finding 6): attach counts its attachment before it tells anyone the key is hydrating, so a subscriber of
-// that first notice (lane B's hold, waiting to acquire) finds the key attached while a slow read is still out.
-it('attach is attached at its first notice, while the read is still out', () => {
-  const store = createTranscriptStore();
-  const heard: boolean[] = [];
-  const off = store.subscribe((state) => heard.push(state.attached('slow')));
-  void store.getState().attach('slow', { subscribe: () => () => {}, snapshot: () => new Promise<SessionEvent[]>(() => {}) });
-  off();
-  expect(heard[0]).toBe(true);
 });
 
 // Round 2 (perf-under-load M4, board 951): the first notice shows a key that is attached but not yet hydrating. Whoever

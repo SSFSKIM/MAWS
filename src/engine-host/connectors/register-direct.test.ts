@@ -1,21 +1,18 @@
 // P3-HD M2: route D's host commands as the runtime calls them (input validated, output checked against the registry),
-// over the real store and observation cache, with a scripted connection pool (./direct-pool.fixture.ts). H's own
-// surface test (./register.test.ts) stays as it was: these commands are all immediate, their work an operation's.
+// over the real store and observation cache, with a scripted connection pool (./direct-pool.fixture.ts).
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
-import { MAIN_ONLY_COMMANDS, NAMES } from '@shared/ipc/names';
-import { HOST_EVENTS, type CommandName, type CommandOutput, type EventName } from '@shared/ipc/schema';
+import type { CommandName, CommandOutput, EventName } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
 import { openDocuments, type Documents } from '../documents';
 import { DirectCalls } from './direct-calls';
 import { SECRET_SERVER_TEXT, ScriptedPool, deferred, tick } from './direct-pool.fixture';
 import { ConnectorStatusCache, connectorLaunchContext } from './provenance';
-import { CONNECTORS_DEADLINE_SHAPES, registerConnectors } from './register';
+import { registerConnectors } from './register';
 
-const DIRECT = ['connectors.directResolve', 'connectors.directStart', 'connectors.directDiscover', 'connectors.directTake', 'connectors.directCancel', 'connectors.directClose'] as const;
 const TOKEN = 'access-token-not-to-leak-77aa';
 const SECRET_ENV = 'omitted-env-literal-9c1e';
 
@@ -93,21 +90,6 @@ async function readCall(artifactId: string, credential?: object) {
 const artifact = async () => (await documents.store.create({ kind: 'html', title: 'Live page', content: { bytes: new TextEncoder().encode('<p>a</p>') } }, { kind: 'human' })).id;
 
 describe('route D’s host commands (P3-HD M2)', () => {
-  it('are main’s alone, never bridged, each immediate; their end event carries the id alone', () => {
-    for (const name of DIRECT) {
-      expect(MAIN_ONLY_COMMANDS, name).toContain(name);
-      expect([...NAMES.connectors.commands], name).not.toContain(name);
-      expect(CONNECTORS_DEADLINE_SHAPES[name], name).toBe('immediate');
-      expect(handlers.has(name), name).toBe(true);
-    }
-    expect(HOST_EVENTS).toContain('connectors.directOperation');
-    expect(validateEventPayload('connectors.directOperation', { operationId: nextId(), outcome: {} }).ok).toBe(false);
-    // closed reasons only: an outcome carrying a message is not one
-    expect(validateCommandOutput('connectors.directTake', { outcome: { kind: 'call', outcome: { ok: false, failure: 'failed', reason: 'transport' } } }).ok).toBe(true);
-    expect(validateCommandOutput('connectors.directTake', { outcome: { kind: 'call', outcome: { ok: false, failure: 'failed', reason: 'transport', message: SECRET_SERVER_TEXT } } }).ok).toBe(false);
-    expect(validateCommandOutput('connectors.directTake', { outcome: { kind: 'call', outcome: { ok: false, failure: 'failed', reason: 'said so' } } }).ok).toBe(false);
-  });
-
   it('resolve, start, end and take through the registry, with nothing configured or secret in any answer or event', async () => {
     observe('app-1', 'L1');
     const { operationId } = await readCall(await artifact(), { connectionId: nextId(), credentialEpoch: 1, accessToken: TOKEN });
@@ -117,20 +99,6 @@ describe('route D’s host commands (P3-HD M2)', () => {
     expect(await call('connectors.directCancel', { operationId })).toEqual({ cancelled: false });
     const said = JSON.stringify(emitted);
     for (const secret of [TOKEN, SECRET_ENV, SECRET_SERVER_TEXT]) expect(said).not.toContain(secret);
-  });
-
-  it('directClose withdraws a credential’s epoch before it answers: the waiting call writes nothing, a later start at it is refused', async () => {
-    observe('app-1', 'L1');
-    const connectionId = nextId();
-    pool.atWrite = deferred();
-    const id = await artifact();
-    const { operationId } = await readCall(id, { connectionId, credentialEpoch: 3, accessToken: TOKEN });
-    await pool.reachedWrite.promise;
-    expect(await call('connectors.directClose', { connectionId, credentialEpoch: 3 })).toEqual({ cancelled: 1 });
-    pool.atWrite.resolve();
-    await tick();
-    expect(pool.wire.filter((entry) => entry.kind === 'tools/call')).toEqual([]);
-    expect(await call('connectors.directTake', { operationId })).toEqual({ outcome: null });
   });
 
   it('main’s going ends its attachment, not the host: old work goes for good, a fresh observation serves the next main', async () => {

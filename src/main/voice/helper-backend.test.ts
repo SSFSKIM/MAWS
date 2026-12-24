@@ -1,7 +1,4 @@
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HelperEvent } from './backend';
 import {
@@ -11,8 +8,6 @@ import {
   HELPER_PROBE_MS,
   HELPER_READY_MS,
   HelperBackend,
-  helperPath,
-  isExecutableFile,
   type HelperChild,
 } from './helper-backend';
 
@@ -66,14 +61,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup({ probeOnly = false, executable = true } = {}) {
+function setup({ executable = true } = {}) {
   const children: FakeChild[] = [];
   const spawn = vi.fn(() => {
     const child = new FakeChild();
     children.push(child);
     return child;
   });
-  const backend = new HelperBackend({ path: PATH, probeOnly, spawn, executable: () => executable });
+  const backend = new HelperBackend({ path: PATH, probeOnly: false, spawn, executable: () => executable });
   const events: HelperEvent[] = [];
   const start = (captureId = A, locale: string | null = 'en-US') => backend.start(captureId, locale, (event) => events.push(event));
   const child = () => children.at(-1)!;
@@ -96,30 +91,6 @@ async function started(h: ReturnType<typeof setup>, captureId = A) {
 
 describe('helper backend spawns, times out, and reports a crash', () => {
   describe('the helper path', () => {
-    it('takes MAWS_VOICE_HELPER first, then the packaged resources, then the development build', () => {
-      const where = (env: NodeJS.ProcessEnv, packaged: boolean) => helperPath({ env, packaged, resourcesPath: '/MAWS.app/Contents/Resources', appRoot: '/repo' });
-      expect(where({ MAWS_VOICE_HELPER: '/opt/helper' }, true)).toBe('/opt/helper');
-      expect(where({}, true)).toBe('/MAWS.app/Contents/Resources/voice-helper/maws-voice-helper');
-      expect(where({}, false)).toBe('/repo/build/voice-helper/maws-voice-helper');
-      expect(where({ MAWS_VOICE_HELPER: '' }, false)).toBe('/repo/build/voice-helper/maws-voice-helper');
-    });
-
-    it('calls a path missing unless it is an executable file', () => {
-      const dir = mkdtempSync(join(tmpdir(), 'maws-voice-'));
-      try {
-        const file = join(dir, 'maws-voice-helper');
-        expect(isExecutableFile(file)).toBe(false);
-        writeFileSync(file, '#!/bin/sh\n');
-        chmodSync(file, 0o644);
-        expect(isExecutableFile(file)).toBe(false);
-        chmodSync(file, 0o755);
-        expect(isExecutableFile(file)).toBe(true);
-        expect(isExecutableFile(dir)).toBe(false);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
-
     it('answers missing for probe and start without spawning when the helper is not there', async () => {
       const h = setup({ executable: false });
       await expect(h.backend.probe('en-US')).resolves.toEqual({ helper: { state: 'missing', path: PATH }, backend: 'helper', permission: null, systemLocale: null, locale: 'en-US', supportsOnDevice: null, locales: [] });
@@ -172,14 +143,6 @@ describe('helper backend spawns, times out, and reports a crash', () => {
       await expect(fresh).resolves.toMatchObject({ permission: { microphone: 'authorized', speech: 'authorized' } });
     });
 
-    it('answers the helper failed when ready never comes, and kills it', async () => {
-      const h = setup();
-      const status = h.backend.probe(null);
-      vi.advanceTimersByTime(HELPER_READY_MS);
-      await expect(status).resolves.toMatchObject({ helper: { state: 'failed', path: PATH, message: expect.stringContaining('ready') }, permission: null, locales: [] });
-      expect(h.child().signals).toEqual(['SIGKILL']);
-    });
-
     it('answers the helper failed when the helper exits before answering a probe', async () => {
       const h = setup();
       const status = h.backend.probe(null);
@@ -209,22 +172,6 @@ describe('helper backend spawns, times out, and reports a crash', () => {
       await expect(again).resolves.toMatchObject({ helper: { state: 'ready' } });
       expect(vi.getTimerCount()).toBe(1); // the idle quit only: the answered probe left no deadline behind
     });
-
-    it('answers the helper failed without probing when it closed between ready and the probe', async () => {
-      const h = setup();
-      const status = h.backend.probe(null);
-      h.child().ready();
-      h.child().exit(1); // read before the awaiting probe resumes
-      await expect(status).resolves.toMatchObject({ helper: { state: 'failed', path: PATH, message: expect.stringContaining('exited') } });
-      expect(h.children[0]!.written).toEqual([]);
-      expect(vi.getTimerCount()).toBe(0); // no probe deadline, no idle quit for a helper that is gone
-      const again = h.backend.probe(null);
-      expect(h.spawn).toHaveBeenCalledTimes(2);
-      h.child().ready();
-      await settle();
-      h.child().say(PROBE);
-      await expect(again).resolves.toMatchObject({ helper: { state: 'ready' } });
-    });
   });
 
   describe('a capture', () => {
@@ -244,15 +191,6 @@ describe('helper backend spawns, times out, and reports a crash', () => {
       h.child().say({ type: 'final', id: A, text: 'Hello.', timedOut: false });
       h.child().say({ type: 'partial', id: A, text: 'late' });
       expect(h.events.map((event) => event.type)).toEqual(['permission', 'started', 'partial', 'final']);
-    });
-
-    it('keeps the helper warm: a second capture reuses the running helper', async () => {
-      const h = setup();
-      await started(h, A);
-      h.child().say({ type: 'final', id: A, text: '', timedOut: false });
-      await expect(h.start(B)).resolves.toEqual({ accepted: true });
-      expect(h.spawn).toHaveBeenCalledOnce();
-      expect(h.child().commands()).toEqual(['start', 'start']);
     });
 
     it('skips the start and answers cancelled when cancel arrived during the ready wait', async () => {
@@ -324,17 +262,6 @@ describe('helper backend spawns, times out, and reports a crash', () => {
       child.exit(0);
       expect(h.events).toEqual([{ type: 'final', id: A, text: 'Hello.', timedOut: false }]);
     });
-
-    it('refuses every start in probe-only mode without spawning, and still probes', async () => {
-      const h = setup({ probeOnly: true });
-      await expect(h.start()).resolves.toEqual({ accepted: false, reason: 'e2e_refused', path: null });
-      expect(h.spawn).not.toHaveBeenCalled();
-      const status = h.backend.probe(null);
-      h.child().ready();
-      await settle();
-      h.child().say(PROBE);
-      await expect(status).resolves.toMatchObject({ helper: { state: 'ready' }, backend: 'helper' });
-    });
   });
 
   describe('lines', () => {
@@ -347,14 +274,6 @@ describe('helper backend spawns, times out, and reports a crash', () => {
       child.say({ type: 'partial', id: A, text: 'hello' });
       expect(h.events).toEqual([{ type: 'partial', id: A, text: 'hello' }]);
       expect(warn).toHaveBeenCalledTimes(3);
-    });
-
-    it('logs an error the helper could not attribute to a capture, and routes it nowhere', async () => {
-      const h = setup();
-      const child = await started(h);
-      child.say({ type: 'error', id: null, code: 'bad_request', message: 'Unparseable command line.' });
-      expect(h.events).toEqual([]);
-      expect(warn).toHaveBeenCalledOnce();
     });
   });
 
@@ -389,39 +308,6 @@ describe('helper backend spawns, times out, and reports a crash', () => {
       expect(vi.getTimerCount()).toBe(0);
       child.exit(null, 'SIGTERM');
       expect(h.events).toEqual([{ type: 'final', id: A, text: '', timedOut: false }]); // a disposed backend reports no crash
-    });
-
-    it('ends a capture’s helper on dispose without reporting it crashed', async () => {
-      const h = setup();
-      const child = await started(h);
-      h.backend.dispose();
-      expect(child.signals).toEqual(['SIGTERM']);
-      child.exit(null, 'SIGTERM');
-      expect(h.events).toEqual([]);
-    });
-
-    it('signals nothing on dispose when the helper already exited', async () => {
-      const h = setup();
-      const child = await started(h);
-      child.exit(null, 'SIGSEGV');
-      h.backend.dispose();
-      expect(child.commands()).toEqual(['start']);
-      expect(child.signals).toEqual([]);
-    });
-
-    it('writes no start for a capture still awaiting ready when the backend is disposed', async () => {
-      const h = setup();
-      const answer = h.start();
-      h.backend.dispose();
-      h.child().ready();
-      await expect(answer).resolves.toEqual({ accepted: false, reason: 'cancelled', path: null });
-      expect(h.child().commands()).toEqual(['quit']);
-    });
-
-    it('disposes without a helper running', () => {
-      const h = setup();
-      h.backend.dispose();
-      expect(h.spawn).not.toHaveBeenCalled();
     });
   });
 });

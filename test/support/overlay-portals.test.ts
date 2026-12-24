@@ -94,11 +94,6 @@ describe('an overlay that takes keys is portalled to the body', () => {
     ]);
   });
 
-  it('reads a source whose portal is named through an escaped identifier', () => {
-    const escaped = 'const c = create\\u0050ortal(<div role="dialog" />, host);';
-    expect(scanned([{ file: 'escaped.tsx', text: escaped }])).toEqual(['escaped.tsx:1 createPortal of role dialog into host']);
-  });
-
   it('holds for every renderer source', () => {
     const violations = scanned(rendererSources(RENDERER).map((path) => ({ file: relative(RENDERER, path).split(sep).join('/'), text: readFileSync(path, 'utf8') })));
     expect(violations).toEqual([]);

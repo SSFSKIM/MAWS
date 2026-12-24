@@ -28,7 +28,7 @@ import { artifactKey } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
 import { busyPause } from '../ipc/busy';
 
-export const UNWATCHED_KEPT = 16;
+const UNWATCHED_KEPT = 16;
 
 export interface LibraryRead<T> {
   status: 'idle' | 'reading' | 'ready' | 'error';

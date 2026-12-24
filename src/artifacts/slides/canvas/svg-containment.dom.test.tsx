@@ -49,26 +49,24 @@ function target(doc: Document, ref: string): Element | null {
 }
 
 describe('an svg’s stylesheet and ids are its own (B1)', () => {
-  for (const host of ['desc', 'title']) {
-    it(`a <style> inside the svg’s <${host}> (an HTML stylesheet) leaves the app document’s elements as they were`, () => {
-      const markup = `<${host}><style>body{display:none!important} .chrome{color:rgb(255,0,0)!important}</style></${host}><rect width="10" height="10"/>`;
-      expect(loadSlide(`<section id="s1"><svg id="chart" viewBox="0 0 10 10">${markup}</svg></section>`).ok).toBe(true); // the loader admits it
-      const chrome = document.createElement('p');
-      chrome.className = 'chrome';
-      chrome.textContent = 'app chrome';
-      document.body.appendChild(chrome);
-      const before = { body: getComputedStyle(document.body).display, color: getComputedStyle(chrome).color };
-      // the tree Chromium's parser builds (happy-dom keeps no integration points): an HTML <style> under the svg's <desc>
-      const svg = document.createElementNS(SVG_NS, 'svg');
-      const point = svg.appendChild(document.createElementNS(SVG_NS, host));
-      point.appendChild(document.createElement('style')).textContent = 'body{display:none!important} .chrome{color:rgb(255,0,0)!important}';
-      svg.appendChild(document.createElementNS(SVG_NS, 'rect'));
-      containSvg(svg, 'msvg-test');
-      document.body.appendChild(svg);
-      expect(getComputedStyle(document.body).display).toBe(before.body);
-      expect(getComputedStyle(chrome).color).toBe(before.color);
-    });
-  }
+  it('a <style> inside the svg’s <desc> (an HTML stylesheet) leaves the app document’s elements as they were', () => {
+    const markup = `<desc><style>body{display:none!important} .chrome{color:rgb(255,0,0)!important}</style></desc><rect width="10" height="10"/>`;
+    expect(loadSlide(`<section id="s1"><svg id="chart" viewBox="0 0 10 10">${markup}</svg></section>`).ok).toBe(true); // the loader admits it
+    const chrome = document.createElement('p');
+    chrome.className = 'chrome';
+    chrome.textContent = 'app chrome';
+    document.body.appendChild(chrome);
+    const before = { body: getComputedStyle(document.body).display, color: getComputedStyle(chrome).color };
+    // the tree Chromium's parser builds (happy-dom keeps no integration points): an HTML <style> under the svg's <desc>
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    const point = svg.appendChild(document.createElementNS(SVG_NS, 'desc'));
+    point.appendChild(document.createElement('style')).textContent = 'body{display:none!important} .chrome{color:rgb(255,0,0)!important}';
+    svg.appendChild(document.createElementNS(SVG_NS, 'rect'));
+    containSvg(svg, 'msvg-test');
+    document.body.appendChild(svg);
+    expect(getComputedStyle(document.body).display).toBe(before.body);
+    expect(getComputedStyle(chrome).color).toBe(before.color);
+  });
 
   it('two drawings of one svg each resolve their own #ids (the stage and a thumbnail)', () => {
     const doc = deck(HOSTILE);

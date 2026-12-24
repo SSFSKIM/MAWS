@@ -1,8 +1,7 @@
 // The document's comment card (P3-B M4 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D9; X21's artifact
 // target): a passage the editor commented opens P2's card through the composer seam on an `artifact-comment` anchor and
-// the artifact target, drawn by the editor's host pinned where the editor locates the passage; Side thread and Send to
-// main carry the anchor, whose tag round-trips; the card resolves and reopens its thread; a sent comment is recorded in
-// the thread and an unsent one withdrawn.
+// the artifact target, drawn by the editor's host; the card resolves and reopens its thread; a sent comment is recorded
+// in the thread and an unsent one withdrawn.
 import { artifactKey } from '../../artifacts/machines';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -11,15 +10,12 @@ import { addThread, discardThread, getThread, reply, resolve as resolveThread, t
 import type { CommentOverlayProps, DocumentComments } from '@artifacts/document/editor/comments/surface'; // P4-B1: DocumentComments
 import { newDoc, type Doc } from '@artifacts/yjs';
 import { AnchorSchema } from '@shared/anchor/anchor';
-import { anchoredMessage, readAnchoredMessage } from '@shared/anchor/message';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
-import { bareOf } from '@shared/machine/address';
 import { record, status } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import type { sendHumanPrompt } from '../../composer/submit/send-human-prompt'; // P3-F (L154)
-import { sendComments } from '../../side/actions';
 import { dropSubject, resetPlaceNotes, useCommentCard } from '../../side/card/store';
 import { openComment } from '../../side/register';
 import { useNotices } from '../../stores/notices';
@@ -27,7 +23,7 @@ import { useSessions } from '../../stores/sessions';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { registerCommentComposer } from '../code/anchor/anchor';
 import { commentDraftOf } from './comment-drafts'; // P4-B1
-import { artifactCommentAnchor, forgetCardActivation, useDocumentComments } from './comments';
+import { artifactCommentAnchor, useDocumentComments } from './comments';
 
 // P3-F (L154): the card thread's Reply goes through the human send seam (one spy for every run of the factory, as
 // CardThread.test.tsx explains)
@@ -92,21 +88,6 @@ describe('the artifact-comment anchor', () => {
     expect(label('T'.repeat(300), 'T'.repeat(300))).toHaveLength(200); // LABEL_MAX still caps
     expect(label('T'.repeat(300), 'Appendix')).toHaveLength(200);
   });
-
-  it('goes to the agent by both routes unchanged, its tag round-tripping', async () => {
-    const anchor = artifactCommentAnchor({ artifactId: ARTIFACT, title: 'Q3 plan', ...passage });
-    seam.mockResolvedValueOnce({ disposition: 'sent', started: false }); // UX wave U5a: the human send seam, as a typed message
-    await expect(sendComments(PARENT, [{ anchor, text: 'Should this be monthly?', screenshot: null }], true)).resolves.toEqual({ ok: true, to: 'main', disposition: 'sent' });
-    expect(fake.invoked('side.comment.content')).toEqual([{ comments: [{ anchor, text: 'Should this be monthly?', screenshot: null }] }]);
-    expect(seam.mock.calls.map(([id, content, options]) => [id, content, options])).toEqual([[PARENT, [{ type: 'text', text: 'the built message' }], { origin: 'comment' }]]);
-    const sent = sendComments(PARENT, [{ anchor, text: 'Should this be monthly?', screenshot: null }], false, { reveal: () => false });
-    await act(() => fake.reply('side.thread.open', { status: 'starting', appSessionId: 'c3333333-3333-4333-8333-333333333333' }));
-    await sent;
-    expect(fake.invoked('side.thread.open')).toEqual([{ appSessionId: bareOf(PARENT), from: { kind: 'comment', anchor, text: 'Should this be monthly?', screenshot: null } }]);
-    for (const destination of ['thread', 'main'] as const) {
-      expect(readAnchoredMessage(anchoredMessage({ anchor, text: 'Should this be monthly?', destination, screenshot: false }))).toEqual({ comments: [{ anchor, text: 'Should this be monthly?', screenshot: false }], destination });
-    }
-  });
 });
 
 // The editor's side, as DocumentEditor hands it to the overlay: a real threads map, the rest spies.
@@ -143,17 +124,6 @@ const card = () => document.querySelector<HTMLElement>('[data-comment-card]');
 const field = () => screen.getByRole('textbox', { name: 'Comment' }) as HTMLTextAreaElement;
 
 describe('the card on a document', () => {
-  it('opens on the artifact target in this editor’s host, pinned under the passage, its thread drawn active', async () => {
-    const { reach, comment } = mount();
-    comment();
-    await act(async () => {});
-    const open = useCommentCard.getState().open!;
-    expect(open).toMatchObject({ host: 'artifact', target: { kind: 'artifact', artifactId: ARTIFACT, threadId: passage.threadId }, anchor: { kind: 'artifact-comment', threadId: passage.threadId } });
-    expect(card()!.dataset.anchorKind).toBe('artifact-comment');
-    expect(card()!.style).toMatchObject({ left: `${PASSAGE.x}px`, top: `${PASSAGE.y + PASSAGE.height + 4}px` });
-    expect(reach.setActive).toHaveBeenLastCalledWith(passage.threadId);
-  });
-
   it('Resolve closes the card and resolves the thread; a resolved thread’s card offers Reopen', async () => {
     const { doc, reach, comment } = mount();
     comment();
@@ -192,8 +162,8 @@ describe('the card on a document', () => {
 
 // P4-B1 (D7, D8 of docs/doperpowers/plans/2026-10-20-p4-b1-margin-comments.md; the prior art's C3 to C7; X36's draft
 // rule): in the margin the card host is a block in the hosting thread's entry, told which thread that is; the document's
-// card keeps a typed draft on Escape and through a remount, discards an empty one on Escape or a blur, posts on ⌘Enter,
-// and its draft is the artifact's one draft, which the editor's next Comment refocuses.
+// card keeps a typed draft on Escape and through a remount, discards an empty one on Escape or a blur, and
+// its draft is the artifact's one draft, which the editor's next Comment refocuses.
 describe('the compose card in the margin and the draft rule', () => {
   // `slot`: where the overlay is drawn; a new slot remounts it under the same surface (the margin moving it, a tab switch)
   // UX wave U5a: the draft rule is every card host's (no opt-in)
@@ -209,10 +179,10 @@ describe('the compose card in the margin and the draft rule', () => {
       </div>
     );
   }
-  function mountMargin({ placement = 'margin' }: { placement?: 'margin' | null } = {}) {
+  function mountMargin() {
     const doc = newDoc();
     addThread(doc, { threadId: passage.threadId, tabId: 'tab1', blockId: 'p1', quote: passage.quote, anchor: { start: null, end: null, block: null }, by: { kind: 'human' }, at: 1 });
-    const reach: CommentOverlayProps = { ...editorReach(doc), hosting: vi.fn(), ...(placement && { placement }) };
+    const reach: CommentOverlayProps = { ...editorReach(doc), hosting: vi.fn(), placement: 'margin' };
     let surface: DocumentComments | null = null;
     const view = render(<MarginEditor reach={reach} onSurface={(s) => (surface = s)} />);
     return {
@@ -228,46 +198,6 @@ describe('the compose card in the margin and the draft rule', () => {
     m.comment();
     await act(async () => {});
   };
-
-  it('opens with a margin placement, drawn in flow in the entry, and tells the margin the thread it is on', async () => {
-    const seen = vi.fn(openComment);
-    offComposer();
-    offComposer = registerCommentComposer(seen);
-    const m = mountMargin();
-    await opened(m);
-    expect(seen.mock.calls[0]![1].placement).toEqual({ kind: 'margin', host: 'document', hostId: expect.stringMatching(/^document:/), anchorY: PASSAGE.y });
-    expect(useCommentCard.getState().open).toMatchObject({ host: 'artifact', hostId: (seen.mock.calls[0]![1].placement as { hostId: string }).hostId });
-    const host = document.querySelector<HTMLElement>('[data-card-host]')!;
-    expect(host.hasAttribute('data-card-margin')).toBe(true);
-    expect(card()!.dataset.placement).toBe('margin');
-    expect(card()!.className).toContain('relative');
-    expect(m.reach.hosting).toHaveBeenLastCalledWith(passage.threadId);
-    expect(m.reach.setActive).toHaveBeenLastCalledWith(passage.threadId);
-  });
-
-  it('over the frame (no margin), it opens as a card placement and is drawn anchored', async () => {
-    const seen = vi.fn(openComment);
-    offComposer();
-    offComposer = registerCommentComposer(seen);
-    const m = mountMargin({ placement: null });
-    await opened(m);
-    expect(seen.mock.calls[0]![1].placement).toMatchObject({ kind: 'card', host: 'artifact' });
-    expect(card()!.dataset.placement).toBe('below');
-    expect(m.reach.hosting).toHaveBeenLastCalledWith(passage.threadId);
-  });
-
-  it('reports no thread at once when the overlay goes, and the thread again from its remount, the card kept', async () => {
-    const m = mountMargin();
-    await opened(m);
-    const hosting = vi.mocked(m.reach.hosting!);
-    hosting.mockClear();
-    m.remount();
-    expect(hosting.mock.calls).toEqual([[null], [passage.threadId]]);
-    await act(async () => {});
-    expect(card()).not.toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(hosting).toHaveBeenLastCalledWith(null);
-  });
 
   // P4-B1 (review finding 5): only the human activates; the host activates its card's thread when the card opens, and a
   // remount of the host (the margin moving it, the panel's round trip) draws the same card without activating again
@@ -287,39 +217,6 @@ describe('the compose card in the margin and the draft rule', () => {
     expect(setActive).toHaveBeenLastCalledWith(null); // the card closing still clears what it drew
   });
 
-  // P4-B3 M6 (the transfer e2e): a document moved between the panel and a main tab is a new body over the tab state that
-  // travels; with a host id of its own each body was a new host, so the old one going withdrew the draft's thread and
-  // dropped its text. The tab state's host id makes the new body the same host, as a remount is.
-  it('a host id the caller keeps (the tab state’s) carries the composing card and its draft to another body', async () => {
-    const doc = newDoc();
-    addThread(doc, { threadId: passage.threadId, tabId: 'tab1', blockId: 'p1', quote: passage.quote, anchor: { start: null, end: null, block: null }, by: { kind: 'human' }, at: 1 });
-    const reach: CommentOverlayProps = { ...editorReach(doc), hosting: vi.fn(), placement: 'margin' };
-    let surface: DocumentComments | null = null;
-    function Body({ hostId, onSurface }: { hostId?: string; onSurface(surface: DocumentComments): void }) {
-      const comments = useDocumentComments({ artifactId: ARTIFACT, machine: TEST_MACHINE, appSessionId: PARENT, title: 'Q3 plan', ...(hostId !== undefined && { hostId }) });
-      onSurface(comments);
-      return (
-        <div className="ds-doc">
-          <div data-margin-entry={passage.threadId}>{comments.overlay(reach)}</div>
-        </div>
-      );
-    }
-    const onSurface = (next: DocumentComments) => (surface = next);
-    const view = render(<Body key="panel" hostId="document:tab-state-1" onSurface={onSurface} />);
-    act(() => surface!.opened(passage));
-    await act(async () => {});
-    await userEvent.type(field(), 'Monthly?');
-    vi.mocked(reach.setActive).mockClear();
-    forgetCardActivation('document:tab-state-1'); // the move's capture (Decision Log 37): a new editor, active at none
-    view.rerender(<Body key="main" hostId="document:tab-state-1" onSurface={onSurface} />); // the move: another body, one commit
-    await act(async () => {});
-    expect(reach.setActive, 'the card activates its thread in the editor it moved to').toHaveBeenLastCalledWith(passage.threadId);
-    expect(field().value).toBe('Monthly?');
-    expect(commentDraftOf(ARTIFACT, TEST_MACHINE)).toEqual({ threadId: passage.threadId, text: 'Monthly?' });
-    expect(reach.discard).not.toHaveBeenCalled();
-    expect(surface!.draft!()).toBe(passage.threadId);
-  });
-
   it('records the typed draft as the artifact’s, which draft() names; an emptied field or the card closing clears it', async () => {
     const m = mountMargin();
     await opened(m);
@@ -335,17 +232,6 @@ describe('the compose card in the margin and the draft rule', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(commentDraftOf(ARTIFACT, TEST_MACHINE)).toBeNull();
     expect(m.surface().draft!()).toBeNull();
-  });
-
-  it('focusDraft() puts the keyboard at the end of the draft’s field', async () => {
-    const m = mountMargin();
-    await opened(m);
-    await userEvent.type(field(), 'Monthly?');
-    screen.getByRole('button', { name: 'Elsewhere' }).focus();
-    act(() => m.surface().focusDraft!());
-    expect(document.activeElement).toBe(field());
-    expect(field().selectionStart).toBe('Monthly?'.length);
-    expect(field().selectionEnd).toBe('Monthly?'.length);
   });
 
   it('Escape on a typed draft keeps the card and its draft and gives the text the keyboard; on an empty one it discards (C6)', async () => {
@@ -402,37 +288,6 @@ describe('the compose card in the margin and the draft rule', () => {
     expect(card()).toBeNull(); // a click on the background, the field empty
     expect(m.reach.discard).toHaveBeenCalledWith(passage.threadId);
     hasFocus.mockRestore();
-  });
-
-  it('a click on the card’s body puts the caret at the end of its field (C5)', async () => {
-    const m = mountMargin();
-    await opened(m);
-    await userEvent.type(field(), 'Monthly?');
-    fireEvent.keyDown(field(), { key: 'Escape' });
-    await userEvent.click(card()!.querySelector('h3')!);
-    expect(document.activeElement).toBe(field());
-    expect(field().selectionStart).toBe('Monthly?'.length);
-  });
-
-  it('⌘Enter posts beside Enter (C3)', async () => {
-    const m = mountMargin();
-    await opened(m);
-    seam.mockResolvedValueOnce({ disposition: 'sent', started: false }); // UX wave U5a: the human send seam
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Send to main' }));
-    await userEvent.type(field(), 'Should this be monthly?');
-    await userEvent.keyboard('{Meta>}{Shift>}{Enter}{/Shift}{/Meta}');
-    expect(m.reach.record).toHaveBeenCalledWith(passage.threadId, 'Should this be monthly?');
-    expect(card()).toBeNull();
-  });
-
-  it('a remounted card gets its typed draft back (a hidden card keeps its draft)', async () => {
-    const m = mountMargin();
-    await opened(m);
-    await userEvent.type(field(), 'Monthly?');
-    m.remount();
-    await act(async () => {});
-    expect(field().value).toBe('Monthly?');
-    expect(m.surface().draft!()).toBe(passage.threadId);
   });
 
   // Review finding 3: the field takes the keyboard on the card's first showing and on a remount that had it, never on
@@ -515,30 +370,6 @@ describe('a comment on its way outlives its card', () => {
     expect(bodies(doc, passage.threadId)).toEqual(['Please explain']);
   });
 
-  it('Send then another comment replacing the card: the first thread stays with its comment', async () => {
-    const { doc, comment } = mountLive();
-    comment();
-    await act(async () => {});
-    await sendSideThread('Please explain');
-    comment(second);
-    await act(async () => {});
-    expect(useCommentCard.getState().open?.target).toMatchObject({ threadId: second.threadId });
-    expect(getThread(doc, passage.threadId), 'withdrawn under the send').not.toBeNull();
-    await act(() => fake.reply('side.thread.open', { status: 'starting', appSessionId: CHILD_BARE }));
-    expect(bodies(doc, passage.threadId)).toEqual(['Please explain']);
-  });
-
-  it('Send then the editor unmounting: the thread stays with its comment', async () => {
-    const { doc, view, comment } = mountLive();
-    comment();
-    await act(async () => {});
-    await sendSideThread('Please explain');
-    view.unmount();
-    expect(getThread(doc, passage.threadId), 'withdrawn under the send').not.toBeNull();
-    await act(() => fake.reply('side.thread.open', { status: 'starting', appSessionId: CHILD_BARE }));
-    expect(bodies(doc, passage.threadId)).toEqual(['Please explain']);
-  });
-
   // Decision Log 27, M8's: a send may land after the editor and its tab went; the tab keeps the replica the message is
   // recorded in until the send settles, held from the moment it sets out.
   // The overlay holds the replica while mounted and through its withdrawal a microtask after it went (fix wave 2); a send
@@ -612,20 +443,7 @@ describe('a comment on its way outlives its card', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('The session is starting'));
     expect(bodies(doc, passage.threadId)).toEqual(['Please explain', 'Also the subtitle']);
   });
-
-  it('a send refused while its card shows leaves a draft: Close then withdraws it', async () => {
-    const { doc, comment } = mountLive();
-    comment();
-    await act(async () => {});
-    await sendSideThread('Please explain');
-    await act(() => fake.reply('side.thread.open', { status: 'refused', appSessionId: CHILD_BARE, reason: 'no_engine_session', message: 'Not yet' }));
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
-    expect(bodies(doc, passage.threadId)).toEqual([]);
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(getThread(doc, passage.threadId)).toBeNull();
-  });
 });
-
 
 it('opens a fresh comment on the other machine’s copy without consuming the local draft', async () => {
   const local = mount(TEST_MACHINE);

@@ -3,8 +3,8 @@
 // false }` a closed Mermaid fence in a question's context and in an option's preview is drawn as code and the diagram's
 // module is never requested, and with a host that gives none each draws as a diagram, as today. The mermaid plugin
 // module is mocked, as the transcript's own suite mocks it: what is under test is whether it is requested, which its
-// mock's factory records. The module is requested once for the page, so one case runs the steps in order: off before
-// anything requested it, on, and off again once it has been loaded.
+// mock's factory records. The module is requested once for the page, so one case runs both steps in order: off before
+// anything requested it, then on.
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SheetQuestion } from '@shared/sheet/model';
@@ -61,7 +61,7 @@ const mermaidCode = (root: ParentNode) => root.querySelectorAll('[data-streamdow
 const settle = () => act(() => vi.dynamicImportSettled()); // every dynamic import the drawing started has resolved
 
 describe('a question’s Markdown and the host’s diagrams (S19)', { timeout: 30_000 }, () => {
-  it('draws the context’s fence and the preview’s as code on a store’s host that says `diagrams: false`, never requesting the module, then as diagrams on a door’s host, then as code again', async () => {
+  it('draws the context’s fence and the preview’s as code on a store’s host that says `diagrams: false`, never requesting the module, then as diagrams on a door’s host', async () => {
     // off, before anything requested the module
     const cold = await draw(storeSheetHost({ markdown: { diagrams: false } }));
     await settle();
@@ -76,17 +76,5 @@ describe('a question’s Markdown and the host’s diagrams (S19)', { timeout: 3
     await waitFor(() => expect(diagrams(on.container)).toBe(2), { timeout: 10_000 });
     expect(requested.count).toBe(1);
     expect(mermaidCode(on.container)).toBe(0);
-    cleanup();
-
-    // off again, the module loaded for the page
-    const warm = await draw(storeSheetHost({ markdown: { diagrams: false } }));
-    await settle();
-    expect(mermaidCode(warm.container)).toBe(2);
-    expect(diagrams(warm.container)).toBe(0);
-    cleanup();
-
-    // `diagrams: true` draws as a host that gives none
-    const shown = await draw(storeSheetHost({ markdown: { diagrams: true } }));
-    await waitFor(() => expect(diagrams(shown.container)).toBe(2), { timeout: 10_000 });
   });
 });

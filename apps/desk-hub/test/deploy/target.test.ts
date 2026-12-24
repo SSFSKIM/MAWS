@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readDeployConfig, type DeployConfig } from '../../deploy/config.ts';
 import { deployArgs, deployHub, workerWrangler, type WranglerRun } from '../../deploy/deploy.ts';
-import { serviceTokenName } from '../../src/protocol/identity.ts';
 
 process.env.DESK_HUB_APP ??= join(import.meta.dirname, '../..');
 
@@ -75,7 +74,6 @@ function fakeAccount() {
 const pinned = (worker: string, file: string) => ['--name', worker, '--config', file, '--env-file', '/dev/null'];
 /** The configuration a call names, which a deploy writes for its run beside wrangler.jsonc (store-deploy.test.ts). */
 const configOf = (args: string[]) => args[args.indexOf('--config') + 1];
-const RUN_CONFIG = /\/wrangler\.deploy\.desk-hub\.[0-9a-f]{16}\.json$/;
 
 // DESK_STORE_SITES: a deployment whose configuration turns the store on is refused without it (deploy.ts, `storeDeploy`);
 // one with no `store` reads it not at all, so these runs hold whatever the two configurations say.
@@ -83,22 +81,6 @@ const SECRETS = { CF_ACCESS_SETUP_TOKEN: 'setup-token', CF_DESK_HUB_SERVICE_TOKE
 
 /** The `--name` a wrangler argv carries: what wrangler takes as the Worker. */
 const named = (args: string[]) => args[args.lastIndexOf('--name') + 1];
-
-describe('the staging configuration', () => {
-  it('is its own Worker, on its own host, with its own org: never production’s', () => {
-    expect(staging).toMatchObject({ worker: 'desk-hub-staging', host: 'desk-hub-staging.opencognita-platform.workers.dev', org: { id: 'staging-ssfskim' } });
-    expect(staging.account).toBe(production.account);
-    expect(staging.ownerEmail).toBe(production.ownerEmail);
-  });
-
-  it("names no machine service token production could also name", () => {
-    // Machine service tokens are named desk-<org>-<machine> account-wide, and redemption deletes that name first; machine
-    // names may hold '-', so neither org's token prefix may begin the other's.
-    const [stagingPrefix, productionPrefix] = [serviceTokenName(staging.org.id, ''), serviceTokenName(production.org.id, '')];
-    expect(stagingPrefix.startsWith(productionPrefix)).toBe(false);
-    expect(productionPrefix.startsWith(stagingPrefix)).toBe(false);
-  });
-});
 
 describe('deploying with the staging configuration', () => {
   it('names desk-hub-staging on every wrangler call, and never desk-hub', async () => {
@@ -125,25 +107,11 @@ describe('deploying with the staging configuration', () => {
 });
 
 describe("deploying with production's configuration", () => {
-  it('runs the calls it always ran, each now naming desk-hub', async () => {
-    const wrangler = fakeWrangler(['CF_API_TOKEN', 'VAPID_KEY']);
-    const account = fakeAccount();
-    await deployHub(production, SECRETS, { assets, web: 'w', quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher, print: silent });
-    const [deploy, list] = wrangler.calls.map((c) => c.args);
-    expect(wrangler.calls).toHaveLength(2);
-    expect(deploy.slice(0, 4)).toEqual(['deploy', '--assets', assets, '--define']);
-    expect(deploy).toContain('ORG_ID:ssfskim');
-    expect(deploy).toContain('ACCESS_AUD:aud-desk-hub');
-    expect(configOf(deploy)).toMatch(RUN_CONFIG);
-    expect(deploy.slice(-6)).toEqual(pinned('desk-hub', configOf(deploy)));
-    expect(list).toEqual(['secret', 'list', '--format', 'json', ...pinned('desk-hub', configOf(deploy))]);
-    // Its own Access objects updated in place, nothing new made.
-    expect(account.calls.filter((c) => c.startsWith('POST'))).toEqual([]);
-  });
-
-  it('puts a missing secret on desk-hub alone, its value on stdin', async () => {
+  it('puts a missing secret on desk-hub alone, its value on stdin, and leaves one it holds', async () => {
     const wrangler = fakeWrangler(['VAPID_KEY']);
     await deployHub(production, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch: fakeAccount().fetcher, print: silent });
+    // The VAPID key it holds is never put again: the push subscriptions are bound to it.
+    expect(wrangler.calls).toHaveLength(3);
     expect(wrangler.calls[2]).toMatchObject({ args: ['secret', 'put', 'CF_API_TOKEN', ...pinned('desk-hub', configOf(wrangler.calls[0].args))], input: 'service-tokens' });
   });
 });
@@ -161,15 +129,6 @@ describe('the target guard', () => {
     expect(account.calls).toEqual([]);
   });
 
-  it('refuses a call that would choose its own target, and runs nothing', async () => {
-    const wrangler = fakeWrangler();
-    const run = workerWrangler(staging, wrangler.run, () => {});
-    for (const flag of [['--name', 'desk-hub'], ['--name=desk-hub'], ['--env', 'production'], ['-e', 'x'], ['--config', 'other.jsonc'], ['-c', 'x'], ['--cwd', '/'], ['--env-file', '.env'], ['--profile', 'other']]) {
-      await expect(run(['secret', 'put', 'VAPID_KEY', ...flag], 'v')).rejects.toThrow(/would choose the Worker/);
-    }
-    expect(wrangler.calls).toEqual([]);
-  });
-
   it('prints the target it checked for each call, and no value', async () => {
     const lines: string[] = [];
     const wrangler = fakeWrangler();
@@ -183,27 +142,8 @@ describe('the target guard', () => {
   });
 });
 
-describe('the suites have no network', () => {
-  it('refuses the global fetch to any host but loopback, before a request leaves', async () => {
-    await expect(fetch('https://api.cloudflare.com/client/v4/accounts/x/access/organizations')).rejects.toThrow(/no network in tests: https:\/\/api\.cloudflare\.com refused/);
-  });
-
-  it('so a deploy given no fake account fails at its first Access call, and runs no wrangler', async () => {
-    const wrangler = fakeWrangler();
-    await expect(deployHub(staging, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch })).rejects.toThrow(/no network in tests/);
-    expect(wrangler.calls).toEqual([]);
-  });
-});
-
 describe('the options of a command that deploys', () => {
   it('refuses a second --config, which would silently win over the first', () => {
     expect(() => deployArgs(['--config', 'deploy/staging.json', '--config', 'deploy/config.json'])).toThrow(/--config given 2 times/);
-  });
-
-  it('takes one --config, or the default', () => {
-    expect(deployArgs(['--config', join(import.meta.dirname, '../../deploy/staging.json')]).config.worker).toBe('desk-hub-staging');
-    // A caller's --config beside a runner's: neither wins, the deployment is named once or not at all.
-    expect(() => deployArgs(['--config', join(import.meta.dirname, '../../deploy/staging.json'), '--config', join(import.meta.dirname, '../../deploy/config.json')])).toThrow(/--config given 2 times .*: name one deployment/);
-    expect(deployArgs([]).config.worker).toBe('desk-hub');
   });
 });

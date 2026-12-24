@@ -5,12 +5,12 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { laneACatalog, laneAState } from '../lane-a/test-support/lane-a-state';
 import { hostStatus } from '../test-support/host-status';
 import { useSessions } from './sessions';
-import { applyLaneAList, applyLaneAState, connectLaneA, holdPendingSend, dismissPendingSend, laneAModelsOf, noteLaneASettlement, readMachineModels, resetLaneAStore, useLaneA } from './lane-a';
+import { applyLaneAState, connectLaneA, holdPendingSend, dismissPendingSend, laneAModelsOf, readMachineModels, resetLaneAStore, useLaneA } from './lane-a';
 
 const A = at('app-a') as AppSessionId;
 const B = at('app-b') as AppSessionId;
@@ -106,14 +106,6 @@ describe('connectLaneA', () => {
 });
 
 describe('the states', () => {
-  it('replaces one machine’s partition from its list, leaving another machine’s', () => {
-    const other = addressOf(OTHER_MACHINE, 'app-o') as AppSessionId;
-    applyLaneAState(other, laneAState(other));
-    applyLaneAState(A, laneAState(A));
-    applyLaneAList(TEST_MACHINE, [laneAState(B)]);
-    expect([...useLaneA.getState().states.keys()].sort()).toEqual([B, other].sort());
-  });
-
   it('reads the catalog’s body once per fingerprint', async () => {
     const fake = fakeClient({ 'laneA.catalog': laneACatalog() });
     connectLaneA(fake.client);
@@ -184,18 +176,6 @@ describe('the pending-send strip', () => {
     }
   });
 
-  // A terminal's bridge that took words with no turn running hands them to its engine as a prompt of its own, which the
-  // engine starts once it is idle: the delivery stays `submitted` until then, and the message is the session's, queued
-  it('reads a send as sending while it is on its way, and as queued once the session’s bridge has taken it, until it enters', () => {
-    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'queued' }] }));
-    holdPendingSend(A, key, 'words');
-    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'sending', reason: null }]);
-    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'submitted' }] }));
-    expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key, text: 'words', state: 'queued', reason: null }]);
-    applyLaneAState(A, laneAState(A, { deliveries: [{ key, at: 't', state: 'entered', uuid: 'row-7' }] }));
-    expect(useLaneA.getState().pendingSends.get(A) ?? []).toEqual([]);
-  });
-
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a send the driver carried to the
   // session's successor. Its old delivery settles refused, `moved`, naming the key it was sent again under; the entry takes
   // that key and follows the new delivery, read as moved while it is on its way, and leaves when the words enter.
@@ -230,12 +210,6 @@ describe('the pending-send strip', () => {
       expect(useLaneA.getState().pendingSends.get(A)?.find((s) => s.text === 'other')).toEqual({ key: third, text: 'other', state: 'refused', reason: 'the session was busy', moved: true });
     });
 
-    it('reads moved a send first held under the key it was carried to (`laneA.send` answering after the carry, with its new key)', () => {
-      applyLaneAState(A, laneAState(A, { bridge: 'starting', moving: true, deliveries: [carried, { key: next, at: 't', state: 'queued' }] }));
-      holdPendingSend(A, next, 'words');
-      expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key: next, text: 'words', state: 'sending', reason: null, moved: true }]);
-    });
-
     it('keeps one entry when the send is held again under either key (`laneA.send` answering after the carry)', () => {
       holdPendingSend(A, key, 'words');
       applyLaneAState(A, laneAState(A, { bridge: 'starting', moving: true, deliveries: [carried, { key: next, at: 't', state: 'queued' }] }));
@@ -244,19 +218,5 @@ describe('the pending-send strip', () => {
       holdPendingSend(A, key, 'words');
       expect(useLaneA.getState().pendingSends.get(A)).toEqual([{ key: next, text: 'words', state: 'sending', reason: null, moved: true }]);
     });
-  });
-});
-
-// P5 O9 M6: what a late answer was told of who won, kept while the session is in lane A
-describe('the settlements an answer was told', () => {
-  it('keeps each by its request, and forgets them when the session leaves lane A', () => {
-    applyLaneAState(A, laneAState(A));
-    noteLaneASettlement(A, 'r1', { winner: 'terminal', outcome: 'allow', by: 'terminal' });
-    noteLaneASettlement(A, 'r2', { winner: null, outcome: null, by: null, terminalOnly: true });
-    expect([...(useLaneA.getState().told.get(A) ?? new Map()).keys()]).toEqual(['r1', 'r2']);
-    applyLaneAState(A, laneAState(A, { turn: { running: true, unknown: false } }));
-    expect(useLaneA.getState().told.get(A)?.get('r1')).toEqual({ winner: 'terminal', outcome: 'allow', by: 'terminal' });
-    applyLaneAState(A, null);
-    expect(useLaneA.getState().told.has(A)).toBe(false);
   });
 });

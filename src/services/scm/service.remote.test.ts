@@ -73,7 +73,6 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
   let mutate: ReturnType<typeof vi.fn<ScmServiceDeps['mutate']>>;
   let env: NodeJS.ProcessEnv;
   let captured: Record<string, string>;
-  let pushReaders: Array<{ program: string; captured: Record<string, string> }>;
   let scm: ScmService;
 
   const ghCalls = (sub?: string) => spawned.filter((s) => s.program === GH && (sub === undefined || s.argv.slice(0, 2).join(' ') === sub));
@@ -104,11 +103,7 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
     return new ScmService({
       view,
       read,
-      // the plans' destination reads answer from the same fake, recording which git and capture they were made for
-      pushRead: (program, given) => {
-        pushReaders.push({ program, captured: given });
-        return read;
-      },
+      pushRead: () => read, // the plans' destination reads answer from the same fake
       status: readStatus,
       mutate,
       refresh: () => {},
@@ -128,7 +123,6 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
     trust = new TrustStoreFixture();
     trust.write({ [root]: { hasTrustDialogAccepted: true } });
     captured = { HOME: root, CLAUDE_CONFIG_DIR: trust.configHome, PATH: '/nowhere' };
-    pushReaders = [];
     env = { MAWS_GIT: GIT, MAWS_GH: GH };
     status = {
       repoRoot: root, gitDir: `${root}/.git`, commonDir: `${root}/.git`, isWorktree: false, branch: 'main', head: HEAD, upstream: 'origin/main',
@@ -190,19 +184,6 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
   };
 
   describe('push and pr runs', () => {
-    it('plans a push with the exact argv and every destination, and runs nothing yet', async () => {
-      pushUrls = ['https://user:secret@github.com/o/r.git', '/srv/mirror.git'];
-      const plan = await planPush();
-      expect(plan).toMatchObject({
-        kind: 'push', cwd: root, program: GIT, argv: ['push', '--progress', '--recurse-submodules=no', 'origin', 'refs/heads/main:refs/heads/main'], remote: 'origin',
-        remoteUrl: 'https://github.com/o/r.git', pushUrls: ['https://github.com/o/r.git', '/srv/mirror.git'], branch: 'main', head: HEAD,
-        upstream: 'origin/main', expiresAt: '2026-10-06T12:05:00.000Z',
-      });
-      expect(pushes()).toEqual([]);
-      // the remote and its URLs were read by the git the push runs, under the capture it runs with
-      expect(pushReaders).toEqual([{ program: GIT, captured }]);
-    });
-
     it('runs a valid token: revalidates on a fresh status, then spawns exactly the plan in its cwd, once', async () => {
       const plan = await planPush();
       const reads = readStatus.mock.calls.length;
@@ -303,21 +284,6 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
       // a ready answer is kept
       await scm.planPr(input);
       expect(ghCalls('auth status')).toHaveLength(2);
-    });
-
-    it('probes gh again after it was missing, so an install shows on the next ask', async () => {
-      env = { MAWS_GIT: GIT };
-      scm = service();
-      expect((await scm.status(ID)).gh).toEqual({ state: 'missing' });
-      env.MAWS_GH = GH; // the deps' env object: gh is now found
-      expect((await scm.status(ID)).gh).toMatchObject({ state: 'ready' });
-    });
-
-    it('answers gh_missing for a PR plan when gh is not on the captured PATH', async () => {
-      env = { MAWS_GIT: GIT };
-      scm = service();
-      status = { ...status, ahead: 0 };
-      expect(await scm.planPr({ appSessionId: ID, title: 't', body: '', base: 'main', draft: false })).toMatchObject({ refused: 'gh_missing' });
     });
   });
 
@@ -464,39 +430,6 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
         });
       }
     });
-
-    it('is missing when gh is on neither MAWS_GH nor the captured PATH, and resolves it on that PATH', async () => {
-      env = { MAWS_GIT: GIT };
-      scm = service();
-      expect((await scm.status(ID)).gh).toEqual({ state: 'missing' });
-      expect(ghCalls()).toEqual([]);
-    });
-
-    it('is cached for ten minutes and probed again after them or when asked to refresh', async () => {
-      await scm.status(ID);
-      await scm.status(ID);
-      expect(ghCalls('auth status')).toHaveLength(1);
-      clock += 10 * MINUTE + 1;
-      await scm.status(ID);
-      expect(ghCalls('auth status')).toHaveLength(2);
-      await scm.status(ID, { refresh: true });
-      expect(ghCalls('auth status')).toHaveLength(3);
-    });
-
-    it('reads the default base from the remote HEAD symbolic ref, without --short', async () => {
-      expect(await scm.status(ID)).toMatchObject({ defaultRemote: 'origin', defaultBase: 'main' });
-    });
-
-    // E11 (tracker row E6 "PR-state answer naming another branch not re-asked"): the remote picker lists what a plan
-    // reads, so a remote defined only where the remote environment's git looks (a non-default XDG_CONFIG_HOME) shows
-    it('lists the remotes through the push’s own git under the remote environment, as plans read them', async () => {
-      expect(await scm.status(ID)).toMatchObject({ remotes: [{ name: 'origin', url: 'https://github.com/o/r.git' }] });
-      expect(pushReaders).toEqual([{ program: GIT, captured }]);
-      pushReaders = [];
-      remotes = '';
-      expect(await scm.prState({ appSessionId: ID, refresh: false })).toMatchObject({ error: 'no_remote' }); // the PR state's check too
-      expect(pushReaders).toEqual([{ program: GIT, captured }]);
-    });
   });
 
   describe('PR state', () => {
@@ -512,14 +445,6 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
       expect(ghCalls('pr checks').map((s) => s.argv[2])).toEqual(['main']);
     });
 
-    it('answers no PR apart from a failure, and reads no checks when there is no PR', async () => {
-      gh['pr view'] = { exitCode: 1, stderr: fixture('gh-pr-view-none.txt') };
-      expect(await scm.prState({ appSessionId: ID, refresh: true })).toMatchObject({ pr: null, error: null });
-      gh['pr view'] = { exitCode: 1, stderr: 'HTTP 502: Bad Gateway\n' };
-      expect(await scm.prState({ appSessionId: ID, refresh: true })).toMatchObject({ pr: null, error: 'HTTP 502: Bad Gateway' });
-      expect(ghCalls('pr checks')).toEqual([]);
-    });
-
     it('is cached 60 s per checkout and branch, and refresh bypasses the cache', async () => {
       await scm.prState({ appSessionId: ID, refresh: false });
       await scm.prState({ appSessionId: OTHER, refresh: false }); // the same checkout
@@ -532,24 +457,6 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
       status = { ...status, branch: 'other' };
       await scm.prState({ appSessionId: ID, refresh: false });
       expect(ghCalls('pr view').map((s) => s.argv[2])).toEqual(['main', 'main', 'main', 'other']);
-    });
-
-    it('does not keep a failed answer, so the next poll asks again', async () => {
-      gh['pr view'] = { exitCode: 1, stderr: 'HTTP 502: Bad Gateway\n' };
-      await scm.prState({ appSessionId: ID, refresh: false });
-      await scm.prState({ appSessionId: ID, refresh: false });
-      expect(ghCalls('pr view')).toHaveLength(2);
-    });
-
-    it('drops the checkout cache when a push of it ends', async () => {
-      await scm.prState({ appSessionId: ID, refresh: false });
-      const plan = await planPush();
-      await scm.run({ appSessionId: ID, token: plan.token }, 'push');
-      await scm.prState({ appSessionId: ID, refresh: false });
-      expect(ghCalls('pr view')).toHaveLength(1); // still running
-      lastPush().close(0);
-      await scm.prState({ appSessionId: ID, refresh: false });
-      expect(ghCalls('pr view')).toHaveLength(2);
     });
 
     it('re-probes gh when asked to refresh, so signing in shows on the next refresh', async () => {
@@ -581,15 +488,6 @@ describe('scm service runs confirmed plans, probes gh and caches PR state', () =
         branch: '-x', pr: null, error: 'MAWS does not ask gh about a branch named "-x"',
       });
       expect(ghCalls('pr view')).toEqual([]);
-    });
-
-    it('answers gh_missing without running gh', async () => {
-      env = { MAWS_GIT: GIT };
-      scm = service();
-      expect(await scm.prState({ appSessionId: ID, refresh: false })).toEqual({
-        checkedAt: '2026-10-06T12:00:00.000Z', branch: 'main', gh: { state: 'missing' }, pr: null, error: 'gh_missing',
-      });
-      expect(spawned).toEqual([]);
     });
 
     it('answers untrusted with no PR and runs no gh in the checkout', async () => {

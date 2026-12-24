@@ -82,6 +82,16 @@ export class HistoryPager implements OlderPages {
     private readonly lost: () => void, // the cursor is gone: the source resets the key
   ) {}
 
+  // The source's snapshot is about to ask the host for the newest window: what is held, and a page still on its way for
+  // it, belong to a history that answer replaces. Such a page, asked before the reader left and answered after they came
+  // back, would else rebuild the key from the old log and drop the hydration waiting on the read, with every event
+  // written while nothing was subscribed (ticket 1247). Here and not as the last subscription ends, since a rebuild ends
+  // one too, on its way to the page it has just taken in; it never asks the host.
+  asking(): void {
+    this.started([], null);
+    this.rebuilt = null;
+  }
+
   // The source's snapshot answered from the host: the store starts over from `events`.
   // `cronHistory`: what the snapshot's newest window carried of its older history's cron calls (none once whole).
   started(events: SessionEvent[], earlier: EventId | null, cronHistory: readonly SessionEvent[] = NO_EVENTS): void {
@@ -116,8 +126,7 @@ export class HistoryPager implements OlderPages {
   // rebuild the key from it and detach the fresh snapshot. So the pager starts over empty at once: the page in flight
   // is stale, and none is asked until the answer.
   refresh(): void {
-    this.started([], null);
-    this.rebuilt = null;
+    this.asking();
     for (const listener of [...this.rebuilds]) listener();
   }
 

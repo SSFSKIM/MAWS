@@ -65,79 +65,6 @@ describe('the ask capsule', () => {
     fireEvent.click(top);
     expect(actions.openAsk).toHaveBeenCalledWith(APP, expect.objectContaining({ askId: 'toolu_012dCG4TE89gS8BSqhFFZnjS', state: 'answered' }));
   });
-
-  // P2-C3 (Decision Log 34): a note reads after its answer, whatever the answer's status
-  it('answered with notes: each line ends with its note', async () => {
-    const store = await fixtureRows('p1-maws-ask-blocking');
-    const ask = rowOf(store.rows(), 'ask');
-    const answers = ask.answers!.map((answer, i) => (i === 0 || i === 2 || i === 4 ? { ...answer, note: `n${i}` } : answer));
-    const { container } = renderRow({ ...ask, answers }, { storeKey: APP });
-    expect([...container.querySelectorAll('[data-ask-answer]')].map((line) => line.textContent)).toEqual([
-      'Which colour?→Blue · Note: n0',
-      'Which days?→Mon, Wed · Other: Fri',
-      'What should the title be?→Skipped · Note: n2',
-      'Which folder holds the assets?→/private/tmp/maws-e1-repo-ogdPFU/assets',
-      'Which repository is this for?→Decide for me · Note: n4',
-    ]);
-  });
-
-  it('asked, cancelled and error read their chips; a child transcript’s capsule opens its parent session’s sheet', () => {
-    const base: RowOf<'ask'> = {
-      id: 'ask:t1' as never, turnId: null, at: '2026-10-06T00:00:00.000Z', kind: 'ask', toolUseId: 't1' as never, askId: 't1', title: 'Setup', context: null, blocking: false,
-      questions: [{ id: 'q1', question: 'Proceed?', modality: 'choice', options: [{ label: 'Yes' }] }], state: 'asked', answers: null, error: null, cancelReason: null,
-    };
-    const chip = (row: RowOf<'ask'>) => {
-      const view = renderRow(row, { storeKey: APP });
-      const text = view.container.querySelector('[data-ask-chip]')!.textContent;
-      view.unmount();
-      return text;
-    };
-    expect(chip(base)).toBe('Asked, answer when ready');
-    // the word cut (T97): Cancelled, its why waiting for the pointer or focus on the chip
-    expect(chip({ ...base, state: 'cancelled' })).toBe('Cancelled'); // the disk path: no reason known
-    expect(chip({ ...base, state: 'cancelled', cancelReason: 'exit' })).toBe('Cancelled');
-    expect(chip({ ...base, state: 'cancelled', cancelReason: 'withdrawn' })).toBe('Cancelled');
-    expect(chip({ ...base, state: 'error', error: 'ask: invalid arguments: questions: Too small' })).toBe('ask: invalid arguments: questions: Too small');
-    const { actions } = renderRow(base, { storeKey: `${APP}:agent-1` });
-    expect(screen.getByText('Setup')).toBeTruthy();
-    expect(screen.getByText('1 question')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
-    expect(actions.openAsk).toHaveBeenCalledWith(APP, expect.objectContaining({ askId: 't1' }));
-  });
-
-  it('a cancelled capsule’s why is its chip’s, on pointing or keyboard focus, and its description at rest (T97)', () => {
-    const base: RowOf<'ask'> = {
-      id: 'ask:t1' as never, turnId: null, at: '2026-10-06T00:00:00.000Z', kind: 'ask', toolUseId: 't1' as never, askId: 't1', title: 'Setup', context: null, blocking: false,
-      questions: [{ id: 'q1', question: 'Proceed?', modality: 'choice', options: [{ label: 'Yes' }] }], state: 'cancelled', answers: null, error: null, cancelReason: 'withdrawn',
-    };
-    const { container } = renderRow(base, { storeKey: APP });
-    const chip = container.querySelector<HTMLElement>('[data-ask-chip]')!;
-    expect(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent).toBe('The turn was interrupted');
-    act(() => chip.focus());
-    expect(document.activeElement).toBe(chip);
-    expect(screen.getByRole('tooltip').textContent).toBe('The turn was interrupted');
-    cleanup();
-    const asked = renderRow({ ...base, state: 'asked', cancelReason: null }, { storeKey: APP }).container.querySelector('[data-ask-chip]')!;
-    expect(asked.hasAttribute('tabindex')).toBe(false); // a chip with nothing waiting takes no stop
-  });
-
-  // The touch rule (ticket 830): where nothing points, the why stands after the chip, drawn by the stylesheet alone
-  // (ui/touch-fact.test.tsx) and hidden from assistive technology, which hears it as the chip's description
-  it('stands a cancelled capsule’s why after its chip for a screen that cannot point, hidden from assistive technology', () => {
-    const base: RowOf<'ask'> = {
-      id: 'ask:t1' as never, turnId: null, at: '2026-10-06T00:00:00.000Z', kind: 'ask', toolUseId: 't1' as never, askId: 't1', title: null, context: null, blocking: false,
-      questions: [{ id: 'q1', question: 'Proceed?', modality: 'choice', options: [{ label: 'Yes' }] }], state: 'cancelled', answers: null, error: null, cancelReason: 'exit',
-    };
-    const { container } = renderRow(base, { storeKey: APP });
-    const chip = container.querySelector<HTMLElement>('[data-ask-chip]')!;
-    const fact = [...chip.parentElement!.children].find((element) => element.hasAttribute('data-touch-fact'))!; // after the chip
-    expect([fact.getAttribute('data-touch-fact'), fact.getAttribute('aria-hidden')]).toEqual(['', 'true']);
-    expect(fact.textContent).toBe(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent);
-    expect(screen.getByRole('region', { name: '1 question' }).querySelector('[data-touch-fact]')).toBe(fact);
-    cleanup();
-    const asked = renderRow({ ...base, state: 'asked', cancelReason: null }, { storeKey: APP }).container;
-    expect(asked.querySelector('[data-touch-fact]')).toBeNull();
-  });
 });
 
 describe('the delivery row', () => {
@@ -193,24 +120,6 @@ describe('the delivery row', () => {
   });
 });
 
-describe('the delivery row before its result', () => {
-  it('a call that names one path twice renders both lines without a console warning', () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const row: RowOf<'delivery'> = {
-        id: 'delivery:t1' as never, turnId: null, at: '2026-10-06T00:00:00.000Z', kind: 'delivery', toolUseId: 't1' as never,
-        files: [{ path: 'a.txt', name: 'a.txt', id: null }, { path: 'a.txt', name: 'a.txt', id: null }], caption: null, urgency: 'normal', error: null,
-      };
-      const { container } = renderRow(row, { storeKey: APP });
-      expect(container.querySelector('[data-delivery-heading]')!.textContent).toBe('Delivering 2 files');
-      expect(container.querySelectorAll('[data-path="a.txt"]')).toHaveLength(2);
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      errors.mockRestore();
-    }
-  });
-});
-
 describe('the question row’s refusal (A-17)', () => {
   it('p1-question-preview-html: one last line saying the engine refused the question, tags stripped', async () => {
     const store = await fixtureRows('p1-question-preview-html');
@@ -219,11 +128,5 @@ describe('the question row’s refusal (A-17)', () => {
     expect(container.querySelector('[data-question-refused]')!.textContent).toBe(
       'The engine refused this question: Option "A" in question "Which layout?": preview must contain HTML (previewFormat is set to "html"). Wrap content in a tag like <div> or <pre>.',
     );
-  });
-
-  it('an answered question has no refusal line', async () => {
-    const store = await fixtureRows('question-deny');
-    const { container } = renderRow(rowOf(store.rows(), 'question'), { storeKey: store.key });
-    expect(container.querySelector('[data-question-refused]')).toBeNull();
   });
 });

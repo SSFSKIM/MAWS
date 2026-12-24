@@ -1,6 +1,6 @@
 // The cross-build group's command samples (e2e/cross-build.spec.ts): an input for each command a newer build's window can
 // send, from the wire manifest's JSON Schema (`sampleOf`), or named in INPUTS where the sampler's guess is refused by the
-// schema's own refinements (test/support/cross-build-samples.test.ts holds every sample to the registry's validation).
+// schema's own refinements.
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';

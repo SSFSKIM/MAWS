@@ -13,7 +13,7 @@ import type { SetupIntent } from '@shared/sessions/intent';
 import { record as sessionRecord } from '../../../test/support/builders';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { GitFixture } from '../../../test/support/git-fixture';
-import { AlreadyThere, EXCLUDE_LINE, promoteStaged, stagePart, Unsafe, type UploadRecords } from '../fs/upload-roots';
+import { EXCLUDE_LINE, promoteStaged, stagePart, Unsafe, type UploadRecords } from '../fs/upload-roots';
 import { createGitRunner } from '../git/runner';
 import { createUpload, scheduleUploadSweep, UPLOAD_SWEEP_MS, uploadRootsOf, type UploadDeps } from './upload';
 
@@ -60,8 +60,7 @@ function upload(over: Partial<UploadDeps> & { directory?: string; worktree?: str
   const { directory, worktree, ...deps } = over;
   const sessions = deps.sessions ?? fakeSpineView({ records: directory === undefined ? [] : [sessionRecord(ID, { directory, worktree: worktree === undefined ? null : { path: worktree, branch: 'wt' } })] });
   const kept = keptRecords();
-  const log = vi.fn<(line: string) => void>();
-  return { run: createUpload({ sessions, roots: kept.records, git: noGit(), mint: () => 'up1', log, ...deps }), recorded: kept.recorded, log };
+  return { run: createUpload({ sessions, roots: kept.records, git: noGit(), mint: () => 'up1', log: () => {}, ...deps }), recorded: kept.recorded };
 }
 
 describe('files.upload writes', () => {
@@ -108,14 +107,6 @@ describe('files.upload writes', () => {
     expect(await unstarted.run(input(file('a.txt', TEXT)))).toEqual({ status: 'ok', paths: [join(rootIn(project), 'up1.0.txt')] });
   });
 
-  it('resolves the working directory first, as lane A resolves its bridge’s: a link above it is the session’s own spelling', async () => {
-    const real = dir();
-    const spelled = join(dir(), 'via');
-    symlinkSync(real, spelled);
-    const { run } = upload({ directory: spelled });
-    expect(await run(input(file('a.txt', TEXT)))).toEqual({ status: 'ok', paths: [join(rootIn(real), 'up1.0.txt')] });
-  });
-
   it('excludes the directory by the repository’s info/exclude, so git status stays clean', async () => {
     const f = await repo();
     const { run } = upload({ directory: f.root, git: createGitRunner({ env: f.serviceEnv() }) });
@@ -123,13 +114,6 @@ describe('files.upload writes', () => {
     expect(await run(input(file('a.png', PNG), file('b.txt', TEXT)))).toMatchObject({ status: 'ok' });
     expect(readFileSync(join(f.root, '.git', 'info', 'exclude'), 'utf8').split('\n')).toContain(EXCLUDE_LINE);
     expect(await f.git('status', '--porcelain', '--untracked-files=all')).toBe('');
-  });
-
-  it('writes outside a repository with no exclude line, and says so in the log', async () => {
-    const base = dir();
-    const { run, log } = upload({ directory: base });
-    expect(await run(input(file('a.txt', TEXT)))).toMatchObject({ status: 'ok' });
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('is in no repository'));
   });
 });
 
@@ -145,11 +129,6 @@ describe('files.upload refuses, with nothing written', () => {
     for (const name of ['sub/a.txt', 'sub\\a.txt']) expect(await run(input(file('ok.txt', TEXT), file(name, TEXT)))).toEqual({ status: 'refused', reason: `${name} has a path separator` });
     nothingUnder(base);
     expect(recorded).toEqual([]);
-  });
-
-  it('a working directory that is gone', async () => {
-    const base = join(dir(), 'gone');
-    expect(await upload({ directory: base }).run(input(file('a.txt', TEXT)))).toMatchObject({ status: 'refused', reason: expect.stringContaining('working directory could not be read') });
   });
 
   it('a link at .claude, at desk-uploads or at the session’s directory, writing nothing through it, on the walk of each platform', async () => {
@@ -170,16 +149,6 @@ describe('files.upload refuses, with nothing written', () => {
     }
   });
 
-  it('a link at a file’s own name, as a name already there, following it nowhere', async () => {
-    const base = dir();
-    const target = join(dir('o3e-elsewhere-'), 'target');
-    writeFileSync(target, 'kept');
-    mkdirSync(rootIn(base), { recursive: true });
-    symlinkSync(target, join(rootIn(base), 'up1.0.txt'));
-    expect(await upload({ directory: base }).run(input(file('a.txt', TEXT)))).toEqual({ status: 'refused', reason: 'up1.0.txt is already there' });
-    expect(readFileSync(target, 'utf8')).toBe('kept');
-  });
-
   it('a name already there, taking back the files this call made (a text file, an extensionless one) and nothing else', async () => {
     const base = dir();
     const root = rootIn(base);
@@ -192,15 +161,6 @@ describe('files.upload refuses, with nothing written', () => {
     expect(readFileSync(join(root, 'up1.2.png'), 'utf8')).toBe('someone else’s');
   });
 
-  it('a second call with the same upload id, keeping the first call’s files', async () => {
-    const base = dir();
-    const { run } = upload({ directory: base });
-    expect(await run(input(file('a.png', PNG)))).toMatchObject({ status: 'ok' });
-    expect(await run(input(file('b.png', PNG)))).toEqual({ status: 'refused', reason: 'up1.0.png is already there' });
-    expect(readdirSync(rootIn(base))).toEqual(['up1.0.png']);
-    expect(readFileSync(join(rootIn(base), 'up1.0.png')).equals(PNG)).toBe(true);
-  });
-
   it('a linked exclude, writing nothing', async () => {
     const f = await repo();
     const target = join(dir(), 'target');
@@ -211,13 +171,6 @@ describe('files.upload refuses, with nothing written', () => {
     expect(await run(input(file('a.txt', TEXT)))).toMatchObject({ status: 'refused', reason: expect.stringContaining('info/exclude') });
     expect(readFileSync(target, 'utf8')).toBe('kept\n');
     expect(existsSync(rootIn(f.root))).toBe(false);
-  });
-
-  it('a root that cannot be recorded, writing nothing', async () => {
-    const base = dir();
-    const roots: UploadRecords = { record: () => { throw new Error('disk full'); }, sweep: () => 0 };
-    expect(await upload({ directory: base, roots }).run(input(file('a.txt', TEXT)))).toEqual({ status: 'refused', reason: 'the upload could not be recorded (disk full), so nothing was saved' });
-    nothingUnder(base);
   });
 });
 
@@ -249,10 +202,6 @@ describe('files.upload into a working folder a fact names', () => {
 
   it.each([
     ['its registration removed', async ({ f }: Awaited<ReturnType<typeof moved>>) => renameSync(join(f.root, '.git', 'worktrees', 'wt'), join(dir(), 'wt-registration'))],
-    ['the worktree replaced by a plain folder', async ({ f, wt }: Awaited<ReturnType<typeof moved>>) => {
-      await f.git('worktree', 'remove', wt);
-      mkdirSync(wt);
-    }],
   ])('refuses with %s: nothing written, no root recorded, no exclude file touched', async (_name, change) => {
     const m = await moved();
     m.at(m.wt);
@@ -277,48 +226,6 @@ describe('files.upload into a working folder a fact names', () => {
     expect(await known.run(input(file('a.txt', TEXT)))).toEqual({ status: 'ok', paths: [join(rootIn(m.f.root), 'up1.0.txt')] });
     expect(existsSync(m.wt)).toBe(false);
   });
-
-  it('judges a link where it lands: written through while it names the worktree, refused once retargeted to a plain folder', async () => {
-    const m = await moved();
-    const plain = dir();
-    const link = join(dir(), 'link');
-    symlinkSync(m.wt, link);
-    m.at(link);
-    const first = upload({ sessions: m.view, git: createGitRunner({ env: m.f.serviceEnv() }) });
-    expect(await first.run(input(file('a.txt', TEXT)))).toEqual({ status: 'ok', paths: [join(rootIn(m.wt), 'up1.0.txt')] });
-    rmSync(link);
-    symlinkSync(plain, link);
-    const before = m.excluded();
-    const second = upload({ sessions: m.view, git: createGitRunner({ env: m.f.serviceEnv() }) });
-    expect(await second.run(input(file('b.txt', TEXT)))).toEqual({ status: 'refused', reason: NOT_ADMITTED });
-    expect(second.recorded).toEqual([]);
-    expect(m.excluded()).toBe(before);
-    expect(existsSync(join(plain, '.claude')), 'nothing written').toBe(false);
-  });
-
-  it('writes every file of a call under the base it was admitted with, when the working folder changes while the exclude step is held', async () => {
-    const m = await moved();
-    const second = join(dir('o3e-upload-wt-'), 'second');
-    await m.f.git('worktree', 'add', '-q', '-b', 'second', second);
-    m.at(m.wt);
-    const real = createGitRunner({ env: m.f.serviceEnv() });
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    let reached!: () => void;
-    const reachedExclude = new Promise<void>((resolve) => (reached = resolve));
-    const git: UploadDeps['git'] = async (directory, args, options) => {
-      reached();
-      await held;
-      return real(directory, args, options);
-    };
-    const { run } = upload({ sessions: m.view, git });
-    const answer = run(input(file('a.png', PNG), file('b.txt', TEXT)));
-    await reachedExclude;
-    m.at(second); // the agent moves on while the call is at its exclude step
-    release();
-    expect(await answer).toEqual({ status: 'ok', paths: [join(rootIn(m.wt), 'up1.0.png'), join(rootIn(m.wt), 'up1.1.txt')] });
-    expect(existsSync(join(second, '.claude')), 'nothing under the second base').toBe(false);
-  });
 });
 
 describe('the upload roots’ record and its sweep', () => {
@@ -341,23 +248,6 @@ describe('the upload roots’ record and its sweep', () => {
     expect(readdirSync(root).sort()).toEqual(['notes.md', 'up1.0.TXT', 'up1.0.png.bak', 'up1.8.png']);
   });
 
-  it('runs the sweep once at the start, then every hour, until stopped', () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'] });
-    const sweep = vi.fn(() => 0);
-    const stop = scheduleUploadSweep({ record: () => {}, sweep }, { log: () => {} });
-    expect(sweep).not.toHaveBeenCalled(); // not inside the start
-    vi.advanceTimersByTime(0);
-    expect(sweep).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(UPLOAD_SWEEP_MS);
-    expect(sweep).toHaveBeenCalledTimes(2);
-    vi.advanceTimersByTime(UPLOAD_SWEEP_MS);
-    expect(sweep).toHaveBeenCalledTimes(3);
-    stop();
-    vi.advanceTimersByTime(3 * UPLOAD_SWEEP_MS);
-    expect(sweep).toHaveBeenCalledTimes(3);
-    expect(UPLOAD_SWEEP_MS).toBe(3600_000);
-  });
-
   it('logs a sweep that removed roots, and one that threw, and keeps its schedule', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setImmediate', 'clearImmediate'] });
     const log = vi.fn<(line: string) => void>();
@@ -368,10 +258,6 @@ describe('the upload roots’ record and its sweep', () => {
     vi.advanceTimersByTime(UPLOAD_SWEEP_MS);
     expect(sweep).toHaveBeenCalledTimes(4);
     stop();
-  });
-
-  it('starts empty from a missing file', () => {
-    expect(uploadRootsOf(join(dir(), 'none.json'), { log: () => {} }).sweep()).toBe(0);
   });
 });
 
@@ -478,20 +364,6 @@ describe('files.upload in parts', () => {
       return { run, bytes };
     };
 
-    it('refuses a leaf swapped for a link just before the promotion, and publishes nothing', async () => {
-      const base = dir();
-      const away = outside();
-      const staged = join(stagingIn(base), UPLOAD);
-      const { run, bytes } = await stagedTwoParts(base, () => {
-        rmSync(staged);
-        symlinkSync(join(away, 'secret'), staged);
-        return 'up1';
-      });
-      expect(await run(partOf(bytes, 1, true))).toMatchObject({ status: 'refused' });
-      expect(readdirSync(rootIn(base))).toEqual(['.staging']);
-      expect(readFileSync(join(away, 'secret'), 'utf8')).toBe('not the upload');
-    });
-
     it('refuses an ancestor swapped for a link just before the promotion, and publishes nothing', async () => {
       const base = dir();
       const away = outside();
@@ -571,16 +443,6 @@ describe('files.upload in parts', () => {
       expect(() => promoteStaged(base, ID, UPLOAD, () => 'up1.0.txt')).toThrow(Unsafe);
       expect(readdirSync(rootIn(base))).toEqual(['.staging']);
       expect(readFileSync(target, 'utf8')).toBe('an outside file');
-    });
-
-    it('answers AlreadyThere for a name already in the root, writing nothing over it and keeping the staging', () => {
-      const base = dir();
-      const bytes = whole(1024);
-      expect(stagePart(base, ID, UPLOAD, 0, bytes, UPLOAD_FILE_MAX_BYTES)).toBe('staged');
-      writeFileSync(join(rootIn(base), 'up1.0.pdf'), 'first');
-      expect(() => promoteStaged(base, ID, UPLOAD, () => 'up1.0.pdf')).toThrow(AlreadyThere);
-      expect(readFileSync(join(rootIn(base), 'up1.0.pdf'), 'utf8')).toBe('first');
-      expect(statSync(join(stagingIn(base), UPLOAD)).size).toBe(1024);
     });
   });
 

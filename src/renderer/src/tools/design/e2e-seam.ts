@@ -178,7 +178,7 @@ function armFrameProbe(win: Window, artifactId: string, surface: string, model: 
 }
 
 /** M6: the within-a-frame probe over a receiving replica's doc and the surface `root` drawing it. */
-export function frameProbe(win: Window, doc: Doc, root: HTMLElement, surface: string, model: FrameProbeModel, dom: FrameProbeDom[]): { result(): FrameProbeResult | null; disarm(): void } {
+function frameProbe(win: Window, doc: Doc, root: HTMLElement, surface: string, model: FrameProbeModel, dom: FrameProbeDom[]): { result(): FrameProbeResult | null; disarm(): void } {
   if (root.querySelector('.deck-textbox')) throw new Error(`a text box is open on the ${surface} surface: its composition hold would hold the edit`);
   if (modelHolds(doc, model)) throw new Error(`the ${surface} replica already holds the expected value`);
   const read = () =>
@@ -224,7 +224,7 @@ export function frameProbe(win: Window, doc: Doc, root: HTMLElement, surface: st
 
 /** M6: fresh `onLayout` observations on every canvas the tab's live world draws. */
 /** DL39: the value a stylesheet's last declaration of the custom property `token` gives it (an override block comes last), else null. */
-export function lastDeclaration(css: string, token: string): string | null {
+function lastDeclaration(css: string, token: string): string | null {
   const escaped = token.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
   const found = [...css.matchAll(new RegExp(`(?:^|[;{\\s])${escaped}\\s*:\\s*([^;}]+)`, 'g'))].at(-1);
   return found ? found[1]!.trim() : null;

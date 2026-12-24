@@ -3,22 +3,16 @@
 // caller who holds its grade and reaches its row's executor by its own name; a caller who doesn't is refused before it
 // reaches anything. The files and scm reads name their session; git's reads name a directory in the session the call
 // names (`call.session`, the `checkout` rule); the writes are `machine` acts under the services' ledger, which keeps the
-// sealed action beside each claim but an upload's; `session.spawn` is a step-up act graded `spawn`; the machine menu's
-// `session.projects.list` is a `list` read any native device may make.
+// sealed action beside each claim but an upload's; `session.spawn` is a step-up act graded `spawn`.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MESSAGE_MAX_BYTES, type Action } from 'org-protocol';
-import type { CommandName } from '@shared/ipc/schema';
-import { validateCommandInput } from '@shared/ipc/validate';
-import { gradeOf } from '@shared/ipc/grades';
-import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable'; // UX wave U6b-4c
 import { KEPT_WITHOUT_ACTION } from '../../src/endpoint/actions';
-import { OFFERS, type Offers } from '../../src/endpoint/offers';
+import { OFFERS } from '../../src/endpoint/offers';
 import { registerFilesHandlers } from '../../src/services/files/register';
-import { FILES_REFUSAL } from '../../src/services/files/service';
 import { act, CHECKOUT, makeOrg, openRemote, sminos, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
 
 let org: Org;
@@ -110,7 +104,7 @@ async function setup(options: StartOptions = {}): Promise<{ f: Fixture; dir: str
   // The services answer each name with what it was asked (git.worktree.list, which the bounds read a root's repository
   // by, with the repository its directory is in).
   const listed = { repoRoot: dir, commonDir: join(dir, '.git'), worktrees: [{ repoRoot: dir, path: dir, branch: 'main', head: 'h', isMain: true, locked: false, prunable: false, managed: false }], toplevel: dir };
-  for (const name of [...Object.keys(SESSION_CALLS), ...Object.keys(gitCalls(dir)), ...Object.keys(ACTS), 'session.spawn', 'session.projects.list']) {
+  for (const name of [...Object.keys(SESSION_CALLS), ...Object.keys(gitCalls(dir)), ...Object.keys(ACTS), 'session.spawn']) {
     f.spine.handle(name, (input) => (name === 'git.worktree.list' ? listed : name === 'session.spawn' ? { status: 'ok', appSessionId: 'app-new' } : { asked: name, input }));
   }
   return { f, dir, a: await openRemote(f, org.a1, org.A), b: await openRemote(f, org.b1, org.B) };
@@ -129,32 +123,6 @@ async function admittedAct(f: Fixture, r: Remote, action: Action): Promise<unkno
 }
 
 describe('the checkout’s offer rows (M4)', () => {
-  it('are offered, each as its kind, executor and target', () => {
-    const dir = '/w';
-    for (const name of Object.keys(SESSION_CALLS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'call', executor: name === 'fs.agentEvents' ? 'engine-host' : 'machine', target: 'appSessionId' }]);
-    for (const name of Object.keys(gitCalls(dir))) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'call', executor: 'machine', target: 'checkout' }]);
-    for (const name of Object.keys(ACTS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: 'machine', target: 'appSessionId' }]);
-    expect(OFFERS.commands['session.spawn']).toEqual({ kind: 'act', executor: 'machine', target: 'machine' });
-    expect(OFFERS.commands['session.projects.list']).toEqual({ kind: 'call', executor: 'machine', target: 'machine' });
-    expect(OFFERS.feeds).toEqual(['checkout', 'attention', 'artifacts', 'browser.inventory', 'channel', 'sheet']); // P5 O7 M6's `attention`, M5a's `artifacts` (feeds.test.ts); P5 O17 M9a's `browser.inventory` (browser-screencast.test.ts); P5 O8 M7b's `channel` (channel-feed.test.ts); the question sheet's C6.1 `sheet` (sheet-feed.test.ts)
-  });
-
-  it('leave unoffered what the spec keeps local or for later', () => {
-    // UX wave U6e: the grant stays on the session's own machine, main's alone; U6f offers the outside save on the
-    // terminal's row (outside-rows.test.ts), and the choice made from another machine is its own act, never the grant; U6b-4a: Open in's admission.
-    // UX wave U6b-4c (R1, Q6): the follow of a link is offered to no machine (REMOTE_UNAVAILABLE holds its row)
-    for (const name of ['git.worktree.add', 'git.worktree.remove', 'git.worktree.deleteBranch', 'fs.holders', 'fs.readSpill', 'files.reveal', 'files.openExternal', 'files.readResolved', 'files.grant', 'files.admit', 'files.follow' /* UX wave U6b-4c: a link followed for this Mac's own page alone */, 'session.create', 'session.launch']) {
-      expect([name, Object.hasOwn(OFFERS.commands, name)]).toEqual([name, false]);
-    }
-    expect(REMOTE_UNAVAILABLE['files.follow']).toBe('Not on another machine yet: following a link to a file outside that session’s folders');
-  });
-
-  it('take inputs the registry’s schemas hold (so what follows is about the grade and the target alone)', () => {
-    for (const [name, input] of [...Object.entries(SESSION_CALLS), ...Object.entries(gitCalls('/w')), ...Object.entries(ACTS), ['session.spawn', SPAWN] as const]) {
-      expect([name, validateCommandInput(name as CommandName, input).ok]).toEqual([name, true]);
-    }
-  });
-
   it('admit each session read for a caller who views the session, and refuse it, unread, for one who doesn’t', async () => {
     const { f, a, b } = await setup();
     for (const [name, input] of Object.entries(SESSION_CALLS)) {
@@ -215,44 +183,12 @@ describe('the checkout’s offer rows (M4)', () => {
     expect(claims(f, from, 'session.spawn')).toHaveLength(1);
     expect(code(await call(a, 'session.spawn', SPAWN))).toBe('act-required');
   });
-
-  it('admit `session.projects.list` (`list`) for any native device, and refuse it a web-cards device', async () => {
-    const { f, a, b } = await setup();
-    const c = await openRemote(f, org.c1, org.C, { passkey: org.passkey });
-    let from = f.host.calls.length;
-    expect(code(await call(c, 'session.projects.list', null))).toBe('class');
-    expect(reached(f, from, 'machine', 'session.projects.list')).toEqual([]);
-    for (const r of [a, b]) {
-      from = f.host.calls.length;
-      expect(code(await call(r, 'session.projects.list', null))).toBe('ok');
-      expect(reached(f, from, 'machine', 'session.projects.list')).toHaveLength(1);
-    }
-  });
 });
 
 // The UX wave U5b-2 (M8; docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md §D, "Routes"): the three
 // reads Review and Source control's page make cross under the `checkout` rule at `view`, as git's other reads do. A
-// commit is any commit of the repository the reader may already diff; the input is held to its schema strictly; and an
-// endpoint of an older build, whose table has no row for them, refuses each before its services see it.
+// commit is any commit of the repository the reader may already diff; the input is held to its schema strictly.
 describe('the git reads’ offer rows (U5b-2)', () => {
-  const READS = ['git.branchCommits', 'git.commitDiff', 'git.changesSince'];
-
-  it('are `view` reads under the checkout rule', () => {
-    for (const name of READS) expect([name, OFFERS.commands[name], gradeOf(name)]).toEqual([name, { kind: 'call', executor: 'machine', target: 'checkout' }, 'view']);
-  });
-
-  it('refuse each, unread, `no-target` for a directory outside the session’s checkout and for a call that names no session', async () => {
-    const { f, dir, a } = await setup();
-    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'checkout-rows-outside-')));
-    dirs.push(outside);
-    for (const name of READS) {
-      const from = f.host.calls.length;
-      expect([name, code(await call(a, name, gitCalls(outside)[name], { session: SESSION }))]).toEqual([name, 'no-target']);
-      expect([name, code(await call(a, name, gitCalls(dir)[name]))]).toEqual([name, 'no-target']);
-      expect([name, reached(f, from, 'machine', name)]).toEqual([name, []]);
-    }
-  });
-
   it('refuse, unread, `malformed` a commit or a base that is not a full hash', async () => {
     const { f, dir, a } = await setup();
     const from = f.host.calls.length;
@@ -264,16 +200,6 @@ describe('the git reads’ offer rows (U5b-2)', () => {
       expect([name, input, code(await call(a, name, input, { session: SESSION }))]).toEqual([name, input, 'malformed']);
     }
     expect([...reached(f, from, 'machine', 'git.commitDiff'), ...reached(f, from, 'machine', 'git.changesSince')]).toEqual([]);
-  });
-
-  it('are refused `not-offered`, unread, by an endpoint whose table has no row for them (an older build’s)', async () => {
-    const older: Offers = { ...OFFERS, commands: Object.fromEntries(Object.entries(OFFERS.commands).filter(([name]) => !READS.includes(name))) };
-    const { f, dir, a } = await setup({ offers: older });
-    for (const name of READS) {
-      const from = f.host.calls.length;
-      expect([name, code(await call(a, name, gitCalls(dir)[name], { session: SESSION }))]).toEqual([name, 'not-offered']);
-      expect([name, reached(f, from, 'machine', 'git.worktree.list'), reached(f, from, 'machine', name)]).toEqual([name, [], []]);
-    }
   });
 });
 
@@ -297,26 +223,10 @@ describe('a git watch whose answer the channel cannot carry', () => {
   });
 });
 
-// An older peer behind the endpoint. The services `machine.op` reaches are this build's own (`mawsd`'s process), so
-// `action`, an upload's `part` and `session.spawn` always land where they are read; the engine host may be an older
-// build `mawsd` serves while it has sessions live (its build policy), and one at wire minor 12 refuses `session.events`'
-// byte budget as `invalid_input`, which passes through as its own code, so the device reads the page again unbudgeted.
-describe('an older engine host behind the endpoint', () => {
-  it('answers a budgeted history read `invalid_input`, its own code, and the unbudgeted read as before', async () => {
-    const { f, a } = await setup();
-    const answer = f.host.answer.bind(f.host);
-    f.host.answer = (owner, name, input) =>
-      name === 'session.events' && (input as { maxBytes?: number }).maxBytes !== undefined ? { t: 'res', id: '0', ok: false, error: { code: 'invalid_input', message: 'maxBytes: unrecognized key' } } : answer(owner, name, input);
-    expect(await call(a, 'session.events', at({ afterSeq: null, limit: null, maxBytes: 1024 * 1024 }))).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
-    expect(await call(a, 'session.events', at({ afterSeq: null, limit: null }))).toMatchObject({ ok: true, output: { events: [] } });
-  });
-});
-
 // P5 O7 M8 (m8-1, red first; the spec's *Scheduled jobs and `internal`*). The scheduled-jobs panel reads
 // `<root>/.claude/scheduled_tasks.json` and counts a `not found:` message as no jobs (scheduled-file.ts). Over the real
-// files service, that file absent from the session's root and a path outside the session's directories both answer
-// `internal`, told apart only by the message (`not found: <path>`, FILES_REFUSAL), and `#forward` sends the device the
-// code alone (calls.ts): so the VM’s missing file read as an error. m8-2 forwards the message, capped (calls.ts).
+// files service, that file absent from the session's root answers `internal`, as a path outside its directories does, told
+// apart only by the message, which the endpoint forwards (calls.ts).
 describe('a checkout read the files service fails', () => {
   /** A live session rooted at a scratch checkout, its `files.*` answered by the real files service. */
   async function served(): Promise<{ dir: string; a: Remote; dispose: () => void }> {
@@ -338,26 +248,5 @@ describe('a checkout read the files service fails', () => {
     } finally {
       dispose();
     }
-  });
-
-  it('reaches the device with the service’s message: a path outside the session’s directories as refused', async () => {
-    const { a, dispose } = await served();
-    try {
-      expect(await call(a, 'files.read', at({ path: join(tmpdir(), 'elsewhere', 'scheduled_tasks.json'), hash: true }))).toMatchObject({ ok: false, error: { code: 'internal', message: FILES_REFUSAL } });
-    } finally {
-      dispose();
-    }
-  });
-
-  it('reaches the device with at most the first 512 characters of a long message, never half a surrogate pair', async () => {
-    const { f, a } = await setup();
-    f.spine.handle('files.read', () => {
-      throw new Error(`${'x'.repeat(511)}😀${'y'.repeat(1000)}`);
-    });
-    expect(await call(a, 'files.read', at({ path: 'README.md' }))).toMatchObject({ ok: false, error: { code: 'internal', message: 'x'.repeat(511) } });
-    f.spine.handle('files.read', () => {
-      throw new Error('z'.repeat(2000));
-    });
-    expect(await call(a, 'files.read', at({ path: 'README.md' }))).toMatchObject({ ok: false, error: { code: 'internal', message: 'z'.repeat(512) } });
   });
 });

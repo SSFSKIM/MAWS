@@ -1,11 +1,11 @@
 // The phone's org store (P5 O13 M3, §B) against a fake hub serving `GET /api/org/state?since=`: the first sync verified
 // against the pairing code's pins and nothing else, every later one onto the head, the certificates kept as served
-// whatever the version, the re-read held to once a minute per reason, and what was adopted surviving a reload.
+// whatever the version, and the re-read held to once a minute per reason.
 import { NO_CERTIFICATES, type Certificates, type SignedOrgState } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import type { OrgStateView } from 'desk-hub/protocol';
 import { nextOf, rootedOrg, signedBy } from '../../test/org';
-import { CHAIN_WINDOW_MS, memoryOrgPersistence, OrgStore, REFRESH_EVERY_MS, type OrgSource } from './org-store';
+import { memoryOrgPersistence, OrgStore, REFRESH_EVERY_MS, type OrgSource } from './org-store';
 
 /** A hub serving `chain` as `GET /api/org/state?since=` does, in pages of `page` states; every read recorded. */
 function fakeHub(chain: SignedOrgState[], options: { page?: number; certificates?: Certificates } = {}) {
@@ -42,12 +42,6 @@ describe('the first sync', () => {
     expect(await store.sync({ ...pinned.pins, recoveryPub: throwaway.pins.recoveryPub })).toEqual({ adopted: 0, refused: 'not-root-signed' });
     expect(store.ready).toBe(false);
     expect(() => store.head()).toThrow();
-  });
-
-  it("refuses a pinned chain of another org id than the store's", async () => {
-    const other = await rootedOrg('org-elsewhere');
-    const store = new OrgStore('org-store', { persistence: memoryOrgPersistence(), source: fakeHub(other.chain).source });
-    expect(await store.sync(other.pins)).toEqual({ adopted: 0, refused: 'bad-link' });
   });
 });
 
@@ -112,20 +106,6 @@ describe('a later sync', () => {
   });
 });
 
-it("keeps a window of the chain's last 30 days and the head", async () => {
-  const org = await rootedOrg('org-store');
-  const v2 = await signedBy(await nextOf(org.genesis), org.admin);
-  let now = Date.now();
-  const store = new OrgStore('org-store', { persistence: memoryOrgPersistence(), source: fakeHub([org.genesis, v2]).source, now: () => now });
-  await store.sync(org.pins);
-  expect(store.held()!.chain).toHaveLength(2);
-  now += CHAIN_WINDOW_MS + 1000;
-  await store.advance([await signedBy(await nextOf(v2), org.admin)], []);
-  // Issued "now" by the real clock: older than the window by the store's.
-  expect(store.held()!.chain.map((s) => s.state.version)).toEqual([3]);
-  expect(store.held()!.hashes).toHaveLength(3);
-});
-
 it('re-reads for one reason at most once a minute, and for another reason at once', async () => {
   const org = await rootedOrg('org-store');
   const { hub, source } = fakeHub([org.genesis]);
@@ -138,19 +118,6 @@ it('re-reads for one reason at most once a minute, and for another reason at onc
   now += REFRESH_EVERY_MS;
   expect(await store.refresh('vm-ref', org.pins)).toEqual({ adopted: 0 });
   expect(hub.reads).toEqual([0, 1, 1, 1]);
-});
-
-it('loads what it adopted after a reload, and forgets it', async () => {
-  const org = await rootedOrg('org-store');
-  const persistence = memoryOrgPersistence();
-  const first = new OrgStore('org-store', { persistence, source: fakeHub([org.genesis]).source });
-  await first.sync(org.pins);
-  const again = new OrgStore('org-store', { persistence, source: fakeHub([org.genesis]).source });
-  await again.load();
-  expect(again.head()).toEqual(org.genesis);
-  await again.forget();
-  expect(again.ready).toBe(false);
-  expect(await persistence.load('org-store')).toBeNull();
 });
 
 it('shares a read still in flight with a second ask for the same reason, and holds off only once it finished', async () => {

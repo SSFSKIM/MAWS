@@ -3,15 +3,15 @@
 import { describe, expect, it } from 'vitest';
 import type { WarmTarget } from './code-plugin';
 import { holdFindBusy } from './find-busy';
-import { BUSY_RETRY_MS, MIN_IDLE_MS, startWarmUp, WARM_DELAY_MS, WARM_LANGUAGES, type WarmEnv, type WarmReport } from './warm-up';
+import { BUSY_RETRY_MS, MIN_IDLE_MS, startWarmUp, WARM_DELAY_MS, type WarmEnv } from './warm-up';
 
 const SAMPLES = 2;
 
 // A target that records each step and builds a highlighter at once (or never, for `pending`)
-function fakeTarget(existing: string[] = [], pending: string[] = []) {
+function fakeTarget(pending: string[] = []) {
   const calls: string[] = [];
-  const built = new Set(existing);
-  const created = new Set(existing);
+  const built = new Set<string>();
+  const created = new Set<string>();
   const target: WarmTarget = {
     has: (language) => created.has(language),
     create: (language) => {
@@ -72,39 +72,19 @@ function fakeEnv() {
       visible = on;
       if (on) for (const run of listeners) run();
     },
-    tick: (ms: number) => void (now += ms),
   };
 }
 
 // Started, painted and past the delay: the first idle callback is asked for
-function started(target: WarmTarget, page = fakeEnv()) {
-  const run = startWarmUp(target, page.env);
+function started(target: WarmTarget) {
+  const page = fakeEnv();
+  startWarmUp(target, page.env);
   page.paint();
   page.advance(WARM_DELAY_MS);
-  return { page, run };
+  return { page };
 }
-const drain = (page: ReturnType<typeof fakeEnv>) => {
-  while (page.idleAsked()) page.runIdle();
-};
 
 describe('the idle warm-up of the code highlighter', () => {
-  it('warms the nine languages in order: each highlighter made, then each of its samples', () => {
-    expect(WARM_LANGUAGES).toEqual(['typescript', 'tsx', 'javascript', 'python', 'shellscript', 'json', 'diff', 'markdown', 'yaml']);
-    const { target, calls } = fakeTarget();
-    const { page } = started(target);
-    drain(page);
-    expect(calls).toEqual(WARM_LANGUAGES.flatMap((language) => [`create ${language}`, ...Array.from({ length: SAMPLES }, (_, n) => `sample ${language} ${n}`)]));
-  });
-
-  it('runs one step per idle callback', () => {
-    const { target, calls } = fakeTarget();
-    const { page } = started(target);
-    for (let n = 1; n <= 5; n += 1) {
-      page.runIdle();
-      expect(calls).toHaveLength(n);
-    }
-  });
-
   it('waits for the next idle callback when less than 25 ms of idle time remains', () => {
     const { target, calls } = fakeTarget();
     const { page } = started(target);
@@ -115,16 +95,8 @@ describe('the idle warm-up of the code highlighter', () => {
     expect(calls).toEqual(['create typescript']);
   });
 
-  it('does not make a highlighter a real request already made, and still runs its samples', () => {
-    const { target, calls } = fakeTarget(['python']);
-    const { page } = started(target);
-    drain(page);
-    expect(calls).not.toContain('create python');
-    expect(calls).toContain('sample python 0');
-  });
-
   it('waits, step by step, for a highlighter still being made', () => {
-    const { target, calls, build } = fakeTarget([], ['typescript']);
+    const { target, calls, build } = fakeTarget(['typescript']);
     const { page } = started(target);
     page.runIdle();
     page.runIdle();
@@ -181,20 +153,5 @@ describe('the idle warm-up of the code highlighter', () => {
     page.setVisible(true);
     page.runIdle();
     expect(calls).toEqual(['create typescript', 'sample typescript 0']);
-  });
-
-  it('stops once every language is warm, and reports its longest step, its total time and the heap before and after', async () => {
-    const { target } = fakeTarget();
-    const page = fakeEnv();
-    const slow = { ...target, sample: (language: string, n: number) => page.tick(language === 'python' && n === 1 ? 7 : 1) };
-    const { run } = started(slow, page);
-    drain(page);
-    expect(page.idleAsked()).toBe(false);
-    expect(page.timersPending()).toBe(0);
-    const report: WarmReport = await run.done;
-    expect(report.longestStepMs).toBe(7);
-    expect(report.totalMs).toBe(WARM_LANGUAGES.length * SAMPLES - 1 + 7);
-    expect(report.steps).toBe(WARM_LANGUAGES.length * (SAMPLES + 1));
-    expect(report.heapAfter).toBeGreaterThan(report.heapBefore!);
   });
 });

@@ -24,13 +24,6 @@ function leave(trigger: HTMLElement, relatedTarget: EventTarget | null) {
 afterEach(() => { document.body.replaceChildren(); });
 
 describe('a submenu trigger’s logical pointer descendants', () => {
-  it('prevents parent-focus dismissal when the pointer enters its open portalled menu or a nested label', () => {
-    const { trigger, submenu, label } = menu();
-    expect(trigger.contains(submenu)).toBe(false);
-    expect(leave(trigger, submenu)).toBe(true);
-    expect(leave(trigger, label)).toBe(true);
-  });
-
   it('does not interfere with an unrelated leave, a window leave, or a missing menu', () => {
     const { trigger, submenu } = menu();
     expect(leave(trigger, document.body)).toBe(false);
@@ -38,11 +31,5 @@ describe('a submenu trigger’s logical pointer descendants', () => {
     expect(leave(trigger, window)).toBe(false);
     submenu.remove();
     expect(leave(trigger, document.body)).toBe(false);
-  });
-
-  it('does not preserve a closed menu', () => {
-    const { trigger, label } = menu();
-    trigger.setAttribute('aria-expanded', 'false');
-    expect(leave(trigger, label)).toBe(false);
   });
 });

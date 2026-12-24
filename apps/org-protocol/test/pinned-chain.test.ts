@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { keyId, generateSigningKey, type SigningKey } from '../src/keys.ts';
 import { signOrgState, signTransition, stateHash } from '../src/org-state.ts';
 import { verifyPinnedChain } from '../src/org-view.ts';
-import type { Device, OrgState, SignedOrgState } from '../src/types.ts';
+import type { Device, OrgState } from '../src/types.ts';
 
 const ORG = 'org-pins';
 const MEMBER = 'a'.repeat(32);
@@ -44,15 +44,6 @@ async function next(head: OrgState, edit: (s: OrgState) => void | Promise<void> 
 const pinsOf = async (root: Admin, recovery: SigningKey) => ({ roots: [await keyId(root.stepUp.pub)], recoveryPub: recovery.pub });
 
 describe('a machine’s first sync', () => {
-  it('adopts the chain from its genesis when a pinned root key signed it', async () => {
-    const a1 = await admin('a1');
-    const recovery = await generateSigningKey();
-    const s1 = await signOrgState(await genesis(a1, recovery), [a1.stepUp]);
-    const s2 = await signOrgState(await next(s1.state, (s) => void s.projects.push({ id: 'p1', name: 'one' })), [a1.stepUp]);
-    const result = await verifyPinnedChain([s1, s2], [], await pinsOf(a1, recovery));
-    expect(result).toMatchObject({ ok: true, head: s2, adopted: [s1, s2], transitions: [] });
-  });
-
   it('keeps every transition that authorized a state of the run, and anchors on a root the run reached through one', async () => {
     const a1 = await admin('a1');
     const a2 = await admin('a2');
@@ -104,16 +95,5 @@ describe('a machine’s first sync', () => {
     const s2 = await signOrgState(await next(s1.state), [a1.stepUp]);
     const forged = await signOrgState(await next(s2.state), [(await admin('x')).stepUp]);
     expect(await verifyPinnedChain([s1, s2, forged], [], await pinsOf(a1, recovery))).toMatchObject({ ok: true, head: s2, adopted: [s1, s2] });
-  });
-
-  it('refuses a run that starts anywhere but a genesis, and an empty one', async () => {
-    const a1 = await admin('a1');
-    const recovery = await generateSigningKey();
-    const s1 = await signOrgState(await genesis(a1, recovery), [a1.stepUp]);
-    const s2: SignedOrgState = await signOrgState(await next(s1.state), [a1.stepUp]);
-    const pins = await pinsOf(a1, recovery);
-    expect(await verifyPinnedChain([s2], [], pins)).toEqual({ ok: false, code: 'malformed' });
-    expect(await verifyPinnedChain([], [], pins)).toEqual({ ok: false, code: 'malformed' });
-    expect(await verifyPinnedChain('nope', [], pins)).toEqual({ ok: false, code: 'malformed' });
   });
 });

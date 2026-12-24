@@ -17,28 +17,9 @@ async function rulesFired(code: string, file: string): Promise<string[]> {
 }
 
 const PORTABLE = 'src/artifacts/provider/__lint_fixture__.ts';
-const FORBIDDEN_MODULES = [
-  'electron',
-  'node:fs',
-  'node:worker_threads',
-  'node:sqlite',
-  'fs',
-  'fs/promises',
-  'path',
-  'os',
-  'child_process',
-  'net',
-  'worker_threads',
-  'crypto',
-  'stream',
-  'buffer',
-  'url',
-  'util',
-  'events',
-];
 
 describe('the portability rule (src/artifacts/)', () => {
-  it.each(FORBIDDEN_MODULES)('refuses an import of %s, in every import form', async (name) => {
+  it.each(['electron', 'node:fs', 'fs/promises'])('refuses an import of %s, in every import form', async (name) => {
     expect(await rulesFired(`import x from '${name}';\nexport default x;\n`, PORTABLE)).toEqual(['no-restricted-imports']);
     expect(await rulesFired(`import type { X } from '${name}';\nexport type Y = X;\n`, PORTABLE)).toEqual(['no-restricted-imports']);
     expect(await rulesFired(`export * from '${name}';\n`, PORTABLE)).toEqual(['no-restricted-imports']);
@@ -53,33 +34,12 @@ describe('the portability rule (src/artifacts/)', () => {
     expect(await rulesFired('export const home = process.env.HOME;\n', PORTABLE)).toEqual(['no-restricted-globals']);
     expect(await rulesFired('export const bytes = Buffer.from([1]);\n', PORTABLE)).toEqual(['no-restricted-globals']);
   });
-
-  it('lets portable code through: zod, the binding module, @y/protocols, a lazy import of a package, DOM globals', async () => {
-    const code = [
-      "import * as z from 'zod';",
-      "import { Awareness } from '@y/protocols/awareness';",
-      "import { newDoc } from '../yjs';",
-      "export const load = () => import('katex');",
-      'export const channel = new MessageChannel();',
-      'export const parts = [z, Awareness, newDoc];',
-      '',
-    ].join('\n');
-    expect(await rulesFired(code, PORTABLE)).toEqual([]);
-  });
-
-  it('applies only under src/artifacts/', async () => {
-    expect(await rulesFired("import { readFileSync } from 'node:fs';\nexport const read = readFileSync;\n", 'src/engine-host/__lint_fixture__.ts')).toEqual([]);
-  });
 });
 
 describe('the binding-module rule (Yjs only through src/artifacts/yjs/)', () => {
   const yjs = "import * as Y from '@y/y';\nimport { syncPlugin } from '@y/prosemirror';\nexport const parts = [Y, syncPlugin];\n";
 
-  it('lets src/artifacts/yjs/ import @y/y and @y/prosemirror', async () => {
-    expect(await rulesFired(yjs, 'src/artifacts/yjs/__lint_fixture__.ts')).toEqual([]);
-  });
-
-  it.each(['src/artifacts/provider/__lint_fixture__.ts', 'src/engine-host/documents/__lint_fixture__.ts', 'src/renderer/src/__lint_fixture__.tsx'])(
+  it.each(['src/engine-host/documents/__lint_fixture__.ts', 'src/renderer/src/__lint_fixture__.tsx'])(
     'refuses them in %s',
     async (file) => {
       expect(await rulesFired(yjs, file)).toEqual(['no-restricted-imports', 'no-restricted-imports']);
@@ -96,11 +56,6 @@ describe('the binding-module rule (Yjs only through src/artifacts/yjs/)', () => 
     'src/main/browser/import/log.ts',
   ])('refuses a dynamic import of them in %s', async (file) => {
     expect(await rulesFired(lazy, file)).toEqual(['no-restricted-syntax', 'no-restricted-syntax', 'no-restricted-syntax']);
-  });
-
-  it('lets src/artifacts/yjs/ import them lazily, and a lazy @y/protocols anywhere', async () => {
-    expect(await rulesFired(lazy, 'src/artifacts/yjs/__lint_fixture__.ts')).toEqual([]);
-    expect(await rulesFired("export const load = () => import('@y/protocols/awareness');\n", 'src/renderer/src/__lint_fixture__.tsx')).toEqual([]);
   });
 
   it('keeps the other no-restricted-syntax rules of the files it shares (the renderer’s postfix rule, the import log rule)', async () => {

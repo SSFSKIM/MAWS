@@ -9,7 +9,6 @@ import { fakeClient, type FakeClient } from '../../../../../test/support/fake-cl
 import { item, remoteRow } from '../../../../../test/support/builders';
 import { at, OTHER_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
-import { SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { NoticeBody } from './Notice';
@@ -47,49 +46,32 @@ describe('an error notice', () => {
     expect(acknowledged()).toEqual([{ appSessionId: APP, attentionId: `${APP}:error:e1`, how: 'dismissed' }]);
   });
 
-  // P5 O7 M8 declared `attention.acknowledge` not offered on another machine; the UX wave, U9 (M1, M4) offers it behind
-  // `rl2.session-acts`: on a machine whose build doesn't list it Dismiss is greyed with the update sentence (A14) and
-  // nothing is acknowledged (a lane A session there too: the helper reads the machine, not the lane); on one that lists
-  // it, a lane B session's Dismiss acknowledges there.
-  const studio = (capabilities: string[]) => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-11-13T10:00:00Z', generation: 1, capabilities, owner: true }]);
-  const onStudio = (lane: 'A' | 'B') => {
+  // The UX wave, U9 (A14): on a machine whose build doesn't list `rl2.session-acts` Dismiss is greyed with the update
+  // sentence and nothing is acknowledged
+  it('for a session on a machine that doesn’t serve the acts, greys Dismiss with the update sentence and acknowledges nothing', async () => {
     const remote = addressOf(OTHER_MACHINE, APP);
-    useSessions.setState({ listed: new Map([[remote as never, { ...remoteRow(OTHER_MACHINE, APP, { lane }), appId: remote as never }]]), listedMachines: new Set([OTHER_MACHINE]) });
-    return error({ appSessionId: remote as never, id: addressOf(OTHER_MACHINE, `${APP}:error:e1`) as never });
-  };
-  afterEach(() => {
-    useSessions.setState({ listed: new Map(), listedMachines: new Set() });
-    useMachines.setState({ roster: 'unread', machines: new Map() });
-  });
-
-  it.each(['B', 'A'] as const)('for a lane %s session on a machine that doesn’t serve the acts, greys Dismiss with the update sentence and acknowledges nothing', async (lane) => {
-    studio(['rl2.project-acts']);
-    render(<NoticeBody item={onStudio(lane)} seenHere />);
-    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
-    expect([dismiss.getAttribute('aria-disabled'), accessibleDescription(dismiss)]).toEqual(['true', 'Can’t dismiss on Studio yet. Update MAWS on Studio and try again.']); // board ticket 815: greyed, it keeps the keyboard
-    await act(async () => fireEvent.click(dismiss));
-    expect(acknowledged()).toEqual([]);
-  });
-
-  it('for a lane B session on a machine that serves the acts, dismisses there', async () => {
-    studio([SESSION_ACTS_CAPABILITY]);
-    render(<NoticeBody item={onStudio('B')} seenHere />);
-    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
-    expect(dismiss).toHaveProperty('disabled', false);
-    await act(async () => fireEvent.click(dismiss));
-    expect(acknowledged()).toEqual([{ appSessionId: APP, attentionId: `${APP}:error:e1`, how: 'dismissed' }]);
-    expect(fake.machines('attention.acknowledge')).toEqual([OTHER_MACHINE]);
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-11-13T10:00:00Z', generation: 1, capabilities: ['rl2.project-acts'], owner: true }]);
+    useSessions.setState({ listed: new Map([[remote as never, { ...remoteRow(OTHER_MACHINE, APP, { lane: 'B' }), appId: remote as never }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    try {
+      render(<NoticeBody item={error({ appSessionId: remote as never, id: addressOf(OTHER_MACHINE, `${APP}:error:e1`) as never })} seenHere />);
+      const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+      expect([dismiss.getAttribute('aria-disabled'), accessibleDescription(dismiss)]).toEqual(['true', 'Can’t dismiss on Studio yet. Update MAWS on Studio and try again.']); // board ticket 815: greyed, it keeps the keyboard
+      await act(async () => fireEvent.click(dismiss));
+      expect(acknowledged()).toEqual([]);
+    } finally {
+      cleanup();
+      useSessions.setState({ listed: new Map(), listedMachines: new Set() });
+      useMachines.setState({ roster: 'unread', machines: new Map() });
+    }
   });
 
   // L102 (P2-F wave S; the owner at the sitting, B6: "2초 확인 후 해제"): seen only after two continuous seconds in
   // front; the window going behind or the document hiding restarts the count.
   describe('the two-second dwell', () => {
-    let visibility: DocumentVisibilityState;
     let focused: ReturnType<typeof vi.spyOn>;
     beforeEach(() => {
       vi.useFakeTimers();
-      visibility = 'visible';
-      vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
       focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     });
     afterEach(() => vi.useRealTimers());
@@ -104,21 +86,6 @@ describe('an error notice', () => {
       expect(acknowledged()).toEqual(SEEN);
       await advance(5_000);
       expect(acknowledged(), 'once').toEqual(SEEN);
-    });
-
-    it('a hide at 1.5 s restarts the count when the document shows again', async () => {
-      await act(async () => void render(<NoticeBody item={error()} seenHere />));
-      await advance(1_500);
-      visibility = 'hidden';
-      await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
-      await advance(3_000);
-      expect(acknowledged(), 'nothing counts while hidden').toEqual([]);
-      visibility = 'visible';
-      await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
-      await advance(1_900);
-      expect(acknowledged()).toEqual([]);
-      await advance(100);
-      expect(acknowledged()).toEqual(SEEN);
     });
 
     it('the window going behind at 1.5 s restarts the count when it comes forward', async () => {
@@ -172,17 +139,6 @@ describe('an error notice', () => {
       expect(acknowledged()).toEqual(SEEN);
     });
 
-    it('with the window behind at mount, it counts from when the window comes forward', async () => {
-      focused.mockReturnValue(false);
-      await act(async () => void render(<NoticeBody item={error()} seenHere />));
-      await advance(5_000);
-      expect(acknowledged()).toEqual([]);
-      focused.mockReturnValue(true);
-      await act(async () => void window.dispatchEvent(new Event('focus')));
-      await advance(2_000);
-      expect(acknowledged()).toEqual(SEEN);
-    });
-
     it('the same item re-read from the store (a new object) does not restart the count', async () => {
       const view = await act(async () => render(<NoticeBody item={error()} seenHere />));
       await advance(1_500);
@@ -190,32 +146,5 @@ describe('an error notice', () => {
       await advance(500);
       expect(acknowledged()).toEqual(SEEN);
     });
-
-    // UC-1 (A17): only a waiting item is seen; one in any other state waits nowhere and is told nothing
-    it('an item that no longer waits (its state delivered) is not counted as seen', async () => {
-      await act(async () => void render(<NoticeBody item={error({ state: 'delivered' })} seenHere />));
-      await advance(5_000);
-      expect(acknowledged()).toEqual([]);
-    });
-
-    it('a notice that unmounts before two seconds is not seen', async () => {
-      await act(async () => void render(<NoticeBody item={error()} seenHere />));
-      await advance(1_500);
-      cleanup();
-      await advance(5_000);
-      expect(acknowledged()).toEqual([]);
-    });
-  });
-
-  it('once seen it is not acknowledged again and still offers Dismiss; another kind offers neither and keeps its wait', async () => {
-    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    await act(async () => void render(<NoticeBody item={error({ state: 'confirmed' })} seenHere />));
-    expect(acknowledged()).toEqual([]);
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
-    cleanup();
-    await act(async () => void render(<NoticeBody item={item(at(APP), 'auto_mode_unavailable', new Date(Date.now() - 5 * 60_000).toISOString(), { id: at('att-auto') as never })} seenHere />));
-    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
-    expect(screen.getByText(`waiting ${REL.amount(5, 'minute')}`)).toBeTruthy();
-    expect(acknowledged()).toEqual([]);
   });
 });

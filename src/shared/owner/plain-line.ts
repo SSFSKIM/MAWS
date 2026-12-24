@@ -4,8 +4,9 @@
 // What stands inside inline code keeps its own characters.
 const OPENING = /^(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,3}[.)]\s+)+/;
 const LINK = /!?\[([^\]]*)\]\([^)\s]*(?:\s+"[^"]*")?(?:\)|$)/g;
-const PAIR = /(\*\*\*|\*\*|~~|\*)(?=\S)(.*?\S)\1/g;
-const CUT = /\*\*(?=\S)(?!.*\*\*)/; // an opening whose end the bound cut off
+// a star beside a path's slash is a glob's, and so is a single one that a word runs into
+const PAIR = /(?<!\/)(\*\*\*|\*\*|~~|(?<!\w)\*)(?=[^\s/])(.*?\S)\1(?!\/|(?<=[^*]\*)\.?\w)/g;
+const CUT = /(?<!\/)\*\*(?=[^\s/])(?!.*\*\*)/; // an opening whose end the bound cut off
 
 const HELD = '\uE000'; // a private character, which stands for the code taken out while the rest is read
 

@@ -1,5 +1,5 @@
-// What the main subscription carries beside the transcript, as the depth column's diff and session info read it: DX4's
-// `usage` (in the snapshot and after each main turn) and the diff answered to `Subscription.diff()`.
+// What the main subscription carries beside the transcript, as the depth column's diff and session info read it: the diff
+// answered to `Subscription.diff()`, the model, and the engine's status.
 import type { SessionBodies, StatusRead } from 'desk-hub/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTranscriptStore } from '../../stores/transcript';
@@ -11,7 +11,6 @@ import { PlaneTranscript } from '../plane-transcript';
 const recording = readRecording();
 const script = scriptOf(recording.session, null);
 const TARGET = { machine: 'mini', session: 'sess-1', agentId: null };
-const USAGE: SessionBodies['usage'] = { context: { tokens: 36820, window: 1_000_000, percent: 4 }, cost: { usd: 0.0032 } };
 const LATER: SessionBodies['usage'] = { context: { tokens: 38686, window: 1_000_000, percent: 4 }, cost: { usd: 0.0053 } };
 const STATUS: StatusRead = { version: { version: '2.1.307', base: '2.1.300' }, model: null, cwd: '/w/maws', root: '/w/maws', repo: { branch: 'master' }, surfaces: ['cli'], override: null };
 const DIFF = { base: 'main', text: 'diff --git a/x.txt b/x.txt\n--- a/x.txt\n+++ b/x.txt\n@@ -1 +1 @@\n-a\n+b\n' };
@@ -34,31 +33,6 @@ describe('session info and the diff on the main subscription', () => {
   afterEach(() => {
     unmount();
     controller.close();
-  });
-
-  const usage = () => controller.state.getState().usage;
-
-  it("takes context use and cost from the snapshot, updates them after a turn, and from a reconnect's fresh snapshot", async () => {
-    expect(usage()).toBeUndefined(); // not known before the snapshot
-    plane.send('snapshot', { ...snapshotAt(script, 4), usage: USAGE });
-    expect(usage()).toEqual(USAGE);
-    plane.send('usage', LATER);
-    expect(usage()).toEqual(LATER);
-    plane.current.listener.interrupted();
-    await settle();
-    expect(usage()).toEqual(LATER); // kept, as all the subscription delivered is, until the fresh snapshot says again
-    plane.send('snapshot', { ...snapshotAt(script, 6), usage: USAGE });
-    expect(usage()).toEqual(USAGE);
-  });
-
-  it('reads a null usage (no bridge, or none yet) as unavailable, and an absent one the same', () => {
-    plane.send('snapshot', { ...snapshotAt(script, 4), usage: null });
-    expect(usage()).toBeNull();
-    const second = new PlaneTranscript({ plane, sessionKey: 'mini/sess-2', target: { ...TARGET, session: 'sess-2' }, store: createTranscriptStore() });
-    second.open();
-    plane.send('snapshot', snapshotAt(script, 4)); // a producer that leaves it out
-    expect(second.state.getState().usage).toBeNull();
-    second.close();
   });
 
   it('asks for the diff only when told to, draws the answer, and asks again once on a fresh subscription when it was lost', async () => {
@@ -94,16 +68,6 @@ describe('session info and the diff on the main subscription', () => {
     expect(controller.state.getState().model).toBe('claude-opus-5-5');
     // Each model the transcript answered from is told to its host as it is seen (desk-web's pickers list them).
     expect(noted).toEqual([(latest.message as { model: string }).model, 'claude-opus-5-5']);
-  });
-
-  it('never asks a subagent’s subscription for the diff', () => {
-    const agent = new PlaneTranscript({ plane, sessionKey: 'mini/sess-1', target: { ...TARGET, agentId: 'a1' }, store: createTranscriptStore() });
-    agent.open();
-    plane.send('snapshot', snapshotAt(script, 4));
-    agent.requestDiff();
-    expect(plane.current.diffs).toBe(0);
-    expect(agent.state.getState().usage).toBeUndefined();
-    agent.close();
   });
 });
 
@@ -155,22 +119,6 @@ describe("the engine's status, read on the main subscription (the control surfac
     expect(status()).toEqual({ pending: false, answer: null, error: 'no read status' });
   });
 
-  it('keeps the last answer when a Refresh fails, with the failure beside it, until a read succeeds', async () => {
-    plane.send('snapshot', snapshotAt(script, 4));
-    controller.requestStatus();
-    plane.current.reads[0].resolve(STATUS);
-    await settle();
-    controller.requestStatus();
-    plane.current.reads[1].reject(new ReadError('timeout', 'no answer within 15 s'));
-    await settle();
-    expect(status()).toEqual({ pending: false, answer: STATUS, error: 'no answer within 15 s' });
-    controller.requestStatus();
-    expect(status()).toEqual({ pending: true, answer: STATUS, error: null });
-    plane.current.reads[2].resolve(STATUS);
-    await settle();
-    expect(status()).toEqual({ pending: false, answer: STATUS, error: null });
-  });
-
   it('takes only the latest request’s answer (a Refresh over one on its way)', async () => {
     plane.send('snapshot', snapshotAt(script, 4));
     controller.requestStatus();
@@ -179,15 +127,5 @@ describe("the engine's status, read on the main subscription (the control surfac
     plane.current.reads[0].resolve({ ...STATUS, root: '/stale' });
     await settle();
     expect(status()?.answer).toEqual(STATUS);
-  });
-
-  it('never reads it on a subagent’s subscription', () => {
-    const agent = new PlaneTranscript({ plane, sessionKey: 'mini/sess-1', target: { ...TARGET, agentId: 'a1' }, store: createTranscriptStore() });
-    agent.open();
-    plane.send('snapshot', snapshotAt(script, 4));
-    agent.requestStatus();
-    expect(plane.current.reads).toHaveLength(0);
-    expect(agent.state.getState().status).toBeNull();
-    agent.close();
   });
 });

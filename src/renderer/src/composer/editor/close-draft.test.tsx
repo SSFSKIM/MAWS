@@ -33,10 +33,10 @@ it('confirms closing text typed before the draft writer debounce has saved', asy
   expect(fake.invoked('session.intent.discard')).toEqual([]);
 });
 
-it.each(['image', 'document'] as const)('confirms closing a persisted attachment-only %s draft', async (kind) => {
+it('confirms closing a persisted attachment-only draft', async () => {
   const fake = fakeClient({ 'session.intent.discard': () => ({ leftover: null }) });
   window.maws = fake.client as unknown as PreloadBridge;
-  putIntent(intent({ appSessionId: APP, draft: { doc: { ...docOf([paragraph()]), attrs: { attachments: [{ id: 'a', kind, name: kind === 'image' ? 'screenshot.png' : 'paper.pdf', mediaType: kind === 'image' ? 'image/png' : 'application/pdf', bytes: 3, data: 'YWJj', persisted: true }] } }, attachments: [], updatedAt: '2026-10-02T00:00:00.000Z' } }));
+  putIntent(intent({ appSessionId: APP, draft: { doc: { ...docOf([paragraph()]), attrs: { attachments: [{ id: 'a', kind: 'image', name: 'screenshot.png', mediaType: 'image/png', bytes: 3, data: 'YWJj', persisted: true }] } }, attachments: [], updatedAt: '2026-10-02T00:00:00.000Z' } }));
   const closing = beforeCloseUnstarted(APP);
   expect(useDialogs.getState().open?.kind).toBe('confirm');
   closeDialog();

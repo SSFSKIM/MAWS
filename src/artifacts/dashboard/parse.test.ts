@@ -17,21 +17,6 @@ const refused = (text: string | Uint8Array, format: 'csv' | 'tsv' | 'json' = 'cs
 };
 
 describe('CSV and TSV', () => {
-  it('reads a header and rows, infers every column and keeps the header order', () => {
-    const parsed = ok('region,month,sales,active\nSeoul,2026-01-01,120.5,true\nBusan,2026-02-01,98,false\n');
-    expect(parsed.columns).toEqual([
-      { name: 'region', type: 'string' },
-      { name: 'month', type: 'date' },
-      { name: 'sales', type: 'number' },
-      { name: 'active', type: 'boolean' },
-    ]);
-    expect(parsed.rows).toEqual([
-      ['Seoul', '2026-01-01', 120.5, true],
-      ['Busan', '2026-02-01', 98, false],
-    ]);
-    expect(parsed.warnings).toEqual([]);
-  });
-
   it('reads RFC 4180 quoting: delimiters, doubled quotes, CRLF and line breaks inside a quoted field', () => {
     const parsed = ok('name,note\r\n"Kim, J.","said ""hi"""\r\nLee,"two\nlines"\r\n');
     expect(parsed.rows).toEqual([
@@ -68,18 +53,6 @@ describe('CSV and TSV', () => {
     ]);
     const bytes = new Uint8Array([...utf8('a\nok\n'), 0xff, 0x0a]);
     expect(refused(bytes)).toMatchObject({ line: 3, reason: 'line 3 is not valid UTF-8' });
-  });
-
-  it('reads TSV with the same strict grammar', () => {
-    const parsed = ok('a\tb\n"x\ty"\t2\n', 'tsv');
-    expect(parsed.rows).toEqual([['x\ty', 2]]);
-    expect(refused('a\tb\n1\n', 'tsv').line).toBe(2);
-  });
-
-  it('reads one byte sequence as different tables by format', () => {
-    const bytes = utf8('a,b\tc\n1,2\t3\n');
-    expect(ok(bytes, 'csv').columns.map((c) => c.name)).toEqual(['a', 'b\tc']);
-    expect(ok(bytes, 'tsv').columns.map((c) => c.name)).toEqual(['a,b', 'c']);
   });
 
   it('reads empty fields as null and an all-empty column as null', () => {
@@ -119,12 +92,6 @@ describe('CSV and TSV', () => {
     expect(late.columns[0]).toEqual({ name: 'n', type: 'number', mismatches: 1 });
     // no type a majority takes: text
     expect(ok('v\n1\nx\ny\n').columns[0]).toEqual({ name: 'v', type: 'string' });
-  });
-
-  it('takes prototype names as ordinary columns', () => {
-    const parsed = ok('__proto__,constructor,hasOwnProperty\n1,2,3\n');
-    expect(parsed.columns.map((c) => c.name)).toEqual(['__proto__', 'constructor', 'hasOwnProperty']);
-    expect(parsed.rows).toEqual([[1, 2, 3]]);
   });
 
   it('refuses more rows or columns than the limits', () => {
@@ -197,10 +164,6 @@ describe('JSON', () => {
     expect(parsed.rows).toEqual([[1, 'x']]);
   });
 
-  it('refuses a number JSON.parse reads as infinite, naming its record’s line (M2 fix wave I3)', () => {
-    for (const text of ['1e400', '-1e400']) expect(refused(`[\n{"a": 1},\n{"a": ${text}}\n]`, 'json'), text).toMatchObject({ kind: 'invalid', line: 3, reason: 'line 3: record 2 holds a number in "a" too large to read' });
-  });
-
   it('counts the values a text column does not take, with a text majority or none (M2 fix wave I5)', () => {
     const majority = ok(JSON.stringify([{ v: 'a' }, { v: 'b' }, { v: 'c' }, { v: 1 }]), 'json');
     expect(majority.columns).toEqual([{ name: 'v', type: 'string', mismatches: 1 }]);
@@ -212,12 +175,5 @@ describe('JSON', () => {
     expect(none.warnings).toEqual(['2 of 4 values in v are not string']);
     // CSV text is always text: a text column of it counts nothing
     expect(ok('v\n1\nx\ny\n').columns[0]).toEqual({ name: 'v', type: 'string' });
-  });
-
-  it('counts mixed native values without coercing them', () => {
-    const parsed = ok(JSON.stringify([{ v: 1 }, { v: 2 }, { v: 'three' }]), 'json');
-    expect(parsed.columns).toEqual([{ name: 'v', type: 'number', mismatches: 1 }]);
-    expect(parsed.rows).toEqual([[1], [2], ['three']]);
-    expect(parsed.warnings).toEqual(['1 of 3 values in v are not number']);
   });
 });

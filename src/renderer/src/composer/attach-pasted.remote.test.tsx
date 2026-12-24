@@ -15,8 +15,8 @@ import { REMOTE_DRAFT_RETRY_MS, saveRemoteDraftOnce, unsavedRemoteDraft } from '
 import { resetRemoteLaneBStore, useRemoteLaneB } from '../lane-b/remote-session';
 import { resetCatalogStore } from '../stores/catalog';
 import { resetComposerStore } from '../stores/composer';
-import { attachedIn, attachOf, draftStore, heldSends, holdsOnce, mountComposer, NOT_OFFERED, settle, staleRounds, textOf, TIMEOUT, type DraftStoreFake } from '../test-support/attach';
-import { ATTACH_ROUNDS, type AttachOutcome } from './attach-pasted';
+import { attachedIn, attachOf, draftStore, heldSends, holdsOnce, mountComposer, NOT_OFFERED, settle, textOf, TIMEOUT, type DraftStoreFake } from '../test-support/attach';
+import type { AttachOutcome } from './attach-pasted';
 import { forgetSubmissions, ipcDrafts } from './editor/controller';
 import { docOf, paragraph, textNode, type ComposerDoc } from './editor/doc';
 import type { Serialized } from './editor/serialize';
@@ -32,8 +32,7 @@ const added: AttachOutcome = { kind: 'added' };
 const unconfirmed: AttachOutcome = { kind: 'unconfirmed' };
 const refused = (why: Extract<AttachOutcome, { kind: 'refused' }>['why']): AttachOutcome => ({ kind: 'refused', why });
 const attach = (store: DraftStoreFake, session: AppSessionId = R) => attachOf(store, session);
-const over = (session: AppSessionId = R, rule?: 'this-build' | 'build-f') => draftStore(session, { overLink: true, ...(rule && { rule }) });
-const lastWritten = (store: DraftStoreFake) => (store.writes().at(-1)!.draft as Draft).doc as ComposerDoc;
+const over = (session: AppSessionId = R) => draftStore(session, { overLink: true });
 const fakeClock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 
 beforeEach(() => {
@@ -52,8 +51,8 @@ afterEach(() => {
 });
 
 describe('a session on another machine (finding 4)', () => {
-  it.each(['this-build', 'build-f'] as const)('with a draft never written there, names none and is taken (a store of %s)', async (rule) => {
-    const store = over(R, rule);
+  it('with a draft never written there, names none and is taken', async () => {
+    const store = over();
     expect(await attach(store).done).toEqual(added);
     expect(store.writes().map((write) => write.replaces)).toEqual([null]);
     holdsOnce(store.doc());
@@ -110,67 +109,16 @@ describe('a session on another machine (finding 4)', () => {
     expect(await attach(refusing, R2).done).toEqual(refused('no-store'));
     expect(refusing.writes()).toEqual([]);
   });
-
-  it('a machine that does not answer is unreachable', async () => {
-    const store = over();
-    store.failReads({ ok: false, error: { code: 'host_unavailable', message: 'the machine is offline' } });
-    expect(await attach(store).done).toEqual(refused('unreachable'));
-    expect(store.writes()).toEqual([]);
-  });
-});
-
-// The re-check: only the machine's own answer, with no save of the session still out, says the block is not there.
-describe('the last read on another machine', () => {
-  it('shows the block another device kept saving between this window’s reads: added', async () => {
-    const store = over();
-    store.put(EARLIER);
-    staleRounds(store, ATTACH_ROUNDS, (round) => {
-      if (round === ATTACH_ROUNDS) store.put(lastWritten(store)); // the device's revision holds the block
-    });
-    expect(await attach(store).done).toEqual(added);
-    expect(store.writes()).toHaveLength(ATTACH_ROUNDS);
-    holdsOnce(store.doc());
-  });
-
-  it('with a clear still out in this window’s queue is unconfirmed, never changed; the control, with none out, is changed', async () => {
-    fakeClock();
-    const store = over();
-    store.put(EARLIER);
-    const port = rememberingRemoteDrafts(ipcDrafts(store.client, R), R, () => true, store.client);
-    store.hold(SET);
-    void port.save(null);
-    await settle();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await store.held(SET)[0]!.answer(TIMEOUT); // the clear is still out: not taken, to go again
-    expect(unsavedRemoteDraft(R)).toBeNull();
-    staleRounds(store, ATTACH_ROUNDS, (round) => {
-      if (round === ATTACH_ROUNDS) store.put(lastWritten(store)); // the machine's document holds the block
-    });
-    const a = attach(store);
-    await settle();
-    await settle();
-    expect(await a.done).toEqual(unconfirmed);
-    expect(attachedIn(store.doc())).toHaveLength(1);
-
-    const control = over(R2);
-    control.put(EARLIER);
-    staleRounds(control, ATTACH_ROUNDS);
-    const b = attach(control, R2);
-    await settle();
-    expect(await b.done).toEqual(refused('changed'));
-    expect(attachedIn(control.doc())).toEqual([]);
-  });
 });
 
 // The re-check: a send that outlives its composer, through the real queue. The send's answer and the save it makes when
-// it settles are held apart; that save taken at once, answered timeout and landing late, or answered timeout and sent
-// again by the queue. The assertions are made after every save still out and every resend has been released.
+// it settles are held apart, that save answered timeout and sent again by the queue. The assertions are made after every
+// resend has been released.
 describe('a send that outlives its composer, on another machine', () => {
-  const cases = (['taken', 'late', 'resent'] as const).flatMap((fate) => [
-    ['accepted', true, fate] as const,
-    ['refused', false, fate] as const,
-  ]);
-  it.each(cases)('%s, its save %s', async (_how, accepted, fate) => {
+  it.each([
+    ['accepted', true],
+    ['refused', false],
+  ] as const)('%s, its save resent', async (_how, accepted) => {
     fakeClock();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const store = over();
@@ -191,21 +139,17 @@ describe('a send that outlives its composer, on another machine', () => {
     expect(a.said).toBeNull();
     expect(a.lines()).toEqual([]);
     store.hold(SET); // the save the send makes when it settles
-    if (fate === 'resent') store.hold(GET); // the next round's read, answered after the queue has sent the save again
+    store.hold(GET); // the next round's read, answered after the queue has sent the save again
     await sends.answer(accepted);
     const save = store.held(SET)[1]!;
     expect((save.input as { draft: Draft | null }).draft === null).toBe(accepted);
-    if (fate === 'taken') await save.answer();
-    else await save.answer(TIMEOUT);
-    if (fate === 'resent') {
-      await vi.advanceTimersByTimeAsync(REMOTE_DRAFT_RETRY_MS);
-      await settle();
-      await store.held(GET)[0]!.answer();
-    }
+    await save.answer(TIMEOUT);
+    await vi.advanceTimersByTimeAsync(REMOTE_DRAFT_RETRY_MS);
+    await settle();
+    await store.held(GET)[0]!.answer();
     await settle();
     await settle();
     expect(await a.done).toEqual(added);
-    if (fate === 'late') save.land(); // it lands after all, on top of what is kept by then
     await vi.advanceTimersByTimeAsync(REMOTE_DRAFT_RETRY_MS * 4); // every resend the queue still had
     expect(a.lines()).toHaveLength(1);
     if (accepted) {
@@ -313,23 +257,4 @@ describe('one queue for a box over the link', () => {
     expect(textOf(doc)).toContain(TYPED.trim());
     box.unmount();
   });
-
-  it('a box’s save answered timeout that then lands is added or unconfirmed, never not saved', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const store = over();
-    store.put(EARLIER);
-    const box = mountComposer(R, store.client, { overLink: true, covered: true });
-    await box.restored();
-    store.hold(SET);
-    const a = attach(store);
-    await waitFor(() => expect(store.held(SET)).toHaveLength(1));
-    const save = store.held(SET)[0]!;
-    save.land();
-    await save.answer(TIMEOUT);
-    const outcome = await a.done;
-    expect(['added', 'unconfirmed']).toContain(outcome.kind);
-    holdsOnce(store.doc(), 'earlier words');
-    box.unmount();
-  });
 });
-

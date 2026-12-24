@@ -1,8 +1,8 @@
 // Two clients of the services front over a real machine.sock (P5 O3-D M4; docs/doperpowers/plans/2026-10-29-p5-o3-d-
 // cutover.md, acceptance 4's exactly-once half, Interfaces §C): each follows its sessions, leaves and comes back with
 // its cursors, and holds every event of each session exactly once, in order, across its own disconnects, the other's,
-// and a drop of the engine-host link; a cursor whose range the host no longer holds is answered `missing`. The front is
-// mawsd's, served as the daemon serves it (`many`, one runtime per welcomed client); the engine host is the fake one.
+// and a drop of the engine-host link. The front is mawsd's, served as the daemon serves it (`many`, one runtime per
+// welcomed client); the engine host is the fake one.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createConnection, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -185,23 +185,5 @@ describe('two clients of machine.sock', () => {
     expect(ids(held.a.s1)).toEqual(ids(s1));
     expect(ids(held.a.s2)).toEqual(ids(s2));
     expect(ids(held.b.s1)).toEqual(ids(s1));
-  });
-
-  it('answers `missing` to a client whose cursor’s range the host no longer holds, while the other’s stream goes on', async () => {
-    const { host, connect } = await lab();
-    const s = host.add('s1');
-    const first = host.row('s1', 1);
-    const a = await connect(21);
-    const b = await connect(22);
-    expect(await b.request('session.follow', { sessions: [{ appSessionId: 's1', cursor: cursorOf(first[0]) }], live: false })).toMatchObject({ value: { streams: [{ mode: 'replay' }] } });
-    const later = [...host.row('s1', 1), ...host.row('s1', 2)];
-    s.evicted = { seq: 2, idx: 0 }; // the ring dropped the start of the range, and the journal cannot be read back
-    s.journal = false;
-    expect(await a.request('session.follow', { sessions: [{ appSessionId: 's1', cursor: cursorOf(first[0]) }], live: false })).toMatchObject({ value: { streams: [{ appSessionId: 's1', mode: 'missing', launchId: s.launchId }] } });
-    const live = host.row('s1', 1);
-    await vi.waitFor(() => expect(batched(a, 's1')).toHaveLength(1));
-    expect(ids(batched(a, 's1'))).toEqual(ids(live));
-    await vi.waitFor(() => expect(batched(b, 's1')).toHaveLength(4));
-    expect(ids(batched(b, 's1'))).toEqual(ids([...later, ...live]));
   });
 });

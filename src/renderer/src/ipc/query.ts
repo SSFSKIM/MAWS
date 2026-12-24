@@ -95,9 +95,15 @@ export class IpcCommandError extends Error {
   }
 }
 
+const failed = new WeakMap<object, { answers: number; before: number }>(); // each query's failures before the present run of them
 /** A list's `refetchInterval`: one its machine was too busy to answer is asked again while it is on screen, ever less often. */
-export const againWhenBusy = ({ state }: { state: { error: unknown; errorUpdateCount: number } }): number | false =>
-  state.error instanceof IpcCommandError && state.error.error.code === 'timeout' ? busyPause(state.errorUpdateCount) : false;
+export function againWhenBusy(query: { state: { error: unknown; errorUpdateCount: number; dataUpdateCount: number } }): number | false {
+  const { error, errorUpdateCount: errors, dataUpdateCount: answers } = query.state;
+  if (!(error instanceof IpcCommandError) || error.error.code !== 'timeout') return false;
+  let run = failed.get(query);
+  if (run?.answers !== answers) failed.set(query, (run = { answers, before: errors - 1 }));
+  return busyPause(errors - run!.before);
+}
 
 // P5 O6 M2 (OX2): the end of a read's query key that names its machine. A read of this machine's keeps the key it had
 // before O6 (so the keys a test or an invalidation names stay as they are); another machine's read is cached apart. A

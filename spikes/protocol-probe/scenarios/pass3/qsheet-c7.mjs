@@ -364,8 +364,8 @@ async function prestartCell(cell,tag,used){
 }
 
 // ---------------------------------------------------------------- phase 2: the flip
-// MAWS's own `tools/list` and paragraph for a full set (mawsToolList() and mawsServerInstructions, dumped beside this file;
-// src/shared/maws/tools.test.ts pins it to the source). A set whose question tool is the engine's lists the same less
+// MAWS's own `tools/list` and paragraph for a full set (mawsToolList() and mawsServerInstructions, dumped beside this file).
+// A set whose question tool is the engine's lists the same less
 // `ask` (tool-set.ts listedTools) under the same paragraph (instructions.ts reads only the artifacts switch and the browser).
 const MAWS_OWN=JSON.parse(readFileSync(new URL('./uxwave-421-maws-tools.json',import.meta.url),'utf8'));
 // The `maws` server as MAWS's host answers it (src/engine-host/tool-server/server.ts and ask.ts): `instructions` at

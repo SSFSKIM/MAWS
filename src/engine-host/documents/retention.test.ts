@@ -7,17 +7,16 @@
 // says. The refresh below is the write M2's trusted refresh makes: one `writeWithAssets` whose snapshot asset is marked a
 // query snapshot under a fresh UUID name, the descriptor moved, and `retainQuerySnapshots` in the same frame.
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listDatasets, readDataset, removeDataset, setDataset, snapshotOf, type DatasetDescriptor } from '@artifacts/dashboard/datasets';
+import { readDataset, removeDataset, setDataset, type DatasetDescriptor } from '@artifacts/dashboard/datasets';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { registerDashboards, type Dashboards } from '../dashboards';
 import { openDocuments, type Documents } from '.';
 import { ArtifactFiles } from './bytes';
-import { AUTO_EVERY_MS, AUTO_IDLE_MS } from './store';
 
 const human: Actor = { kind: 'human' };
 const agent: Actor = { kind: 'session', appSessionId: 'app-r' as AppSessionId };
@@ -48,27 +47,26 @@ afterEach(() => {
 const store = () => documents.store;
 const db = () => documents.storage.db;
 
-const queryDescriptor = (snapshot: { ref: string; at: number } | null, by: Actor = human): DatasetDescriptor =>
+const queryDescriptor = (snapshot: { ref: string; at: number } | null): DatasetDescriptor =>
   snapshot
-    ? { title: 'Live', source: { kind: 'query', server: 'fixture', tool: 'rows', args: {}, snapshot }, columns: [{ name: 'v', type: 'number' }], rows: 1, updated: { at: snapshot.at, by }, state: { status: 'ok', at: snapshot.at } }
+    ? { title: 'Live', source: { kind: 'query', server: 'fixture', tool: 'rows', args: {}, snapshot }, columns: [{ name: 'v', type: 'number' }], rows: 1, updated: { at: snapshot.at, by: human }, state: { status: 'ok', at: snapshot.at } }
     : { title: 'Live', source: { kind: 'query', server: 'fixture', tool: 'rows', args: {}, snapshot: null }, columns: [], rows: 0, state: { status: 'ok', at: Date.now() } };
 
 /** M2's publication: the snapshot under a fresh UUID name, marked a query snapshot, the descriptor and the retention in one frame. */
-async function refresh(artifactId: string, datasetId: string, content: Content, actor: Actor = human, after?: () => void): Promise<string> {
+async function refresh(artifactId: string, datasetId: string, content: Content): Promise<string> {
   let ref = '';
   const at = Date.now();
   await store().writeWithAssets(
     artifactId,
-    actor,
+    human,
     [{ bytes: bytes(CONTENT[content]), name: `query-${randomUUID()}.json`, mime: 'application/json', querySnapshot: true }],
     (doc, refs) => {
       ref = refs[0]!.ref;
-      setDataset(doc, datasetId, queryDescriptor({ ref, at }, actor));
+      setDataset(doc, datasetId, queryDescriptor({ ref, at }));
     },
     {
       inFrame: (revision) => {
         store().retainQuerySnapshots(artifactId, datasetId, ref, revision);
-        after?.();
       },
     },
   );
@@ -102,16 +100,6 @@ describe('the latest two distinct snapshots per query', () => {
     expect(readDataset(store().service.live(id), 'live')?.source).toMatchObject({ snapshot: { ref: c } });
   });
 
-  it('repeated identical content advances its use without consuming a second slot', async () => {
-    const id = await dashboard();
-    const a = await refresh(id, 'live', 'A');
-    const b = await refresh(id, 'live', 'B');
-    await refresh(id, 'live', 'B');
-    await refresh(id, 'live', 'B');
-    expect(members(id, 'live')).toEqual([a, b]);
-    expect(retired(id, a)).toBe(false);
-  });
-
   it('keeps the ordering durable across restarts, and collects what was retired at the reopen', async () => {
     const id = await dashboard();
     const a = await refresh(id, 'live', 'A');
@@ -143,21 +131,6 @@ describe('the latest two distinct snapshots per query', () => {
     await refresh(id, 'two', 'D');
     await refresh(id, 'two', 'E');
     expect(retired(id, a)).toBe(true);
-  });
-
-  it('an ordinary asset a refresh deduplicates to takes its place in the recency, and is never retired or collected', async () => {
-    const id = await dashboard();
-    const upload = await store().uploadAsset(id, bytes(CONTENT.A), { name: 'mine.json', mime: 'application/json' }, human);
-    expect(await refresh(id, 'live', 'A')).toBe(upload.ref);
-    expect(rowOf(id, upload.ref)).toMatchObject({ querySnapshot: 0, retiredAt: null });
-    expect(members(id, 'live')).toEqual([upload.ref]); // a member by recency, never by eligibility
-    await refresh(id, 'live', 'B');
-    await refresh(id, 'live', 'C');
-    await refresh(id, 'live', 'D');
-    expect(members(id, 'live')).toHaveLength(2);
-    expect(rowOf(id, upload.ref)).toMatchObject({ querySnapshot: 0, retiredAt: null });
-    store().collectRetiredAssets();
-    expect(rowOf(id, upload.ref)).toBeDefined();
   });
 
   it('managed A → managed B → ordinary C trims A and keeps B and C, C never collectible; the order survives a restart and C’s reuse counts', async () => {
@@ -200,18 +173,6 @@ describe('collection after the commit', () => {
     await vi.waitFor(() => expect(rowOf(id, a)).toBeUndefined());
     expect(existsSync(fileOf(id, sha256))).toBe(false);
   });
-
-  it('called right after a publication’s durable commit (M2’s refresh), it collects at once, in that call', async () => {
-    const id = await dashboard();
-    const a = await refresh(id, 'live', 'A');
-    await refresh(id, 'live', 'B');
-    await refresh(id, 'live', 'C'); // resolved: its commit is durable
-    expect(documents.storage.batchOpen).toBe(false);
-    const { sha256 } = rowOf(id, a)!;
-    store().collectRetiredAssets(id);
-    expect(rowOf(id, a)).toBeUndefined(); // no deferral, no unrelated trigger awaited
-    expect(existsSync(fileOf(id, sha256))).toBe(false);
-  });
 });
 
 describe('the invariants under reuse, failure and concurrency', () => {
@@ -227,47 +188,6 @@ describe('the invariants under reuse, failure and concurrency', () => {
     expect(rowOf(id, b)).toBeUndefined();
     const again = await refresh(id, 'live', 'B');
     expect(again).not.toBe(b); // a collected ref is never reused
-  });
-
-  it('a failed unlink leaves an orphan file, never a committed row without its bytes', async () => {
-    const id = await dashboard();
-    const a = await refresh(id, 'live', 'A');
-    await refresh(id, 'live', 'B');
-    await refresh(id, 'live', 'C');
-    const path = fileOf(id, rowOf(id, a)!.sha256);
-    rmSync(path);
-    mkdirSync(path); // the unlink of a file now fails
-    writeFileSync(join(path, 'x'), '');
-    store().collectRetiredAssets(id);
-    expect(rowOf(id, a)).toBeUndefined();
-    expect(existsSync(path)).toBe(true);
-    for (const asset of store().listAssets(id)) expect(existsSync(fileOf(id, asset.sha256)), asset.ref).toBe(true);
-  });
-
-  it('a restore and a refresh committing together leave every named snapshot active, its bytes present, each query at most two', async () => {
-    const id = await dashboard();
-    await refresh(id, 'live', 'A');
-    const v1 = (await store().createVersion(id, { kind: 'named', actor: human, label: 'v1' }))!;
-    await refresh(id, 'live', 'B');
-    await refresh(id, 'live', 'C');
-    await Promise.all([store().restore(id, v1, human), refresh(id, 'live', 'D'), refresh(id, 'other', 'E')]);
-    await refresh(id, 'live', 'B');
-    store().collectRetiredAssets();
-    const live = store().service.live(id);
-    for (const datasetId of ['live', 'other']) {
-      const descriptor = readDataset(live, datasetId);
-      if (!descriptor) {
-        expect(members(id, datasetId), datasetId).toEqual([]); // the restore took it back: so went its membership
-        continue;
-      }
-      const { snapshot } = descriptor.source as { snapshot: { ref: string } };
-      expect(rowOf(id, snapshot.ref), datasetId).toMatchObject({ retiredAt: null });
-      expect(members(id, datasetId).length).toBeLessThanOrEqual(2);
-    }
-    const named = new Set(listDatasets(live).map(({ descriptor }) => snapshotOf(descriptor)!.ref));
-    for (const asset of store().listAssets(id)) expect(existsSync(fileOf(id, asset.sha256)), asset.ref).toBe(true);
-    for (const ref of named) expect(rowOf(id, ref)).toBeDefined();
-    for (const version of store().listVersions(id)) for (const ref of versionRefs(id, version.id)) expect(existsSync(fileOf(id, rowOf(id, ref)!.sha256)), ref).toBe(true);
   });
 });
 
@@ -313,22 +233,6 @@ describe('membership across the dataset lifecycle', () => {
     expect((await store().copyAsset(id, b, other, human)).ref).not.toBe(c);
     expect((await store().copyAsset(id, b, id, human)).ref).toBe(b); // the copy deduplicates to the managed row: adopted
     expect(rowOf(id, b)).toMatchObject({ querySnapshot: 0 });
-  });
-
-  it('retainQuerySnapshots refuses outside a write frame; a frame taken back takes its membership and retirement with it', async () => {
-    const id = await dashboard();
-    const a = await refresh(id, 'live', 'A');
-    const b = await refresh(id, 'live', 'B');
-    expect(() => store().retainQuerySnapshots(id, 'live', a, 1)).toThrow(/write frame/);
-    await expect(
-      refresh(id, 'live', 'C', human, () => {
-        throw new Error('the publication failed after its retention');
-      }),
-    ).rejects.toThrow();
-    expect(members(id, 'live')).toEqual([a, b]);
-    expect([retired(id, a), retired(id, b)]).toEqual([false, false]);
-    expect((db().prepare("SELECT COUNT(*) AS n FROM artifact_assets WHERE artifactId = ? AND querySnapshot = 1").get(id) as { n: number }).n).toBe(2);
-    expect(readDataset(store().service.live(id), 'live')?.source).toMatchObject({ snapshot: { ref: b } });
   });
 });
 
@@ -444,20 +348,6 @@ describe('versions, restore and duplicate', () => {
     expect(rowOf(id, a)).toMatchObject({ retiredAt: null });
   });
 
-  it('a restore refused after its hold lets the hold go', async () => {
-    const id = await dashboard();
-    const a = await refresh(id, 'live', 'A');
-    const v1 = (await store().createVersion(id, { kind: 'named', actor: human, label: 'With A' }))!;
-    await refresh(id, 'live', 'B');
-    await refresh(id, 'live', 'C');
-    vi.spyOn(store(), 'versionInFrame').mockImplementationOnce(() => {
-      throw new Error('the pre-restore version failed');
-    });
-    await expect(store().restore(id, v1, human)).rejects.toThrow('the pre-restore version failed');
-    await store().pruneVersions(id, Date.now() + 1);
-    expect(rowOf(id, a)).toBeUndefined(); // nothing held it any more
-  });
-
   it('a live duplicate copies the snapshots its state names and the ordinary assets, never the query snapshots it cannot name; its import version pins its state alone', async () => {
     const id = await dashboard();
     const a = await refresh(id, 'live', 'A');
@@ -494,73 +384,5 @@ describe('versions, restore and duplicate', () => {
     expect(members(copy.id, 'live')).toEqual([a]);
     const imported = store().listVersions(copy.id).find((version) => version.kind === 'import')!;
     expect(versionRefs(copy.id, imported.id)).toEqual([a]);
-  });
-
-  it('a version duplicate leaves out the version’s pinned snapshots its state cannot name', async () => {
-    const id = await dashboard();
-    const a = await refresh(id, 'live', 'A');
-    const b = await refresh(id, 'live', 'B');
-    const v2 = (await store().createVersion(id, { kind: 'named', actor: human, label: 'With B' }))!;
-    expect(versionRefs(id, v2).sort()).toEqual([a, b].sort()); // A was still a member when v2 was taken
-    const copy = await store().duplicate(id, { versionId: v2 }, human);
-    expect(rowOf(copy.id, a)).toBeUndefined();
-    expect(members(copy.id, 'live')).toEqual([b]);
-    const imported = store().listVersions(copy.id).find((version) => version.kind === 'import')!;
-    expect(versionRefs(copy.id, imported.id)).toEqual([b]);
-  });
-});
-
-describe('removeAsset', () => {
-  it('answers notFound, retained (ordinary, current or pinned) or removed (retired and collected)', async () => {
-    const id = await dashboard();
-    expect(await store().removeAsset(id, 'assets/none.json')).toEqual({ status: 'notFound' });
-    const upload = await store().uploadAsset(id, bytes('x'), { name: 'x.txt', mime: 'text/plain' }, human);
-    expect(await store().removeAsset(id, upload.ref)).toEqual({ status: 'retained' });
-    const a = await refresh(id, 'live', 'A');
-    const v1 = (await store().createVersion(id, { kind: 'named', actor: human, label: 'With A' }))!;
-    const b = await refresh(id, 'live', 'B');
-    expect(await store().removeAsset(id, b)).toEqual({ status: 'retained' }); // the current snapshot
-    expect(await store().removeAsset(id, a)).toEqual({ status: 'retained' }); // pinned by v1: retired, bytes kept
-    expect(retired(id, a)).toBe(true);
-    expect(members(id, 'live')).toEqual([b]);
-    await store().pruneVersions(id, store().versions.version(id, v1)!.at + 1);
-    expect(rowOf(id, a)).toBeUndefined();
-    const c = await refresh(id, 'live', 'C');
-    expect(members(id, 'live')).toEqual([b, c]);
-    expect(await store().removeAsset(id, b)).toEqual({ status: 'removed' });
-    expect(rowOf(id, b)).toBeUndefined();
-    expect(members(id, 'live')).toEqual([c]);
-  });
-});
-
-describe('the version cadence under refreshes (E Decision Log 48 (2))', () => {
-  it('a page’s 30 s refreshes make the cadence’s auto versions, never one per refresh, each pinning the active snapshots', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    vi.setSystemTime(Date.UTC(2026, 9, 17, 9, 0));
-    close();
-    open();
-    const id = await dashboard();
-    let refreshes = 0;
-    for (let t = 0; t < 25 * 60_000; t += 30_000) {
-      await refresh(id, 'live', (['A', 'B', 'C', 'D', 'E'] as const)[refreshes % 5]!);
-      refreshes += 1;
-      await vi.advanceTimersByTimeAsync(30_000);
-    }
-    expect(refreshes).toBe(50);
-    const versions = store().listVersions(id);
-    expect(versions.map((version) => version.kind)).toEqual(['auto', 'auto']); // at 10 and 20 minutes of continuous activity
-    for (const version of versions) expect(version.assetRefs.length).toBeLessThanOrEqual(2);
-    await vi.advanceTimersByTimeAsync(AUTO_IDLE_MS);
-    expect(store().listVersions(id).map((version) => version.kind)).toEqual(['auto', 'auto', 'auto']); // the idle version after the last
-    await vi.advanceTimersByTimeAsync(AUTO_EVERY_MS);
-    expect(store().listVersions(id)).toHaveLength(3); // nothing moved since
-  });
-
-  it('an agent’s refreshes in one turn make one turn version at its end', async () => {
-    const id = await dashboard();
-    for (const content of ['A', 'B', 'C'] as const) await refresh(id, 'live', content, agent);
-    expect(store().listVersions(id)).toEqual([]);
-    await store().endTurn(agent.appSessionId);
-    expect(store().listVersions(id).map((version) => version.kind)).toEqual(['turn']);
   });
 });

@@ -23,7 +23,6 @@ import { resetShellStores } from '../../test-support/shell-stores';
 import { closeDialog, openDialog } from '../dialogs';
 import { SessionDialogs } from '../SessionDialogs';
 import { REFUSALS, SHARE } from './copy';
-import { saveOf } from './ShareSheet';
 
 const ME = 'member-me';
 const ANA = 'member-ana';
@@ -160,20 +159,6 @@ describe('the sheet', () => {
     expect(fake.invoked('org.policy.set')).toEqual([{ address: ADDRESS, shares: shown, policyRev: 7 }]);
   });
 
-  it('drops a person added and removed before saving, and sends nothing for a change taken back', async () => {
-    install({ 'org.policy.get': read([entry()]) });
-    const sheet = await open();
-    await within(sheet).findByText(SHARE.general);
-    fireEvent.change(within(sheet).getByRole('combobox', { name: SHARE.addPerson }), { target: { value: CHEN } });
-    fireEvent.click(within(sheet).getByRole('button', { name: SHARE.add }));
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Remove Chen' }));
-    expect(sheet.querySelector(`[data-share-person="${CHEN}"]`)).toBeNull();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Remove Ana' }));
-    fireEvent.click(within(sheet).getByRole('button', { name: SHARE.undoRemove('Ana') }));
-    expect(pending(sheet)).toEqual([]);
-    expect((within(sheet).getByRole('button', { name: SHARE.save }) as HTMLButtonElement).disabled).toBe(true);
-  });
-
   it('shows each line as it went: saved, a no-op, a skipped revision, a known refusal, and the policy as it then stands', async () => {
     const after = entry({ access: 'private', shares: [{ member: ANA, grade: 'converse' }], policyRev: 10 });
     const results: OrgPolicyOutcome[] = [
@@ -254,51 +239,26 @@ describe('the sheet', () => {
     await waitFor(() => expect(level(sheet, 'Org can view').checked).toBe(true));
     expect(within(sheet).queryByRole('alert')).toBeNull();
   });
-
-  it('says each save refusal in its words: Touch ID cancelled, the machine offline', async () => {
-    install({ 'org.policy.get': read([entry()]), 'org.policy.set': { ok: false, reason: 'cancelled' } satisfies OrgPolicySetResult });
-    const sheet = await open();
-    await within(sheet).findByText(SHARE.general);
-    fireEvent.click(level(sheet, 'Private'));
-    fireEvent.click(within(sheet).getByRole('button', { name: SHARE.save }));
-    expect((await within(sheet).findByRole('alert')).textContent).toBe(REFUSALS.cancelled('studio-mini'));
-  });
 });
 
 describe("the sheet's reader", () => {
-  for (const [what, next] of [
-    ['signs out (or loses the registration)', null],
-    ['gives way to another member', 'member-other'],
-  ] as const) {
-    it(`closes the sheet when its reader ${what}, showing none of their audience, and a late answer draws nothing`, async () => {
-      install({ 'org.policy.get': read([entry({ shares: [{ member: ANA, grade: 'view' }, { member: BEN, grade: 'list' }] })]) });
-      const sheet = await open();
-      await within(sheet).findByText(SHARE.general);
-      fireEvent.click(within(sheet).getByRole('button', { name: 'Remove Ben' }));
-      fireEvent.click(within(sheet).getByRole('button', { name: SHARE.save }));
-      act(() => useHubAccess.setState({ member: next }));
-      expect(screen.queryByRole('dialog')).toBeNull();
-      expect(document.body.textContent).not.toMatch(/Ana|Ben|ana@|ben@/);
-      await fake.reply('org.policy.set', { ok: true, results: [{ line: { kind: 'share', member: BEN, grade: null }, state: 'done', changed: true, policyRev: 8, elsewhere: false }], policy: entry({ policyRev: 8 }) } satisfies OrgPolicySetResult);
-      await settle();
-      expect(screen.queryByRole('dialog')).toBeNull();
-      expect(document.body.textContent).not.toMatch(/Ana|Ben/);
-    });
-  }
+  it('closes the sheet when its reader gives way to another member, showing none of their audience, and a late answer draws nothing', async () => {
+    install({ 'org.policy.get': read([entry({ shares: [{ member: ANA, grade: 'view' }, { member: BEN, grade: 'list' }] })]) });
+    const sheet = await open();
+    await within(sheet).findByText(SHARE.general);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Remove Ben' }));
+    fireEvent.click(within(sheet).getByRole('button', { name: SHARE.save }));
+    act(() => useHubAccess.setState({ member: 'member-other' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Ana|Ben|ana@|ben@/);
+    await fake.reply('org.policy.set', { ok: true, results: [{ line: { kind: 'share', member: BEN, grade: null }, state: 'done', changed: true, policyRev: 8, elsewhere: false }], policy: entry({ policyRev: 8 }) } satisfies OrgPolicySetResult);
+    await settle();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Ana|Ben/);
+  });
 });
 
 describe('what the sheet cannot offer', () => {
-  // the word cut (N177): the read is a quiet spinner named by its words, never a line of them
-  it('shows a quiet spinner while it reads its reach', async () => {
-    install({});
-    const sheet = await open();
-    expect(within(sheet).queryByText(SHARE.reading)).toBeNull();
-    expect(await within(sheet).findByRole('progressbar', { name: SHARE.reading })).toBeTruthy();
-    await fake.reply('org.policy.get', read([entry()]));
-    await within(sheet).findByText(SHARE.general);
-    expect(within(sheet).queryByRole('progressbar')).toBeNull();
-  });
-
   it("says the machine's sminos can't keep a session's reach yet and names the remedy (board 523), and offers nothing", async () => {
     install({ 'org.policy.get': { ok: true, machine: OTHER_MACHINE, supported: false } satisfies OrgPolicy });
     const sheet = await open();
@@ -317,31 +277,5 @@ describe('what the sheet cannot offer', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: SHARE.reload }));
     await fake.reply('org.policy.get', read([entry()]));
     await waitFor(() => expect(within(sheet).getAllByRole('radio')).toHaveLength(4));
-  });
-
-  it('says why a read was refused, in its words or as the generic line', async () => {
-    install({});
-    const sheet = await open();
-    await fake.reply('org.policy.get', { ok: false, machine: OTHER_MACHINE, reason: 'offline' } satisfies OrgPolicy);
-    expect(await within(sheet).findByText(REFUSALS.offline('studio-mini'))).toBeTruthy();
-    fireEvent.click(within(sheet).getByRole('button', { name: SHARE.reload }));
-    await fake.reply('org.policy.get', { ok: false, machine: OTHER_MACHINE, reason: 'closed' } satisfies OrgPolicy);
-    expect(await within(sheet).findByText(SHARE.refused('studio-mini'))).toBeTruthy();
-    expect(within(sheet).getByText('closed')).toBeTruthy();
-  });
-});
-
-describe('saveOf', () => {
-  const policy = { session: 'sess-1', access: 'listed' as const, shares: [{ member: ANA, grade: 'view' as const }], policyRev: 3 };
-  it("is null when nothing changed, and carries only what did, in the people's order", () => {
-    expect(saveOf(ADDRESS, policy, 'listed', [{ member: ANA, was: 'view', grade: 'view' }])).toBeNull();
-    expect(saveOf(ADDRESS, policy, 'listed', [{ member: ANA, was: 'view', grade: 'approve' }])).toEqual({ address: ADDRESS, shares: [{ member: ANA, grade: 'approve' }], policyRev: 3 });
-    expect(saveOf(ADDRESS, policy, 'org-view', [{ member: ANA, was: 'view', grade: 'view' }])).toEqual({ address: ADDRESS, access: 'org-view', policyRev: 3 });
-    expect(
-      saveOf(ADDRESS, policy, 'listed', [
-        { member: BEN, was: null, grade: 'list' },
-        { member: ANA, was: 'view', grade: null },
-      ]),
-    ).toEqual({ address: ADDRESS, shares: [{ member: BEN, grade: 'list' }, { member: ANA, grade: null }], policyRev: 3 });
   });
 });

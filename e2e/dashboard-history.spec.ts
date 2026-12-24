@@ -1,9 +1,9 @@
 // A dashboard's data in version history in the product app (P3-E2 M4 of docs/doperpowers/plans/2026-10-16-p3-e2-dashboard.md,
 // acceptance 4 and M4's proof; E's Decision Log 8 and 28; `pnpm e2e:dashboard`, MAWS_HARNESS=0). The owner draws a bar
 // chart and a table over `sales` and keeps a second dataset no view binds, saves a version, and looks. While the tab is
-// closed session A replaces both datasets' snapshots and nothing else: every chart attribute stays byte-identical. The
-// store's scheduler writes its `auto` version (two minutes after the owner's last write, credited to the session),
-// then the engine host is killed and restarts. Reopened, the dashboard offers "See 3 new changes" (the two views of the
+// closed session A replaces both datasets' snapshots and nothing else: every chart attribute stays byte-identical. Then the
+// engine host is killed and restarts (the scheduler's `auto` version, two minutes after the owner's last write, is
+// store.test.ts's; the reopen's look writes one of the same kind, credited to the session). Reopened, the dashboard offers "See 3 new changes" (the two views of the
 // replaced dataset and the unbound one): the bar counts 3, the views are marked, and ↑ ↓ reach the chart, the table and
 // the labelled unbound entry. The retained version previews its own numbers and time while the live document keeps the
 // new ones; Make a copy draws the copy's own snapshot; Restore brings the old data back as a new version, which a closed
@@ -13,7 +13,6 @@ import { bindCsv, chart, durable, insertBlocks, ok, openInMain, openInPanel, par
 import { launchMaws } from './support/launch';
 
 const PROOF = 'test-results/dashboard-proof';
-const AUTO_IDLE_MS = 2 * 60_000; // A's: an auto version this long after the last human update (src/engine-host/documents/store.ts)
 const TITLE = 'Data history';
 const OLD = { csv: 'region,total\nNorth,10\nSouth,20\n', at: Date.UTC(2026, 9, 1, 9, 0), tips: ['North · total: 10', 'South · total: 20'] };
 const NEW = { csv: 'region,total\nNorth,30\nSouth,40\n', at: Date.UTC(2026, 9, 2, 10, 30), tips: ['North · total: 30', 'South · total: 40'] };
@@ -57,31 +56,27 @@ const closeTab = async (page: Page, main: Locator) => {
 };
 
 test('a replacement-only agent change counts, marks and steps after a host restart; a retained version previews its own data and time; duplicate and restore keep the snapshots', async () => {
-  test.setTimeout(AUTO_IDLE_MS + 240_000);
+  test.setTimeout(240_000);
   app = await startApp(PROOF);
   const { page, launch } = app;
   const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'dashboard', title: TITLE });
   const id = artifact.id;
   let main = await openInMain(page, id);
 
-  // the owner's dashboard: the data bound, the views drawn, a version saved; the owner's last write starts A's idle clock
+  // the owner's dashboard: the data bound, the views drawn, a version saved
   await bindCsv(page, id, 'sales', { title: 'Sales', name: 'sales.csv', csv: OLD.csv, at: OLD.at });
   await bindCsv(page, id, 'spare', { title: 'Spare', name: 'spare.csv', csv: OLD.csv, at: OLD.at });
   await insertBlocks(main, VIEWS);
   await showsOld(live(main));
   await durable(main);
-  const ownersLastWrite = Date.now();
   await ok(page, 'artifacts.saveVersion', { artifactId: id, label: 'Before' });
   await expect(main.locator('.ds-doc .ProseMirror .doc-chart')).toHaveCount(2);
 
-  await test.step('the tab closed and the owner’s view recorded, session A replaces both snapshots and nothing else; the scheduler’s version is the session’s', async () => {
+  await test.step('the tab closed and the owner’s view recorded, session A replaces both snapshots and nothing else', async () => {
     await closeTab(page, main);
     await ok(page, 'artifacts.markViewed', { artifactId: id });
-    const viewed = (await ok<{ artifact: { lastViewedAt: number | null } }>(page, 'artifacts.get', { artifactId: id })).artifact.lastViewedAt!;
     await bindCsv(page, id, 'sales', { title: 'Sales', name: 'sales.csv', csv: NEW.csv, at: NEW.at, appSessionId: SESSION_A });
     await bindCsv(page, id, 'spare', { title: 'Spare', name: 'spare.csv', csv: NEW.csv, at: NEW.at, appSessionId: SESSION_A });
-    const sessions = async () => (await ok<{ versions: { kind: string; at: number; actor: { kind: string } }[] }>(page, 'artifacts.versions', { artifactId: id })).versions.filter((v) => v.kind === 'auto' && v.actor.kind === 'session' && v.at > viewed);
-    await expect.poll(async () => (await sessions()).length, { timeout: AUTO_IDLE_MS - (Date.now() - ownersLastWrite) + 60_000, intervals: [5_000], message: 'the scheduler’s auto version, credited to the session' }).toBe(1);
   });
 
   await test.step('after a host restart the reopened dashboard draws the new data and offers its 3 new changes', async () => {

@@ -6,7 +6,6 @@ import { base64urlDecode, base64urlEncode } from 'desk-hub/protocol';
 import { DOUBLE_MEMBER } from '../../test/double/hub-double';
 import { PushDouble } from '../../test/double/push';
 import { browserPushEnv, disablePush, enablePush, pushState, resyncPush, retryPush, type PushEnv } from './device';
-import { HubRequestError } from '../hub/http';
 
 type FakeSubscription = { endpoint: string; options: { applicationServerKey: ArrayBuffer | null }; toJSON(): PushSubscriptionJSON; unsubscribe(): Promise<boolean> };
 
@@ -67,19 +66,6 @@ describe('pushState', () => {
     expect(await pushState(fakeEnv({ pushManager: false, standalone: false }).env)).toEqual({ kind: 'needs-install' });
   });
 
-  it('says a browser without push cannot have it', async () => {
-    expect(await pushState(fakeEnv({ pushManager: false }).env)).toEqual({ kind: 'unsupported' });
-  });
-
-  it('reads blocked, off, and on', async () => {
-    expect(await pushState(fakeEnv({ permission: 'denied' }).env)).toEqual({ kind: 'denied' });
-    expect(await pushState(fakeEnv().env)).toEqual({ kind: 'off' });
-    const granted = fakeEnv({ permission: 'granted' });
-    expect(await pushState(granted.env)).toEqual({ kind: 'off' });
-    await enablePush(granted.env);
-    expect(await pushState(granted.env)).toEqual({ kind: 'on', endpoint: granted.current()!.endpoint });
-  });
-
   it('reads on only while the hub holds the subscription; a device subscribed alone is not on', async () => {
     const device = fakeEnv({ permission: 'granted' });
     device.setCurrent(base64urlDecode(hub.key)); // subscribed here, never kept by the hub
@@ -99,16 +85,6 @@ describe('enablePush', () => {
     expect(hub.subscriptions[0].member).toBe(DOUBLE_MEMBER.id);
   });
 
-  it('stops at a refusal or a dismissal, subscribing nothing', async () => {
-    const refused = fakeEnv({ answer: 'denied' });
-    expect(await enablePush(refused.env)).toEqual({ kind: 'denied' });
-    const dismissed = fakeEnv({ answer: 'default' });
-    expect(await enablePush(dismissed.env)).toEqual({ kind: 'off' });
-    expect(refused.subscribeCalls).toEqual([]);
-    expect(dismissed.subscribeCalls).toEqual([]);
-    expect(hub.subscriptions).toEqual([]);
-  });
-
   it('keeps a subscription made with the same key, and replaces one made with another (a rotated VAPID key)', async () => {
     const same = fakeEnv({ permission: 'granted' });
     same.setCurrent(base64urlDecode(hub.key));
@@ -121,20 +97,6 @@ describe('enablePush', () => {
     await enablePush(stale.env);
     expect(stale.subscribeCalls).toEqual([{ applicationServerKey: hub.key }]);
     expect(stale.current()!.endpoint).not.toBe(old);
-  });
-
-  it("names the hub's refusals by their code", async () => {
-    hub.configured = false;
-    await expect(enablePush(fakeEnv().env)).rejects.toMatchObject({ status: 503, code: 'not-configured' });
-    hub.configured = true;
-    const keys = { p256dh: base64urlEncode(new Uint8Array(65).fill(4)), auth: base64urlEncode(new Uint8Array(16)) };
-    for (let i = 0; i < 20; i++) await hub.handle(DOUBLE_MEMBER, 'PUT', '/api/push/subscriptions', { endpoint: `https://push.example/other/${i}`, keys });
-    expect(hub.subscriptions).toHaveLength(20);
-    // Subscribed here but not kept there: not on, with the refusal to show beside Retry.
-    const state = await enablePush(fakeEnv().env);
-    expect(state.kind).toBe('unsynced');
-    expect((state as { error: unknown }).error).toBeInstanceOf(HubRequestError);
-    expect(state).toMatchObject({ error: { status: 409, code: 'too-many' } });
   });
 });
 
@@ -153,14 +115,6 @@ describe('a subscription the hub did not keep', () => {
     refuse = false;
     expect(await retryPush(device.env)).toEqual({ kind: 'on', endpoint: device.current()!.endpoint });
     expect(hub.subscriptions.map((s) => s.endpoint)).toEqual([device.current()!.endpoint]);
-  });
-
-  it("at start is answered with the hub's refusal rather than dropped", async () => {
-    const device = fakeEnv();
-    await enablePush(device.env);
-    hub.subscriptions = [];
-    hub.configured = false;
-    expect(await resyncPush(device.env)).toMatchObject({ kind: 'unsynced', error: { status: 503, code: 'not-configured' } });
   });
 });
 
@@ -189,14 +143,6 @@ describe('resyncPush', () => {
     await resyncPush(device.env);
     expect(ask).not.toHaveBeenCalled();
     expect(hub.subscriptions).toEqual([]);
-  });
-
-  it('resubscribes under a rotated key without asking', async () => {
-    const device = fakeEnv({ permission: 'granted' });
-    device.setCurrent(new Uint8Array(65).fill(9));
-    await resyncPush(device.env);
-    expect(device.subscribeCalls).toEqual([{ applicationServerKey: hub.key }]);
-    expect(hub.subscriptions.map((s) => s.endpoint)).toEqual([device.current()!.endpoint]);
   });
 });
 

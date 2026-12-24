@@ -1,10 +1,10 @@
 // The hub link against the hub itself (O10 M3's Proves): desk-hub's Worker in Miniflare (miniflare-hub.ts), an endpoint
 // enrolled and listed in a throwaway org the way the member's app lists one. Its welcome and the state notice; the
 // heartbeat keeping its lease; a forced cut (its object evicted with its sockets) and a redeploy each reconnected under a
-// higher generation; `stale-generation` retried at once; `not-listed` after a rename stopping it (`re-enroll`); `503`
-// retried; a second replacement within a minute stopping it (`replaced`); its endpoint record and a listing stored and
-// served (`GET /api/listings` as a member), and withdrawn when its session goes private; a notify pushed to the
-// listing's owner and to no other member.
+// higher generation; `stale-generation` retried at once; `not-listed` after a rename stopping it (`re-enroll`); its
+// endpoint record and a listing stored and served (`GET /api/listings` as a member), and withdrawn when its session goes
+// private; a notify pushed to the listing's owner and to no other member. The other verdicts are proved against the
+// stand-in hub (hub-link.test.ts).
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { base64urlEncode, generateSigningKey, keyId, RL1_PROTOCOL, verifyEndpointRecord, verifyListing, NO_CERTIFICATES, type SignedOrgState, type SigningKey, type OrgState } from 'org-protocol';
@@ -144,7 +144,7 @@ describe('the connection', () => {
     await until(() => downs.includes('have'), 'the project’s have');
     const grid = await gridOf(project);
     await until(() => grid.online() === 1, 'the project online');
-    await sleep(3000);
+    await sleep(2000); // past the lease
     expect(grid.online()).toBe(1);
     expect(grid.seen.some((n) => n === 0)).toBe(false);
     await listed.endpoint.hub.stop();
@@ -196,18 +196,6 @@ describe('the hub’s verdicts', () => {
     await until(() => (listed.endpoint.hub.generation ?? 0) > generation, 'the endpoint installed again');
   });
 
-  it('tries a 503 again with its backoff', async () => {
-    const listed = await listedEndpoint('m3-busy');
-    await hub.registryLacks('machineBinds');
-    try {
-      await hub.evict('Machine', relayObject(listed.ref), 'close');
-      await until(() => said(listed, '503 hub-updating'), 'the 503');
-    } finally {
-      await hub.registryLacks(null);
-    }
-    await until(() => listed.endpoint.hub.connected, 'the reconnect once the Registry answers');
-  });
-
   it('stops with `re-enroll` when a rename leaves its name unlisted (409 not-listed)', async () => {
     const listed = await listedEndpoint('m3-rename');
     await accept((s) => {
@@ -217,31 +205,7 @@ describe('the hub’s verdicts', () => {
     await hub.evict('Machine', relayObject(listed.ref), 'close');
     await until(() => listed.endpoint.status().refusing === 're-enroll', 'the stop');
     expect(said(listed, '409 not-listed')).toBe(true);
-    expect(listed.endpoint.status().hub).toEqual({ connected: false });
-    const lines = listed.services.lines.length;
-    await sleep(1500);
-    expect(listed.services.lines.slice(lines).some((line) => line.includes('connected to the hub'))).toBe(false);
-  });
-
-  it('reconnects once after a replacement, and stops with `replaced` when replaced again within a minute', async () => {
-    const listed = await listedEndpoint('m3-twin');
-    // Replaced, the endpoint connects again at once and replaces the twin, which may be before the twin's welcome
-    // (tracker e7801606b: waiting for that welcome hung the test): only the twin's close is awaited.
-    const first = await rawEndpoint(listed);
-    expect(await within(first.closed, 'the first twin’s close')).toBe(4409);
-    await until(() => listed.endpoint.hub.connected, 'the endpoint back');
-    const lines = listed.services.lines.length;
-    const second = await rawEndpoint(listed);
-    await until(() => listed.endpoint.status().refusing === 'replaced', 'the stop');
-    expect(listed.endpoint.hub.connected).toBe(false);
-    // Stopped, the link schedules nothing more: the other daemon is welcomed and keeps the machine, and nothing fights it.
-    let open = true;
-    void second.closed.then(() => (open = false));
-    await within(second.welcomed, 'the second twin’s welcome');
-    expect(open).toBe(true);
-    const after = listed.services.lines.slice(lines).filter((line) => line.includes('the hub connection'));
-    expect(after).toHaveLength(1);
-    expect(after[0]).toContain('stopped (replaced)');
+    expect(listed.endpoint.status().hub).toEqual({ connected: false }); // and tries no more: hub-link.test.ts
   });
 });
 

@@ -42,12 +42,15 @@ export function askedOnce(items: readonly AttentionItem[]): AttentionItem[] {
     list.set(kept.id, withAge(list.get(kept.id)!, list.get(dropped.id)!));
     list.delete(dropped.id);
   };
-  for (const request of items.filter(asked)) {
+  const opened = new Set<string>(); // a dialog answers one request: another of the same words waits beside it
+  for (const request of items.filter(asked).sort(inOrder)) {
     const sentence = questionSentence(request.summary);
     const listed = items.find((item) => isSheetItem(item.id) && item.appSessionId === request.appSessionId && item.request.toolUseId !== null && item.request.toolUseId === request.request.toolUseId && item.summary === sentence);
     if (listed !== undefined && list.has(listed.id)) join(request, listed);
-    const dialog = items.find((item) => item.kind === 'question' && item.appSessionId === request.appSessionId && item.request.agentId === request.request.agentId && item.summary === request.summary);
-    if (dialog !== undefined) join(dialog, request);
+    const dialog = items.find((item) => item.kind === 'question' && !opened.has(item.id) && item.appSessionId === request.appSessionId && item.request.agentId === request.request.agentId && item.summary === request.summary);
+    if (dialog === undefined) continue;
+    opened.add(dialog.id);
+    join(dialog, request);
   }
   return [...list.values()];
 }

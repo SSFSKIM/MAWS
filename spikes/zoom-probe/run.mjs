@@ -54,7 +54,7 @@ if (process.platform === 'linux') {
 // What the run prints and stores names this folder as `<harness>`, never by its absolute path (a Preferences key holds
 // the page's whole file URL), so a line can be copied into FINDINGS.md as it is.
 // A text that still holds a path of the checkout or of the home folder after the scrub is not printed or stored: the run
-// stops on it (scrub.test.mjs holds the scrub to that).
+// stops on it (scrub.mjs).
 // The checkout (Electron's own lines name its node_modules) and the home folder (anything else under it) get theirs too.
 const checkout = join(here, '..', '..');
 const scrubOnly = scrubber({ '<harness>': here, '<checkout>': checkout, '<home>': homedir() });

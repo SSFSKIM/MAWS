@@ -42,26 +42,7 @@
 // 1-minute load with the 30 s pair beside it, adds it as an annotation, and writes the samples to
 // test-results/daemon-idle.json. The line states the bound's verdict and a valid run outside the bound fails.
 //
-// The second case is the runtime floor, the footprint of the bare runtime `mawsd` runs on, a diagnostic outside the
-// bound (P5 Decision Logs 54 and 57); it writes test-results/daemon-idle-floor.json. The third (P5 O2 M5, Decision Log
-// 57's early check) is `mawsd` alone, idle with no hosts and no app; it writes test-results/daemon-idle-mawsd.json.
-//
-// The fourth (P5 O10 M10, Decision Log 114) is the increment an enrolled endpoint adds to the daemon shape: the first
-// case's scene measured unenrolled, then with its mawsd enrolled in an org on desk-hub's local runner; it writes
-// test-results/daemon-idle-enrolled.json.
-//
-// The fifth, A-B-A (the first case's scene on the embedded shape, the daemon shape and the embedded again, for the
-// bound's re-derivation), went with the embedded shape (P5 O15 M1).
-//
-// The sixth (P5 O3-C M5, docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, D18 and D19) is the spine alone,
-// what O3-D moves into mawsd, composed by the built services entry over a profile the size of the owner's, idle while
-// loaded and again after its data is released; it writes test-results/daemon-idle-spine.json.
-//
-// The seventh (P5 O3-D M2, docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §K; D5) is `mawsd` with the
-// spine: the built mawsd over the same fixture, the spine loaded by a client's first command, released after the quiet
-// period, and re-executed as a unit daemon; it writes test-results/daemon-idle-mawsd-spine.json.
-//
-// The eighth (P5 O5 M4, docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, acceptance 8) is warm to idle: the first
+// The second (P5 O5 M4, docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, acceptance 8) is warm to idle: the first
 // case's scene, then a capture through `mawsd`'s render seam (`daemon.e2eRender` from a bare machine.sock client) and one
 // artifact fetch through artifacts.sock, then the render host's quiet period (MAWS_RENDER_QUIET_MS 30 s) and its exit in
 // mawsd.log, then the same settle, window, readers, validity rule and bound, with no render host process at the
@@ -75,7 +56,7 @@
 // browser warm to idle (daemon-idle-render-browser.json) and four kept sessions with live connectors and no app
 // (daemon-idle-render-kept.json), both waiting on O17 M7's engine host.
 //
-// The ninth (P5 O16 M6, docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, Interfaces §I; D3, D18) is the session host's
+// The last (P5 O16 M6, docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, Interfaces §I; D3, D18) is the session host's
 // own cost: the first case's scene on the daemon shape (its private mawsd) with the session's engine the stub engine
 // (e2e/support/stub-engine.ts, a real process playing the same fixture through MAWS_E2E_ENGINE_BIN) under a real session
 // host, then SESSION_HOST_RUN's settle (60 s) and window (300 s, every 30 s) over the one process of the profile whose
@@ -85,33 +66,26 @@
 // group's --grep-invert leaves out. The stub runs no model and spends nothing.
 //
 // Measured groups (gate.yml's MEASURED_E2E), each choosing its cases by title: `pnpm e2e:daemon-idle` (the scene),
-// `pnpm e2e:daemon-idle-floor` (the floor, which needs no build), `pnpm e2e:daemon-idle-mawsd` (mawsd alone),
-// `pnpm e2e:daemon-idle-enrolled` (the enrolled endpoint, recording only), `pnpm e2e:daemon-idle-spine` (the spine
-// alone, recording only), `pnpm e2e:daemon-idle-mawsd-spine` (mawsd with the spine, recording only),
 // `pnpm e2e:daemon-idle-render` and `pnpm e2e:daemon-idle-session-host` (above). Each sets MAWS_DAEMON_IDLE_PERF=1,
 // and the gate runs it only when named, on the mini's exclusive instance behind the measured-job guard. None spends
-// anything or touches a keychain: a replay runs no engine, mawsd alone wakes no host, the spine alone has no host to
-// wake, mawsd with the spine wakes an engine host that replays (MAWS_ENGINE_REPLAY=1) and runs no session, and the enrolled endpoint's hub is a local one on loopback, its machine key a file of the scratch profile.
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+// anything or touches a keychain: a replay runs no engine.
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from '@playwright/test';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { daemonPaths } from '@shared/daemon/files';
 import { NO_MEMORY_POOL } from '@shared/host/launch-flags'; // MAWS #1048: each launch here is the Electron binary's, as production's
 import { machineSettingsDefaults } from '@shared/settings/defaults';
-import { activityDelta, activityLine, categoriesLine, mawsdSpineLine, boundMisses, busyShare, cpuSeconds, cpuTimes, DAEMON_IDLE_BOUND, ENROLLED_INCREMENT_BUDGET_KIB, enrolledLine, floorLine, IDLE_RUN, idleLine, invalidReasons, loadPair, mawsdLine, measured, median, readerMismatches, readFootprints, readMemoryCategories, readProcessTable, readTopMem, readVmPaging, SESSION_HOST_BOUND_KIB, SESSION_HOST_RUN, sessionHostLine, sessionHostMisses, sessionHosts, SPINE_RELEASED_RUN, spineLine, topOutside, type CpuTimes, type MeasuredProcess, type ProcessActivity, type ProcessRow, type ReaderMachine, type ShapeReading, type SpineWindow, type TopMem, type TopProcess, type VmPaging } from '../test/support/daemon-idle';
-import { writeSpineFixture } from '../test/support/spine-fixture';
+import { activityDelta, activityLine, categoriesLine, boundMisses, busyShare, cpuSeconds, cpuTimes, DAEMON_IDLE_BOUND, IDLE_RUN, idleLine, invalidReasons, loadPair, measured, median, readerMismatches, readFootprints, readMemoryCategories, readProcessTable, readTopMem, readVmPaging, SESSION_HOST_BOUND_KIB, SESSION_HOST_RUN, sessionHostLine, sessionHostMisses, sessionHosts, topOutside, type CpuTimes, type MeasuredProcess, type ProcessActivity, type ProcessRow, type ReaderMachine, type TopMem, type TopProcess, type VmPaging } from '../test/support/daemon-idle';
 import { reachMachine } from '../src/mawsd/machine-client';
 import { invoke, launchReady, value } from './support/c7-replay';
 import { processEvidence } from './support/process-evidence.mjs';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { startLocalOrg, type LocalOrg, type Ran } from './support/local-org';
 import { isAlive, killScratchProcesses, processesNaming, ps } from './support/processes';
 import { tmpSocketDirOf } from './support/supervisor-socket';
 import { launchEnvironment } from './support/scratch-env';
@@ -125,16 +99,14 @@ import { answered, BEFORE_M7, ENGINE_HOST_BROWSER_WORK, startHeadlessScene, star
 import { browserWindowProblems, o17IdleProblems, type E2eResources } from '../test/support/daemon-idle';
 // P5 O17 M8 end
 
-test.skip(process.env.MAWS_DAEMON_IDLE_PERF !== '1', 'the idle-cost measurement runs under pnpm e2e:daemon-idle, e2e:daemon-idle-floor, e2e:daemon-idle-mawsd, e2e:daemon-idle-enrolled, e2e:daemon-idle-spine, e2e:daemon-idle-mawsd-spine, e2e:daemon-idle-render and e2e:daemon-idle-session-host (MAWS_DAEMON_IDLE_PERF=1)');
+test.skip(process.env.MAWS_DAEMON_IDLE_PERF !== '1', 'the idle-cost measurement runs under pnpm e2e:daemon-idle, e2e:daemon-idle-render and e2e:daemon-idle-session-host (MAWS_DAEMON_IDLE_PERF=1)');
 test.describe.configure({ timeout: 20 * 60_000 }); // about 13 minutes: the scene, the settle and the window
 
 // C3's permission round trip: a prompt, ~44 rows, a Bash `can_use_tool` (seq 49) the replay holds at until it is
 // answered, ~44 more rows to the turn's result (seq 93), then a hold at the next prompt (seq 94, an `out` row).
 const PERMISSION = 'spikes/protocol-probe/fixtures/permission-roundtrip.jsonl';
 const ROW_MS = '500'; // about 22 s from the answer to the result: the quit lands mid-turn
-const FLOOR_ARGV0 = 'maws-runtime-floor';
 const MAWSD_ARGV0 = 'mawsd'; // P5 O2 M5
-const SPINE_ARGV0 = 'maws-spine'; // P5 O3-C M5
 // P5 O2 M9: what the daemon shape leaves behind, measured together
 const MEASURED = [MAWSD_ARGV0, 'maws-supervisor', 'maws-pty-host'];
 // A settle and window of IDLE_RUN's form
@@ -516,376 +488,6 @@ test('daemon idle session host: the physical footprint and CPU of one session ho
   if (leftover !== null) throw leftover;
 });
 
-// The runtime floor (P5 Decision Logs 54 and 57, a diagnostic): what `mawsd` runs on, before any of its code. The
-// Electron binary the engine host runs, as Node (ELECTRON_RUN_AS_NODE=1, `--disable-sigusr1 --no-memory-pool` as the
-// supervisor is spawned), on an empty script that stays alive, with an environment of its own (no NODE_OPTIONS or
-// loader from the test runner). Its argv names the scratch root, so the window finds it and the cleanup kills it. The
-// same settle, window, readers and load rule. `pnpm e2e:daemon-idle-floor` runs this case alone; `pnpm e2e:daemon-idle`
-// runs the other alone.
-test('daemon idle runtime floor: the physical footprint and CPU of the bare Electron runtime as Node holding an empty script alive', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-dif-')));
-  const script = join(root, 'floor.js');
-  writeFileSync(script, 'setInterval(() => {}, 1 << 30);\n');
-  const binary = electronBinary();
-  const env = { ELECTRON_RUN_AS_NODE: '1', PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root };
-  const electron = execFileSync(binary, ['-p', 'process.versions.electron'], { env, encoding: 'utf8' }).trim();
-  let floor: ChildProcess | null = null;
-  let leftover: unknown = null;
-  try {
-    floor = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, script], { env, stdio: 'ignore', argv0: FLOOR_ARGV0 });
-    await sleep(IDLE_RUN.settleS * 1_000);
-    const procs = measured(processesNaming(root), root, [FLOOR_ARGV0]);
-    expect(procs.map((p) => p.pid), 'the bare runtime is what is measured').toEqual([floor.pid]);
-    const measurement = await measureWindow(procs);
-
-    const reasons = invalidReasons({ loads: measurement.samples.map((s) => s.load), measured: measurement.names, lost: measurement.lost, sessionEnded: false, mismatches: measurement.mismatches });
-    const { footprintKiB, rssKiB, cpuS, load } = measurement;
-    const line = footprintKiB === null || rssKiB === null || cpuS === null ? null : floorLine({ footprintKiB, rssKiB, samples: measurement.whole, cpuS, electron, load, loadPair: measurement.loadPair });
-    report('daemon-idle-floor.json', line, reasons, { shape: 'runtime floor', electron, ...measurement.record });
-  } finally {
-    floor?.kill('SIGKILL');
-    await killScratchProcesses(root, floor?.pid === undefined ? [] : [floor.pid]).catch((error: unknown) => (leftover = error));
-    rmSync(root, { recursive: true, force: true });
-  }
-  if (leftover !== null) throw leftover;
-});
-
-// P5 O2 M5, Decision Log 57's early check: `mawsd` alone, idle, with no hosts and no app, as the unit runs it (a unit
-// mawsd never exits by itself; a private one would after its 10 minutes). The built out/main/mawsd.js under the same
-// Electron binary as Node, `--disable-sigusr1 --no-memory-pool`, argv0 `mawsd`, on a scratch profile with an
-// environment of its own; no client ever connects, so neither host is woken. The same settle, window, readers and load
-// rule; it writes test-results/daemon-idle-mawsd.json. `pnpm e2e:daemon-idle-mawsd` runs this case alone (it needs the
-// plain build).
-test('daemon idle mawsd alone: the physical footprint and CPU of mawsd idle with no hosts and no app', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-dim-')));
-  const profile = join(root, 'ud');
-  mkdirSync(profile, { recursive: true });
-  const script = join(REPO_ROOT, 'out', 'main', 'mawsd.js');
-  expect(existsSync(script), 'the build has out/main/mawsd.js (scripts/e2e-build.sh plain)').toBe(true);
-  const binary = electronBinary();
-  const env = { ELECTRON_RUN_AS_NODE: '1', PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, MAWS_USER_DATA: profile };
-  const log = () => (existsSync(join(profile, 'mawsd', 'mawsd.log')) ? readFileSync(join(profile, 'mawsd', 'mawsd.log'), 'utf8') : '');
-  let mawsd: ChildProcess | null = null;
-  let leftover: unknown = null;
-  try {
-    mawsd = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, script, 'run', '--unit', '--dir', join(profile, 'mawsd')], { env, stdio: 'ignore', argv0: MAWSD_ARGV0 });
-    await expect.poll(() => log().includes(' serving; engine host parked, pty host parked'), { timeout: 20_000, message: `mawsd serves with both hosts parked:\n${log()}` }).toBe(true);
-    await sleep(IDLE_RUN.settleS * 1_000);
-    const procs = measured(processesNaming(root), root, [MAWSD_ARGV0]);
-    expect(procs.map((p) => p.pid), 'mawsd alone is what is measured (no host woken)').toEqual([mawsd.pid]);
-    const measurement = await measureWindow(procs);
-
-    const reasons = invalidReasons({ loads: measurement.samples.map((s) => s.load), measured: measurement.names, lost: measurement.lost, sessionEnded: false, mismatches: measurement.mismatches });
-    const { footprintKiB, rssKiB, cpuS, load } = measurement;
-    const line = footprintKiB === null || rssKiB === null || cpuS === null ? null : mawsdLine({ footprintKiB, rssKiB, samples: measurement.whole, cpuS, load, loadPair: measurement.loadPair });
-    report('daemon-idle-mawsd.json', line, reasons, { shape: 'mawsd alone', ...measurement.record });
-  } finally {
-    mawsd?.kill('SIGTERM');
-    await killScratchProcesses(root, mawsd?.pid === undefined ? [] : [mawsd.pid]).catch((error: unknown) => (leftover = error));
-    rmSync(root, { recursive: true, force: true });
-  }
-  if (leftover !== null) throw leftover;
-});
-
-// P5 O10 M10 and Decision Log 114: the increment an enrolled endpoint adds to the daemon shape. The first case's scene,
-// its window read unenrolled (mawsd has not loaded its endpoint, endpoint-seam.ts), then the scene's mawsd enrolled with
-// its code on stdin through the command line, listed by the member of an org on desk-hub's local runner
-// (./support/local-org.ts; wrangler dev on loopback, its heartbeat the deployed hub's 15 s), and, once its hub link is
-// up, the same settle and window again over the same processes. The local hub runs through both windows, so both read
-// the same machine. Valid when both windows are, the kept session holds through both, and the hub link is still up at
-// the end. Its line names the increment in footprint and CPU, each process's share, the budget's verdict, the validity
-// and both loads, and asserts no bound; it writes test-results/daemon-idle-enrolled.json. `pnpm e2e:daemon-idle-enrolled`
-// runs this case alone, on the daemon shape (about 27 minutes: two settles and two windows). Its unenrolled window is
-// this scene's own baseline, raised by the local hub running beside it (M10's readings: mawsd 34.0 and 41.7 MiB there,
-// 31.2 to 31.8 in the first case's scene), and is never compared with DAEMON_IDLE_BOUND, which the first case reads.
-test('daemon idle enrolled endpoint: the footprint and CPU an enrolled, listed endpoint adds to the daemon shape holding one kept idle session', async () => {
-  test.setTimeout(40 * 60_000);
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-die-')));
-  const userData = join(root, 'ud');
-  const held: Held = { maws: null, supervisor: null, daemon: null };
-  // The command line of the scene's mawsd, as the app's own binary runs it as Node, on the scene's profile.
-  const env = { ELECTRON_RUN_AS_NODE: '1', PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, TMPDIR: process.env.TMPDIR ?? tmpdir(), MAWS_USER_DATA: userData };
-  const cli = (args: string[], input = '') =>
-    new Promise<Ran>((done) => {
-      const child = spawn(electronBinary(), [join(REPO_ROOT, 'out', 'main', 'mawsd.js'), ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (chunk) => (stdout += String(chunk)));
-      child.stderr.on('data', (chunk) => (stderr += String(chunk)));
-      child.once('exit', (status) => done({ status, stdout, stderr }));
-      child.stdin.end(input);
-    });
-  const hubConnected = async () => {
-    const status = await cli(['endpoint', 'status', '--json']);
-    return status.status === 0 && (JSON.parse(status.stdout) as { hub: { connected: boolean } }).hub.connected;
-  };
-  let org: LocalOrg | null = null;
-  let leftover: unknown;
-  try {
-    org = await startLocalOrg(root, { heartbeatMs: 15_000 });
-    const { id, electron } = await keptIdleScene(root, userData, held);
-    const procs = await settledProcesses(root, held);
-    const unenrolled = await measureWindow(procs);
-    const unenrolledEnded = launchEnded(journal(userData, id));
-
-    const enrolling = await org.enroll('idle-scene', (code) => cli(['enroll', '--name', 'idle-scene', '--wait', '60', '--json'], `${code}\n`));
-    expect(JSON.parse(enrolling.stdout), 'the scene’s mawsd is enrolled and listed').toMatchObject({ enrollment: 'org-listed', name: 'idle-scene' });
-    await expect.poll(hubConnected, { timeout: 60_000, message: 'the enrolled endpoint’s hub link is up' }).toBe(true);
-    const enrolled = await measureWindow(await settledProcesses(root, held));
-    const sessionEnded = launchEnded(journal(userData, id));
-    const linkUp = await hubConnected(); // after the window's last reading, so the command's own cost is outside it
-
-    const reasons = [
-      ...windowReasons(unenrolled, unenrolledEnded).map((reason) => `unenrolled: ${reason}`),
-      ...windowReasons(enrolled, sessionEnded).map((reason) => `enrolled: ${reason}`),
-      ...(linkUp ? [] : ['the enrolled endpoint’s hub link was down at the window’s end']),
-    ];
-    const [before, after] = [shapeReading(unenrolled), shapeReading(enrolled)];
-    const line = before === null || after === null ? null : enrolledLine({ unenrolled: before, enrolled: after, reasons });
-    const increment = before === null || after === null ? null : { footprintKiB: Math.round(after.footprintKiB) - Math.round(before.footprintKiB), cpuS: Math.round((after.cpuS - before.cpuS) * 100) / 100 };
-    report('daemon-idle-enrolled.json', line, reasons, { shape: 'daemon, enrolled', electron, budgetKiB: ENROLLED_INCREMENT_BUDGET_KIB, increment, linkUp, sessionEnded, unenrolled: unenrolled.record, enrolled: enrolled.record });
-  } finally {
-    leftover = await removeScratch(root, userData, held.maws, [held.supervisor, held.daemon], held.evidence);
-    await org?.stop().catch((error: unknown) => console.error(error));
-  }
-  if (leftover !== null) throw leftover;
-});
-
-// P5 O3-C M5 (D18, D19; O3 §11's diagnostic reading): the spine alone, O3-D's starting point. The profile-sized fixture
-// (test/support/spine-fixture.ts: 5,000 sessions over 50 project folders, attention, library rows, drafts and the
-// prompt history) written into a scratch profile, then the built out/main/services.js's idleReading run by a wrapper
-// under the same Electron binary as Node, `--disable-sigusr1 --no-memory-pool --expose-gc`, argv0 `maws-spine`, with an
-// environment of its own (HOME the scratch root, MAWS_USER_DATA the profile). It composes the spine with no host, no
-// client and no interest, and says what it read. The loaded window is IDLE_RUN's settle and window; then SIGUSR2 stops
-// the root and releases its data (V8's last-resort collection since P5 O3-D M2), and the released window is
-// SPINE_RELEASED_RUN's. The same readers and validity rule over each window, which the line names with the fixture's
-// counts and what the collection gave back; it asserts no bound and writes test-results/daemon-idle-spine.json.
-// `pnpm e2e:daemon-idle-spine` runs this case alone (it needs the plain build; about 20 minutes: two settles and two
-// windows).
-test('daemon idle spine alone: the physical footprint and CPU of the spine composed alone over a profile-sized fixture, idle while loaded and after its data is released', async () => {
-  test.setTimeout(35 * 60_000);
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-dis-')));
-  const profile = join(root, 'ud');
-  const services = join(REPO_ROOT, 'out', 'main', 'services.js');
-  expect(existsSync(services), 'the build has out/main/services.js (scripts/e2e-build.sh plain)').toBe(true);
-  const binary = electronBinary();
-  const env = { ELECTRON_RUN_AS_NODE: '1', PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, MAWS_USER_DATA: profile };
-  const electron = execFileSync(binary, ['-p', 'process.versions.electron'], { env, encoding: 'utf8' }).trim();
-  let spine: ChildProcess | null = null;
-  let output = '';
-  const said = (line: RegExp) => output.split('\n').find((l) => line.test(l)) ?? null;
-  let leftover: unknown = null;
-  try {
-    const counts = await writeSpineFixture({ profile, folders: join(root, 'projects') });
-    const wrapper = join(root, 'spine.js');
-    writeFileSync(wrapper, [
-      `const { idleReading } = require(${JSON.stringify(services)});`,
-      "idleReading({ profile: process.env.MAWS_USER_DATA, build: 'daemon-idle-spine', log: (line) => console.log(line) })",
-      '  .catch((error) => { console.error(error); process.exit(1); });',
-    ].join('\n'));
-    spine = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, '--expose-gc', wrapper], { env, stdio: ['ignore', 'pipe', 'pipe'], argv0: SPINE_ARGV0 });
-    spine.stdout!.on('data', (chunk) => (output += String(chunk)));
-    spine.stderr!.on('data', (chunk) => (output += String(chunk)));
-    await expect.poll(() => output, { timeout: 60_000, message: 'the spine composes over the fixture' }).toMatch(/^spine idle: composed: /m); // a miss prints what it said
-    expect(said(/^spine idle: composed: /), 'the spine holds the fixture').toBe(`spine idle: composed: ${counts.sessions} sessions in ${counts.projects} projects`);
-    await sleep(IDLE_RUN.settleS * 1_000);
-    const procs = measured(processesNaming(root), root, [SPINE_ARGV0]);
-    expect(procs.map((p) => p.pid), 'the spine alone is what is measured').toEqual([spine.pid]);
-    const loaded = await measureWindow(procs);
-
-    spine.kill('SIGUSR2');
-    await expect.poll(() => output, { timeout: 60_000, message: 'the spine releases its data' }).toMatch(/^spine idle: released /m);
-    const collection = /^spine idle: released \((.*)\)$/.exec(said(/^spine idle: released /) ?? '')?.[1] ?? 'no release line';
-    await sleep(SPINE_RELEASED_RUN.settleS * 1_000);
-    const released = await measureWindow(procs, SPINE_RELEASED_RUN);
-
-    const reasons = [
-      ...windowReasons(loaded, false).map((reason) => `loaded: ${reason}`),
-      ...windowReasons(released, false).map((reason) => `released: ${reason}`),
-    ];
-    const [before, after] = [shapeReading(loaded), shapeReading(released)];
-    const line = before === null || after === null ? null : spineLine({ loaded: before, released: after, counts, collection, reasons });
-    report('daemon-idle-spine.json', line, reasons, { shape: 'spine alone', electron, counts, collection, output: output.split('\n').filter(Boolean), loaded: loaded.record, released: released.record });
-  } finally {
-    spine?.kill('SIGKILL');
-    await killScratchProcesses(root, spine?.pid === undefined ? [] : [spine.pid]).catch((error: unknown) => (leftover = error));
-    rmSync(root, { recursive: true, force: true });
-  }
-  if (leftover !== null) throw leftover;
-});
-
-// P5 O3-D M2 (Interfaces §K; D5, D6): mawsd with the spine, §11's mechanism measured. The fixture of the spine-alone
-// case in a scratch profile whose machine-settings.json sets `supervisor.idleExitMinutes: null` (no park, no idle
-// exit), and the built out/main/mawsd.js under the same Electron binary as Node, `--disable-sigusr1 --no-memory-pool`,
-// argv0 `mawsd`, with an environment of its own: MAWS_SPINE_QUIET_MS=60000 (the measured seam of D6: the product's
-// quiet is the idle time) and MAWS_ENGINE_REPLAY=1, so the engine host the spine's start wakes runs no engine. Two
-// daemons in sequence, since a released unit daemon exits at once (D5) and a private one never re-executes (D6): (1)
-// `run --private`, the spine loaded by a bare machine.sock client's session.list (the fixture's sessions read back)
-// that holds its connection, read LOADED; the client closes, the quiet passes, the log reads `[spine] released`, read
-// RELEASED; the daemon is stopped (SIGTERM). (2) `run --unit` with MAWS_SPINE_REEXECUTE=1 (re-execution is off by
-// default, D38), restarted here on exit 75 as launchd would, following the new pid: the client loads the spine and
-// closes, the quiet passes, the log reads `exited (spine released, code 75)`, the restart serves, read RE-EXECUTED. P5
-// O3-D M6 (fix round 1, the architect's ruling (a)): each load's bare session.list finds the engine host parked, so it
-// wakes the host for its discovery pass (daemon.ts's discovery wake) and the host is asked to park again once the pass
-// is heard. The fixture writes the transcripts its index rows name (CLAUDE_CONFIG_DIR is the profile's claude-config),
-// each row the file's own stat and its text stamped ready, so the scan finds nothing to do: the case asserts the index
-// unchanged by it (no removal, addition or re-index) and the host parked again before the LOADED window's settle ends,
-// and annotates both; the RELEASED and RE-EXECUTED windows run with the host parked (asserted). M2's LOADED readings
-// followed no wake, so they and these are not one-to-one comparable. Each window is SPINE_RELEASED_RUN's (120 s settle,
-// 300 s, 11 samples, the load rule), over the processes of MEASURED's names found once the window's daemon is stable.
-// The line (mawsdSpineLine) names the three medians for mawsd and the engine host, the peak load and its pair, each
-// window's validity and D5's verdict; it asserts no bound and writes test-results/daemon-idle-mawsd-spine.json.
-// `pnpm e2e:daemon-idle-mawsd-spine` runs this case alone (it needs the plain build; about 24 minutes).
-test('daemon idle mawsd with the spine: loaded, released, re-executed', async () => {
-  test.setTimeout(27 * 60_000);
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-dims-')));
-  const profile = join(root, 'ud');
-  const script = join(REPO_ROOT, 'out', 'main', 'mawsd.js');
-  expect(existsSync(script), 'the build has out/main/mawsd.js (scripts/e2e-build.sh plain)').toBe(true);
-  const binary = electronBinary();
-  const claudeConfig = join(profile, 'claude-config'); // P5 O3-D M6: the store the fixture's transcripts are in, which the woken host scans
-  const env = { ELECTRON_RUN_AS_NODE: '1', PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, TMPDIR: process.env.TMPDIR ?? tmpdir(), MAWS_USER_DATA: profile, CLAUDE_CONFIG_DIR: claudeConfig, MAWS_SPINE_QUIET_MS: '60000', MAWS_ENGINE_REPLAY: '1' };
-  const electron = execFileSync(binary, ['-p', 'process.versions.electron'], { env, encoding: 'utf8' }).trim();
-  const logFile = join(profile, 'mawsd', 'mawsd.log');
-  const log = () => (existsSync(logFile) ? readFileSync(logFile, 'utf8') : '');
-  const lines = (text: string) => log().split('\n').filter((line) => line.includes(text)).length;
-  const daemons: ChildProcess[] = [];
-  let ending = false;
-  const run = (kind: 'private' | 'unit'): ChildProcess => {
-    // D38: re-execution is off by default; the unit daemon turns it on for itself so the scene reads the re-executed state
-    const own = kind === 'unit' ? { ...env, MAWS_SPINE_REEXECUTE: '1' } : env;
-    const child = spawn(binary, ['--disable-sigusr1', NO_MEMORY_POOL, script, 'run', `--${kind}`, '--dir', join(profile, 'mawsd')], { env: own, stdio: 'ignore', argv0: MAWSD_ARGV0 });
-    daemons.push(child);
-    if (kind === 'unit') child.once('exit', (code) => void (code === 75 && !ending && run('unit'))); // launchd's restart on 75
-    return child;
-  };
-  const serving = async (before: number) => expect.poll(() => lines(' serving; '), { timeout: 30_000, message: `mawsd serves:\n${log()}` }).toBeGreaterThan(before);
-  const build = `${process.env.npm_package_version ?? '0.0.0'}+daemon-idle-mawsd-spine`;
-  // A bare machine.sock client (machine-client.ts's hello): its session.list loads the spine and reads the fixture back
-  // What the wake's scan could change in the index: each session's transcript stamp, archive and removal, and its text
-  // index's stamp (P5 O3-D M6: compared before the first daemon and after each load)
-  const indexFacts = () => {
-    const db = new DatabaseSync(join(profile, 'index.sqlite'), { readOnly: true });
-    try {
-      return {
-        sessions: db.prepare('SELECT app_id, engine_session_id, transcript_path, transcript_size, transcript_mtime_ms, archived, removed_at FROM sessions ORDER BY app_id').all(),
-        text: db.prepare('SELECT app_id, session_id, size, mtime_ms, status FROM session_text_state ORDER BY app_id').all(),
-      };
-    } finally {
-      db.close();
-    }
-  };
-  // The engine host the latest wake woke: mawsd's `[hosts] connected to supervisor pid N` after its wake line (logged
-  // before the pass can be heard). Not host.lock: the host drops it as it parks, which can come before the answer does.
-  const wokenPid = () => {
-    const text = log();
-    const at = text.lastIndexOf('[spine] discovery: session.list wakes the parked engine host');
-    const connected = at < 0 ? null : /\[hosts\] connected to supervisor pid (\d+) /.exec(text.slice(at));
-    return connected ? Number(connected[1]) : null;
-  };
-  const wakeNotes: string[] = [];
-  let factsBefore: ReturnType<typeof indexFacts> | null = null;
-  // A bare machine.sock client (machine-client.ts's hello): its session.list loads the spine, wakes the parked engine
-  // host for its discovery pass and reads the fixture back; then the host parks again, and the index is as it was
-  const load = async (which: string) => {
-    const wakesBefore = lines('[spine] discovery: session.list wakes the parked engine host');
-    const startedAt = Date.now();
-    const reached = await reachMachine(daemonPaths(profile, env.TMPDIR), { build });
-    if (!reached.ok) throw new Error(`machine.sock: ${reached.state}: ${reached.why}`);
-    const listed = await reached.link.request('session.list', { includeArchived: true }, 180_000);
-    if (!listed.ok) throw new Error(`session.list: ${listed.error.code}: ${listed.error.message}`);
-    const answeredAt = Date.now();
-    expect(lines('[spine] discovery: session.list wakes the parked engine host'), `${which}: the read woke the parked engine host for its discovery pass:\n${log()}`).toBe(wakesBefore + 1);
-    const heard = log().split('\n').filter((l) => l.includes('[spine] discovery: the pass is heard ')).at(-1) ?? 'no pass heard';
-    const woken = wokenPid();
-    expect(woken, `${which}: mawsd names the engine host its wake woke:\n${log()}`).not.toBeNull();
-    await expect.poll(() => !isAlive(woken!) && log().includes(`[hosts] supervisor pid ${woken} exited (code 0)`), { timeout: 60_000, message: `${which}: the woken engine host (pid ${woken}) parks again:\n${log()}` }).toBe(true);
-    const parkedAt = Date.now();
-    const facts = indexFacts();
-    const noOp = JSON.stringify(facts) === JSON.stringify(factsBefore);
-    wakeNotes.push(`${which}: the read answered ${answeredAt - startedAt} ms after it was sent (${heard.trim()}); the woken engine host (pid ${woken}) parked again ${parkedAt - answeredAt} ms after the answer, before the LOADED settle (${SPINE_RELEASED_RUN.settleS} s) ends; the scan was ${noOp ? 'a no-op: the index unchanged' : 'NOT a no-op: the index changed'}`);
-    test.info().annotations.push({ type: 'discovery wake', description: wakeNotes.at(-1)! });
-    expect(facts, `${which}: the wake's scan changed nothing in the index (no removal, addition or re-index)`).toEqual(factsBefore);
-    return { link: reached.link, sessions: (listed.value as { sessions: unknown[] }).sessions.length };
-  };
-  const hostParked = (procs: MeasuredProcess[], window: string) => expect(procs.filter((p) => p.argv0 === 'maws-supervisor').map((p) => p.pid), `the ${window} window runs with the engine host parked (D36)`).toEqual([]);
-  const settled = async () => {
-    await sleep(SPINE_RELEASED_RUN.settleS * 1_000);
-    const procs = measured(processesNaming(root), root, MEASURED);
-    const live = daemons.filter((d) => d.exitCode === null && d.signalCode === null).map((d) => d.pid);
-    expect(procs.filter((p) => p.argv0 === MAWSD_ARGV0).map((p) => p.pid), 'the live mawsd is what is measured').toEqual(live);
-    return procs;
-  };
-  const windows: Record<SpineWindow, IdleWindow | null> = { loaded: null, released: null, reexecuted: null };
-  // The engine host's log (its `idle: collected` lines) and mawsd's own (its `spine:` lines, its idle collection, the
-  // exit 75), published redacted beside the JSON on pass or failure, once every process of the scratch has stopped. One
-  // capture covers both daemons: each file is appended by both, and the engine host is one process through both (the
-  // unit adopts it), so a second capture would find its log inherited and exclude it. The scene runs no engine (the
-  // replay transport and no session, over a scratch HOME), so no account state can reach either log.
-  const evidence = processEvidence(test.info().outputDir, profile, () => true, env, { daemon: join(profile, 'mawsd') });
-  let leftover: unknown = null;
-  try {
-    const counts = await writeSpineFixture({ profile, folders: join(root, 'projects'), transcripts: claudeConfig });
-    writeFileSync(join(profile, 'machine-settings.json'), JSON.stringify({ ...machineSettingsDefaults(), supervisor: { idleExitMinutes: null } }));
-    factsBefore = indexFacts();
-
-    // (1) a private daemon: loaded, then released
-    const first = run('private');
-    await serving(0);
-    const holding = await load('private');
-    expect(holding.sessions, 'the spine in mawsd reads the fixture').toBe(counts.sessions);
-    const loadedProcs = await settled();
-    const overlap = loadedProcs.some((p) => p.argv0 === 'maws-supervisor');
-    test.info().annotations.push({ type: 'discovery wake', description: `the LOADED window ${overlap ? 'OVERLAPS the woken engine host: it is still measured' : 'starts with the engine host parked: no sample overlaps the host or its scan'}` });
-    windows.loaded = await measureWindow(loadedProcs, SPINE_RELEASED_RUN);
-    holding.link.close();
-    await expect.poll(() => lines('[spine] released'), { timeout: 5 * 60_000, message: `the spine is released after the quiet:\n${log()}` }).toBe(1);
-    const releasedProcs = await settled();
-    hostParked(releasedProcs, 'RELEASED');
-    windows.released = await measureWindow(releasedProcs, SPINE_RELEASED_RUN);
-    first.kill('SIGTERM');
-    await expect.poll(() => first.exitCode !== null || first.signalCode !== null, { timeout: 30_000, message: 'the private mawsd exits at SIGTERM' }).toBe(true);
-
-    // (2) a unit daemon: loaded and closed, released, exit 75, restarted cold: re-executed
-    const servedBefore = lines(' serving; ');
-    run('unit');
-    await serving(servedBefore);
-    const loading = await load('unit');
-    expect(loading.sessions, 'the unit mawsd reads the fixture').toBe(counts.sessions);
-    loading.link.close();
-    await expect.poll(() => lines('exited (spine released, code 75)'), { timeout: 5 * 60_000, message: `the unit mawsd re-executes after its release:\n${log()}` }).toBe(1);
-    await serving(servedBefore + 1);
-    expect(daemons, 'the harness restarted the unit').toHaveLength(3);
-    const reexecutedProcs = await settled();
-    hostParked(reexecutedProcs, 'RE-EXECUTED');
-    windows.reexecuted = await measureWindow(reexecutedProcs, SPINE_RELEASED_RUN);
-
-    const reasons = { loaded: [] as string[], released: [] as string[], reexecuted: [] as string[] };
-    for (const key of Object.keys(windows) as SpineWindow[]) reasons[key] = windows[key] === null ? ['not read'] : windowReasons(windows[key]!, false);
-    const readings = { loaded: read(windows.loaded), released: read(windows.released), reexecuted: read(windows.reexecuted) };
-    const line = mawsdSpineLine({ windows: readings, reasons, counts });
-    const all = (Object.keys(reasons) as SpineWindow[]).flatMap((key) => reasons[key].map((reason) => `${key}: ${reason}`));
-    const spineLines = log().split('\n').filter((l) => /\[spine\] |exit(ing|ed) \(/.test(l));
-    report('daemon-idle-mawsd-spine.json', line, all, { shape: 'mawsd with the spine', electron, counts, readings, reasons, spineLines, discoveryWake: wakeNotes, loaded: windows.loaded?.record, released: windows.released?.record, reexecuted: windows.reexecuted?.record });
-  } finally {
-    ending = true;
-    for (const daemon of daemons) daemon.kill('SIGTERM');
-    const pids = daemons.flatMap((d) => (d.pid === undefined ? [] : [d.pid]));
-    await killScratchProcesses(root, pids).catch((error: unknown) => (leftover = error));
-    try {
-      evidence.finish();
-    } catch (error) {
-      leftover ??= error;
-    }
-    const sockets = daemonPaths(profile, env.TMPDIR).socketDir;
-    if (!sockets.startsWith(root)) rmSync(sockets, { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
-  }
-  if (leftover !== null) throw leftover;
-});
-
-const read = (window: IdleWindow | null): ShapeReading | null => (window === null ? null : shapeReading(window));
-
 // The Electron binary every measured process runs as Node (ELECTRON_RUN_AS_NODE=1), as its `electron` package names it.
 function electronBinary(): string {
   return join(REPO_ROOT, 'node_modules', 'electron', 'dist', readFileSync(join(REPO_ROOT, 'node_modules', 'electron', 'path.txt'), 'utf8').trim());
@@ -981,10 +583,6 @@ type IdleWindow = Awaited<ReturnType<typeof measureWindow>>;
 
 // Why a window is invalid under the load, liveness, held-session and readers rule (invalidReasons); empty when valid.
 const windowReasons = (run: IdleWindow, sessionEnded: boolean) => invalidReasons({ loads: run.samples.map((s) => s.load), measured: run.names, lost: run.lost, sessionEnded, mismatches: run.mismatches });
-
-// A window's reading as the lines take it; null when no sample read every process or one was lost.
-const shapeReading = (run: IdleWindow): ShapeReading | null =>
-  run.footprintKiB === null || run.cpuS === null ? null : { footprintKiB: run.footprintKiB, cpuS: run.cpuS, samples: run.whole, load: run.load, loadPair: run.loadPair, processes: run.perProcess.map((p) => ({ ...p, cpuS: p.cpuS! })) };
 
 // The run's JSON beside the report, then its line printed and annotated, then the validity asserted.
 function report(file: string, line: string | null, reasons: string[], record: Record<string, unknown>): void {

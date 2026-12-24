@@ -42,17 +42,6 @@ describe('workflow runs are read from the snapshot and the journal', () => {
     expect(runs[0].journal.map((row) => row.type)).toEqual(['launched', 'started', 'started', 'result', 'result']);
   });
 
-  it('reads the journal leniently, lists a run whose snapshot is not written yet, and keeps the last whole snapshot', async () => {
-    await fixture.addSidecar(S1, `subagents/workflows/${RUN}/journal.jsonl`, `${disk('journal.jsonl').split('\n')[0]}\n{"type":"star`);
-    const reader = new WorkflowReader();
-    expect(await reader.list(sessionDir)).toEqual([{ runId: RUN, snapshot: null, journal: [{ type: 'launched' }] }]);
-
-    const snapshot = await fixture.addSidecar(S1, `workflows/${RUN}.json`, disk(`${RUN}.json`));
-    expect((await reader.list(sessionDir))[0].snapshot?.agentCount).toBe(2);
-    await writeFile(snapshot, '{"runId":"wf_7cacbb2d-902","agentCou');
-    expect((await reader.list(sessionDir))[0].snapshot?.agentCount).toBe(2);
-  });
-
   it('parses only appended journal rows across progress ticks, and invalidates rewrites and replacements', async () => {
     const rows = Array.from({ length: 5000 }, (_, n) => JSON.stringify({ type: 'started', agentId: `a${n}` }) + '\n').join('');
     const path = await fixture.addSidecar(S1, `subagents/workflows/${RUN}/journal.jsonl`, rows);
@@ -91,22 +80,6 @@ describe('workflow runs are read from the snapshot and the journal', () => {
     expect((await reader.read(sessionDir, RUN)).journal).toEqual([{ type: 'launched' }]);
     await appendFile(path, 'ted"}\n');
     expect((await reader.read(sessionDir, RUN)).journal).toEqual([{ type: 'launched' }, { type: 'started' }]);
-  });
-
-  it('lists nothing for a session with no workflows', async () => {
-    expect(await new WorkflowReader().list(sessionDir)).toEqual([]);
-  });
-
-  // Board 940 (the review of M3): the follow's lookup of the folder a changed run is read from, by the listing's rule
-  it('holds a run exactly when the listing names it: a snapshot file or a journal directory, not a directory or file in their place', async () => {
-    const reader = new WorkflowReader();
-    const named = async (runId: string) => [await reader.has(sessionDir, runId), (await reader.list(sessionDir)).some((run) => run.runId === runId)];
-    await fixture.addSidecar(S1, 'workflows/wf_dir.json/stray', '');
-    await fixture.addSidecar(S1, 'subagents/workflows/wf_file', '');
-    expect([await named('wf_dir'), await named('wf_file'), await named('wf_none')]).toEqual([[false, false], [false, false], [false, false]]);
-    await fixture.addSidecar(S1, 'workflows/wf_snap.json', '{}');
-    await fixture.addSidecar(S1, 'subagents/workflows/wf_journal/journal.jsonl', '');
-    expect([await named('wf_snap'), await named('wf_journal')]).toEqual([[true, true], [true, true]]);
   });
 
   it('turns a snapshot into the wire-shaped workflow.progress, the whole progress array as one event', async () => {

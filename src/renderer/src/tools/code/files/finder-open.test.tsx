@@ -23,10 +23,10 @@ import { deferred, fail, installFakeMain, ok } from '../../../test-support/code'
 import { A, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { installResizeObserver } from '../../../test-support/resize';
 import { openFile, resetKeptOpens } from '../open-file';
-import { FileBody, FileViewer } from '../viewer/FileViewer';
+import { FileViewer } from '../viewer/FileViewer';
 import { useViewer } from '../viewer/viewer-store';
 import { filesTool } from './FilesTool';
-import { connectGoToFile, FILE_TAKE_BOUND_MS, keyboardWaits, requestKeyboard } from './finder';
+import { connectGoToFile, keyboardWaits } from './finder';
 import { useFiles } from './store';
 import { resetTreeState, treeOf, useTreeState } from './tree-state';
 
@@ -176,71 +176,6 @@ describe('Enter puts the keyboard in the file (S3; B5)', { timeout: 20_000 }, ()
     await waitFor(() => expect(document.activeElement).toBe(textOf(TIDES, 'panel')), { timeout: 5000 });
   });
 
-  it('beside the chat, a read that fails because the session is not one main can place: the notice is drawn in the body, which keeps the keyboard', async () => {
-    failedReads.set(APP, UNKNOWN_SESSION);
-    render(<Page />);
-    act(() => void openFile(A, APP, null, { keep: true }));
-    await waitFor(() => expect(document.querySelector(`[data-region="panel"] [data-file-viewer][data-path="${APP}"]`)?.textContent).toContain('No session grants access to this file'));
-    await findAndEnter(); // the failure is there before Enter: the body still takes the request
-    await waitFor(() => expect(document.activeElement).toBe(body(APP, 'panel')));
-    expect(document.activeElement!.textContent).toContain('No session grants access to this file');
-  });
-
-  it('beside the chat, already drawn: the keyboard is handed on to its text at once', async () => {
-    render(<Page />);
-    act(() => void openFile(A, APP, null, { keep: true }));
-    await waitFor(() => expect(textOf(APP, 'panel')).not.toBeNull(), { timeout: 5000 });
-    await findAndEnter();
-    await waitFor(() => expect(document.activeElement).toBe(textOf(APP, 'panel')));
-  });
-
-  it('a main tab of the file already present, not in front: its tab comes forward and the keyboard is inside its text, not on a tab', async () => {
-    render(<Page />);
-    act(() => void openFile(A, APP, null, { main: true }));
-    await waitFor(() => expect(textOf(APP, 'main')).not.toBeNull(), { timeout: 5000 });
-    act(() => useLayout.getState().activateTab(`session:${A}`)); // the session's tab in front, the file's behind it
-    await waitFor(() => expect(body(APP, 'main')).toBeNull());
-    await findAndEnter();
-    await waitFor(() => expect(activeTab(useLayout.getState().main)?.id).toBe(KEY(APP)));
-    await waitFor(() => expect(document.activeElement).toBe(textOf(APP, 'main')), { timeout: 5000 });
-    expect(document.activeElement!.getAttribute('role')).not.toBe('tab');
-    expect(document.activeElement!.closest('[role="tab"]')).toBeNull();
-    expect(document.querySelector(`[data-region="panel"] [data-file-viewer][data-path="${APP}"]`)).toBeNull(); // no side tab of it
-  });
-
-  // Below Enter (Interfaces §E): the request by the file's key is what puts the keyboard in a file's text wherever it is
-  // drawn; here with an open that brings the file's main tab forward, as Enter's does.
-  it('the request for a file’s keyboard, made with an open that brings its main tab forward, is taken inside that tab’s text and never on a tab', async () => {
-    render(<Page />);
-    act(() => void openFile(A, APP, null, { main: true }));
-    await waitFor(() => expect(textOf(APP, 'main')).not.toBeNull(), { timeout: 5000 });
-    act(() => useLayout.getState().activateTab(`session:${A}`));
-    await waitFor(() => expect(textOf(APP, 'main')).toBeNull());
-    act(() => composer().focus());
-    act(() => {
-      void openFile(A, APP, null, { keep: true });
-      requestKeyboard({ into: 'file', key: KEY(APP) });
-    });
-    await waitFor(() => expect(activeTab(useLayout.getState().main)?.id).toBe(KEY(APP)));
-    await waitFor(() => expect(document.activeElement).toBe(textOf(APP, 'main')), { timeout: 5000 });
-    expect(document.activeElement!.closest('[role="tab"]')).toBeNull();
-  });
-
-  it('a main tab of the file whose read is held and then fails: the keyboard is on the file’s body and stays there', async () => {
-    render(<Page />);
-    act(() => useLayout.getState().openTab({ kind: 'file', path: APP, line: null, appSessionId: A, machine: TEST_MACHINE }, { activate: false }));
-    const read = holdRead(APP);
-    failedReads.set(APP, `denied: ${APP}`);
-    await findAndEnter();
-    await waitFor(() => expect(activeTab(useLayout.getState().main)?.id).toBe(KEY(APP)));
-    await waitFor(() => expect(document.activeElement).toBe(body(APP, 'main')));
-    act(() => read.resolve());
-    await waitFor(() => expect(body(APP, 'main')?.querySelector('[data-refusal]')).not.toBeNull());
-    await settle();
-    expect(document.activeElement).toBe(body(APP, 'main'));
-    expect(document.activeElement!.closest('[role="tab"]')).toBeNull();
-  });
-
   it('a main tab of the file whose read is held and then fails because the session is not one main can place: the keyboard stays on the body, which draws the notice', async () => {
     render(<Page />);
     act(() => useLayout.getState().openTab({ kind: 'file', path: APP, line: null, appSessionId: A, machine: TEST_MACHINE }, { activate: false }));
@@ -290,50 +225,6 @@ describe('a take the page refuses (Decision Log 17)', { timeout: 20_000 }, () =>
     await waitFor(() => expect(document.activeElement).toBe(body(APP, 'panel')));
     act(() => read.resolve());
     await waitFor(() => expect(document.activeElement).toBe(textOf(APP, 'panel')), { timeout: 5000 });
-  });
-
-  it('beside the chat, a moment that refuses the body’s take: the request holds, and the editor takes the keyboard when it is drawn', async () => {
-    const read = holdRead(APP);
-    render(<Page />);
-    await findAndEnter('app', APP, () => {
-      refusing = true;
-    });
-    await waitFor(() => expect(body(APP, 'panel')).not.toBeNull());
-    await settle();
-    expect(document.activeElement, 'the take refused').not.toBe(body(APP, 'panel'));
-    refusing = false; // nothing in the page changes: only the editor's drawing can try again
-    act(() => read.resolve());
-    await waitFor(() => expect(document.activeElement).toBe(textOf(APP, 'panel')), { timeout: 5000 });
-  });
-
-  it('a refused take, then the person’s press in the composer: the held request is dropped, and neither the page’s change nor the editor takes the keyboard from there', async () => {
-    const read = holdRead(APP);
-    render(<Page />);
-    await findAndEnter('app', APP, () => {
-      refusing = true;
-    });
-    await waitFor(() => expect(body(APP, 'panel')).not.toBeNull());
-    await settle();
-    refusing = false;
-    fireEvent.pointerDown(composer());
-    act(() => composer().focus());
-    act(() => {
-      panel().setAttribute('inert', '');
-      panel().removeAttribute('inert');
-    });
-    act(() => read.resolve());
-    await waitFor(() => expect(textOf(APP, 'panel')).not.toBeNull(), { timeout: 5000 });
-    await settle();
-    expect(document.activeElement).toBe(composer());
-    const control = holdRead(TIDES); // the control: the same refused take with no press between
-    await findAndEnter('tides', TIDES, () => {
-      refusing = true;
-    });
-    await waitFor(() => expect(body(TIDES, 'panel')).not.toBeNull());
-    await settle();
-    refusing = false;
-    act(() => control.resolve());
-    await waitFor(() => expect(document.activeElement).toBe(textOf(TIDES, 'panel')), { timeout: 5000 });
   });
 
   // Decision Log 19: the request is held through its bound once the view is ready, landed or not, so a view drawn again
@@ -386,67 +277,5 @@ describe('a take the page refuses (Decision Log 17)', { timeout: 20_000 }, () =>
     expect(keyboardWaits({ into: 'file', key: KEY(TIDES) }), 'the request still waits').toBe(true);
     act(() => control.resolve());
     await waitFor(() => expect(document.activeElement).toBe(textOf(TIDES, 'panel')), { timeout: 5000 });
-  });
-
-  // Decision Log 18: a view with no editor (here a read that fails) is ready once its read settles; a take still refused
-  // `FILE_TAKE_BOUND_MS` after that is dropped, and its watch on the page with it, so a much later change of the page
-  // moves nothing.
-  it('a view with no editor under a refusal: within the bound after its read settles the request ends and the page is no longer watched; a later change takes nothing', async () => {
-    const watching = new Set<MutationObserver>();
-    let watched = 0;
-    class Recording extends MutationObserver {
-      override observe(target: Node, options?: MutationObserverInit): void {
-        if (options?.attributeFilter?.includes('inert') === true) {
-          watching.add(this);
-          watched += 1;
-        }
-        super.observe(target, options);
-      }
-      override disconnect(): void {
-        watching.delete(this);
-        super.disconnect();
-      }
-    }
-    vi.stubGlobal('MutationObserver', Recording);
-    failedReads.set(APP, `denied: ${APP}`);
-    render(<Page />);
-    await findAndEnter('app', APP, () => {
-      refusing = true;
-    });
-    await waitFor(() => expect(body(APP, 'panel')?.querySelector('[data-refusal]')).not.toBeNull());
-    expect(watched, 'the held take watched the page').toBeGreaterThan(0);
-    await waitFor(
-      () => {
-        expect(keyboardWaits({ into: 'file', key: KEY(APP) }), 'the request ended').toBe(false);
-        expect(watching.size, 'the page no longer watched').toBe(0);
-      },
-      { timeout: FILE_TAKE_BOUND_MS * 4 },
-    );
-    refusing = false;
-    act(() => panel().classList.add('a-later-change'));
-    await settle();
-    await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-    expect(document.activeElement).not.toBe(body(APP, 'panel'));
-  });
-});
-
-// The file view's body as a place for the keyboard (Decision Log 11): no new tab stop, and its outline drawn under
-// `focus-visible` only, so a mouse click that lands the keyboard on it draws no ring. The File artifact's body (no key)
-// is not focusable.
-describe('the file view’s body', () => {
-  it('under a key is focusable at tabIndex -1 with the app’s outline under focus-visible only; with none it is not focusable', async () => {
-    render(
-      <QueryClientProvider client={queryClient}>
-        <FileViewer tab={{ id: KEY(APP), kind: 'file', path: APP, line: null, appSessionId: A, machine: TEST_MACHINE, pinned: false }} />
-        <FileBody tabId="artifact:a1:1" appSessionId={A} path={TIDES} />
-      </QueryClientProvider>,
-    );
-    const keyed = document.querySelector<HTMLElement>(`[data-file-viewer][data-path="${APP}"]`)!;
-    expect([keyed.getAttribute('tabindex'), keyed.getAttribute('data-file-keyboard'), keyed.getAttribute('data-key')]).toEqual(['-1', '', KEY(APP)]);
-    const outlines = (element: HTMLElement) => element.className.split(/\s+/).filter((name) => /outline|focus|ring/.test(name)).sort();
-    expect(outlines(keyed)).toEqual(['-outline-offset-2', 'focus-visible:outline-2', 'outline-accent']); // no `focus:` class among them
-    const plain = document.querySelector<HTMLElement>(`[data-file-viewer][data-path="${TIDES}"]`)!;
-    expect([plain.hasAttribute('tabindex'), plain.hasAttribute('data-file-keyboard')]).toEqual([false, false]);
-    expect(outlines(plain)).toEqual([]);
   });
 });

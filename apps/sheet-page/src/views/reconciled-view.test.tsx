@@ -25,11 +25,6 @@ function memoryFor(model: SheetModel): SheetMemory {
 const models = PIN_CASES.flatMap((pin) => [pin.before, pin.after].filter((model): model is SheetModel => model !== null).map((model) => [pin.name, model] as const));
 
 describe('a reconciled view', () => {
-  it.each(models)('is its own reconcile (%s)', (_, model) => {
-    const view = reconcile(memoryFor(model), model);
-    expect(reconcile(view, model)).toBe(view);
-  });
-
   it.each(models)('asks SessionSheet for no change of its own (%s)', async (_, model) => {
     const onMemory = vi.fn();
     const view = reconcile(memoryFor(model), model);

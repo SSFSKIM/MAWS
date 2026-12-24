@@ -100,8 +100,3 @@ export function encodeFrame(frame: Frame): Uint8Array {
   }
   return encoding.toUint8Array(encoder);
 }
-
-// A content frame is one the host acknowledges: it may carry document state.
-export const isContent = (frame: Frame): boolean => frame.type === 'step2' || frame.type === 'update';
-// Frames only the host may send; the host refuses one from a replica and closes that connection.
-export const isHostOnly = (frame: Frame): boolean => frame.type === 'ack' || frame.type === 'restored' || frame.type === 'provisional';

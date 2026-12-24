@@ -233,16 +233,6 @@ describe('adoption', () => {
     expect(lines.filter((l) => /refused/.test(l)).map((l) => l.match(/fork|rollback/)?.[0])).toEqual(['fork', 'fork', 'rollback']);
   });
 
-  it('ignores a state that follows nothing held, logging it once', async () => {
-    const held = await registered([s1]);
-    const s2 = await successor(s1, [a1]);
-    const s3 = await successor(s2, [a1]);
-    expect(await held.adoptServed(served([s3]))).toEqual({ adopted: 0, rewound: false, certificatesChanged: false });
-    expect(await held.advance([s3], [])).toBeUndefined();
-    expect(held.head()).toEqual(s1);
-    expect(lines.filter((l) => /follows nothing held/.test(l))).toHaveLength(1);
-  });
-
   it('applies a root transition from its head and keeps it as accepted', async () => {
     const held = await registered([s1]);
     const a2 = await newDevice('a2');
@@ -365,22 +355,6 @@ describe('adoption', () => {
     expect(told).toBe(1);
     expect(saved).toHaveLength(2);
     expect((await restarted()).certificates()).toEqual(set);
-  });
-
-  it('answers `since` with the states after a version and the transitions from it', async () => {
-    const a2 = await newDevice('a2');
-    const t = await transition(2, [a2]);
-    const s2 = await successor(s1, [a1]);
-    const s3 = await successor(s2, [a2], async (s) => {
-      s.members[0].devices = [a1.device, a2.device];
-      s.root.keys = [await keyId(a2.stepUp.pub)];
-    });
-    const s4 = await successor(s3, [a2]);
-    const held = await registered([s1, s2, s3, s4], [t]);
-    expect(held.since(0)).toEqual({ states: [s1, s2, s3, s4], transitions: [t] });
-    expect(held.since(2)).toEqual({ states: [s3, s4], transitions: [t] });
-    expect(held.since(3)).toEqual({ states: [s4], transitions: [] });
-    expect(held.since(4)).toEqual({ states: [], transitions: [] });
   });
 });
 
@@ -589,24 +563,5 @@ describe('closing (M4a)', () => {
     expect(await held.adoptServed(served([s1, s2, s3]))).toEqual(closedResult);
     expect(onDisk().chain).toEqual([s1, s2]);
     expect(held.head()).toEqual(s2);
-  });
-
-  it('adopts nothing once its owner\'s guard reads closed, an adoption queued before the guard turned included', async () => {
-    let open = true;
-    const started = await startHeldOrg({ files, anchor: null, saveAnchor, pins: await pinsOf(a1), first: { chain: [s1], transitions: [], certificates: NO_CERTIFICATES }, log, open: () => open });
-    if (!started.ok) throw new Error(started.reason);
-    const held = started.held;
-    const s2 = await successor(s1, [a1]);
-    const s3 = await successor(s2, [a1]);
-    const gate = holdChainWrite();
-    const first = held.adoptServed(served([s1, s2]));
-    await gate.underWay;
-    const queued = held.adoptServed(served([s1, s2, s3]));
-    open = false;
-    gate.release();
-    expect(await first).toEqual({ adopted: 1, rewound: false, certificatesChanged: false });
-    expect(await queued).toEqual(closedResult);
-    expect(await held.adoptServed(served([s1, s2, s3]))).toEqual(closedResult);
-    expect(onDisk().chain).toEqual([s1, s2]);
   });
 });

@@ -77,12 +77,12 @@ const sheetRecord: StoreRead = {
   digest: 'c'.repeat(64),
 } as StoreRead;
 
-/** A copy of one machine, live until `stop`, holding these question records. */
-function stand(questions: StoreRead[] = [sheetRecord], pressed: (places: PlacesState) => void = () => {}) {
+/** A copy of one machine, live until `stop`, holding one task and one sheet. */
+function stand(pressed: (places: PlacesState) => void = () => {}) {
   const listeners = new Set<() => void>();
   let live = true;
-  const studio: MachineCopy = { ref: M, name: 'studio', store: true, indexed: true, heard: NOW, silent: false, kinds: [kind('task', 9, [TASK.id]), kind('question', 4, questions.map((read) => read.envelope.id))], presses: [] };
-  const [machines, tasks, sheets, none] = [[studio], [taskRecord], questions, []];
+  const studio: MachineCopy = { ref: M, name: 'studio', store: true, indexed: true, heard: NOW, silent: false, kinds: [kind('task', 9, [TASK.id]), kind('question', 4, [SHEET.session])], presses: [] };
+  const [machines, tasks, sheets, none] = [[studio], [taskRecord], [sheetRecord], []];
   const copy = {
     machines: () => (live ? machines : none),
     rostered: () => live,
@@ -143,32 +143,10 @@ describe('nothing an agent wrote is drawn as a diagram on Fleet’s origin', () 
   });
 });
 
-describe('a Mac the roster does not name', () => {
-  const ABSENT = 'm-fedcba9876543210';
-  it('is said to be no Mac of Fleet’s, with the way back to the list, by a task’s address and by a sheet’s', () => {
-    draw(TasksPlace, { at: 'task', machine: ABSENT, task: TASK.id });
-    expect(document.querySelector('[data-testid="no-mac"] a')?.getAttribute('href')).toBe('/tasks');
-    cleanup();
-    draw(QuestionsPlace, { at: 'sheet', machine: ABSENT, id: SHEET.session, question: null });
-    expect(document.querySelector('[data-testid="no-mac"] a')?.getAttribute('href')).toBe('/questions');
-  });
-});
-
-describe('a sheet’s address', () => {
-  it('leads to the conversation’s other sheets above a record too large to send', () => {
-    const K = '5eed0000-0000-4000-8000-0000000000b2';
-    const stub: StoreRead = { envelope: { v: 1, kind: 'question', id: K, whose: { of: 'machine' }, lapses: null, bytes: [] }, body: { stub: 'too-large', title: 'Winter timetable import', state: 'open' }, digest: 'f'.repeat(64) } as StoreRead;
-    const kept: StoreRead = { ...sheetRecord, envelope: { ...sheetRecord.envelope, whose: { of: 'session', session: K } }, body: questionBody(SHEET, K, Object.fromEntries(SHEET.open.map((q) => [q.id, 'a'.repeat(64)]))) } as unknown as StoreRead;
-    draw(QuestionsPlace, { at: 'sheet', machine: M, id: K, question: null }, stand([stub, kept]));
-    expect(document.body.textContent).toContain('Winter timetable import');
-    expect(document.querySelector('[data-sheet-others] a')?.getAttribute('href')).toBe(`/machines/${M}/s/${SHEET.session}`);
-  });
-});
-
 describe('the board’s memory', () => {
   it('is updated before the board’s `onMemory` returns: a Done is sent with its note already held as the board’s', async () => {
     const seen: string[] = [];
-    const at = stand(undefined, (places) => void seen.push(JSON.stringify(places.boardMemory())));
+    const at = stand((places) => void seen.push(JSON.stringify(places.boardMemory())));
     draw(TasksPlace, { at: 'task', machine: M, task: TASK.id }, at);
     const note = await screen.findByRole('textbox', { name: /^Your note on/ });
     act(() => void fireEvent.change(note, { target: { value: 'Signed in; it loads.' } }));

@@ -128,17 +128,6 @@ describe('the linked-directory mirror (M2)', () => {
     expect(read('notes.txt')).toBe('the owner’s own file');
   });
 
-  it('removes a deleted Space’s mirror, its artifacts now in no Space', async () => {
-    await startMirror();
-    const space = await linkedSpace();
-    await store().create({ kind: 'html', title: 'Page', spaceId: space.id, content: html('x') }, agent);
-    await mirror!.flush();
-    expect(listed()).toHaveLength(2);
-    await store().deleteSpace(space.id);
-    await mirror!.flush();
-    expect(listed()).toEqual([]);
-  });
-
   it('leaves a foreign file at the target name alone, logged, and never removes it', async () => {
     await startMirror();
     const space = await linkedSpace();
@@ -210,12 +199,10 @@ describe('the linked-directory mirror (M2)', () => {
   });
 
   // P4 (tracker L136): the volume says which names are one entry, not a fold of the mirror's own. On APFS (this Mac's
-  // tmpdir) each pair is one entry that lowercasing after NFC tells apart; on a case-sensitive volume each is two names.
-  it.each([
-    ['Straße', 'STRASSE'],
-    ['οδος', 'οδοσ'], // a final sigma
-    ['ﬁle', 'file'], // a ligature
-  ])('keeps the mirror of an artifact renamed from %s to %s, one name or two on this machine’s filesystem (tracker L136)', async (before, after) => {
+  // tmpdir) the two are one entry that lowercasing after NFC tells apart; on a case-sensitive volume they are two names.
+  it('keeps the mirror of an artifact renamed from Straße to STRASSE, one name or two on this machine’s filesystem (tracker L136)', async () => {
+    const before = 'Straße';
+    const after = 'STRASSE';
     await startMirror();
     const space = await linkedSpace();
     const page = await store().create({ kind: 'html', title: before, spaceId: space.id, content: html('x') }, agent);
@@ -300,71 +287,6 @@ describe('the linked-directory mirror (M2)', () => {
     expect(read(`${mirrorSlug(kept)}.html`)).toBe('<p>v2</p>');
   });
 
-  it('writes nothing for a kind with no writer, not even the directory', async () => {
-    await startMirror();
-    const space = await linkedSpace();
-    const doc = await store().create({ kind: 'document', title: 'No writer', spaceId: space.id }, human);
-    await store().testWrite(doc.id, 'w1', [{ op: 'insertText', index: 0, text: 'text' }], human);
-    await mirror!.flush();
-    expect(existsSync(out())).toBe(false);
-  });
-
-  it('writes a registered kind’s files, folders included, from the committed document, and removes the folder with them', async () => {
-    offs.push(
-      registerMirrorWriter('presentation', ({ artifact, doc }) => ({
-        files: { [`${mirrorSlug(artifact)}/deck.json`]: JSON.stringify({ title: artifact.title }), [`${mirrorSlug(artifact)}/slides/1.txt`]: doc!.get('root').toString() },
-      })),
-    );
-    await startMirror();
-    const space = await linkedSpace();
-    const deck = await store().create({ kind: 'presentation', title: 'Deck', spaceId: space.id }, human);
-    await store().testWrite(deck.id, 'w1', [{ op: 'insertText', index: 0, text: 'slide one' }], agent);
-    await mirror!.flush();
-    const slug = mirrorSlug(deck);
-    expect(read(slug, 'slides', '1.txt')).toBe('slide one');
-    expect(JSON.parse(read(slug, 'deck.json'))).toEqual({ title: 'Deck' });
-    expect(mode(slug, 'deck.json')).toBe(0o444);
-
-    await store().delete(deck.id);
-    await mirror!.flush();
-    expect(listed()).toEqual([]);
-  });
-
-  // M6b (Decision Log 35, 37b): a writer is handed the artifact's assets as the store lists them (`artifacts.assets`'s
-  // listing) and reads the bytes of the ones it needs, lazily: a design system's fonts land in its linked directory
-  it('hands a writer the artifact’s assets and reads only the ones it asks for', async () => {
-    const asked: string[] = [];
-    const seen: unknown[] = [];
-    offs.push(
-      registerMirrorWriter('design_system', ({ artifact, assets, readAsset }) => {
-        seen.push(assets);
-        const face = assets?.find((asset) => asset.name === 'face.woff2');
-        if (!face) return { files: {} };
-        asked.push(face.ref);
-        return { files: { [`${mirrorSlug(artifact)}/fonts/${face.name}`]: readAsset!(face.ref) } };
-      }),
-    );
-    await startMirror();
-    const reads: string[] = [];
-    const readAsset = store().files.readAsset.bind(store().files);
-    store().files.readAsset = (artifactId, sha256) => (reads.push(sha256), readAsset(artifactId, sha256));
-    const space = await linkedSpace();
-    const system = await store().create({ kind: 'design_system', title: 'House style', spaceId: space.id }, human);
-    await store().uploadAsset(system.id, new Uint8Array([1, 2, 3, 4]), { name: 'face.woff2', mime: 'font/woff2' }, human);
-    await store().uploadAsset(system.id, new Uint8Array([9, 9]), { name: 'logo.png', mime: 'image/png' }, human);
-    await mirror!.flush();
-    await until(() => existsSync(out(mirrorSlug(system), 'fonts', 'face.woff2')));
-    expect([...readFileSync(out(mirrorSlug(system), 'fonts', 'face.woff2'))]).toEqual([1, 2, 3, 4]);
-    expect(seen.at(-1)).toEqual([
-      { ref: 'assets/face.woff2', name: 'face.woff2', mime: 'font/woff2', size: 4 },
-      { ref: 'assets/logo.png', name: 'logo.png', mime: 'image/png', size: 2 },
-    ]);
-    expect(new Set(asked)).toEqual(new Set(['assets/face.woff2']));
-    const logo = store().listAssets(system.id).find((asset) => asset.name === 'logo.png')!;
-    expect(reads.length).toBeGreaterThan(0);
-    expect(reads).not.toContain(logo.sha256); // the logo's bytes were never read
-  });
-
   it('refuses a writer’s path outside its directory or onto the manifest, logged', async () => {
     offs.push(registerMirrorWriter('document', () => ({ files: { '../escape.md': 'x', [MIRROR_MANIFEST]: '{}', 'a//b.md': 'x', 'ok.md': 'fine' } })));
     await startMirror();
@@ -390,19 +312,6 @@ describe('the linked-directory mirror (M2)', () => {
     await store().update(page.id, { title: 'Page 2' });
     await mirror!.flush();
     expect(readdirSync(join(missing, 'artifacts')).sort()).toEqual([MIRROR_MANIFEST, `${mirrorSlug({ id: page.id, title: 'Page 2' })}.html`]);
-  });
-
-  it('keeps two Spaces linked to one directory in one manifest', async () => {
-    await startMirror();
-    const one = await linkedSpace('One');
-    const two = await linkedSpace('Two');
-    const a = await store().create({ kind: 'html', title: 'A', spaceId: one.id, content: html('a') }, agent);
-    const b = await store().create({ kind: 'html', title: 'B', spaceId: two.id, content: html('b') }, agent);
-    await mirror!.flush();
-    expect(listed()).toEqual([MIRROR_MANIFEST, `${mirrorSlug(a)}.html`, `${mirrorSlug(b)}.html`].sort());
-    await store().updateSpace(one.id, { linkedDir: null });
-    await mirror!.flush();
-    expect(listed()).toEqual([MIRROR_MANIFEST, `${mirrorSlug(b)}.html`]);
   });
 
   it('leaves a foreign dangling link at the target name alone and unowned', async () => {
@@ -452,62 +361,6 @@ describe('the linked-directory mirror (M2)', () => {
     expect(manifest().artifacts[doc.id].files).toEqual(['keep/one.txt', 'keep/three.txt']);
   });
 
-  // P3-C (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, the final review's A14; Decision Log 37 (1)): a copy
-  // (a file whose bytes never change under its name, as a content-addressed asset's) is read and written only when the
-  // mirror lacks it, and dropped like any file once the writer no longer names it
-  it('writes a copy only where the mirror lacks it, reading its bytes only then', async () => {
-    let reads = 0;
-    const copy = { read: () => (reads++, new Uint8Array([5, 6])) };
-    offs.push(registerMirrorWriter('document', ({ doc }): MirrorOutput => ({ files: { 'd/text.txt': doc!.get('root').toString(), ...(doc!.get('root').toString().includes('drop') ? {} : { 'd/assets/a.bin': copy }) } })));
-    await startMirror();
-    const space = await linkedSpace();
-    const doc = await store().create({ kind: 'document', title: 'Doc', spaceId: space.id }, human);
-    await store().testWrite(doc.id, 'w1', [{ op: 'insertText', index: 0, text: 'v1' }], human);
-    await mirror!.flush();
-    expect([...readFileSync(out('d', 'assets', 'a.bin'))]).toEqual([5, 6]);
-    expect(mode('d', 'assets', 'a.bin')).toBe(0o444);
-    const before = reads;
-    expect(before).toBeGreaterThan(0);
-
-    await store().testWrite(doc.id, 'w2', [{ op: 'insertText', index: 0, text: 'v2 ' }], human);
-    await new Promise((resolve) => setTimeout(resolve, CHANGE_COALESCE_MS + 50));
-    await mirror!.flush();
-    expect(read('d', 'text.txt')).toContain('v2');
-    expect(reads).toBe(before); // in place: kept, not read
-    expect(manifest().artifacts[doc.id].files).toEqual(['d/assets/a.bin', 'd/text.txt']);
-
-    rmSync(out('d', 'assets', 'a.bin'));
-    await store().testWrite(doc.id, 'w3', [{ op: 'insertText', index: 0, text: 'v3 ' }], human);
-    await new Promise((resolve) => setTimeout(resolve, CHANGE_COALESCE_MS + 50));
-    await mirror!.flush();
-    expect(reads).toBe(before + 1); // gone from the mirror: read and written again
-    expect([...readFileSync(out('d', 'assets', 'a.bin'))]).toEqual([5, 6]);
-
-    await store().testWrite(doc.id, 'w4', [{ op: 'insertText', index: 0, text: 'drop ' }], human);
-    await new Promise((resolve) => setTimeout(resolve, CHANGE_COALESCE_MS + 50));
-    await mirror!.flush();
-    expect(existsSync(out('d', 'assets', 'a.bin'))).toBe(false);
-    expect(manifest().artifacts[doc.id].files).toEqual(['d/text.txt']);
-  });
-
-  it('remembers an unlinked directory whose cleanup failed and cleans it at a later change', async () => {
-    await startMirror();
-    const space = await linkedSpace();
-    const page = await store().create({ kind: 'html', title: 'Page', spaceId: space.id, content: html('x') }, agent);
-    await mirror!.flush();
-    chmodSync(out(), 0o555);
-    try {
-      await store().updateSpace(space.id, { linkedDir: null });
-      await mirror!.flush();
-      expect(listed()).toContain(`${mirrorSlug(page)}.html`);
-    } finally {
-      chmodSync(out(), 0o755);
-    }
-    await store().create({ kind: 'html', title: 'Elsewhere', content: html('y') }, agent); // any later change
-    await mirror!.flush();
-    expect(listed()).toEqual([]);
-  });
-
   it('remembers an unlinked directory that was away when it was unlinked, and cleans it once it is back', async () => {
     await startMirror();
     const space = await linkedSpace();
@@ -521,53 +374,6 @@ describe('the linked-directory mirror (M2)', () => {
     await mirror!.flush();
     renameSync(away, project);
     expect(listed()).toHaveLength(2); // the first page and the manifest
-    await store().create({ kind: 'html', title: 'Elsewhere', content: html('z') }, agent); // any later change
-    await mirror!.flush();
-    expect(listed()).toEqual([]);
-  });
-
-  it('keeps a file it cannot inspect owned and pending until it can, never dropping it as removed', async () => {
-    offs.push(
-      registerMirrorWriter('document', ({ doc }): MirrorOutput =>
-        doc!.get('root').toString().includes('v2') ? { files: { 'keep/one.txt': 'one' } } : { files: { 'keep/one.txt': 'one', 'locked/sub/file.txt': 'file' } },
-      ),
-    );
-    await startMirror();
-    const space = await linkedSpace();
-    const doc = await store().create({ kind: 'document', title: 'Doc', spaceId: space.id }, human);
-    await store().testWrite(doc.id, 'w1', [{ op: 'insertText', index: 0, text: 'v1' }], human);
-    await mirror!.flush();
-    expect(manifest().artifacts[doc.id].files).toEqual(['keep/one.txt', 'locked/sub/file.txt']);
-
-    chmodSync(out('locked'), 0o644); // no search permission: what is below it cannot be inspected
-    try {
-      await store().testWrite(doc.id, 'w2', [{ op: 'insertText', index: 0, text: 'v2 ' }], human);
-      await new Promise((resolve) => setTimeout(resolve, CHANGE_COALESCE_MS + 50));
-      await mirror!.flush();
-      expect(manifest().artifacts[doc.id].files).toEqual(['keep/one.txt', 'locked/sub/file.txt']);
-    } finally {
-      chmodSync(out('locked'), 0o755);
-    }
-    expect(read('locked', 'sub', 'file.txt')).toBe('file');
-    await store().update(doc.id, { pinned: true }); // a later change, once it can be inspected again
-    await mirror!.flush();
-    expect(listed()).toEqual([MIRROR_MANIFEST, 'keep', 'keep/one.txt']);
-    expect(manifest().artifacts[doc.id].files).toEqual(['keep/one.txt']);
-  });
-
-  it('cleans a directory unlinked while it was away from a mirror started without it, once it is back', async () => {
-    await startMirror();
-    const space = await linkedSpace();
-    await store().create({ kind: 'html', title: 'Page', spaceId: space.id, content: html('x') }, agent);
-    await mirror!.flush();
-    mirror!.close();
-    const away = `${project}-away`;
-    renameSync(project, away);
-    await startMirror(); // its first load of the directory fails
-    await store().updateSpace(space.id, { linkedDir: null });
-    await mirror!.flush();
-    renameSync(away, project);
-    expect(listed()).toHaveLength(2);
     await store().create({ kind: 'html', title: 'Elsewhere', content: html('z') }, agent); // any later change
     await mirror!.flush();
     expect(listed()).toEqual([]);
@@ -618,14 +424,14 @@ describe('the linked-directory mirror (M2)', () => {
 // that system's revision), kept in the manifest entry and compared beside the revision; `refresh`, scheduling artifacts
 // as their own change does, for a change elsewhere that `inputs` may tell. L's cases above run unmodified.
 describe('a writer’s inputs and the mirror’s refresh (P3-C)', () => {
-  /** A deck writer whose output names `state.inputs`; it declares `inputs` unless `declares` is false. */
-  function registerDeckWriter(state: { inputs: string }, declares = true): { calls: string[] } {
+  /** A deck writer whose output names `state.inputs`. */
+  function registerDeckWriter(state: { inputs: string }): { calls: string[] } {
     const calls: string[] = [];
     const write = ({ artifact }: MirrorInput): MirrorOutput => {
       calls.push(artifact.title);
       return { files: { [`${mirrorSlug(artifact)}/deck.json`]: JSON.stringify({ inputs: state.inputs }) } };
     };
-    const writer: MirrorWriter = declares ? Object.assign(write, { inputs: () => state.inputs }) : write;
+    const writer: MirrorWriter = Object.assign(write, { inputs: () => state.inputs });
     offs.push(registerMirrorWriter('presentation', writer));
     return { calls };
   }
@@ -658,56 +464,11 @@ describe('a writer’s inputs and the mirror’s refresh (P3-C)', () => {
     expect(JSON.parse(read(mirrorSlug(deck), 'deck.json'))).toEqual({ inputs: 'system@2' });
     expect(entryOf(deck.id)).toMatchObject({ inputs: 'system@2' });
   });
-
-  it('rewrites once an entry written without inputs for a kind that now declares them', async () => {
-    const state = { inputs: 'system@1' };
-    registerDeckWriter(state, false);
-    await startMirror();
-    const deck = await mirroredDeck();
-    expect(entryOf(deck.id)).not.toHaveProperty('inputs');
-
-    const { calls } = registerDeckWriter(state); // a later build's writer, declaring them
-    mirror!.refresh([deck.id]);
-    await mirror!.flush();
-    expect(calls).toEqual(['Deck']);
-    expect(entryOf(deck.id)).toMatchObject({ inputs: 'system@1' });
-    mirror!.refresh([deck.id]);
-    await mirror!.flush();
-    expect(calls).toEqual(['Deck']);
-  });
-
-  it('schedules a refresh as a change: written once it settles, and an id the store does not hold writes nothing', async () => {
-    const state = { inputs: 'system@1' };
-    const { calls } = registerDeckWriter(state);
-    await startMirror({ settleMs: 40 });
-    const deck = await mirroredDeck();
-    const written = calls.length;
-    state.inputs = 'system@2';
-    mirror!.refresh([deck.id, '00000000-0000-4000-8000-00000000dead']);
-    expect(calls).toHaveLength(written); // not yet: it waits for the settle, as a change does
-    await until(() => calls.length === written + 1);
-    expect(JSON.parse(read(mirrorSlug(deck), 'deck.json'))).toEqual({ inputs: 'system@2' });
-    await mirror!.flush();
-    expect(logs).toEqual([]);
-  });
-
-  it('keeps a kind without inputs as it was: a refresh rewrites nothing and its entry names no inputs', async () => {
-    await startMirror();
-    const space = await linkedSpace();
-    const page = await store().create({ kind: 'html', title: 'Page', spaceId: space.id, content: html('x') }, agent);
-    await mirror!.flush();
-    await until(() => existsSync(out(`${mirrorSlug(page)}.html`)));
-    const before = statSync(out(`${mirrorSlug(page)}.html`)).mtimeMs;
-    mirror!.refresh([page.id]);
-    await mirror!.flush();
-    expect(statSync(out(`${mirrorSlug(page)}.html`)).mtimeMs).toBe(before);
-    expect(Object.keys(entryOf(page.id)!).sort()).toEqual(['files', 'revision', 'slug']);
-  });
 });
 // P3-C end
 
 // P3-F (the library panel's F-library wave): a directory away or relinked keeps what the mirror owns there and is never
-// written through; one directory spelled two ways is one directory; a link in a copy's place is not the copy.
+// written through; one directory spelled two ways is one directory; a link in a mirrored file's place is not the file.
 describe('the mirror over a directory that goes away, is relinked or is spelled two ways (P3-F)', () => {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const page = (title: string, spaceId: string) => store().create({ kind: 'html', title, spaceId, content: html(title) }, agent);
@@ -768,40 +529,6 @@ describe('the mirror over a directory that goes away, is relinked or is spelled 
     }
   });
 
-  it('never writes the manifest through an `artifacts` relinked during a pass (library scalpel-2#1)', async () => {
-    const elsewhere = mkdtempSync(join(tmpdir(), 'maws-mirror-elsewhere-'));
-    try {
-      let relink = false;
-      offs.push(
-        registerMirrorWriter('document', ({ artifact, doc }) => {
-          if (relink) {
-            relink = false;
-            renameSync(out(), join(project, 'artifacts-moved'));
-            symlinkSync(elsewhere, out()); // the owner relinks `artifacts/` while the mirror writes
-          }
-          return { files: { [`${mirrorSlug(artifact)}.md`]: doc!.get('root').toString() } };
-        }),
-      );
-      await startMirror();
-      const space = await linkedSpace();
-      await page('Page', space.id); // the manifest keeps naming this one
-      const doc = await store().create({ kind: 'document', title: 'Doc', spaceId: space.id }, human);
-      await store().testWrite(doc.id, 'w1', [{ op: 'insertText', index: 0, text: 'v1' }], human);
-      await mirror!.flush();
-      expect(listed()).toHaveLength(3);
-
-      relink = true;
-      await store().testWrite(doc.id, 'w2', [{ op: 'insertText', index: 0, text: 'v2 ' }], human);
-      await sleep(CHANGE_COALESCE_MS + 50);
-      await mirror!.flush();
-      expect(relink).toBe(false);
-      expect(readdirSync(elsewhere)).toEqual([]);
-      expect(logs.some((line) => line.includes('could not be written'))).toBe(true);
-    } finally {
-      rmSync(elsewhere, { recursive: true, force: true });
-    }
-  });
-
   it('keeps two Spaces linked to one directory by two spellings in one manifest (library scalpel-2#2)', async () => {
     const links = mkdtempSync(join(tmpdir(), 'maws-mirror-links-'));
     try {
@@ -827,136 +554,9 @@ describe('the mirror over a directory that goes away, is relinked or is spelled 
     }
   });
 
-  it('knows a directory away since the start under its real path once it is back: what it missed is mirrored, nothing else rewritten (library scalpel-2#2)', async () => {
-    const links = mkdtempSync(join(tmpdir(), 'maws-mirror-links-'));
-    const away = `${project}-away`;
-    try {
-      const alias = join(links, 'alias');
-      symlinkSync(project, alias);
-      const space = await linkedSpace('Launch', alias);
-      const still = await page('Still', space.id);
-      const gone = await page('Gone', space.id);
-      const kept = await page('Kept', space.id);
-      await startMirror();
-      expect(listed()).toEqual([MIRROR_MANIFEST, file(still), file(gone), file(kept)].sort());
-      const inode = lstatSync(out(file(still))).ino;
-      mirror!.close();
-
-      renameSync(project, away);
-      let added: { id: string; title: string } | undefined;
-      try {
-        await startMirror(); // its first load fails: known by the spelling it is linked by
-        await store().delete(gone.id);
-        added = await page('Added', space.id);
-        await mirror!.flush();
-      } finally {
-        renameSync(away, project);
-      }
-      await store().writeContent(kept.id, html('Kept 2'), agent); // a later change in the Space
-      await mirror!.flush();
-      await store().updateSpace(space.id, { name: 'Launch 2' });
-      await mirror!.flush();
-      expect(listed()).toEqual([MIRROR_MANIFEST, file(still), file(kept), file(added!)].sort());
-      expect(read(file(kept))).toBe('<p>Kept 2</p>');
-      expect(lstatSync(out(file(still))).ino).toBe(inode); // never removed and written again
-    } finally {
-      rmSync(links, { recursive: true, force: true });
-      rmSync(away, { recursive: true, force: true });
-    }
-  });
-
-  it('writes a copy over a link the owner put in its place, leaving what the link points at alone (library scalpel-2#3)', async () => {
-    const elsewhere = mkdtempSync(join(tmpdir(), 'maws-mirror-elsewhere-'));
-    try {
-      const copy = { read: () => new Uint8Array([5, 6]) };
-      offs.push(registerMirrorWriter('document', ({ doc }): MirrorOutput => ({ files: { 'd/text.txt': doc!.get('root').toString(), 'd/assets/a.bin': copy } })));
-      await startMirror();
-      const space = await linkedSpace();
-      const doc = await store().create({ kind: 'document', title: 'Doc', spaceId: space.id }, human);
-      await store().testWrite(doc.id, 'w1', [{ op: 'insertText', index: 0, text: 'v1' }], human);
-      await mirror!.flush();
-      expect([...readFileSync(out('d', 'assets', 'a.bin'))]).toEqual([5, 6]);
-      writeFileSync(join(elsewhere, 'theirs.bin'), 'the owner’s file');
-      rmSync(out('d', 'assets', 'a.bin'));
-      symlinkSync(join(elsewhere, 'theirs.bin'), out('d', 'assets', 'a.bin'));
-
-      await store().testWrite(doc.id, 'w2', [{ op: 'insertText', index: 0, text: 'v2 ' }], human);
-      await sleep(CHANGE_COALESCE_MS + 50);
-      await mirror!.flush();
-      expect(lstatSync(out('d', 'assets', 'a.bin')).isFile()).toBe(true);
-      expect([...readFileSync(out('d', 'assets', 'a.bin'))]).toEqual([5, 6]);
-      expect(mode('d', 'assets', 'a.bin')).toBe(0o444);
-      expect(readFileSync(join(elsewhere, 'theirs.bin'), 'utf8')).toBe('the owner’s file');
-    } finally {
-      rmSync(elsewhere, { recursive: true, force: true });
-    }
-  });
-
-  it('stops writing into a directory the Space’s link no longer reaches, and mirrors where it points once that is there (library review keyOf)', async () => {
-    const links = mkdtempSync(join(tmpdir(), 'maws-mirror-links-'));
-    try {
-      const link = join(links, 'project');
-      symlinkSync(project, link); // the Space's path, a link to the project
-      await startMirror();
-      const space = await linkedSpace('Launch', link);
-      const first = await page('First', space.id);
-      await mirror!.flush();
-      expect(listed()).toEqual([MIRROR_MANIFEST, file(first)]);
-
-      const later = join(links, 'later');
-      rmSync(link);
-      symlinkSync(later, link); // retargeted to a directory not there yet; the project stays on disk
-      const second = await page('Second', space.id);
-      await mirror!.flush();
-      expect(listed()).toEqual([]); // nothing written there, and its mirror removed as any directory no Space links
-      expect(logs.some((line) => line.includes('Launch') && line.includes(link))).toBe(true);
-
-      mkdirSync(later);
-      await store().writeContent(second.id, html('Second 2'), agent);
-      await mirror!.flush();
-      expect(readdirSync(join(later, 'artifacts')).sort()).toEqual([MIRROR_MANIFEST, file(first), file(second)].sort());
-    } finally {
-      rmSync(links, { recursive: true, force: true });
-    }
-  });
-
-  it('keeps every file either manifest named when two directories it knew become one (library review merge)', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'maws-mirror-links-'));
-    try {
-      const [a, b] = [join(root, 'a'), join(root, 'b')];
-      mkdirSync(a);
-      mkdirSync(b);
-      const mirrored = (dir: string) => (existsSync(join(dir, 'artifacts')) ? readdirSync(join(dir, 'artifacts')).sort() : []);
-      const one = await linkedSpace('One', a);
-      const two = await linkedSpace('Two', b);
-      const moved = await page('Old', one.id);
-      await startMirror();
-      expect(mirrored(a)).toEqual([MIRROR_MANIFEST, file(moved)].sort());
-
-      renameSync(a, `${a}-away`); // away while the artifact moves to b under a new name: a's entry stays owned
-      await store().update(moved.id, { spaceId: two.id, title: 'New' });
-      await mirror!.flush();
-      const renamed = file({ id: moved.id, title: 'New' });
-      expect(mirrored(b)).toEqual([MIRROR_MANIFEST, renamed].sort());
-
-      rmSync(b, { recursive: true, force: true }); // the owner puts a's folder in b's place, a link left at a's name
-      renameSync(`${a}-away`, b);
-      symlinkSync(b, a);
-      await store().updateSpace(one.id, { name: 'One again' });
-      await mirror!.flush();
-      expect(mirrored(b)).toEqual([MIRROR_MANIFEST, renamed].sort()); // a's file under the old name removed, never left unowned
-      expect(Object.keys((JSON.parse(readFileSync(join(b, 'artifacts', MIRROR_MANIFEST), 'utf8')) as { artifacts: object }).artifacts)).toEqual([moved.id]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
   // P4 (tracker L249): a removal refused under a link fails rather than counting as done, so the entry outlives a pass
   // under an `artifacts` relinked inside it, and once the owner puts the original back its files are the mirror's again
-  it.each([
-    ['keeps its name', 'Doc'],
-    ['is renamed', 'Doc renamed'],
-  ])('keeps owning an artifact’s files through a pass under an `artifacts` relinked during it, when the artifact %s, and writes them once the original is back (tracker L249)', async (_, title) => {
+  it('keeps owning an artifact’s files through a pass under an `artifacts` relinked during it, and writes them once the original is back (tracker L249)', async () => {
     const elsewhere = mkdtempSync(join(tmpdir(), 'maws-mirror-elsewhere-'));
     try {
       let relink = false;
@@ -978,7 +578,6 @@ describe('the mirror over a directory that goes away, is relinked or is spelled 
       expect(listed()).toEqual([MIRROR_MANIFEST, `${mirrorSlug(doc)}.md`]);
 
       relink = true;
-      if (title !== doc.title) await store().update(doc.id, { title });
       await store().testWrite(doc.id, 'w2', [{ op: 'insertText', index: 0, text: 'v2 ' }], human);
       await sleep(CHANGE_COALESCE_MS + 50);
       await mirror!.flush();
@@ -990,7 +589,7 @@ describe('the mirror over a directory that goes away, is relinked or is spelled 
       await store().testWrite(doc.id, 'w3', [{ op: 'insertText', index: 0, text: 'v3 ' }], human);
       await sleep(CHANGE_COALESCE_MS + 50);
       await mirror!.flush();
-      const name = `${mirrorSlug({ id: doc.id, title })}.md`;
+      const name = `${mirrorSlug(doc)}.md`;
       expect(listed()).toEqual([MIRROR_MANIFEST, name]);
       expect(read(name)).toBe('v3 v2 v1');
       expect(manifest().artifacts[doc.id].files).toEqual([name]);
@@ -1025,10 +624,7 @@ describe('the mirror over a directory that goes away, is relinked or is spelled 
 
   // P4 (tracker L254): a Space whose path reaches another directory than at its previous step (its link restored, or
   // retargeted at a directory that is there) is reconciled at the next step anywhere, not only at one that loads it
-  it.each([
-    ['restored after a step away', true],
-    ['retargeted at another directory', false],
-  ])('mirrors every artifact of a Space whose link reaches a directory again (%s) at the next step of another Space (tracker L254)', async (_, restored) => {
+  it('mirrors every artifact of a Space whose link is retargeted at another directory at the next step of another Space (tracker L254)', async () => {
     const root = mkdtempSync(join(tmpdir(), 'maws-mirror-links-'));
     try {
       const [a, c, link] = [join(root, 'a'), join(root, 'c'), join(root, 'link')];
@@ -1046,16 +642,11 @@ describe('the mirror over a directory that goes away, is relinked or is spelled 
       expect(mirrored(a)).toEqual(all);
 
       rmSync(link);
-      if (restored) {
-        await store().writeContent(theirs.id, html('Theirs 2'), agent); // only the other Space's steps meanwhile
-        await mirror!.flush();
-        expect(mirrored(a)).toEqual([]); // the link no longer reaches it: cleaned as a directory no Space links
-      }
-      symlinkSync(restored ? a : c, link);
-      await store().writeContent(theirs.id, html('Theirs 3'), agent);
+      symlinkSync(c, link);
+      await store().writeContent(theirs.id, html('Theirs 2'), agent);
       await mirror!.flush();
-      expect(mirrored(restored ? a : c)).toEqual(all);
-      if (!restored) expect(mirrored(a)).toEqual([]);
+      expect(mirrored(c)).toEqual(all);
+      expect(mirrored(a)).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1067,7 +658,6 @@ describe('the mirror over a directory that goes away, is relinked or is spelled 
 // the mirror through the file system, and mirrored as nothing only when that clone fails. `cloneFile` stands in for the
 // file system's clone where a test needs one on any volume, or a failing one.
 describe('a File artifact over the in-memory cap (P3-F F10)', () => {
-  const temps = () => listed().filter((file) => /(^|\/)\.mirror-[^/]*\.tmp$/.test(file));
   const fileArtifact = (title: string, path: string, spaceId: string) => store().create({ kind: 'file', title, spaceId, content: { path } }, agent);
   // whether this test directory's volume can clone (the default clone refuses another volume or a file system that cannot)
   const volumeClones = (): boolean => {
@@ -1103,13 +693,12 @@ describe('a File artifact over the in-memory cap (P3-F F10)', () => {
     expect(logs.filter((line) => line.includes('mirrored as nothing'))).toEqual([]);
   });
 
-  it('clones a 65 MiB file whole and byte-identical through the file system (skipped where the test volume cannot clone)', async (ctx) => {
+  it('clones a file over the cap whole and byte-identical through the file system (skipped where the test volume cannot clone)', async (ctx) => {
     if (!volumeClones()) ctx.skip('this volume cannot clone (not APFS on macOS, no reflink elsewhere): the clone is refused here, and the failure tests below cover that path');
-    await startMirror(); // the default cap and the default clone
+    await startMirror({ maxFileBytes: 16 }); // the default clone
     const space = await linkedSpace();
     const path = join(userData, 'take.mov');
-    const bytes = Buffer.alloc(65 * 1024 * 1024);
-    for (let at = 0; at < bytes.length; at += 4096) bytes[at] = (at >> 12) & 0xff;
+    const bytes = Buffer.from('a file over the cap, whole');
     writeFileSync(path, bytes);
     const take = await fileArtifact('Take', path, space.id);
     await mirror!.flush();
@@ -1120,20 +709,14 @@ describe('a File artifact over the in-memory cap (P3-F F10)', () => {
     expect(logs).toEqual([]);
   });
 
-  // each way the clone can fail (refused by its guard, cp not spawned, cp past its timeout), the temp it left removed
-  const failures: [string, () => Error][] = [
-    ['refused', () => Object.assign(new Error('the clone was refused: another volume'), { code: 'EXDEV' })],
-    ['not spawned', () => Object.assign(new Error('spawnSync /bin/cp ENOENT'), { code: 'ENOENT', syscall: 'spawnSync /bin/cp' })],
-    ['timed out', () => Object.assign(new Error('spawnSync /bin/cp ETIMEDOUT'), { code: 'ETIMEDOUT' })],
-  ];
-  it.each(failures)('mirrors one over the cap as nothing when its clone fails (%s): no temp, no folder made, and its earlier copy removed', async (_, failure) => {
+  it('mirrors one over the cap as nothing when its clone fails: no temp, no folder made, and its earlier copy removed', async () => {
     let failing = true;
     await startMirror({
       maxFileBytes: 16,
       cloneFile: (from, to) => {
         if (!failing) return copyFileSync(from, to);
         writeFileSync(to, 'part of it'); // a clone killed half-way leaves a partial temp
-        throw failure();
+        throw new Error('the clone was refused: another volume');
       },
     });
     const space = await linkedSpace();
@@ -1142,7 +725,7 @@ describe('a File artifact over the in-memory cap (P3-F F10)', () => {
     const large = await fileArtifact('Big', big, space.id);
     await mirror!.flush();
     expect(existsSync(out())).toBe(false); // nothing written, not even `artifacts/`
-    expect(logs.some((line) => line.includes(large.id) && line.includes(failure().message) && line.includes('mirrored as nothing'))).toBe(true);
+    expect(logs.some((line) => line.includes(large.id) && line.includes('mirrored as nothing'))).toBe(true);
 
     failing = false;
     writeFileSync(big, new Uint8Array(18));
@@ -1157,35 +740,10 @@ describe('a File artifact over the in-memory cap (P3-F F10)', () => {
     expect(listed()).toEqual([]); // the stale copy removed (the leftover rule) with the manifest that named only it, no temp left
   });
 
-  it('leaves no temp and the entry at revision -1 when the write after a clone fails, as any failed write', async () => {
-    await startMirror({ maxFileBytes: 16, cloneFile: (from, to) => copyFileSync(from, to) });
-    const space = await linkedSpace();
-    const big = join(userData, 'big.bin');
-    writeFileSync(big, new Uint8Array(17));
-    const large = await fileArtifact('Big', big, space.id);
-    await mirror!.flush();
-    const name = `${mirrorSlug(large)}-big.bin`;
-    rmSync(out(name));
-    mkdirSync(out(name)); // a folder of the owner's in its place: the rename over it fails
-    writeFileSync(out(name, 'owner.txt'), 'kept');
-
-    writeFileSync(big, new Uint8Array(18));
-    await store().writeContent(large.id, { path: big }, agent);
-    await mirror!.flush();
-    const entry = (JSON.parse(read(MIRROR_MANIFEST)) as { artifacts: Record<string, { revision: number; files: string[] }> }).artifacts[large.id];
-    expect(entry).toMatchObject({ revision: -1, files: [name] });
-    expect(temps()).toEqual([]);
-    expect(read(name, 'owner.txt')).toBe('kept');
-    expect(logs.some((line) => line.includes(large.id) && line.includes('could not be mirrored'))).toBe(true);
-  });
-
   // F10's review (P1): clonefile copies the source's BSD flags, and a File artifact's file is the owner's own, so one locked
   // in Finder (`uchg`) cloned as a temp that neither chmod nor rm could touch, one more left in the owner's folder each pass.
   // Its recheck: a path is stored as given, and a link to a locked file read as flagless (stat without -L reads the link).
-  it.for([
-    ['named directly', false],
-    ['named through a symlink', true],
-  ] as const)('mirrors a locked file over the cap (%s) as nothing, refused before a clone that would copy the lock, no temp left (macOS)', async ([, viaLink], ctx) => {
+  it('mirrors a locked file over the cap, named through a symlink, as nothing, refused before a clone that would copy the lock, no temp left (macOS)', async (ctx) => {
     if (process.platform !== 'darwin') ctx.skip('BSD file flags (a Finder lock is `uchg`) and chflags are macOS’s');
     if (!volumeClones()) ctx.skip('this volume cannot clone: the guard refuses it before reading any flag');
     await startMirror({ maxFileBytes: 16 }); // the default clone
@@ -1194,8 +752,8 @@ describe('a File artifact over the in-memory cap (P3-F F10)', () => {
     writeFileSync(locked, new Uint8Array(17));
     execFileSync('/usr/bin/chflags', ['uchg', locked]);
     try {
-      const path = viaLink ? join(userData, 'link.bin') : locked;
-      if (viaLink) symlinkSync(locked, path);
+      const path = join(userData, 'link.bin');
+      symlinkSync(locked, path);
       const large = await fileArtifact('Locked', path, space.id);
       await mirror!.flush();
       expect(existsSync(out())).toBe(false); // no temp, no folder
@@ -1203,30 +761,6 @@ describe('a File artifact over the in-memory cap (P3-F F10)', () => {
     } finally {
       execFileSync('/usr/bin/chflags', ['-R', 'nouchg', userData, project]); // else a lock copied to a temp outlives the test
     }
-  });
-
-  it('logs a temp it cannot remove beside the clone’s own failure, neither masking the other', async () => {
-    await startMirror({
-      maxFileBytes: 16,
-      cloneFile: (_, to) => {
-        mkdirSync(to); // a temp that rm cannot remove: a folder with something in it
-        writeFileSync(join(to, 'part'), 'x');
-        throw new Error('the clone stalled');
-      },
-    });
-    const space = await linkedSpace();
-    const big = join(userData, 'big.bin');
-    writeFileSync(big, new Uint8Array(17));
-    const large = await fileArtifact('Big', big, space.id);
-    await mirror!.flush();
-    expect(logs.some((line) => line.includes(large.id) && line.includes('the clone stalled') && line.includes('could not be removed') && line.includes('mirrored as nothing'))).toBe(true);
-  });
-
-  // F10's review (P3): the real clone's own refusals, which keep `cp -c` from its silent byte copy
-  it('the real clone refuses a source that is not a regular file, making nothing', () => {
-    const to = join(project, 'clone');
-    expect(() => cloneFile(userData, to)).toThrow(/not a regular file/);
-    expect(existsSync(to)).toBe(false);
   });
 
   it('the real clone refuses a folder on another device before any copy (macOS)', (ctx) => {

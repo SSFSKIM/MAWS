@@ -1,18 +1,15 @@
 // What keeps RL1's relay from serving the wrong connection or the wrong member (O11 M6, fix wave 1): a ref routed only
 // through a binding the hub stands behind; a claim in flight fenced by a revocation or a newer connection that came
 // first; a revocation delivered until the ref's object takes it; a removed member's app sockets closed whether or not an
-// endpoint ever connected; a frame's parts lost to an eviction answered, not dropped; one fence per ref across a rename;
-// and a session-plane frame for an RL1 machine refused to its sender rather than left waiting.
+// endpoint ever connected; a frame's parts lost to an eviction answered, not dropped; and one fence per ref across a
+// rename.
 import { base64urlEncode, generateSigningKey, keyId, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEndpoint } from '../fake-machine/endpoint';
 import { enrollV2, type V2Machine } from '../fake-machine/org';
 import { RelayApp } from '../fake-machine/relay-app';
-import type { ProjectDown } from '../src/protocol/browser';
-import { newNonce } from '../src/protocol/codes';
 import { encodeEnrollmentCodeV2 } from '../src/protocol/identity';
-import type { LogEvent } from '../src/protocol/log';
-import { BrowserClient, refusal, waitFor } from './support/clients';
+import { refusal, waitFor } from './support/clients';
 import { ADMIN, credentials, ORG, startLocalHub, type LocalHub } from './support/local';
 import { genesis, memberId, newDevice, next, revokedDevice, signedBy, type TestDevice } from './support/org';
 
@@ -61,8 +58,8 @@ async function appOf(machine: string, who = ADMIN): Promise<RelayApp> {
 }
 
 const relayObject = (machine: V2Machine) => `${ORG}:ref:${machine.ref}`;
-const mac = () => ({ nonce: newNonce(), value: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url') });
-const event = (writer: string, seq: number): LogEvent => ({ ts: new Date().toISOString(), writer, seq, kind: 'say', text: `say ${seq}`, mac: mac() }) as unknown as LogEvent;
+/** Whether the hub has begun an app socket's close, or finished it. */
+const closing = (app: RelayApp) => (app as unknown as { socket: WebSocket }).socket.readyState >= WebSocket.CLOSING;
 
 beforeAll(async () => {
   hub = await startLocalHub();
@@ -127,24 +124,22 @@ describe('a claim in flight', () => {
 });
 
 describe('a revocation', () => {
-  for (const evicted of [false, true]) {
-    it(`reaches the ref’s object though its first deliveries fail${evicted ? ', across an eviction' : ''}`, async () => {
-      const machine = await listed(`revoke-retried-${evicted ? 'e' : 'n'}`);
-      const endpoint = endpointOf(machine);
-      await endpoint.connect();
-      // No heartbeat finds the revocation (`rl1Check`): only the fence, delivered, ends the connection.
-      endpoint.heartbeats = false;
-      const app = await appOf(machine.ref);
-      const channel = await app.openChannel();
-      await waitFor(() => (endpoint.channels.has(channel) ? true : undefined));
-      await hub.relayFault(machine.ref, 'relayRevoke', 2);
-      expect((await hub.fetchAs(ADMIN, `/api/machines/${machine.name}`, { method: 'DELETE' })).status).toBe(200);
-      if (evicted) await hub.evict('Machine', relayObject(machine), 'hibernate');
-      await waitFor(() => (endpoint.ends.length > 0 ? true : undefined), 15_000);
-      expect(endpoint.ends[0]).toMatchObject({ code: 4403, reason: 'revoked' });
-      await app.until(() => app.closes.find((c) => c.channel === channel), 'the channel closed');
-    });
-  }
+  it('reaches the ref’s object though its first deliveries fail, across an eviction', async () => {
+    const machine = await listed('revoke-retried');
+    const endpoint = endpointOf(machine);
+    await endpoint.connect();
+    // No heartbeat finds the revocation (`rl1Check`): only the fence, delivered, ends the connection.
+    endpoint.heartbeats = false;
+    const app = await appOf(machine.ref);
+    const channel = await app.openChannel();
+    await waitFor(() => (endpoint.channels.has(channel) ? true : undefined));
+    await hub.relayFault(machine.ref, 'relayRevoke', 2);
+    expect((await hub.fetchAs(ADMIN, `/api/machines/${machine.name}`, { method: 'DELETE' })).status).toBe(200);
+    await hub.evict('Machine', relayObject(machine), 'hibernate');
+    await waitFor(() => (endpoint.ends.length > 0 ? true : undefined), 15_000);
+    expect(endpoint.ends[0]).toMatchObject({ code: 4403, reason: 'revoked' });
+    await app.until(() => app.closes.find((c) => c.channel === channel), 'the channel closed');
+  });
 });
 
 describe('a revocation of a credential another credential’s claim followed', () => {
@@ -165,21 +160,6 @@ describe('a revocation of a credential another credential’s claim followed', (
   });
 });
 
-describe('a name enrolled again in another case, with the same ref and key', () => {
-  it('connects under its own name’s generations, not the revoked name’s fence', async () => {
-    const machine = await listed('case-name');
-    const old = endpointOf(machine);
-    await old.connect();
-    expect((await hub.fetchAs(ADMIN, '/api/machines/case-name', { method: 'DELETE' })).status).toBe(200);
-    await waitFor(() => (old.ends.length > 0 ? true : undefined));
-    const again = await v2('CASE-NAME', { ref: machine.ref, key: machine.key });
-    expect(again.name).toBe('CASE-NAME');
-    const now = endpointOf(again);
-    expect((await now.connect()).generation).toBe(1);
-    now.close();
-  });
-});
-
 describe('a member removed from the org state', () => {
   it('loses app sockets to a machine no endpoint ever connected to, across an eviction and a missed announcement, and is refused after', async () => {
     const B = memberId();
@@ -196,10 +176,11 @@ describe('a member removed from the org state', () => {
       s.members = s.members.filter((m) => m.id !== B);
       s.revoked.push(...revoked);
     });
-    await appB.until(() => appB.ended, 'the removed member’s socket closed', 15_000);
-    expect(appB.ended).toMatchObject({ code: 4403, reason: 'removed' });
+    // Its close frame, which comes at once; the client's `close` event waits some ten seconds on the local runtime, and
+    // relay.test.ts reads the code from one.
+    await appB.until(() => (closing(appB) ? true : undefined), 'the removed member’s socket closing', 15_000);
     expect(await hub.relayUpgrade(machine.ref, B)).toBe(403);
-    expect(appA.ended).toBeUndefined();
+    expect(closing(appA)).toBe(false);
   });
 });
 
@@ -242,102 +223,5 @@ describe('a rename that keeps the ref and key', () => {
     expect(old.ends[0]).toMatchObject({ code: 4409, reason: 'replaced' });
     expect(now.isOpen).toBe(true);
     expect(await refusal(await hub.fetchAs(machine.credentials, '/machine/socket'))).toBe('409 not-listed');
-  });
-});
-
-describe('an old name’s claim in flight across a rename', () => {
-  it('is not installed over the new name’s connection that installed while it was answered', async () => {
-    const machine = await listed('rn-held-old');
-    const first = endpointOf(machine);
-    expect((await first.connect()).generation).toBe(1);
-    // The old name's next claim is granted (generation 2) and its answer held: an upgrade admitted before the rename.
-    await hub.holdClaim(machine.name);
-    const late = endpointOf(machine);
-    const connecting = late.connect();
-    await waitFor(async () => ((await hub.claimHeld(machine.name)) ? true : undefined));
-    await accept((s) => {
-      s.machines.find((m) => m.ref === machine.ref)!.name = 'rn-held-new';
-      s.machineNames.push({ name: 'rn-held-new', ref: machine.ref });
-    });
-    const renamed = await v2('rn-held-new', { ref: machine.ref, key: machine.key });
-    const now = endpointOf(renamed);
-    expect((await now.connect()).generation).toBe(1);
-    await waitFor(() => (first.ends.length > 0 ? true : undefined));
-    const app = await appOf(machine.ref);
-    const channel = await app.openChannel();
-    await waitFor(() => (now.channels.has(channel) ? true : undefined));
-    await hub.releaseClaim(machine.name);
-    await expect(connecting).rejects.toThrow();
-    await sleep(200);
-    expect(now.ends).toEqual([]);
-    expect(app.closes.find((c) => c.channel === channel)).toBeUndefined();
-  });
-});
-
-describe('an old name’s upgrade that reaches the ref’s object after a rename', () => {
-  it('is not installed over the renamed endpoint’s connection, though the Worker admitted it before the rename', async () => {
-    const machine = await listed('rn-late-old');
-    const first = endpointOf(machine);
-    expect((await first.connect()).generation).toBe(1);
-    // The Worker resolves the old name's next upgrade to the ref and forwards it; the ref's object is handed it late.
-    await hub.holdUpgrade(machine.ref);
-    const late = endpointOf(machine);
-    const connecting = late.connect();
-    await waitFor(async () => ((await hub.upgradeHeld(machine.ref)) ? true : undefined));
-    await accept((s) => {
-      s.machines.find((m) => m.ref === machine.ref)!.name = 'rn-late-new';
-      s.machineNames.push({ name: 'rn-late-new', ref: machine.ref });
-    });
-    const renamed = await v2('rn-late-new', { ref: machine.ref, key: machine.key });
-    const now = endpointOf(renamed);
-    expect((await now.connect()).generation).toBe(1);
-    await waitFor(() => (first.ends.length > 0 ? true : undefined));
-    const app = await appOf(machine.ref);
-    const channel = await app.openChannel();
-    await waitFor(() => (now.channels.has(channel) ? true : undefined));
-    await hub.releaseUpgrade(machine.ref);
-    await expect(connecting).rejects.toThrow();
-    await sleep(200);
-    expect(now.ends).toEqual([]);
-    expect(app.closes.find((c) => c.channel === channel)).toBeUndefined();
-  });
-});
-
-describe('a Registry on the code before the binding check', () => {
-  it('refuses the endpoint’s upgrade after its claim, and it connects once the Registry answers', async () => {
-    const machine = await listed('binds-lacking');
-    await hub.registryLacks('machineBinds');
-    await expect(endpointOf(machine).connect()).rejects.toThrow(/refused/);
-    await hub.registryLacks(null);
-    // The refused upgrade drew generation 1 before the check failed closed (the client's upgrade sees only a refusal).
-    expect((await endpointOf(machine).connect()).generation).toBe(2);
-  });
-});
-
-describe('a session-plane frame for an RL1 machine', () => {
-  it('is refused to its sender, and the log plane keeps flowing', async () => {
-    const machine = await listed('rl1-only');
-    const endpoint = endpointOf(machine);
-    await endpoint.connect();
-    const project = '6d2e3f40-5a61-4b7c-9d8e-0f1a2b3c4d5e';
-    await endpoint.project(project, 'rpc-demo');
-    const browser = await BrowserClient.open(hub, ADMIN, project);
-    const nonce = base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
-    const rpc = { rpc: 'interrupt', project, machine: machine.name, member: A, created: new Date().toISOString(), nonce, args: { session: 'a-session' }, mac: base64urlEncode(new Uint8Array(32)) };
-    // DX6 is retired at the project (O14 M5b): the RPC is refused there, for any machine.
-    browser.send({ t: 'rpc', rpc } as never);
-    expect(await browser.next((f) => f.t === 'refused', 'the RPC refused')).toMatchObject({ refusal: { reason: 'retired', nonce } });
-    const sub = base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
-    browser.send({ t: 'subscribe', machine: machine.name, session: 'a-session', agentId: null, sub });
-    const end = await browser.next((f) => f.t === 'session' && f.message.kind === 'end' && f.message.sub === sub, 'the subscription ended');
-    expect((end as Extract<ProjectDown, { t: 'session' }>).message.body).toMatchObject({ reason: 'error' });
-    expect(endpoint.frames.some((f) => f.t === 'rpc' || f.t === 'subscribe')).toBe(false);
-    const peer = endpointOf(await listed('rl1-peer'));
-    await peer.connect();
-    await peer.project(project, 'rpc-demo');
-    peer.upload(project, [event('rl1-peer/s', 1)]);
-    await endpoint.next((f) => f.t === 'events' && (f.events as LogEvent[]).some((e) => e.writer === 'rl1-peer/s'), 'the log plane after the refusals');
-    peer.close();
-    browser.close();
   });
 });

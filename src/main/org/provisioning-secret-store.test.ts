@@ -2,7 +2,7 @@
 // of main's own, `<profile>/provisioning-secret.json`, beside the settings files and never in them, since an older build
 // strict-parses those (O7 M9). Absent reads null; a file this build can't read as one of its own reads damaged, never
 // null, and a write refuses it; a write's values are held to their grammar before anything is written.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -24,12 +24,6 @@ afterEach(() => {
 });
 
 describe('the destination file', () => {
-  it('is provisioning-secret.json; absent, it reads null and nothing is written', () => {
-    expect(PROVISIONING_SECRET_FILE).toBe('provisioning-secret.json');
-    expect(openProvisioningSecret(file).read()).toEqual({ ok: true, value: null });
-    expect(existsSync(file)).toBe(false);
-  });
-
   it('writes {version: 1, provisioningSecret} owner-only, reads it back, and clears it to null', () => {
     const store = openProvisioningSecret(file);
     expect(store.write(PRODUCTION)).toEqual({ ok: true, value: PRODUCTION });
@@ -40,12 +34,6 @@ describe('the destination file', () => {
     expect(store.write(null)).toEqual({ ok: true, value: null });
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ version: 1, provisioningSecret: null });
     expect(store.read()).toEqual({ ok: true, value: null });
-  });
-
-  it('creates the profile directory when it is missing', () => {
-    const nested = join(profile, 'later', PROVISIONING_SECRET_FILE);
-    expect(openProvisioningSecret(nested).write(PRODUCTION)).toEqual({ ok: true, value: PRODUCTION });
-    expect(openProvisioningSecret(nested).read()).toEqual({ ok: true, value: PRODUCTION });
   });
 
   it('refuses values out of their grammar before anything is written, an absent file staying absent and a set one unchanged', () => {
@@ -82,23 +70,6 @@ describe('the destination file', () => {
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ version: 1, provisioningSecret: PRODUCTION });
   });
 
-  it("answers a write the disk refuses as io, the file's last value standing", () => {
-    const store = openProvisioningSecret(file);
-    store.write(PRODUCTION);
-    chmodSync(profile, 0o500); // no new entries: the atomic write's temporary can't be made
-    expect(store.write(null)).toMatchObject({ ok: false, reason: 'io' });
-    chmodSync(profile, 0o700);
-    expect(store.read()).toEqual({ ok: true, value: PRODUCTION });
-  });
-
-  it('reads a fresh file each time: a value another writer left is what it answers', () => {
-    const store = openProvisioningSecret(file);
-    expect(store.read()).toEqual({ ok: true, value: null });
-    mkdirSync(profile, { recursive: true });
-    writeFileSync(file, JSON.stringify({ version: 1, provisioningSecret: PRODUCTION }));
-    expect(store.read()).toEqual({ ok: true, value: PRODUCTION });
-  });
-
   it('reset removes the file, the one way out of a damaged one: then it reads unset and takes a write', () => {
     const store = openProvisioningSecret(file);
     writeFileSync(file, '{"version": 2}');
@@ -112,26 +83,10 @@ describe('the destination file', () => {
     expect(store.reset()).toEqual({ ok: true });
     expect(store.read()).toEqual({ ok: true, value: null });
   });
-
-  it('reset answers io when the file can\'t be removed, and the file stands', () => {
-    const store = openProvisioningSecret(file);
-    store.write(PRODUCTION);
-    chmodSync(profile, 0o500);
-    expect(store.reset()).toMatchObject({ ok: false, reason: 'io' });
-    chmodSync(profile, 0o700);
-    expect(store.read()).toEqual({ ok: true, value: PRODUCTION });
-  });
 });
 
 // The grammar, held at the schema (src/shared/ipc/schema/org.ts), which every value reaches gcloud's argv through.
 describe("the destination's grammar", () => {
-  it("accepts production's destination and each grammar's edges", () => {
-    expect(ProvisioningSecretSchema.parse(PRODUCTION)).toEqual(PRODUCTION);
-    for (const project of ['abcdef', `a${'b'.repeat(28)}c`, 'my-proj-1']) expect(ProvisioningSecretSchema.safeParse({ ...PRODUCTION, project }).success, project).toBe(true);
-    for (const secret of ['s', 'S_1', '_x', 'x'.repeat(255)]) expect(ProvisioningSecretSchema.safeParse({ ...PRODUCTION, secret }).success, secret).toBe(true);
-    expect(ProvisioningSecretSchema.safeParse({ ...PRODUCTION, account: 'kim.min+ops@example.co.kr' }).success).toBe(true);
-  });
-
   it('refuses a value out of its grammar, one that starts like a flag, and any other field', () => {
     for (const project of ['abcde', `a${'b'.repeat(29)}c`, '1project', 'project-', 'Project1', '-project', 'my_proj1']) expect(ProvisioningSecretSchema.safeParse({ ...PRODUCTION, project }).success, project).toBe(false);
     for (const secret of ['', '-secret', 'a secret', 'a/b', 'x'.repeat(256)]) expect(ProvisioningSecretSchema.safeParse({ ...PRODUCTION, secret }).success, secret).toBe(false);

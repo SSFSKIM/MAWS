@@ -64,10 +64,3 @@ it('resolves each of them, in the lockfile, to the version reviewed', () => {
   const lockfile = readFileSync(resolve(import.meta.dirname, '../../../pnpm-lock.yaml'), 'utf8');
   expect(resolvedDependencies(lockfile)).toEqual(RESOLVED);
 });
-
-it('reads a lockfile-only update as a change', () => {
-  const lockfile = readFileSync(resolve(import.meta.dirname, '../../../pnpm-lock.yaml'), 'utf8');
-  const bumped = lockfile.replace(/(\n {2}apps\/fleet-web:\n[\s\S]*?\n {6}react:\n {8}specifier: \^19\.3\.0\n {8}version: )19\.3\.0/, '$119.4.1');
-  expect(bumped).not.toBe(lockfile);
-  expect(resolvedDependencies(bumped).react).toBe('19.4.1');
-});

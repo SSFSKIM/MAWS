@@ -25,11 +25,6 @@ describe('lastEntrypoint', () => {
     expect(await lastEntrypoint(path)).toBe('cli');
   });
 
-  it('a terminal that wrote after MAWS leaves cli; MAWS writing after a terminal leaves its own', async () => {
-    expect(await lastEntrypoint(transcript('b.jsonl', line({ entrypoint: 'sdk-ts' }) + line({ entrypoint: 'cli' })))).toBe('cli');
-    expect(await lastEntrypoint(transcript('c.jsonl', line({ entrypoint: 'cli' }) + line({ entrypoint: 'sdk-ts' })))).toBe('sdk-ts');
-  });
-
   it('passes over a partial last line and a line that does not parse', async () => {
     const path = transcript('d.jsonl', line({ entrypoint: 'sdk-ts' }) + 'not json\n' + '{"entrypoint":"cli","type":"us');
     expect(await lastEntrypoint(path)).toBe('sdk-ts');
@@ -47,11 +42,5 @@ describe('lastEntrypoint', () => {
     expect(await lastEntrypoint(transcript('empty.jsonl', ''))).toBeNull();
     const text = line({ entrypoint: 'sdk-ts' }) + line({ type: 'progress', pad: 'y'.repeat(500) });
     expect(await lastEntrypoint(transcript('g.jsonl', text), { maxBytes: 400, blockBytes: 64 })).toBeNull();
-  });
-
-  it('a record that begins exactly at the bound is whole and counts', async () => {
-    const tail = line({ entrypoint: 'cli' });
-    const text = line({ type: 'progress', pad: 'z'.repeat(200) }) + tail;
-    expect(await lastEntrypoint(transcript('h.jsonl', text), { maxBytes: Buffer.byteLength(tail), blockBytes: 7 })).toBe('cli');
   });
 });

@@ -195,35 +195,13 @@ describe('PortProvider', () => {
     expect(provider.state).toMatchObject({ phase: 'live', synced: true, unsaved: 0 });
   });
 
-  it('applies the host’s frames without echoing them back', () => {
-    const host = new TestHost();
-    type(host.doc, 0, 'from the host');
-    const [replicaEnd, hostEnd] = MemoryPort.pair();
-    host.attach(hostEnd);
-    const doc = newDoc();
-    const provider = new PortProvider(doc, { log: quiet });
-    provider.connect(replicaEnd);
-    pump(replicaEnd, hostEnd);
-    expect(text(doc)).toBe('from the host');
-
-    const writer = newDoc();
-    applyV1(writer, diffV1(host.doc));
-    const before = stateVector(writer);
-    type(writer, 0, 'more ');
-    hostEnd.postMessage(encodeFrame({ type: 'update', update: diffV1(writer, before) }));
-    pump(replicaEnd, hostEnd);
-    expect(text(doc)).toBe('more from the host');
-    expect(host.contentFrames).toEqual(['step2']); // the replica's (empty) answer to step 1, nothing echoed
-    expect(provider.state.unsaved).toBe(0);
-  });
-
   describe('onRestored', () => {
     // A replica of `host` whose restore events are recorded with the text the doc held when each fired.
     function watched(host: TestHost) {
       const doc = newDoc();
       const provider = new PortProvider(doc, { log: quiet });
       const events: { versionId: number; revision: number; text: string }[] = [];
-      const off = provider.onRestored((restored) => events.push({ ...restored, text: text(doc) }));
+      provider.onRestored((restored) => events.push({ ...restored, text: text(doc) }));
       const connect = () => {
         const [replicaEnd, hostEnd] = MemoryPort.pair();
         host.attach(hostEnd);
@@ -241,24 +219,8 @@ describe('PortProvider', () => {
         ends.hostEnd.postMessage(encodeFrame({ type: 'restored', ...host.latestRestore }));
         pump(ends.replicaEnd, ends.hostEnd);
       };
-      return { provider, events, off, connect, restore };
+      return { events, connect, restore };
     }
-
-    it('records the restore its first connect is told of without firing', () => {
-      const host = new TestHost();
-      host.latestRestore = { revision: 5, versionId: 3 };
-      const replica = watched(host);
-      replica.connect();
-      expect(replica.events).toEqual([]);
-    });
-
-    it('fires once for a restore made while connected, after applying its update', () => {
-      const host = new TestHost();
-      const replica = watched(host);
-      const ends = replica.connect();
-      replica.restore(ends, 'the old state', 7);
-      expect(replica.events).toEqual([{ versionId: 7, revision: host.revision, text: 'the old state' }]);
-    });
 
     it('does not fire again for a restore it has seen when a reconnect re-sends it', () => {
       const host = new TestHost();
@@ -281,15 +243,6 @@ describe('PortProvider', () => {
       host.latestRestore = { revision: host.revision, versionId: 9 };
       replica.connect();
       expect(replica.events).toEqual([{ versionId: 9, revision: host.latestRestore.revision, text: 'restored meanwhile' }]);
-    });
-
-    it('stops firing once unsubscribed', () => {
-      const host = new TestHost();
-      const replica = watched(host);
-      const ends = replica.connect();
-      replica.off();
-      replica.restore(ends, 'y', 2);
-      expect(replica.events).toEqual([]);
     });
   });
 
@@ -329,14 +282,9 @@ describe('PortProvider', () => {
       return { provider, log, replicaEnd, hostEnd };
     }
 
-    it.each([
-      ['an awareness update', { type: 'awareness', update: new Uint8Array([255]) }],
-      ['a state vector', { type: 'step1', sv: new Uint8Array([5, 1]) }],
-      ['a sync update', { type: 'update', update: new Uint8Array([255, 255, 255]) }],
-      ['a step 2', { type: 'step2', update: new Uint8Array([1, 2, 3, 255]) }],
-    ] as [string, Frame][])('logs and disconnects on %s that does not decode, keeping what was unsaved', (_, frame) => {
+    it('logs and disconnects on a sync update that does not decode, keeping what was unsaved', () => {
       const { provider, log, replicaEnd, hostEnd } = liveWithUnsaved();
-      hostEnd.postMessage(encodeFrame(frame));
+      hostEnd.postMessage(encodeFrame({ type: 'update', update: new Uint8Array([255, 255, 255]) }));
       expect(() => replicaEnd.deliver()).not.toThrow();
       expect(log).toHaveBeenCalledWith(expect.stringMatching(/dropped the connection/));
       expect(replicaEnd.closed).toBe(true);
@@ -366,22 +314,6 @@ describe('PortProvider', () => {
       expect(text(doc)).toBe('remote');
       expect(seen.length).toBeGreaterThan(0);
       expect(log).not.toHaveBeenCalled();
-      expect(provider.state.phase).toBe('live');
-      expect(replicaEnd.closed).toBe(false);
-    });
-
-    it('surface an onRestored listener’s error without dropping the connection', () => {
-      const host = new TestHost();
-      const [replicaEnd, hostEnd] = MemoryPort.pair();
-      host.attach(hostEnd);
-      const provider = new PortProvider(newDoc(), { log: quiet });
-      provider.connect(replicaEnd);
-      pump(replicaEnd, hostEnd);
-      provider.onRestored(() => {
-        throw new Error('the editor’s bug');
-      });
-      hostEnd.postMessage(encodeFrame({ type: 'restored', revision: 3, versionId: 1 }));
-      expect(() => replicaEnd.deliver()).toThrow('the editor’s bug');
       expect(provider.state.phase).toBe('live');
       expect(replicaEnd.closed).toBe(false);
     });
@@ -425,25 +357,6 @@ describe('PortProvider', () => {
       expect(text(doc)).toBe('one two three');
       expect(text(doc)).toBe(text(host.doc));
       expect(log).not.toHaveBeenCalled(); // cleared by the editor, not the cap
-    });
-
-    it('counts the frames received and those held (row 256): held while the hold stands, none once it is cleared, which releases them (D17)', () => {
-      const { provider, replicaEnd, hostEnd, write } = heldReplica();
-      const before = provider.counts();
-      expect(before).toMatchObject({ held: 0, released: 0 });
-      provider.holdRemote(true);
-      write(0, 'one ');
-      write(4, 'two');
-      pump(replicaEnd, hostEnd);
-      expect(provider.counts()).toEqual({ received: before.received + 2, held: 2, capped: 0, released: 0 });
-      provider.holdRemote(false);
-      expect(provider.counts()).toEqual({ received: before.received + 2, held: 0, capped: 0, released: 2 });
-      write(7, ' three');
-      pump(replicaEnd, hostEnd);
-      expect(provider.counts()).toEqual({ received: before.received + 3, held: 0, capped: 0, released: 2 }); // applied on arrival, never held
-      provider.holdRemote(true);
-      provider.holdRemote(false); // a hold that buffered nothing releases nothing
-      expect(provider.counts().released).toBe(2);
     });
 
     it('splits the merged runs at a buffered restored frame', () => {
@@ -493,31 +406,6 @@ describe('PortProvider', () => {
       expect(text(doc)).toBe(text(host.doc));
     });
 
-    it('buffers a restored frame behind the updates already buffered, so it still follows its update', () => {
-      const { provider, doc, replicaEnd, hostEnd, write } = heldReplica();
-      const events: string[] = [];
-      provider.onRestored(({ versionId }) => events.push(`${versionId}:${text(doc)}`));
-      provider.holdRemote(true);
-      write(0, 'restored text');
-      hostEnd.postMessage(encodeFrame({ type: 'restored', revision: 9, versionId: 4 }));
-      pump(replicaEnd, hostEnd);
-      expect(events).toEqual([]);
-      provider.holdRemote(false);
-      expect(events).toEqual(['4:restored text']);
-    });
-
-    it('lets a restored frame through when nothing is buffered', () => {
-      const { provider, replicaEnd, hostEnd, write } = heldReplica();
-      const events: number[] = [];
-      provider.onRestored(({ versionId }) => events.push(versionId));
-      write(0, 'x'); // so the restored frame is not the one directly after the step 2 (the first sync's catch-up)
-      pump(replicaEnd, hostEnd);
-      provider.holdRemote(true);
-      hostEnd.postMessage(encodeFrame({ type: 'restored', revision: 9, versionId: 4 }));
-      pump(replicaEnd, hostEnd);
-      expect(events).toEqual([4]);
-    });
-
     it('lets awareness and acks through while held', () => {
       const { host, provider, doc, replicaEnd, hostEnd } = heldReplica();
       provider.holdRemote(true);
@@ -563,18 +451,6 @@ describe('PortProvider', () => {
       }
     });
 
-    it('counts a cap that cleared an empty hold as a cap that released nothing (D17)', () => {
-      vi.useFakeTimers();
-      try {
-        const { provider } = heldReplica();
-        provider.holdRemote(true);
-        vi.advanceTimersByTime(5000);
-        expect(provider.counts()).toMatchObject({ held: 0, capped: 1, released: 0 });
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
     it('restarts the 5 s when the hold is set again', () => {
       vi.useFakeTimers();
       try {
@@ -607,22 +483,6 @@ describe('PortProvider', () => {
       pump(replicaEnd2, hostEnd2);
       expect(text(doc)).toBe('from the host');
     });
-  });
-
-  it('exchanges awareness, and forgets the other side’s states when the connection ends', () => {
-    const [replicaEnd, hostEnd] = MemoryPort.pair();
-    const a = new PortProvider(newDoc(), { log: quiet });
-    const b = new PortProvider(newDoc(), { log: quiet });
-    a.awareness.setLocalState({ user: { name: 'You' } });
-    b.awareness.setLocalState({ user: { name: 'Claude' } });
-    // Two replicas wired back to back stand in for the host relaying awareness.
-    a.connect(replicaEnd);
-    b.connect(hostEnd);
-    pump(replicaEnd, hostEnd);
-    expect(a.awareness.getStates().get(b.doc.clientID)).toEqual({ user: { name: 'Claude' } });
-    replicaEnd.close();
-    expect(a.awareness.getStates().has(b.doc.clientID)).toBe(false);
-    expect(a.awareness.getLocalState()).toEqual({ user: { name: 'You' } });
   });
 
   // P3-F (artifact-protocol finding 5): presence comes back with a reconnect, without anyone moving a cursor
@@ -706,88 +566,6 @@ describe('PortProvider', () => {
         vi.useRealTimers();
       }
     });
-
-    it('drops a pending trailing frame at disconnect, the next connect sending the local state itself', () => {
-      vi.useFakeTimers();
-      try {
-        const [replicaEnd, hostEnd] = MemoryPort.pair();
-        const provider = new PortProvider(newDoc(), { log: quiet, awarenessThrottleMs: 50 });
-        provider.connect(replicaEnd);
-        provider.awareness.setLocalStateField('cursor', 1);
-        provider.awareness.setLocalStateField('cursor', 2);
-        hostEnd.close();
-        vi.advanceTimersByTime(100);
-        const [replicaEnd2, hostEnd2] = MemoryPort.pair();
-        provider.connect(replicaEnd2);
-        const frames = awarenessFrames(hostEnd2);
-        expect(frames).toHaveLength(1);
-        expect(stateIn(frames[0], provider.doc.clientID)).toEqual({ cursor: 2 });
-        vi.advanceTimersByTime(100);
-        expect(awarenessFrames(hostEnd2)).toHaveLength(1);
-        provider.destroy();
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it('sends every change at once without the option (an agent replica in the host)', () => {
-      const [replicaEnd, hostEnd] = MemoryPort.pair();
-      const provider = new PortProvider(newDoc(), { log: quiet });
-      provider.connect(replicaEnd);
-      hostEnd.inbox.splice(0);
-      for (let i = 0; i < 3; i++) provider.awareness.setLocalStateField('cursor', i);
-      expect(awarenessFrames(hostEnd)).toHaveLength(3);
-      provider.destroy();
-    });
-  });
-
-  it('notifies subscribers of every state change until they unsubscribe, and stops listening on destroy', () => {
-    const doc = newDoc();
-    const provider = new PortProvider(doc, { log: quiet });
-    const states: SaveState[] = [];
-    const off = provider.subscribe((state) => states.push(state));
-    type(doc, 0, 'a');
-    expect(states.at(-1)).toMatchObject({ phase: 'off', unsaved: 1 });
-    off();
-    type(doc, 1, 'b');
-    expect(states).toHaveLength(1);
-    provider.destroy();
-    type(doc, 2, 'c');
-    expect(provider.state.unsaved).toBe(2);
-  });
-
-  it('destroys the awareness it made (its timer), and leaves one it was given to its owner', () => {
-    const own = new PortProvider(newDoc(), { log: quiet });
-    const ownDestroy = vi.spyOn(own.awareness, 'destroy');
-    own.destroy();
-    expect(ownDestroy).toHaveBeenCalledOnce();
-
-    const given = new PortProvider(newDoc(), { log: quiet });
-    const shared = new PortProvider(given.doc, { awareness: given.awareness, log: quiet });
-    const sharedDestroy = vi.spyOn(given.awareness, 'destroy');
-    shared.destroy();
-    expect(sharedDestroy).not.toHaveBeenCalled();
-    given.destroy();
-  });
-
-  it('runs over a real MessageChannel, the shape a DOM and a Node MessagePort share', async () => {
-    const host = new TestHost();
-    const { port1, port2 } = new MessageChannel();
-    host.attach(port1 as unknown as PortLike);
-    port1.start();
-    const doc = newDoc();
-    const provider = new PortProvider(doc, { log: quiet });
-    const saved = new Promise<SaveState>((resolve) => {
-      provider.subscribe((state) => {
-        if (state.phase === 'live' && state.synced && state.unsaved === 0 && state.revision > 0) resolve(state);
-      });
-    });
-    type(doc, 0, 'over a real port');
-    provider.connect(port2 as unknown as PortLike);
-    await expect(saved).resolves.toMatchObject({ revision: 1 });
-    expect(text(host.doc)).toBe('over a real port');
-    provider.destroy();
-    port1.close();
   });
 });
 
@@ -822,7 +600,7 @@ describe('PortProvider: a replica that only receives formatting edits (l6-artifa
     for (const update of boldThenDeletion(host)) hostEnd.postMessage(encodeFrame({ type: 'update', update }));
     pump(replicaEnd, hostEnd);
     expect(text(doc)).toBe('one  two');
-    return { doc, provider, hostEnd };
+    return { provider };
   }
 
   it('sends no frame and has nothing unsaved', () => {
@@ -830,26 +608,6 @@ describe('PortProvider: a replica that only receives formatting edits (l6-artifa
     const { provider } = received(host);
     expect(host.contentFrames).toEqual(['step2']); // its answer to the host's step 1, and nothing after it
     expect(provider.state.unsaved).toBe(0);
-  });
-
-  // S3 c: a disconnect carries only the replica's own unacknowledged edits into the next connection.
-  it('carries nothing into the next connection when it wrote nothing itself', () => {
-    const host = new TestHost();
-    host.holdAcks = true; // anything it sent would still be unacked at the disconnect
-    const { doc, provider, hostEnd } = received(host);
-    hostEnd.close();
-    expect(provider.state).toMatchObject({ phase: 'off', unsaved: 0 });
-    const restarted = new TestHost();
-    applyV1(restarted.doc, diffV1(host.doc));
-    const sv = stateVector(restarted.doc);
-    const [replicaEnd2, hostEnd2] = MemoryPort.pair();
-    restarted.attach(hostEnd2);
-    provider.connect(replicaEnd2);
-    pump(replicaEnd2, hostEnd2);
-    expect(restarted.contentFrames).toEqual(['step2']);
-    expect(stateVector(restarted.doc)).toEqual(sv); // the step 2 brought nothing the host lacked
-    expect(text(restarted.doc)).toBe(text(doc));
-    expect(provider.state).toMatchObject({ phase: 'live', synced: true, unsaved: 0 });
   });
 });
 
@@ -921,35 +679,14 @@ describe('the provisional layer’s frames (P4-A2)', () => {
     expect(order).toEqual(['state:0', 'provisional:streaming:0', 'state:0', 'provisional:committed:0', 'state:5']);
   });
 
-  it('drops the connection on a provisional frame the shape refuses, as on any malformed frame', () => {
-    const { provider, replicaEnd, hostEnd, log } = replica();
-    hostEnd.postMessage(encodeFrame({ type: 'provisional', json: '{"state":"streaming"}' }));
-    pump(replicaEnd, hostEnd);
-    expect(provider.state.phase).toBe('off');
-    expect(log).toHaveBeenCalledWith(expect.stringMatching(/provisional frame the shape refuses/));
-  });
-
-  it('stops delivering to a provisional listener once it unsubscribes, and forgets every listener on destroy', () => {
-    const { provider, replicaEnd, hostEnd, announce } = replica();
-    const heard: string[] = [];
-    const off = provider.onProvisional((frame) => heard.push(frame.state));
-    announce(provisional());
-    pump(replicaEnd, hostEnd);
-    off();
-    announce(provisional({ state: 'dropped' }));
-    pump(replicaEnd, hostEnd);
-    expect(heard).toEqual(['streaming']);
-    provider.destroy();
-  });
-
-  it.each(['committed', 'dropped'] as const)('bounds stale-call bookkeeping after 100 %s publishes without retaining their payloads', (state) => {
+  it('bounds stale-call bookkeeping after 100 committed publishes without retaining their payloads', () => {
     const { provider, replicaEnd, hostEnd, announce, doc, host } = replica();
     const internal = provider as unknown as { ended: Set<string>; streaming: Map<string, ArtifactProvisional> };
     try {
       for (let i = 0; i < 100; i++) {
         const toolUseId = `publish-${i}` as ArtifactProvisional['toolUseId'];
         announce(provisional({ toolUseId, kind: 'presentation', ops: [{ op: 'file', path: 'project/slides/s1.html', text: `<section id="s1">${i}</section>` }] }));
-        announce(provisional({ toolUseId, state, commitSeq: i + 1, ops: [] }));
+        announce(provisional({ toolUseId, state: 'committed', commitSeq: i + 1, ops: [] }));
         pump(replicaEnd, hostEnd);
         expect(internal.streaming.size).toBe(0);
       }

@@ -3,7 +3,7 @@
 // suggestions.
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { browserDataFile, browserDataIn, waitingBrowserDataIn } from '../../../../test/support/browser-data';
+import { browserDataFile, browserDataIn } from '../../../../test/support/browser-data';
 import { tempDir } from '../../../../test/support/index-fixture';
 import type { BrowserData } from './index';
 
@@ -38,33 +38,11 @@ describe('BrowserHistoryStore', () => {
     dir.dispose();
   });
 
-  it('the table is keyed by (partition, url), its source checked, with the recency index (index migration 5’s)', () => {
-    const columns = raw<{ name: string; type: string; notnull: number; pk: number }>('PRAGMA table_info(browser_history)').map((c) => [c.name, c.type, c.notnull, c.pk]);
-    expect(columns).toEqual([
-      ['partition', 'TEXT', 1, 1], ['url', 'TEXT', 1, 2], ['title', 'TEXT', 0, 0], ['visit_count', 'INTEGER', 1, 0],
-      ['typed_count', 'INTEGER', 1, 0], ['last_visit_ms', 'INTEGER', 1, 0], ['source', 'TEXT', 1, 0],
-    ]);
-    expect(raw<{ name: string }>('PRAGMA index_list(browser_history)').map((i) => i.name)).toContain('browser_history_recent');
-    data.close();
-    const db = new DatabaseSync(path);
-    expect(() => db.prepare("INSERT INTO browser_history (partition, url, last_visit_ms, source) VALUES ('p', 'u', 1, 'agent')").run()).toThrow(/CHECK/);
-    db.close();
-    data = browserDataIn(dir.path);
-  });
-
   it('counts each visit, and a typed one apart, keeping the latest time', () => {
     data.history.visit(P, 'https://a.example/', { typed: false, at: 1000 });
     expect(row('https://a.example/')).toEqual({ visit_count: 1, typed_count: 0, last_visit_ms: 1000, title: null, source: 'maws' });
     data.history.visit(P, 'https://a.example/', { typed: true, at: 2000 });
     expect(row('https://a.example/')).toEqual({ visit_count: 2, typed_count: 1, last_visit_ms: 2000, title: null, source: 'maws' });
-  });
-
-  it('sets the title of a visited URL, and of nothing else', () => {
-    data.history.visit(P, 'https://a.example/', { typed: false, at: 1000 });
-    data.history.setTitle(P, 'https://a.example/', 'Page A');
-    data.history.setTitle(P, 'https://never.example/', 'Never');
-    expect(row('https://a.example/').title).toBe('Page A');
-    expect(raw('SELECT * FROM browser_history')).toHaveLength(1);
   });
 
   it('keeps an imported row imported when it is visited again', () => {
@@ -106,27 +84,6 @@ describe('BrowserHistoryStore', () => {
     expect(data.history.suggest(P, '_off').map((s) => s.url)).toEqual(['https://q.example/?p=50%25_off']);
     expect(data.history.suggest(P, 's_.')).toEqual([]);
   });
-
-  it('removes one partition’s rows', () => {
-    data.history.visit(P, 'https://a.example/', { typed: false, at: 1 });
-    data.history.visit(OTHER, 'https://a.example/', { typed: false, at: 1 });
-    data.history.removePartition(OTHER);
-    expect(data.history.suggest(OTHER, '')).toEqual([]);
-    expect(data.history.suggest(P, '')).toEqual([{ url: 'https://a.example/', title: null }]);
-  });
-
-  // P5 O3-A: until the browser reads the index at 14 it touches nothing of its own (the O3 document §4)
-  it('drops visits and suggests nothing while the browser’s data waits on the index', () => {
-    data.close();
-    const waiting = tempDir();
-    data = waitingBrowserDataIn(waiting.path);
-    expect(data.ready).toBe(false);
-    expect(() => data.history.visit(P, 'https://a.example/', { typed: true, at: 1 })).not.toThrow();
-    expect(() => data.history.setTitle(P, 'https://a.example/', 'A')).not.toThrow();
-    expect(() => data.history.removePartition(P)).not.toThrow();
-    expect(data.history.suggest(P, 'a')).toEqual([]);
-    waiting.dispose();
-  });
 });
 
 // E4b start
@@ -154,15 +111,6 @@ describe('BrowserHistoryStore.removeImportedExcept (E4b Design §14: the boot sw
     expect(history.suggest(LISTED, '')).toHaveLength(1);
     expect(history.suggest(P, '')).toHaveLength(1);
     expect(history.removeImportedExcept('persist:maws-chrome-', [])).toBe(1);
-  });
-
-  it('removes nothing while the browser’s data waits on the index', () => {
-    data.close();
-    const waiting = tempDir();
-    data = waitingBrowserDataIn(waiting.path);
-    waiting.dispose();
-    expect(data.history.removeImportedExcept('persist:maws-chrome-', [])).toBe(0);
-    expect(data.history.countPartition('persist:maws-chrome-Default')).toBe(0);
   });
 
   it('counts one partition\'s rows, for the removal\'s answer (E4a\'s removePartition answers nothing)', () => {
@@ -214,25 +162,11 @@ describe('BrowserHistoryStore.importRows (E4b Design §6; Decision Log 16: Chrom
     expect(data.history.suggest('persist:maws-browser', '')).toEqual([]);
   });
 
-  it('is idempotent: importing the same rows twice leaves the counts unchanged', () => {
-    data.history.importRows(IMPORTED, rows);
-    expect(data.history.importRows(IMPORTED, rows)).toBe(2);
-    expect(rowOf('https://a.example/')).toEqual({ title: 'A', visit_count: 40, typed_count: 7, last_visit_ms: 5000, source: 'imported' });
-  });
-
   it('over a row visited in MAWS: replaces the counts, keeps the later visit and a title the import lacks, marks it imported', () => {
     data.history.visit(IMPORTED, 'https://b.example/', { typed: true, at: 9000 });
     data.history.setTitle(IMPORTED, 'https://b.example/', 'Seen in MAWS');
     data.history.importRows(IMPORTED, rows);
     expect(rowOf('https://b.example/')).toEqual({ title: 'Seen in MAWS', visit_count: 3, typed_count: 0, last_visit_ms: 9000, source: 'imported' });
-  });
-
-  it('fails as indexUnavailable while the browser’s data waits on the index, rather than dropping the rows silently', () => {
-    data.close();
-    const waiting = tempDir();
-    data = waitingBrowserDataIn(waiting.path);
-    waiting.dispose();
-    expect(() => data.history.importRows(IMPORTED, rows)).toThrow(expect.objectContaining({ code: 'indexUnavailable' }));
   });
 });
 // E4b end

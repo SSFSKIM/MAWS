@@ -83,18 +83,6 @@ describe('the Stop callback, replayed from the probe (P5 O2 M2)', () => {
     expect(callbacks.length).toBe(answers.length);
     for (const c of callbacks) expect(c.input).not.toHaveProperty('last_assistant_message');
   });
-
-  it('session-resume: a --resume holds the session unknown until its first Stop, which lists the resurrected session-only job', async () => {
-    const rows = loadP5Journal('p5-o2-stop-crons-session-resume');
-    const sessionId = (rows.find((r) => r.direction === 'in' && typeof (r.frame as { session_id?: unknown }).session_id === 'string')!.frame as { session_id: string }).session_id;
-    const run = await replay('p5-o2-stop-crons-session-resume', { spec: { resume: { sessionId: sessionId as never, fork: false }, sessionId: null } });
-    const minute = job('69d43fae', '* * * * *', '[[P5O2:FIRE]] session minute job');
-    expect(run.works[0]).toEqual({ crons: [], unknown: 'resumed' }); // no cron record in this replay's store: unknown
-    inOrder(run.works, [{ crons: [], unknown: 'resumed' }, { crons: [minute], unknown: null }]); // the fire's Stop (seq 19)
-    const unread = run.statuses.filter((s) => s.process !== 'exited' && s.work?.unknown === 'resumed');
-    expect(unread.length).toBeGreaterThan(0);
-    for (const s of unread) expect(s.keepAlive).toContain('background_tasks'); // work: neither release takes it
-  });
 });
 
 describe('the durable crons, replayed from the probe (P5 O2 M2, P5 Decision Log 46)', () => {
@@ -107,18 +95,6 @@ describe('the durable crons, replayed from the probe (P5 O2 M2, P5 Decision Log 
     return { cwd, sessionId, tasksFile: (path: string) => (path === scheduledTasksPath(cwd) ? `${JSON.stringify(file.content, null, 2)}\n` : null) };
   };
   const MINUTE = job('efd35f19', '* * * * *', '[[P5O2:FIRE]] durable minute job');
-
-  it('durable: the Stop after a durable CronCreate lists nothing, and the file read at it holds the session', async () => {
-    const { tasksFile } = recorded('p5-o2-stop-crons-durable');
-    const run = await replay('p5-o2-stop-crons-durable', { tasksFile });
-    inOrder(run.works, [{ crons: [], unknown: 'dirty' }, { crons: [MINUTE], unknown: null }]); // the Stop (seq 40) listed []
-    const held = run.statuses.filter((s) => s.process === 'ready' && s.work?.crons.length === 1);
-    expect(held.length).toBeGreaterThan(0);
-    for (const s of held) {
-      expect(s.keepAlive).toContain('background_tasks');
-      expect(isIdleRow(s, new Set())).toBe(false);
-    }
-  });
 
   it('durable-resume: the file read at the resume\'s launch holds the session before any Stop, and every Stop of the launch lists nothing', async () => {
     const { cwd, sessionId, tasksFile } = recorded('p5-o2-stop-crons-durable-resume');

@@ -67,7 +67,7 @@ import { registerGoogleFaces } from './presentations/google-faces'; // P4-B2 D19
 import { registerConnectors } from './connectors/register'; // P3-H H3b
 import { hostDatasetRefresh } from './connectors/dataset-requests'; // E3
 import { registerAttachment } from './attachment'; // P5 O3-D M3
-import { e2eHoldFor, registerBrowserWork } from './browser-work'; // P5 O17 M7; M8's scene 6: e2eHoldFor
+import { registerBrowserWork } from './browser-work'; // P5 O17 M7
 import { spawnerProcess, takeIdleReleaseAllowed, takeSpawnedByMawsd } from './spawner'; // P5 O17 M7 fix 4; the landing fix wave: spawnerProcess; MAWS #974: takeIdleReleaseAllowed
 import { Gate } from './holder/gate'; // O16 M5
 import { keepArtifactWrites } from './ops'; // P5 O7 M5a
@@ -265,7 +265,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   // P5 O17 M7 (docs/doperpowers/plans/2026-11-01-p5-o17-browser.md, Interfaces §E): browser work beside the attachment,
   // from the same declaring client; here, once the table exists, so its kept snapshot gives every row created after it
   // its verdict (a launch, an adoption), and the idle release's ask becomes host.browserIdle
-  registerBrowserWork(on, emit, client, table, { log: (line) => console.log(`[supervisor] ${line}`), hold: e2eHoldFor(process.env, 'MAWS_E2E_BROWSER_WORK_HOLD'), spawnedByMawsd, spawner });
+  registerBrowserWork(on, emit, client, table, { log: (line) => console.log(`[supervisor] ${line}`), spawnedByMawsd, spawner });
   table.startSampling();
   // perf-under-load M0 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §A): the probe's gauges and
   // its line's engines (./load-counts.ts `engineEntries`); read only while the probe is on
@@ -400,14 +400,10 @@ function adoptAtStart(dir: string): { liveHolders: ReadonlySet<string>; deadHost
     life.adoptionsEnded(outcome.failed.length);
     startJournalPruning?.(() => readRoster(hostsDir, () => {}).map((entry) => entry.holderId));
   };
-  // P5 O17 M8's scene 6: the e2e's hold on the adoptions, armed only under MAWS_E2E=1 with its own variable; unarmed,
-  // the adoptions run as before
-  const e2eHold = e2eHoldFor(process.env, 'MAWS_E2E_ADOPTION_HOLD');
   // the panel's scalpel-1#2: a marked host that cannot be asked is decided by its entry once it has exited
   const endDeps = { ...prestartFiles, discard: (e: RosterEntry) => discardHost(e, { log, token: tokenOf(dir, e.holderId) }), exited: (e: RosterEntry) => exitedEntry(hostsDir, e, { isAlive }) };
   const adoptDeps = { adopt: (entry: RosterEntry) => engine.adopt(entry), end: (entry: RosterEntry) => endPrestart(entry, endDeps), log };
-  if (e2eHold === undefined) void adoptAll(live, adoptDeps).then(ended);
-  else void e2eHold().then(() => adoptAll(live, adoptDeps).then(ended));
+  void adoptAll(live, adoptDeps).then(ended);
   return { liveHolders: new Set(live.map((entry) => entry.holderId)), deadHostChildren };
 }
 // E10 end

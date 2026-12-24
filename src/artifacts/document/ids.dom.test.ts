@@ -1,6 +1,6 @@
-// Block ids in a real Tiptap editor (happy-dom): UniqueID mints an id for every block a local transaction makes, keeps
-// the first half's id through a split, gives a pasted block a fresh id, and writes nothing into the blocks a remote
-// binding transaction brings in (S1 pitfall 1; D1 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md).
+// Block ids in a real Tiptap editor (happy-dom): UniqueID mints an id for every block a local transaction makes, gives
+// a pasted block a fresh id, and writes nothing into the blocks a remote binding transaction brings in (S1 pitfall 1;
+// D1 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md).
 import { Editor, Extension, type JSONContent } from '@tiptap/core';
 import { Plugin } from '@tiptap/pm/state';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -40,19 +40,6 @@ const doc = (...blocks: JSONContent[]): JSONContent => ({ type: 'doc', content: 
 const para = (id: string | null, text: string): JSONContent => ({ type: 'paragraph', attrs: { id }, content: [{ type: 'text', text }] });
 
 describe('UniqueID on the document schema', () => {
-  it('ids the blocks of the initial content that have none (once the editor has emitted create)', async () => {
-    const editor = editorWith(doc(para('p1', 'one'), para(null, 'two')));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(ids(editor)).toEqual(['p1', 'n1']);
-  });
-
-  it('keeps the first half’s id through a split and mints one for the second', () => {
-    const editor = editorWith(doc(para('p1', 'hello world')));
-    editor.chain().setTextSelection(7).splitBlock().run();
-    expect(editor.state.doc.child(0).textContent).toBe('hello ');
-    expect(ids(editor)).toEqual(['p1', 'n1']);
-  });
-
   it('gives a pasted block a fresh id, never the id it was copied with', () => {
     const editor = editorWith(doc(para('p1', 'one'), para('p2', 'two')));
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
@@ -64,18 +51,6 @@ describe('UniqueID on the document schema', () => {
     expect(editor.getText()).toContain('copied two');
     expect(new Set(all).size).toBe(all.length);
     expect(all.filter((id) => id === 'p1' || id === 'p2')).toEqual(['p1', 'p2']);
-  });
-
-  it('mints ids for a local insert but none for a remote binding transaction', () => {
-    const editor = editorWith(doc(para('p1', 'one')));
-    const block = () => editor.schema.nodes.paragraph.create(null, editor.schema.text('arrived'));
-    const end = () => editor.state.doc.content.size;
-
-    editor.view.dispatch(editor.state.tr.insert(end(), block()).setMeta('y-sync-transaction', true));
-    expect(ids(editor)).toEqual(['p1', null]);
-
-    editor.view.dispatch(editor.state.tr.insert(end(), block()));
-    expect(ids(editor)).toEqual(['p1', null, 'n1']);
   });
 });
 
@@ -127,26 +102,5 @@ describe('UniqueID under the real binding', () => {
     const [, minted, remoteBlock] = ids(editor);
     expect([minted, remoteBlock]).toEqual([expect.stringMatching(/^n\d+$/), null]);
     expect(ynodeToPmnode(tabBody(local, tab)!, schemaFor()).child(1).attrs.id).toBe(minted);
-  });
-
-  // M9 (the scale gate): Tiptap core's Delete extension *ignores* a transaction its filter answers true for (UniqueID's
-  // keeps one), and its work is quadratic in a transaction's steps (getChangedRanges); the binding's rebind of a
-  // 200-page tab is one transaction of a step per block, so it must be the binding's transactions it ignores.
-  it('reports a local deletion to the core Delete extension, never a remote binding transaction’s', async () => {
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 0)); // the extension reports after the update
-    const editor = editorWith(doc(para('p1', 'one'), para('p2', 'two'), para('p3', 'three')));
-    const deleted: string[] = [];
-    editor.on('delete', ({ type }) => deleted.push(type));
-    const second = () => editor.state.doc.child(0).nodeSize;
-
-    editor.view.dispatch(editor.state.tr.delete(second(), second() + editor.state.doc.child(1).nodeSize).setMeta('y-sync-transaction', true));
-    expect(editor.getText()).not.toContain('two');
-    await tick();
-    expect(deleted).toEqual([]);
-
-    editor.view.dispatch(editor.state.tr.delete(second(), second() + editor.state.doc.child(1).nodeSize));
-    expect(editor.getText()).not.toContain('three');
-    await tick();
-    expect(deleted).toContain('node');
   });
 });

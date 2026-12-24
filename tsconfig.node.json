@@ -38,15 +38,13 @@
     "apps/desk-hub/deploy/hub.ts",
     "apps/desk-hub/deploy/org-admin.ts",
     "apps/desk-hub/deploy/proof.ts",
-    // P5 O8 M1: test/org/sign-in.local.test.ts roots its org and approves its pairing with O13's `deployment admin`
+    // P5 O8 M1: test/org/local-org.ts roots its org and approves its pairings with O13's `deployment admin`
     "apps/desk-hub/deploy/admin.ts",
     "apps/desk-hub/deploy/admin-device.ts",
     "apps/desk-hub/deploy/admin-machines.ts",
     "apps/desk-hub/deploy/deploy.ts",
     "apps/desk-hub/deploy/run-lock.ts",
     "apps/desk-hub/deploy/terminal.ts",
-    // P5 O10 M11: test/endpoint/acceptance-local.test.ts runs the endpoint acceptance run itself against a local mawsd
-    "apps/desk-hub/deploy/endpoint-*.ts",
     "apps/org-protocol/test-support/*.ts",
     "apps/org-protocol/vectors/store.ts", // the hosted store's H2: its transcripts, which test/endpoint/store-hub.test.ts holds the hub's double to
     "apps/desk-hub/fake-machine/json-file.ts",
@@ -77,16 +75,13 @@
     "apps/desk-hub/src/push/web-push.ts",
     // P5 O10 end
     "test/**/*",
-    "apps/sheet-page/e2e/live.ts", // Question sheet C6.1 M4: C4's live support (the scratch, the daemon, the terminal), which test/live/sheet-remote.live.test.ts drives
-    // C8a start: test/support/panel-child-fixture.ts measures its fixture through C6's pure model (createState,
-    // applyEvents, rowsOf) and journalToEvents; the project is composite (tsconfig.base.json), which refuses a file the
-    // include does not list
+    // C8a start: suites under test/ and the host's own run C6's pure transcript model and journalToEvents; the project is
+    // composite (tsconfig.base.json), which refuses a file the include does not list
     "src/renderer/src/transcript/model/*.ts",
     "src/renderer/src/transcript/model/sminos/*.ts",
     "src/renderer/src/transcript/dev/journal.ts",
     // C8a end
-    // C8b start: test/support/agents-fixtures.test.ts checks the derived fixtures' tails through the agent tools' pure
-    // models (applyTaskEvents, matchesSendMessage, phasesOf) and their copy; listed for the same reason as C8a's
+    // C8b start: the agent tools' pure models and their copy; listed for the same reason as C8a's
     "src/renderer/src/tools/agents/model/*.ts",
     "src/renderer/src/tools/agents/copy.ts",
     // C8b end
@@ -96,12 +91,8 @@
     "src/renderer/src/composer/submit/submit-state.ts",
     // E3 end
     "src/renderer/src/composer/editor/mention-text.ts", // UX wave U1c: test/support/person-sends.test.ts runs the mention's writer
-    // P5 O7 M4 (milestone review): src/main/lane-b/remote-checkout-git-store.test.ts runs the renderer's git store over
-    // main's remote checkout; listed for the same reason as C8a's
-    "src/renderer/src/stores/git.ts",
     "src/renderer/src/ipc/busy.ts",
     "src/renderer/src/ipc/client.ts",
-    "src/renderer/src/ipc/machine.ts",
     "src/renderer/src/artifacts/machines.ts", // P5 O7 M5a: the renderer's client asks it which machine an artifact is on
     // P5 O8 M7a: test/org/channel.local.test.ts folds main's channel answers through the Channel tab's pure projection
     // (channel/state.ts, channel/project.ts), and the graph those import
@@ -127,86 +118,44 @@
     "src/renderer/src/stores/machines.ts",
     "src/renderer/src/stores/notices.ts",
     "src/renderer/src/sessions/title.ts",
-    // E11 start: test/support/processes.test.ts runs the supervisor specs' process cleanup under vitest,
-    // test/support/scratch-env.test.ts the e2e launches' environments, and test/support/p1-live.test.ts the live
-    // sittings' pure parts and the OOPIF page (Task 6.1)
+    // E11 start: test/support/processes.test.ts runs the supervisor specs' process cleanup under vitest, and
+    // test/support/scratch-env.test.ts the e2e launches' environments; the live files read p1-live.ts's caps and engine
     "e2e/support/processes.ts",
-    "e2e/support/canonical-mawsd.ts", // O14 residue 18: the packaged daemon-shape check's watch, exercised by test/support/canonical-mawsd.test.ts
-    "e2e/support/best-effort-evidence.ts", // Reload diagnostics' bounded teardown, exercised by test/support/best-effort-evidence.test.ts
     "e2e/support/load-keep.ts", // the load diagnostics' kept probe lines, held to their allowlist by test/support/load-keep.test.ts
     "e2e/support/scratch-env.ts",
-    "e2e/support/cross-build-samples.ts", // P5 O4 M2: the cross-build probe's samples, held to the registry by test/support/cross-build-samples.test.ts
-    "e2e/support/tool-search.ts", // the tool-choice plan's M6: the live runs' reading of a deferred tool, held to recordings by test/support/tool-search.test.ts
-    "e2e/support/local-org.ts", // P5 O10 M10: test/support/local-org.test.ts enrolls a built mawsd in the enrolled idle scene's org
+    "e2e/support/cross-build-samples.ts", // P5 O4 M2: the cross-build probe's samples, which test/endpoint/sheet-walk.ts sends too
     "e2e/support/p1-live.ts",
     "e2e/support/png.ts", // the PNG reader p1-live.ts reads a capture with
-    "e2e/support/oopif-page.ts",
     // E11 end
     // P2-F: test/support/live-budget.test.ts runs the live specs' engine cap
     "e2e/support/live-budget.ts",
     "e2e/support/process-evidence.d.mts", // the live heavy guard's timing-only artifact
-    // P2-F F-E: test/support/live-turns.test.ts runs the live specs' wait for a submitted turn
-    "e2e/support/live-turns.ts",
     "e2e/support/model-stub.ts", // the question sheet's C5 M6: the stand-in's forward under a cap, held by test/support/model-stub.test.ts
-    "e2e/support/sheet-live-c9.ts", // the question sheet's C9 M8: the live scenes' setup and record readers, held by test/support/sheet-live-c9.test.ts
     // P3-C M9: test/support/text-run.test.ts runs the LibreOffice compare's text matcher
     "e2e/support/text-run.ts",
-    // P3-C M10: test/support/live-lifecycle.test.ts runs the live runs' end (the stop, the cleanup, the engine's survival, the spend)
-    "e2e/support/live-lifecycle.ts",
-    "e2e/support/design-final-reporter.ts", // P3-E1 M6; P3-F: test/support/final-bundle.test.ts drives it at its boundary
-    "e2e/support/design-geometry.ts", // P3-E1 M6: test/support/design-geometry.test.ts runs the evidence probe's hidden-node rule
     "e2e/support/toolbar-judge.ts", // P3-F F3: test/support/toolbar-controls.test.ts runs the toolbar judgement
     // P3-E1 M6: test/support/design-frames.test.ts runs the design scale gate's frame readings
     "e2e/support/design-frames.ts",
-    // P3-H: test/support/final-bundle.test.ts runs the final run's build bundle and its reporter (gate-offload Decision Log 50)
-    "e2e/support/final-bundle.ts",
-    "e2e/support/final-bundle-reporter.ts",
-    "e2e/support/final-invocation.ts", // P3-F: test/support/final-invocation.test.ts runs the converged invocation checks
-    "e2e/support/deck-history.ts", // P3-F: test/support/deck-history.test.ts checks the heavy deck's generation and export
-    "e2e/support/deck-agent.ts", // P4-B2 M0: test/support/deck-agent.test.ts runs the deck agent's workload and the drag's fidelity check
-    "e2e/support/slide-provisional-judge.ts", // P4-A2 G2.7: test/support/slide-provisional-judge.test.ts runs the slide layer's swap judgement
-    "e2e/support/packaged-resolution.ts", // P3-F: test/support/packaged-resolution.test.ts checks packaged resolution
     "e2e/support/zod-locales.ts", // the O17 footprint fix: test/zod-locales.test.ts holds the installed zod to its patch
-    // P3-HD M4a: test/support/connector-oauth*.test.ts run the toy OAuth fixture's logic, its scene support and fake browser
+    // P3-HD M4a: test/support/connector-oauth.test.ts runs the toy OAuth fixture's scene support
     "e2e/support/connector-oauth-core.d.mts",
     "e2e/support/daemon-unit-guard.d.mts", // P5 O2 M7: test/support/daemon-unit-guard.test.ts runs e2e:daemon-unit's CI guard and labels
     "e2e/support/connector-oauth.ts",
     "e2e/support/keychain-guard.ts", // fixB: the custody's keychain prompt guard and engine-environment checks
-    "e2e/support/connector-oauth-browser.ts",
-    "e2e/support/connector-direct-checks.ts", // P3-HD M4b: test/support/connector-direct-checks.test.ts runs the integrated scenes' pure checks
-    "e2e/support/connector-direct-probe.ts", // P3-F W-RD: test/support/connector-direct-probe.test.ts runs the probe's auth-fixture exposure check
-    // P4-AGG M1: test/support/real-engine.test.ts and discover-scratch.test.ts run the Discover group's engine check and scratch
-    "e2e/support/real-engine.ts",
-    "e2e/support/discover-scratch.ts",
-    // P2-F S-locale: the transcript model's day words and the agent tools' ages write through the renderer's date
-    // formats (D2 widened), and the agent models' tests read the system locale's relative times; listed for the same
-    // reason as C8a's
-    "src/renderer/src/app/date-format.ts",
-    "src/renderer/src/test-support/relative-time.ts",
     "src/renderer/src/artifacts/host.ts", // P3-A M5: the detached-channel test drives the real ArtifactHost under Node
     "src/renderer/src/artifacts/machine-client.ts", // the host’s machine-bound IPC adapter
     "src/renderer/src/artifacts/command-error.ts", // P3-H H4: host.ts's error, shared with its connector family
     "src/renderer/src/artifacts/connectors.ts", // P3-H H4: host.ts's connector family
     "src/renderer/src/artifacts/deleted-replicas.ts", // UX wave U10b M5: host.ts notes the replicas that wait for a restore
-    // P3-B: test/artifacts/document-writer-bench.test.ts benches the patch writer on the 200-page seed M9's gate uses
+    // P3-B: test/live/tool-time-heavy.live.test.ts publishes the 200-page seed
     "e2e/support/document-seed.ts",
-    // P3-E (E2 M6); P3-F: test/support/final-bundle.test.ts drives the dashboard acceptance run's final reporter
-    "e2e/support/dashboard-final-reporter.ts",
-    "e2e/support/dashboard-acceptance.ts",
     "e2e/support/dashboard-scale.ts", // P3-E (E2 M6): test/support/dashboard-scale.test.ts runs the scale gate's judging
-    "e2e/support/live-data-bounds.ts", // E3 M4: test/support/live-data-bounds.test.ts runs the live block's on-screen judgement
-    "e2e/support/quiet.ts", // P4-W: test/support/quiet.test.ts runs the measured specs' quiet admission
-    "e2e/support/clock.ts", // P4 W2-D: test/support/clock.test.ts holds the e2e clock pin to the app's own clock
-    "e2e/support/window-origin.ts", // ci-kit's mac-lane concurrency spec, M2: test/support/window-origin.test.ts runs a shared desktop's corners
-    "e2e/support/host-ready.ts", // P5 O3-B: test/support/host-ready.test.ts runs the launch's bounded wait for the daemon shape's engine host
-    "e2e/support/stop-record.ts", // UX wave U1b M7: test/support/stop-record.test.ts runs e2e:lane-a's staging of the probe 9b records
-    "e2e/support/ssh-add-scene.ts" // board ticket 934: test/ssh-add/e2e-scene.test.ts walks the SSH run's e2e scene under Node
+    "e2e/support/quiet.ts" // P4-W: the measured specs' quiet admission, which test/support/rw waits on too
   ],
   // P3-B: the document editor's React and DOM, and the importers that parse HTML through the DOM (M6), typechecked by
   // tsconfig.web.json. P3-D M4: the design system's React and DOM (the apply API's scopes, the page), likewise. P3-C M4:
   // the slide canvas and the deck editor, likewise (M9: `canvas/css.ts` stays in, since the exporters in main write it).
   "exclude": [
-    "test/support/rw/target.test.ts", // imports the DOM-typed terminal driver; checked in tsconfig.e2e.json
     // P5 O13 M7: the staging phone run drives desk-web's cards client and device code (DOM-typed), so it is typechecked
     // by apps/desk-web/tsconfig.node.json, as desk-web's own harness over the endpoint (test/local/endpoint.ts) is
     "test/endpoint/staging/**/*",

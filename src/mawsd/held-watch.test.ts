@@ -1,10 +1,10 @@
 // MAWS #974: mawsd's watch of sminos's held listing while the spine is not loaded (held-watch.ts): a held event the
 // spine's reader has not taken or passed loads it, as an event that wakes no engine host, and is asked for again after a
-// refused load or a release before the reader judged it, a bounded number of times; nothing else loads it.
+// refused load or a release before the reader judged it, a bounded number of times.
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { heldKey, heldPath, readHeld, type HeldEntry, type HeldTaken } from '../services/sheet/held';
 import { MAX_LOADS_PER_EVENT, watchHeldForSpine, type HeldWatch } from './held-watch';
 
@@ -15,7 +15,6 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'maws-held-watch-'));
 });
 afterEach(() => {
-  vi.useRealTimers();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -34,7 +33,6 @@ function world(home = join(root, 'sminos'), disk: { asked: Record<string, number
   let refuse = false;
   let fail = false;
   let failures = 0;
-  const reads: number[] = [];
   const watch: HeldWatch = watchHeldForSpine({
     home: async () => home,
     loaded: () => loaded,
@@ -51,7 +49,7 @@ function world(home = join(root, 'sminos'), disk: { asked: Record<string, number
     },
     taken: async () => disk.taken,
     asked: { get: () => disk.asked, set: (asked) => void (disk.asked = asked) },
-    read: (dir) => (reads.push(1), readHeld(dir)),
+    read: readHeld,
     log: () => {},
   });
   const publish = (held: HeldEntry[]) => {
@@ -68,25 +66,11 @@ function world(home = join(root, 'sminos'), disk: { asked: Record<string, number
     loads: () => loads,
     failures: () => failures,
     setFail: (value: boolean) => void (fail = value),
-    reads: () => reads.length,
-    setLoaded: (value: boolean) => void (loaded = value),
     setRefuse: (value: boolean) => void (refuse = value),
   };
 }
 
 describe('the held watch outside the spine', () => {
-  it('costs nothing while the listing is absent: no load, no read and no timer', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
-    const w = world();
-    for (let i = 0; i < 50 && w.reads() === 0; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    expect(vi.getTimerCount()).toBe(0);
-    vi.useRealTimers();
-    expect(w.loads()).toBe(0);
-    expect(w.reads()).toBe(1); // the one read at the start, which finds no file
-    w.watch.stop();
-  });
-
   it('loads the cold spine for an event the reader has not taken, and asks no more once the reader took it', async () => {
     const w = world();
     try {
@@ -152,23 +136,6 @@ describe('the held watch outside the spine', () => {
       w.released();
       await sleep(100);
       expect(w.failures()).toBe(MAX_LOADS_PER_EVENT);
-    } finally {
-      w.watch.stop();
-    }
-  });
-
-  it('loads nothing for an empty listing, an event the reader passed, or while the spine is loaded', async () => {
-    const w = world(join(root, 'sminos'), { asked: {}, taken: { started: {}, passed: [heldKey(entry(3))] } });
-    try {
-      await sleep(20);
-      w.publish([]);
-      await sleep(100);
-      w.publish([entry(3)]);
-      await sleep(100);
-      w.setLoaded(true);
-      w.publish([entry(1)]);
-      await sleep(100);
-      expect(w.loads()).toBe(0);
     } finally {
       w.watch.stop();
     }

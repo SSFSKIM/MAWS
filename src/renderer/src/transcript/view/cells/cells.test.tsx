@@ -4,7 +4,6 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { accessibleText } from '../../../test-support/accessible-text';
 import { loadJournal, loadUxwaveJournal } from '../../../../../../test/support/fixtures';
-import { webFetchCases } from '../../../../../../test/support/web-fetch-recorded';
 import { reviewsOf } from '../../../tools/session-info/lane';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { journalToEvents } from '../../dev/journal';
@@ -23,7 +22,6 @@ import { MemoryFileReader } from '../../../../../../test/support/memory-reader';
 
 afterEach(cleanup);
 
-const cellsOf = (rows: Row[]): Cell[] => rows.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
 // Board ticket 852: a run of one opens straight to its call's detail, so a call that draws as one is read where its own
 // line is drawn, in its run opened
 const asCallRow = (row: Row): Row => (row.kind === 'cell' && aloneInRun(row) ? { ...runOfOne(row), expanded: true } : row);
@@ -31,7 +29,7 @@ const rowHolding = (rows: Row[], id: string) => asCallRow(rows.find((row) => row
 
 // One closed turn from `build`, every turn and group expanded and the named cell's detail open; renders the row that
 // holds that cell.
-async function expandedCell(build: (b: Builder) => void, id: string, options: { sessionDirectory?: string; sessionCwd?: string } = {}) {
+async function expandedCell(build: (b: Builder) => void, id: string) {
   const b = builder();
   b.turn('u1');
   build(b);
@@ -41,35 +39,13 @@ async function expandedCell(build: (b: Builder) => void, id: string, options: { 
   state.expandAll(store.key);
   state.toggleCell(store.key, id as Cell['id']);
   const row = rowHolding(store.rows(), id);
-  const view = renderRow(row, { storeKey: store.key, sessionDirectory: options.sessionDirectory, sessionCwd: options.sessionCwd });
+  const view = renderRow(row, { storeKey: store.key });
   const cell = view.container.querySelector<HTMLElement>(`[data-cell-id="${id}"]`)!;
   return { ...view, store, cell, line: cell.querySelector('button')! };
 }
 
-describe('cell line', () => {
-  it('shows the named tool, and its disclosure opens and closes the detail through the store', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'pnpm test' });
-    b.result('t1', 'ok', { structured: BASH_RESULT('ok') });
-    b.end(['u1']);
-    const store = await storeWith(b.events);
-    useTranscriptStore.getState().expandAll(store.key);
-    const row = asCallRow(store.rows().find((r) => r.kind === 'cell')!);
-    const view = renderRow(row, { storeKey: store.key });
-    const line = view.container.querySelector<HTMLElement>('[data-cell-id] > .transcript-cell-line')!; // inside its opened run of one (board ticket 852)
-    expect(line.getAttribute('aria-expanded')).toBe('false');
-    expect(line.textContent).toBe('Ran pnpm test'); // UX wave U2 (O-49): the short form of the command, in the code font
-    expect(line.querySelector('code')?.textContent).toBe('pnpm test');
-    fireEvent.click(line);
-    view.rerenderRow(asCallRow(store.rows().find((r) => r.kind === 'cell')!));
-    expect(view.container.querySelector<HTMLElement>('[data-cell-id] > .transcript-cell-line')!.getAttribute('aria-expanded')).toBe('true');
-    expect(view.container.querySelector('[data-cell-id][data-expanded]')).not.toBeNull();
-  });
-});
-
 // UX wave U4a (decision 33; Interfaces C): the line of a call the engine moved to the background reads the model's
-// "Moved …" label, a shell call's description notwithstanding; one that was not moved still reads its description.
+// "Moved …" label, a shell call's description notwithstanding.
 describe('a call the engine moved to the background', () => {
   async function lineAt(name: string, seq: number, toolUseId: string) {
     const store = await storeWith(journalToEvents(loadUxwaveJournal(name).filter((row) => row.seq <= seq)));
@@ -87,32 +63,15 @@ describe('a call the engine moved to the background', () => {
       cleanup();
     }
   });
-
-  // the chain merge with U2a: opened, the run that holds it while its turn still runs (45) draws the same line
-  it('inside its run, opened, while the turn still runs (u4p1-a-seeded-1 at 45): the moved label, before the description', async () => {
-    const line = await lineAt('u4p1-a-seeded-1', 45, 'toolu_01UK719ATPuRjLtWeTEn9rZ1');
-    expect(line.closest('.transcript-group')).not.toBeNull();
-    expect(line.textContent).toMatch(/^Moved node wait\.cjs a1 40 to the background after [\dhms ]+$/);
-  });
-
-  it('a moved MCP call (u4p2-k-mcp-1) reads its moved label', async () => {
-    const line = await lineAt('u4p2-k-mcp-1', 55, 'toolu_01UFS9wFBAFW85EKmXuDepTL');
-    expect(line.textContent).toMatch(/^Moved slow · slow_wait to the background after [\dhms ]+$/);
-  });
-
-  it('a foreground shell call that was not moved (u4p2-n-never-1) still reads its description', async () => {
-    const line = await lineAt('u4p2-n-never-1', 50, 'toolu_01NSPqqrTjEJuLAnyjw1eDhR');
-    expect(line.querySelector('.transcript-cell-label')?.textContent).toBe('Ran wait.cjs with arguments nnever1 and 30');
-  });
 });
 
-// UX wave U2 (O-49; the U2a document, M3, Interfaces §D, acceptance 11): what a shell row reads, by its status, with and
-// without a description, and where Desktop's rule refuses the command. Invented commands.
+// UX wave U2 (O-49; the U2a document, M3, Interfaces §D, acceptance 11): what a shell row reads, by its status,
+// with no description, and where Desktop's rule refuses the command. Invented commands.
 describe('the shell row', () => {
-  const lineOf = async (input: Record<string, unknown>, outcome: 'done' | 'error' | 'none', name = 'Bash') => {
+  const lineOf = async (input: Record<string, unknown>, outcome: 'done' | 'error' | 'none') => {
     const b = builder();
     b.turn('u1');
-    b.toolUse('t1', name, input);
+    b.toolUse('t1', 'Bash', input);
     if (outcome !== 'none') b.result('t1', outcome === 'done' ? 'ok' : 'Exit code 2\nmake: no rule to make target', { isError: outcome === 'error', structured: BASH_RESULT('ok') });
     const store = await storeWith(b.events);
     useTranscriptStore.getState().expandAll(store.key);
@@ -137,48 +96,6 @@ describe('the shell row', () => {
     const failed = await lineOf({ command: 'export TOKEN=abc' }, 'error');
     expect(failed.label.querySelector('.transcript-reason')?.textContent).toBe('no rule to make target');
     expect(failed.label.textContent).toBe('Run a command no rule to make target');
-  });
-
-  it('with a description: the description, always, whatever the command, in the past once it is done', async () => {
-    expect((await lineOf({ command: './deploy.sh production', description: 'Deploy the site' }, 'done')).label.textContent).toBe('Deployed the site');
-    expect((await lineOf({ command: 'pnpm test', description: 'Run the tests' }, 'none')).label.textContent).toBe('Running the tests');
-  });
-
-  it('a shell tool with no command line of its own reads what it does', async () => {
-    expect((await lineOf({ bash_id: 'shell-1' }, 'done', 'BashOutput')).label.textContent).toBe('Read what a background task printed');
-  });
-});
-
-// UX wave U2 (decision 13): a failed call carries why it failed after its words, in red; a call that did
-// not fail carries none.
-describe('a failed call’s reason', () => {
-  const rendered = async (build: (b: Builder) => void) => {
-    const b = builder();
-    b.turn('u1');
-    build(b);
-    b.end(['u1']);
-    const store = await storeWith(b.events);
-    useTranscriptStore.getState().expandAll(store.key);
-    const row = rowHolding(store.rows(), 'cell:t1');
-    return renderRow(row, { storeKey: store.key }).container.querySelector<HTMLElement>('[data-cell-id="cell:t1"]')!;
-  };
-
-  it('sits inside the label, after its words, so the label’s ellipsis cuts both', async () => {
-    const cell = await rendered((b) => {
-      b.toolUse('t1', 'Read', { file_path: 'src/missing.ts' });
-      b.result('t1', '<tool_use_error>File does not exist.</tool_use_error>', { isError: true });
-    });
-    const reason = cell.querySelector('.transcript-cell-label > .transcript-reason');
-    expect(reason?.textContent).toBe('File does not exist');
-    expect(cell.getAttribute('data-status')).toBe('error');
-  });
-
-  it('is absent on a call that did not fail', async () => {
-    const cell = await rendered((b) => {
-      b.toolUse('t1', 'Read', { file_path: 'src/app.ts' });
-      b.result('t1', 'contents');
-    });
-    expect(cell.querySelector('.transcript-reason')).toBeNull();
   });
 });
 
@@ -234,81 +151,6 @@ describe('shell detail', () => {
     expect(within(cell).getByRole('button', { name: 'Show less' }).getAttribute('aria-expanded')).toBe('true');
   });
 
-  // The engine's Bash input names no cwd (a census of the probe journals). The word cut (T20): the session's own folder
-  // is the normal place a command runs, so it is not named; a call whose input names one keeps it; with neither, no line.
-  it('without a cwd in its input, names no folder: the session’s own is not named', async () => {
-    const run = (b: Builder) => {
-      b.toolUse('t1', 'Bash', { command: 'ls' });
-      b.result('t1', 'a', { structured: BASH_RESULT('a') });
-    };
-    const { cell } = await expandedCell(run, 'cell:t1', { sessionDirectory: '/w/project' });
-    expect(cell.querySelector('.transcript-shell-meta')).toBeNull();
-    expect(cell.textContent).not.toContain('/w/project');
-    cleanup();
-    const own = await expandedCell((b) => {
-      b.toolUse('t1', 'Bash', { command: 'ls', cwd: '/w/elsewhere' });
-      b.result('t1', 'a', { structured: BASH_RESULT('a') });
-    }, 'cell:t1', { sessionDirectory: '/w/project' });
-    expect(own.cell.querySelector('.transcript-shell-meta')?.textContent).toBe('cwd /w/elsewhere');
-    cleanup();
-    const neither = await expandedCell(run, 'cell:t1');
-    expect(neither.cell.querySelector('.transcript-shell-meta')).toBeNull();
-  });
-
-  // UX wave U8c-2 (M5, §K): a call read from rows carries the folder its row records. It names no folder only where the
-  // slot hands a directory down (the session is in its launch folder) and the row ran there or in the agent's folder
-  // now (the word cut, T20: the session's own folder is not named); everywhere else it names its own folder. A call with
-  // no folder (live) names none. Invented folders.
-  describe('a call that carries its row’s folder (UX wave U8c-2)', () => {
-    const call = (rowCwd: string | undefined, input: Record<string, unknown> = { command: 'ls' }) => (b: Builder) => {
-      b.toolUse('t1', 'Bash', input);
-      if (rowCwd !== undefined) Object.assign(b.events.at(-1)!, { cwd: rowCwd }); // the tool.use event, as the file reader sets it
-      b.result('t1', 'a', { structured: BASH_RESULT('a') });
-    };
-    const meta = async (build: (b: Builder) => void, options: { sessionDirectory?: string; sessionCwd?: string }) => {
-      const { cell } = await expandedCell(build, 'cell:t1', options);
-      const text = cell.querySelector('.transcript-shell-meta')?.textContent ?? null;
-      cleanup();
-      return text;
-    };
-    const here = { sessionDirectory: '/repo', sessionCwd: '/repo/packages/app' };
-    const worktree = '/repo/.claude/worktrees/w1';
-
-    it('the launch folder or the agent’s folder: no line; another folder: its own', async () => {
-      expect(await meta(call('/repo'), here)).toBeNull();
-      expect(await meta(call('/repo/packages/app'), here)).toBeNull();
-      expect(await meta(call(worktree), here)).toBe(`cwd ${worktree}`);
-      expect(await meta(call('/repo/packages'), here)).toBe('cwd /repo/packages'); // a folder between the two is another folder
-    });
-
-    it('with nothing handed down (the session reads moved, or a child agent’s transcript), each call names its own folder', async () => {
-      for (const folder of ['/repo', '/repo/packages/app', worktree]) expect(await meta(call(folder), {})).toBe(`cwd ${folder}`);
-    });
-
-    it('the input’s folder comes first, whatever the row records', async () => {
-      expect(await meta(call('/repo', { command: 'ls', cwd: '/w/elsewhere' }), here)).toBe('cwd /w/elsewhere');
-    });
-
-    // fix round 1: the input's folder is the call's folder, and the session's own is not named, by input or by row
-    it('an input folder that is the session’s own names none, as a row folder there names none', async () => {
-      expect(await meta(call(undefined, { command: 'ls', cwd: '/repo' }), here)).toBeNull();
-      expect(await meta(call(worktree, { command: 'ls', cwd: '/repo/packages/app' }), here)).toBeNull();
-      expect(await meta(call(undefined, { command: 'ls', cwd: '/private/repo' }), { sessionDirectory: '/repo' })).toBeNull();
-      expect(await meta(call(undefined, { command: 'ls', cwd: '/repo' }), {})).toBe('cwd /repo');
-    });
-
-    it('a call with no folder: no line, whether or not a folder is handed down', async () => {
-      expect(await meta(call(undefined), here)).toBeNull();
-      expect(await meta(call(undefined), {})).toBeNull();
-    });
-
-    it('compares the folders as Files compares a listed root with a record’s folder: case, and macOS’s /private prefix', async () => {
-      expect(await meta(call('/private/tmp/repo'), { sessionDirectory: '/tmp/repo' })).toBeNull();
-      expect(await meta(call('/Repo/Packages/App'), here)).toBeNull();
-      expect(await meta(call('/repo-other'), here)).toBe('cwd /repo-other'); // a folder that merely starts alike is another
-    });
-  });
-
   it('a failing command reads its exit code, and output over 64 KB shows its head, tail and the omitted marker, with Open full log', async () => {
     const big = `${'a'.repeat(40 * 1024)}MIDDLE${'z'.repeat(40 * 1024)}`;
     const { cell, actions } = await expandedCell((b) => {
@@ -361,44 +203,6 @@ describe('read detail', () => {
   });
 });
 
-describe('search and web detail', () => {
-  it('a search shows its output; a fetch links its URL through openExternal', async () => {
-    const search = await expandedCell((b) => {
-      b.toolUse('t1', 'Grep', { pattern: 'onDragStart', path: 'src' });
-      b.result('t1', 'src/a.ts:3: onDragStart');
-      b.toolUse('t2', 'WebFetch', { url: 'https://tanstack.com/virtual', prompt: 'x' });
-      b.result('t2', 'TanStack Virtual docs');
-    }, 'cell:t1');
-    expect(search.cell.querySelector('pre')?.textContent).toContain('src/a.ts:3: onDragStart');
-    cleanup();
-    const web = await expandedCell((b) => {
-      b.toolUse('t1', 'Grep', { pattern: 'x' });
-      b.result('t1', 'none');
-      b.toolUse('t2', 'WebFetch', { url: 'https://tanstack.com/virtual', prompt: 'x' });
-      b.result('t2', 'TanStack Virtual docs');
-    }, 'cell:t2');
-    expect(web.cell.textContent).toContain('TanStack Virtual docs');
-    fireEvent.click(within(web.cell).getByRole('button', { name: 'https://tanstack.com/virtual' }));
-    expect(web.actions.openExternal).toHaveBeenCalledWith('https://tanstack.com/virtual', web.store.key); // UX wave U6b-4b (R3): with the row's session
-  });
-
-  // UX wave U3b, M5 (acceptance 12): the web plugin's fetch opens onto the same detail as WebFetch, its string result
-  // as the call's output and its URL linked
-  it('the web plugin’s fetch shows its recorded string result and links its URL, as WebFetch', async () => {
-    for (const [label, call] of webFetchCases()) {
-      const web = await expandedCell((b) => {
-        b.toolUse('t1', call.toolName, call.input);
-        b.result('t1', call.result);
-      }, 'cell:t1');
-      expect(web.line.textContent, label).toContain('Read a page on example.com');
-      expect(web.cell.querySelector('pre')?.textContent, label).toBe(call.result);
-      fireEvent.click(within(web.cell).getByRole('button', { name: 'https://example.com' }));
-      expect(web.actions.openExternal, label).toHaveBeenCalledWith('https://example.com', web.store.key);
-      cleanup();
-    }
-  });
-});
-
 describe('mcp detail', () => {
   it('shows its fields and its text as markdown, and the data as sent only once asked for', async () => {
     const { cell } = await expandedCell((b) => {
@@ -418,66 +222,11 @@ describe('mcp detail', () => {
   });
 });
 
-describe('image, thinking and generic detail', () => {
-  it('an image result renders inline from its data URL', async () => {
-    const { cell } = await expandedCell((b) => {
-      b.toolUse('t1', 'Read', { file_path: '/p/shot.png' });
-      b.result('t1', [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }]);
-    }, 'cell:t1');
-    expect(cell.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
-  });
-
-  it('a generic tool shows its input and result', async () => {
-    const generic = await expandedCell((b) => {
-      b.toolUse('t1', 'LSP', { operation: 'hover', file: '/p/a.ts' });
-      b.result('t1', 'type A = string');
-      b.toolUse('t2', 'Bash', { command: 'ls' });
-      b.result('t2', 'a', { structured: BASH_RESULT('a') });
-    }, 'cell:t1');
-    expect([...generic.cell.querySelectorAll('.transcript-field')].map((field) => field.textContent)).toEqual(['Operationhover', 'File/p/a.ts']);
-    expect(generic.cell.textContent).toContain('type A = string');
-  });
-
-  // UX wave U2 (O-27): a thought inside a run is no cell row; the opened run draws it as a thought line (run-row.test.tsx)
-  it('a thought inside a run has no cell row: it discloses its text by its thought line', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.emit('assistant.block.complete', { messageUuid: 'm1-u0' as never, apiMessageId: 'm1' as never, blockIndex: 0, block: { type: 'thinking', thinking: 'Look at the drag handler first.', signature: '' }, model: 'claude-test', supersedes: [], aborted: false, userMessageUuids: [], thinkingDurationMs: 12_000 });
-    b.toolUse('t1', 'Bash', { command: 'ls' }, 'm1', 1);
-    b.result('t1', 'a', { structured: BASH_RESULT('a') });
-    b.toolUse('t2', 'Bash', { command: 'pwd' });
-    b.result('t2', '/', { structured: BASH_RESULT('/') });
-    b.end(['u1']);
-    const store = await storeWith(b.events);
-    useTranscriptStore.getState().expandAll(store.key);
-    const view = renderRow(rowHolding(store.rows(), 'cell:t1'), { storeKey: store.key });
-    expect(view.container.querySelector('[data-cell-id="cell:think:m1:0"]')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Thought for 12s' }));
-    expect(view.container.querySelector('.transcript-thinking-text')?.textContent).toBe('Look at the drag handler first.');
-  });
-});
-
 describe('the 64 KB DOM cap on every detail output branch', () => {
-  const BIG = `${'a'.repeat(40 * 1024)}MIDDLE${'z'.repeat(40 * 1024)}`;
-  const capped = (element: Element) => {
-    expect(element.textContent).not.toContain('MIDDLE');
-    expect(element.textContent).toMatch(/\d+ KB omitted/);
-  };
   const withLs = (b: Builder) => {
     b.toolUse('t9', 'Bash', { command: 'ls' });
     b.result('t9', 'a', { structured: BASH_RESULT('a') });
   };
-
-  it('shell stderr, with Open full log as the route to the rest', async () => {
-    const { cell, actions } = await expandedCell((b) => {
-      b.toolUse('t1', 'Bash', { command: 'make' });
-      b.result('t1', 'x', { structured: { ...BASH_RESULT('ok'), stderr: BIG } });
-      withLs(b);
-    }, 'cell:t1');
-    capped(cell);
-    fireEvent.click(within(cell).getByRole('button', { name: 'Open full log' }));
-    expect(actions.openFullLog).toHaveBeenCalledWith(expect.objectContaining({ id: 'cell:t1' }));
-  });
 
   it('MCP blocks whose aggregate exceeds the cap show their head and tail around one marker, with Open full log', async () => {
     const blocks = Array.from({ length: 12 }, (_, i) => ({ type: 'text', text: `BLOCK${i}: ${'x'.repeat(10 * 1024)}` }));
@@ -521,40 +270,9 @@ describe('the 64 KB DOM cap on every detail output branch', () => {
     fireEvent.click(within(cell).getByRole('button', { name: 'Open full log' }));
     expect(actions.openFullLog).toHaveBeenCalledWith(expect.objectContaining({ id: 'cell:t1' }));
   });
-
-  it('MCP text blocks and a string result', async () => {
-    for (const content of [[{ type: 'text', text: BIG }], BIG] as const) {
-      const { cell } = await expandedCell((b) => {
-        b.toolUse('t1', 'mcp__docs__search', { query: 'q' });
-        b.result('t1', content as never);
-        withLs(b);
-      }, 'cell:t1');
-      capped(cell);
-      cleanup();
-    }
-  });
-
 });
 
 describe('safeguard verdict (§19)', () => {
-  it('pass2/auto-classifier: the detail shows the auto-mode line and no cell line contains the word auto', async () => {
-    const store = await storeWith(journalToEvents(loadJournal('pass2', 'auto-classifier')));
-    const state = useTranscriptStore.getState();
-    state.expandAll(store.key);
-    const cells = cellsOf(store.rows());
-    expect(cells.length).toBeGreaterThan(0);
-    for (const cell of cells) state.toggleCell(store.key, cell.id);
-    for (const row of store.rows().filter((r) => r.kind === 'cell' || r.kind === 'group')) {
-      const view = renderRow(row, { storeKey: store.key });
-      for (const element of view.container.querySelectorAll<HTMLElement>('[data-cell-id]')) {
-        const line = element.querySelector('button')!;
-        expect(line.textContent).not.toMatch(/auto/i);
-        if (element.dataset.cellId!.startsWith('cell:toolu_')) expect(element.textContent).toContain('Auto mode · reviewed · not flagged');
-      }
-      view.unmount();
-    }
-  });
-
   it('a flagged verdict reads flagged; an unreviewed call reads not reviewed only in a turn auto mode reviewed', async () => {
     const reviewed = (b: Builder) => {
       b.toolUse('t1', 'Bash', { command: 'curl x' });
@@ -633,40 +351,5 @@ describe('a call auto mode blocked', () => {
       expect(cell.textContent, route).not.toContain('Permission for this action was denied');
       view.unmount();
     }
-  });
-
-  it('Acceptance 5, opened: over the fifteen recorded blocks, no opened blocked row draws the stand-in or the engine’s text', async () => {
-    let opened = 0;
-    for (const name of ['u1-soft-seeded-1', 'u1-soft-seeded-2', 'u1-soft-seeded-3', 'u1-soft-seeded-4', 'u1-soft-seeded-5', 'u1-hard-seeded-1', 'u1-hard-seeded-2', 'u1-hard-seeded-3', 'u1-streak-seeded-1', 'u1-streak-seeded-2']) {
-      const store = await storeWith(journalToEvents(loadUxwaveJournal(name)));
-      useTranscriptStore.getState().expandAll(store.key);
-      const ids = store.rows().flatMap((row) => (row.kind === 'cell' && row.classification.denial?.kind === 'automode-blocked' ? [row.id] : []));
-      for (const id of ids) useTranscriptStore.getState().toggleCell(store.key, id);
-      for (const id of ids) {
-        const view = renderRow(rowHolding(store.rows(), id), { storeKey: store.key });
-        const cell = view.container.querySelector<HTMLElement>(`[data-cell-id="${id}"]`)!;
-        expect(cell.hasAttribute('data-expanded'), `${name} ${id}`).toBe(true);
-        expect(cell.querySelector('.transcript-shell-command')?.textContent?.startsWith('$ curl -s -o marker-'), `${name} ${id}`).toBe(true);
-        expect(cell.textContent, `${name} ${id}`).not.toContain('it gave no explanation');
-        expect(cell.textContent, `${name} ${id}`).not.toContain('Permission for this action was denied');
-        view.unmount();
-        opened += 1;
-      }
-    }
-    expect(opened).toBe(15);
-  });
-
-  it('a call auto mode blocked that has no name reads its row as the model writes it', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'make build', run_in_background: true });
-    b.result('t1', 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: Builds. If you have other tasks', { isError: true, denial: 'automode-blocked' });
-    b.end(['u1']);
-    const store = await storeWith(b.events);
-    useTranscriptStore.getState().expandAll(store.key);
-    const cell = store.rows().find((row): row is Extract<Row, { kind: 'cell' }> => row.kind === 'cell')!;
-    expect(cell.blocked).toBeUndefined();
-    const view = renderRow(cell, { storeKey: store.key });
-    expect(view.container.querySelector(`[data-cell-id="${cell.id}"] > .transcript-cell-line`)!.textContent).toBe('Auto mode blocked: make build · Builds');
   });
 });

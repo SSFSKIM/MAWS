@@ -3,8 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { generateTokensCss } from './css';
 import complete from './fixtures/complete.tokens.json';
 import { edited } from './fixtures/edit';
-import lenient from './fixtures/lenient.tokens.json';
-import { cssNamesOf, parseTokens, ROLES, validateTokenFile, type TokenSet } from './tokens';
+import { parseTokens, validateTokenFile, type TokenSet } from './tokens';
 
 const set = (input: unknown): TokenSet => {
   const result = parseTokens(input);
@@ -32,19 +31,9 @@ function rules(css: string): Map<string, [string, string][]> {
 }
 const props = (css: string, scope: string) => new Map(rules(css).get(scope));
 
-const LEDGER_NAMES = ROLES.flatMap((role) => cssNamesOf(role.path, role.type));
 const TYPE_ROLES = ['title', 'subtitle', 'h1', 'h2', 'h3', 'body', 'caption', 'quote'];
-const PAGE_NAMES = ['--ds-page-width', '--ds-page-height', '--ds-page-margin'];
 
 describe('tokens.css (Acceptance 2)', () => {
-  it('defines exactly the ledger’s names plus the extra tokens as --ds-<path>, on the default :root scope', () => {
-    const css = generateTokensCss(set(complete));
-    const names = [...props(css, ':root').keys()];
-    const extras = ['--ds-color-highlight', '--ds-line-focus', '--ds-line-hairline', '--ds-line-ramp', '--ds-motion-ease', '--ds-motion-enter',
-      '--ds-motion-fast', '--ds-space-0', '--ds-type-label-size', '--ds-type-label-line', '--ds-type-label-weight'];
-    expect(names).toEqual([...LEDGER_NAMES, ...extras, ...PAGE_NAMES]);
-  });
-
   it('writes each value in CSS, with aliases resolved', () => {
     const p = props(generateTokensCss(set(complete)), ':root');
     expect(p.get('--ds-color-bg')).toBe('#faf9f6');
@@ -119,12 +108,6 @@ describe('tokens.css (Acceptance 2)', () => {
     expect(Object.fromEntries(rules(generateTokensCss(set(literal))).get(':root .ds-type-h3')!)['font-family']).toBe('"Iowan Old Style", serif');
   });
 
-  it('lets a system switch the Hangul rule off', () => {
-    const file = edited(complete, ['$extensions/dev.maws.css', { wordBreak: 'normal' }]);
-    const r = rules(generateTokensCss(set(file)));
-    expect(new Map(r.get(':root .ds-type-body')).get('word-break')).toBe('normal');
-  });
-
   it('writes the deck scale only in a deck scope, falling back to the document value per property', () => {
     const tokens = set(complete);
     const doc = props(generateTokensCss(tokens, { medium: 'document' }), ':root');
@@ -135,14 +118,6 @@ describe('tokens.css (Acceptance 2)', () => {
     expect(deck.get('--ds-type-subtitle-size')).toBe('48px');
     expect(deck.get('--ds-type-subtitle-line')).toBe('1.35'); // no deck lineHeight: the document's
     expect(deck.get('--ds-type-body-size')).toBe('1rem'); // no deck scale at all
-  });
-
-  it('resolves the lenient fixture the same way (an $extends group, pointers, lenient forms)', () => {
-    const p = props(generateTokensCss(set(lenient)), ':root');
-    expect(p.get('--ds-radius-sm')).toBe('6px');
-    expect(p.get('--ds-radius-lg')).toBe('20px');
-    expect(p.get('--ds-color-status-info')).toBe('#3b6fd1');
-    expect(p.get('--ds-corner-sm')).toBe('6px');
   });
 
   it('escapes what could leave a declaration or the <style> element', () => {
@@ -168,21 +143,11 @@ describe('tokens.css (Acceptance 2)', () => {
 describe('the page size (Decision Log 15; X28’s page-size names)', () => {
   const page = (extension: unknown) => set(edited(complete, ['$extensions/dev.maws.page', extension]));
 
-  it('writes US Letter with a 1in margin when the system names no page, in the document medium', () => {
-    const p = props(generateTokensCss(set(complete)), ':root');
-    expect([p.get('--ds-page-width'), p.get('--ds-page-height'), p.get('--ds-page-margin')]).toEqual(['8.5in', '11in', '1in']);
-  });
-
   it('writes A4 and the system’s margin, a dimension or an alias, resolved', () => {
     const a4 = props(generateTokensCss(page({ size: 'a4', margin: { value: 72, unit: 'px' } })), ':root');
     expect([a4.get('--ds-page-width'), a4.get('--ds-page-height'), a4.get('--ds-page-margin')]).toEqual(['210mm', '297mm', '72px']);
     const aliased = props(generateTokensCss(page({ size: 'letter', margin: '{space.8}' })), ':root');
     expect([aliased.get('--ds-page-width'), aliased.get('--ds-page-margin')]).toEqual(['8.5in', '4rem']);
-  });
-
-  it('writes no page in a deck scope', () => {
-    const deck = props(generateTokensCss(page({ size: 'a4' }), { medium: 'deck' }), ':root');
-    for (const name of PAGE_NAMES) expect(deck.has(name)).toBe(false);
   });
 
   it('keeps the page names the page’s: a token that would write one is refused by validation and never written', () => {

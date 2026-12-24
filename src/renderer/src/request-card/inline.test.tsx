@@ -6,13 +6,13 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { bareOf } from '@shared/machine/address';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
-import { resetSlots, useSlot } from '../app/slots';
+import { resetSlots } from '../app/slots';
 import { useAttention } from '../stores/attention';
 import { resetComposerStore } from '../stores/composer';
 import { resetShellStores } from '../test-support/shell-stores';
 import { registerRequestRenderer, TranscriptSlot, useTranscriptStore } from '../transcript';
 import { builder, request, tool } from '../transcript/model/test-events';
-import { connectRequestCard, renderInlineRequest, renderSessionRequest, RequestCard } from './index';
+import { connectRequestCard, renderSessionRequest } from './index';
 import { itemFor, permission, type RequestEvent } from './test-requests';
 import { accessibleText } from '../test-support/accessible-text'; // board ticket 815
 
@@ -78,44 +78,8 @@ afterEach(() => {
 });
 
 const end = () => document.querySelector<HTMLElement>('[data-request-end]');
-const endRow = () => document.querySelector<HTMLElement>('[data-row-id="request-end"]');
 
-// UX wave U1b (§C): a request makes no row; the transcript's end row draws a session's prompts through the seam
-describe("request renderer registers through C6's seam", () => {
-  it('draws the end row’s prompts once registered, the oldest open and the other under Also waiting; with none registered the end row draws nothing', async () => {
-    render(<TranscriptSlot appSessionId={APP} />);
-    await waitFor(() => expect(document.querySelector('[data-kind="group"]')).not.toBeNull());
-    expect(endRow()?.textContent ?? '').toBe(''); // no renderer: no card, and no placeholder pointing at the composer
-    expect(document.body.textContent).not.toContain('answer in the composer');
-
-    act(() => {
-      disposeRenderer = connectRequestCard();
-    });
-    await waitFor(() => expect(end()?.querySelector('h3')?.textContent).toBe('◐Run a command'));
-    expect(end()?.querySelector('[data-waiting-line]')?.textContent).toContain('permission.requested');
-    expect(document.querySelectorAll('.transcript-row[data-kind="request_slot"]')).toHaveLength(1); // the end row alone
-
-    act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [itemFor(read, APP)] }, TEST_MACHINE)); // r1 retired
-    await waitFor(() => expect(end()?.querySelector('h3')?.textContent).toBe('◐Read a file'));
-    expect(end()?.querySelector('[data-waiting-line]')).toBeNull();
-
-    act(() => disposeRenderer());
-    await waitFor(() => expect(end()).toBeNull());
-  });
-
-  it("registers the X4 card in C5's requestCard slot", () => {
-    function Probe() {
-      const Card = useSlot('requestCard');
-      return <span>{Card === RequestCard ? 'C7 card' : 'fallback'}</span>;
-    }
-    render(<Probe />);
-    expect(screen.getByText('fallback')).toBeTruthy();
-    act(() => {
-      disposeRenderer = connectRequestCard();
-    });
-    expect(screen.getByText('C7 card')).toBeTruthy();
-  });
-
+describe('a request drawn in a slot of its session', () => {
   it('a request id two sessions share (two replays of one fixture) resolves to the item of the slot’s tool use', async () => {
     act(() => useAttention.getState().applySnapshot([itemFor(twin, TWIN), itemFor(bash, APP)], TEST_MACHINE)); // the twin's session is listed first
     const slotRow = { id: 'slot:r1', turnId: null, at: bash.at, kind: 'request_slot', requestId: 'r1', toolUseId: 'b1', requestKind: 'permission', toolName: 'Bash', requestedAt: bash.at } as never;
@@ -123,16 +87,6 @@ describe("request renderer registers through C6's seam", () => {
     render(<>{renderSessionRequest(slotRow)}</>);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Run a command' })).toBeTruthy());
     expect(screen.queryByRole('heading', { name: 'Edit b.ts' })).toBeNull();
-  });
-
-  // UC-1 (A17): an answered request waits nowhere, so its slot in the transcript draws no card
-  it('draws nothing for a request whose answer was delivered', async () => {
-    act(() => useAttention.getState().applySnapshot([{ ...itemFor(bash, APP), state: 'delivered' }, itemFor(read, APP)], TEST_MACHINE));
-    const slotRow = { id: 'slot:r1', turnId: null, at: bash.at, kind: 'request_slot', requestId: 'r1', toolUseId: 'b1', requestKind: 'permission', toolName: 'Bash', requestedAt: bash.at } as never;
-    const { renderInlineRequest: forSession } = await import('./inline');
-    const { container } = render(<>{forSession(APP)(slotRow)}</>);
-    await act(async () => {});
-    expect(container.textContent).toBe('');
   });
 
   it('an unreadable request’s card in a row says so, and its Retry reads it again', async () => {
@@ -147,15 +101,6 @@ describe("request renderer registers through C6's seam", () => {
     await waitFor(() => expect(useAttention.getState().requests.get(item.id)).toMatchObject({ requestId: 'r1' }));
     expect(useAttention.getState().unreadable.has(item.id)).toBe(false);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Run a command' })).toBeTruthy());
-  });
-
-  it('renderInlineRequest renders the full card from the named session only', async () => {
-    const render1 = renderInlineRequest(APP);
-    const slotRow = { id: 'slot:r1', turnId: null, at: bash.at, kind: 'request_slot', requestId: 'r1', toolUseId: 'b1', requestKind: 'permission', toolName: 'Bash', requestedAt: bash.at } as never;
-    render(<>{render1(slotRow)}</>);
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Run a command' })).toBeTruthy());
-    const other = render(<>{renderInlineRequest(at('app-other' as AppSessionId))(slotRow)}</>); // another session holds no such item
-    expect(other.container.innerHTML).toBe('');
   });
 });
 

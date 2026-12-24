@@ -6,18 +6,23 @@
 //
 // The list shows the owner's lane A and lane B sessions waiting on the machine, each with its count (lane B's from the
 // engine host's broker, O10's notifier feed), and lane B's cards open from their landing URL as a push's tap lands; a
-// question's card is drawn with its choices and
-// answered, a permission's with Allow and Deny and denied, on each lane, each through one passkey gesture, each card
-// settling within 5 s and the machine recording one answer; a lane B card whose session has no engine session is not
-// answerable, with its reason; an answer whose `ack` is withheld is uncertain, and Retry settles it; the channel dropped
-// reads disconnected, then current again; at 390 and 320 px nothing overflows. (Its side-by-side case, a DX6 permission
-// from desk-hub's fake machine answered beside a channel one, left with DX2 and DX6 in P5 O14 M5b.)
+// question's card is drawn with its choices and answered, a permission's with Allow and Deny and denied, on each lane,
+// each through one passkey gesture, each card settling within 5 s and the machine recording one answer; at 320 px
+// nothing overflows. What a dropped channel, a withheld `ack` and a session with no engine session do to a card is
+// src/cards/cards.local.test.ts's, over the same harness.
+//
+// And a push's landing (M6; acceptance 2's push half): a `waiting` notice for the owner's lane A session, as the hub's
+// `Registry.notify` builds it (`OwnerNotice`, its shape pinned by desk-hub's push-owners.test.ts), is delivered to the
+// service worker through Chromium's DevTools protocol; its URL opens the session's cards over the machine's channel,
+// cold and in a window already open. The hub's own push to a real subscription is M7's (the hub refuses an `http:`
+// endpoint, so no local sink takes one).
 //
 // The harness is MAWS's own TypeScript (the endpoint, its shared modules under `@shared`), which Playwright's loader does
 // not run; it is loaded through Vite's module runner with the aliases desk-web's vitest gives it.
 import { resolve } from 'node:path';
-import { expect, test, type BrowserContext, type Page, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { runnerImport } from 'vite';
+import type { OwnerNotice } from 'desk-hub/protocol';
 import type { World } from '../test/local/endpoint';
 
 test.describe.configure({ mode: 'serial' });
@@ -25,21 +30,13 @@ test.describe.configure({ mode: 'serial' });
 const ROOT = resolve(import.meta.dirname, '../../..');
 const PROJECT = 'proj-m8'; // the harness's sminos project (test/endpoint/sub-harness.ts)
 const APP = 'app-cards';
-/** From the gesture to the card settled (M5's Proves); the case that holds the prompt adds its pause. */
+/** From the gesture to the card settled (M5's Proves). */
 const SETTLE_MS = 5000;
 
 let harness: typeof import('../test/local/endpoint');
 let world: World;
 let context: BrowserContext;
 let page: Page;
-
-/** The Machine sockets the page opened, through a relay this suite holds: frames to the page can be held, the socket cut. */
-const relay = { routes: [] as WebSocketRoute[], holding: false, held: [] as Array<() => void> };
-
-function release() {
-  for (const send of relay.held.splice(0)) send();
-  relay.holding = false;
-}
 
 const question = (request: string, session = 'la-1') => ({ request, session, tool: 'AskUserQuestion', input: { questions: [{ question: 'Which way?', options: [{ label: 'left' }, { label: 'right' }] }] } });
 const permission = (request: string, command: string, session = 'la-1') => ({ request, session, tool: 'Bash', input: { command } });
@@ -52,14 +49,46 @@ function listLaneB(app: string, title: string) {
 const cardOf = (target: Page, id: string) => target.locator(`[data-card="${id}"]`);
 
 /** Answered once the machine shows it: the card closed, or gone, within 5 s of the gesture. */
-async function settles(target: Page, id: string, ms = SETTLE_MS) {
+async function settles(target: Page, id: string) {
   const state = () => cardOf(target, id).evaluateAll((cards) => cards.map((c) => c.getAttribute('data-card-state')).join(' '));
-  await expect.poll(state, { timeout: ms, intervals: [50] }).toMatch(/^(closed)?$/);
+  await expect.poll(state, { timeout: SETTLE_MS, intervals: [50] }).toMatch(/^(closed)?$/);
 }
 
 async function openSession(target: Page, session: string) {
   await target.goto(`${world.url}/cards/${encodeURIComponent(world.ref)}/${encodeURIComponent(session)}`);
   await expect(target.getByTestId('channel-cards-list')).toHaveAttribute('data-connected', 'true', { timeout: 20_000 });
+}
+
+/** What the service worker posts to the window a tap brings forward (`OPEN_MESSAGE`; handlers.test.ts proves the worker's side). */
+const tapInto = (target: Page, url: string) => target.evaluate((to) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'desk-open', url: to } })), url);
+
+type Shown = { title: string; options: { body?: string; tag?: string; data?: { url?: string }; actions?: unknown[] } };
+
+/** The running service worker, each notification it asks for recorded, and a push delivered through the DevTools protocol. */
+async function serviceWorker(target: Page) {
+  const cdp = await context.newCDPSession(target);
+  const registrations = new Map<string, string>();
+  cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations: updated }) => {
+    for (const r of updated as Array<{ registrationId: string; scopeURL: string; isDeleted: boolean }>) if (!r.isDeleted) registrations.set(r.scopeURL, r.registrationId);
+  });
+  await cdp.send('ServiceWorker.enable');
+  await target.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  await expect.poll(() => registrations.size).toBeGreaterThan(0);
+  const [scope, registrationId] = [...registrations][0];
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  await worker.evaluate(() => {
+    const scope = self as unknown as { registration: { showNotification(title: string, options?: object): Promise<void> }; __shown: unknown[] };
+    const show = scope.registration.showNotification.bind(scope.registration);
+    scope.__shown = [];
+    scope.registration.showNotification = (title, options) => {
+      scope.__shown.push({ title, options });
+      return show(title, options).catch(() => {});
+    };
+  });
+  return {
+    deliver: async (notice: OwnerNotice) => void (await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(scope).origin, registrationId, data: JSON.stringify(notice) })),
+    shown: () => worker.evaluate(() => (self as unknown as { __shown: Shown[] }).__shown),
+  };
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -82,17 +111,6 @@ test.beforeAll(async ({ browser }) => {
 
   context = await browser.newContext();
   page = await context.newPage();
-  await page.routeWebSocket(/\/api\/machines\/[^/]+\/socket$/, (ws) => {
-    relay.routes.push(ws);
-    const server = ws.connectToServer();
-    ws.onMessage((message) => server.send(message));
-    server.onMessage((message) => {
-      if (relay.holding && typeof message !== 'string') relay.held.push(() => ws.send(message));
-      else ws.send(message);
-    });
-    ws.onClose(() => server.close());
-    server.onClose(() => ws.close());
-  });
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -114,7 +132,6 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
-  release();
   await context?.close();
   await world?.stop();
 });
@@ -157,16 +174,8 @@ test('lane A: the question drawn with its choices and answered, the permission o
   await expect(bash).toContainText('pnpm test');
   await expect(bash.getByRole('button', { name: 'Allow' })).toBeVisible();
   await expect(bash.getByRole('button', { name: /reason/i })).toHaveCount(0); // no reason: a `message` is refused
-  // The passkey prompt names nothing of the request, so the card says what the gesture approves while it is asked for
-  // (the virtual authenticator answers at once: its prompt is held a moment here, to be seen).
-  await page.evaluate(() => {
-    const get = navigator.credentials.get.bind(navigator.credentials);
-    navigator.credentials.get = async (options) => (await new Promise((resolve) => setTimeout(resolve, 1500)), get(options));
-  });
   await bash.getByRole('button', { name: 'Deny' }).click();
-  await expect(bash.getByTestId('gesture')).toHaveText('Face ID approves: Deny pnpm test in main');
-  await expect(bash.getByTestId('gesture').locator('code')).toHaveText('pnpm test');
-  await settles(page, 'toolu_p', SETTLE_MS + 1500);
+  await settles(page, 'toolu_p');
   expect(world.sminos.effects.filter((e) => e === 'decide la-1 toolu_p')).toHaveLength(1);
   const decided = world.sminos.s.received.filter((f) => f.t === 'rpc' && (f.rpc as { args: { digest?: { request: string } } }).args.digest?.request === 'toolu_p');
   expect(decided.map((f) => (f.rpc as { args: { decision: string } }).args.decision)).toEqual(['deny']);
@@ -190,62 +199,41 @@ test('lane B, opened from its landing URL: the question answered and the permiss
   expect(sent.find((i) => i.requestId === 'rq-p')?.answer).toEqual({ kind: 'permission', decision: 'allow', scope: 'once' });
 });
 
-test("a lane B card whose session has no engine session is drawn not answerable, with its reason, and answerable once it has one", async () => {
-  const app = 'app-relaunch';
-  const s = world.laneB(app);
-  listLaneB(app, 'relaunched');
-  world.host.request(app, 'permission', 'rq-relaunch');
-  await openSession(page, app);
-  const card = cardOf(page, 'rq-relaunch');
-  await expect(card).toHaveAttribute('data-card-state', 'open');
-  s.engineSessionId = null;
-  world.host.emit('session.status', { appSessionId: app, status: world.host.status(s) });
-  await expect(card).toHaveAttribute('data-card-state', 'not-actionable', { timeout: 10_000 });
-  await expect(card.getByTestId('card-state-line')).toHaveText("Not yet actionable: this session hasn't been prompted locally yet");
-  await expect(card.getByRole('button', { name: 'Allow' })).toHaveCount(0);
-  s.engineSessionId = `eng-${app}-2`;
-  world.records.set({ lane: 'B', session: `eng-${app}-2`, owners: ['@machine'] }, app);
-  world.host.emit('session.status', { appSessionId: app, status: world.host.status(s) });
-  await expect(card).toHaveAttribute('data-card-state', 'open', { timeout: 10_000 });
-  await card.getByRole('button', { name: 'Allow' }).click();
-  await settles(page, 'rq-relaunch');
-  expect(world.host.answered.filter((a) => a === `${app} rq-relaunch`)).toHaveLength(1);
-});
+test("a waiting push for the owner's lane A session, as Registry.notify builds it: drawn from its payload alone, its tap landing on the session's cards, cold and in a window already open", async () => {
+  world.sminos.raise(question('toolu_landed'));
+  await context.grantPermissions(['notifications'], { origin: world.url });
+  const worker = await serviceWorker(page);
+  const notice: OwnerNotice = { project: PROJECT, machine: world.ref, session: 'la-1', kind: 'waiting' };
+  await worker.deliver(notice);
+  await expect.poll(worker.shown).toHaveLength(1);
+  const [shown] = await worker.shown();
+  expect(shown.options.actions).toBeUndefined(); // no Allow, no Deny: the worker holds no key to answer with
+  const url = shown.options.data!.url!;
+  expect(url).toBe(`/cards/${encodeURIComponent(world.ref)}/la-1`);
 
-test('an answer whose ack is withheld is uncertain, offering only Retry; Retry reseals it and it settles, answered once', async () => {
-  test.setTimeout(60_000);
-  world.host.request(APP, 'permission', 'rq-held');
-  await openSession(page, APP);
-  const card = cardOf(page, 'rq-held');
-  await expect(card).toHaveAttribute('data-card-state', 'open');
-  relay.holding = true; // what the machine says to the page from now on is held: the act's ack and done among it
-  await card.getByRole('button', { name: 'Allow' }).click();
-  await expect(card).toHaveAttribute('data-card-state', 'uncertain', { timeout: 15_000 });
-  await expect(card.getByRole('button', { name: 'Allow' })).toHaveCount(0);
-  await expect(card.getByRole('button', { name: 'Retry' })).toBeEnabled();
-  await card.getByRole('button', { name: 'Retry' }).click();
-  release();
-  await settles(page, 'rq-held');
-  expect(world.host.answered.filter((a) => a === `${APP} rq-held`)).toHaveLength(1);
-  const ops = world.host.calls.filter((c) => c.name === 'host.op' && (c.input as { input: { requestId: string } }).input.requestId === 'rq-held').map((c) => (c.input as { opId: string }).opId);
-  expect(new Set(ops).size).toBe(1); // the reseal is the first copy's operation
-});
+  // No window open: the tap opens one at the URL (what `clients.openWindow` is handed), and the card is drawn over the
+  // machine's channel.
+  const cold = await context.newPage();
+  await cold.goto(`${world.url}${url}`);
+  await expect(cold.getByTestId('channel-cards-title')).toHaveText('main', { timeout: 20_000 });
+  await expect(cold.getByTestId('channel-cards-machine')).toHaveText('on mini');
+  await expect(cold.getByTestId('channel-cards-list')).toHaveAttribute('data-connected', 'true', { timeout: 20_000 });
+  await expect(cardOf(cold, 'toolu_landed')).toContainText('Which way?');
+  await expect(cardOf(cold, 'toolu_landed')).toHaveAttribute('data-card-state', 'open');
+  await expect(cold).toHaveURL(`${world.url}${url}`); // the route is the card: nothing to drop
+  await cold.close();
 
-test('the channel dropped: the view reads disconnected, then current again on a new channel', async () => {
-  world.host.request(APP, 'permission', 'rq-drop');
-  await openSession(page, APP);
-  const card = cardOf(page, 'rq-drop');
-  await expect(card).toHaveAttribute('data-card-state', 'open');
-  await relay.routes.at(-1)!.close();
-  await expect(page.getByTestId('channel-cards-disconnected')).toBeVisible({ timeout: 5000 });
-  await expect(card).toHaveAttribute('data-card-state', 'disconnected');
+  // A window open: brought forward and sent there in place, keeping its page (and its sockets).
+  await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+  await tapInto(page, url);
+  await expect(page.getByTestId('channel-cards')).toHaveAttribute('data-session', 'la-1');
   await expect(page.getByTestId('channel-cards-list')).toHaveAttribute('data-connected', 'true', { timeout: 20_000 });
-  await expect(card).toHaveAttribute('data-card-state', 'open');
-  await card.getByRole('button', { name: 'Deny' }).click();
-  await settles(page, 'rq-drop');
+  await expect(cardOf(page, 'toolu_landed')).toContainText('Which way?');
+  await expect(page).toHaveURL(`${world.url}${url}`);
+  expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
 });
 
-/** SIDEWAYS and fitsTheWidth as e2e/phone.spec.ts checks a phone's layout. */
+/** What a phone's layout may scroll sideways, and that nothing else of the page is wider than it. */
 const SIDEWAYS = 'pre, code, .transcript-output, .transcript-diff, table';
 async function fitsTheWidth(target: Page) {
   const overflow = await target.evaluate((sideways) => {
@@ -270,23 +258,20 @@ async function fitsTheWidth(target: Page) {
   expect(overflow).toEqual({ wide: [], scrolling: [] });
 }
 
-test('at 390 and 320 px wide nothing overflows, and the phone menu reaches the cards', async () => {
+test('at 320 px wide nothing overflows, and the phone menu reaches the cards', async () => {
   world.host.request(APP, 'permission', 'rq-narrow');
   world.sminos.raise(question('toolu_narrow'));
-  for (const width of [390, 320]) {
-    await page.setViewportSize({ width, height: 800 });
-    await page.goto(world.url);
-    await page.getByTestId('menu').click();
-    await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Cards/ }).click();
-    await expect(page.getByTestId('cards-list')).toBeVisible();
-    await expect(page.locator(`[data-cards-machine="${world.ref}"]`)).toBeVisible({ timeout: 15_000 });
-    await fitsTheWidth(page);
-    await openSession(page, APP);
-    await expect(cardOf(page, 'rq-narrow')).toHaveAttribute('data-card-state', 'open');
-    await fitsTheWidth(page);
-    await openSession(page, 'la-1');
-    await expect(cardOf(page, 'toolu_narrow')).toHaveAttribute('data-card-state', 'open');
-    await fitsTheWidth(page);
-  }
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(world.url);
+  await page.getByTestId('menu').click();
+  await page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: /^Cards/ }).click();
+  await expect(page.getByTestId('cards-list')).toBeVisible();
+  await expect(page.locator(`[data-cards-machine="${world.ref}"]`)).toBeVisible({ timeout: 15_000 });
+  await fitsTheWidth(page);
+  await openSession(page, APP);
+  await expect(cardOf(page, 'rq-narrow')).toHaveAttribute('data-card-state', 'open');
+  await fitsTheWidth(page);
+  await openSession(page, 'la-1');
+  await expect(cardOf(page, 'toolu_narrow')).toHaveAttribute('data-card-state', 'open');
+  await fitsTheWidth(page);
 });

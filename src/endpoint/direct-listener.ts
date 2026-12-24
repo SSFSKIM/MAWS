@@ -56,11 +56,6 @@ export class HandshakeLimiter {
     this.#overall = { tokens: limits.overall.burst, at: now() };
   }
 
-  /** How many sources it remembers (a source whose bucket is full again is forgotten). */
-  get sources(): number {
-    return this.#sources.size;
-  }
-
   take(source: string): boolean {
     const now = this.#now();
     const { perSource, overall } = this.#limits;

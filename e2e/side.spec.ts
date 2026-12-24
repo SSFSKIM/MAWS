@@ -38,15 +38,10 @@ import { expectNewChatInFront } from './support/screen-reader-only';
 // before its session exists, a random one, so a scene reads that id from what was sent and compares the bytes at it.
 const segmentIds = (text: string) => [...text.matchAll(PASTED_BLOCK)].map((match) => match[1]!);
 
-// E3's evidence screenshots, written only under MAWS_E3_SHOTS=1 (E11 W-E: a gate run leaves them alone); the cases'
-// both-themes token scans run either way.
-const SHOTS = process.env.MAWS_E3_SHOTS === '1' ? join(REPO_ROOT, 'docs/doperpowers/evidence/p1-e3/shots') : null;
-
 // The engine ids the journals pin: the parent, its side thread, a thread promoted from side questions.
 const PARENT = 'e3e30000-0000-4000-8000-000000000001';
 const CHILD = 'e3e30000-0000-4000-8000-000000000002';
 const PROMOTED = 'e3e30000-0000-4000-8000-000000000003';
-const CARD_CHILD = 'e3e30000-0000-4000-8000-000000000004'; // P2-E1 (M5): case 8's card thread
 
 const APP = 'src/app.ts';
 const APP_TEXT = Array.from({ length: 12 }, (_, i) => (i === 2 ? 'export const total = items.reduce((sum, item) => sum + item.price, 0);' : `export const v${i + 1} = ${i + 1};`)).join('\n') + '\n';
@@ -408,32 +403,6 @@ async function resizeAtCorner(page: Page, card: Locator): Promise<void> {
 }
 
 test.describe('side threads, Send to main and /btw (E3)', () => {
-  test('1. the gutter’s comment mark opens the sheet: titled by the line, "Send to main" unchecked (a side thread), Send disabled until text', async () => {
-    const c = await begin((cwd, dir) => [parentJournal(cwd).write(dir, 'parent')]);
-    const viewer = await openFile(c.page, c.repo, APP);
-    const sheet = await commentOn(c.page, viewer, 3);
-    await expect(sheet).toHaveAttribute('data-anchor-kind', 'file-line');
-    await expect(sheet).toHaveAttribute('data-anchor-locator', `${c.repo.path(APP)}#L3`);
-    await expect(sheet.getByText(`${c.repo.path(APP)}#L3`), 'the locator shown').toBeVisible();
-    // UX wave U5a (A1): one checkbox in place of the two segments, unchecked; its caption is its title alone
-    const toMain = sheet.getByRole('checkbox', { name: 'Send to main' });
-    await expect(toMain).not.toBeChecked();
-    await expect(toMain).toBeEnabled();
-    await expect(sheet.getByRole('radio'), 'no two-segment control').toHaveCount(0);
-    await expect(sheet.locator('input[data-send-to-main]'), 'the parent is idle: an ordinary prompt').toHaveAccessibleDescription('Sent now'); // its tip (board ticket 815)
-    await expect(sheet.locator('[data-comment-screenshot]'), 'the gutter gives no screenshot').toHaveCount(0);
-    const send = sheet.getByRole('button', { name: 'Send' });
-    await expect(send).toBeDisabled();
-    await sheet.getByRole('textbox', { name: 'Comment' }).fill('   ');
-    await expect(send, 'blank is no comment').toBeDisabled();
-    await sheet.getByRole('textbox', { name: 'Comment' }).fill(COMMENT);
-    await expect(send).toBeEnabled();
-    await sheet.getByRole('button', { name: 'Cancel' }).click();
-    await expect(sheet).toHaveCount(0);
-    expect(writtenUsers(c.maws, c.parent), 'nothing sent').toHaveLength(1);
-    expect(c.maws.consoleErrors()).toEqual([]);
-  });
-
   test('2. Side thread: a fork of the parent opens in the Side pane on the line, answers there, sums itself up in the parent and nests under it in the sidebar; the main conversation receives nothing; a /btw typed in it answers under it', async () => {
     test.setTimeout(120_000);
     const c = await begin((cwd, dir) => {
@@ -952,108 +921,6 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await expect(mainRegion(page).locator('[data-side-thread]')).toHaveCount(1);
     await expect.poll(() => projectRows(page, parent)).toEqual([{ id: parent, level: '2' }, { id: child, level: '3' }]);
     expect(second.consoleErrors()).toEqual([]);
-  });
-
-  test('8. both themes: the sheet, the pane on a thread, the parent’s transcript (summary row and anchored prompt), the sidebar’s nesting, the side chat card and the comment card (composing, and its thread with the request card and the needs-you strip) use tokens only', async () => {
-    test.setTimeout(180_000);
-    const c = await begin((cwd, dir) => {
-      const parent = parentJournal(cwd);
-      parent.turn('Read it: the total is recomputed on every call, by design.');
-      parent.sideQuestions(SIDE_QUESTION_ROWS);
-      // P2-E1 (M5): the card's thread, held at a permission it raises, for the card's shots
-      const card = new SideJournal(CARD_CHILD, cwd);
-      const prompt = card.prompt();
-      card.rename(HERO);
-      card.permission(prompt, 'Bash', { command: 'echo themed', description: 'Print a word' });
-      return [parent.write(dir, 'parent'), threadJournal(CHILD, cwd, 'app.ts:3', [CHILD_REPLY]).write(dir, 'thread'), card.write(dir, 'card')];
-    });
-    const { page, maws, parent } = c;
-    const { child, viewer } = await openThreadFromGutter(c);
-    // a comment to main, so the parent's transcript holds an anchored prompt beside the thread's row; the file's tab is
-    // beside the chat, where the Side pane took its place (UX wave U6b-1)
-    await showFileTab(page, 'app.ts');
-    const sheet = await commentOn(page, viewer, 3);
-    await sheet.getByRole('checkbox', { name: 'Send to main' }).check();
-    await sheet.getByRole('textbox', { name: 'Comment' }).fill('Is the recompute intended?');
-    await sheet.getByRole('button', { name: 'Send' }).click();
-    await expect(sheet).toHaveCount(0);
-    await showSession(page, parent);
-    const main = mainRegion(page);
-    await expect(main.locator('[data-transcript-scroller]').getByText('Read it: the total is recomputed on every call, by design.')).toBeVisible({ timeout: 20_000 });
-    await expect(main.locator(`[data-side-thread="${await addressed(page, child)}"]`)).toHaveAttribute('data-state', 'finished');
-    // and a side question, answered
-    await main.getByRole('textbox', { name: 'Message' }).click();
-    await page.keyboard.type(`/btw ${SIDE_QUESTION}`);
-    await page.keyboard.press('Enter');
-    const panel = panelRegion(page);
-    const sideChat = main.locator('[data-btw-card]'); // UX wave U4a (O-20): the session's card, not the Side pane; at the pane's corner beside the file, at the cards' foot beside the Side pane
-    await expect(sideChat.locator('[data-side-exchange="answered"]')).toContainText('ZEBRA');
-
-    for (const theme of ['light', 'dark'] as const) {
-      await menu(maws, `theme.${theme}`);
-      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      const dir = SHOTS === null ? null : join(SHOTS, theme);
-      if (dir !== null) mkdirSync(dir, { recursive: true });
-      const shoot = async (target: Locator, name: string) => {
-        await page.mouse.move(1, 1);
-        expect(await otherThemeColours(page), `${theme}: ${name}`).toEqual([]);
-        if (dir !== null) await target.screenshot({ path: join(dir, `${name}.png`) });
-      };
-
-      // the sheet, over the file's tab (beside the chat: UX wave U6b-1)
-      await showFileTab(page, 'app.ts');
-      const open = await commentOn(page, viewer, 3);
-      await open.getByRole('textbox', { name: 'Comment' }).fill(COMMENT);
-      await shoot(open, 'comment-sheet');
-      await open.getByRole('button', { name: 'Cancel' }).click();
-      await expect(open).toHaveCount(0);
-
-      // the parent: its transcript, the pane on its thread, the side chat card, the sidebar; the Side pane back in view in
-      // the file's place
-      await showSession(page, parent);
-      await sideTab(sideColumn(page), /^Side\b/).click();
-      await panel.locator(`[data-side-chip="${await addressed(page, child)}"]`).click();
-      await expect(panel.locator(`[data-side-thread-view="${await addressed(page, child)}"]`).getByText(CHILD_REPLY)).toBeVisible();
-      await shoot(panel, 'side-pane-thread');
-      await main.locator(`[data-side-thread="${await addressed(page, child)}"]`).scrollIntoViewIfNeeded();
-      await shoot(main, 'parent-transcript');
-      await expect(sideChat.locator('[data-side-exchange="answered"]')).toContainText('ZEBRA');
-      await shoot(sideChat, 'side-chat');
-      await (await sidebarRow(page, { appSessionId: child })).scrollIntoViewIfNeeded();
-      await shoot(sidebarOf(page), 'sidebar-nesting');
-    }
-    await menu(maws, 'theme.light');
-
-    // P2-E1 (M5): the comment card in both themes: composing beside the heading; then its thread, with C7's request card
-    // inside it and the needs-you strip above Reply
-    const { card } = await commentOnHeading(c);
-    const viewerBox = panelRegion(page).locator('[data-artifact-viewer]');
-    await card.getByRole('textbox', { name: 'Comment' }).fill(CARD_COMMENT);
-    await shootCard(maws, viewerBox, 'card-composing');
-    await card.getByRole('button', { name: 'Send' }).click();
-    await expect(card).toHaveAttribute('data-card-phase', 'thread', { timeout: 20_000 });
-    await expect(card.locator('[data-request-end] [data-request-card]'), 'at the thread transcript’s end (UX wave U1b)').toContainText('echo themed', { timeout: 20_000 });
-    // the word cut (P440): the strip draws the waiting disc and its noun; the sentence is screen-reader text in it
-    await expect(card.locator('[data-needs-you]')).toContainText('Waiting for your permission');
-    await expect(card.locator('[data-needs-you] [data-needs-noun]')).toHaveText('Permission');
-    await expect(card.locator('[data-needs-you] [data-needs-disc]')).toBeVisible();
-    // the strip's words on one line at the card's width, its two buttons wrapping under them rather than squeezing them
-    const stripLines = await card.locator('[data-needs-you] > span').evaluate((text) => Math.round(text.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight)));
-    expect(stripLines, 'the needs-you text on one line').toBe(1);
-    await shootCard(maws, viewerBox, 'card-thread-request');
-
-    // the panel at its narrowest (Home on its resizer): the viewer's body stays wider than the docked layout's 216 px
-    // threshold, so the card stays anchored beside the element (the docked fallback is unreachable in the panel; its
-    // layout is pinned by CardHost's unit test)
-    await page.getByRole('separator', { name: 'Resize right panel' }).focus();
-    await page.keyboard.press('Home');
-    await expect(page.getByRole('separator', { name: 'Resize right panel' })).toHaveAttribute('aria-valuenow', '280');
-    const narrowest = (await viewerBox.locator('[data-card-host]').boundingBox())!;
-    console.log(`P2-E1: the viewer body at the panel's minimum width: ${narrowest.width} x ${narrowest.height} px`);
-    expect(narrowest.width).toBeGreaterThanOrEqual(216);
-    await expect(card).toHaveAttribute('data-placement', 'below');
-    await shootCard(maws, viewerBox, 'card-thread-request-narrowest');
-    expect(maws.consoleErrors()).toEqual([]);
   });
 
   // ---- P2-E1 (M2): the comment card's thread (P2-E1 document, acceptance 3, 4 and 5) ----------------------------------

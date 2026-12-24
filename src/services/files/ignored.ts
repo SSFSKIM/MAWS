@@ -67,14 +67,9 @@ export interface IgnoreCheck {
   dispose(): Promise<void>;
 }
 
-// What the measurement reads (probe 8): each run as it starts, with how long each of its asks waited since it was
-// asked; each ask whose bound passed, and whether it was still waiting for its run then.
-export type IgnoreCheckEvent = { kind: 'run'; waitedMs: readonly number[] } | { kind: 'expired'; waiting: boolean };
-
 interface Ask {
   dir: string; // as asked: the spelling git is handed, from its repository's root
   names: readonly string[];
-  asked: number; // Date.now() when asked
   deadline: number; // Date.now() at which the allowance ends
   rel: string; // the directory from its repository's root; '' for the root itself
   opened: Identity | null; // the object `dir` must still name, once known
@@ -94,12 +89,12 @@ interface Batch {
   started: boolean;
 }
 
-// `execFile`: the spawn function the check's own runner is made with, `execGit` when absent; `concurrency`,
-// `allowanceMs` and `observe`: the tests' and the measurement's.
+// `execFile`: the spawn function the check's own runner is made with, `execGit` when absent; `concurrency`
+// and `allowanceMs`: the tests'.
 export function createIgnoreCheck(
-  options: { env?: NodeJS.ProcessEnv; execFile?: ExecFileFn; concurrency?: number; allowanceMs?: number; observe?: (event: IgnoreCheckEvent) => void } = {},
+  options: { env?: NodeJS.ProcessEnv; execFile?: ExecFileFn; concurrency?: number; allowanceMs?: number } = {},
 ): IgnoreCheck {
-  const { env, execFile = execGit, concurrency = IGNORED_CHECK_CONCURRENCY, allowanceMs = IGNORED_CHECK_MS, observe } = options;
+  const { env, execFile = execGit, concurrency = IGNORED_CHECK_CONCURRENCY, allowanceMs = IGNORED_CHECK_MS } = options;
   const children = new Set<ChildProcess>(); // every child started and not yet closed
   const idle: (() => void)[] = []; // `dispose`'s waiters, called when `children` is empty
   // Each run's own runner, over a spawn function that keeps every child it starts, in the check's set and in the run's,
@@ -170,8 +165,6 @@ export function createIgnoreCheck(
       batch.started = true;
       running++;
       busy.add(batch.root);
-      const now = Date.now();
-      observe?.({ kind: 'run', waitedMs: batch.asks.map((ask) => now - ask.asked) });
       const owned: Owned = { children: new Set(), closed: [] };
       void carry(batch, owned)
         .then(() => allClosed(owned))
@@ -253,12 +246,10 @@ export function createIgnoreCheck(
       if (disposed) return Promise.resolve(null);
       if (names.length === 0) return Promise.resolve(new Set<string>());
       return new Promise((resolve) => {
-        const asked = Date.now();
         const ask: Ask = {
           dir,
           names,
-          asked,
-          deadline: asked + allowanceMs,
+          deadline: Date.now() + allowanceMs,
           rel: '',
           opened: opened ?? null,
           marker: null,
@@ -275,7 +266,6 @@ export function createIgnoreCheck(
           },
         };
         const bound = setTimeout(() => {
-          observe?.({ kind: 'expired', waiting: ask.batch?.started !== true });
           noAnswer(`no answer within ${allowanceMs} ms`);
           ask.answer(null);
         }, allowanceMs);

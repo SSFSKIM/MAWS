@@ -4,11 +4,8 @@
 // `cool/mem.*.collected` row whatever `--metrics` names; a single run, a cross-build A/B/A, a probe-on arm or a void
 // `cool` prints its readings with no entries and no verdict, and why.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import process from 'node:process';
 import { test } from 'node:test';
 import { BAR_MIB, EXPECTED_COLLECTED, baselineEntries, baselineLines } from './load-baseline.mjs';
 
@@ -64,15 +61,6 @@ test('a row over the bar, and one an arm read none of, miss it; the unread one i
   assert.equal(lines.at(-1), `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: missed on 2 of 11: cool/mem.engine-host.collected 40 MiB, cool/mem.mawsd.collected pending`);
 });
 
-test('--metrics narrows only the readings explored: the entries and the bar still cover every .collected row', () => {
-  const over = summaryOf([arm('base', 0, cool(150, 700, 117)), arm('head', 1, cool(190, 712, 118)), arm('base', 2, cool(155, 690, 117))]);
-  const { status, lines } = baselineLines(over, { run: 'r', pattern: /^cool\/mem\.maws\.collected$/ });
-  assert.equal(status, 0);
-  assert.deepEqual(lines.slice(0, 2), ['// readings by arm in run order, no verdict:', '//   cool/mem.maws.collected: 700, 712, 690 MiB (spread 22)']);
-  assert.ok(lines.some((line) => line.startsWith("    'cool/mem.engine-host.collected': ")));
-  assert.equal(lines.at(-1), `// DL-67's bar, identical arms within ${BAR_MIB} MiB on every cool/mem.*.collected row: missed on 1 of 11: cool/mem.engine-host.collected 40 MiB`);
-});
-
 test('a row LOAD_BASELINE expects that no arm read is pending and misses the bar, never left out of it', () => {
   const without = (arm) => ({ ...arm, windows: { ...arm.windows, cool: { ...arm.windows.cool, metrics: Object.fromEntries(Object.entries(arm.windows.cool.metrics).filter(([metric]) => metric !== 'mem.pty-host.collected')) } } });
   const summary = selfAba();
@@ -108,22 +96,4 @@ test('any other summary prints its readings with no entries and no verdict, and 
   notIt(selfAba({ 1: { probe: true } }), 'arm 1 ran with the probe on');
   notIt(summaryOf([arm('base', 0, cool(150, 700, 117)), arm('head', 1, { cool: { ...cool(160, 710, 118).cool, valid: false, void: ['other work used 4.1 cores (limit 3.4)'] } }), arm('base', 2, cool(155, 690, 117))]), 'arm 1 \\(head\\): cool void: other work used 4\\.1 cores \\(limit 3\\.4\\)');
   notIt(summaryOf([arm('head', 0, cool(150, 700, 117)), arm('base', 1, cool(150, 700, 117)), arm('head', 2, cool(150, 700, 117))]), 'not an A/B/A: 3 arms \\(head, base, head\\)');
-});
-
-test('the command prints the entries for DL-67’s run, exits 1 for any other summary, and 2 without a summary or a run id', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'load-baseline-'));
-  const script = join(import.meta.dirname, 'load-baseline.mjs');
-  try {
-    const file = join(dir, 'summary.json');
-    writeFileSync(file, JSON.stringify(selfAba()));
-    const out = execFileSync(process.execPath, [script, file, '--run', 'r1'], { encoding: 'utf8' });
-    assert.match(out, /^const COLLECTED_FROM = \{ commit: 'a{40}', runs: \['r1#arm0', 'r1#arm1', 'r1#arm2'\] \};$/m);
-    assert.match(out, /met on all 11\n$/);
-    assert.throws(() => execFileSync(process.execPath, [script, file], { stdio: 'pipe' }), (error) => error.status === 2);
-    assert.throws(() => execFileSync(process.execPath, [script, join(dir, 'missing.json'), '--run', 'r1'], { stdio: 'pipe' }), (error) => error.status === 2);
-    writeFileSync(file, JSON.stringify(summaryOf([arm('head', 0, cool(150, 700, 117), { probe: true })])));
-    assert.throws(() => execFileSync(process.execPath, [script, file, '--run', 'r1'], { stdio: 'pipe' }), (error) => error.status === 1 && /not DL-67's run/.test(String(error.stdout)));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
 });

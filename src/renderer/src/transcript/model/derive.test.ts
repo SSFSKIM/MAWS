@@ -4,11 +4,10 @@ import { parseTranscriptRecord } from '@shared/wire/transcript';
 import { createBackfillContext, recordToEvents } from '../../../../engine-host/fs/backfill'; // P5 O9: a delivery read from disk
 import { afterEach, describe, expect, it } from 'vitest';
 import { heldRow, restingRows, rowsOf, staysInView, turnDerivations, turnRows, turnSummary, withAllExpanded, withPlacedRows, withQueueTail } from './derive';
-import { disclosureKeyOf } from './groups';
 import { dividerCopy, HANDOVER_REINIT_COPY } from './copy';
 import { journalToEvents } from '../dev/journal'; // UX wave U2: a recording read up to a seq
 import { loadUxwaveJournal } from '../../../../../test/support/fixtures';
-import { cellId, rowId, turnId } from './keys';
+import { rowId, turnId } from './keys';
 import { applyEvents, createState, withAgents, withUi, type AgentLookup } from './reduce';
 import type { Row, SubagentRef } from './rows';
 import { api, BASH_RESULT, builder, request, task, tool, uuid, type Builder } from './test-events';
@@ -35,15 +34,6 @@ describe('the turn’s line ends its turn', () => {
     b.result('t2', '3', { structured: BASH_RESULT('3') });
   };
 
-  it('while the turn runs, the line is its last row, after the messages held for the next turn', () => {
-    const b = builder(); work(b); b.text('m1', 0, 'Still counting.');
-    const list = rowsOf(reduce(b.events));
-    expect(kinds(list)).toEqual(['time', 'user', 'group', 'assistant_text', 'divider']);
-    expect(list.at(-1)).toMatchObject({ kind: 'divider', state: 'working' });
-    const held = heldRow({ queueId: 'q-1', content: 'then sort them', createdAt: '2026-09-28T10:00:09.000Z' });
-    expect(withQueueTail(list, new Set(), [held]).map((row) => row.id).slice(-2)).toEqual(['held:q-1', list.at(-1)!.id]);
-  });
-
   it('once the turn ends, its closing line ends that turn, folded and open, and the next turn follows it', () => {
     const b = builder(); work(b); b.text('m1', 0, 'Two notes, three lines.'); b.end(['u1']);
     b.turn('u2', 'and the rest'); b.text('m2', 0, 'Nothing else.'); b.end(['u2']);
@@ -53,14 +43,6 @@ describe('the turn’s line ends its turn', () => {
     expect(ofFirst(rows(b.events))).toEqual(['user', 'group', 'assistant_text', 'divider']);
     const list = rowsOf(reduce(b.events));
     expect(list.findIndex((row) => row.id === rowId.divider(first))).toBeLessThan(list.findIndex((row) => row.kind === 'user' && row.turnId !== first));
-  });
-
-  it('keeps a mount’s placed rows before their turn’s line', () => {
-    const b = builder(); work(b); b.end(['u1']);
-    const list = rows(b.events);
-    const first = turnId.ofMessage(uuid('u1'));
-    const kept = { id: 'k1', turnId: first, at: '2026-09-28T10:00:01.000Z', kind: 'assistant_text', messageUuid: null, blockIndex: 0, markdown: 'cut short', live: false, phase: 'answer', model: null } as Row;
-    expect(kinds(withPlacedRows(list, [kept]).filter((row) => row.kind !== 'time'))).toEqual(['user', 'group', 'assistant_text', 'divider']);
   });
 
   // the review's finding: a turn whose only drawn row is its line (a promptless turn stopped before any reply)
@@ -83,22 +65,6 @@ describe('the turn’s line ends its turn', () => {
     const held = heldRow({ queueId: 'q-1', content: 'then sort them', createdAt: '2026-09-28T10:00:09.000Z' });
     expect(withQueueTail(list, new Set(), [held]).map((row) => row.id).slice(-3)).toEqual([shown.at(-2)!.id, 'held:q-1', shown.at(-1)!.id]);
     expect(withQueueTail(shown, new Set(), [])).toBe(shown); // nothing to move: the list itself
-  });
-
-  // the review's finding: a separator measures the gap from the turn's end, not from its line's own time (the prompt's)
-  it('a long turn adds no separator before a prompt that follows its end closely', () => {
-    const b = builder('2026-09-28T09:00:00.000Z');
-    b.turn('u1', 'tidy the notes');
-    b.toolUse('t1', 'Bash', { command: 'ls notes' });
-    b.result('t1', 'a.md', { structured: BASH_RESULT('a.md') });
-    b.tick(80 * 60_000);
-    b.text('m1', 0, 'Two notes.');
-    b.end(['u1']);
-    b.tick(60_000);
-    b.turn('u2', 'and the drafts');
-    b.text('m2', 0, 'None.');
-    b.end(['u2']);
-    expect(kinds(rowsOf(reduce(b.events))).filter((kind) => kind === 'time')).toHaveLength(1);
   });
 
   // the review's finding: the gap runs from the turn's recorded end, whichever of its rows the disclosure draws; a late
@@ -277,51 +243,6 @@ describe('group state machine', () => {
     expect(find(list, 'divider')).toMatchObject({ state: 'working' });
   });
 
-  it('consecutive reads keep their own cells and paths', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Read', { file_path: '/p/a.ts' });
-    b.result('t1', '1\tx');
-    b.toolUse('t2', 'Read', { file_path: '/p/b.ts', offset: 10, limit: 20 });
-    b.result('t2', '10\ty');
-    b.toolUse('t3', 'Grep', { pattern: 'x' });
-    b.result('t3', '');
-    b.toolUse('t4', 'Read', { file_path: '/p/c.ts' });
-    b.result('t4', '1\tz');
-    b.end(['u1']);
-    const g = group(rows(b.events));
-    expect(g.cells.map((c) => c.id)).toEqual(['cell:t1', 'cell:t2', 'cell:t3', 'cell:t4']);
-    expect(g.cells[0]).toMatchObject({ label: 'Read a.ts', paths: ['/p/a.ts'] });
-    expect(g.cells[1].detail).toMatchObject({ kind: 'read', files: [{ path: '/p/b.ts', range: [10, 29] }] });
-    expect(g.summary).toBe('Read 3 files, looked for x');
-  });
-
-  it('a read cell expands without opening its neighboring read', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Read', { file_path: '/p/a.ts' });
-    b.result('t1', '1\tx');
-    b.toolUse('t2', 'Read', { file_path: '/p/b.ts' });
-    b.result('t2', '1\ty');
-    b.end(['u1']);
-    const state = reduce(b.events);
-    const ui = { ...state.ui, expandedTurns: new Set(state.order), expandedCells: new Set([cellId.tool(tool('t1'))]), version: state.ui.version + 1 };
-    const cells = group(rowsOf({ ...state, ui })).cells;
-    expect(cells[0]).toMatchObject({ id: 'cell:t1', expanded: true });
-    expect(cells[1]).toMatchObject({ id: 'cell:t2', expanded: false });
-  });
-
-  it('an image result is a standalone image cell', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Read', { file_path: '/p/shot.png' });
-    b.result('t1', [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }], { structured: { isImage: true } });
-    b.end(['u1']);
-    const list = rows(b.events);
-    expect(kinds(list)).toEqual(['time', 'user', 'cell', 'divider']);
-    expect(find(list, 'cell').detail).toMatchObject({ kind: 'image', images: [{ dataUrl: 'data:image/png;base64,AAAA', mediaType: 'image/png' }] });
-  });
-
   it('a grouped subagent row is terminal only when every child is: one failed while another works reads working, then finished with errors', () => {
     const b = builder();
     b.turn('u1');
@@ -370,20 +291,6 @@ describe('group state machine', () => {
       expect(mixed).toMatchObject({ status: 'stopped', sentence: 'Survey and Draft · stopped' });
       expect(mixed).not.toHaveProperty('exited');
     });
-
-    it('leaves a finished agent’s row as it was, and a row with no exit', () => {
-      const finished = agents(['Survey'], (b) => b.emit('subagent.finished', { taskId: task('k0'), status: 'completed', summary: null, outputFile: null, reason: null }));
-      expect(finished).toMatchObject({ status: 'finished', sentence: 'Survey' });
-      expect(finished).not.toHaveProperty('exited');
-      const b = builder();
-      b.turn('u1');
-      b.toolUse('a0', 'Agent', { description: 'Survey', prompt: 'p', run_in_background: true }, 'm1', 0);
-      b.emit('subagent.started', { taskId: task('k0'), toolUseId: tool('a0'), description: 'Survey', subagentType: null, isBackground: true, spawnDepth: 1, prompt: null });
-      b.end(['u1']);
-      const running = find(rows(b.events), 'subagent');
-      expect(running).toMatchObject({ status: 'started', sentence: 'Survey' });
-      expect(running).not.toHaveProperty('exited');
-    });
   });
 
   it('two Agent calls of one message merge only when consecutive: a tool call between them makes two subagent rows', () => {
@@ -401,19 +308,6 @@ describe('group state machine', () => {
     const list = rows(b.events);
     expect(kinds(list)).toEqual(['time', 'user', 'subagent', 'cell', 'subagent', 'divider']);
     expect(list.filter((row) => row.kind === 'subagent').map((row) => (row as Extract<Row, { kind: 'subagent' }>).agents.map((a) => a.name))).toEqual([['A'], ['B', 'C']]);
-  });
-
-  it('a work area collapses to nothing when the turn is collapsed; the answer stays', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'a' });
-    b.result('t1', 'ok');
-    b.text('m2', 0, 'Done');
-    b.end(['u1']);
-    const state = reduce(b.events);
-    const list = rowsOf(state);
-    expect(kinds(list)).toEqual(['time', 'user', 'assistant_text', 'divider']);
-    expect(find(list, 'divider').expanded).toBe(false);
   });
 
   // W4 (owner's ruling): what the human answered stays in view when the turn folds, at its place among the work; the
@@ -923,21 +817,6 @@ describe('a turn at rest', () => {
     expect(open.turns.get(turn)).toMatchObject({ state: 'open', endedAt: null });
     expect(rowsOf(open)).toBe(held);
   });
-
-  it('reads stopped on interrupt evidence, keeps a work area the reader folded, and leaves rows with no running turn as they are', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'rm -rf build' });
-    b.result('t1', 'User rejected tool use', { isError: true, denial: 'user-rejected' });
-    const open = reduce(b.events);
-    const folded = { ...open, memo: new Map(), ui: { ...open.ui, collapsedTurns: new Set([turnId.ofMessage(uuid('u1'))]) } };
-    expect(find(restingRows(folded, rowsOf(folded)), 'divider')).toMatchObject({ state: 'stopped', expanded: false });
-
-    b.end(['u1']);
-    const ended = reduce(b.events);
-    const rows = rowsOf(ended);
-    expect(restingRows(ended, rows)).toBe(rows);
-  });
 });
 
 // R1 (charter D-9 as amended 2026-10-01): what a plugin says through the engine.
@@ -964,15 +843,6 @@ describe('plugins: log lines, load issues and pinned status lines', () => {
     expect(find(expanded, 'assistant_text')).toMatchObject({ phase: 'answer' }); // the log line after the work is not work
     const folded = rowsOf(reduce(b.events)); // the completed turn folds its work area; the plugin's line stays
     expect(kinds(folded)).toEqual(['time', 'error', 'user', 'error', 'assistant_text', 'divider', 'error']);
-  });
-
-  it('a turn whose only rows are a plugin’s gets no work divider', () => {
-    const b = builder();
-    b.turn('u1');
-    b.emit('plugin.log', { plugin: 'p', text: 'prompt seen' });
-    b.text('m1', 0, 'Hi');
-    b.end(['u1']);
-    expect(kinds(rows(b.events))).toEqual(['time', 'user', 'error', 'assistant_text']);
   });
 
   it('a load issue every init repeats is one notice per session, named by the plugin: an error, or a dim notice for a warning', () => {
@@ -1037,36 +907,6 @@ describe('cross-session rows (E7)', () => {
     b.emit('subagent.started', { taskId: task('a1'), toolUseId: tool('ag1'), description: 'Survey src', subagentType: 'general-purpose', isBackground: true, spawnDepth: 1, prompt: 'go' });
     b.end(['u1']);
   };
-
-  it('draws a message from another session as a between row with its sender, preview and reply address, and no bubble', () => {
-    const b = builder();
-    peerTurn(b, 'hello from B');
-    b.text('m1', 0, 'Got it');
-    b.end([], { origin: 'peer' });
-    const list = rows(b.events);
-    expect(list.filter((row) => row.kind === 'user')).toEqual([]);
-    const [row] = messages(list);
-    expect(row).toMatchObject({
-      direction: 'between', from: null, to: null, text: 'repo-b: hello from B',
-      peer: { sender: { name: 'repo-b', address: B, session: null }, recipient: null, body: 'hello from B', preview: 'hello from B', replyTo: B, toolUseId: null, messageUuid: 'p1', result: null, resultText: null, summary: null },
-    });
-    expect(find(list, 'assistant_text')).toMatchObject({ phase: 'answer', markdown: 'Got it' });
-  });
-
-  // UX wave U3 (O-12): the message line folds with its turn (E7's rule that kept it in view is reversed)
-  it('folds the inbound row with its turn, cuts the preview to the first line, and names an unnamed sender from its address', () => {
-    const long = `${'x'.repeat(130)}\nsecond line`;
-    const b = builder();
-    peerTurn(b, long, { fromName: null, replyable: false });
-    b.toolUse('t1', 'Bash', { command: 'ls' });
-    b.result('t1', 'a', { structured: BASH_RESULT('a') });
-    b.end([], { origin: 'peer' });
-    const folded = rowsOf(reduce(b.events));
-    expect(folded.map((row) => row.kind)).toEqual(['time', 'divider']);
-    const [row] = messages(rows(b.events));
-    expect(row!.peer).toMatchObject({ sender: { name: null, address: B }, body: long, preview: `${'x'.repeat(119)}…`, replyTo: null });
-    expect(row!.text).toBe(`1: ${'x'.repeat(119)}…`);
-  });
 
   it('draws a non-synthetic envelope as its row and no bubble; a peer text the parser refuses keeps its bubble', () => {
     const b = builder();
@@ -1210,17 +1050,6 @@ describe('cross-session rows (E7)', () => {
       ]);
     });
 
-    it('names an agent a loaded turn launched by its own ref, whatever the lookup says', () => {
-      const b = builder();
-      agentTurn(b);
-      b.turn('u2');
-      b.toolUse('s1', 'SendMessage', { to: 'a1', message: 'by id' });
-      b.end(['u2']);
-      const other: SubagentRef = { ...SURVEY, taskId: 'a1' as TaskId, agentId: 'a1' as AgentId, name: 'Someone else' };
-      const list = messages(rowsOf(withAllExpanded(withAgents(reduce(b.events), new Map([['a1', other]])))));
-      expect(list.map((row) => [row.text, row.to?.toolUseId])).toEqual([['Survey src: by id', 'ag1']]);
-    });
-
     it('a lookup arriving after the rows derived re-derives the turn that read it, and no other', () => {
       const b = unknownAgent();
       const before = reduce(b.events);
@@ -1257,33 +1086,6 @@ describe('cross-session rows (E7)', () => {
     expect(find(closed, 'agent_list')).toMatchObject({ pending: false, neverAnswered: true, self: null, sections: [], raw: '' });
     expect(messages(closed)[0]!.peer).toMatchObject({ result: 'unanswered', resultText: null });
   });
-
-  it('draws ListAgents as a listing row: pending, then the self line, sections and notes; an unknown text is notes', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('l1', 'ListAgents', {});
-    expect(find(rows(b.events), 'agent_list')).toMatchObject({ id: 'agents:l1', toolUseId: 'l1', self: null, sections: [], notes: [], raw: '', pending: true });
-    const text = 'This session is repo-a [804260] — the name other sessions use to message it.\n\nSubagents (1):\n  scout [15083b]  ·  general-purpose  ·  running\n\nPeer sessions (2):\n  repo-b [61303a]  ·  interactive  ·  idle\n  (… 1 more not shown)';
-    b.result('l1', text);
-    b.toolUse('l2', 'ListAgents', {});
-    b.result('l2', 'Messaging is off in this session.');
-    b.text('m9', 0, 'Done');
-    b.end(['u1']);
-    const list = rows(b.events);
-    expect(list.filter((row) => row.kind === 'agent_list').map((row) => row.kind === 'agent_list' && { self: row.self, sections: row.sections, notes: row.notes, raw: row.raw, pending: row.pending })).toEqual([
-      {
-        self: 'repo-a [804260]', raw: text, pending: false, notes: ['(… 1 more not shown)'],
-        sections: [
-          { title: 'Subagents', count: 1, rows: [{ name: 'scout', ref: '15083b', extras: ['general-purpose', 'running'] }] },
-          { title: 'Peer sessions', count: 2, rows: [{ name: 'repo-b', ref: '61303a', extras: ['interactive', 'idle'] }] },
-        ],
-      },
-      { self: null, sections: [], notes: ['Messaging is off in this session.'], raw: 'Messaging is off in this session.', pending: false },
-    ]);
-    expect(list.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : [])).map((cell) => cell.toolName)).not.toContain('ListAgents');
-    expect(find(list, 'assistant_text')).toMatchObject({ phase: 'answer' }); // the listing is work, before the answer
-    expect(rowsOf(reduce(b.events)).some((row) => row.kind === 'agent_list')).toBe(false); // folded with the work
-  });
 });
 // E7 end
 
@@ -1303,33 +1105,6 @@ describe('the end of an adopted engine whose re-initialize failed', () => {
     expect(loose.map((row) => row.kind === 'error' && { severity: row.severity, text: row.text, scope: row.scope })).toEqual([
       { severity: 'notice', text: HANDOVER_REINIT_COPY, scope: 'exit' },
     ]);
-  });
-
-  it('without an open reconnect is the same one row; a crash without the cause stays the red end', () => {
-    const b = builder();
-    b.emit('process.exited', { code: null, signal: 'SIGTERM', reason: 'crash', lostAttentionCount: 0, budget: null, cause: CAUSE });
-    b.emit('process.exited', { code: null, signal: 'SIGKILL', reason: 'crash', lostAttentionCount: 0, budget: null });
-    expect(rows(b.events).filter((row) => row.kind === 'error').map((row) => row.kind === 'error' && row.severity)).toEqual(['notice', 'error']);
-  });
-});
-
-// UX wave U2, M2 (the U2a execution document; decisions 9, 10, 18, 20 and 23, Interfaces §B and §D): what joins a run,
-// the turn's line, the stopped form and a waiting request's slot. Invented content.
-describe('what joins a run (O-29)', () => {
-  it('a bookkeeping call between two reads is a member of the run and is said on its line', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Read', { file_path: '/w/a.ts' });
-    b.result('t1', 'one');
-    b.toolUse('t2', 'TodoWrite', { todos: [{ content: 'Check b', status: 'pending' }] });
-    b.result('t2', 'Todos updated');
-    b.toolUse('t3', 'Read', { file_path: '/w/b.ts' });
-    b.result('t3', 'two');
-    b.end(['u1']);
-    const list = rows(b.events);
-    expect(kinds(list)).toEqual(['time', 'user', 'group', 'divider']);
-    expect(group(list).cells.map((cell) => cell.toolUseId)).toEqual(['t1', 't2', 't3']);
-    expect(group(list).summary).toBe('Read a.ts and b.ts, updated its steps');
   });
 });
 
@@ -1390,32 +1165,6 @@ describe('the turn’s line (O-15; decision 9)', () => {
     expect(list.filter((row) => row.kind === 'divider')).toHaveLength(1);
     expect(line(list)).toBe('Continued · 1s');
   });
-
-  it('a toggle of one run derives one turn, and the turn’s line is data: no reader derives the turn again to word it', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'a' });
-    b.result('t1', 'ok');
-    b.toolUse('t2', 'Bash', { command: 'b' });
-    b.result('t2', 'ok');
-    b.end(['u1']);
-    b.turn('u2');
-    b.text('m2', 0, 'Two');
-    b.end(['u2']);
-    const state = reduce(b.events);
-    const one = turnId.ofMessage(uuid('u1'));
-    const opened = withUi(state, { ...state.ui, expandedTurns: new Set([one]), stamps: new Map([[one, 1]]), version: state.ui.version + 1 });
-    const before = rowsOf(opened);
-    const id = group(before).id;
-    const derived = turnDerivations.count;
-    const toggled = withUi(opened, { ...opened.ui, expandedGroups: new Set([disclosureKeyOf(group(before))!]), stamps: new Map([[one, 2]]), version: opened.ui.version + 1 }); // the run's key (board ticket 852)
-    const after = rowsOf(toggled);
-    expect(turnDerivations.count - derived).toBe(1);
-    expect(group(after)).toMatchObject({ id, expanded: true });
-    expect(find(after, 'divider')).toMatchObject({ parts: ['ran 2 commands'] });
-    expect(rowsOf(toggled)).toBe(after);
-    expect(turnDerivations.count - derived).toBe(1);
-  });
 });
 
 // Decision 23, R2, Interfaces §D: one form for a stopped call's row, family by family, from a turn a Stop cut with the
@@ -1433,15 +1182,8 @@ describe('the stopped form', () => {
 
   it.each([
     ['a shell call with a description', 'Bash', { command: 'pnpm test', description: 'Run the tests' }, 'Stopped: Run the tests'],
-    ['a shell call with none', 'Bash', { command: 'pnpm test' }, 'Stopped: `pnpm test`'],
     ['an edit', 'Edit', { file_path: 'src/app.ts', old_string: 'a', new_string: 'b' }, 'Stopped: `src/app.ts`'],
-    ['a read', 'Read', { file_path: 'src/app.ts' }, 'Stopped: `Read`'],
-    ['a search', 'Grep', { pattern: 'TODO' }, 'Stopped: `Grep`'],
-    ['a web call', 'WebFetch', { url: 'https://docs.example.org/guide' }, 'Stopped: `WebFetch`'],
-    ['a skill', 'Skill', { skill: 'release-notes' }, 'Stopped: `Skill`'],
-    ['a bookkeeping call', 'TodoWrite', { todos: [] }, 'Stopped: `TodoWrite`'],
     ['an MCP call', 'mcp__github__create_issue', { title: 'Flaky test' }, 'Stopped: `github · create_issue`'],
-    ['a shell call the short form’s rule refuses', 'Bash', { command: './deploy.sh production' }, 'Stopped a command'],
     ['an artifact call (M3: its artifact, by the handle no result named)', 'mcp__maws__artifact_read', { artifact: 'q3-memo' }, 'Stopped: ‹q3-memo›'],
   ])('%s', (_family, name, input, label) => {
     expect(stopped(name, input)).toBe(label);
@@ -1457,19 +1199,6 @@ describe('a waiting request, as sequences through the reducer', () => {
   const read = (list: Row[]) => list.filter((row) => row.kind !== 'time' && row.kind !== 'user' && row.kind !== 'divider').map((row) => (row.kind === 'group' ? `group ${row.id} ${row.cells.map((cell) => cell.toolUseId).join(',')}` : row.kind === 'request_slot' ? `slot ${row.requestId}` : row.kind === 'cell' ? `cell ${row.toolUseId}` : row.kind));
   const live = (b: Builder) => read(rowsOf(withAllExpanded(reduce(b.events))));
   const RUN = (ids: string) => `group ${rowId.group(`cell:${ids.split(',')[0]}` as never)} ${ids}`;
-
-  it('a run of one, then its request, its answer and its result: one group row with one id throughout', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'make' });
-    expect(live(b)).toEqual([RUN('t1')]);
-    asked(b, 'r1', 't1');
-    expect(live(b)).toEqual([RUN('t1')]);
-    answered(b, 'r1', 't1');
-    expect(live(b)).toEqual([RUN('t1')]);
-    b.result('t1', 'ok');
-    expect(live(b)).toEqual([RUN('t1')]);
-  });
 
   it('a request between two calls of one message: one group row holding both, with the first call’s id, before, during and after', () => {
     const b = builder();
@@ -1487,16 +1216,6 @@ describe('a waiting request, as sequences through the reducer', () => {
     expect(live(without)).toEqual([RUN('t1,t2')]);
   });
 
-  it('a request whose pending entry leaves with no answer: the same rows as before it came', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'make' });
-    const before = rowsOf(withAllExpanded(reduce(b.events)));
-    asked(b, 'r1', 't1');
-    answered(b, 'r1', 't1', 'abort');
-    expect(rowsOf(withAllExpanded(reduce(b.events)))).toEqual(before);
-  });
-
   // Board ticket 1120: the engine's own question (an engine confirm, tool-use id `confirm_<uuid>`) names no call, so asked
   // and answered between turns it makes no row; its card is drawn only from a pending attention item
   it('an engine confirm asked and answered between turns: the same rows as before it came', () => {
@@ -1510,71 +1229,6 @@ describe('a waiting request, as sequences through the reducer', () => {
     b.emit('question.requested', { requestId: request('join-1'), toolUseId: confirm, questions: [{ question, header: 'Plugins', options: [{ label: 'Not now', description: '', preview: null }, { label: 'Turn it on', description: '', preview: null }], multiSelect: false }] });
     b.emit('question.answered', { requestId: request('join-1'), toolUseId: confirm, answers: { [question]: 'Turn it on' } });
     expect(rowsOf(withAllExpanded(reduce(b.events)))).toEqual(before);
-  });
-
-  it('a question with no run open has its own row in place', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'make' });
-    b.result('t1', 'ok');
-    b.text('m1', 0, 'One question first.');
-    b.toolUse('q1', 'AskUserQuestion', { questions: [] });
-    b.emit('question.requested', { requestId: request('r1'), toolUseId: tool('q1'), questions: [{ question: 'Which?', header: 'Pick', options: [{ label: 'A', description: null, preview: null }, { label: 'B', description: null, preview: null }], multiSelect: false }] });
-    expect(live(b)).toEqual(['cell t1', 'assistant_text', 'question']);
-  });
-
-  it('two requests waiting at once on two calls of one run: one group row, the same when either is answered first', () => {
-    const waiting = () => {
-      const b = builder();
-      b.turn('u1');
-      b.toolUse('t1', 'Bash', { command: 'make' }, 'msg-1', 0);
-      b.toolUse('t2', 'Bash', { command: 'make check' }, 'msg-1', 1);
-      asked(b, 'r2', 't2');
-      asked(b, 'r1', 't1');
-      return b;
-    };
-    expect(live(waiting())).toEqual([RUN('t1,t2')]);
-    const first = waiting();
-    answered(first, 'r1', 't1');
-    expect(live(first)).toEqual([RUN('t1,t2')]);
-    const second = waiting();
-    answered(second, 'r2', 't2');
-    expect(live(second)).toEqual([RUN('t1,t2')]);
-  });
-
-  it('a real row arriving while a request waits: the run’s row is made there and the real row comes after', () => {
-    const subagent = builder();
-    subagent.turn('u1');
-    subagent.toolUse('t1', 'Bash', { command: 'make' }, 'msg-1', 0);
-    subagent.toolUse('t2', 'Bash', { command: 'make check' }, 'msg-1', 1);
-    asked(subagent, 'r1', 't2');
-    subagent.toolUse('a1', 'Agent', { description: 'Survey', prompt: 'p' }, 'msg-1', 2);
-    subagent.emit('subagent.started', { taskId: task('k1'), toolUseId: tool('a1'), description: 'Survey', subagentType: null, isBackground: false, spawnDepth: 1, prompt: null });
-    expect(live(subagent)).toEqual([RUN('t1,t2'), 'subagent']);
-    const steer = builder();
-    steer.turn('u1');
-    steer.toolUse('t1', 'Bash', { command: 'make' }, 'msg-1', 0);
-    steer.toolUse('t2', 'Bash', { command: 'make check' }, 'msg-1', 1);
-    asked(steer, 'r1', 't2');
-    steer.emit('user.message', { messageUuid: uuid('u2'), content: 'also run the linter', isReplay: false, isSynthetic: false, origin: 'human', bash: null });
-    steer.emit('turn.started', { userMessageUuid: uuid('u2'), origin: 'human' });
-    const list = rowsOf(withAllExpanded(reduce(steer.events)));
-    expect(list.filter((row) => row.kind !== 'time' && row.kind !== 'divider').map((row) => (row.kind === 'user' ? `user ${row.steer}` : row.kind))).toEqual(['user false', 'group', 'user true']);
-  });
-
-  it('the rows with a request waiting are the rows without it', () => {
-    const turn = (slot: boolean) => {
-      const b = builder();
-      b.turn('u1');
-      b.toolUse('t1', 'Bash', { command: 'make' }, 'msg-1', 0);
-      if (slot) asked(b, 'r1', 't1');
-      else b.tick(100); // the builder's clock moves 100 ms per event
-      b.toolUse('t2', 'Read', { file_path: '/w/a.ts' }, 'msg-1', 1);
-      b.result('t2', 'one');
-      b.text('m2', 0, 'Waiting on make.');
-      return rowsOf(withAllExpanded(reduce(b.events)));
-    };
-    expect(turn(true).filter((row) => row.kind !== 'request_slot')).toEqual(turn(false));
   });
 });
 

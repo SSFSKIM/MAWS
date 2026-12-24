@@ -346,9 +346,9 @@ describe('the model chip names the model and the effort the engine uses', () => 
     const none = record(APP, { model: { requested: null, resolved: null }, effort: null, permissionMode: { requested: 'auto', effective: 'auto', refusal: null } });
     const atRest = withLastRun(liveBindings(null, none, { modelNames: catalogue }), last, catalogue);
     expect(atRest.model).toMatchObject({ label: 'Opus 5.5 Medium', requested: false });
-    expect(atRest.mode).toMatchObject({ value: 'plan', reportedAt: Date.parse(last.at) });
-    const ours = withLastRun(liveBindings(null, none, { modelNames: catalogue }), { ...last, foreign: false }, catalogue);
-    expect(ours.mode, 'a mode MAWS set stands').toMatchObject({ value: 'auto' });
+    expect(atRest.mode, 'what the next message starts it in').toMatchObject({ value: 'auto' });
+    const held = { ...none, holder: { kind: 'terminal' as const, pid: 42 } };
+    expect(withLastRun(liveBindings(null, held, { modelNames: catalogue }, undefined, 'foreign_held'), last, catalogue).mode).toMatchObject({ value: 'plan', reportedAt: Date.parse(last.at) });
     expect(withLastRun(endedBindings(), last, []).model.label).toBe('Opus 5.5 Medium');
     const asked = liveBindings(null, record(APP, { model: { requested: 'fable', resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue });
     expect(withLastRun(asked, last, catalogue).model).toBe(asked.model);

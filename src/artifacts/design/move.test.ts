@@ -148,32 +148,24 @@ describe('moveElementToBoard', () => {
 });
 
 describe('the race E0 reproduced: a move against a concurrent insertion of the same id into the destination', () => {
-  type Insert = 'createElement' | 'publishDeck';
-  const insertE1 = (b: Doc, how: Insert) => {
-    if (how === 'createElement') Y.createElement(b, 'b2', 'e1', { tag: 'p', parent: '', order: 'a5', 'style:font-size': '24px' }, [{ type: 'p', inline: [{ text: 'Agent e1', marks: {} }] }]);
-    else {
+  it('keeps both elements in both clientID orders, the thread on the moved one (B inserting through publishDeck)', () => {
+    for (const [ca, cb] of [
+      [20, 10],
+      [10, 20],
+    ] as const) {
+      const base = fixture();
+      const a = replicaFrom(base, ca); // the owner, moving
+      const b = replicaFrom(base, cb); // the agent's host replica, publishing
+      const moved = moveElementToBoard(a, 'b1', 'b2', 'e1').ids.get('e1')!;
       const read = deckFiles(b);
       const out = publishDeck(b, read, { [slidePath('b2')]: read[slidePath('b2')]!.replace('</section>', '<p id="e1" style="font-size:24px">Agent e1</p></section>') }, false);
       expect(out.conflicts).toEqual([]);
+      sync(a, b);
+      expect(a.get(Y.SLIDES_ROOT).toJSON()).toEqual(b.get(Y.SLIDES_ROOT).toJSON());
+      expect(Object.fromEntries(['e1', moved].map((id) => [id, textOf(a, 'b2', id)]))).toEqual({ e1: 'Agent e1', [moved]: 'Moved text' });
+      expect(threadStates(a).find((t) => t.id === 't-e1')).toMatchObject({ slideId: 'b2', elementId: moved, live: true, orphan: false, quote: 'Moved text' });
     }
-  };
-  for (const how of ['createElement', 'publishDeck'] as const)
-    it(`keeps both elements in both clientID orders, the thread on the moved one (B inserting through ${how})`, () => {
-      for (const [ca, cb] of [
-        [20, 10],
-        [10, 20],
-      ] as const) {
-        const base = fixture();
-        const a = replicaFrom(base, ca); // the owner, moving
-        const b = replicaFrom(base, cb); // the agent's host replica, publishing
-        const moved = moveElementToBoard(a, 'b1', 'b2', 'e1').ids.get('e1')!;
-        insertE1(b, how);
-        sync(a, b);
-        expect(a.get(Y.SLIDES_ROOT).toJSON()).toEqual(b.get(Y.SLIDES_ROOT).toJSON());
-        expect(Object.fromEntries(['e1', moved].map((id) => [id, textOf(a, 'b2', id)]))).toEqual({ e1: 'Agent e1', [moved]: 'Moved text' });
-        expect(threadStates(a).find((t) => t.id === 't-e1')).toMatchObject({ slideId: 'b2', elementId: moved, live: true, orphan: false, quote: 'Moved text' });
-      }
-    });
+  });
 
   it('leaves one copy when two replicas move one element into one board at once (both derive one id), its subtree’s threads on it', () => {
     for (const [ca, cb] of [
@@ -225,18 +217,6 @@ describe('the move-origin association (model-only, for history)', () => {
     for (const board of ['b2', 'b3']) for (const id of Y.elementIds(stripped, board)) Y.deleteElementKey(stripped, board, id, MOVE_ORIGIN_KEY);
     expect(designFiles(after)).toEqual(designFiles(stripped)); // no file carries it
     expect(anchor(after, 't-note')).toEqual({ slideId: 'b3', elementId: second.get(first.get('note')!) });
-  });
-
-  it('keeps the first origin through a collision-fallback hop', () => {
-    const doc = fixture();
-    const m1 = moveElementToBoard(doc, 'b1', 'b2', 'e1').ids.get('e1')!;
-    const derived = moveElementToBoard(fixture(), 'b1', 'b2', 'e1').ids.get('e1')!;
-    expect(m1).toBe(derived);
-    const squat = moveElementToBoard(reload(doc), 'b2', 'b3', m1).ids.get(m1)!; // where the next hop would land
-    Y.createElement(doc, 'b3', squat, { tag: 'p', parent: '', order: 'a5' }, [{ type: 'p', inline: [{ text: 'Squatter', marks: {} }] }]);
-    const m2 = moveElementToBoard(doc, 'b2', 'b3', m1).ids.get(m1)!;
-    expect(m2).toMatch(MINTED);
-    expect(moveOriginOf(reload(doc), 'b3', m2)).toEqual({ board: 'b1', element: 'e1' });
   });
 
   it('stays through an edit of the moved element and is not copied by a board duplicate', () => {

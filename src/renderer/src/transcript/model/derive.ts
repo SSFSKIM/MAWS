@@ -289,7 +289,7 @@ export function expandedTurnRows(state: TranscriptState, id: TurnId): Row[] {
   return deriveTurn(turn, { ...state, ui }).rows;
 }
 
-// A state whose every turn, group and cell is expanded and every rewound branch revealed: the snapshot suite's view.
+// A state whose every turn, group and cell is expanded and every rewound branch revealed: what tests read a whole session through.
 export function withAllExpanded(state: TranscriptState): TranscriptState {
   const turns = [...state.order, ...(state.hidden?.turns ?? [])];
   const ui: TranscriptUi = { ...state.ui, expandedTurns: new Set(turns), collapsedTurns: new Set(), expandedGroups: new Set(), expandedCells: new Set(), revealedBoundaries: new Set(state.hidden?.branches.keys()), global: state.ui.global + 1, version: state.ui.version + 1 };

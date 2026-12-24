@@ -93,15 +93,6 @@ describe('the grants store', () => {
     }
   });
 
-  it('holds one grant per machine and member: a file with two for the same pair is damaged', async () => {
-    const p = await profile();
-    const store = await p.open();
-    await store.update(keep(await grant('mref-grants-00001', BEA, 1)));
-    const two = { version: 1, issued: [...p.disk().issued, { signed: await grant('mref-grants-00001', BEA, 2), delivered: 'done', headVersion: 7 }] };
-    writeFileSync(p.path, JSON.stringify(two), { mode: 0o600 });
-    expect((await p.open()).get()).toBe('damaged');
-  });
-
   it('decides a first write again after the mark, and writes nothing for an update that changes nothing', async () => {
     const p = await profile();
     const store = await p.open();

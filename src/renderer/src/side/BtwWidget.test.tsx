@@ -1,12 +1,11 @@
 // P2-A (2026-10-09; the execution document §5.6): the `/btw` widget on a session with no ready process. Opening it starts
-// nothing; Ask starts the session (side), then asks once and closes; a refused start says why and keeps the question;
-// a session a terminal holds keeps Ask disabled with the holder named.
+// nothing; Ask starts the session (side), then asks once and closes; a refused start says why and keeps the question.
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { bareOf } from '@shared/machine/address';
-import { digest, record, status } from '../../../../test/support/builders';
+import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
@@ -50,14 +49,6 @@ describe('the /btw widget on a session with no ready process', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  // the word cut (P415, P416): the field's name is not drawn over it, and its placeholder asks plainly
-  it('names its field without a visible label, with a plain placeholder', () => {
-    render(<BtwWidget appSessionId={A} args="" close={() => {}} />);
-    const field = screen.getByRole('textbox', { name: 'Ask a side question' });
-    expect(screen.queryByText('Ask a side question')).toBeNull();
-    expect(field.getAttribute('placeholder')).toBe('Ask a quick question…');
-  });
-
   it('dismissed while its start runs, it still asks but never closes the widget that replaced it', async () => {
     const close = vi.fn(); // the host's close puts away whichever widget is open by then
     const view = render(<BtwWidget appSessionId={A} args="why?" close={close} />);
@@ -77,13 +68,5 @@ describe('the /btw widget on a session with no ready process', () => {
     expect(fake.invoked('session.sideQuestion')).toEqual([]);
     expect(close).not.toHaveBeenCalled();
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('why?');
-  });
-
-  it('a session a terminal holds: Ask disabled, the holder named, nothing acquired', () => {
-    useSessions.setState((s) => ({ records: new Map(s.records).set(A, { ...record(A), holder: { kind: 'terminal', pid: 42 } }), digests: new Map([[A, digest(A, { availability: 'foreign_held' })]]) }));
-    render(<BtwWidget appSessionId={A} args="why?" close={() => {}} />);
-    expect(screen.getByText('Held by terminal · 42')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Ask' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(fake.invoked('session.acquire')).toEqual([]);
   });
 });

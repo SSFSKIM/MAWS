@@ -1,6 +1,6 @@
 // P3-E1 M6 (docs/doperpowers/plans/2026-10-16-p3-e1-design-workbench.md, M6, acceptance 7): the scale gate's frame
 // measures, read from a DevTools trace of the product window and from the page's own animation frames. Free of
-// Playwright, so test/support/design-frames.test.ts checks every rule on tiny synthetic traces.
+// Playwright, so test/support/design-frames.test.ts checks the main readings on tiny synthetic traces.
 //
 // Frame work. The window's renderer main thread is the one whose `blink.user_timing` marks bracket the gesture (the spec
 // marks its start and end with `performance.mark`). Frames are the intervals between consecutive `BeginFrame` events of

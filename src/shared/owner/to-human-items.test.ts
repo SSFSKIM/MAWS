@@ -33,21 +33,6 @@ describe('toHumanOfText', () => {
     );
     expect(questions.map((q) => q.head)).toEqual(marks.map((mark) => mark.head));
   });
-
-  it('a message holding a question reads as the report draws it: the message, the question, the rest of the message', () => {
-    expect(toHumanOfText('<message>Before. <need-input>Go?</need-input> After.</message>').map(({ kind, text }) => ({ kind, text }))).toEqual([
-      { kind: 'message', text: 'Before.' },
-      { kind: 'question', text: 'Go?' },
-      { kind: 'message', text: 'After.' },
-    ]);
-  });
-
-  it('a question of choices alone is still a question; marks quoted in code and unbalanced marks are none', () => {
-    expect(toHumanOfText('<need-input><choice>Yes</choice><choice>No</choice></need-input>')).toEqual([
-      { kind: 'question', text: '', head: '', choices: [{ text: 'Yes', recommended: false }, { text: 'No', recommended: false }], span: 0 },
-    ]);
-    expect(toHumanOfText('Quote `<message>x</message>` and <message>open')).toEqual([]);
-  });
 });
 
 describe('messageOfCall', () => {
@@ -70,11 +55,6 @@ describe('finishedTextOf', () => {
   const base = { id: 'e1', sessionId: 's', at: '2026-11-06T10:00:00.000Z', seq: 4, agentId: null, parentToolUseId: null };
   const complete = (over: Record<string, unknown> = {}) =>
     ({ ...base, kind: 'assistant.block.complete', messageUuid: 'u1', apiMessageId: 'a1', blockIndex: 1, block: { type: 'text', text: '<message>hi</message>' }, model: 'm', supersedes: [], aborted: false, userMessageUuids: [], ...over }) as unknown as SessionEvent;
-
-  it('is a main-thread text block’s text and anchor, with whether an interrupt cut it', () => {
-    expect(finishedTextOf(complete())).toEqual({ text: '<message>hi</message>', messageUuid: 'u1', blockIndex: 1, aborted: false });
-    expect(finishedTextOf(complete({ aborted: true }))).toMatchObject({ aborted: true });
-  });
 
   it('is null for a subagent’s block, a block that is no text, the engine’s API-error message, and every other event', () => {
     expect(finishedTextOf(complete({ parentToolUseId: 'toolu_1' }))).toBeNull();

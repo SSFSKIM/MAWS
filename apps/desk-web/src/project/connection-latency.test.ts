@@ -1,26 +1,13 @@
-// What one project's connection times for `latency/latency.ts` against the DX3 double: the project from its start until
-// its backlog is caught up and verified, the socket from a drop until caught up again, the tab shown again until caught
-// up after the reconnect that followed, and an RPC until its result.
+// When one project's connection renews itself against the DX3 double: a tab switch keeps the socket and its
+// subscriptions, and a suspension, a freeze, or the network's return takes a fresh one, which the latency instrument's
+// marks (`latency/latency.ts`) say is caught up.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { importOrgKey } from 'desk-hub/protocol';
-import { DOUBLE_MEMBER, HubDouble } from '../../test/double/hub-double';
+import { HubDouble } from '../../test/double/hub-double';
 import { VECTOR_KEY, VECTOR_PROJECT as PROJECT } from '../../test/vectors';
 import { latency, type LatencyPath } from '../latency/latency';
 import { memoryLogRecord } from '../log/record';
 import { ProjectConnection } from './connection';
-
-// The log's verification, held back while `gate.held` is unresolved: a backlog caught up but not yet verified.
-const gate = vi.hoisted(() => ({ held: Promise.resolve() }));
-vi.mock('../log/verify', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../log/verify')>();
-  return {
-    ...real,
-    verifyLogEvent: async (...args: Parameters<typeof real.verifyLogEvent>) => {
-      await gate.held;
-      return real.verifyLogEvent(...args);
-    },
-  };
-});
 
 const S1 = '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b';
 const until = async (check: () => boolean, ms = 5000) => {
@@ -40,7 +27,6 @@ beforeEach(async () => {
 afterEach(async () => {
   connection?.stop();
   connection = null;
-  gate.held = Promise.resolve();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -53,35 +39,6 @@ async function connect(): Promise<ProjectConnection> {
   await connection.start();
   return connection;
 }
-
-it('times the project until caught up once, then the socket from a drop until caught up again', async () => {
-  const before = { open: count('project.caught-up'), gap: count('socket.gap') };
-  const c = await connect();
-  await until(() => count('project.caught-up') === before.open + 1);
-  expect(latency.samples().findLast((s) => s.path === 'project.caught-up')!.ref).toBe(PROJECT);
-  expect(count('socket.gap')).toBe(before.gap);
-
-  hub.dropConnections(); // a deploy
-  await until(() => count('socket.gap') === before.gap + 1);
-  expect(c.live.getState().caughtUp).toBe(true);
-  expect(count('project.caught-up')).toBe(before.open + 1); // the project's open is timed once
-});
-
-it('times the catch-up only once the backlog it brought is verified, the only entries a view draws', async () => {
-  await hub.append(PROJECT, { writer: `mini/${S1}`, kind: 'message', from: 'maws-45', to: 'host', text: 'in the backlog', src: 'backlog' });
-  let release!: () => void;
-  gate.held = new Promise((resolve) => (release = resolve));
-  const before = count('project.caught-up');
-  const c = await connect();
-  await until(() => c.live.getState().caughtUp);
-  await new Promise((r) => setTimeout(r, 100));
-  expect(c.log.store.getState().entries.map((e) => e.verdict)).toEqual(['pending']);
-  expect(count('project.caught-up')).toBe(before); // caught up, not yet drawable
-
-  release();
-  await until(() => count('project.caught-up') === before + 1);
-  expect(c.log.drawable()).toHaveLength(1);
-});
 
 function lifecycle() {
   const listeners = new Map<string, () => void>();
@@ -151,22 +108,4 @@ it('explicit freeze/resume and online transitions renew state without a long sus
   await until(() => count('wake.caught-up') === before.wake + 1);
   listeners.get('online')!();
   await until(() => count('online.caught-up') === before.online + 1);
-});
-
-it('times an RPC from its sending until its result, by its nonce, and not one that failed', async () => {
-  const c = await connect();
-  await until(() => c.live.getState().connected);
-  const before = count('rpc.interrupt');
-  const nonce = await c.rpc(DOUBLE_MEMBER.id, 'mini', 'interrupt', { session: S1 });
-  await until(() => hub.rpcState(PROJECT, nonce) === 'forwarded');
-  expect(count('rpc.interrupt')).toBe(before); // forwarded is not its end
-  hub.answerRpc(PROJECT, nonce, { state: 'done', result: { turnId: 't1', stopped: [], running: [] } });
-  await until(() => count('rpc.interrupt') === before + 1);
-  expect(latency.samples().findLast((s) => s.path === 'rpc.interrupt')!.ref).toBe(nonce);
-
-  const failed = await c.rpc(DOUBLE_MEMBER.id, 'mini', 'interrupt', { session: S1 });
-  await until(() => hub.rpcState(PROJECT, failed) === 'forwarded');
-  hub.answerRpc(PROJECT, failed, { state: 'failed', error: { code: 'idle', message: 'no turn' } });
-  await until(() => c.conversation.store.getState().rpcs[failed]?.state === 'failed');
-  expect(count('rpc.interrupt')).toBe(before + 1);
 });

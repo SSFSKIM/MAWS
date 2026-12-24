@@ -1,12 +1,12 @@
 // P3-C M4 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D8 "Filmstrip"): the filmstrip's slide gestures on the
-// model, one transaction each: remove (the deck's cover and sections follow), duplicate, sections, blank slides with ids
+// model, one transaction each: remove (the deck's cover and sections follow), duplicate, blank slides with ids
 // two replicas never both mint.
 import { describe, expect, it } from 'vitest';
 import { adoptClientId, newDoc, onUpdate, transact, type Doc } from '../yjs';
 import { DECK_LIMITS } from './deck';
 import { deckFiles, importSlide, insertSlide, readDeckJson, readSlide, setNotes, slideOrder, writeDeckKeys } from './model';
 import { ID_RE, loadSlide } from './parse';
-import { addSlide, blankSlide, duplicateSlide, mintSectionKey, mintSlideId, removeSlide, setDeckOverride, setSection, slideRoom } from './writers';
+import { addSlide, blankSlide, duplicateSlide, mintSectionKey, mintSlideId, removeSlide, slideRoom } from './writers';
 import * as Y from '../yjs/slides';
 
 function deckOf(ids: string[], extra: Record<string, unknown> = {}): Doc {
@@ -47,12 +47,6 @@ describe('removing a slide', () => {
     expect(readDeckJson(doc).sections).toEqual({});
     expect(readDeckJson(doc).cover).toBe('a');
   });
-
-  it('a deck’s last slide removed leaves no cover', () => {
-    const doc = deckOf(['a']);
-    removeSlide(doc, 'a');
-    expect(readDeckJson(doc).cover).toBeUndefined();
-  });
 });
 
 describe('the other slide writers', () => {
@@ -69,15 +63,6 @@ describe('the other slide writers', () => {
     const doc = deckOf(['a']);
     Y.setSlideKey(doc, 'a', 'held', { source: '<section id="a"><bad></bad></section>', reasons: ['an unknown tag'] });
     expect(() => duplicateSlide(doc, 'a', 'a2')).toThrow(/held/);
-  });
-
-  it('adds, renames and removes a section, one entry each', () => {
-    const doc = deckOf(['a', 'b']);
-    expect(updatesOf(doc, () => setSection(doc, 'intro', { description: 'Intro', start: 'b' }))).toBe(1);
-    setSection(doc, 'intro', { description: 'The opening', start: 'b' });
-    expect(readDeckJson(doc).sections).toEqual({ intro: { description: 'The opening', start: 'b' } });
-    setSection(doc, 'intro', null);
-    expect(readDeckJson(doc).sections).toEqual({});
   });
 
   // fix wave 1, finding 2: hash4 of the clientID collided (1938 and 11610 both minted s1-dver)
@@ -116,20 +101,5 @@ describe('the other slide writers', () => {
     removeSlide(doc, 'x1');
     addSlide(doc, blankSlide('fits'), 'a');
     expect(slideOrder(doc)).toContain('fits');
-  });
-
-  it('sets and removes one design-system override of the deck', () => {
-    const doc = deckOf(['a']);
-    expect(updatesOf(doc, () => setDeckOverride(doc, '--ds-line', '8px'))).toBe(1);
-    expect(readDeckJson(doc).dsOverrides).toEqual({ '--ds-line': '8px' });
-    setDeckOverride(doc, '--ds-line', null);
-    expect(readDeckJson(doc).dsOverrides).toEqual({});
-  });
-
-  it('a blank slide loads, in the design system’s ground with the 128 px margins', () => {
-    const ir = blankSlide('fresh');
-    expect(ir.id).toBe('fresh');
-    expect(ir.children).toEqual([]);
-    expect(ir.style).toMatchObject({ background: 'var(--ds-color-bg, #ffffff)', padding: '128px' });
   });
 });

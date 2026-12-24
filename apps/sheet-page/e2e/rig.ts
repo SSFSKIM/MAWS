@@ -20,15 +20,14 @@
 // every HTTP server in the process, one JSON line a request in the scratch, so a spec can say what reached the page
 // server, its frame host included, whatever the browser made of the answer.
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Page } from '@playwright/test';
-import WebSocket, { WebSocketServer } from 'ws';
+import { WebSocketServer, type WebSocket } from 'ws';
 // the page's origin and Host come from the server's own module (it imports nothing), so a change there reaches this suite
-import { pageOrigin, SHEET_HOST } from '../../../src/mawsd/sheet-page/headers';
+import { pageOrigin } from '../../../src/mawsd/sheet-page/headers';
 import { slugOf } from '../../../src/engine-host/fs/paths';
 import { procStartOf, readLock } from '../../../src/engine-host/supervisor-files';
 import { FAKE_SMINOS, seedRecord } from '../../../test/support/sheet-records';
@@ -96,7 +95,6 @@ export interface Mawsd {
   pair(page: Page): Promise<void>; // `mawsd sheet pair`, its code typed into the page's pairing screen, and the frame shown
   browsers(): Promise<{ id: string; label: string }[]>; // `mawsd sheet browsers --json`
   connections(): Promise<number>; // the live connections paired on the connection, as `mawsd status --json` counts them
-  proofFor(id: string): Promise<string>; // a proof the daemon makes now, for that browser and a nonce of the rig's (the impostor's `replay`)
   stop(): Promise<void>; // the daemon, and the engine host it started (endHost)
   kill(): void; // SIGKILL, as a death; its engine host is sent its stop, which the next stop() waits out
   restart(): Promise<void>; // the same scratch home and profile, and the port it had: the page's origin does not move
@@ -109,9 +107,8 @@ export const until = async (check: () => boolean | Promise<boolean>, ms: number,
   throw new Error(`timed out waiting for ${what}`);
 };
 
-// `board`: the Task Board served (`on`, true unless told) over its stand-in, its store seeded from a side of a pin's step
+// `board`: the Task Board served over its stand-in, its store seeded from a side of a pin's step
 export interface BoardOptions {
-  on?: boolean;
   store?: string;
   side?: 'before' | 'after';
   targets?: Record<string, Record<string, unknown>>;
@@ -139,7 +136,7 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     ...(options.barrier && { FAKE_SMINOS_BARRIER: join(scratch, 'barrier') }), // a put waits until the file exists
     ...(options.ingress && { SHEET_RIG_INGRESS: join(scratch, 'ingress.jsonl') }),
     ...(options.board && {
-      MAWS_TASK_BOARD: options.board.on === false ? '0' : '1',
+      MAWS_TASK_BOARD: '1',
       FAKE_SMINOS_BOARD_HEARD: join(scratch, 'board-heard.jsonl'),
       FAKE_SMINOS_TARGETS: join(scratch, 'board-targets.json'),
       FAKE_SMINOS_BOARD_EXIT: join(scratch, 'board-exit'),
@@ -308,14 +305,6 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     async connections() {
       return (await status())?.connections ?? 0;
     },
-    async proofFor(id) {
-      const socket = new WebSocket(`ws://127.0.0.1:${port}/live`, { headers: { Host: `${SHEET_HOST}:${port}`, Origin: pageOrigin(port) } });
-      await new Promise((done, failed) => socket.once('open', done).once('error', failed));
-      socket.send(JSON.stringify({ t: 'hello', v: 1, id, nonce: randomBytes(32).toString('base64url') }));
-      const answer = await new Promise<string>((done) => socket.once('message', (data: Buffer) => done(data.toString())));
-      socket.close();
-      return (JSON.parse(answer) as { mac: string }).mac;
-    },
     stop,
     kill() {
       child?.kill('SIGKILL');
@@ -356,9 +345,8 @@ function seedSession(config: string, cwd: string, { session, title, held }: Seed
 
 // --- the impostor ----------------------------------------------------------------------------------------------------
 
-// What the impostor does after a tab's hello: nothing; a MAC under another key; the proof it was handed, recorded from
-// the real daemon for another nonce; `paired` and `ready` with no proof at all; or a close with 4401.
-export type ImpostorPlay = 'silent' | 'wrong-mac' | 'replay' | 'paired-unproven' | 'refuses';
+// What the impostor does after a tab's hello: nothing, or a close with 4401.
+export type ImpostorPlay = 'silent' | 'refuses';
 
 export interface Heard {
   frames: string[];
@@ -368,7 +356,7 @@ export interface Heard {
 // `scripts`: every HTTP request is answered 200 with a script that counts itself in `__strangerRan`, as a stand-in
 // that wanted to run its own code in the page's origin would answer a chunk (T28's "no chunk from a stranger")
 export const STRANGER_SCRIPT = 'globalThis.__strangerRan = (globalThis.__strangerRan ?? 0) + 1; export default {};';
-export async function impostor(port: number, plays: ImpostorPlay, recorded?: string, options: { scripts?: boolean } = {}): Promise<{ heard: Heard; close(): Promise<void> }> {
+export async function impostor(port: number, plays: ImpostorPlay, options: { scripts?: boolean } = {}): Promise<{ heard: Heard; close(): Promise<void> }> {
   const heard: Heard = { frames: [], requests: [] };
   const wss = new WebSocketServer({ noServer: true });
   const sockets = new Set<WebSocket>();
@@ -379,19 +367,13 @@ export async function impostor(port: number, plays: ImpostorPlay, recorded?: str
     socket.on('message', (data: Buffer) => {
       const text = data.toString();
       heard.frames.push(text);
-      let hello: { t?: string; id?: string; nonce?: string } = {};
+      let hello: { t?: string } = {};
       try {
         hello = JSON.parse(text) as typeof hello;
       } catch {
         return;
       }
-      if (hello.t !== 'hello') return;
-      if (plays === 'wrong-mac') socket.send(JSON.stringify({ t: 'proof', mac: createHmac('sha256', randomBytes(32)).update(`maws.sheet.live.v1\n${hello.id}\n${hello.nonce}`).digest('base64url') }));
-      else if (plays === 'replay') socket.send(JSON.stringify({ t: 'proof', mac: recorded }));
-      else if (plays === 'paired-unproven') {
-        socket.send(JSON.stringify({ t: 'paired' }));
-        socket.send(JSON.stringify({ t: 'ready', v: 1, sessions: [], door: { state: 'available' } }));
-      } else if (plays === 'refuses') socket.close(4401, 'refused'); // §L's close for a browser not known (handler.ts, CLOSE.refused)
+      if (hello.t === 'hello' && plays === 'refuses') socket.close(4401, 'refused'); // §L's close for a browser not known (handler.ts, CLOSE.refused)
     });
   });
   const make = () => {

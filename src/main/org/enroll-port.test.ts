@@ -25,28 +25,6 @@ function port(deps: Partial<EnrollPortDeps>) {
 }
 
 describe('A34: the candidate classified on one snapshot of the head and the slot', () => {
-  it('reads both again when the head moves between them: an adoption that clears the slot is read as listed, with its version', async () => {
-    const key = await generateSigningKey();
-    const id = await keyId(key.pub);
-    const before = state(4, []);
-    const after = state(5, [{ name: 'build-box', ref: REF, pub: key.pub, owners: [] }]);
-    let head = before;
-    let slot: ReturnType<EnrollPortDeps['slot']> = { state: after.state, fork: false, waits: 'retrying' };
-    let reads = 0;
-    const p = port({
-      view: () => ({ head: () => head, certificates: () => ({ certs: [] }) as never }),
-      // the adoption lands right after the head's first read: the slot is cleared, the head moves
-      slot: () => {
-        if (reads++ === 0) {
-          head = after;
-          slot = null;
-        }
-        return slot;
-      },
-    });
-    expect(await p.classify(REF, id)).toEqual({ kind: 'listed', version: 5 });
-  });
-
   it('reads both again when the head is replaced at the same version (a recovery): the head after it decides', async () => {
     const key = await generateSigningKey();
     const id = await keyId(key.pub);

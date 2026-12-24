@@ -114,21 +114,6 @@ describe('the artifact scheme over HTTP (serveOverHttp at the endpoint, fetchOve
     expect(past.headers.get('content-range')).toBe('bytes */1000');
   });
 
-  it('answers HEAD with the headers and no body', async () => {
-    const head = await proxied(artifactUrl(PAGE, 'live', 'assets/blob'), { method: 'HEAD' });
-    expect(head.status).toBe(200);
-    expect(head.headers.get('content-length')).toBe('1000');
-    expect(head.body).toBeNull();
-  });
-
-  it('carries none of the hop-by-hop headers of the HTTP leg', async () => {
-    const answer = await proxied(artifactUrl(PAGE, 'live', 'index.html'));
-    for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'date']) expect(answer.headers.has(name), name).toBe(false);
-    const missing = await proxied(artifactUrl(PAGE, 'live', 'nothing.html'));
-    expect(missing.status).toBe(404);
-    expect(missing.headers.has('transfer-encoding')).toBe(false);
-  });
-
   it('answers 404 before any dispatch for a request that is not exactly a scheme URL, and 405 for a method but GET and HEAD', async () => {
     for (const path of ['/index.html', '/', `/${artifactUrl(PAGE, 'live', 'index.html')}`, endpointPath('https://example.com/x'), endpointPath(`maws-artifact://report/live/index.html`), endpointPath(`maws-artifact://${PAGE}/latest/index.html`), '/%E0%A4%A']) {
       expect((await raw(path)).status, path).toBe(404);

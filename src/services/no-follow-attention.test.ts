@@ -2,8 +2,8 @@
 // delivers"; DL-52): a session MAWS lists in a tab that is not shown, carried on in a terminal. Nothing reads its
 // transcript, so the engine host follows none of it and sends no `session.eventBatch` for it: what reaches the spine of
 // the terminal's turns is the engine host's summary of the transcript (`fs.sessionChanged`) alone. A turn that ended with
-// an error, and an owner-channel mark the agent wrote, must still reach Needs-you. A session in no tab is the ticket's
-// out of scope and stays as at master: nothing raised, no mark stored.
+// an error, and an owner-channel mark the agent wrote, must still reach Needs-you. A session in no tab, the ticket's
+// out of scope, is told nothing: src/services/index/source.test.ts.
 //
 // Composed end to end in one process: the engine host's real filesystem service over a scratch config home, the
 // transcript written as a terminal's engine writes it, and the spine's root (index, attention, owner channel) reading
@@ -81,8 +81,8 @@ describe('attention for a session no follow delivers (#1047)', () => {
 
   // The session as MAWS knew it (a turn of the terminal's, ended well, and MAWS's lane-on launch as its watermark), the
   // spine on the fake engine host's codec, and the engine host's filesystem service with the session bound and nothing
-  // read of it. `inTab`: the session is in interest (a tab holds it, not shown), else in none; `interest` can change.
-  const scene = async (inTab: boolean) => {
+  // read of it. The session is in interest: a tab holds it, not shown.
+  const scene = async () => {
     const path = await store.addTranscript(CWD, SESSION, [
       prompt('t-0', '2026-12-11T10:00:00.000Z', 'Start the sample.'),
       said('t-1', '2026-12-11T10:00:01.000Z', 'Started.'),
@@ -94,7 +94,7 @@ describe('attention for a session no follow delivers (#1047)', () => {
     seeded.ownerChannel.recordLaunch(appSessionId, { launchId: 'l1', at: WATERMARK, laneOn: true, desired: 'maws-contract', recorded: 'unrecorded', appended: true, snapshotOff: false, offUnavailable: false, applied: 'maws-contract', style: 'default' });
     seeded.close();
 
-    const interest = new Set<AppSessionId>(inTab ? [appSessionId] : []); // the machine's interest union (host.interest's sessions)
+    const interest = new Set<AppSessionId>([appSessionId]); // the machine's interest union (host.interest's sessions)
     const host = new FakeSpineHost();
     const bus: FakeBus = fakeBus();
     const data = await openSpineData(profile, { build: BUILD });
@@ -134,12 +134,7 @@ describe('attention for a session no follow delivers (#1047)', () => {
       if (!listed.ok) throw new Error(listed.error.message);
       return listed.value.filter((item) => item.appSessionId === appSessionId).map(({ kind, summary }) => ({ kind, summary })).sort((a, b) => a.kind.localeCompare(b.kind));
     };
-    const marks = async () => {
-      const state = await bus.invoke('ownerChannel.state', { appSessionId });
-      if (!state.ok) throw new Error(state.error.message);
-      return state.value.marks;
-    };
-    return { appSessionId, interest, emitted, write, items, marks };
+    return { emitted, write, items };
   };
   // A turn whose reply carries an essential, then a turn that ends on an API error
   const twoTurns = () => [
@@ -153,7 +148,7 @@ describe('attention for a session no follow delivers (#1047)', () => {
   const ESSENTIAL = { kind: 'essential_unread', summary: 'Must read — The old key stops working tonight.' };
 
   it('in a tab not shown: raises the terminal turn\'s error and its owner-channel mark from what the engine host sends, with no follow', async () => {
-    const t = await scene(true);
+    const t = await scene();
     await t.write(twoTurns());
     await expect.poll(t.items, { timeout: 8_000 }).toEqual([{ kind: 'error', summary: API_ERROR }, ESSENTIAL]);
 
@@ -165,28 +160,5 @@ describe('attention for a session no follow delivers (#1047)', () => {
     // the premise: nothing followed the session, so no event of it was sent
     expect(t.emitted).not.toContain('session.eventBatch');
     expect(t.emitted).toContain('fs.sessionChanged');
-  }, 30_000);
-
-  // The ticket's scope: a session in no tab is as at master (a terminal's seats, which nobody opens in MAWS, raise nothing
-  // when their turns fail). One a tab then opens on is told nothing of what came before, only from its next summary on.
-  it('in no tab: raises nothing and stores no mark; once a tab holds it, nothing until its next summary, which raises', async () => {
-    const t = await scene(false);
-    await t.write(twoTurns());
-    await new Promise((resolve) => setTimeout(resolve, 300)); // past the told hook's microtask, with room to spare
-    expect(await t.items()).toEqual([]);
-    expect(await t.marks()).toEqual([]);
-
-    t.interest.add(t.appSessionId); // a tab opens on it, not shown
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(await t.items()).toEqual([]);
-
-    await t.write([
-      prompt('t-9', '2026-12-11T10:03:00.000Z', 'Try the deploy again.'),
-      said('t-10', '2026-12-11T10:03:01.000Z', API_ERROR, { isApiErrorMessage: true, error: 'server_error' }),
-      turnEnd('t-11', '2026-12-11T10:03:02.000Z'),
-    ]);
-    // the new failure, and the essential the window still holds; the earlier failure, a prompt past it, is not raised
-    await expect.poll(t.items, { timeout: 8_000 }).toEqual([{ kind: 'error', summary: API_ERROR }, ESSENTIAL]);
-    expect(t.emitted).not.toContain('session.eventBatch');
   }, 30_000);
 });

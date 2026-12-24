@@ -66,7 +66,7 @@ const writerShort = (writer: string): string => {
 };
 
 /** A send's identity among the tail's rows: the event a delivery frame names. */
-export function sendRef(event: { writer: string; seq: number; msg_id?: unknown }): string {
+function sendRef(event: { writer: string; seq: number; msg_id?: unknown }): string {
   return typeof event.msg_id === 'string' && event.msg_id !== '' ? `message:${event.msg_id}` : `chat:${writerShort(event.writer)}:${event.seq}`;
 }
 

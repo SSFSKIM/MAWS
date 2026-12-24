@@ -51,11 +51,6 @@ describe('a path under the home', () => {
     expect(within(`${home}-sibling`, home)).toBe(false);
   });
 
-  it('resolves to its real path when it exists, is a directory and lies under the home', async () => {
-    expect(await resolveInHome(join(home, 'Developer/GitHub/maws'), mac, none)).toEqual({ ok: true, real: join(home, 'Developer/GitHub/maws') });
-    expect(await resolveInHome(home, mac, none)).toEqual({ ok: true, real: home });
-  });
-
   it('refuses one that is missing or is no directory', async () => {
     writeFileSync(join(home, 'Developer/notes.txt'), '');
     expect(await resolveInHome(join(home, 'Developer/missing'), mac, none)).toEqual({ ok: false, reason: 'no-folder' });

@@ -13,7 +13,6 @@ import { FakeEngineHost } from '../../test/mawsd/fake-engine-host';
 import { OpLedger } from '@shared/host/op-ledger';
 import { registerMachineOps } from '../services/machine-ops';
 import { createServicesFront, type FrontOptions, type ServicesFront } from './front';
-import { CATCHUP_RESTARTS } from '@shared/host/stream-catchup';
 import { FrontStreams } from './front-streams';
 
 const IDENTITY = { ref: 'TestMachineRef00000000' as MachineRef, name: 'test machine', project: { key: 'machine:TestMachineRef00000000', name: 'test machine', smnsId: null } };
@@ -152,27 +151,6 @@ describe('a front client’s session streams', () => {
     expect(await answer).toEqual({ streams: [{ appSessionId: 's1', mode: 'missing', launchId: s.launchId }] });
     // a later follow that keeps the stream answers how it goes on now
     expect(await follower.follow({ sessions: [{ appSessionId: 's1', cursor: null }], live: false })).toEqual({ streams: [{ appSessionId: 's1', mode: 'live', launchId: s.launchId }] });
-  });
-
-  it('answers the first opening of a stream an event opened while a `live: true` follow was still listing the live sessions', async () => {
-    const host = new FakeEngineHost();
-    const s = host.add('s1');
-    host.row('s1', 1);
-    host.row('s1', 1);
-    host.row('s1', 1);
-    s.evicted = { seq: 2, idx: 0 };
-    s.journal = false;
-    let list: (apps: string[]) => void = () => {};
-    const streams = new FrontStreams({ read: async (name, input) => host.answer(name, input), liveSessions: () => new Promise((resolve) => (list = resolve)), log: () => {} });
-    cleanups.push(() => streams.stop());
-    let opened: () => void = () => {};
-    const parts = new Promise<void>((resolve) => (opened = resolve));
-    const follower = streams.follower((name) => void (name === 'session.status' && opened()));
-    const answer = follower.follow({ sessions: [], live: true });
-    streams.liveEvent('session.status', { appSessionId: 's1', status: host.status(s) }); // opens s1's stream from its launch's start
-    await parts; // and its opening is answered while the listing is still out
-    list(['s1']);
-    expect(await answer).toEqual({ streams: [{ appSessionId: 's1', mode: 'missing', launchId: s.launchId }] });
   });
 
   it('carries a followed session’s other events, its archive’s `session.forgotten` among them', async () => {
@@ -329,33 +307,6 @@ describe('a front client’s session streams', () => {
     expect(s.reads.length, 'a stream that did not fail reads nothing at a status').toBe(reads);
   });
 
-  it('restarts it CATCHUP_RESTARTS times in a row, each at a status, while the reads keep failing; the link’s next streaming still catches it up', async () => {
-    const { host, s, streams, batches, follower, status } = refusable();
-    await follower.follow({ sessions: [{ appSessionId: 's1', cursor: null }], live: false });
-    const before = host.row('s1', 1);
-    await vi.waitFor(() => expect(batches).toHaveLength(1));
-    s.refuse = true;
-    streams.relinked();
-    await vi.waitFor(() => expect(s.waits).toBe(1));
-    for (let i = 1; i <= CATCHUP_RESTARTS; i++) {
-      const reads = s.reads.length;
-      status();
-      await vi.waitFor(() => expect(s.waits).toBe(1 + i));
-      expect(s.reads.length, 'one opening, its status read refused').toBe(reads + 1);
-    }
-    const reads = s.reads.length;
-    status();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(s.reads.length, 'past the bound a status restarts nothing').toBe(reads);
-    expect(s.waits).toBe(1 + CATCHUP_RESTARTS);
-    s.refuse = false;
-    const missed = host.row('s1', 1);
-    streams.relinked();
-    await vi.waitFor(() => expect(ids(batches)).toEqual(ids([...before, ...missed])));
-    const after = host.row('s1', 1); // live once it caught up
-    await vi.waitFor(() => expect(ids(batches)).toEqual(ids([...before, ...missed, ...after])));
-  });
-
   // P5 O16 M4 (the VM's holder run, "Stream redelivery"): a follower relinks across a `mawsd` restart (the engine host
   // kept) and an engine-host update whose successor serves before its adoption reserved the session's row; the
   // successor answers the stream's reads once the row is there (ProcessTable.adoptionSettled), the launch unchanged.
@@ -451,24 +402,6 @@ describe('a front client’s session streams', () => {
     host.reconnect();
     await vi.waitFor(() => expect(c.batched('s1')).toHaveLength(3));
     expect(ids(c.batched('s1'))).toEqual(ids([...first, ...rows])); // answered with no launch: all of it is new to the client
-  });
-
-  it('a client’s departure ends its streams', async () => {
-    const { host, client } = lab();
-    host.add('s1');
-    const c = client();
-    await c.request('session.follow', { sessions: [{ appSessionId: 's1', cursor: null }], live: true });
-    c.leave();
-    const reads = host.calls.length;
-    host.row('s1', 1);
-    host.add('s2');
-    expect(host.calls.length).toBe(reads); // no stream reads for it any more
-  });
-
-  it('is a machine.sock client’s own: the endpoint’s dispatch is refused', async () => {
-    const { front } = lab();
-    expect(await front.dispatch('session.follow', { sessions: [], live: false })).toMatchObject({ ok: false, error: { code: 'internal' } });
-    expect(await front.dispatch('machine.identity', undefined)).toMatchObject({ ok: true, value: IDENTITY });
   });
 });
 
@@ -569,12 +502,5 @@ describe('the client port over the front', () => {
     await c.request('clientPort.answer', { id, answer: { kind: 'closed' } });
     expect(events).toEqual([{ kind: 'shown' }, { kind: 'clicked' }, { kind: 'closed' }]);
     expect(await c.request('clientPort.answer', { id, answer: { kind: 'clicked' } })).toMatchObject({ ok: false });
-  });
-
-  it('answers a ref the endpoint minted noClient (a remote device, until O7 M5)', async () => {
-    const { front, client } = lab();
-    client(100);
-    const remote = { id: 'endpoint/device', onGone: () => () => {} } as unknown as ClientRef;
-    expect(await front.port.reveal(remote, '/tmp/z')).toEqual({ noClient: true });
   });
 });

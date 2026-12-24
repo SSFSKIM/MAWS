@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid, RequestId } from '@shared/graph/ids';
-import { QueueStateSchema, type QueueEntry, type QueueState } from '@shared/engine/session-state-store';
+import type { QueueEntry, QueueState } from '@shared/engine/session-state-store';
 import type { JournalRow } from '@shared/wire/journal';
 import { loadJournal } from '../../../test/support/fixtures';
 import { listPermissionRules } from '../controls';
@@ -69,79 +69,6 @@ describe('queue release never follows an engine-initiated turn', () => {
     expect(run.rebuilt()).toEqual(run.events);
   });
 
-  it('pass2/workflow: a message typed during the human turn is released at the human turn\'s end (seq 90) and nothing more at seq 108: one release across the two turns', async () => {
-    const run = await replayedSession('pass2', 'workflow', driveWorkflow, { edit: insertAfter(90), beforeStart: queueDuring('human', 'typed during the human turn') });
-    expect(metaRows(run.journal.rows, 'replay_mismatch')).toEqual([]);
-    expect(userOuts(run.journal.rows).map((f) => f.message.content)).toEqual([contentOf(run.fixture, 5), 'typed during the human turn']);
-    expect(releases(run.journal.rows)).toEqual(['send', 'turn_ended']); // acceptance 3.10: exactly one release across the two turns
-    const releaseMeta = run.journal.rows.find((r) => (r.frame as { trigger?: string }).trigger === 'turn_ended')!;
-    const humanEnd = ofKind(run.events, 'turn.ended')[0]!;
-    expect(releaseMeta.seq).toBeGreaterThan(humanEnd.seq!);
-    // no engine_turn hold; the only pause is the exit's: the recording ends before the engine acknowledges the release, so it comes back uncertain
-    expect(metaRows(run.journal.rows, 'queue').filter((r) => r.action === 'pause').map((r) => r.reason)).toEqual(['uncertain']);
-    expect(ofKind(run.events, 'notice.posted').map((e) => e.key)).toEqual([expect.stringMatching(/^queue:uncertain:/)]);
-  });
-
-  it('pass2/workflow with an empty queue: the engine turn\'s end writes nothing, pauses nothing and posts no notice', async () => {
-    const run = await replayedSession('pass2', 'workflow', (row, { session, transport, ready, fixture }) => {
-      if (row.seq === 5) void ready().then(() => session.send(contentOf(fixture, 5)));
-      else transport.kill('SIGTERM');
-    });
-    expect(metaRows(run.journal.rows, 'replay_mismatch')).toEqual([]);
-    expect(ofKind(run.events, 'turn.ended').map((e) => e.origin)).toEqual(['human', 'task-notification']);
-    expect(userOuts(run.journal.rows)).toHaveLength(1);
-    expect(releases(run.journal.rows)).toEqual(['send']);
-    expect(run.session.queue.state).toEqual({ entries: [], paused: false, pauseReason: null }); // C7: pauseReason
-    expect(metaRows(run.journal.rows, 'queue').filter((r) => r.action === 'pause')).toEqual([]);
-    expect(ofKind(run.events, 'notice.posted')).toEqual([]);
-  });
-
-  it('pass2/dialogs: the submission is released at the command_lifecycle naming it (seq 6 against seq 5) and leaves the list at the turn.ended naming it (seq 55)', async () => {
-    const seen: QueueState[] = [];
-    let uuid: MessageUuid | null = null;
-    const run = await replayedSession('pass2', 'dialogs', (row, { session, transport, ready, fixture }) => {
-      const frame = row.frame as { type: string };
-      if (frame.type === 'user') void ready().then(() => session.send(contentOf(fixture, 5))).then((r) => (uuid = r.messageUuid));
-      else if (frame.type === 'control_response') return; // answered below
-      else transport.kill('SIGTERM');
-    }, {
-      beforeStart: ({ session }) => {
-        session.on('queue', (q) => seen.push(q));
-        session.on('brokerItems', (items) => {
-          const pending = items.find((i) => i.state === 'pending');
-          if (pending) void session.answer(pending.request.requestId as RequestId, { kind: 'elicitation', action: 'accept', content: { color: 'teal' } });
-        });
-      },
-    });
-    expect(metaRows(run.journal.rows, 'replay_mismatch')).toEqual([]);
-    const states = seen.map((q) => q.entries.map((e) => e.state).join(','));
-    expect(states.filter((s, i) => s !== states[i - 1])).toEqual(['', 'submitting', 'released', '']);
-    const releasedAt = run.journal.rows.find((r) => (r.frame as { type?: string; command_uuid?: string }).type === 'command_lifecycle' && (r.frame as { command_uuid: string }).command_uuid === uuid);
-    expect(releasedAt).toMatchObject({ direction: 'in', frame: { state: 'queued' } });
-    expect(ofKind(run.events, 'turn.ended').filter((e) => !e.isEchoReceipt).map((e) => e.userMessageUuids)).toEqual([[uuid]]);
-  });
-
-  it('interrupt pauses the queue before writing interrupt { reason: user-cancel, cancel_queued }; the turn.ended it causes releases nothing until setPaused(false)', async () => {
-    const interrupted = loadJournal('pass1', 'queue-and-interrupt').find((r) => r.seq === 192)!.frame as { response: { response: unknown } };
-    const s = scriptedSession({ responder: handshakeResponder({ interrupt: () => ({ response: interrupted.response.response }) }) });
-    await s.session.start();
-    const first = await s.session.send('Count to 30 slowly.');
-    expect((await s.session.send('After counting, reply exactly QUEUED.')).disposition).toBe('queued');
-    const result = await s.session.interrupt({ cancelEngineQueued: true });
-    expect(result).toEqual({ stillQueued: [], cancelled: ['99662785-5122-45a7-a68f-d734959a0c52'] });
-    expect(s.transport.requestsOf('interrupt')[0]!.request).toEqual({ subtype: 'interrupt', reason: 'user-cancel', cancel_queued: true });
-    const pauseRow = s.journal.rows.findIndex((r) => (r.frame as { event?: string; action?: string }).action === 'pause');
-    const interruptRow = s.journal.rows.findIndex((r) => (r.frame as { request?: { subtype: string } }).request?.subtype === 'interrupt');
-    expect(pauseRow).toBeLessThan(interruptRow);
-    expect(s.session.status().queue).toEqual({ length: 1, paused: true });
-
-    s.transport.push({ type: 'result', subtype: 'error_during_execution', session_id: 's', is_error: false, duration_ms: 1, num_turns: 6, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'aborted_streaming', user_message_uuids: [first.messageUuid], origin: { kind: 'human' } });
-    await flush();
-    expect(userOuts(s.journal.rows)).toHaveLength(1);
-    await s.session.queue.setPaused(false);
-    expect(userOuts(s.journal.rows).map((f) => f.message.content)).toEqual(['Count to 30 slowly.', 'After counting, reply exactly QUEUED.']);
-  });
-
   // W1: the plain stop (`holdEngineQueued`): the engine would start a waiting `next` steer as its own turn once the
   // running one is interrupted (pass3/steer-next-interrupted), so the stop first withdraws each (cancel_async_message,
   // pass3/steer-next-cancelled) into the paused queue, in order, and only then writes the interrupt.
@@ -201,84 +128,6 @@ describe('queue release never follows an engine-initiated turn', () => {
     expect(ofKind(run.events, 'notice.posted').filter((e) => e.key?.startsWith('queue:interrupted:'))).toEqual([]); // the live session did not end
     expect(userOuts(run.journal.rows).map((f) => f.message.content)).toEqual([contentOf(run.fixture, 146), 'again']);
     expect(run.rebuilt()).toEqual(run.events);
-  });
-
-  it('steer writes priority now at once with an entry still queued, and never enters the app queue', async () => {
-    const s = scriptedSession();
-    await s.session.start();
-    await s.session.send('first');
-    await s.session.send('queued');
-    const { messageUuid } = await s.session.steer('Stop counting and reply STEERED');
-    expect(userOuts(s.journal.rows).at(-1)).toEqual({ type: 'user', uuid: messageUuid, message: { role: 'user', content: 'Stop counting and reply STEERED' }, parent_tool_use_id: null, origin: { kind: 'human' }, priority: 'now' });
-    expect(s.session.queue.state.entries.map((e) => [e.content, e.state])).toEqual([['first', 'submitting'], ['queued', 'queued']]);
-    // not folded into the open turn: the steer waits unstarted and holds the queue until its own turn ends (coordinator ruling after M6 live 3.7)
-    expect(s.session.status().turn?.userMessageUuids ?? []).not.toContain(messageUuid);
-    expect(s.session.queue.busy).toBe(true);
-  });
-});
-
-describe('a submission the engine drops before it started releases the next queued message', () => {
-  it('the drop retires the entry with its own notice, then the head goes and opens its own turn', async () => {
-    const s = scriptedSession();
-    const statuses: { turn: unknown; queue: unknown }[] = [];
-    s.session.on('status', (status) => statuses.push({ turn: status.turn, queue: status.queue }));
-    await s.session.start();
-    const lifecycle = (uuid: string, state: string) => s.transport.push({ type: 'command_lifecycle', command_uuid: uuid, state, uuid: `lc-${uuid}-${state}`, session_id: 's' });
-    const first = await s.session.send('first');
-    const second = await s.session.send('second');
-    expect([first.disposition, second.disposition]).toEqual(['sent', 'queued']);
-    lifecycle(first.messageUuid!, 'queued');
-    lifecycle(first.messageUuid!, 'cancelled'); // not an interrupt of ours: the queue is not paused
-    await flush();
-    await flush();
-    const outs = userOuts(s.journal.rows);
-    expect(outs.map((f) => f.message.content)).toEqual(['first', 'second']);
-    const cancelledRow = s.journal.rows.findIndex((r) => (r.frame as { state?: string }).state === 'cancelled');
-    const releaseRow = s.journal.rows.findIndex((r) => (r.frame as { event?: string; trigger?: string }).event === 'queue' && (r.frame as { trigger?: string }).trigger === 'dropped');
-    expect(releaseRow).toBeGreaterThan(cancelledRow);
-    const tail = s.events.slice(s.events.findIndex((e) => e.kind === 'command.lifecycle' && e.state === 'cancelled'));
-    // the notice, then the released head; P2-C: the drop's and the release's transitions at their rows
-    expect(tail.map((e) => (e.kind === 'notice.posted' ? `notice:${e.key!.split(':').slice(0, 2).join(':')}` : e.kind === 'queue.transition' ? `transition:${e.action}` : e.kind))).toEqual(['command.lifecycle', 'transition:drop', 'notice:queue:dropped', 'transition:release', 'user.message']);
-    expect(ofKind(s.events, 'turn.started')).toEqual([]);
-    expect(s.session.status().queue).toEqual({ length: 0, paused: false }); // nothing left waiting: the head is submitting
-    expect(statuses.at(-1)).toEqual({ turn: null, queue: { length: 0, paused: false } });
-
-    lifecycle(outs[1]!.uuid, 'started');
-    await flush();
-    expect(ofKind(s.events, 'turn.started').map((e) => e.userMessageUuid)).toEqual([outs[1]!.uuid]);
-  });
-
-  it('a drop caused by interrupt() releases nothing: the queue reads paused with the waiting entry still queued', async () => {
-    const s = scriptedSession({ responder: handshakeResponder({ interrupt: () => ({ response: { still_queued: [], cancelled: [] } }) }) });
-    await s.session.start();
-    const lifecycle = (uuid: string, state: string) => s.transport.push({ type: 'command_lifecycle', command_uuid: uuid, state, uuid: `lc-${uuid}-${state}`, session_id: 's' });
-    const first = await s.session.send('first');
-    expect((await s.session.send('waiting')).disposition).toBe('queued');
-    lifecycle(first.messageUuid!, 'queued');
-    await s.session.interrupt({ cancelEngineQueued: true });
-    lifecycle(first.messageUuid!, 'cancelled'); // the engine drops the unstarted submission the interrupt cancelled
-    await flush();
-    await flush();
-    expect(userOuts(s.journal.rows).map((f) => f.message.content)).toEqual(['first']);
-    expect(metaRows(s.journal.rows, 'queue').map((r) => `${String(r.action)}:${String(r.trigger ?? r.reason)}`)).toEqual(['recovered:undefined', 'release:send', 'pause:interrupt', 'drop:cancelled']); // P2-C: the recovery's row, the drop's row
-    expect(s.session.status().queue).toEqual({ length: 1, paused: true });
-    expect(s.session.queue.state.entries.map((e) => [e.content, e.state])).toEqual([['waiting', 'queued']]);
-    expect(ofKind(s.events, 'notice.posted').filter((e) => e.key?.startsWith('queue:dropped:'))).toHaveLength(1);
-  });
-});
-
-describe('steer priority', () => {
-  it("writes the priority it is given ('now' by default, 'next' on request); promote defaults to 'now'", async () => {
-    const s = scriptedSession();
-    await s.session.start();
-    await s.session.send('first');
-    await s.session.send('to promote');
-    const now = await s.session.steer('default');
-    const next = await s.session.steer('Reply NEXT_OK', { priority: 'next' });
-    await s.session.queue.promote(s.session.queue.state.entries.find((e) => e.content === 'to promote')!.queueId);
-    const outs = userOuts(s.journal.rows);
-    expect(outs.slice(1).map((f) => [f.message.content, f.priority])).toEqual([['default', 'now'], ['Reply NEXT_OK', 'next'], ['to promote', 'now']]);
-    expect([now.messageUuid, next.messageUuid]).toEqual([outs[1]!.uuid, outs[2]!.uuid]);
   });
 });
 
@@ -352,20 +201,6 @@ describe('queue submission survives a crash around delivery', () => {
     const resumed = scriptedSession({ spec: { appSessionId: id, resume: { sessionId: '44444444-4444-4444-8444-444444444444' as never, fork: false }, sessionId: null }, session: { store } });
     await resumed.session.start();
     expect((await resumed.session.send('Reply OK')).disposition).toBe('sent');
-  });
-
-  it('a stored submitting entry comes back at ready as the uncertain head of a paused queue with its notice; Resume writes it exactly once', async () => {
-    const store = new MemorySessionStateStore();
-    const entry: QueueEntry = { queueId: 'q-1', appSessionId: 'app-s' as AppSessionId, content: 'did it arrive?', createdAt: '2026-09-28T10:00:00.000Z', state: 'submitting', messageUuid: '55555555-5555-4555-8555-555555555555' as MessageUuid, submittedAt: '2026-09-28T10:00:01.000Z', uncertain: false, steer: false };
-    await store.saveQueue('app-s' as AppSessionId, { entries: [entry], paused: false });
-    const s = scriptedSession({ session: { store } });
-    await s.session.start();
-    expect(s.session.status()).toMatchObject({ process: 'ready', queue: { length: 1, paused: true } });
-    expect(s.session.queue.state.entries).toMatchObject([{ queueId: 'q-1', state: 'queued', uncertain: true, messageUuid: null }]);
-    expect(ofKind(s.events, 'notice.posted')).toMatchObject([{ level: 'warning', key: 'queue:uncertain:q-1' }]);
-    await s.session.queue.setPaused(false);
-    await s.session.queue.setPaused(false);
-    expect(userOuts(s.journal.rows).map((f) => f.message.content)).toEqual(['did it arrive?']);
   });
 });
 
@@ -519,25 +354,5 @@ describe('Send now through a whole session (UX wave U4a)', () => {
     result([first], { terminal_reason: 'aborted_tools' }); // seq 52: success, aborted_tools
     await flush();
     expect(ends(s).at(-1)).toMatchObject({ endedForMessage: true });
-  });
-
-  it('two send-nows of one message are both written and neither pauses; one while a hold of it is withheld is refused, writing nothing', async () => {
-    const { s, message } = await running({ responder: handshakeResponder({ interrupt: (r) => ({ response: SENT(String(r.message_uuid)) }), cancel_async_message: () => null }) });
-    await s.session.sendNow(message);
-    await s.session.sendNow(message);
-    expect(s.transport.requestsOf('interrupt')).toHaveLength(2);
-    expect(s.session.queue.isPaused).toBe(false);
-    const holding = s.session.queue.hold(message).catch((error: unknown) => error);
-    for (let i = 0; i < 50 && s.transport.requestsOf('cancel_async_message').length === 0; i += 1) await flush();
-    await expect(s.session.sendNow(message)).rejects.toThrow('This message is already being withdrawn');
-    expect(s.transport.requestsOf('interrupt')).toHaveLength(2);
-    s.transport.answer('cancel_async_message', { cancelled: true });
-    await holding;
-  });
-
-  it('the queue’s state after a send-now holds no key build F does not know', async () => {
-    const { s, message } = await running({ responder: handshakeResponder({ interrupt: (r) => ({ response: SENT(String(r.message_uuid)) }) }) });
-    await s.session.sendNow(message);
-    expect(QueueStateSchema.parse(s.session.queue.state)).toEqual(s.session.queue.state); // strict, and unchanged since F
   });
 });

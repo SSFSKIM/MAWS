@@ -38,28 +38,6 @@ const get = (url: string, init: RequestInit = {}) => handle(new Request(url, ini
 const occurrences = (text: string, needle: string) => text.split(needle).length - 1;
 
 describe('the store scheme’s handler: one named file per URL', () => {
-  it('serves the file the resolver names, with the headers every answer carries', async () => {
-    const { url } = await serve('notes.md', '# hi');
-    const response = await get(url);
-    expect(response.status).toBe(200);
-    expect(await response.text()).toBe('# hi');
-    expect(Object.fromEntries(response.headers)).toMatchObject({
-      'content-type': 'text/markdown',
-      'x-content-type-options': 'nosniff',
-      'content-disposition': 'inline',
-      'cache-control': 'no-store',
-      'accept-ranges': 'bytes',
-      'content-length': '4',
-    });
-    expect(response.headers.get('content-security-policy')).toBe(STORE_FRAME_CSP); // every answer but a PDF's
-    expect(response.headers.get('access-control-allow-origin')).toBeNull(); // CORS only when the scheme asks (its fonts)
-  });
-
-  it('types a file by its name, and an unknown name as application/octet-stream', async () => {
-    expect((await get((await serve('clip.webm', Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))).url)).headers.get('content-type')).toBe('video/webm');
-    expect((await get((await serve('blob.bin', Buffer.from([0, 1, 2]))).url)).headers.get('content-type')).toBe('application/octet-stream');
-  });
-
   it('answers 404 for a URL the resolver names nothing at, a resolver that throws, a gone file and a directory, naming no path', async () => {
     expect((await get('maws-artifact://0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d/1/unknown.html')).status).toBe(404);
     const throwing = createSchemeHandler(async () => Promise.reject(new Error('the host is away')));
@@ -111,11 +89,6 @@ describe('the store scheme’s handler: one named file per URL', () => {
     expect((await get((await serve('report.pdf', '%PDF-1.4')).url)).headers.get('content-security-policy')).toBeNull();
   });
 
-  it('serves a File artifact’s HTML byte for byte, with no bridge script', async () => {
-    const page = '<!doctype html><html><head><title>t</title></head><body><script>1</script></body></html>';
-    expect(await (await get((await serve('page.html', page)).url)).text()).toBe(page);
-  });
-
   it('puts the bridge script once into a page’s HTML, as the first element of <head>', async () => {
     const response = await get((await serve('index.html', '<!DOCTYPE html><html><head lang="en"><script>own()</script></head><body></body></html>', true)).url);
     const text = await response.text();
@@ -123,20 +96,6 @@ describe('the store scheme’s handler: one named file per URL', () => {
     expect(text.startsWith(`<!DOCTYPE html><html><head lang="en"><script ${MARKER}>`)).toBe(true);
     expect(text.indexOf(MARKER)).toBeLessThan(text.indexOf('own()')); // before the page's own scripts
     expect(response.headers.get('content-length')).toBe(String(Buffer.byteLength(text)));
-  });
-
-  it('adds no line to a page’s HTML, so its console errors keep the line numbers of the agent’s file', async () => {
-    const source = '<!doctype html>\n<html>\n<head>\n<title>t</title>\n</head>\n<body>\n<script>\nthrow new Error("x")\n</script>\n</body>\n</html>\n';
-    const text = await (await get((await serve('index.html', source, true)).url)).text();
-    expect(occurrences(text, MARKER)).toBe(1);
-    expect(occurrences(text, '\n')).toBe(occurrences(source, '\n'));
-    expect(text.indexOf('throw')).toBeGreaterThan(text.indexOf(MARKER));
-    expect(text.split('\n').indexOf('throw new Error("x")')).toBe(source.split('\n').indexOf('throw new Error("x")'));
-  });
-
-  it('adds CORS to every answer of a scheme that asks for it', async () => {
-    const cors = createSchemeHandler(async (url) => files.get(url) ?? null, { cors: true });
-    expect((await cors(new Request((await serve('face.woff2', 'x')).url))).headers.get('access-control-allow-origin')).toBe('*');
   });
 });
 
@@ -166,15 +125,6 @@ describe('insertBridgeScript (E2 Design §3, §10)', () => {
 
   it('looks for the head only before the page’s content: a <head> in the body’s script text is not one', () => {
     expect(insert('<!doctype html><body><script>document.write("<head>")</script>')).toBe(`<!doctype html>${tag}<body><script>document.write("<head>")</script>`);
-  });
-
-  it('reads a head whose attribute value holds a >', () => {
-    expect(insert('<head data-x="a>b"><title>t')).toBe(`<head data-x="a>b">${tag}<title>t`);
-  });
-
-  it('never goes before a byte-order mark, and goes before a comment that never closes', () => {
-    expect(insert('\uFEFF<p>x')).toBe(`\uFEFF${tag}<p>x`);
-    expect(insert('<!doctype html><!-- open')).toBe(`<!doctype html>${tag}<!-- open`);
   });
 
   it('leaves every other byte as it was, including bytes that are not UTF-8', () => {

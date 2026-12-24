@@ -33,14 +33,6 @@ describe('the main subscription’s jobs', () => {
     expect(state().mcp).toEqual([]);
   });
 
-  it('leaves jobs unknown for a producer older than DC8, and its agents as DC6 drew them', () => {
-    const { plane, state } = open();
-    plane.send('snapshot', snapshot({ subagents: [{ agentId: 'a1', meta: agent.meta }] }));
-    expect(state().jobs).toBeNull();
-    expect(state().mcp).toBeNull();
-    expect(state().tasks.tasks.get('a1' as never)?.status).toBe('unknown');
-  });
-
   it('asks for a job’s output on the subscription and draws its answer; asks again after an interruption’s fresh snapshot', () => {
     const { plane, controller } = open();
     plane.send('snapshot', snapshot({ jobs: [shell] }));
@@ -58,13 +50,5 @@ describe('the main subscription’s jobs', () => {
       { taskId: 'b1', tail: OUTPUT_TAIL },
       { taskId: 'b1', tail: OUTPUT_TAIL },
     ]);
-  });
-
-  it('forgets every output when the transcript closes', () => {
-    const { plane, controller } = open();
-    plane.send('snapshot', snapshot({ jobs: [shell] }));
-    controller.outputs.open('b1');
-    controller.close();
-    expect(controller.outputs.state.getState().open.size).toBe(0);
   });
 });

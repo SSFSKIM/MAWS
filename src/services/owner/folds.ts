@@ -18,7 +18,7 @@ import type { SessionStore } from '../index/sessions';
 export interface StoredFoldsDeps {
   sessions: Pick<SessionStore, 'get'>;
   configHome: () => Promise<string>; // the engine's configuration directory (the captured login-shell environment's)
-  open?: (path: string) => Promise<FileHandle>; // the tests' seam: the order between the open and the read held open
+  open?: (path: string) => Promise<FileHandle>; // the tests' seam: which names are opened
 }
 
 export async function storedFolds(deps: StoredFoldsDeps, appSessionId: AppSessionId): Promise<{ runs: StoredRun[] | null }> {

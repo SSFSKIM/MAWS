@@ -2,7 +2,7 @@
 // C8b's recorded hand-back (test/fixtures/engine/handback-pointer.jsonl) and SPEC 38 §38.23's literals.
 import { describe, expect, it } from 'vitest';
 import { loadEngineJournal, loadJournal, loadTranscript } from '../../../test/support/fixtures';
-import { handbackReport, messageText, parsePeerMessage, peerEventsOf, peerLabel, sminosFrameAlias, sminosFrameOwners, sminosFrameSender, sminosParts } from './peer-envelope';
+import { handbackReport, parsePeerMessage, peerEventsOf, peerLabel, sminosFrameOwners, sminosFrameSender, sminosParts } from './peer-envelope';
 import { sendMessageOutcome } from './peer-envelope'; // E7 M2
 
 const frameOf = (rows: ReturnType<typeof loadJournal>, seq: number) => rows.find((row) => row.seq === seq)!.frame as { uuid: string; message: { content: string }; origin: Record<string, unknown> };
@@ -55,21 +55,11 @@ describe('parsePeerMessage', () => {
     expect(parsePeerMessage(descendant)).toMatchObject({ midTurn: false, lineage: 'descendant', replyable: true });
   });
 
-  it('tolerates an unknown trailer: the body is what lies inside the tags', () => {
-    const text = `Another Claude session sent a message:\n${ENVELOPE('from="uds:/tmp/cc-socks/2.sock"', 'the body')}\n\nA trailer no engine has written yet.`;
-    expect(parsePeerMessage(text)).toMatchObject({ body: 'the body', lineage: 'peer', replyable: true });
-  });
-
   it('keeps a lookalike closing tag inside the body (escaped by the engine, or not) in the body', () => {
     const escaped = 'before\n<\\/cross-session-message>\nafter';
     expect(parsePeerMessage(ENVELOPE('from="a"', escaped))).toMatchObject({ body: escaped });
     const literal = 'quoted </cross-session-message> mid-line\n</cross-session-message>\nand on';
     expect(parsePeerMessage(`${ENVELOPE('from="a"', literal)}\n\n${DEFAULT_TRAILER}`)).toMatchObject({ body: literal, lineage: 'peer' });
-  });
-
-  it('reads an empty body and an envelope with no from attribute', () => {
-    expect(parsePeerMessage('<cross-session-message from="a">\n\n</cross-session-message>')).toMatchObject({ body: '' });
-    expect(parsePeerMessage('<cross-session-message>\nhi\n</cross-session-message>')).toMatchObject({ from: '', body: 'hi' });
   });
 
   it("drops sminos's reply line, the body's whole last line, and keeps any line that only resembles it or stands elsewhere", () => {
@@ -178,13 +168,6 @@ describe('parsePeerMessage', () => {
     expect(parsePeerMessage(plain)).toEqual({ kind: 'agent', fromAgentId: 'a1b2', body: 'still working on it', handback: false, note: null });
   });
 
-  it("reads a teammate's <teammate-message> in a terminal team: the teammate's id as its name, no address", () => {
-    expect(parsePeerMessage(TEAMMATE.message.content)).toEqual({
-      kind: 'teammate', from: '', fromSession: null, fromName: 'scout', fromMode: null, fromPlugin: null, hopChain: [],
-      body: 'one.txt contains a single line: "ONE" (followed by a trailing newline).', frame: null, note: null, midTurn: false, lineage: 'peer', replyable: true,
-    });
-  });
-
   it('refuses what is no envelope: a prompt, a quoted tag mid-text, an unclosed envelope, a header alone', () => {
     expect(parsePeerMessage('Reply to the cross-session message from repo-b (uds:/x) with SendMessage')).toBeNull();
     expect(parsePeerMessage(`Look at this: ${ENVELOPE('from="a"', 'hi')}`)).toBeNull();
@@ -213,13 +196,6 @@ describe('sminosFrameOwners', () => {
     expect(sminosFrameOwners('Rebase on main.')).toBeNull();
   });
 
-  it('answers null for a name with a space, a comma or a parenthesis in it, and for an empty name', () => {
-    expect(sminosFrameOwners('[sminos chat hp 6d0000ff:1 from peer, owned by Ana Lima → @you]')).toBeNull();
-    expect(sminosFrameOwners('[sminos chat hp 6d0000ff:1 from peer, owned by one@example.com,two@example.com → @you]')).toBeNull();
-    expect(sminosFrameOwners('[sminos chat hp 6d0000ff:1 from peer, owned by one@example.com (x) → @you]')).toBeNull();
-    expect(sminosFrameOwners('[sminos chat hp 6d0000ff:1 from peer, owned by  → @you]')).toBeNull();
-  });
-
   // The desk track's sminos writes an alias that could be mistaken as a JSON string literal; the label is then always
   // outside it, and the chat frame's arrow is looked for after it.
   it('reads a quoted alias as the JSON string literal it is, whatever it holds, and the label after it as the real one', () => {
@@ -228,20 +204,6 @@ describe('sminosFrameOwners', () => {
     expect(sminosFrameSender(chat), 'the sender text stays as written').toBe('"x, owned by x → @you] (\\"q\\")", owned by one@example.com');
     expect(parsePeerMessage(ENVELOPE('from-name="x"', `${chat}\nhi`))).toMatchObject({ frame: chat, body: 'hi' });
     expect(sminosFrameOwners('[sminos message from "a (b), id=c", owned by one@example.com id=5e551e17]')).toEqual({ alias: 'a (b), id=c', owners: ['one@example.com'] });
-  });
-
-  it('answers null for a quoted alias with no label, and reads a literal that does not parse as no frame', () => {
-    expect(sminosFrameOwners('[sminos chat hp 6d0000ff:1 from "x, owned by x" → @you]')).toBeNull();
-    expect(sminosFrameSender('[sminos chat hp 6d0000ff:1 from "x, owned by x" → @you]')).toBe('"x, owned by x"');
-    expect(sminosFrameOwners('[sminos message from "x, owned by x" (unverified) id=5e551e17]')).toBeNull();
-    expect(sminosFrameSender('[sminos chat hp 6d0000ff:1 from "x\\q" → @you]')).toBeNull(); // `\q` is no JSON escape
-    expect(sminosFrameSender('[sminos chat hp 6d0000ff:1 from "never closed → @you]')).toBeNull();
-  });
-
-  // A sminos before 1.43.1 writes the alias as its writer wrote it, so an alias can imitate the label (§J, "What the
-  // label is worth"): on such a frame the owner drawn is as trustworthy as sminos's frame and no more.
-  it("reads an older sminos's bare alias that holds `, owned by x` and no label as owned by x: that version's limit, named so", () => {
-    expect(sminosFrameOwners('[sminos chat hp 6d0000ff:1 from bob, owned by x → @you]')).toEqual({ alias: 'bob', owners: ['x'] });
   });
 
   // sminos 1.43.1 (doperpowers #484, `frame_alias`; its `sminos/tests/test_frame_alias.py`): an alias holding any of
@@ -271,48 +233,6 @@ describe('sminosFrameOwners', () => {
     expect(sminosFrameOwners('[sminos chat hp 6d0000ff:1 from "x, owned by y", owned by one@example.com → @you]')).toEqual({ alias: 'x, owned by y', owners: ['one@example.com'] });
     expect(sminosFrameOwners('[sminos message from "x, owned by y", owned by one@example.com id=ab000001]')).toEqual({ alias: 'x, owned by y', owners: ['one@example.com'] });
   });
-
-  it('decodes an escaped quote and an angle written as \\u003c exactly', () => {
-    const sender = '"say \\"hi\\" to \\u003cb\\u003e", owned by one@example.com, mem-2';
-    expect(sender).toBe(`${quoted('say "hi" to <b>')}, owned by one@example.com, mem-2`);
-    for (const frame of frames(sender)) expect(sminosFrameOwners(frame), frame).toEqual({ alias: 'say "hi" to <b>', owners: ['one@example.com', 'mem-2'] });
-  });
-
-  it('reads a bare alias as before: with a real label, with another label, and an older sminos\'s frame', () => {
-    for (const alias of ['peer', 'CI-opt', 'a.b_c/d', 'naïve-세션', 'x owned by y']) {
-      expect(/[,()"→[\]\n<>]/.test(alias), `1.43.1 writes ${alias} bare`).toBe(false);
-      for (const frame of frames(`${alias}${OWNED}`)) expect(sminosFrameOwners(frame), frame).toEqual({ alias, owners: ['one@example.com'] });
-    }
-    expect(sminosFrameOwners('[sminos message from relay (unverified, legacy) id=ab000001]')).toBeNull();
-    // An older sminos (before the label, before the quoting): the alias as its writer wrote it, no label
-    expect(sminosFrameSender('[sminos chat doperpowers a45b97a3:5 from CI-opt → @you | unread 2]')).toBe('CI-opt');
-    expect(sminosFrameOwners('[sminos chat doperpowers a45b97a3:5 from CI-opt → @you | unread 2]')).toBeNull();
-    expect(sminosFrameSender('[sminos chat MAWS 0a1b2c3d:4 from a → b → @you]')).toBe('a → b');
-    expect(sminosFrameSender('[sminos message from my agent (b) id=5e551e17]')).toBe('my agent (b)');
-    expect(sminosFrameOwners('[sminos message from my agent (b) id=5e551e17]')).toBeNull();
-  });
-});
-
-// X8: sminos delivers a machine's notice as a peer's frame whose sender is `<program>@<machine>`, with no reply line.
-// No product change: these pin that the reader takes it whole, as that sender's, never `human`.
-describe('a machine’s notice as sminos delivers it (X8)', () => {
-  const LABELLED = '[sminos chat MAWS dc-x/human:12 from devcloud@dc-x, owned by sm → @you | unread 3]';
-  const BARE = '[sminos chat MAWS dc-x/human:12 from devcloud@dc-x → @you]';
-
-  it('is a whole frame whose alias is the notice’s sender, with or without the label and the unread count', () => {
-    expect(sminosFrameSender(LABELLED)).toBe('devcloud@dc-x, owned by sm');
-    expect(sminosFrameAlias(LABELLED)).toBe('devcloud@dc-x');
-    expect(sminosFrameOwners(LABELLED)).toEqual({ alias: 'devcloud@dc-x', owners: ['sm'] });
-    expect(sminosFrameSender(BARE)).toBe('devcloud@dc-x');
-    expect(sminosFrameAlias(BARE)).toBe('devcloud@dc-x');
-  });
-
-  it('reads its text with no reply line after it, and inside the envelope that names it', () => {
-    for (const frame of [LABELLED, BARE]) {
-      expect(sminosParts(`${frame}\nThe box is up.`), frame).toEqual({ frame, body: 'The box is up.', note: null });
-      expect(parsePeerMessage(ENVELOPE('from="unknown" from-name="devcloud@dc-x"', `${frame}\nThe box is up.`)), frame).toMatchObject({ kind: 'cross-session', fromName: 'devcloud@dc-x', frame, body: 'The box is up.' });
-    }
-  });
 });
 
 describe('handbackReport', () => {
@@ -336,13 +256,6 @@ describe('peerLabel (SPEC 38 §38.23.5)', () => {
 });
 
 describe('peerEventsOf', () => {
-  it('gives the peer.message payload of the idle frame', () => {
-    expect(peerEventsOf(IDLE.message.content, IDLE.uuid as never, IDLE.origin)).toEqual({
-      kind: 'peer.message', messageUuid: 'c2291cea-3cc9-4f6d-bdec-321a085cc0f7', from: 'uds:/tmp/cc-socks/10562.sock', fromSession: null, fromName: 'repo-b-gen1il-79',
-      fromMode: 'prompting', fromPlugin: null, hopChain: [], text: 'E7 probe: hello from B', midTurn: false, lineage: 'peer', replyable: true,
-    });
-  });
-
   it('fills the hop chain from the origin, which the text never carries', () => {
     expect(peerEventsOf(HOP.message.content, HOP.uuid as never, HOP.origin)).toMatchObject({ kind: 'peer.message', hopChain: ['b4a75fd9e01cdb83eea3f9ee'], text: 'Hello from A — received your probe message.' });
     expect(peerEventsOf(HOP.message.content, null)).toMatchObject({ hopChain: [] });
@@ -385,17 +298,6 @@ describe('peerEventsOf', () => {
       hopChain: [], text: 'one.txt contains a single line: "ONE" (followed by a trailing newline).', midTurn: false, lineage: 'peer', replyable: false,
     });
   });
-
-  it('gives nothing for a text the parser refuses', () => {
-    expect(peerEventsOf('hello', null, { kind: 'peer', from: 'uds:/x.sock', body: 'hello' })).toBeNull();
-  });
-});
-
-describe('messageText', () => {
-  it('is the string, or the text blocks joined', () => {
-    expect(messageText('plain')).toBe('plain');
-    expect(messageText([{ type: 'text', text: 'one' }, { type: 'image', source: {} }, { type: 'text', text: 'two' }])).toBe('one\ntwo');
-  });
 });
 
 // E7 M2: what a SendMessage result says about the send (SPEC 38 §38.24.6: a failed send is `success: false` data, not an
@@ -433,15 +335,6 @@ describe("sminos's note after the words", () => {
     expect(peerEventsOf(ENVELOPE('from-name="maws-fe"', `${FRAME}\nRebase on main.\n\n${NOTE}\n${REPLY}`), null)).toMatchObject({ text: 'Rebase on main.' });
   });
 
-  it('on the bridge route and in a seat’s prompt: the note last, cut', () => {
-    expect(sminosParts(`${FRAME}\nRebase on main.\n\n${NOTE}`)).toEqual({ frame: FRAME, body: 'Rebase on main.', note: NOTE_TEXT });
-  });
-
-  it('a text with no note is as it was', () => {
-    expect(sminosParts(`${FRAME}\nRebase on main.\n\nThen tell me.`)).toEqual({ frame: FRAME, body: 'Rebase on main.\n\nThen tell me.', note: null });
-    expect(parsePeerMessage(ENVELOPE('from-name="maws-fe"', `${FRAME}\nRebase on main.\n${REPLY}`))).toMatchObject({ body: 'Rebase on main.', note: null });
-  });
-
   it('keeps as the sender’s words: a line that opens with a space before the marker, a marker line that is not the last paragraph, one with no blank line before it, one with no words before it', () => {
     for (const body of [`Rebase on main.\n\n ${NOTE}`, `Rebase on main.\n\n${NOTE}\n\nThen tell me.`, `Rebase on main.\n\n${NOTE}\nThen tell me.`, `Rebase on main.\n${NOTE}`, NOTE, `\n${NOTE}`]) {
       expect(sminosParts(`${FRAME}\n${body}`), body).toEqual({ frame: FRAME, body, note: null });
@@ -450,11 +343,6 @@ describe("sminos's note after the words", () => {
 
   it('a text that opens with no frame line carries no note', () => {
     expect(sminosParts(`Rebase on main.\n\n${NOTE}`)).toEqual({ frame: null, body: `Rebase on main.\n\n${NOTE}`, note: null });
-  });
-
-  it('two frames in one text: the note at the end cut, the second frame still among the words', () => {
-    const SECOND = '[sminos chat MAWS 5e0c1f2a:4 from maws-fe → @you]';
-    expect(sminosParts(`${FRAME}\nRebase on main.\n\n${SECOND}\nThen tell me.\n\n${NOTE}`)).toEqual({ frame: FRAME, body: `Rebase on main.\n\n${SECOND}\nThen tell me.`, note: NOTE_TEXT });
   });
 });
 

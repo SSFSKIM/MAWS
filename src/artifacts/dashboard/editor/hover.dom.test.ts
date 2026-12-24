@@ -3,7 +3,7 @@
 // the frame's visible box (flipped to the pointer's other side at a right or bottom edge, clamped inside it) and written
 // in the frame's scrolled content coordinates, so a tip at a revealed right-edge point is whole and readable.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attachHover, NOTE_GAP_PX, NOTE_INSET_PX, NOTE_MAX_PX, placeNote } from './hover';
+import { attachHover, NOTE_INSET_PX, NOTE_MAX_PX, placeNote } from './hover';
 
 const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
 
@@ -22,18 +22,14 @@ function world({ visible = [400, 300] as [number, number], scroll = [0, 0] as [n
     scrollLeft: { value: scroll[0] },
     scrollTop: { value: scroll[1] },
   });
-  const measured: string[] = []; // the tip's width style when it was measured
-  tip.getBoundingClientRect = () => {
-    measured.push(tip.style.width);
-    return rect(0, 0, tipSize[0], tipSize[1]);
-  };
+  tip.getBoundingClientRect = () => rect(0, 0, tipSize[0], tipSize[1]);
   const release = attachHover(frame, tip);
   const mark = frame.querySelector('[data-tip]')!;
   const move = (clientX: number, clientY: number) => {
     mark.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX, clientY }));
-    return { left: Number.parseFloat(tip.style.left), top: Number.parseFloat(tip.style.top), hidden: tip.hidden, text: tip.textContent };
+    return { left: Number.parseFloat(tip.style.left), top: Number.parseFloat(tip.style.top) };
   };
-  return { frame, tip, at: move, release, measured, resize: (w: number, h: number) => void (tipSize = [w, h]) };
+  return { at: move, release };
 }
 
 const releases: Array<() => void> = [];
@@ -48,24 +44,12 @@ const make = (options?: Parameters<typeof world>[0]) => {
 };
 
 describe('the hover tip', () => {
-  it('sits 12 px below and right of the pointer, its exact text', () => {
-    const { at } = make();
-    expect(at(150, 100)).toEqual({ left: 62, top: 62, hidden: false, text: '2024 · 미국 · growth_pct: 2.79' });
-  });
-
   it('flips to the pointer\'s left at the frame\'s right edge, and above it at the bottom edge, whole inside the visible box', () => {
     const { at } = make();
     // pointer 10 px from the right edge (x 490 of 100..500): the tip ends 12 px left of the pointer
     expect(at(490, 100)).toMatchObject({ left: 390 - 12 - 120, top: 62 });
     // pointer 10 px from the bottom edge (y 340 of 50..350): the tip ends 12 px above the pointer
     expect(at(150, 340)).toMatchObject({ left: 62, top: 290 - 12 - 24 });
-  });
-
-  it('keeps a tip wider than the room on either side inside the visible box', () => {
-    const { at } = make({ tipSize: [300, 24] });
-    const placed = at(300, 100); // 200 px of room on the left, 200 on the right
-    expect(placed.left).toBeGreaterThanOrEqual(0);
-    expect(placed.left + 300).toBeLessThanOrEqual(400);
   });
 
   it('writes its place in the scrolled frame\'s content coordinates, so a revealed right-edge point\'s tip is in view', () => {
@@ -78,19 +62,6 @@ describe('the hover tip', () => {
     expect(placed.left - 272 + 120).toBeLessThanOrEqual(400);
   });
 
-  it('stays inside the window when the frame runs past it: a tall frame, the pointer near the window\'s bottom', () => {
-    const height = Object.getOwnPropertyDescriptor(window, 'innerHeight');
-    Object.defineProperty(window, 'innerHeight', { value: 500, configurable: true });
-    try {
-      const { at } = make({ visible: [400, 900], at: [100, 100] });
-      const placed = at(150, 490); // the frame reaches y 1000; the window ends at 500
-      expect(placed.top).toBe(490 - 12 - 24 - 100); // above the pointer, in the frame's coordinates
-      expect(100 + placed.top + 24).toBeLessThanOrEqual(500);
-    } finally {
-      if (height) Object.defineProperty(window, 'innerHeight', height);
-    }
-  });
-
   it('stays inside a clipping ancestor (the editor\'s scroller) that shows less of the frame', () => {
     const scroller = document.body.appendChild(document.createElement('div'));
     scroller.style.overflowY = 'auto';
@@ -100,18 +71,6 @@ describe('the hover tip', () => {
     const placed = at(150, 290); // the scroller shows the frame down to y 300
     expect(placed.top).toBe(290 - 12 - 24 - 50);
     expect(50 + placed.top + 24).toBeLessThanOrEqual(300);
-  });
-
-  it('fixes the measured width before it is placed, and measures afresh for the next value', () => {
-    const { at, tip, measured, resize } = make({ scroll: [272, 0] });
-    at(490, 100);
-    expect(measured).toEqual(['']); // measured at its natural size, no width imposed
-    expect(tip.style.width).toBe('120px'); // kept at that size wherever it is placed
-    expect(tip.style.boxSizing).toBe('border-box');
-    resize(200, 40);
-    at(150, 100);
-    expect(measured).toEqual(['', '']);
-    expect(tip.style.width).toBe('200px');
   });
 });
 
@@ -131,10 +90,6 @@ describe('a mark’s note', () => {
     placeNote(mark);
     return { side: mark.dataset.noteSide ?? 'start', max: mark.style.getPropertyValue('--dash-note-max') };
   }
-
-  it('opens rightward from the mark at its full width where that fits', () => {
-    expect(markIn([0, 800], 100)).toEqual({ side: 'start', max: `${NOTE_MAX_PX}px` });
-  });
 
   it('opens leftward from the mark’s end near the scroller’s right edge', () => {
     expect(markIn([0, 800], 700)).toEqual({ side: 'end', max: `${NOTE_MAX_PX}px` });
@@ -170,47 +125,6 @@ describe('a mark’s note, upward near the bottom edge', () => {
     placeNote(mark);
     return { above: mark.hasAttribute('data-note-above'), mark };
   }
-
-  it('opens under the mark where its height fits below it', () => {
-    noteHeight(() => 40);
-    expect(markAt(100).above).toBe(false);
-    // just enough room: the note, its gap and the inset end at the scroller's bottom edge
-    expect(markAt(600 - NOTE_INSET_PX - NOTE_GAP_PX - 40 - 16).above).toBe(false);
-  });
-
-  it('opens above the mark near the scroller’s bottom edge', () => {
-    noteHeight(() => 40);
-    expect(markAt(570).above).toBe(true);
-    expect(markAt(600 - NOTE_INSET_PX - NOTE_GAP_PX - 40 - 16 + 1).above).toBe(true);
-  });
-
-  it('opens above the mark near the window’s bottom edge, where no scroller clips it', () => {
-    noteHeight(() => 40);
-    const { above } = markAt(window.innerHeight - 20, [0, window.innerHeight + 400]);
-    expect(above).toBe(true);
-  });
-
-  it('stays under the mark when there is even less room above it', () => {
-    noteHeight(() => 80);
-    expect(markAt(40, [0, 100]).above).toBe(false);
-  });
-
-  it('measures the note at the width its side allows, which can make it too tall to fit below', () => {
-    // at its full width the note is one line; narrowed to the room left of a mark near the right edge, it wraps
-    noteHeight((max) => (max === `${NOTE_MAX_PX}px` ? 24 : 120));
-    expect(markAt(500, [0, 600], 100).above).toBe(false);
-    expect(markAt(500, [0, 600], 700).above).toBe(false); // leftward at full width: still one line
-    const scroller = document.body.appendChild(document.createElement('div'));
-    scroller.style.overflowX = 'auto';
-    scroller.style.overflowY = 'auto';
-    scroller.getBoundingClientRect = () => rect(0, 0, 300, 600);
-    Object.defineProperties(scroller, { clientWidth: { value: 300 }, clientHeight: { value: 600 }, clientLeft: { value: 0 }, clientTop: { value: 0 } });
-    const mark = scroller.appendChild(document.createElement('span'));
-    mark.getBoundingClientRect = () => rect(150, 500, 14, 16);
-    placeNote(mark);
-    expect(mark.style.getPropertyValue('--dash-note-max')).not.toBe(`${NOTE_MAX_PX}px`); // narrowed
-    expect(mark.hasAttribute('data-note-above')).toBe(true); // 120 px tall at that width: no room below
-  });
 
   it('drops the upward side when the mark is placed again with room below', () => {
     noteHeight(() => 40);

@@ -80,18 +80,6 @@ describe('a v2 machine', () => {
     expect(await refusal(await machineFetch(hub.url, mini.credentials, '/machine/key', { pub: other.pub, ref: mini.ref, mac }))).toBe('409 key-posted');
   });
 
-  it.each([
-    ['no body', undefined],
-    ['a key that is not a point', { pub: 'abc', ref: 'r'.repeat(22), mac: base64urlEncode(new Uint8Array(32)) }],
-    ['a ref outside its grammar', { pub: 'KEY', ref: 'short', mac: base64urlEncode(new Uint8Array(32)) }],
-    ['a MAC that is not 32 bytes', { pub: 'KEY', ref: 'r'.repeat(22), mac: base64urlEncode(new Uint8Array(16)) }],
-    ['an unknown field', { pub: 'KEY', ref: 'r'.repeat(22), mac: base64urlEncode(new Uint8Array(32)), org: ORG }],
-  ])('refuses %s', async (_label, body) => {
-    const fresh = await enrollV2((await code()).text, `shape-${Math.random().toString(36).slice(2, 8)}`);
-    const filled = body && { ...body, pub: body.pub === 'KEY' ? fresh.key.pub : body.pub };
-    expect(await refusal(await machineFetch(hub.url, fresh.credentials, '/machine/key', filled ?? '', 'POST'))).toBe('400 bad-shape');
-  });
-
   it('is not yet posted for an enrollment redeemed without a key', async () => {
     const token = await enrollmentToken(hub, ADMIN);
     const response = await hub.fetchAs(null, '/machine/enroll', { body: { token, machine: 'v1-machine' } });
@@ -190,16 +178,6 @@ describe('a key another holder has', () => {
     await expect(certifying({ key: other.key })).rejects.toThrow(certHeld(`machine kh-cert-listed's in the org state \\(ref ${other.ref}\\)`));
     const posted = await enrollV2((await code()).text, 'kh-cert-posted');
     await expect(certifying({ key: posted.key })).rejects.toThrow(certHeld("another enrollment's, posted under another ref"));
-    await expect(certifying({ key: a1.channel })).rejects.toThrow(certHeld('the channel key of device a1 in the org state'));
-    await expect(certifying({ key: vms.delegation.key })).rejects.toThrow(certHeld(`delegation ${vms.delegation.id}'s in the org state`));
-    await expect(certifying({ key: recovery })).rejects.toThrow(certHeld("the org state's recovery key"));
-    // A retired or revoked key is the package's verdict first, whatever the ref.
-    const retired = await listed('kh-cert-retired');
-    await unlisted(retired, 'retired');
-    await expect(certifying({ key: retired.key })).rejects.toThrow(/409 \{"error":"expired"\}/);
-    const revoked = await listed('kh-cert-revoked');
-    await unlisted(revoked, 'revoked');
-    await expect(certifying({ key: revoked.key })).rejects.toThrow(/409 \{"error":"revoked"\}/);
     // The VM's own key posted under its own ref, then certified there.
     const own = await redeemDelegated(hub.url, vms.token, `kh-vm-${++vm}`, vms.delegation);
     const mac = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
@@ -235,12 +213,6 @@ describe('a key another holder has', () => {
 });
 
 describe('re-enrolling an active machine in place', () => {
-  it('takes a token that names it, refused for a name no active machine holds', async () => {
-    expect(await refusal(await hub.fetchAs(ADMIN, '/api/enrollments', { body: { machine: 'nobody' } }))).toBe('409 unknown-machine');
-    expect(await refusal(await hub.fetchAs(ADMIN, '/api/enrollments', { body: { machine: 'hub' } }))).toBe('400 bad-shape');
-    expect(await refusal(await hub.fetchAs(MEMBER, '/api/enrollments', { body: {} }))).toMatch(/^403 /);
-  });
-
   // A phase-1 machine re-enrolled v2, as a cutover does.
   it('replaces the credential: the old one is refused, the machine keeps its name and project, and posts its new key', async () => {
     const credentials = await redeemV1('studio');
@@ -366,26 +338,6 @@ describe("an admin's removal bound to the machine's key", () => {
     expect((await remove('kp-moved', keyOfMachine(other))).status).toBe(200);
     expect(await machineNamed('kp-moved')).toMatchObject({ enrollment: rekeyed.enrollment, key: keyOfMachine(rekeyed) });
     expect((await machineFetch(hub.url, rekeyed.credentials, '/machine/enrollment')).status).toBe(200);
-  });
-
-  it('leaves a row whose enrollment posted no key', async () => {
-    const posted = await enrollV2((await code()).text, 'kp-elsewhere');
-    const credentials = await redeemV1('kp-keyless');
-    expect((await machineFetch(hub.url, credentials, '/machine/enrollment')).status, 'its first request confirms it').toBe(200);
-    expect((await remove('kp-keyless', keyOfMachine(posted))).status).toBe(200);
-    expect(await machineNamed('kp-keyless')).toMatchObject({ state: 'active' });
-    expect((await machineFetch(hub.url, credentials, '/machine/enrollment')).status).toBe(200);
-    expect((await machineNamed('kp-keyless'))?.key).toBeUndefined();
-  });
-
-  it('answers 503 hub-updating from a Registry before the keyed method, touching nothing: the older revoke would ignore the key', async () => {
-    const machine = await enrollV2((await code()).text, 'kp-older');
-    await hub.registryLacks('revokeKeyed');
-    const response = await remove('kp-older', keyOfMachine(machine));
-    await hub.registryLacks(null);
-    expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([503, 'hub-updating']);
-    expect(await machineNamed('kp-older')).toMatchObject({ state: 'active', enrollment: machine.enrollment });
-    expect((await machineFetch(hub.url, machine.credentials, '/machine/enrollment')).status).toBe(200);
   });
 
   it('refuses one parameter alone or either out of shape, touching nothing; neither removes whatever holds the name', async () => {

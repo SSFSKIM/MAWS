@@ -13,8 +13,8 @@
 //   p4-b4-no-tool-search    ENABLE_TOOL_SEARCH=false: the deferral baseline
 // One tool carries `_meta["anthropic/alwaysLoad"]: true` (show_pane), so the same requests answer whether the key
 // applies to an SDK server's tool (recorded for P4-A3). The A-15 owner-file delta is checked by p1-common's launch.
-// The served tool list is `P4_MAWS_TOOLS` (./p4-maws-tools.json, MAWS's own `tools/list` as M1 writes it, pinned to
-// src/shared/maws/tools.ts by src/shared/maws/search-tools.test.ts) when present, else the draft below.
+// The served tool list is `P4_MAWS_TOOLS` (./p4-maws-tools.json, MAWS's own `tools/list` as M1 wrote it from
+// src/shared/maws/tools.ts) when present, else the draft below.
 import {existsSync,mkdirSync,writeFileSync,join,check,success,initFrame,endAsStop,launch,scratchRun,removeRun,initPayload,toolResults,toolUses} from './p1-common.mjs';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';

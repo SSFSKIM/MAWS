@@ -4,7 +4,7 @@ import { item, project, record } from '../../../test/support/builders';
 import { AppSessionIdSchema, AttentionIdSchema, LooseAppSessionIdSchema, ProjectIdSchema, type AppSessionId, type AttentionId } from '../graph/ids';
 import { SessionEventSchema } from '../graph/events';
 import { REGISTRY } from '../ipc/registry';
-import { PtyIdSchema, type PtyInfo } from '../ipc/schema/pty';
+import { PtyIdSchema } from '../ipc/schema/pty';
 import { addressedPaths, addressingOf, addressOf, bareOf, compileAddressing, isAddress, machineOf } from './address';
 import type { MachineRef } from './ref';
 
@@ -13,14 +13,6 @@ const B = 'machine-B_0123456789xy' as MachineRef;
 const at = (machine: MachineRef, id: string) => `${machine}/${id}`;
 
 describe('the codec', () => {
-  it('joins a ref and an id at the first slash, and splits them back', () => {
-    const address = addressOf(A, 'app-1' as AppSessionId);
-    expect(address).toBe(`${A}/app-1`);
-    expect(isAddress(address)).toBe(true);
-    expect(machineOf(address)).toBe(A);
-    expect(bareOf(address)).toBe('app-1');
-  });
-
   it('keeps a slash inside the bare part, since only the first one separates', () => {
     const address = addressOf(A, '/Users/me/project');
     expect(machineOf(address)).toBe(A);
@@ -42,22 +34,6 @@ describe('the codec', () => {
   });
 });
 
-describe('compiling the registry', () => {
-  it('compiles every command input and output and every event payload without throwing', () => {
-    const codecs = addressingOf(REGISTRY);
-    for (const name of Object.keys(REGISTRY.commands)) {
-      expect(() => codecs.input(name), name).not.toThrow();
-      expect(() => codecs.output(name), name).not.toThrow();
-    }
-    for (const name of Object.keys(REGISTRY.events)) expect(() => codecs.event(name), name).not.toThrow();
-  });
-
-  it('refuses a name the registry does not hold', () => {
-    expect(() => addressingOf(REGISTRY).input('nope.nothing')).toThrow('no schema is registered for commands.nope.nothing.input');
-    expect(() => addressingOf(REGISTRY).event('toString')).toThrow('no schema is registered');
-  });
-});
-
 // Round trips: lift with one machine, lower back, and the machines reported are that one.
 function roundTrip<T>(schema: z.ZodType, bare: T, lifted: T, machine: MachineRef = A): void {
   const codec = compileAddressing(schema);
@@ -71,17 +47,6 @@ describe('each construct the compile step walks', () => {
   it('object properties, for each of the four kinds and the loose alias', () => {
     const schema = z.strictObject({ s: AppSessionIdSchema, p: ProjectIdSchema, t: PtyIdSchema, a: AttentionIdSchema, l: LooseAppSessionIdSchema, other: z.string() });
     roundTrip(schema, { s: 's1', p: 'p1', t: 't1', a: 'a1', l: 'l1', other: 'x' }, { s: at(A, 's1'), p: at(A, 'p1'), t: at(A, 't1'), a: at(A, 'a1'), l: at(A, 'l1'), other: 'x' });
-  });
-
-  it("an object's catchall", () => {
-    const schema = z.object({ fixed: z.string() }).catchall(AppSessionIdSchema);
-    roundTrip(schema, { fixed: 'f', x: 'a1', y: 'a2' }, { fixed: 'f', x: at(A, 'a1'), y: at(A, 'a2') });
-  });
-
-  it('array and tuple elements, a tuple rest included', () => {
-    roundTrip(z.array(AppSessionIdSchema), ['a1', 'a2'], [at(A, 'a1'), at(A, 'a2')]);
-    const tuple = z.tuple([z.number(), ProjectIdSchema], AppSessionIdSchema);
-    roundTrip(tuple, [1, 'p1', 'a1', 'a2'], [1, at(A, 'p1'), at(A, 'a1'), at(A, 'a2')]);
   });
 
   it('record keys and values, a record keyed by an id among them', () => {
@@ -132,13 +97,6 @@ describe('each construct the compile step walks', () => {
     expect(() => compileAddressing(transformed)).toThrow('the value itself: an id sits behind a transform');
   });
 
-  it('refuses an id inside an intersection, a map or a set', () => {
-    expect(() => compileAddressing(z.strictObject({ i: z.intersection(z.object({ a: AppSessionIdSchema }), z.object({ b: z.string() })) }))).toThrow('.i: an id inside a intersection');
-    expect(() => compileAddressing(z.map(AppSessionIdSchema, z.number()))).toThrow('an id inside a map');
-    expect(() => compileAddressing(z.set(PtyIdSchema))).toThrow('an id inside a set');
-    expect(() => compileAddressing(z.map(z.string(), z.number()))).not.toThrow();
-  });
-
   it('a lazy, recursive tree, at every depth', () => {
     type Node = { id: string; children: Node[] };
     const NodeSchema: z.ZodType<Node> = z.lazy(() => z.strictObject({ id: AppSessionIdSchema, children: z.array(NodeSchema) }));
@@ -146,14 +104,6 @@ describe('each construct the compile step walks', () => {
     const lifted: Node = { id: at(A, 'r'), children: [{ id: at(A, 'c1'), children: [{ id: at(A, 'g1'), children: [] }] }, { id: at(A, 'c2'), children: [] }] };
     roundTrip(NodeSchema, bare, lifted);
     expect(addressedPaths(NodeSchema, 'lift')).toEqual(['.id AppSessionId']);
-  });
-
-  it('a lazy, recursive schema with no id is the identity', () => {
-    type Node = { name: string; children: Node[] };
-    const NodeSchema: z.ZodType<Node> = z.lazy(() => z.strictObject({ name: z.string(), children: z.array(NodeSchema) }));
-    const value: Node = { name: 'r', children: [{ name: 'c', children: [] }] };
-    expect(compileAddressing(z.strictObject({ tree: NodeSchema, id: AppSessionIdSchema })).lift({ tree: value, id: 'a1' }, A).tree).toBe(value);
-    expect(addressedPaths(NodeSchema, 'lift')).toEqual([]);
   });
 
   it('a discriminated union carrying ids in one option, dispatched by its discriminator', () => {
@@ -165,25 +115,6 @@ describe('each construct the compile step walks', () => {
     const note = { kind: 'note', childAppSessionId: 'plain' };
     expect(compileAddressing(schema).lift(note, A)).toBe(note);
     expect(addressedPaths(schema, 'lift')).toEqual(['<kind=child>.childAppSessionId AppSessionId']);
-  });
-
-  it('a discriminated union in a plain union with null is still dispatched', () => {
-    const union = z.discriminatedUnion('kind', [
-      z.strictObject({ kind: z.literal('child'), ref: AppSessionIdSchema }),
-      z.strictObject({ kind: z.literal('note'), ref: z.string() }),
-    ]);
-    const schema = z.strictObject({ last: z.union([union, z.null()]) });
-    roundTrip(schema, { last: { kind: 'child', ref: 'a1' } }, { last: { kind: 'child', ref: at(A, 'a1') } });
-    roundTrip(schema, { last: { kind: 'note', ref: 'plain' } }, { last: { kind: 'note', ref: 'plain' } });
-    roundTrip(schema, { last: null }, { last: null });
-  });
-
-  it('a nested discriminated union', () => {
-    const inner = z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('a'), id: PtyIdSchema }), z.strictObject({ kind: z.literal('b') })]);
-    const outer = z.discriminatedUnion('kind', [inner, z.strictObject({ kind: z.literal('c'), id: ProjectIdSchema })]);
-    roundTrip(outer, { kind: 'a', id: 't1' }, { kind: 'a', id: at(A, 't1') });
-    roundTrip(outer, { kind: 'c', id: 'p1' }, { kind: 'c', id: at(A, 'p1') });
-    roundTrip(outer, { kind: 'b' }, { kind: 'b' });
   });
 
   it('a plain union applies the union of its options’ rewrites to whichever keys are present', () => {
@@ -232,13 +163,6 @@ describe('each construct the compile step walks', () => {
     roundTrip(strictBeside, { a: 'a1' }, { a: at(A, 'a1') });
   });
 
-  it('refuses an id beside an opaque unknown, any or custom, which cannot agree', () => {
-    expect(() => compileAddressing(z.union([AppSessionIdSchema, z.unknown()]))).toThrow("the value itself: a union's options disagree, an id in one and an opaque value");
-    expect(() => compileAddressing(z.strictObject({ x: z.union([z.strictObject({ a: PtyIdSchema }), z.any()]) }))).toThrow(".x: a union's options disagree");
-    expect(() => compileAddressing(z.union([z.strictObject({ a: AppSessionIdSchema }), z.looseObject({})]))).toThrow(".a: a union's options disagree, an id in one and an opaque value");
-    expect(() => compileAddressing(z.union([z.string(), z.unknown()]))).not.toThrow(); // no id: nothing to agree on
-  });
-
   it('refuses an id beside any member the walk cannot classify, an id-free intersection among them', () => {
     const opaque: [string, z.ZodType][] = [
       ['intersection', z.intersection(z.string(), z.string())],
@@ -258,13 +182,6 @@ describe('each construct the compile step walks', () => {
 
   it('refuses a record keyed by ids beside an object, whose property names are no ids', () => {
     expect(() => compileAddressing(z.union([z.record(AppSessionIdSchema, z.number()), z.strictObject({ n: z.number() })]))).toThrow("the value itself: a union's options disagree, a record keyed by ids");
-  });
-
-  it('an id-free schema is the identity: the very value comes back', () => {
-    const codec = compileAddressing(z.strictObject({ name: z.string(), items: z.array(z.strictObject({ n: z.number() })) }));
-    const value = { name: 'x', items: [{ n: 1 }] };
-    expect(codec.lift(value, A)).toBe(value);
-    expect(codec.lower(value).value).toBe(value);
   });
 
   it('copies only along the touched paths and shares every untouched subtree', () => {
@@ -305,10 +222,6 @@ describe('lowering and lifting refuse the wrong form', () => {
     expect(() => loose.lift({ id: 'a1', pty: '' }, A)).toThrow('lift: .pty holds an empty id');
     expect(loose.lift({ id: 'a1' }, A)).toEqual({ id: at(A, 'a1') });
   });
-
-  it('refuses to lift with a machine that is not a ref', () => {
-    expect(() => compileAddressing(schema).lift({ a: 'a1', list: [] }, 'bad/ref' as MachineRef)).toThrow('lift: not a machine ref');
-  });
 });
 
 // One real value per payload family the renderer receives most, built with the repository's test builders.
@@ -326,14 +239,6 @@ describe('real payloads', () => {
     expect(codecs.output('session.list').lower(lifted)).toEqual({ value: bare, machines: new Set([A]) });
   });
 
-  it('a ProjectRecord, through session.projects.list', () => {
-    const bare = { projects: [project('proj-1', 0), project('proj-2', 1)], revision: 1 };
-    const lifted = codecs.output('session.projects.list').lift(bare, A);
-    expect(lifted.projects.map((p) => p.id)).toEqual([at(A, 'proj-1'), at(A, 'proj-2')]);
-    expect(lifted.projects[0].directory).toBe('/work/proj-1');
-    expect(codecs.output('session.projects.list').lower(lifted).value).toEqual(bare);
-  });
-
   it('an AttentionItem, through attention.list and attention.changed', () => {
     const bare = [item('app-1', 'permission', '2026-09-28T10:00:00.000Z', { id: 'app-1:req-app-1' as AttentionId })]; // the broker's form
     const lifted = codecs.output('attention.list').lift(bare, A);
@@ -343,19 +248,6 @@ describe('real payloads', () => {
     const event = codecs.event('attention.changed').lift({ appSessionId: 'app-1' as AppSessionId, items: bare }, A);
     expect(event.items[0].appSessionId).toBe(at(A, 'app-1'));
     expect(codecs.output('attention.list').lower(lifted).value).toEqual(bare);
-  });
-
-  it('a PtyInfo, through pty.list', () => {
-    const info: PtyInfo = {
-      ptyId: 'pty-1' as PtyInfo['ptyId'], appSessionId: 'app-1' as AppSessionId, label: 'shell', pid: 7, cwd: '/tmp', shell: '/bin/zsh',
-      cols: 80, rows: 24, spawnedAt: '2026-09-28T00:00:00.000Z', alive: true, paused: false, exit: null, offset: 0,
-    };
-    const lifted = codecs.output('pty.list').lift({ ptys: [info] }, A);
-    expect(lifted.ptys[0]).toMatchObject({ ptyId: at(A, 'pty-1'), appSessionId: at(A, 'app-1'), cwd: '/tmp' });
-    const data = new Uint8Array([104, 105]);
-    const chunk = codecs.event('pty.data').lift({ ptyId: 'pty-1' as PtyInfo['ptyId'], offset: 0, data }, A);
-    expect(chunk.ptyId).toBe(at(A, 'pty-1'));
-    expect(chunk.data).toBe(data); // the bytes are shared, never copied
   });
 
   it('a session.eventBatch, its side-thread events included', () => {

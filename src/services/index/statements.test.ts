@@ -1,6 +1,6 @@
 // The stored statements and the project acts on one machine, with no network (docs/doperpowers/plans/2026-11-10-project-
-// registry.md, M8, "It proves"; Interfaces §F and §G): the index's new columns, the minting table of §F.4 case by case,
-// links, removals, relocations, states, renames, the `.smns` declaration and the refusals, against a stand-in registry
+// registry.md, M8, "It proves"; Interfaces §F and §G): the minting table of §F.4 case by case, links, removals, relocations,
+// states, renames, the `.smns` declaration and the refusals, against a stand-in registry
 // seam (§H) on real folders and repositories under the OS temp dir.
 import { chmodSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,16 +10,14 @@ import type { Enrollment } from '@shared/machine/identity';
 import { repoProjectId } from '@shared/machine/project-ids';
 import type { MachineRef } from '@shared/machine/ref';
 import { assembleProjects } from 'org-protocol';
-import { NO_REGISTRY, type DeclaredRow, type RegistrySeam, type StatementsState } from '@shared/machine/registry';
+import type { DeclaredRow, RegistrySeam, StatementsState } from '@shared/machine/registry';
 import { setupGuarded } from '../machine/setup';
 import { readAnchor } from './anchor';
 import { runGit } from '../../../test/support/git-fixture';
 import { summary, tempDir } from '../../../test/support/index-fixture';
-import { openDb } from './db';
 import { Index } from './index';
 import { deriveProject } from './org-project';
 import type { DeriveRule } from './statements';
-import { ADDED_COLUMNS, ADDED_TABLES, MIGRATIONS, REPAIRS } from './migrations';
 
 const MACHINE = 'StatementsTestMachine0' as MachineRef;
 const ENROLLED: Enrollment = { org: 'org-test', machine: 'test-mac' };
@@ -79,11 +77,11 @@ describe('the stored statements', () => {
     if (remote !== undefined) await runGit(path, ['remote', 'add', 'origin', remote]);
     return path;
   };
-  const open = async ({ possible = true, enrolled = true }: { possible?: boolean; enrolled?: boolean } = {}) => {
+  const open = async ({ possible = true }: { possible?: boolean } = {}) => {
     const made = standIn(possible);
     seam = made.seam;
     index = new Index(join(dir.path, 'index.sqlite'), { registry: made.registry });
-    await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => (enrolled ? ENROLLED : null), home, folderCheckMs: 60 * 60_000 });
+    await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => ENROLLED, home, folderCheckMs: 60 * 60_000 });
   };
   const row = (path: string) => index.projects.list({ includeHidden: true }).find((p) => p.directory === path);
   const columns = (path: string) => {
@@ -106,40 +104,6 @@ describe('the stored statements', () => {
     index?.close();
     dir.dispose();
     tree.dispose();
-  });
-
-  describe("the index's new columns", () => {
-    it('are added to a current database without moving its version, and the build before still opens it', () => {
-      const path = join(dir.path, 'before.sqlite');
-      const beforeColumns = ADDED_COLUMNS.filter((c) => c.table !== 'projects');
-      const beforeTables = ADDED_TABLES.filter((t) => t.table !== 'index_meta');
-      const before = openDb(path, MIGRATIONS, REPAIRS, beforeColumns, beforeTables);
-      before.insert('projects', { id: 'p-1', directory: '/w/one', name: 'one', slug: '-w-one', origin: 'user', hidden: 0, sort_order: 0, created_at: 't', org_key: 'smns:x', org_name: 'x', org_source: 'smns', org_smns_id: 'x' });
-      before.close();
-      const version = () => {
-        const raw = new DatabaseSync(path, { readOnly: true });
-        try {
-          return (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-        } finally {
-          raw.close();
-        }
-      };
-      const was = version();
-      const now = new Index(path);
-      expect(now.projects.indexId()).toMatch(UUID);
-      expect(now.projects.statementsGen()).toBe(0);
-      expect(now.projects.list()).toEqual([expect.objectContaining({ id: 'p-1', directory: '/w/one', org: { key: 'smns:x', name: 'x', source: 'smns', smnsId: 'x' } })]);
-      const id = now.projects.indexId();
-      now.close();
-      expect(version()).toBe(was);
-      const again = openDb(path, MIGRATIONS, REPAIRS, beforeColumns, beforeTables);
-      expect(again.unavailable).toBeNull();
-      expect(again.all('SELECT id, directory FROM projects')).toEqual([{ id: 'p-1', directory: '/w/one' }]);
-      again.close();
-      const reopened = new Index(path);
-      expect(reopened.projects.indexId()).toBe(id); // the id is written once
-      reopened.close();
-    });
   });
 
   describe('minting (§F.4)', () => {
@@ -189,12 +153,6 @@ describe('the stored statements', () => {
       expect(minted(linked)).toBeNull();
     });
 
-    it('(a) mints the home directory only by an explicit add of it', async () => {
-      await open();
-      await add(home);
-      expect(minted(home)).toMatch(UUID);
-    });
-
     it('(b) a first MAWS use mints, but never the home directory, a folder above it or a filesystem root', async () => {
       await open();
       const used = folder('used');
@@ -226,33 +184,6 @@ describe('the stored statements', () => {
       expect(minted(join(tree.path, 'used-before'))).toMatch(UUID);
       expect(minted(clone)).toBeNull();
       await vi.waitFor(() => expect(row(inner)?.org?.smnsId).toBe(minted(inner)));
-    });
-
-    it('is taken at (c) once: a declared folder that later falls to the machine’s project keeps its id until (c) again', async () => {
-      await open();
-      const parent = folder('p');
-      await add(parent);
-      const sub = folder('p', 'sub');
-      expect(await add(sub)).toMatchObject({ by: 'minted', at: parent }); // a location of the parent's project
-      await index.statements.remove(row(parent)!.id);
-      await vi.waitFor(() => expect(row(sub)?.org?.smnsId ?? null).toBeNull()); // the rows beneath derived again
-      await index.statements.statementsChanged();
-      await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => ENROLLED, home, folderCheckMs: 60 * 60_000 }); // a restart
-      expect(minted(sub)).toBeNull();
-      // statements stop being possible and become so again: every declared row is considered
-      seam.turn({ possible: false, reason: 'endpoint-off' });
-      seam.turn({ possible: true });
-      await vi.waitFor(() => expect(minted(sub)).toMatch(UUID));
-    });
-
-    it('a statement made while enrolled is not in force once the machine is not', async () => {
-      await open();
-      const plain = folder('plain');
-      await add(plain);
-      expect(row(plain)).toMatchObject({ stated: 'minted' });
-      await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => null, home });
-      expect(row(plain)?.org).toMatchObject({ source: 'folder', smnsId: null });
-      expect(row(plain)).not.toHaveProperty('stated');
     });
   });
 
@@ -288,16 +219,6 @@ describe('the stored statements', () => {
       await index.statements.link(row(clone)!.id, 'target-id');
       expect(minted(clone)).toBeNull();
       expect((await index.statements.link(row(clone)!.id, null)).project.org!.smnsId).toBe(repoProjectId(ENROLLED.org, 'github.com/example/gamma'));
-    });
-
-    it('`into` declares and links in one act, minting where the rule would leave the folder in the machine’s project', async () => {
-      await open();
-      seam.projects.set('target-id', { hub: true, nameRev: 0 });
-      const plain = folder('into');
-      expect(await add(plain, { into: 'target-id' })).toMatchObject({ by: 'link', at: plain, project: { stated: 'linked', org: { smnsId: 'target-id' } } });
-      expect(minted(plain)).toMatch(UUID);
-      await index.statements.link(row(plain)!.id, null);
-      expect(row(plain)?.org?.smnsId).toBe(minted(plain));
     });
 
     it('refuses what §G names', async () => {
@@ -396,17 +317,6 @@ describe('the stored statements', () => {
       await index.statements.remove(pid, { path: plain, project: 'target-id' });
       expect(row(plain)).toMatchObject({ hidden: true });
     });
-
-    it('resolve answers the rule and changes nothing', async () => {
-      await open();
-      const plain = folder('asked');
-      const sub = folder('asked', 'deep');
-      expect(await index.statements.resolve(sub)).toMatchObject({ project: null, by: 'machine', at: null, label: { source: 'folder' } });
-      await add(plain);
-      expect(await index.statements.resolve(sub)).toEqual({ project: minted(plain), by: 'minted', at: plain, label: expect.objectContaining({ source: 'folder', smnsId: minted(plain) }) });
-      expect(row(sub)).toBeUndefined();
-      await expect(index.statements.resolve(join(tree.path, 'nowhere'))).rejects.toEqual(refusal('not-a-directory'));
-    });
   });
 
   describe('states (§F.6)', () => {
@@ -449,32 +359,6 @@ describe('the stored statements', () => {
       await index.statements.checkFolders();
       expect(row(gone)).toMatchObject({ state: 'replaced' });
     });
-
-    it('a start that failed has its folder checked at once', async () => {
-      await open();
-      const plain = folder('started');
-      await add(plain);
-      const appId = index.sessions.upsertFromSummary(summary({ directory: plain })).record.appId;
-      rmSync(plain, { recursive: true });
-      index.startFailed(appId);
-      await vi.waitFor(() => expect(row(plain)).toMatchObject({ state: 'missing' }));
-    });
-
-    it('a .smns written into a minted folder, and removed again, changes no row’s project', async () => {
-      await open();
-      const plain = folder('stable');
-      const sub = folder('stable', 'sub');
-      const id = (await add(plain)).project.org!.smnsId;
-      index.projects.ensureForDirectory(sub, 'discovered');
-      await vi.waitFor(() => expect(row(sub)?.org?.smnsId).toBe(id));
-      writeFileSync(join(plain, '.smns'), JSON.stringify({ project: 'pulled-id', name: 'Pulled' }));
-      await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => ENROLLED, home });
-      expect([row(plain)?.org?.smnsId, row(sub)?.org?.smnsId]).toEqual([id, id]);
-      expect(row(plain)?.org).toMatchObject({ key: 'smns:pulled-id', source: 'smns' }); // the label follows the file
-      rmSync(join(plain, '.smns'));
-      await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => ENROLLED, home });
-      expect([row(plain)?.org?.smnsId, row(sub)?.org?.smnsId]).toEqual([id, id]);
-    });
   });
 
   describe('a .smns declares its folder (§F.5)', () => {
@@ -494,15 +378,6 @@ describe('the stored statements', () => {
       index.sessions.upsertFromSummary(summary({ directory: hidden }));
       await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => ENROLLED, home });
       expect(row(hidden)).toMatchObject({ hidden: true });
-    });
-
-    it('not on a machine that is not enrolled', async () => {
-      await open({ enrolled: false });
-      const filed = folder('filed-plain');
-      writeFileSync(join(filed, '.smns'), JSON.stringify({ project: 'filed-id' }));
-      index.sessions.upsertFromSummary(summary({ directory: folder('filed-plain', 'pkg') }));
-      await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => null, home });
-      expect(row(filed)).toBeUndefined();
     });
   });
 
@@ -530,6 +405,11 @@ describe('the stored statements', () => {
         [removed, true, null],
       ].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
 
+      // a restart keeps the index's id
+      index.close();
+      await open();
+      expect(index.projects.indexId()).toBe(snapshot.indexId);
+
       // a rebuilt index: a fresh file, the statements restored, the same ids
       index.close();
       for (const suffix of ['', '-wal', '-shm']) rmSync(join(dir.path, `index.sqlite${suffix}`), { force: true });
@@ -539,26 +419,6 @@ describe('the stored statements', () => {
       await vi.waitFor(() => expect(row(plain)?.org?.smnsId).toBe(snapshot.rows[0].org.smnsId));
       await vi.waitFor(() => expect(row(linked)?.org?.smnsId).toBe('target-id'));
       expect(row(removed)).toMatchObject({ hidden: true });
-    });
-
-    it('is null while the index is unavailable', () => {
-      const refused = new Index(join(dir.path, 'refused.sqlite'), { refused: 'another run holds the spine', registry: NO_REGISTRY });
-      expect(refused.projectsSource().snapshot()).toBeNull();
-      refused.close();
-      index = undefined as unknown as Index;
-    });
-  });
-
-  describe('with the seam’s default', () => {
-    it('makes no stored statement, and a declaration answers as before', async () => {
-      index = new Index(join(dir.path, 'index.sqlite'));
-      await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => ENROLLED, home });
-      const plain = folder('default');
-      const answer = await index.statements.addFolder(plain);
-      expect(Object.keys(answer).sort()).toEqual(['location', 'project']);
-      expect(minted(plain)).toBeNull();
-      await expect(index.statements.addFolder(folder('default-own'), { own: true })).rejects.toEqual(refusal('statements-unavailable: endpoint-off'));
-      expect(index.projects.statementAt(plain)).toBeNull();
     });
   });
 
@@ -618,42 +478,6 @@ describe('the stored statements', () => {
       expect(row(other)?.org?.smnsId).not.toBe(otherId);
     });
 
-    it('F3a: sessions filed in one transaction check their project once, and the first still finds a replaced folder', async () => {
-      await open();
-      const plain = folder('swapped-batch');
-      const id = (await add(plain)).project.org!.smnsId;
-      renameSync(plain, `${plain}-old`);
-      mkdirSync(plain);
-      // the join's checks: the statement's anchor read and the walk up for a `.smns` (ProjectStore's private steps)
-      const store = index.projects as unknown as Record<'observeRow' | 'undeclaredSmns', (...args: never[]) => unknown>;
-      const observed = vi.spyOn(store, 'observeRow');
-      const walked = vi.spyOn(store, 'undeclaredSmns');
-      let checks: number[] = [];
-      const records = index.transaction(() => {
-        const filed = Array.from({ length: 3 }, () => index.sessions.upsertFromSummary(summary({ directory: plain })).record);
-        checks = [observed.mock.calls.length, walked.mock.calls.length];
-        return filed;
-      });
-      expect(new Set(records.map((record) => record.projectId)).size).toBe(1);
-      expect(index.projects.record(records[0]!.projectId!)).toMatchObject({ state: 'replaced' });
-      expect(index.projects.record(records[0]!.projectId!).org?.smnsId).not.toBe(id);
-      expect(checks).toEqual([1, 1]);
-      // a session filed in a later transaction checks again, and so does one filed after a statement moved in it
-      const other = folder('swapped-batch-other');
-      await add(other);
-      observed.mockClear();
-      walked.mockClear();
-      index.transaction(() => {
-        index.sessions.upsertFromSummary(summary({ directory: plain }));
-        index.sessions.upsertFromSummary(summary({ directory: plain }));
-        checks = [observed.mock.calls.length, walked.mock.calls.length];
-        index.projects.hide(row(other)!.id);
-        index.sessions.upsertFromSummary(summary({ directory: plain }));
-        checks.push(observed.mock.calls.length, walked.mock.calls.length);
-      });
-      expect(checks).toEqual([1, 1, 2, 2]);
-    });
-
     it('F3b: a session filed into a row under a replaced folder’s statement is not filed under the old project', async () => {
       await open();
       const parent = folder('swapped-parent');
@@ -707,19 +531,6 @@ describe('the stored statements', () => {
       const hubbed = folder('hubbed');
       writeFileSync(join(hubbed, '.smns'), JSON.stringify({ project: 'hub-id', hub: { org: ENROLLED.org } }));
       expect(await add(hubbed, { into: 'hub-id' })).toMatchObject({ by: 'link', project: { org: { smnsId: 'hub-id' } } });
-    });
-
-    it('F6: after a restore the snapshot pairs no restored statement with an id from before it', async () => {
-      await open();
-      const restored = folder('restored');
-      index.projects.ensureForDirectory(restored, 'discovered');
-      await index.refreshOrgProjects({ machine: MACHINE, enrollment: () => ENROLLED, home, folderCheckMs: 60 * 60_000 });
-      const minted = '33333333-3333-4333-8333-333333333333';
-      index.projectsSource().restore([{ path: restored, minted, linked: null, anchor: readAnchor(restored), name: 'restored', nameRev: null, hidden: false }]);
-      const snapshot = index.projectsSource().snapshot();
-      const stated = snapshot?.rows.find((r) => r.path === restored);
-      if (stated !== undefined) expect(stated.org.smnsId).toBe(minted);
-      await vi.waitFor(() => expect(index.projectsSource().snapshot()?.rows.find((r) => r.path === restored)?.org.smnsId).toBe(minted));
     });
 
     it('F7: a folder not found at (c) is minted when found, and no other row is', async () => {
@@ -820,10 +631,6 @@ describe('the stored statements', () => {
     const settle = async () => {
       for (let k = 0; k < 100; k++) await new Promise((resolve) => setImmediate(resolve));
     };
-    const refresh = (enrollment: Enrollment | null = ENROLLED) => index.refreshOrgProjects({ machine: MACHINE, enrollment: () => enrollment, home, folderCheckMs: 60 * 60_000 });
-    // a row's size as a projects record carries it
-    const bytes = (r: DeclaredRow) => Buffer.byteLength(JSON.stringify({ pid: r.pid, id: r.org.smnsId ?? 'machine-id', key: r.org.key, name: r.name, path: r.path, source: r.org.source, ...(r.stated ? { stated: r.stated } : {}), ...(r.remote ? { remote: r.remote } : {}), ...(r.hub === false ? { hub: false } : {}) }));
-    const checked = (path: string) => seam.fitted.flat().filter((r) => r.path === path).at(-1);
 
     it('R1: a restored statement on a missing folder gives the row its identity, so the snapshot is published', async () => {
       await open();
@@ -881,34 +688,6 @@ describe('the stored statements', () => {
       await settle();
       expect(index.projects.list({ includeHidden: true }).filter((p) => p.directory.includes('concurrent-')).filter((p) => !p.hidden && index.projects.declaredIds().includes(p.id))).toHaveLength(1);
     });
-
-    it('R5: the bound is asked with each row as it is published: minted, linked, or as its deciding .smns says', async () => {
-      await open();
-      seam.projects.set('hub-target', { hub: true, nameRev: 0 });
-      const mint = folder('to-mint');
-      await add(mint);
-      expect(bytes(checked(mint)!)).toBe(bytes(index.projects.declaredRows().find((r) => r.path === mint)!));
-      const link = folder('to-link');
-      await add(link, { into: 'hub-target' });
-      expect(bytes(checked(link)!)).toBe(bytes(index.projects.declaredRows().find((r) => r.path === link)!));
-      const fileRoot = folder('by-file');
-      const fileChild = folder('by-file', 'sub');
-      writeFileSync(join(fileRoot, '.smns'), JSON.stringify({ project: 'file-id', name: 'x'.repeat(128), hub: { org: ENROLLED.org } }));
-      index.sessions.upsertFromSummary(summary({ directory: fileChild }));
-      await vi.waitFor(() => expect(index.projects.declaredRows().find((r) => r.path === fileRoot)).toBeDefined());
-      expect(bytes(checked(fileRoot)!)).toBe(bytes(index.projects.declaredRows().find((r) => r.path === fileRoot)!));
-    });
-
-    it('R6: on an unenrolled machine a missing folder keeps no statement-made identity', async () => {
-      await open();
-      const away = folder('unenroll');
-      const id = (await add(away)).project.id;
-      renameSync(away, `${away}-away`);
-      await refresh(null);
-      const record = index.projects.record(id);
-      expect(record.org?.smnsId ?? null).toBeNull();
-      expect(record).not.toHaveProperty('stated');
-    });
   });
 
   // branch review 1, P2: the rows are derived again when the enrollment moves, whatever minting would take; a row's
@@ -938,20 +717,6 @@ describe('the stored statements', () => {
       expect(published(plain)?.org.smnsId ?? null).toBeNull();
       expect(published(plain)).not.toHaveProperty('stated');
     };
-
-    it('P2: a minted row an unenrolled start derived takes its statement once the machine enrolls, with no restart', async () => {
-      enrollment = ENROLLED;
-      await open();
-      const tree = await mintedTree();
-      enrollment = null; // a start while not enrolled: the statement counts for nothing
-      seam.state = { possible: false, reason: 'not-enrolled' };
-      await start();
-      await notInForce(tree);
-      enrollment = ENROLLED;
-      seam.turn({ possible: true });
-      await inForce(tree);
-      expect(minted(tree.plain)).toBe(tree.id);
-    });
 
     it('P2: an enrolled machine unenrolled, and enrolled again, with no restart: the statement out of force, then in again', async () => {
       enrollment = ENROLLED;

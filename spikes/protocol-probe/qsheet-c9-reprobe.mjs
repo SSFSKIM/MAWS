@@ -7,7 +7,7 @@
 // It makes one scratch output root under /tmp, runs both halves of the scenario into it (qsheet-c9, over the wire, then
 // qsheet-c9-terminal, under tmux; each through run-pass3.mjs with PROBE_FIXTURE_ROOT set to the root), so neither writes
 // into the repository's fixtures, and judges both from there with judgeQc9 (qsheet-c9-facts.mjs, the function
-// fixtures.test.mjs holds the committed records to). The model is the scenario's stand-in on loopback: it spends nothing.
+// qsheet-c9-reprobe.test.mjs holds the committed records to). The model is the scenario's stand-in on loopback: it spends nothing.
 //
 // It prints one line on stdout:
 //   {"build","builtAt","valid","authorization","provenance","compaction","compactionCarries","addDirAtLaunch","same"}

@@ -69,6 +69,3 @@ export const boardRead = (page: Page, check: (read: { ok: boolean; defers?: bool
     },
     { timeout },
   );
-
-/** Every board request a page's observer saw: the board's data routes under /api/tasks. */
-export const boardRequests = (sent: { method: string; path: string }[]) => sent.filter((entry) => entry.path === '/api/tasks' || entry.path.startsWith('/api/tasks/'));

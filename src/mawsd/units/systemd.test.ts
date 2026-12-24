@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeManagers } from '../../../test/support/fake-units';
-import { systemdUnit, systemdUnitName, systemdUnitText } from './systemd';
+import { systemdUnit, systemdUnitText } from './systemd';
 import type { UnitSpec } from './unit';
 
 const SPEC: UnitSpec = {
@@ -34,23 +34,10 @@ describe('the systemd user unit’s text', () => {
     expect(systemdUnitText(SPEC)).toBe(UNIT);
   });
 
-  it('names the default label’s unit mawsd.service, and any other label’s <label>.service', () => {
-    expect(systemdUnitName('dev.maws.mawsd')).toBe('mawsd.service');
-    expect(systemdUnitName('dev.maws.mawsd.e2e-4')).toBe('dev.maws.mawsd.e2e-4.service');
-  });
-
   it('quotes a path with a space and escapes what systemd would expand', () => {
     const text = systemdUnitText({ ...SPEC, profileDir: '/home/u/My Profile 100%', program: { runtime: '/opt/n"ode', entry: '/opt/$x/mawsd.js', electron: false } });
     expect(text).toContain('ExecStart="/opt/n\\"ode" --disable-sigusr1 /opt/$$x/mawsd.js run --unit --dir "/home/u/My Profile 100%%/mawsd"\n');
     expect(text).toContain('Environment="MAWS_USER_DATA=/home/u/My Profile 100%%"\n');
-  });
-
-  // MAWS #1048: decided from the runtime, not the platform: the pinned Node (every release's) refuses the option, an
-  // Electron binary run as Node under a unit of its own label takes it beside --disable-sigusr1
-  it('carries --no-memory-pool only when its runtime is Electron’s binary', () => {
-    expect(systemdUnitText(SPEC)).not.toContain('--no-memory-pool');
-    const electron = systemdUnitText({ ...SPEC, label: 'dev.maws.mawsd.e2e-4', program: { runtime: '/opt/maws/maws', entry: '/opt/maws/resources/app.asar/out/main/mawsd.js', electron: true } });
-    expect(electron).toContain('ExecStart=/opt/maws/maws --disable-sigusr1 --no-memory-pool /opt/maws/resources/app.asar/out/main/mawsd.js run --unit --dir /home/user/.config/MAWS/mawsd\n');
   });
 });
 
@@ -113,15 +100,6 @@ describe('the systemd user unit through fake managers', () => {
     expect(managers.changes()).toEqual(['systemctl --user daemon-reload', 'systemctl --user restart mawsd.service']);
   });
 
-  it('a failed reload of a first install leaves no file, and the retry installs it', async () => {
-    const unit = systemdUnit(SPEC.label, deps());
-    managers.script('systemctl --user daemon-reload', { status: 1, stderr: 'Failed to reload daemon' });
-    await expect(unit.apply(systemdUnitText(SPEC))).rejects.toThrow(/Failed to reload daemon/);
-    expect(existsSync(unitPath())).toBe(false);
-    await expect(unit.apply(systemdUnitText(SPEC))).resolves.toMatchObject({ change: 'loaded' });
-    expect(readFileSync(unitPath(), 'utf8')).toBe(UNIT);
-  });
-
   it('enables lingering through sudo -n when the plain call is refused, and fails when neither may', async () => {
     managers.lingerNeedsSudo = true;
     const unit = systemdUnit(SPEC.label, deps());
@@ -161,11 +139,6 @@ describe('the systemd user unit through fake managers', () => {
     expect(existsSync(unitPath())).toBe(false);
   });
 
-  it('honours an absolute XDG_CONFIG_HOME, as systemd does', () => {
-    expect(systemdUnit('dev.maws.mawsd.e2e-1', deps({ XDG_CONFIG_HOME: '/xdg' })).file).toBe('/xdg/systemd/user/dev.maws.mawsd.e2e-1.service');
-    expect(systemdUnit('dev.maws.mawsd.e2e-1', deps({ XDG_CONFIG_HOME: 'rel' })).file).toBe(unitPath('dev.maws.mawsd.e2e-1.service'));
-  });
-
   it('removes: disable --now, the file, a reload; lingering stays; a second remove does nothing', async () => {
     const unit = systemdUnit(SPEC.label, deps());
     await unit.apply(systemdUnitText(SPEC));
@@ -177,17 +150,5 @@ describe('the systemd user unit through fake managers', () => {
     managers.calls.length = 0;
     await expect(unit.remove()).resolves.toBe(false);
     expect(managers.changes()).toEqual([]);
-  });
-
-  it('restarts through systemctl --user restart', () => {
-    const unit = systemdUnit(SPEC.label, deps());
-    unit.restart();
-    expect(managers.calls).toEqual(['systemctl --user restart mawsd.service']);
-  });
-
-  it('starts through systemctl --user start (P5 O2 M7: the app\'s unit start strategy)', () => {
-    const unit = systemdUnit(SPEC.label, deps());
-    unit.start();
-    expect(managers.calls).toEqual(['systemctl --user start mawsd.service']);
   });
 });

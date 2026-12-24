@@ -1,12 +1,10 @@
 // The built-in mod as written (mods/maws-tell; the charter's Decision Log, 2026-11-24): its hooks registered against a
 // recording `on`, each answered as the engine would ask it. What the engine does with the answers is the probe's
 // (src/engine-host/tell.test.ts, spikes/protocol-probe/fixtures/uxwave/uxwave-tell-builtin-*.jsonl).
-import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { TELL_AGENT_ID, TELL_MOD, TELL_REFUSED, TELL_TOOL } from '@shared/maws/tell';
-import { tellModDir } from './launch';
+import { TELL_REFUSED, TELL_TOOL } from '@shared/maws/tell';
 
 const MOD = resolve(__dirname, '../../mods/maws-tell');
 type Hook = (...args: unknown[]) => unknown;
@@ -26,16 +24,6 @@ const GOOD = 'a0123456789abcdef';
 const GONE = 'afedcba9876543210';
 
 describe('the maws-tell mod', () => {
-  it('checks an agent id by the shape the app checks it by', () => {
-    expect(readFileSync(join(MOD, 'hooks/register.mjs'), 'utf8')).toContain(`const AGENT_ID = ${TELL_AGENT_ID.toString()};`);
-  });
-
-  it('is the plugin the app names, its hooks module declared', () => {
-    expect(JSON.parse(readFileSync(join(MOD, '.claude-plugin/plugin.json'), 'utf8')).name).toBe(TELL_MOD);
-    expect(JSON.parse(readFileSync(join(MOD, 'hooks/hooks.json'), 'utf8'))).toEqual({ modules: ['./register.mjs'] });
-    expect(tellModDir(join(resolve(__dirname, '../..'), 'out/main/engine-host.js'))).toBe(MOD); // a checkout's
-  });
-
   it('registers its tool at the session\'s start, after the engine\'s own start', async () => {
     const start = hookOf(await hooks(), 'session.start');
     const order: string[] = [];

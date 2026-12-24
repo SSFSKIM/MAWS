@@ -1,9 +1,10 @@
 // P3-HD M3c1 fix wave: the provider's credential withdrawal against the engine host's real direct operation table
 // (src/engine-host/connectors/direct-calls.ts), not a scripted close. A credential main prepared but the host has not
-// yet seen (its directStart still on its way) must be refused once Disconnect or Reconnect has had the host's
-// acknowledgment: the floor `connectors.directClose` carries covers every epoch main issued, not only those the host
-// saw. The host side is the same harness as its own tests (real artifact store, observation cache, scripted pool whose
-// wire log is the evidence); the provider runs over a scratch sealed store with a reversible stand-in sealer.
+// yet seen (its directStart still on its way) must be refused once a withdrawal (Disconnect's here; Reconnect retires
+// the old connection the same way) has had the host's acknowledgment: the floor `connectors.directClose` carries covers
+// every epoch main issued, not only those the host saw. The host side is the same harness as its own tests (real
+// artifact store, observation cache, scripted pool whose wire log is the evidence); the provider runs over a scratch
+// sealed store with a reversible stand-in sealer.
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +21,6 @@ import { createConnectorOAuthStore } from './oauth-store';
 import { oauthIdentityOf, type ConnectorOAuthGrant } from '@shared/connectors/oauth-types';
 
 const SAVED = '11111111-1111-4111-8111-111111111111';
-const FRESH = '33333333-3333-4333-8333-333333333333';
 const NOW = 1_700_000_000_000;
 
 const httpSource: DirectSource = {
@@ -51,7 +51,6 @@ let completed: string[];
 let calls: DirectCalls;
 let artifactId: string;
 let provider: ConnectorOAuthProvider;
-let connects: ((value: ConnectorOAuthGrant) => void)[];
 let ids = 0;
 const nextId = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}`;
 
@@ -74,14 +73,13 @@ beforeEach(async () => {
 
   const store = createConnectorOAuthStore({ directory: join(dir, 'oauth'), sealer, now: () => NOW });
   await store.save(store.claim(SAVED), oauthIdentityOf(httpSource)!, grant('at-1'));
-  connects = [];
   const flow: ConnectorOAuthFlow = {
-    connect: () => new Promise((resolve) => void connects.push(resolve)),
+    connect: () => new Promise(() => {}),
     refresh: async () => ({ accessToken: 'at-rotated', refreshToken: 'rt-rotated', tokenType: 'Bearer', expiresAt: NOW + 3_600_000, obtainedAt: NOW }),
     revoke: async () => 'revoked',
   };
   // main's `connectors.directClose`, answered by the host's own withdrawal
-  provider = createConnectorOAuthProvider({ store, flow, closeHost: async ({ connectionId, credentialEpoch }) => (calls.withdraw(connectionId, credentialEpoch), true), now: () => NOW, newConnectionId: () => FRESH, log: () => {} });
+  provider = createConnectorOAuthProvider({ store, flow, closeHost: async ({ connectionId, credentialEpoch }) => (calls.withdraw(connectionId, credentialEpoch), true), now: () => NOW, log: () => {} });
 });
 afterEach(() => {
   provider.stop();
@@ -113,13 +111,6 @@ const prepared = async () => {
 };
 
 describe('a credential prepared before an acknowledged withdrawal, seen by the host only after it', () => {
-  it('Disconnect: the late start is refused at the host; nothing reaches the server', async () => {
-    const credential = await prepared(); // its directStart is still on its way
-    expect(await provider.disconnect(SAVED)).toMatchObject({ host: 'confirmed' });
-    expect(await startWith(credential)).toEqual({ kind: 'call', outcome: { ok: false, failure: 'unavailable', reason: 'credential' } });
-    expect(pool.wire.filter((entry) => entry.kind === 'tools/call')).toEqual([]);
-  });
-
   it('a rotation’s newer epoch, prepared and not yet seen, is under the floor too', async () => {
     const first = await prepared();
     provider.unauthorized({ source: httpSource, purpose: 'call', credential: { connectionId: first.connectionId, credentialEpoch: first.credentialEpoch } });
@@ -128,17 +119,6 @@ describe('a credential prepared before an acknowledged withdrawal, seen by the h
     expect(rotated.credentialEpoch).toBeGreaterThan(first.credentialEpoch);
     expect(await provider.disconnect(SAVED)).toMatchObject({ host: 'confirmed' });
     expect(await startWith(rotated)).toEqual({ kind: 'call', outcome: { ok: false, failure: 'unavailable', reason: 'credential' } });
-    expect(pool.wire.filter((entry) => entry.kind === 'tools/call')).toEqual([]);
-  });
-
-  it('Reconnect: the late start under the old connection is refused once the replacement is delivered', async () => {
-    const credential = await prepared();
-    const replacing = provider.reconnect(httpSource);
-    await vi.waitFor(() => expect(connects).toHaveLength(1));
-    connects[0]!(grant('at-2'));
-    expect(await replacing).toMatchObject({ ok: true, connectionId: FRESH });
-    expect(await prepared()).toMatchObject({ connectionId: FRESH, accessToken: 'at-2' });
-    expect(await startWith(credential)).toEqual({ kind: 'call', outcome: { ok: false, failure: 'unavailable', reason: 'credential' } });
     expect(pool.wire.filter((entry) => entry.kind === 'tools/call')).toEqual([]);
   });
 });

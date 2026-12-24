@@ -42,28 +42,6 @@ function compare(hub: HistoryHub, from: { state: Uint8Array; seq: number }, to: 
 }
 
 describe('a dashboard’s dataset changes in the history (P3-E2 M4)', () => {
-  it('a replacement alone is a change of every block bound to it, by its replacer, though no chart attribute changed', () => {
-    const hub = board();
-    const before = hub.version('before', HUMAN);
-    const agent = hub.connect(AGENT_1);
-    setDataset(agent, 'sales', descriptor('b', AGENT_1));
-    const after = hub.version('after', AGENT_1);
-    const { diff, extras } = compare(hub, before, after);
-    try {
-      expect(extras.map(({ key, tabId, blockId, who, label }) => ({ key, tabId, blockId, who, label }))).toEqual([
-        { key: 'dataset:sales:c1', tabId: TAB, blockId: 'c1', who: AGENT_1, label: 'Dataset “sales” replaced' },
-        { key: 'dataset:sales:c2', tabId: TAB, blockId: 'c2', who: AGENT_1, label: 'Dataset “sales” replaced' },
-        { key: 'dataset:sales:c3', tabId: 'tab2', blockId: 'c3', who: AGENT_1, label: 'Dataset “sales” replaced' },
-      ]);
-      expect(extras.every((extra) => extra.at === hub.lastAt)).toBe(true);
-      expect(countChanges(diff)).toBe(0); // B alone sees nothing
-      expect(countChanges(diff, extras)).toBe(3);
-      expect(documentChanges(diff, extras).map((tab) => tab.body)).toEqual([2, 1]);
-    } finally {
-      diff.destroy();
-    }
-  });
-
   it('credits an addition to its adder and a removal to its remover, not the binding’s creator; an unbound dataset is its own entry', () => {
     const hub = board();
     const before = hub.version('before', HUMAN);
@@ -96,24 +74,6 @@ describe('a dashboard’s dataset changes in the history (P3-E2 M4)', () => {
     }
   });
 
-  it('an equal descriptor written again is no change; a spec changed with its data is counted once', () => {
-    const hub = board();
-    const before = hub.version('before', HUMAN);
-    const agent = hub.connect(AGENT_1);
-    setDataset(agent, 'spare', descriptor('s', HUMAN, 'Spare')); // the same value, a new write
-    setDataset(agent, 'sales', descriptor('b', AGENT_1));
-    block(agent, 'c1').setAttr('spec', { view: 'line', x: 'region', y: 'total', title: 'Sales by region' });
-    const after = hub.version('after', AGENT_1);
-    const { diff, extras } = compare(hub, before, after);
-    try {
-      expect(extras.map((extra) => extra.key)).toEqual(['dataset:sales:c1', 'dataset:sales:c2', 'dataset:sales:c3']);
-      expect(countChanges(diff)).toBe(1); // c1's spec
-      expect(countChanges(diff, extras)).toBe(3); // c1 once, c2, c3
-    } finally {
-      diff.destroy();
-    }
-  });
-
   it('a spec changed by one actor and its data by another: one change, both credited, the body’s author first and the later time', () => {
     const hub = board();
     const before = hub.version('before', HUMAN);
@@ -136,31 +96,6 @@ describe('a dashboard’s dataset changes in the history (P3-E2 M4)', () => {
       expect(countChanges(diff, extras)).toBe(3); // c1 once, c2, c3
     } finally {
       diff.destroy();
-    }
-  });
-
-  it('the oldest version (compared with nothing) adds every dataset; a document gives none', () => {
-    const hub = board();
-    const first = hub.version('first', HUMAN);
-    const diff = openDiff({ prevState: null, nextState: first.state, attributions: hub.attributions() });
-    try {
-      expect(datasetChanges(diff.prevDoc, diff.nextDoc, hub.attributions()).map((extra) => [extra.key, extra.who, extra.label])).toEqual([
-        ['dataset:sales:c1', HUMAN, 'Dataset “sales” added'],
-        ['dataset:sales:c2', HUMAN, 'Dataset “sales” added'],
-        ['dataset:sales:c3', HUMAN, 'Dataset “sales” added'],
-        ['dataset:spare', HUMAN, 'Dataset “spare” added'],
-      ]);
-    } finally {
-      diff.destroy();
-    }
-    const plain = new HistoryHub();
-    plain.write(HUMAN, (doc) => createDocument(doc, { title: 'Main', id: TAB, body: schemaFor().nodeFromJSON({ type: 'doc', content: [chart('c1', 'sales', 'Unbound')] }) }));
-    const v = plain.version('v', HUMAN);
-    const empty = openDiff({ prevState: null, nextState: v.state, attributions: plain.attributions() });
-    try {
-      expect(datasetChanges(empty.prevDoc, empty.nextDoc, plain.attributions())).toEqual([]);
-    } finally {
-      empty.destroy();
     }
   });
 

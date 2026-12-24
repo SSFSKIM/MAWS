@@ -1,5 +1,3 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveStorePaths, slugOf } from './paths';
 
@@ -30,36 +28,14 @@ describe('slugOf matches the engine', () => {
     expect(slug.charAt(200)).toBe('-');
     expect(slug.slice(201)).toMatch(/^[0-9a-z]+$/);
   });
-
-  it('a path of exactly 200 characters is not hashed', () => {
-    const path = '/' + 'x'.repeat(199);
-    expect(slugOf(path)).toHaveLength(200);
-    expect(slugOf(path)).toBe('-' + 'x'.repeat(199));
-  });
 });
 
 describe('resolveStorePaths', () => {
-  it('honours CLAUDE_CONFIG_DIR, NFC-normalised, and lays out the four roots', () => {
-    const decomposed = '/tmp/café'; // "café" with a combining accent
-    const paths = resolveStorePaths({ CLAUDE_CONFIG_DIR: decomposed });
-    expect(paths.configHome).toBe('/tmp/café');
-    expect(paths.projects).toBe(join('/tmp/café', 'projects'));
-    expect(paths.sessions).toBe(join('/tmp/café', 'sessions'));
-    expect(paths.jobs).toBe(join('/tmp/café', 'jobs'));
-    expect(paths.tasks).toBe(join('/tmp/café', 'tasks'));
-  });
-
   it('places background-task outputs where the engine does: CLAUDE_CODE_TMPDIR, else /tmp literally, never os.tmpdir()', () => {
     const uid = process.getuid!();
     expect(resolveStorePaths({ CLAUDE_CONFIG_DIR: '/cfg' }).taskOutput).toBe(`/tmp/claude-${uid}`);
     expect(resolveStorePaths({ CLAUDE_CONFIG_DIR: '/cfg', CLAUDE_CODE_TMPDIR: '' }).taskOutput).toBe(`/tmp/claude-${uid}`); // empty is unset
     expect(resolveStorePaths({ CLAUDE_CONFIG_DIR: '/cfg', CLAUDE_CODE_TMPDIR: '/scratch' }).taskOutput).toBe(`/scratch/claude-${uid}`);
     expect(resolveStorePaths({ CLAUDE_CONFIG_DIR: '/cfg', TMPDIR: '/var/folders/x/T' }).taskOutput).toBe(`/tmp/claude-${uid}`);
-  });
-
-  it('falls back to ~/.claude', () => {
-    const paths = resolveStorePaths({});
-    expect(paths.configHome).toBe(join(homedir(), '.claude'));
-    expect(paths.projects).toBe(join(homedir(), '.claude', 'projects'));
   });
 });

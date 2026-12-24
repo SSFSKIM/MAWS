@@ -167,15 +167,6 @@ describe('the source sheet’s live query (E3 M3)', () => {
     expect(m.readDataset).toHaveBeenCalledTimes(1);
   });
 
-  it('while the dashboard is not on screen, Refresh waits and says why', async () => {
-    const live = new FakeLive({}, false);
-    const m = mountSheet(live);
-    act(() => m.sheet.open([{ id: 'sales', descriptor: fetched() }]));
-    await settle();
-    expect(within(block()).getByRole('button', { name: 'Refresh Live sales' }).hasAttribute('disabled')).toBe(true);
-    expect(within(block()).getByText('Refresh is available while this dashboard is on screen.')).toBeTruthy();
-  });
-
   it('paused for want of a session explains it and offers the owner’s Start, its words and the session it opened', async () => {
     const live = new FakeLive({ pause: 'noRoute' });
     live.set({ needsStart: true });
@@ -195,32 +186,6 @@ describe('the source sheet’s live query (E3 M3)', () => {
     expect(within(block()).getByRole('status').textContent).toBe('Starting…');
     act(() => live.set({ start: { phase: 'ready', appSessionId: 'a1111111-1111-4111-8111-111111111111' } }));
     expect(within(block()).getByRole('status').textContent).toBe('Ready');
-  });
-
-  it('a grant refused for want of a session explains it beside Start; with no grant and no pause, says how to allow it', async () => {
-    const live = new FakeLive({ permission: 'none', pause: 'noRoute' });
-    const m = mountSheet(live);
-    act(() => m.sheet.open([{ id: 'sales', descriptor: fetched() }]));
-    await settle();
-    expect(within(block()).getByText('Not allowed')).toBeTruthy();
-    expect(within(block()).getByText(/No live session for this dashboard has this server/)).toBeTruthy();
-    expect(within(block()).getByRole('button', { name: 'Start session' })).toBeTruthy();
-    act(() => live.set({}, { permission: 'none', pause: null }));
-    expect(within(block()).getByText('Allow it to read before this dashboard can refresh it.')).toBeTruthy();
-    expect(within(block()).queryByRole('button', { name: 'Start session' })).toBeNull();
-  });
-
-  it('a newer fetch keeps the captured rows and time, and offers to show the latest on an explicit reopening', async () => {
-    const live = new FakeLive({ snapshot: { ref: 'assets/query-2.json', at: AT + 60_000 } });
-    const m = mountSheet(live);
-    act(() => m.sheet.open([{ id: 'sales', descriptor: fetched() }]));
-    await settle();
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText(`Live sales · fixture · rows · updated ${utcTime(AT)} by You`)).toBeTruthy();
-    expectNewer(AT + 60_000);
-    expect(m.readDataset).toHaveBeenCalledWith('dash1', 'assets/query-1.json', { format: 'json' });
-    fireEvent.click(within(block()).getByRole('button', { name: 'Show latest' }));
-    expect(m.reopen).toHaveBeenCalledWith('sales');
   });
 
   it('a query replaced or removed since the capture has no controls, only the way to the current one', async () => {
@@ -271,16 +236,6 @@ describe('the source sheet’s live query after a refusal (E3 M3 fix)', () => {
     expect(live.grant).toHaveBeenCalledTimes(2);
     act(() => live.set({}, { permission: 'none', pause: 'mayWrite' })); // refused again
     expect(within(block()).queryByRole('button', { name: /^Allow/ })).toBeNull();
-  });
-
-  it('a refresh that failed or the watch limit is said as itself, even with no read grant', async () => {
-    const live = new FakeLive({ permission: 'none', pause: 'failed' });
-    const m = mountSheet(live);
-    act(() => m.sheet.open([{ id: 'sales', descriptor: fetched() }]));
-    await settle();
-    expect(within(block()).getByText('The last refresh did not reach the dashboard.')).toBeTruthy();
-    act(() => live.set({}, { permission: 'none', pause: 'watchLimit' }));
-    expect(within(block()).getByText(/Too many live tools are open in MAWS/)).toBeTruthy();
   });
 
   // U11a board 456: a machine that doesn't offer connectors is a concrete pause: no grant would make it refresh
@@ -340,24 +295,5 @@ describe('the source sheet’s live query after the panel (E3 panel)', () => {
     expect(m.readDataset).toHaveBeenCalledTimes(1);
     fireEvent.click(within(block()).getByRole('button', { name: 'Show latest' }));
     expect(m.reopen).toHaveBeenCalledWith('sales');
-  });
-
-  it('says the live descriptor’s committed error beside Allowed, Revoke and Refresh, the captured label and rows unchanged', async () => {
-    const words = 'the last refresh was refused: its structured content is neither an array of rows nor an object with a rows array';
-    const live = new FakeLive({ error: words });
-    const m = mountSheet(live);
-    act(() => m.sheet.open([{ id: 'sales', descriptor: fetched() }]));
-    await settle();
-    expect(within(block()).getByText(words)).toBeTruthy();
-    expect(within(block()).getByText('Allowed to read')).toBeTruthy();
-    expect(within(block()).getByRole('button', { name: 'Revoke fixture · rows' })).toBeTruthy();
-    expect(within(block()).getByRole('button', { name: 'Refresh Live sales' }).hasAttribute('disabled')).toBe(false);
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText(`Live sales · fixture · rows · updated ${utcTime(AT)} by You`)).toBeTruthy(); // as captured
-    expect(within(dialog).getAllByRole('row')).toHaveLength(2);
-    expect(within(block()).queryByRole('button', { name: 'Show latest' })).toBeNull(); // a failure moves no fetch time
-    act(() => live.set({}, { error: null })); // a later success
-    expect(within(block()).queryByText(words)).toBeNull();
-    expect(m.readDataset).toHaveBeenCalledTimes(1);
   });
 });

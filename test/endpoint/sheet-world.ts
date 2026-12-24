@@ -79,9 +79,7 @@ export class IndexTable {
   ready = true;
   /** How many times the endpoint's own synchronous read (`of`) was made: the standing check's reads. */
   endpointReads = 0;
-  /** The endpoint's read fails (a SQLite error) while still `ready`, as the index's synchronous read can. */
-  endpointFails = false;
-  /** C6.3: the spine's named read (`sheet.session` for a session) fails while still `ready`, as it can there too. */
+  /** C6.3: the spine's named read (`sheet.session` for a session) fails while still `ready`, as the index's synchronous read can. */
   spineFails = false;
   bind(session: string, appSessionId: string, launchedBy?: string): void {
     this.rows.set(session, { appSessionId, ...(launchedBy === undefined ? {} : { launchedBy }) });
@@ -94,9 +92,6 @@ export class IndexTable {
   held: Map<string, SheetRecordOf | null> | null = null;
   holdRecords(sessions: readonly string[]): void {
     this.held = new Map(sessions.map((session) => [session, this.recordOf(session)]));
-  }
-  releaseRecords(): void {
-    this.held = null;
   }
   /** C8: the record as both the spine and the endpoint read it: the held one where it is held. */
   record(session: string): SheetRecordOf | null {
@@ -116,7 +111,6 @@ export class IndexTable {
     ready: () => this.ready,
     of: (session): SheetIndexed => {
       this.endpointReads += 1;
-      if (this.endpointFails) throw new Error('SQLITE_IOERR: disk I/O error');
       const row = this.rows.get(session);
       return row === undefined ? null : { appSessionId: row.appSessionId, ...(row.launchedBy === undefined ? {} : { launchedBy: { member: row.launchedBy } }) };
     },
@@ -189,8 +183,6 @@ export type SheetWorld = {
   emit(name: string, payload: unknown, owner?: 'engine-host' | 'pty-host' | 'machine'): void;
   /** C6.3: the origin a web-cards assertion is made for (the hub's). */
   origin: string;
-  /** A new head, so every member's ranks read before it are no longer current. */
-  newHead(): Promise<void>;
   /** The services' ledger's answer for an operation, as `machine.opQuery` gives it. */
   ledger(opId: string, opCreated: string): Promise<unknown>;
 };
@@ -209,23 +201,18 @@ export async function stopSheetWorlds(): Promise<void> {
 }
 
 /**
- * `env`: the endpoint's environment beside the direct listener's switch (C6.3: a capability withheld). `sheets` (C6.3's
- * walk): the count's seam over the spine's sheet service, so the endpoint counts sheets and joins MAWS-run members.
+ * `sheets` (C6.3's walk): the count's seam over the spine's sheet service, so the endpoint counts sheets and joins MAWS-run members.
  * Every event the sheet service emits reaches the endpoint, as `mawsd`'s services front hands its events on (C6.3);
  * `feeds` (the question sheet's C6.2) adds the bus's `attention.changed`, so a device's `attention` feed hears an event a
  * suite emits on `bus`.
  */
 export async function sheetWorld(
   options: {
-    putMs?: number;
     feeds?: boolean;
-    env?: Record<string, string>;
     recheckRetryMs?: number[];
     sheets?: SheetWaitingSource;
     /** C6.3 (the branch review): authorization reads sminos's records from the endpoint's own `Members` (RL10's, `w.sminos`), and its hand-off mark from the endpoint's state, in place of `records`; the spine lists its records (`session.list`) from the index's rows. */
     members?: true;
-    /** C6.3 (the branch review): the hand-off mark on disk before the endpoint starts (a restarted machine's). */
-    handedOff?: { appSessionIds: string[]; engineSessionIds: string[] };
     /** C8 (the branch review): a file the stand-in door prints for a put, as it is, in place of its `queued` results. */
     doorResults?: string;
   } = {},
@@ -258,7 +245,7 @@ export async function sheetWorld(
     emit: (name, payload) => {
       if (bus.emit(name, payload)) tell(name, payload);
     },
-    timing: { pollMs: 40, debounceMs: 10, ...(options.putMs === undefined ? {} : { putMs: options.putMs }) },
+    timing: { pollMs: 40, debounceMs: 10 },
   });
   registerSheet(service, bus.register);
   // C8: the record as the service resolves it, held back where the suite holds it, for `sheet.session` as for the step
@@ -341,7 +328,6 @@ export async function sheetWorld(
   state.setEnrollment({ version: 1, state: 'org-listed', name: 'mini', ref, org: ORG, hub: HUB, enrollment: 'e'.repeat(32), credentials: { clientId: 'id', clientSecret: 'secret' }, at: iso(Date.now()) });
   state.setOrg({ version: 1, org: ORG, pinned: { roots: s1.state.root.keys, recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
   await new EndpointOrg(state, { log: () => {} }).adopt(chain, []);
-  if (options.handedOff !== undefined) state.setHandedOff(options.handedOff);
   let port = 0;
   const listen = (server: Server) =>
     new Promise<number>((resolve, reject) => {
@@ -350,7 +336,7 @@ export async function sheetWorld(
     });
   const endpoint = createEndpoint({
     sleep: (ms) => sleep(Math.min(ms, 50)),
-    env: { MAWS_ENDPOINT_DIRECT: '1', ...options.env },
+    env: { MAWS_ENDPOINT_DIRECT: '1' },
     direct: { interfaces: () => ({ utun4: [{ address: TAILNET, family: 'IPv4', internal: false, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null }] }), listen },
     authorization: { ...(options.members === true ? {} : { records: records.source }), checkouts: { known: () => false }, settingsMode: () => 'default' },
     sheetBindings: index.endpoint,
@@ -427,12 +413,6 @@ export async function sheetWorld(
       const opened = new SheetDevice(device, channel, ref, clientClass === 'web-cards' ? new URL(HUB).origin : undefined);
       opened.handshake = handshake;
       return opened;
-    },
-    async newHead() {
-      const next = await successor(chain[chain.length - 1]!, [a1], () => {});
-      const out = await endpoint.cli('revoke', ['-'], JSON.stringify(next));
-      if (out.code !== 0) throw new Error(out.out);
-      chain.push(next);
     },
     async ledger(opId, opCreated) {
       const answer = await bus.main('machine.opQuery', { opId, opCreated, tombstoneIfAbsent: false });

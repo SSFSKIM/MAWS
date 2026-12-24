@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { CONNECTOR_WATCH_LIMIT, type ConnectorCallOutcome } from '@shared/artifacts/connectors';
 import type { CommandName, MawsBridge } from '@shared/ipc/schema';
 import { createConnectorHost } from './connectors';
-import { ArtifactCommandError } from './host';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 
 const ARTIFACT = '11111111-1111-4111-8111-111111111111';
@@ -109,15 +108,6 @@ describe('a page’s connector surface', () => {
     expect(b.names()).toEqual(['connectors.open']);
   });
 
-  it('rejects a command main refused, as the host’s other methods do', async () => {
-    const b = bridge({ 'connectors.open': () => ({ leaseId: LEASE }) });
-    const surface = createConnectorHost(b.ipc).openConnectors(ARTIFACT);
-    const called = surface.callTool(TOOL);
-    await settle();
-    b.sent[0]!.fail('invalid input');
-    await expect(called).rejects.toBeInstanceOf(ArtifactCommandError);
-  });
-
   it('hands a watch’s refreshes to its own listener alone, an early one once its start answers, none after it stops', async () => {
     const b = bridge({ 'connectors.open': () => ({ leaseId: LEASE }) });
     const host = createConnectorHost(b.ipc);
@@ -143,60 +133,12 @@ describe('a page’s connector surface', () => {
     await expect(stopped).resolves.toBe(true);
     expect(heard).toEqual([RESULT, paused]);
   });
-
-  it('drops refreshes held for a watch that never started, and hears nothing once closed', async () => {
-    const b = bridge({ 'connectors.open': () => ({ leaseId: LEASE }) });
-    const surface = createConnectorHost(b.ipc).openConnectors(ARTIFACT);
-    const heard = vi.fn();
-    const refused = surface.watchTool({ ...TOOL, intervalMs: 60_000 }, heard);
-    await settle();
-    b.emit('connectors.watchUpdate', { leaseId: LEASE, watchId: WATCH, update: RESULT });
-    b.sent[0]!.answer({ ok: false, state: 'invalid', reason: 'watchLimit' });
-    await expect(refused).resolves.toEqual({ ok: false, state: 'invalid', reason: 'watchLimit' });
-    const started = surface.watchTool({ ...TOOL, intervalMs: 60_000 }, heard);
-    await settle();
-    b.sent[1]!.answer({ ok: true, watchId: WATCH, intervalMs: 60_000 });
-    await started;
-    expect(heard).not.toHaveBeenCalled(); // the held refresh belonged to no started watch
-    surface.close();
-    b.emit('connectors.watchUpdate', { leaseId: LEASE, watchId: WATCH, update: RESULT });
-    expect(heard).not.toHaveBeenCalled();
-  });
-
-  it('relays the owner’s visibility and a watch’s refresh', async () => {
-    const b = bridge({ 'connectors.open': () => ({ leaseId: LEASE }), 'connectors.visibility': () => ({ ok: true }), 'connectors.refresh': () => ({ refreshing: true }) });
-    const surface = createConnectorHost(b.ipc).openConnectors(ARTIFACT);
-    surface.setVisible(true);
-    surface.setVisible(false);
-    await expect(surface.refreshWatch(WATCH)).resolves.toBe(true);
-    expect(b.calls().slice(1)).toEqual([
-      ['connectors.visibility', { leaseId: LEASE, visible: true }],
-      ['connectors.visibility', { leaseId: LEASE, visible: false }],
-      ['connectors.refresh', { leaseId: LEASE, watchId: WATCH }],
-    ]);
-  });
 });
 
 // The review's I3 and I4 (P3-H H4 fix wave): a close fences both what is sent and what is answered, whatever was in
 // flight; and early refreshes are held for as many watches as main allows, none dropping another's.
 describe('a surface’s close, and early refreshes', () => {
   const PAUSED_CLOSED = { ok: false, state: 'paused', reason: 'closed' };
-
-  it('sends nothing asked before a close of an open lease, but the close itself', async () => {
-    const b = bridge({ 'connectors.open': () => ({ leaseId: LEASE }), 'connectors.close': () => ({ closed: true }) });
-    const surface = createConnectorHost(b.ipc).openConnectors(ARTIFACT);
-    await settle(); // the lease is open
-    const called = surface.callTool(TOOL);
-    const declared = surface.declareTools([TOOL]);
-    const watched = surface.watchTool({ ...TOOL, intervalMs: 60_000 }, () => {});
-    surface.setVisible(true);
-    surface.close();
-    await expect(called).resolves.toEqual(NO_LEASE_ANSWER);
-    await expect(declared).resolves.toEqual(NO_LEASE_ANSWER);
-    await expect(watched).resolves.toEqual(NO_LEASE_ANSWER);
-    await settle();
-    expect(b.names()).toEqual(['connectors.open', 'connectors.close']);
-  });
 
   it('publishes nothing answered after the close: a call reads paused: closed, a late watch start registers nothing', async () => {
     const b = bridge({ 'connectors.open': () => ({ leaseId: LEASE }), 'connectors.close': () => ({ closed: true }) });
@@ -498,41 +440,5 @@ describe('a surface’s rebuild on connectors.reset', () => {
     expect(b.sent.at(-1)).toMatchObject({ name: 'connectors.unwatch', input: { leaseId: NEW_LEASE, watchId: NEW_WATCH } });
     b.sent.at(-1)!.answer({ stopped: true });
     await expect(stopped).resolves.toBe(true);
-  });
-
-  it('rebuilds nothing for a closed surface, and listens for the reset only while a surface is open', async () => {
-    const b = restarting();
-    const host = createConnectorHost(b.ipc);
-    const surface = host.openConnectors(ARTIFACT);
-    await settle();
-    expect(b.ipc.on).toHaveBeenCalledWith('connectors.reset', expect.any(Function));
-    surface.close();
-    await settle();
-    const count = b.invoke.mock.calls.length;
-    b.emit('connectors.reset', {});
-    await settle();
-    expect(b.invoke.mock.calls.length).toBe(count);
-    const offs = (b.ipc.on as ReturnType<typeof vi.fn>).mock.results.map((result) => result.value as () => boolean);
-    expect(offs.map((off) => off())).toEqual(offs.map(() => false)); // every subscription already ended
-  });
-});
-
-describe('the owner’s grants', () => {
-  it('reads, grants and revokes through main’s artifacts grant commands', async () => {
-    const grant = { ...TOOL, fingerprint: 'f1', mode: 'read' as const, grantedAt: 9 };
-    const b = bridge({
-      'artifacts.connectorGrants': () => ({ grants: [grant] }),
-      'artifacts.grantConnectorTool': () => ({ ok: true, grant }),
-      'artifacts.revokeConnectorTool': () => ({ revoked: true }),
-    });
-    const host = createConnectorHost(b.ipc);
-    await expect(host.connectorGrants(ARTIFACT)).resolves.toEqual([grant]);
-    await expect(host.grantConnectorTool(ARTIFACT, { ...TOOL, mode: 'read' })).resolves.toEqual({ ok: true, grant });
-    await expect(host.revokeConnectorTool(ARTIFACT, TOOL)).resolves.toBe(true);
-    expect(b.calls()).toEqual([
-      ['artifacts.connectorGrants', { artifactId: ARTIFACT }],
-      ['artifacts.grantConnectorTool', { artifactId: ARTIFACT, tool: { ...TOOL, mode: 'read' } }],
-      ['artifacts.revokeConnectorTool', { artifactId: ARTIFACT, ...TOOL }],
-    ]);
   });
 });

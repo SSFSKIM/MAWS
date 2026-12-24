@@ -2,7 +2,7 @@
 // this file formats it, so no cookie value, password, key, URL path, title or extension datum can reach a line: codes
 // and reasons are reduced to word characters, hosts to host characters, ids to their pattern, and a free-text message
 // goes through `redactMessage`. This is the only console call site under src/main/browser/import/ (the ESLint rule in
-// eslint.config.js forbids the others; log.test.ts pins it). Under MAWS_E2E=1 with MAWS_E2E_IMPORT_LOG set, every line
+// eslint.config.js forbids the others). Under MAWS_E2E=1 with MAWS_E2E_IMPORT_LOG set, every line
 // is also appended to that file, the e2e's fallback when main's own streams are not readable.
 import { appendFileSync } from 'node:fs';
 import type { CookieSkipReason, HistorySkipReason, ImportedExtension, ImportPhase, KeychainOutcome } from '@shared/browser/import';

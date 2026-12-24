@@ -8,9 +8,9 @@ import { ipc } from '../ipc/client';
 import { useNotices } from '../stores/notices';
 import { EDITOR_COPY } from '../tools/code/copy'; // E5 (M5)
 
-export const QUIT_WAIT_BANNER_ID = 'quit:when-idle';
+const QUIT_WAIT_BANNER_ID = 'quit:when-idle';
 
-export function quitWaitText(r: NonNullable<QuitWait['waiting']>): string {
+function quitWaitText(r: NonNullable<QuitWait['waiting']>): string {
   const n = r.midTurn + r.backgroundWork + r.busyTerminals;
   // E5 (M5): a file dirtied during the wait holds it too, until it is saved
   const unsaved = r.unsavedFiles.length;

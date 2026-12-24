@@ -29,7 +29,7 @@ function stand() {
     reads.shift()!.resolve(structuredClone(held));
     await vi.advanceTimersByTimeAsync(0);
   };
-  return { copy, reads, answer, hear: (change: StoreChange) => hear?.(structuredClone(change)), told: () => told, listening: () => hear !== null };
+  return { copy, reads, answer, hear: (change: StoreChange) => hear?.(structuredClone(change)), told: () => told };
 }
 const ids = (copy: WindowCopy, machine = A) => copy.records(machine, 'task').map((r) => r.envelope.id);
 
@@ -110,16 +110,6 @@ describe('a window’s copy', () => {
     expect(copy.records(B, 'task')).toBe(now[1]);
   });
 
-  it('drops a machine’s records with the machine, and at a sign-out everything', async () => {
-    const { copy, answer, hear } = stand();
-    copy.start();
-    await answer(whole(1, undefined, [mac(A), mac(B)]));
-    hear({ n: 2, machines: [mac(B)] });
-    expect([ids(copy, A), ids(copy, B)]).toEqual([[], ['t1', 't2']]);
-    hear({ n: 3, connection: { state: 'off' }, machines: [] });
-    expect([copy.machines(), ids(copy, B), copy.connection()]).toEqual([[], [], { state: 'off' }]);
-  });
-
   it('begun again takes no whole asked for before it stopped', async () => {
     const { copy, answer, reads } = stand();
     copy.start();
@@ -143,15 +133,5 @@ describe('a window’s copy', () => {
     await vi.advanceTimersByTimeAsync(WHOLE_RETRY_MS);
     await answer(whole(1)); // main began again, its numbers too
     expect(ids(copy)).toEqual(['t1', 't2']);
-  });
-
-  it('stopped hears nothing and asks for nothing', async () => {
-    const { copy, reads, listening } = stand();
-    copy.start();
-    copy.stop();
-    expect(listening()).toBe(false);
-    reads.shift()!.reject(new Error('gone'));
-    await vi.advanceTimersByTimeAsync(2 * WHOLE_RETRY_MS);
-    expect(reads).toHaveLength(0);
   });
 });

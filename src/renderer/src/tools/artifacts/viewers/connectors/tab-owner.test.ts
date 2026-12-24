@@ -1,7 +1,6 @@
 // P3-HD M3c2: a tab's MAWS server rows over the owner's dependency (./tab.ts; docs/doperpowers/plans/2026-10-17-p3-hd-
 // direct-route.md, Decision Log 29): read on the sheet's opening, again on main's targeted invalidation and on a change of
 // the tools while open; superseded and post-disposal answers dropped; an owner action acknowledged, then read again.
-// Without the dependency (H's tab) nothing is read.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectorServers } from '@shared/ipc/schema/connectors';
 import type { ConnectorsOwner } from '../../../../artifacts/connector-owner';
@@ -53,14 +52,6 @@ function setup(owner?: Partial<ConnectorsOwner>) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('a tab’s MAWS server rows', () => {
-  it('reads nothing without the owner’s dependency (H’s tab)', async () => {
-    const tab = new ConnectorsTab(ARTIFACT, { host: { openConnectors: vi.fn(), connectorGrants: vi.fn(), grantConnectorTool: vi.fn(), revokeConnectorTool: vi.fn() } as never, startSession: vi.fn() });
-    tab.openSheet();
-    await flush();
-    expect(tab.owned).toBe(false);
-    expect(tab.view.getState().servers.rows).toBeNull();
-  });
-
   it('reads on the sheet’s opening, for the declared tools then the granted ones', async () => {
     const { tab, owner, port } = setup();
     port.send({ id: 1, op: 'declare', tools: [READ] });

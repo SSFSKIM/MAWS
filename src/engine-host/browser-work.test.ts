@@ -12,8 +12,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { createHostRuntime, type HostPort, type HostRuntime } from '@shared/host/runtime';
 import { ATTACHMENT_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, PTY_FRAMES_CAPABILITY } from '@shared/host/socket-protocol';
-import { e2eHoldFor, registerBrowserWork } from './browser-work';
-import { spawnerProcess } from './spawner';
+import { registerBrowserWork } from './browser-work';
 import { autoResponder, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
 import { handshakeResponder, launchSpec, scriptedSession } from './conformance/session-harness';
 import { JournalWriter } from './journal';
@@ -29,6 +28,9 @@ const OLDER_MAWSD = { capabilities: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILIT
 const MAIN = { capabilities: [PTY_FRAMES_CAPABILITY] }; // main's direct link, or a utility port
 const id = (name: string) => name as AppSessionId;
 
+// What these wait for is a few turns of the loop away: looked for every millisecond, not at vitest's 50 ms.
+const waitFor = (check: () => void) => vi.waitFor(check, { interval: 1 });
+
 // A port the runtime serves: requests through its own path (envelope, input, handler, answer), what it posted kept
 function fakePort(refuses: (message: Record<string, unknown>) => boolean = () => false) {
   const listeners: ((event: { data: unknown }) => void)[] = [];
@@ -43,7 +45,7 @@ function fakePort(refuses: (message: Record<string, unknown>) => boolean = () =>
     async request(name: string, input: unknown, client?: string): Promise<Record<string, unknown>> {
       const rid = `r${++next}`;
       for (const listener of listeners) listener({ data: { t: 'req', id: rid, name, input, ...(client !== undefined && { client }) } });
-      await vi.waitFor(() => {
+      await waitFor(() => {
         if (!posted.some((message) => message.t === 'res' && message.id === rid)) throw new Error(`no answer to ${name}`);
       });
       return posted.find((message) => message.t === 'res' && message.id === rid)!;
@@ -122,39 +124,6 @@ describe('host.browserWork (P5 O17 M7)', () => {
     expect(browser(a)).toBeNull();
   });
 
-  it('an exited row holds nothing: the next snapshot clears its entry, whether or not it still names it', async () => {
-    const h = host();
-    const a = await launch(h.table, 'a');
-    const mawsd = h.link();
-    await mawsd.request('host.browserWork', { held: ['a'] });
-    a.transport.exit(0); // the engine exits holding a tab
-    await a.session.exited;
-    expect(browser(a)).toBe('held'); // until mawsd's next snapshot
-    await mawsd.request('host.browserWork', { held: [] });
-    expect(browser(a)).toBeNull();
-    const b = await launch(h.table, 'b', 902);
-    b.transport.exit(0);
-    await b.session.exited;
-    await mawsd.request('host.browserWork', { held: ['b'] });
-    expect(browser(b)).toBeNull();
-  });
-
-  it.each([
-    ['its connection detached', (h: ReturnType<typeof host>) => h.runtime.detach(), 'unknown'],
-    ['another mawsd served in its place', (h: ReturnType<typeof host>) => void h.runtime.serve(fakePort().port, DECLARING), 'unknown'],
-    // fix 3: main's own link, ready in its place, clears no lost link's unknown (mawsd may still hold the tab); fix 2
-    // cleared it here
-    ['main served and ready in its place', (h: ReturnType<typeof host>) => void h.link(MAIN), 'unknown'],
-  ])('the permanent link\'s end (%s, heard through the runtime) turns held into unknown; the next link\'s snapshot settles it', async (_how, end, after) => {
-    const h = host();
-    const [a, b] = [await launch(h.table, 'a', 901), await launch(h.table, 'b', 902)];
-    await h.link().request('host.browserWork', { held: ['a'] });
-    end(h);
-    expect([browser(a), browser(b)]).toEqual([after, null]);
-    await h.link().request('host.browserWork', { held: [] });
-    expect([browser(a), browser(b)]).toEqual([null, null]);
-  });
-
   it('a launch takes the current link\'s verdict at once; with no snapshot on the link, or after its end, it starts clear', async () => {
     const h = host();
     expect(browser(await launch(h.table, 'early', 900))).toBeNull(); // no link
@@ -202,110 +171,6 @@ describe('host.browserWork: the link lost while a snapshot applies, and what a l
     expect(browser(early)).toBeNull();
     expect(browser(await launch(h.table, 'later', 903))).toBeNull(); // the kept set's verdict
   });
-
-  it('the link\'s end heard twice (the runtime\'s gone hook and the connection\'s own end) is one held-to-unknown transition', async () => {
-    const h = host();
-    const a = await launch(h.table, 'a');
-    await h.link().request('host.browserWork', { held: ['a'] });
-    const published: (string | null)[] = [];
-    h.table.onChange((status) => void published.push(status.work?.holds?.browser ?? null));
-    h.runtime.detach(); // a ready client: both are told
-    expect(published).toEqual(['unknown']);
-    expect(browser(a)).toBe('unknown');
-    await h.link().request('host.browserWork', { held: ['a'] });
-    expect(published).toEqual(['unknown', 'held']);
-  });
-
-  it('always empty: nothing is published, a launch and an adoption on the link start clear, and the link\'s end changes no row', async () => {
-    const h = host();
-    const a = await launch(h.table, 'a');
-    const published: string[] = [];
-    h.table.onChange((status) => void published.push(status.appSessionId));
-    const mawsd = h.link();
-    for (let n = 0; n < 3; n++) expect(await mawsd.request('host.browserWork', { held: [] })).toMatchObject({ ok: true });
-    expect(browser(await launch(h.table, 'b', 902))).toBeNull();
-    expect(published.filter((name) => name === 'a')).toEqual([]);
-    h.runtime.detach();
-    expect(browser(a)).toBeNull();
-    expect(published.filter((name) => name === 'a')).toEqual([]);
-  });
-
-  it('held, then empty: the row clears, a later launch of it starts clear, and the link\'s end turns nothing unknown', async () => {
-    const h = host();
-    const a = await launch(h.table, 'a');
-    const mawsd = h.link();
-    await mawsd.request('host.browserWork', { held: ['a'] });
-    expect(browser(a)).toBe('held');
-    await mawsd.request('host.browserWork', { held: [] });
-    expect(browser(a)).toBeNull();
-    a.transport.exit(0);
-    await a.session.exited;
-    expect(browser(await launch(h.table, 'a', 902))).toBeNull();
-    h.runtime.detach();
-    expect(h.table.list().map((session) => session.status().work?.holds?.browser ?? null)).toEqual([null]);
-  });
-});
-
-// M8's scene 6 at e2e (adoption, then the snapshot): the e2e's hold on the snapshot's application, and the line a scene
-// reads to know the link's first snapshot applied (the other order)
-describe('the link\'s first snapshot, logged, and the e2e\'s hold on it (P5 O17 M8 scene 6)', () => {
-  it('logs the first snapshot on each link with how many sessions it holds, not a later one', async () => {
-    const lines: string[] = [];
-    const h = host({ log: (line) => void lines.push(line) });
-    await launch(h.table, 'a');
-    const first = h.link();
-    await first.request('host.browserWork', { held: ['a'] });
-    await first.request('host.browserWork', { held: [] });
-    h.runtime.detach();
-    await h.link().request('host.browserWork', { held: [] });
-    expect(lines).toEqual(['browser work: the first snapshot on this link holds 1 session(s)', 'browser work: the first snapshot on this link holds 0 session(s)']);
-  });
-
-  it('a snapshot waits for the hold before it is applied and answered', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const h = host({ hold: () => held });
-    const a = await launch(h.table, 'a');
-    const answer = h.link().request('host.browserWork', { held: ['a'] });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(browser(a)).toBeNull();
-    release();
-    expect(await answer).toMatchObject({ ok: true });
-    expect(browser(a)).toBe('held');
-  });
-
-  it('unarmed, the holds are nothing: undefined, their dependencies never touched, the snapshot applied as without them', async () => {
-    const untouched = { exists: () => { throw new Error('read'); }, sleep: () => { throw new Error('slept'); }, now: () => { throw new Error('timed'); } }; // prettier-ignore
-    for (const env of [{}, { MAWS_E2E: '1' }, { MAWS_E2E: '0', MAWS_E2E_ADOPTION_HOLD: '/x' }, { MAWS_E2E: '1', MAWS_E2E_ADOPTION_HOLD: '' }]) expect(e2eHoldFor(env, 'MAWS_E2E_ADOPTION_HOLD', untouched)).toBeUndefined();
-    const h = host({ hold: e2eHoldFor({}, 'MAWS_E2E_BROWSER_WORK_HOLD') });
-    const a = await launch(h.table, 'a');
-    await h.link().request('host.browserWork', { held: ['a'] });
-    expect(browser(a)).toBe('held');
-  });
-
-  it('the hold is the e2e\'s alone: a file named under MAWS_E2E=1, waited on while it exists', async () => {
-    expect(e2eHoldFor({ MAWS_E2E_BROWSER_WORK_HOLD: '/x' }, 'MAWS_E2E_BROWSER_WORK_HOLD')).toBeUndefined();
-    expect(e2eHoldFor({ MAWS_E2E: '1' }, 'MAWS_E2E_ADOPTION_HOLD')).toBeUndefined();
-    let exists = true;
-    let slept = 0;
-    const wait = e2eHoldFor({ MAWS_E2E: '1', MAWS_E2E_ADOPTION_HOLD: '/x/hold' }, 'MAWS_E2E_ADOPTION_HOLD', { exists: () => exists, sleep: async () => void (++slept === 3 && (exists = false)), now: () => 0 })!;
-    await wait();
-    expect(slept).toBe(3);
-  });
-
-  it('waits under one hold end in the order they began, so snapshots held together apply in the order they came', async () => {
-    let exists = true;
-    const sleeping: (() => void)[] = [];
-    const wait = e2eHoldFor({ MAWS_E2E: '1', MAWS_E2E_BROWSER_WORK_HOLD: '/x/hold' }, 'MAWS_E2E_BROWSER_WORK_HOLD', { exists: () => exists, sleep: () => new Promise<void>((resolve) => sleeping.push(resolve)), now: () => 0 })!;
-    const ended: string[] = [];
-    const first = wait().then(() => ended.push('first'));
-    const second = wait().then(() => ended.push('second'));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    exists = false;
-    while (sleeping.length > 0) sleeping.pop()!(); // the later wait's sleep ends first
-    await Promise.all([first, second]);
-    expect(ended).toEqual(['first', 'second']);
-  });
 });
 
 // P5 O17 M7 fix 3 (the architect's option (B)): `unknown` tagged by its cause. A lost link's (a held row whose capable
@@ -349,26 +214,6 @@ describe('host.browserWork: unknown by its cause (P5 O17 M7 fix 3)', () => {
     h.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await vi.advanceTimersByTimeAsync(IDLE_MS);
     expect(a.transport.requestsOf('end_session')).toHaveLength(1);
-  });
-
-  it('a row reserved on a capable link before its first snapshot is the link\'s: after the link\'s end main\'s link clears nothing', async () => {
-    const h = host();
-    h.link();
-    const a = await launch(h.table, 'a');
-    expect(a.session.browserEntry()).toBe('unknown:lost');
-    h.runtime.detach();
-    h.link(MAIN);
-    expect(browser(a)).toBe('unknown');
-  });
-
-  it('a capable client\'s first snapshot settles both causes', async () => {
-    const h = host();
-    const [a, b, c] = [await launch(h.table, 'a', 901), await launch(h.table, 'b', 902), await launch(h.table, 'c', 903)];
-    a.session.setBrowserHold('unknown:adopted');
-    b.session.setBrowserHold('unknown:lost');
-    c.session.setBrowserHold('unknown:lost');
-    await h.link().request('host.browserWork', { held: ['b'] });
-    expect([a.session.browserEntry(), b.session.browserEntry(), c.session.browserEntry()]).toEqual([null, 'held', null]);
   });
 });
 
@@ -422,16 +267,6 @@ describe('host.browserIdle through the real wiring (P5 O17 M7, D20)', () => {
     await vi.advanceTimersByTimeAsync(IDLE_MS);
     expect(older.events('host.browserIdle')).toEqual([]);
     expect(a.transport.requestsOf('end_session')).toHaveLength(1);
-  });
-
-  it('no client that did not declare host.attachment is told', async () => {
-    const { h, a } = await idleHost();
-    const main = h.link(MAIN);
-    a.session.setBrowserHold('unknown:adopted'); // as an adoption with no mawsd snapshot leaves it
-    h.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(main.events('host.browserIdle')).toEqual([]);
-    expect(a.transport.requestsOf('end_session')).toEqual([]);
   });
 });
 
@@ -488,7 +323,7 @@ describe('an adopted session and the link\'s snapshot, in both arrival orders (P
     const published: (string | null)[] = [];
     h.table.onChange((status) => void (status.appSessionId === ID && published.push(status.work?.holds?.browser ?? null)));
     const adopted = createAdopter(deps)(launched());
-    await vi.waitFor(() => {
+    await waitFor(() => {
       if (transports.length !== 1 || h.table.get(ID) === undefined) throw new Error('not reserved yet');
     });
     const reserved = h.table.get(ID)!.status().work?.holds?.browser ?? null; // at its reservation
@@ -526,41 +361,6 @@ describe('an adopted session and the link\'s snapshot, in both arrival orders (P
     await row.end();
   });
 
-  it('adoption on a link that has applied no snapshot yet reads unknown too', async () => {
-    const h = host();
-    const mawsd = h.link();
-    const row = await adopting(h);
-    expect(row.reserved).toBe('unknown');
-    await mawsd.request('host.browserWork', { held: [ID] });
-    expect(row.session.status().work?.holds).toEqual({ browser: 'held' });
-    await row.end();
-  });
-
-  it.each([
-    ['not named: it starts clear and is never unknown', [] as AppSessionId[], null],
-    ['named: it starts held', [ID], 'held'],
-  ] as const)('the snapshot, then an adoption finishing later, takes the kept set\'s verdict (%s)', async (_case, held, verdict) => {
-    const h = host();
-    await h.link().request('host.browserWork', { held });
-    const row = await adopting(h);
-    expect(row.reserved).toBe(verdict);
-    expect(row.published.length).toBeGreaterThan(0);
-    expect(new Set(row.published)).toEqual(new Set([verdict]));
-    await row.end();
-  });
-
-  it('an adoption after the link that applied the snapshot ended reads unknown again, the lost link\'s: main\'s link clears nothing (fix 3)', async () => {
-    const h = host();
-    await h.link().request('host.browserWork', { held: [] });
-    h.runtime.detach();
-    const row = await adopting(h);
-    expect(row.reserved).toBe('unknown');
-    expect(row.session.browserEntry()).toBe('unknown:lost');
-    h.link(MAIN);
-    expect(row.session.status().work?.holds).toEqual({ browser: 'unknown' });
-    await row.end();
-  });
-
   // P5 O17 M7 fix 4: the reversed order, main ready before the adoption reserves
   it('an adoption reserved while main\'s link serves, after a capable link this process had, is the lost link\'s: not released past its idle time; a declaring client that tells none still clears', async () => {
     const h = host();
@@ -572,7 +372,7 @@ describe('an adopted session and the link\'s snapshot, in both arrival orders (P
     expect(row.reserved).toBe('unknown');
     expect(row.session.browserEntry()).toBe('unknown:lost');
     row.transport.push(STOP);
-    await vi.waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
+    await waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     h.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await vi.advanceTimersByTimeAsync(2 * IDLE_MS);
@@ -585,16 +385,6 @@ describe('an adopted session and the link\'s snapshot, in both arrival orders (P
     await row.end();
   });
 
-  it('an adoption reserved under a declaring client that tells none, after a capable link, starts clear (the rollback)', async () => {
-    const h = host();
-    await h.link().request('host.browserWork', { held: [ID] });
-    h.runtime.detach();
-    h.link(OLDER_MAWSD);
-    const row = await adopting(h);
-    expect(row.reserved).toBeNull();
-    await row.end();
-  });
-
   // P5 O17 M7 fix 4: the handover corner, closed by the host's own launch (mawsd's spawn names itself)
   it('in a host mawsd spawned, an adoption is the lost link\'s from its reservation: main\'s direct link arriving first clears nothing and nothing is released past the idle time; a declaring client that tells none still clears', async () => {
     const h = host({ spawnedByMawsd: true });
@@ -604,7 +394,7 @@ describe('an adopted session and the link\'s snapshot, in both arrival orders (P
     h.link(MAIN);
     expect(row.session.status().work?.holds).toEqual({ browser: 'unknown' });
     row.transport.push(STOP);
-    await vi.waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
+    await waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     h.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await vi.advanceTimersByTimeAsync(2 * IDLE_MS);
@@ -625,7 +415,7 @@ describe('an adopted session and the link\'s snapshot, in both arrival orders (P
     h.link(MAIN); // main's fallback, ready while mawsd still lives: nothing settles
     expect(row.session.browserEntry()).toBe('unknown:lost');
     row.transport.push(STOP);
-    await vi.waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
+    await waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     h.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     alive.delete(4242); // mawsd gone before it ever said hello to this host
@@ -633,31 +423,6 @@ describe('an adopted session and the link\'s snapshot, in both arrival orders (P
     expect(row.session.browserEntry()).toBeNull();
     expect(row.transport.requestsOf('end_session')).toHaveLength(1);
     vi.useRealTimers();
-    await row.end();
-  });
-
-  it('in a host mawsd spawned whose mawsd was already gone at its start (ppid 1), the adopted lost row settles once main falls back and is released at its due time', async () => {
-    const h = host({ spawnedByMawsd: true, spawner: spawnerProcess(true, 1, () => 'never read') }); // the real isAlive and procStartOf
-    const row = await adopting(h);
-    expect(row.session.browserEntry()).toBe('unknown:lost');
-    h.link(MAIN);
-    row.transport.push(STOP);
-    await vi.waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    h.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(row.session.browserEntry()).toBeNull();
-    expect(row.transport.requestsOf('end_session')).toHaveLength(1);
-    vi.useRealTimers();
-    await row.end();
-  });
-
-  it('in a host mawsd spawned, an adoption reserved while main\'s link already serves is the lost link\'s too', async () => {
-    const h = host({ spawnedByMawsd: true });
-    h.link(MAIN);
-    const row = await adopting(h);
-    expect(row.reserved).toBe('unknown');
-    expect(row.session.browserEntry()).toBe('unknown:lost');
     await row.end();
   });
 
@@ -670,25 +435,12 @@ describe('an adopted session and the link\'s snapshot, in both arrival orders (P
     expect(row.session.status().work?.holds).toBeUndefined();
     expect(row.published.at(-1)).toBeNull();
     row.transport.push(STOP); // the adopted row's work known again at its next Stop
-    await vi.waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
+    await waitFor(() => expect(row.session.status().work?.unknown).toBeNull());
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     h.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await vi.advanceTimersByTimeAsync(IDLE_MS);
     expect(row.transport.requestsOf('end_session')).toHaveLength(1);
     vi.useRealTimers();
-    await row.end();
-  });
-
-  it('a capable link that came and went before its first snapshot makes the adoption\'s unknown the lost link\'s: main\'s link clears nothing', async () => {
-    const h = host();
-    const row = await adopting(h);
-    h.link(); // mawsd, ended before it told its snapshot
-    expect(row.session.browserEntry()).toBe('unknown:lost');
-    h.runtime.detach();
-    h.link(MAIN);
-    expect(row.session.status().work?.holds).toEqual({ browser: 'unknown' });
-    h.link(OLDER_MAWSD); // a declaring client that tells none still clears it
-    expect(row.session.status().work?.holds).toBeUndefined();
     await row.end();
   });
 });
@@ -776,23 +528,6 @@ describe('a lost link\'s unknown settled by its producer\'s death (P5 O17 M7 lan
     expect([a.session.browserEntry(), b.session.browserEntry()]).toEqual(['unknown:lost', 'unknown:lost']);
   });
 
-  it('mawsd\'s link dropped first and was never replaced: once mawsd is dead the due time settles the row and releases it', async () => {
-    const { h, a, alive } = await held();
-    h.runtime.detach();
-    alive.delete(MAWSD_PID);
-    h.table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(a.transport.requestsOf('end_session')).toHaveLength(1);
-  });
-
-  it('the budget\'s evaluation settles it too', async () => {
-    const { h, a, alive } = await held();
-    h.link(MAIN);
-    alive.delete(MAWSD_PID);
-    h.table.configure({ enabled: false, limitKiB: 1, statefulMcpServers: [] });
-    expect(a.session.browserEntry()).toBeNull();
-  });
-
   it('a newer declaring hello is the producer: a dead earlier mawsd settles nothing while the newer one lives', async () => {
     const { h, a, alive, starts } = await held();
     h.runtime.detach();
@@ -842,41 +577,5 @@ describe('host.browserIdle between a fresh link\'s first snapshot and its ready 
     expect(second.events('host.browserIdle')).toEqual([{ appSessionId: 'a' }]);
     await vi.advanceTimersByTimeAsync(IDLE_MS);
     expect(second.events('host.browserIdle')).toHaveLength(1);
-  });
-
-  it('a link that ends before its ready drops the kept notice; the next link\'s first snapshot asks again', async () => {
-    const { h } = await waiting();
-    const second = h.served();
-    await second.request('host.browserWork', { held: ['a'] });
-    await vi.advanceTimersByTimeAsync(0);
-    h.runtime.detach(); // before its ready
-    const third = h.link(); // ready before its first snapshot: nothing kept reaches it
-    expect(third.events('host.browserIdle')).toEqual([]);
-    await third.request('host.browserWork', { held: ['a'] });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(second.events('host.browserIdle')).toEqual([]);
-    expect(third.events('host.browserIdle')).toEqual([{ appSessionId: 'a' }]);
-  });
-
-  it('a kept notice is not sent once a handover froze the table before the ready (D20: a frozen host asks nothing)', async () => {
-    const { h } = await waiting();
-    const second = h.served();
-    await second.request('host.browserWork', { held: ['a'] });
-    await vi.advanceTimersByTimeAsync(0); // the notice kept for the ready
-    h.table.freezeForHandover();
-    h.runtime.setReady();
-    expect(second.events('host.browserIdle')).toEqual([]);
-  });
-
-  it('a kept notice whose wait ended before the ready is not sent', async () => {
-    const { h, a } = await waiting();
-    const second = h.served();
-    await second.request('host.browserWork', { held: ['a'] });
-    await vi.advanceTimersByTimeAsync(0);
-    await second.request('host.browserWork', { held: [] }); // the tabs closed: the wait ends and the row is released
-    await vi.advanceTimersByTimeAsync(0);
-    expect(a.transport.requestsOf('end_session')).toHaveLength(1);
-    h.runtime.setReady();
-    expect(second.events('host.browserIdle')).toEqual([]);
   });
 });

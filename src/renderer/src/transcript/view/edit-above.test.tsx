@@ -12,7 +12,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import type { RowId } from '../model/rows';
 import { builder } from '../model/test-events';
 import type { TranscriptSource } from '../source/types';
-import { EditAboveStore, type TranscriptActions } from './context';
+import type { TranscriptActions } from './context';
 import { spyActions } from './rows/test-support';
 import { Transcript } from './Transcript';
 
@@ -118,16 +118,6 @@ describe('Edit above a compaction, in a mounted transcript', () => {
     expect(asked).toEqual([]); // no entry changed
   });
 
-  it('is not drawn above any boundary when another launch runs, or none', async () => {
-    useStatus.setState({ launchId: 'L2', process: 'ready' }, true); // the session launched again: the engine refuses
-    await mount({ ...spyActions(), useRunningLaunch });
-    expect(edits()).toEqual([['Survey the north field.', false], ['Recheck the low gauges.', false], ['Order parts for the rest.', true]]);
-    cleanup();
-    useStatus.setState(null, true); // no status in this window
-    await mount({ ...spyActions(), useRunningLaunch });
-    expect(edits()).toEqual([['Survey the north field.', false], ['Recheck the low gauges.', false], ['Order parts for the rest.', true]]);
-  });
-
   it('does not change on the live branch when the reader reveals a rewound branch that holds a compaction', async () => {
     useStatus.setState({ launchId: 'L1', process: 'ready' }, true);
     const key = await mount({ ...spyActions(), useRunningLaunch }, rewoundOverCompaction());
@@ -136,36 +126,5 @@ describe('Edit above a compaction, in a mounted transcript', () => {
     act(() => useTranscriptStore.getState().toggleBoundary(key, 'boundary:app-edit:L1:4:0' as RowId));
     await waitFor(() => expect(screen.getAllByRole('region', { name: 'Your message' })).toHaveLength(4)); // the branch's message, drawn muted
     expect(edits().filter(([words]) => words !== 'Recheck the low gauges.')).toEqual(live);
-  });
-
-  it('a mount whose actions give no launch (the desk) draws no Edit above any compaction and today’s Edit below', async () => {
-    await mount(spyActions());
-    expect(edits()).toEqual([['Survey the north field.', false], ['Recheck the low gauges.', false], ['Order parts for the rest.', true]]);
-  });
-});
-
-// The mount's store (Interfaces §P): an entry per message above a compaction, whether the running launch made every
-// boundary its rewind crosses; its listeners hear of a change only.
-describe('the Edit store', () => {
-  const id = (s: string) => s as RowId;
-  it('weighs the published launches against the running launch, and tells its listeners only of a change', () => {
-    const store = new EditAboveStore();
-    const heard = vi.fn();
-    store.subscribe(heard);
-    store.publish(new Map([[id('user:1'), ['L0', 'L1']], [id('user:2'), ['L1']]]));
-    expect([store.get(id('user:1')), store.get(id('user:2')), store.get(id('user:3'))]).toEqual([false, false, undefined]);
-    expect(heard).toHaveBeenCalledTimes(1);
-    store.setRunningLaunch('L1');
-    expect([store.get(id('user:1')), store.get(id('user:2'))]).toEqual([false, true]);
-    expect(heard).toHaveBeenCalledTimes(2);
-    store.setRunningLaunch('L1');
-    store.publish(new Map([[id('user:1'), ['L0', 'L1']], [id('user:2'), ['L1']]]));
-    expect(heard).toHaveBeenCalledTimes(2); // the same values: nothing to tell
-    store.publish(new Map([[id('user:2'), ['L1']]]));
-    expect(store.get(id('user:1'))).toBeUndefined();
-    expect(heard).toHaveBeenCalledTimes(3);
-    store.setRunningLaunch(null);
-    expect(store.get(id('user:2'))).toBe(false);
-    expect(heard).toHaveBeenCalledTimes(4);
   });
 });

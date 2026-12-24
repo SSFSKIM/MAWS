@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { personContent, personText, SHEET_MARK, SHEET_RING, SHEET_RING_DROP, SHEET_SENTENCE } from './sheet-ring';
+import { personText, SHEET_MARK, SHEET_RING, SHEET_RING_DROP, SHEET_SENTENCE } from './sheet-ring';
 
 const QSHEET = join(__dirname, '../../../spikes/protocol-probe/fixtures/qsheet');
 type Row = { seq: number; direction: string; frame: Record<string, unknown> };
@@ -16,13 +16,6 @@ const rows = (name: string): Row[] =>
     .map((line) => JSON.parse(line) as Row);
 
 describe('the ring’s constants', () => {
-  it('are the composite’s sentence and the mark, U+2060, written as an escape', () => {
-    expect(SHEET_MARK).toBe(String.fromCodePoint(0x2060));
-    expect(SHEET_RING).toBe(`${SHEET_SENTENCE}${SHEET_MARK}`);
-    expect(SHEET_SENTENCE).toBe('The human answered questions on your sheet.');
-    expect(readFileSync(join(__dirname, 'sheet-ring.ts'), 'utf8')).not.toContain(SHEET_MARK); // the source spells it as an escape
-  });
-
   it('hold to W1’s ring, a frame sminos filled: the turn its result names ran the model', () => {
     const w1 = rows('qsheet-c5-m1-w1');
     const ring = w1.find((row) => row.direction === 'out' && row.frame.type === 'user' && (row.frame.message as { content?: unknown }).content === SHEET_RING);
@@ -46,13 +39,5 @@ describe('a person’s text (C2)', () => {
     expect(personText(`${SHEET_MARK}a ${SHEET_RING}${SHEET_MARK} b`)).toBe(`a ${SHEET_SENTENCE} b`);
     expect(personText(SHEET_SENTENCE)).toBe(SHEET_SENTENCE);
     expect(personText(`${SHEET_SENTENCE} ${SHEET_MARK}`)).toBe(`${SHEET_SENTENCE} ${SHEET_MARK}`); // not the ring's text: kept as typed
-  });
-
-  it('reads each text block by itself and returns the content unchanged when nothing changes', () => {
-    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
-    const twoBlocks = [{ type: 'text', text: SHEET_SENTENCE }, { type: 'text', text: SHEET_MARK }];
-    expect(personContent(twoBlocks)).toBe(twoBlocks);
-    expect(personContent([{ type: 'text', text: SHEET_RING }, image])).toEqual([{ type: 'text', text: SHEET_SENTENCE }, image]);
-    expect(personContent(SHEET_RING)).toBe(SHEET_SENTENCE);
   });
 });

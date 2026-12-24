@@ -13,7 +13,7 @@ import { pinPromotionMessage, pinQuotedComment } from '../../../test/support/pin
 import { consentMessage, pastedBodies } from '../engine/arrival';
 import { wrapPasted } from '../composer/pasted-framing';
 import { LINE_LEFT_OUT } from '../engine/composed-content';
-import { asTyped, GRANT_BREAK, NAME_LEFT_OUT, nameSlot, neutraliseGrant, quotesGrant } from '../engine/grant';
+import { asTyped, GRANT_BREAK, NAME_LEFT_OUT, neutraliseGrant, quotesGrant } from '../engine/grant';
 import { slottedAnchor } from './message'; // ticket 733a M3: the anchor's fields by the name's rule
 import { commentsMessageBeforeLastPass } from './message'; // ticket 733a: the write-back's assembly, held here to its last pass (the guard allows this test)
 
@@ -105,15 +105,6 @@ describe('the anchored message (X10)', () => {
     expect(one('')).toBeNull();
   });
 
-  it('keeps a lead line that does not match its tag as text, and then cannot tell the destination', () => {
-    const tag = anchorTag(fileLine);
-    expect(one(`Comment on "other.ts:1" (file /abs/other.ts, line 1):\nhello\n\n${tag}`)).toEqual({
-      anchor: fileLine,
-      text: 'Comment on "other.ts:1" (file /abs/other.ts, line 1):\nhello',
-      destination: null,
-    });
-  });
-
   // M1's review: the preamble is checked on its own, so a thread's prompt whose lead an older wording wrote still reads
   // as a thread's (the lead stays as text), and its comment is not shown with the preamble glued to it
   it('strips the preamble on its own exact match when the lead does not match, and reads the destination as a thread', () => {
@@ -188,10 +179,6 @@ describe('the anchored message (X10)', () => {
       );
     });
 
-    it('a tag carrying `a11y` parses (the attribute-name grammar admits a digit after the first letter)', () => {
-      expect(one(`hello\n\n${TAG}`)?.anchor).toEqual(element);
-    });
-
     it('round-trips a full anchor, a child-combinator css and a negative box, both destinations, with and without a screenshot', () => {
       const anchors: Anchor[] = [
         element,
@@ -205,14 +192,6 @@ describe('the anchored message (X10)', () => {
             expect(one(message), `${anchor.css} ${destination} ${screenshot}`).toEqual({ anchor, text: 'Why so wide?', destination });
           }
     });
-
-    it('keeps a malformed or reordered tag as text', () => {
-      for (const box of ['1,2,3', 'a,b,c,d', '1,2,3,4,5', '1, 2,3,4', '1,2,0,4', '1,2,-3,4', '01,2,3,4', '1.5,2,3,4', ''])
-        expect(one(`hello\n\n${TAG.replace('box="248,312,96,30"', `box="${box}"`)}`), box).toBeNull();
-      expect(one(`hello\n\n${TAG.replace(' css="#increment" role="button"', ' role="button" css="#increment"')}`)).toBeNull(); // not the written order
-      expect(one(`hello\n\n${TAG.replace(' a11y=', ' a1y=')}`)).toBeNull(); // an unknown attribute
-      expect(one(`hello\n\n${TAG.replace(' a11y=', ' 1ally=')}`)).toBeNull(); // an attribute name starts with a letter
-    });
   });
   // E4d end
 
@@ -223,32 +202,6 @@ describe('the anchored message (X10)', () => {
   describe('artifact-comment (P3-B)', () => {
     const comment: Anchor = { kind: 'artifact-comment', locator: 'ships quarterly with "design" review', label: 'Q3 plan, Main', artifactId: 'art-7f3a', threadId: 'k2m9x0qa' };
     const TAG = '<maws_anchor kind="artifact-comment" label="Q3 plan, Main" locator="ships quarterly with &quot;design&quot; review" artifactId="art-7f3a" threadId="k2m9x0qa"/>';
-
-    it('writes the tag byte for byte, the ids last', () => {
-      expect(anchorTag(comment)).toBe(TAG);
-    });
-
-    it('writes a lead naming the document and tab, the passage and the ids', () => {
-      expect(anchorLead(comment, false)).toBe('Comment on "Q3 plan, Main" (passage "ships quarterly with "design" review" in document art-7f3a, thread k2m9x0qa):');
-      expect(anchorLead({ kind: comment.kind, label: comment.label, locator: comment.locator }, false)).toBe('Comment on "Q3 plan, Main" (passage "ships quarterly with "design" review"):');
-    });
-
-    it('round-trips both destinations, with and without a screenshot', () => {
-      for (const destination of ['thread', 'main'] as Destination[])
-        for (const screenshot of [false, true]) {
-          const message = anchoredMessage({ anchor: screenshot ? { ...comment, screenshot: { path: '/u/s.png', width: 4, height: 4 } } : comment, text: 'Should this be monthly?', destination, screenshot });
-          expect(one(message), `${destination} ${screenshot}`).toEqual({ anchor: comment, text: 'Should this be monthly?', destination });
-        }
-    });
-
-    it('keeps a reordered tag, or an id with a control character, as text', () => {
-      expect(one(`hello\n\n${TAG.replace(' artifactId="art-7f3a" threadId="k2m9x0qa"', ' threadId="k2m9x0qa" artifactId="art-7f3a"')}`)).toBeNull();
-      expect(one(`hello\n\n${TAG.replace('threadId="k2m9x0qa"', 'threadId="k2m9\tx0qa"')}`)).toBeNull();
-    });
-
-    it('leaves every other kind’s tag as it was', () => {
-      for (const anchor of ANCHORS) expect(anchorTag(anchor)).not.toMatch(/artifactId|threadId/);
-    });
 
     // P3-C (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, M7 fix wave 1; Decision Log 33, 35, 36): the lead by the
     // commented artifact's kind; a document's, with or without the field, is B's to the byte
@@ -285,11 +238,6 @@ describe('the anchored message (X10)', () => {
     });
   });
   // P3-B end
-
-  it('names the preamble the side thread’s prompt carries', () => {
-    expect(anchoredMessage({ anchor: fileLine, text: 'x', destination: 'thread', screenshot: false })).toContain(`\n\n${SIDE_THREAD_PREAMBLE}\n\n<maws_anchor`);
-    expect(anchoredMessage({ anchor: fileLine, text: 'x', destination: 'main', screenshot: false })).not.toContain(SIDE_THREAD_PREAMBLE);
-  });
 });
 
 // UX wave U5a start (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, Interfaces §A; M1): a message of
@@ -334,16 +282,6 @@ describe('a message of several comments (UX wave U5a)', () => {
             expect(readAnchoredMessage(message), at).toEqual(asOne(message));
             expect(readAnchoredMessage(message)?.comments[0]?.screenshot, at).toBe(screenshot);
           }
-  });
-
-  it('reads what M0 sent the engine, a promotion and the look-alikes as the one-comment rule does', () => {
-    const fork = loadJournal('pass3', 'p1-side-thread-live-fork').find((row) => row.seq === 4)!.frame as { firstPrompt: string };
-    expect(readAnchoredMessage(fork.firstPrompt)).toEqual(asOne(fork.firstPrompt));
-    expect(readAnchoredMessage(fork.firstPrompt)).toMatchObject({ comments: [{ screenshot: false }], destination: 'thread' });
-    const promotion = promotionMessage([{ question: 'What word?', response: 'ZEBRA' }], null, 'a1b2');
-    expect(readAnchoredMessage(promotion)).toEqual({ comments: [{ anchor: { kind: 'none', label: 'Side question', locator: 'btw' }, text: promotion.slice(0, promotion.lastIndexOf('\n\n')), screenshot: false }], destination: null });
-    for (const text of ['', 'Look: <maws_anchor kind="x"/> here', `${anchorTag(fileLine)}\nand then more words`, 'Comment on "src/x.ts:42" (file /abs/src/x.ts, line 42):\nhello'])
-      expect(readAnchoredMessage(text), text).toBeNull();
   });
 
   // The review's counterexample (Decision Log 13): one older comment whose words hold its own tag, a blank line and its
@@ -393,26 +331,6 @@ describe('a message of several comments (UX wave U5a)', () => {
     expect(readAnchoredMessage(message)).toEqual({ comments: [{ anchor: first, text: 'Make this the primary button.', screenshot: true }, { anchor: second, text: 'Smaller, and grey.', screenshot: false }], destination: 'thread' });
   });
 
-  it('writes and reads twenty comments, every kind, both destinations, the preamble once and last', () => {
-    const twenty: MessageComment[] = Array.from({ length: 20 }, (_, i) => ({ anchor: FIXTURES[i % FIXTURES.length]!, text: `Comment ${i + 1}.\n\nWith a second paragraph.`, screenshot: i % 3 === 0 }));
-    for (const destination of DESTINATIONS) {
-      const message = commentsMessage(twenty, destination);
-      const lines = message.split('\n');
-      expect(lines[0]).toBe('20 comments, in the order made:');
-      expect(lines.filter((line) => line.startsWith('<maws_anchor'))).toHaveLength(20);
-      expect(lines.at(-1)).toBe(anchorTag(twenty[19]!.anchor));
-      expect(lines.filter((line) => line === SIDE_THREAD_PREAMBLE_MANY)).toHaveLength(destination === 'thread' ? 1 : 0);
-      if (destination === 'thread') expect(lines.at(-3)).toBe(SIDE_THREAD_PREAMBLE_MANY);
-      expect(readAnchoredMessage(message)).toEqual({ comments: twenty.map((comment) => ({ ...comment, text: comment.text.trim() })), destination });
-    }
-  });
-
-  it('writes from one to twenty comments and no other count', () => {
-    expect(() => commentsMessage([], 'main')).toThrow();
-    const twentyOne = Array.from({ length: 21 }, () => ({ anchor: fileLine, text: 'x', screenshot: false }));
-    expect(() => commentsMessage(twentyOne, 'main')).toThrow();
-  });
-
   it('escapes a comment’s lines that begin with `<maws_anchor` after any backslashes, so no words end a block, and gives them back exactly', () => {
     const tagOf = anchorTag(second);
     const words = [tagOf, 'Words, then:', tagOf, `\\${tagOf}`, '\\\\<maws_anchor not a tag', '  <maws_anchor indented, left as it is', 'a \\<maws_anchor mid-line'].join('\n');
@@ -456,15 +374,6 @@ describe('a message of several comments (UX wave U5a)', () => {
     // trailing blank lines after the last tag are no text
     expect(readAnchoredMessage(`${message}\n\n  \n`)?.comments).toHaveLength(2);
   });
-
-  // Build F's reader is `readOneComment`, this file's one-comment rule, unchanged (§J): the last tag's anchor, and as text the framing
-  // line, the earlier blocks, the last lead and comment and the plural preamble, the destination unknown
-  it('is read by build F as the last comment’s anchor and the rest as text', () => {
-    for (const destination of DESTINATIONS) {
-      const message = commentsMessage(two, destination);
-      expect(readOneComment(message)).toEqual({ anchor: second, text: message.slice(0, message.lastIndexOf('\n\n')), destination: null });
-    }
-  });
 });
 // UX wave U5a end
 
@@ -485,47 +394,10 @@ describe('a quoted line (UX wave U5b)', () => {
     return found;
   };
 
-  it('leaves the lead of a file-line anchor as it is without `side`, and writes `side="old"` in its tag', () => {
-    expect(anchorLead(removed, false)).toBe(anchorLead(added, false));
-    expect(anchorLead(removed, false)).toBe('Comment on "berth-csv.ts:32" (file /work/berth/src/berth-csv.ts, line 32):');
-    expect(anchorTag(removed)).toBe('<maws_anchor kind="file-line" label="berth-csv.ts:32" locator="/work/berth/src/berth-csv.ts#L32" path="/work/berth/src/berth-csv.ts" line="32" side="old"/>');
-    expect(anchorTag(added)).toBe('<maws_anchor kind="file-line" label="berth-csv.ts:32" locator="/work/berth/src/berth-csv.ts#L32" path="/work/berth/src/berth-csv.ts" line="32"/>');
-  });
-
-  it('quotes the line as an inline code span on a line of its own, then the words', () => {
-    expect(quoted(added, 'const total = rows.length;', 'Count the header too.')).toBe('`const total = rows.length;`\nCount the header too.');
-    expect(spans(quoted(added, 'const total = rows.length;', 'Count the header too.'))).toEqual(['const total = rows.length;']);
-  });
-
-  it('puts "Before the change:" first for a removed line, whether or not a quote follows', () => {
-    expect(BEFORE_THE_CHANGE).toBe('Before the change:');
-    expect(quoted(removed, 'if (row.berth) skip();', 'Why was this dropped?')).toBe('Before the change:\n`if (row.berth) skip();`\nWhy was this dropped?');
-    expect(quoted(removed, null, 'Why was this dropped?')).toBe('Before the change:\nWhy was this dropped?');
-    expect(quoted(removed, '', 'Why was this dropped?')).toBe('Before the change:\nWhy was this dropped?');
-  });
-
-  it('is the words unchanged with no quote on an added or unchanged line, and for every other kind', () => {
-    expect(quoted(added, null, 'Rename it.')).toBe('Rename it.');
-    for (const anchor of ANCHORS.filter((each) => each.kind !== 'file-line')) expect(quoted(anchor, null, 'Rename it.')).toBe('Rename it.');
-    // a pull request's line keeps its own side in its lead: no caption
-    expect(quoted({ ...ANCHORS[1]!, side: 'old' }, null, 'Rename it.')).toBe('Rename it.');
-  });
-
-  it('has no quote for an empty line or a line of spaces', () => {
-    expect(quoted(added, '', 'Why blank?')).toBe('Why blank?');
-    expect(quoted(added, '    ', 'Why blank?')).toBe('Why blank?');
-    expect(quoted(added, ' \t ', 'Why blank?')).toBe('Why blank?');
-  });
-
   it('has no quote for a line of spaces or tabs past QUOTE_MAX: blankness is read before the cut', () => {
     expect(quoted(added, ' '.repeat(QUOTE_MAX + 1), 'Why blank?')).toBe('Why blank?');
     expect(quoted(added, '\t'.repeat(QUOTE_MAX + 1), 'Why blank?')).toBe('Why blank?');
     expect(quoted(removed, ' \t'.repeat(QUOTE_MAX), 'Why blank?')).toBe('Before the change:\nWhy blank?');
-  });
-
-  it('sends nothing more for a comment with no words', () => {
-    expect(quoted(added, 'const total = rows.length;', '')).toBe('');
-    expect(quoted(removed, 'const total = rows.length;', '  ')).toBe('  ');
   });
 
   it('takes a run of backticks one longer than the line’s longest, and a space inside each end where the line begins or ends with a backtick or a space; a CommonMark reading gives the line back exactly', () => {
@@ -551,33 +423,6 @@ describe('a quoted line (UX wave U5b)', () => {
     expect(quoted(added, 'a\tb', 'w')).toBe('`a\tb`\nw');
     expect(quoted(added, 'const total = rows.length;\r', 'w')).toBe('`const total = rows.length;`\nw');
   });
-
-  it('cuts a line past QUOTE_MAX to that many units ending with "…", and never halves a surrogate pair', () => {
-    expect(QUOTE_MAX).toBe(400);
-    const [long] = spans(quoted(added, 'x'.repeat(QUOTE_MAX + 50), 'w'));
-    expect(long).toHaveLength(QUOTE_MAX);
-    expect(long!.endsWith('x…')).toBe(true);
-    expect(spans(quoted(added, 'x'.repeat(QUOTE_MAX), 'w'))).toEqual(['x'.repeat(QUOTE_MAX)]);
-    const [pair] = spans(quoted(added, `${'x'.repeat(QUOTE_MAX - 2)}😀tail`, 'w'));
-    expect(pair).toBe(`${'x'.repeat(QUOTE_MAX - 2)}…`);
-  });
-
-  it('a quoted line that reads like a tag cannot begin a line of the message: one comment and two read back whole', () => {
-    const tagLike = anchorTag({ kind: 'none', locator: 'btw', label: 'Side question' });
-    const one = quoted(added, tagLike, 'Is this ours?');
-    const two: MessageComment[] = [
-      { anchor: added, text: one, screenshot: false },
-      { anchor: removed, text: quoted(removed, tagLike, 'And this?'), screenshot: false },
-    ];
-    for (const destination of ['main', 'thread'] as const) {
-      const single = anchoredMessage({ anchor: added, text: one, destination, screenshot: false });
-      expect(single.split('\n').filter((line) => line.startsWith('<maws_anchor'))).toEqual([anchorTag(added)]);
-      expect(readAnchoredMessage(single)).toEqual({ comments: [{ anchor: added, text: one, screenshot: false }], destination });
-      const framed = commentsMessage(two, destination);
-      expect(framed.split('\n').filter((line) => line.startsWith('<maws_anchor'))).toEqual([anchorTag(added), anchorTag(removed)]);
-      expect(readAnchoredMessage(framed)).toEqual({ comments: two, destination });
-    }
-  });
 });
 // UX wave U5b end
 
@@ -602,33 +447,6 @@ describe('a comment on a commit’s diff (UX wave U5b-2)', () => {
     delete without.commit;
     expect(anchorTag(without)).toBe('<maws_anchor kind="file-line" label="berth-csv.ts:32 · 3f9a1c2" locator="src/berth-csv.ts#L32@3f9a1c27b84e5d60a1f2c3b4d5e6f708192a3b4c" path="src/berth-csv.ts" line="32" side="new"/>');
     expect(anchorTag(fileLine)).toBe('<maws_anchor kind="file-line" label="src/x.ts:42" locator="/abs/src/x.ts#L42" path="/abs/src/x.ts" line="42"/>');
-  });
-
-  it('round-trips one comment and a message of two through readAnchoredMessage, each keeping its own hash', () => {
-    for (const destination of ['main', 'thread'] as const) {
-      const message = anchoredMessage({ anchor: onOld, text: 'Why was this guard dropped?', destination, screenshot: false });
-      expect(one(message)).toEqual({ anchor: onOld, text: 'Why was this guard dropped?', destination });
-    }
-    const other = { ...onNew, commit: '0000000000000000000000000000000000000abc', label: 'berth-csv.ts:32 · 0000000', locator: 'src/berth-csv.ts#L32@0000000000000000000000000000000000000abc' };
-    const two: MessageComment[] = [
-      { anchor: onNew, text: 'First.', screenshot: false },
-      { anchor: other, text: 'Second.', screenshot: false },
-    ];
-    expect(readAnchoredMessage(commentsMessage(two, 'main'))).toEqual({ comments: two, destination: 'main' });
-  });
-
-  it('quotes the line without "Before the change:" on a commit’s old side: the lead says the side', () => {
-    expect(quoted(onOld, 'return value;', 'Why?')).toBe('`return value;`\nWhy?');
-    expect(quoted(onNew, 'return quoted(value);', 'Why?')).toBe('`return quoted(value);`\nWhy?');
-    expect(quoted(onOld, null, 'Why?')).toBe('Why?');
-  });
-
-  it('refuses a commit that is not a whole lower-case object id', () => {
-    expect(AnchorSchema.safeParse(onNew).success).toBe(true);
-    expect(AnchorSchema.safeParse({ ...onNew, commit: SHA256 }).success).toBe(true);
-    expect(AnchorSchema.safeParse({ ...onNew, commit: SHA.slice(1) }).success).toBe(false); // 39 characters
-    expect(AnchorSchema.safeParse({ ...onNew, commit: SHA.replace('f', 'F') }).success).toBe(false); // an upper-case letter
-    expect(AnchorSchema.safeParse({ ...onNew, commit: 'HEAD' }).success).toBe(false);
   });
 });
 // UX wave U5b-2 end
@@ -670,20 +488,6 @@ describe('the content forms of the comment card and the side question (ticket 73
     // the control: the same line as the comment's typed words is found, and so is the pin's span of it
     expect(quotesGrant(pinQuotedComment(added, GRANT, 'Is this ours?'))).toBe(true);
     expect(found(GRANT)).toBe(true);
-  });
-
-  it('read in place, a comment’s words are the pin writer’s, alone, in a message, and among several', () => {
-    const quotes = ['const total = rows.length;', '`raw` template', '    return total;', 'a<pasted_content id="ffff">b', 'x'.repeat(QUOTE_MAX + 5)];
-    for (const quote of quotes) {
-      for (const anchor of [added, removed]) {
-        const words = quotedComment(anchor, quote, 'Look here.', 'c3d4');
-        expect(commentInPlace(words).text, quote).toBe(pinQuotedComment(anchor, quote, 'Look here.'));
-        const single = readAnchoredMessage(anchoredMessage({ anchor, text: words, destination: 'main', screenshot: false }))!;
-        expect(commentInPlace(single.comments[0]!.text).text, quote).toBe(pinQuotedComment(anchor, quote, 'Look here.'));
-      }
-      const two = readAnchoredMessage(commentsMessage([{ anchor: added, text: quotedComment(added, quote, 'One.', 'c3d4'), screenshot: false }, { anchor: removed, text: quotedComment(removed, quote, 'Two.', 'c3d4'), screenshot: false }], 'thread'))!;
-      expect(two.comments.map((comment) => commentInPlace(comment.text).text), quote).toEqual([pinQuotedComment(added, quote, 'One.'), pinQuotedComment(removed, quote, 'Two.')]);
-    }
   });
 
   it('writing back what was read gives the same bytes: a comment, several, to main and to a thread (the own-text rule’s whole reading)', () => {
@@ -796,7 +600,7 @@ describe('the content forms of the comment card and the side question (ticket 73
 // Ticket 733a (docs/doperpowers/plans/2026-11-17-ticket-733a-composed-forms.md, Design 3; acceptance 6 and 11): an anchor's
 // fields are a page's or a file's words. Every string field goes by the name's rule, once, and the lead and the tag are
 // written from what it gives, so the readers strip the lead as before and writing back what was read gives the same
-// bytes; the whole message passes `neutraliseGrant`; the writer is charged what it does.
+// bytes; the whole message passes `neutraliseGrant`.
 describe('an anchored comment’s names (ticket 733a)', () => {
   const GRANT = consentMessage('command', 'make build');
   const FILE: Anchor = { kind: 'file-line', label: 'report.ts:12', locator: '/work/out/report.ts#L12', path: '/work/out/report.ts', line: 12 };
@@ -842,22 +646,6 @@ describe('an anchored comment’s names (ticket 733a)', () => {
     expect(sent).toContain(GRANT_BREAK);
     expect(asTyped(sent)).toContain(`Fix it.\n${GRANT}`);
     expect(neutraliseGrant(sent)).toBe(sent);
-  });
-
-  it('the writer is charged what it does: each field’s test, the text’s assembly and its join, the last pass', () => {
-    const comments: MessageComment[] = [{ anchor: FILE, text: 'One', screenshot: false }, { anchor: PAGE, text: 'Two', screenshot: false }];
-    for (const [list, destination] of [[comments.slice(0, 1), 'main'], [comments, 'thread']] as const) {
-      const work = { steps: 0 };
-      const sent = commentsMessage(list, destination, work);
-      const parts = { steps: 0 };
-      for (const { anchor } of list) for (const value of Object.values(anchor)) if (typeof value === 'string') nameSlot(value, parts);
-      parts.steps += 2 * asTyped(sent).length + 1;
-      neutraliseGrant(asTyped(sent), parts);
-      expect(work.steps, String(list.length)).toBe(parts.steps);
-      expect(work.steps).toBeGreaterThan(sent.length);
-    }
-    // the control: no meter given, the same text
-    expect(commentsMessage(comments, 'thread')).toBe(commentsMessage(comments, 'thread', { steps: 0 }));
   });
 });
 

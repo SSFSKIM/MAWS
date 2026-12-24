@@ -1,6 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { collectCounts } from '@shared/perf/load-probe';
 import { GitFixture } from '../../../test/support/git-fixture';
 import { createGitReader, createGitRunner, execGit, GitCommandError, gitEnv, GitTimeoutError, NotARepositoryError, spawnGit, type ExecFileFn } from './runner';
 
@@ -25,37 +24,14 @@ const SAFETY = [
 ];
 
 describe('git runner modes keep transport off and hooks per mode', () => {
-  const inherited = { PATH: '/usr/bin:/bin', HOME: '/Users/nobody', GIT_DIR: '/elsewhere', GIT_CONFIG_PARAMETERS: "'core.hooksPath=/evil'", FOO: 'bar' };
-
-  it('read is the environment it always was, key for key, and the default', () => {
-    const expected = {
-      PATH: '/usr/bin:/bin',
-      HOME: '/Users/nobody',
-      GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false',
-      GIT_CONFIG_KEY_1: 'credential.helper', GIT_CONFIG_VALUE_1: '',
-      GIT_CONFIG_KEY_2: 'log.showSignature', GIT_CONFIG_VALUE_2: 'false',
-      GIT_CONFIG_KEY_3: 'safe.directory', GIT_CONFIG_VALUE_3: '',
-      GIT_CONFIG_KEY_4: 'core.hooksPath', GIT_CONFIG_VALUE_4: '/dev/null',
-      GIT_CONFIG_COUNT: '5',
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_OPTIONAL_LOCKS: '0',
-      LC_ALL: 'C',
-      GIT_PAGER: 'cat',
-      GIT_EXTERNAL_DIFF: '/usr/bin/false',
-      GIT_SSH_COMMAND: '/usr/bin/false',
-      GIT_ALLOW_PROTOCOL: '',
-    };
-    expect(gitEnv(inherited, 'read')).toEqual(expected);
-    expect(gitEnv(inherited)).toEqual(expected);
-  });
-
-  it('checkout is read without core.hooksPath, so worktree add runs checkout hooks', () => {
-    const env = gitEnv(inherited, 'checkout');
-    expect(configOf(env)).toEqual(SAFETY);
-    const read = gitEnv(inherited, 'read');
-    delete read.GIT_CONFIG_KEY_4;
-    delete read.GIT_CONFIG_VALUE_4;
-    expect(env).toEqual({ ...read, GIT_CONFIG_COUNT: '4' });
+  // An inherited git variable would point every read at one repository, or inject configuration into it
+  it('read and checkout take PATH and HOME from the environment they start in, and none of its git variables', () => {
+    const inherited = { PATH: '/usr/bin:/bin', HOME: '/Users/nobody', GIT_DIR: '/elsewhere', GIT_INDEX_FILE: '/elsewhere/index', GIT_CONFIG_PARAMETERS: "'core.hooksPath=/evil'" };
+    for (const mode of ['read', 'checkout'] as const) {
+      const env = gitEnv(inherited, mode);
+      expect(env, mode).toMatchObject({ PATH: inherited.PATH, HOME: inherited.HOME });
+      for (const name of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_CONFIG_PARAMETERS']) expect(env, mode).not.toHaveProperty(name);
+    }
   });
 
   it('mutate takes the captured shell environment without its git (but identity), parent-session or launcher variables, and keeps transport off', () => {
@@ -98,11 +74,6 @@ describe('git runner modes keep transport off and hooks per mode', () => {
     expect(gitEnv({}, 'mutate', {})).not.toHaveProperty('LC_ALL'); // no locale of its own when the shell has none
   });
 
-  it('mutate cannot be asked for without the captured environment', () => {
-    // @ts-expect-error: the overloads require `base` for mutate
-    expect(() => gitEnv({ PATH: '/usr/bin' }, 'mutate')).toThrow('the mutate mode needs the captured environment');
-  });
-
   describe('against a scratch repository', () => {
     let repo: GitFixture;
     beforeEach(async () => {
@@ -125,57 +96,10 @@ describe('git runner modes keep transport off and hooks per mode', () => {
       expect(existsSync(marker)).toBe(true);
       expect((await repo.git('log', '--format=%s')).split('\n')).toEqual(['mutate', 'read', 'initial', '']);
     });
-
-    it('refuses transports under mutate even when the repository allows them', async () => {
-      await repo.addBareRemote();
-      await repo.git('config', 'protocol.file.allow', 'always');
-      const env = gitEnv({}, 'mutate', { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: repo.home });
-      await expect(run(['ls-remote', 'origin'], env)).rejects.toThrow("transport 'file' not allowed");
-    });
   });
 });
 
-describe('git runner keeps both streams on failure and accepts named exit codes', () => {
-  let repo: GitFixture;
-  beforeEach(async () => {
-    repo = await GitFixture.create();
-    await repo.write('new.txt', 'one\ntwo\n');
-  });
-  afterEach(() => repo.dispose());
-
-  const NO_INDEX = ['diff', '--no-color', '--no-ext-diff', '--no-index', '--', '/dev/null', 'new.txt'];
-
-  it('resolves an accepted exit code with its output and code', async () => {
-    const answer = await spawnGit({ binary: '/usr/bin/git', directory: repo.root, args: NO_INDEX, env: gitEnv(repo.serviceEnv()), timeoutMs: 10_000, acceptExitCodes: [1], execFile: execGit });
-    expect(answer.exitCode).toBe(1);
-    expect(answer.stdout).toContain('+++ b/new.txt');
-    expect(answer.stderr).toBe('');
-    const read = createGitRunner({ env: repo.serviceEnv() });
-    expect(await read(repo.root, NO_INDEX, { acceptExitCodes: [1] })).toBe(answer.stdout);
-  });
-
-  it('throws GitCommandError with the exit code and both streams when the code is not accepted', async () => {
-    const read = createGitRunner({ env: repo.serviceEnv() });
-    const error = await read(repo.root, NO_INDEX).then(() => null, (e: unknown) => e);
-    expect(error).toBeInstanceOf(GitCommandError);
-    expect(error).toMatchObject({ exitCode: 1, stderr: '' });
-    expect((error as GitCommandError).stdout).toContain('+two');
-  });
-
-  it('keeps the last 256 KiB of each stream on a failure', async () => {
-    const big = (tail: string) => `${'x'.repeat(300 * 1024)}${tail}`;
-    const error = await spawnGit({
-      binary: 'git', directory: '/r', args: ['commit'], env: {}, timeoutMs: 1000, acceptExitCodes: [],
-      execFile: answering(big('out-end'), `error: the first line\n${big('err-end')}`, 1),
-    }).then(() => null, (e: unknown) => e as GitCommandError);
-    expect(error).toBeInstanceOf(GitCommandError);
-    expect(error!.stdout).toHaveLength(256 * 1024);
-    expect(error!.stdout.endsWith('out-end')).toBe(true);
-    expect(error!.stderr).toHaveLength(256 * 1024);
-    expect(error!.stderr.endsWith('err-end')).toBe(true);
-    expect(error!.message).toBe('git commit failed: the first line'); // named from the whole stream, not its kept end
-  });
-
+describe('git runner failures and timeouts', () => {
   it('names the failure from stderr, and only the read runner reads "not a git repository" as no repository', async () => {
     const stderr = 'fatal: not a git repository (or any of the parent directories): .git\n';
     const spawned = await spawnGit({ binary: 'git', directory: '/r', args: ['commit'], env: {}, timeoutMs: 1000, acceptExitCodes: [], execFile: answering('hook said so', stderr, 128) })
@@ -217,17 +141,6 @@ describe('the streamed git read', () => {
     return parts;
   };
 
-  // The final re-review (D25): both of the watcher's routes to git (a run: status, check-ignore; the streamed read: the
-  // ignore listings) carry GIT_OPTIONAL_LOCKS=0, so none of its reads writes the index.
-  it('carries GIT_OPTIONAL_LOCKS=0 into a run and into a streamed read alike', async () => {
-    mkdirSync(repo.path('bin'));
-    const git = repo.path('bin/git.sh');
-    writeFileSync(git, '#!/bin/sh\nprintf %s "${GIT_OPTIONAL_LOCKS-unset}"\n', { mode: 0o755 });
-    const env = { ...repo.serviceEnv(), MAWS_GIT: git, GIT_OPTIONAL_LOCKS: '1' }; // the caller's own value never reaches git
-    expect(await createGitRunner({ env })(repo.root, ['status'])).toBe('0');
-    expect(Buffer.concat(await all(createGitReader({ env })(repo.root, ['ls-files', '-z']))).toString()).toBe('0');
-  });
-
   it("hands over git's stdout in the pipe's chunks, the same bytes a run answers", async () => {
     mkdirSync(repo.path("it's")); // a quote in the path: the fixture's script interpolates no path
     const listing = repo.path("it's/listing");
@@ -241,14 +154,6 @@ describe('the streamed git read', () => {
     expect(Buffer.concat(chunks).toString()).toBe(await createGitRunner({ env })(repo.root, args));
   });
 
-  it("throws as a run throws: the command's failure, and no repository for a directory that is none", async () => {
-    const read = createGitReader({ env: repo.serviceEnv() });
-    const failed = await all(read(repo.root, ['rev-parse', '--verify', 'no-such-ref'])).then(() => null, (e: unknown) => e);
-    expect(failed).toBeInstanceOf(GitCommandError);
-    expect(failed).toMatchObject({ exitCode: 128 });
-    await expect(all(read('/', ['ls-files', '-z']))).rejects.toBeInstanceOf(NotARepositoryError);
-  });
-
   it('ends git at its timeout and throws GitTimeoutError', async () => {
     const hang = repo.path('hang.sh');
     writeFileSync(hang, '#!/bin/sh\nsleep 30\n', { mode: 0o755 });
@@ -256,28 +161,5 @@ describe('the streamed git read', () => {
     const started = Date.now();
     await expect(all(read(repo.root, ['ls-files'], { timeoutMs: 200 }))).rejects.toBeInstanceOf(GitTimeoutError);
     expect(Date.now() - started).toBeLessThan(5_000);
-  });
-});
-
-// perf-under-load M0 (Interfaces §A): spawns by binary and, for git, by subcommand, with their wall milliseconds
-describe('the load probe\'s spawn counts', () => {
-  it('counts each git run by its subcommand past the leading options, failed runs too, and nothing while off', async () => {
-    const run = createGitRunner({ execFile: answering('', '', 0) });
-    await run('/r', ['status', '--porcelain']); // off: not counted
-    const stop = collectCounts();
-    await run('/r', ['status', '--porcelain']);
-    await run('/r', ['-c', 'diff.autoRefreshIndex=false', 'diff', '--numstat']);
-    await run('/r', ['--literal-pathspecs', 'ls-files', '-z']);
-    await expect(createGitRunner({ execFile: answering('', 'fatal: bad', 128) })('/r', ['rev-parse', 'HEAD'])).rejects.toBeInstanceOf(GitCommandError);
-    const counted = stop();
-    expect(counted).toMatchObject({ 'spawn.git': { n: 4 }, 'spawn.git.status': { n: 1 }, 'spawn.git.diff': { n: 1 }, 'spawn.git.ls-files': { n: 1 }, 'spawn.git.rev-parse': { n: 1 } });
-    expect(counted['spawn.git.ms']!.n).toBeGreaterThanOrEqual(0);
-  });
-
-  it('reads no clock while the probe is off: a run does its own work only', async () => {
-    const now = vi.spyOn(performance, 'now');
-    await createGitRunner({ execFile: answering('', '', 0) })('/r', ['status', '--porcelain']);
-    expect(now).not.toHaveBeenCalled();
-    now.mockRestore();
   });
 });

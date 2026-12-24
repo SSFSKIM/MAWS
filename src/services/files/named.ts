@@ -36,16 +36,16 @@ import { machineHome } from '@shared/machine/machine-home';
 import { confirmOpened, NO_LINK, OPENS_CONFIRMED, walk, WALKED } from '../fs/no-link';
 
 export const NAMED_SCAN_BYTES = 1024 ** 3; // read back from the transcript's end, at most: completeness, not cost
-export const NAMED_CHUNK_BYTES = 1024 * 1024; // one read
-export const NAMED_ROW_BYTES = 4 * 1024 * 1024; // a longer line is passed over, its bytes not kept
-export const NAMED_CACHE_ENTRIES = 256;
+const NAMED_CHUNK_BYTES = 1024 * 1024; // one read
+const NAMED_ROW_BYTES = 4 * 1024 * 1024; // a longer line is passed over, its bytes not kept
+const NAMED_CACHE_ENTRIES = 256;
 export const NAMED_WAITING_MAX = 8; // distinct jobs waiting behind the running one
 export const NAMED_WAIT_MS = 8_000; // a waiter's patience, inside a host request's ten seconds
 export const NAMED_FINGERPRINT_BYTES = 4096; // as the engine host's search (`fingerprint`, src/engine-host/fs/search-text.ts)
-export const NAMED_PENDING_MAX = 256; // results waiting for their calls in one search; an older one past it is not waited for
+const NAMED_PENDING_MAX = 256; // results waiting for their calls in one search; an older one past it is not waited for
 export const NAMED_PATH_MAX = 4096; // bytes of an asked path at most (the largest PATH_MAX of the platforms); a longer one is not named
-export const NAMED_CLAIM_STEPS = 64; // steps of the rule on one row between two turns of the event loop (the branch review's finding 2)
-export const NAMED_AGENT_DIRS_MAX = 4096; // U6b-4c: directories read to find one agent's file; past it, not named
+const NAMED_CLAIM_STEPS = 64; // steps of the rule on one row between two turns of the event loop (the branch review's finding 2)
+const NAMED_AGENT_DIRS_MAX = 4096; // U6b-4c: directories read to find one agent's file; past it, not named
 // U6b-4c: where a subagent's file is, as the engine host's walk reads it (src/engine-host/fs/subagents.ts: `MAX_DEPTH`
 // and `AGENT_TRANSCRIPT`): `agent-<agentId>.jsonl` in `<session>/subagents/` or up to three directories below it (a
 // workflow run's are under `subagents/workflows/<runId>/`). A suite holds the two readings together.

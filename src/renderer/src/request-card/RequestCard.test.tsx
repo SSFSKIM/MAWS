@@ -495,6 +495,8 @@ describe('request card placements and delivery states', () => {
   it('Skip leaves a question out of the reply; skipping the last sends the rest, and skipping every one sends none', async () => {
     const first = mount(question, 'inline');
     const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: 'Other…' }));
+    await user.type(screen.getByRole('textbox', { name: 'Other answer to Which color do you prefer?' }), 'Teal'); // thought better of
     await user.click(screen.getByRole('button', { name: 'Skip' }));
     expect(screen.getByText('2 of 2')).toBeTruthy();
     await user.click(screen.getByRole('checkbox', { name: 'Apple' }));

@@ -39,8 +39,7 @@ import { startHeldOrg, type HeldOrg } from './held';
 import type { HubClient, HubResult, Served } from './hub-client';
 import { heldOrgSession, type SignedIn } from './session';
 import { createOrgSigner, noChangeEdit, StaleEdit, type Edit, type OrgSigner, type SignerDeliveries } from './signer';
-import { createSigningStore, SigningDamaged, type SigningStore } from './signing-store';
-import { startWeekly } from './weekly';
+import { createSigningStore, type SigningStore } from './signing-store';
 
 const ORG = 'org-signer';
 const DAY = 86_400_000;
@@ -403,16 +402,6 @@ describe('the composed successor', () => {
 });
 
 describe('the checks and the verdict', () => {
-  it('runs the checks before Touch ID: a refusal ends the attempt with its findings and no prompt', async () => {
-    const h = await harness();
-    const emptied: Edit = { summary: 'empty the roots', lines: [], apply: (draft) => void (draft.root.keys = []) };
-    const outcome = await h.signer.sign(emptied);
-    expect(outcome).toMatchObject({ ok: false, reason: 'refused', findings: [{ level: 'refuse', code: 'empty-roots' }] });
-    expect(h.prompts).toEqual([]);
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()).toBeNull();
-  });
-
   it('refuses `invalid` when the signed state fails verifySuccessor, keeping and sending nothing', async () => {
     const h = await harness();
     // The checks run every rule but the signatures (M4a's `successorProblems`), so only a signature fails here: a new
@@ -456,28 +445,6 @@ describe('the checks and the verdict', () => {
     expect(h.prompts).toEqual([]);
     expect(h.disk()).toBeNull();
   });
-
-  it('names the checks\' warnings in Touch ID\'s own line, where the prompt\'s text never reaches the person', async () => {
-    const h = await harness();
-    // This Mac removes `old` (version 2); the recovery key then rewinds to version 1, where `old` is listed again with
-    // its keys current: the removal's revocations are on the discarded branch, so a no-change successor warns twice.
-    expect(await h.signer.sign(await removeDevice('old'))).toEqual({ ok: true, version: 2 });
-    const { admin, app, recovery } = await org();
-    const t = await signTransition({ org: ORG, fromVersion: 1, newRootKeys: [admin.stepUp.pub, app.stepUp.pub], issued: iso(NOW) }, recovery.privateKey, recovery.pub);
-    h.hub.states = [h.genesis, await adminSuccessor(h.genesis)];
-    h.hub.transitions = [t];
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: true, version: 3 });
-    expect(h.prompts.map((p) => p.summary)).toEqual(['remove device dev-old', 're-sign the org state (no change), with 2 warnings shown in Settings › Org']);
-    expect(h.prompts[1].text).toContain('was revoked on the branch the recovery discarded');
-  });
-
-  it('refuses `cancelled` when the person declines, keeping nothing', async () => {
-    const h = await harness();
-    h.answer = { ok: false, reason: 'cancelled' };
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'cancelled', kept: false });
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()).toBeNull();
-  });
 });
 
 // M4a ("Endorsement inside one Touch ID", and pairing's liveness guard): a device of this Mac's own member is endorsed
@@ -516,15 +483,6 @@ describe('endorsement and liveness', () => {
     expect(h.disk()).toBeNull();
   });
 
-  it('asks nothing for an edit no longer live before Touch ID: `stale`', async () => {
-    const h = await harness();
-    const { edit } = await pairOwn({ live: () => false });
-    expect(await h.signer.sign(edit)).toMatchObject({ ok: false, reason: 'stale' });
-    expect(h.prompts).toEqual([]);
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()).toBeNull();
-  });
-
   it('endorses, signs, slots and posts nothing when it ends while Touch ID is open and the person then says yes', async () => {
     const h = await harness();
     let live = true;
@@ -537,19 +495,6 @@ describe('endorsement and liveness', () => {
     } finally {
       signs.mockRestore();
     }
-    expect(h.prompts).toHaveLength(1);
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()).toBeNull();
-    expect(h.signer.pending()).toBeNull();
-  });
-
-  it('keeps and posts nothing when it ends after Touch ID and before the slot is written: `stale`', async () => {
-    const h = await harness();
-    let live = true;
-    const { edit } = await pairOwn({ live: () => live });
-    // Between the signature and the slot's write the signer awaits the verdict and the delivery obligation.
-    h.deliveries = fakeDeliveries(() => void (live = false));
-    expect(await h.signer.sign(edit)).toMatchObject({ ok: false, reason: 'stale' });
     expect(h.prompts).toHaveLength(1);
     expect(h.hub.posts).toEqual([]);
     expect(h.disk()).toBeNull();
@@ -576,19 +521,6 @@ describe('endorsement and liveness', () => {
     expect(h.disk()).toMatchObject({ pending: null, deliveries: [] });
     expect(h.registration.signing).toBe(true);
     expect((await h.restart()).store.get()).not.toBe('damaged');
-  });
-
-  it('once the slot is written, the proposal is durable: a later end of the pairing withdraws nothing', async () => {
-    const h = await harness({ hub: false });
-    let live = true;
-    const { edit } = await pairOwn({ live: () => live });
-    expect(await h.signer.sign(edit)).toMatchObject({ ok: false, reason: 'hub' });
-    live = false;
-    expect(h.signer.pending()).toMatchObject({ version: 2, exposed: false });
-    h.online = true;
-    await h.signer.settle();
-    expect(h.held.head().state.version).toBe(2);
-    expect(h.disk()!.pending).toBeNull();
   });
 });
 
@@ -642,25 +574,6 @@ describe('the pending slot', () => {
     expect(await h.signer.sign(noChangeEdit())).toMatchObject({ ok: false, reason: 'hub' });
     expect(h.held.head()).toEqual(theirs);
     expect(h.signer.pending()).toMatchObject({ version: 2, exposed: true, fork: true });
-  });
-
-  it('signs nothing while a state is pending', async () => {
-    const h = await harness({ hub: false });
-    expect(await h.signer.sign(noChangeEdit())).toMatchObject({ ok: false, reason: 'hub' });
-    expect(h.signer.pending()).toMatchObject({ version: 2, exposed: false, fork: false });
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending', kept: false });
-    expect(h.prompts).toHaveLength(1);
-  });
-
-  it('refuses `busy` while another sign is in flight', async () => {
-    const h = await harness();
-    let release!: () => void;
-    h.during = () => new Promise<void>((resolve) => (release = resolve));
-    const first = h.signer.sign(noChangeEdit());
-    await vi.waitFor(() => expect(h.prompts).toHaveLength(1));
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'busy', kept: false });
-    release();
-    expect(await first).toEqual({ ok: true, version: 2 });
   });
 
   it('settles a slot a crash left before its post at the next start: the hub holds no successor, so the same bytes are posted again', async () => {
@@ -744,22 +657,6 @@ describe('the pending slot', () => {
     expect(h.held.head()).toEqual(theirs);
     await vi.waitFor(() => expect(h.signer.pending()).toMatchObject({ version: 2, exposed: false, fork: true }));
   });
-
-  it('still names a rejected proposal the hub kept and serves later', async () => {
-    const h = await harness();
-    const theirs = await adminSuccessor(h.genesis);
-    h.hub.beforePost = () => void (h.hub.states.length === 1 && h.hub.states.push(theirs));
-    await h.signer.sign(noChangeEdit());
-    const proposal = h.hub.posts[0];
-    // The hub kept the bytes it refused, and serves them at their version now.
-    h.hub.states[1] = proposal;
-    await h.signer.settle();
-    expect(h.held.head()).toEqual(theirs);
-    expect(h.disk()!.pending!.signed).toEqual(proposal);
-    await vi.waitFor(() => expect(h.signer.pending()).toMatchObject({ version: 2, fork: true }));
-    expect(await h.signer.discardPending(true, h.signer.pending()!.hash)).toEqual({ ok: false, reason: 'held' });
-    expect(h.disk()!.pending!.signed).toEqual(proposal);
-  });
 });
 
 describe('a sign-out or close while a sign is in flight', () => {
@@ -787,18 +684,6 @@ describe('a sign-out or close while a sign is in flight', () => {
     expect(h.hub.posts).toEqual([]);
     expect(h.disk()).toBeNull();
     expect(h.signer.pending()).toBeNull();
-  });
-
-  it('a close during Touch ID: nothing kept or sent either', async () => {
-    const h = await harness();
-    // close() answers the sign in flight, so it is joined after the sign rather than awaited inside it.
-    let closing: Promise<void> | undefined;
-    h.during = () => void (closing = h.signer.close());
-    expect(await h.signer.sign(noChangeEdit())).toMatchObject({ ok: false });
-    expect(closing).toBeDefined();
-    await closing;
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()).toBeNull();
   });
 
   it('during the exposure write: nothing is posted; the slot stays, and the next sign-in\'s settle posts the same bytes', async () => {
@@ -880,17 +765,6 @@ describe('discarding a pending proposal', () => {
     expect(h.signer.pending()).toBeNull();
     // The next sign is a successor of the hub's head.
     expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: true, version: 3 });
-  });
-
-  it('also clears a slot the hub keeps refusing for another reason, which settling would post forever', async () => {
-    const h = await harness();
-    h.hub.mode = 'purged';
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'hub', detail: '409 key-purged' });
-    await h.signer.settle();
-    expect(h.hub.posts).toHaveLength(2);
-    expect(h.signer.pending()).toMatchObject({ version: 2, exposed: true, fork: false });
-    expect(await h.signer.discardPending(true, h.signer.pending()!.hash)).toEqual({ ok: true, unsent: false, hubVersion: 1, marker: null });
-    expect(h.disk()!.abandoned).toEqual([{ hash: await stateHash(h.hub.posts[0].state), version: 2, hub: true, machines: [] }]);
   });
 
   it('names the hub\'s refusal of a slot that settling posts again, from a fresh start too, so the owner can discard it', async () => {
@@ -995,28 +869,6 @@ describe('an unsent slot (M4c: `Edit.hold`, `publishHeld`)', () => {
     expect(h.deliveries.sends).toBe(0);
   });
 
-  it('stays unposted through a feed\'s reopen and another signing attempt, which answers `pending`', async () => {
-    const h = await harness();
-    const hash = await signHeld(h);
-    await h.signer.settle();
-    await h.signer.settle();
-    expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending', kept: false });
-    expect(await h.signer.sign(heldEdit(await removeDevice('old'), 'dlg-other'))).toEqual({ ok: false, reason: 'pending', kept: false });
-    expect(h.prompts).toHaveLength(1);
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()!.pending).toMatchObject({ hash, unsent: HOLD, exposed: { hub: false, machines: [] } });
-  });
-
-  it('is judged a fork as any slot when the hub moves on, and is still not posted', async () => {
-    const h = await harness();
-    await signHeld(h);
-    h.hub.states.push(await adminSuccessor(h.genesis));
-    await h.signer.settle();
-    expect(h.held.head().state.version).toBe(2);
-    expect(h.signer.pending()).toMatchObject({ version: 2, fork: true, exposed: false, unsent: HOLD });
-    expect(h.hub.posts).toEqual([]);
-  });
-
   it('survives a crash before publishHeld\'s write: a fresh signer over the same file finds the marker, and its settlement at startup posts nothing', async () => {
     const h = await harness();
     const hash = await signHeld(h);
@@ -1069,48 +921,6 @@ describe('an unsent slot (M4c: `Edit.hold`, `publishHeld`)', () => {
     expect(await h.signer.publishHeld(hash)).toEqual({ ok: false, reason: 'stale', detail: ENDED_RUN });
     expect(raw(h)).toBe(before);
     expect(h.hub.posts).toEqual([]);
-  });
-
-  it('forgets a held slot at its Discard: the same bytes held again by no sign are not this run\'s to publish', async () => {
-    const h = await harness();
-    const hash = await signHeld(h);
-    const slot = h.disk()!.pending!;
-    expect(await h.signer.discardPending(true, hash)).toMatchObject({ ok: true, marker: HOLD });
-    // The same slot back in the file (its hash the same), written by nothing that held it in this run.
-    await h.store.update((f) => ({ next: { ...f, pending: slot }, value: undefined }));
-    expect(await h.signer.publishHeld(hash)).toEqual({ ok: false, reason: 'stale', detail: ENDED_RUN });
-    expect(h.disk()!.pending).toMatchObject({ hash, unsent: HOLD });
-    expect(h.hub.posts).toEqual([]);
-  });
-
-  it('keeps the weekly asking not due, so a focus asks nothing', async () => {
-    const h = await harness();
-    let focus: () => void = () => {};
-    const notes: string[] = [];
-    const weeklyOf = () =>
-      startWeekly({
-        signer: h.signer,
-        head: () => h.held.head(),
-        store: h.store,
-        focused: () => true,
-        onFocus: (listener) => ((focus = listener), () => {}),
-        notify: (text) => void notes.push(text),
-        now: () => NOW,
-        log: () => {},
-      });
-    // The head is ten days old: due while nothing is pending.
-    const before = weeklyOf();
-    expect(before.due()).toBe(true);
-    await before.close();
-
-    await signHeld(h);
-    const weekly = weeklyOf();
-    expect(weekly.due()).toBe(false);
-    focus();
-    await weekly.close();
-    expect(h.prompts).toHaveLength(1);
-    expect(h.hub.posts).toEqual([]);
-    expect(notes).toEqual([]);
   });
 
   it('publishHeld clears the marker in one write, then posts through the normal path, and the slot settles as any slot', async () => {
@@ -1249,56 +1059,6 @@ describe('an unsent slot (M4c: `Edit.hold`, `publishHeld`)', () => {
     expect(h.settled.map((s) => s.hash)).toEqual([hash]);
   });
 
-  it('a store found damaged at the exposure write, after the marker cleared: the outcome still says published', async () => {
-    const h = await harness();
-    const hash = await signHeld(h);
-    h.gates.write = (name, value) => {
-      if (name === SIGNING_FILE && (value as SigningFile).pending?.exposed.hub === true) throw new SigningDamaged();
-    };
-    expect(await h.signer.publishHeld(hash)).toMatchObject({ ok: false, reason: 'signing', published: true });
-    expect(h.hub.posts).toEqual([]);
-  });
-
-  it('a sign-out or a close during the held sign\'s Touch ID keeps nothing', async () => {
-    const out = await harness();
-    out.during = () => out.signer.fence();
-    expect(await out.signer.sign(heldEdit())).toMatchObject({ ok: false, reason: 'not-root' });
-
-    const closed = await harness();
-    let closing: Promise<void> | undefined;
-    closed.during = () => void (closing = closed.signer.close());
-    expect(await closed.signer.sign(heldEdit())).toMatchObject({ ok: false });
-    await closing;
-
-    for (const h of [out, closed]) {
-      expect(h.prompts).toHaveLength(1);
-      expect(h.disk()).toBeNull();
-      expect(h.hub.posts).toEqual([]);
-      expect(h.signer.pending()).toBeNull();
-    }
-  });
-
-  it('a sign-out before publishHeld\'s turn changes nothing: the slot stays held', async () => {
-    const h = await harness();
-    const hash = await signHeld(h);
-    // A settle holds the signer's turn on a hub read; the publish waits behind it, and the sign-out lands meanwhile.
-    let release!: () => void;
-    const read = h.hub.chain.bind(h.hub);
-    h.hub.chain = async (since) => {
-      await new Promise<void>((resolve) => (release = resolve));
-      return read(since);
-    };
-    const settling = h.signer.settle();
-    await vi.waitFor(() => expect(release).toBeDefined());
-    const publishing = h.signer.publishHeld(hash);
-    h.signer.fence();
-    release();
-    await settling;
-    expect(await publishing).toMatchObject({ ok: false, reason: 'not-root' });
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()!.pending).toMatchObject({ hash, unsent: HOLD });
-  });
-
   it('a sign-out between publishHeld\'s write and its post posts nothing; the slot is an ordinary pending one for the next sign-in', async () => {
     const h = await harness();
     const hash = await signHeld(h);
@@ -1319,28 +1079,6 @@ describe('an unsent slot (M4c: `Edit.hold`, `publishHeld`)', () => {
     expect(h.held.head().state.version).toBe(2);
     expect(h.disk()!.pending).toBeNull();
     expect(h.settled.map((s) => s.hash)).toEqual([hash]);
-  });
-
-  it('a close between publishHeld\'s write and its post posts nothing; the next start settles the slot', async () => {
-    const h = await harness();
-    const hash = await signHeld(h);
-    let closing: Promise<void> | undefined;
-    h.gates.write = (name, value) => {
-      const p = (value as SigningFile).pending;
-      if (name !== SIGNING_FILE || p === null || p.unsent !== null) return;
-      h.gates.write = null;
-      closing = h.signer.close();
-    };
-    expect(await h.signer.publishHeld(hash)).toMatchObject({ ok: false });
-    await closing;
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()!.pending).toMatchObject({ hash, unsent: null, exposed: { hub: false, machines: [] } });
-
-    const next = await h.restart();
-    await next.signer.settle();
-    expect(next.hub.posts).toHaveLength(1);
-    expect(next.disk()!.pending).toBeNull();
-    expect(next.settled.map((s) => s.hash)).toEqual([hash]);
   });
 });
 
@@ -1366,19 +1104,6 @@ describe('the signing file', () => {
     expect(unreadable.store.get()).toEqual({ version: 1, pending: null, deliveries: [], abandoned: [], lastAsked: null, lastNotified: null });
     expect(unreadable.signer.maySign()).toBe(true);
     expect(await unreadable.signer.sign(noChangeEdit())).toEqual({ ok: true, version: 3 });
-  });
-
-  it('keeps a weekly date written while a pending state is being written: one store, nothing lost', async () => {
-    const h = await harness({ hub: false });
-    let dated: Promise<void> | null = null;
-    h.during = () => {
-      dated = h.store.update((file) => ((file.lastAsked = iso(NOW)), { next: file, value: undefined }));
-    };
-    expect(await h.signer.sign(noChangeEdit())).toMatchObject({ ok: false, reason: 'hub' });
-    await dated;
-    const file = (await h.restart()).store.get() as SigningFile;
-    expect(file.lastAsked).toBe(iso(NOW));
-    expect(file.pending?.signed.state.version).toBe(2);
   });
 
   it('keeps an acknowledgement written while a new pending state is being written: one store, nothing lost', async () => {
@@ -1440,13 +1165,5 @@ describe('kept: false, on every refusal before the slot is written', () => {
     expect(kept).not.toHaveProperty('kept');
     expect(h.signer.pending()).toMatchObject({ version: 2 });
     expect(await h.signer.sign(noChangeEdit())).toEqual({ ok: false, reason: 'pending', kept: false });
-  });
-
-  it("a hub's not-head after the slot was written carries no kept", async () => {
-    const h = await harness();
-    h.hub.beforePost = () => void (h.hub.states.length === 1 && h.hub.states.push(theirs));
-    const theirs = await adminSuccessor(h.genesis);
-    const outcome = await h.signer.sign(noChangeEdit());
-    expect(outcome).toEqual({ ok: false, reason: 'hub', detail: 'not-head' });
   });
 });

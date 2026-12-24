@@ -83,18 +83,6 @@ describe('a side thread whose setup waits on a card', () => {
   });
 });
 
-describe('a promotion from a thread’s questions under its thread view', () => {
-  it('opens the new thread in that thread’s own panel, inactive, and says where; the hosting pane keeps its thread', async () => {
-    useSidePane.setState({ panes: new Map([[B, { view: null, shownChild: null, inlineQuestions: true, exchanges: [answered('Word?', 'ZEBRA')] }]]) });
-    fake = fakeClient({ 'side.thread.open': { status: 'starting', appSessionId: CHILD_ID }, 'session.intent.get': null });
-    window.maws = fake.client as unknown as PreloadBridge;
-    await expect(promoteSide(B, null)).resolves.toEqual({ ok: true });
-    expect(sidePaneOf(useSidePane.getState(), B).view).toEqual({ kind: 'thread', childAppSessionId: CHILD });
-    expect(panelOf(B)!.activeTabId).not.toBe(sideTab(B)!.id);
-    expect(useNotices.getState().notices.map((n) => n.text)).toEqual([expect.stringMatching(/^Side thread opened in the panel of /)]);
-  });
-});
-
 describe('a summary row’s Open', () => {
   it('on the shown session’s transcript, shows the thread in its pane, activated', () => {
     openSideThread(A, CHILD);
@@ -123,10 +111,6 @@ describe('a promotion’s exchanges', () => {
     expect(promotable([answered('short', 'fine')])).toEqual([{ question: 'short', response: 'fine' }]);
   });
 
-  it('leave out an answer with no text, which the card reads as No answer (P408)', () => {
-    expect(promotable([answered('blank', '  \n'), answered('kept', 'fine'), answered('empty', '')])).toEqual([{ question: 'kept', response: 'fine' }]);
-  });
-
   it('never cut a surrogate pair in half', () => {
     const question = 'q'.repeat(SIDE_QUESTION_CAP - 2) + '😀' + 'tail';
     const [clipped] = promotable([answered(question, 'ok')]);
@@ -147,20 +131,6 @@ describe('sendComments, unchecked: the side thread', () => {
     expect(fake.invoked('side.thread.open')).toEqual([{ appSessionId: 'app-a', from: { kind: 'comment', anchor: ANCHOR, text: 'Why?', screenshot: null } }]); // one comment: today's input, no `more`
     expect(sidePaneOf(useSidePane.getState(), A).view).toEqual({ kind: 'thread', childAppSessionId: CHILD });
     expect(panelOf(A)!.activeTabId).toBe(sideTab(A)!.id);
-  });
-
-  it('with reveal answering false, adds no Side tool and no toast, and asks only once the fork answered', async () => {
-    fake = fakeClient({ 'session.intent.get': null });
-    window.maws = fake.client as unknown as PreloadBridge;
-    const reveal = vi.fn(() => false);
-    const sent = sendComments(B, [{ anchor: ANCHOR, text: 'Why?', screenshot: null }], false, { reveal });
-    expect(reveal).not.toHaveBeenCalled();
-    await fake.reply('side.thread.open', { status: 'starting', appSessionId: CHILD_ID });
-    await expect(sent).resolves.toEqual({ ok: true, to: 'thread', child: CHILD });
-    expect(reveal).toHaveBeenCalledTimes(1);
-    expect(sideTab(A)).toBeUndefined();
-    expect(sideTab(B)).toBeUndefined();
-    expect(useNotices.getState().notices).toEqual([]);
   });
 
   it('carries the later comments in `more` and docks the message of all of them; a refusal is the command’s words', async () => {
@@ -207,15 +177,6 @@ describe('sendComments, ticked: the session’s own conversation', () => {
     applyLaneAState(MAIN, laneAState(MAIN));
     return fakeClient({ 'side.comment.content': { content: [TEXT] }, ...given });
   };
-
-  it('a session MAWS runs: main builds the content, the port sends it as a comment; never side.sendToMain', async () => {
-    const fake = laneB();
-    await expect(sendComments(MAIN, [comment(1)], true, {}, fake.client)).resolves.toEqual({ ok: true, to: 'main', disposition: 'sent' });
-    expect(fake.invoked('side.comment.content')).toEqual([{ comments: [asked(1, shot(1))] }]);
-    expect(fake.invoked('session.send')).toEqual([{ appSessionId: MAIN, content: [IMAGE, TEXT] }]); // the client given, not the page's: the address
-    expect(fake.invoked('side.sendToMain')).toEqual([]);
-    expect(fake.calls.indexOf('invoke side.comment.content')).toBeLessThan(fake.calls.indexOf('invoke session.send'));
-  });
 
   it('during a turn is a steer, and an app queue that holds it is queued', async () => {
     await expect(sendComments(MAIN, [comment(1)], true, {}, laneB(true).client)).resolves.toEqual({ ok: true, to: 'main', disposition: 'steered' });

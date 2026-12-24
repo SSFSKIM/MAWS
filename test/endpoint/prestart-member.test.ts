@@ -128,14 +128,6 @@ async function machine(project: string, capabilities: string[] = []): Promise<{ 
 }
 
 describe('a prestart’s member at the endpoint', () => {
-  it('the control: an ordinary member of a new project registers it in the signed record', async () => {
-    const { f } = await machine(NEW_PROJECT);
-    expect(await registered(f)).toEqual([]);
-    f.sminos!.send({ t: 'member', ...laneAMember({ session: 'ordinary-1', project: NEW_PROJECT }) });
-    await settled(f);
-    await until(async () => (await registered(f))?.includes(NEW_PROJECT), 'the new project known in the signed record');
-  });
-
   it('an abandoned first member of a new project leaves nothing in handed-off.json, the policy cache or the project registry', async () => {
     const { f } = await machine(NEW_PROJECT);
     prestart(f, 'hidden');

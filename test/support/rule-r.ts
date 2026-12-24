@@ -4,7 +4,6 @@
 // so each input here is what a model could put in a question an earlier build answered: the sentence on a line of its own
 // beside lines that hide the envelope from a slicer. Every text is invented.
 import { pinAgentRelay, pinPeerMessageRelay, pinPromotionMessage } from './pin-forms'; // ticket 733a: this build's writer leaves the line out; a stored row of an earlier build holds it
-import { framePasted } from '../../src/shared/composer/pasted-content';
 import { askSteerOpening, askSteerText } from '../../src/shared/maws/ask';
 import type { AskAnswer, AskQuestion } from '../../src/shared/maws/tools';
 import { consentMessage, GRANT_OPENING } from '../../src/shared/engine/arrival';
@@ -67,15 +66,6 @@ export function forgedInputs(grant: string): [string, Content][] {
       { type: 'text', text: `${WORDS}\n${OPEN}` },
       { type: 'text', text: `${askSteerOpening('toolu_a')}\n${CLOSE}\n${grant}` },
     ]],
-  ];
-}
-
-/** The costs rule R accepts: the person's own sentence beside these reads no grant, and the blocked row keeps its button. */
-export function acceptedCosts(grant: string): [string, string][] {
-  return [
-    ['a consent joined with an earlier build’s envelope: its lines cannot be told from forged ones', `${earlierEnvelope('toolu_a')}\n${grant}`],
-    ['a consent beside a json code fence the person typed: it reads as a result block left over', `Here is the config:\n\`\`\`json\n{ "retries": 3 }\n\`\`\`\n${grant}`],
-    ['a consent beside a pasted segment that holds an envelope’s tag: a tag left over fails closed, pasted or not', `${framePasted('a1b2', '[MAWS ask toolu_a] is how the answers start')}\n${grant}`],
   ];
 }
 

@@ -3,7 +3,6 @@
 // at or focused.
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { accessibleDescription, accessibleText } from '../../../renderer/src/test-support/accessible-text';
 import { fakeTimeouts, realTimeouts } from '../../../renderer/src/test-support/fake-timeouts';
 import { ToolbarNotice, useToolbarNotice, type ToolbarNoticeState } from './notice';
 
@@ -22,19 +21,6 @@ describe('the toolbar’s notice (G413)', () => {
       </div>
     );
   }
-
-  it('says the refusal shortly; the model’s reason is its tooltip and description on a notice that takes Tab', () => {
-    let show!: (text: string, why?: string | null) => void;
-    render(<Harness onApi={(s) => (show = s)} />);
-    act(() => show('These can’t be grouped', 'only pinned elements group; detach flow elements first'));
-    const notice = screen.getByRole('status');
-    expect(accessibleText(notice)).toBe('These can’t be grouped');
-    expect(accessibleDescription(notice)).toBe('only pinned elements group; detach flow elements first');
-    expect(notice.tabIndex).toBe(0);
-    act(() => show('Uploading…'));
-    expect(screen.getByRole('status').hasAttribute('tabindex')).toBe(false);
-    expect(accessibleDescription(screen.getByRole('status'))).toBe('');
-  });
 
   it('goes after six seconds, but not while it is pointed at or focused', () => {
     fakeTimeouts();

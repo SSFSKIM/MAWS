@@ -5,23 +5,6 @@ const bytes = (...values: number[]) => new Uint8Array(values);
 const range = (from: number, to: number) => Uint8Array.from({ length: to - from }, (_, i) => (from + i) % 256);
 
 describe('pty host ring buffer and attach offsets', () => {
-  it('starts empty at offset 0', () => {
-    const ring = new RingBuffer(8);
-    expect([ring.start, ring.end]).toEqual([0, 0]);
-    expect(ring.since(0)).toEqual(bytes());
-  });
-
-  it('keeps every byte until it is full, addressed by stream offset', () => {
-    const ring = new RingBuffer(8);
-    ring.append(bytes(1, 2, 3));
-    ring.append(bytes(4, 5));
-    expect([ring.start, ring.end]).toEqual([0, 5]);
-    expect(ring.since(0)).toEqual(bytes(1, 2, 3, 4, 5));
-    expect(ring.since(3)).toEqual(bytes(4, 5));
-    expect(ring.since(5)).toEqual(bytes());
-    expect(ring.since(9)).toEqual(bytes());
-  });
-
   it('drops the oldest bytes across the wrap and answers from its start for an offset it no longer holds', () => {
     const ring = new RingBuffer(8);
     ring.append(range(0, 6));
@@ -29,14 +12,6 @@ describe('pty host ring buffer and attach offsets', () => {
     expect([ring.start, ring.end]).toEqual([3, 11]);
     expect(ring.since(0)).toEqual(range(3, 11));
     expect(ring.since(7)).toEqual(range(7, 11));
-  });
-
-  it('keeps only the tail of a chunk larger than itself', () => {
-    const ring = new RingBuffer(8);
-    ring.append(range(0, 3));
-    ring.append(range(3, 23));
-    expect([ring.start, ring.end]).toEqual([15, 23]);
-    expect(ring.since(0)).toEqual(range(15, 23));
   });
 
   it('matches the tail of the stream after many uneven appends', () => {

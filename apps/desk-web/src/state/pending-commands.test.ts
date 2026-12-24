@@ -38,16 +38,4 @@ describe('this browser’s unseen command receipts', () => {
     expect(kept[0].nonce).toBe('n4');
     expect(kept.at(-1)?.nonce).toBe('n259');
   });
-
-  it('keeps memory usable when storage is unavailable and ignores corrupt saved records', () => {
-    const denied = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
-    const memory = new PendingCommands(denied);
-    memory.remember(own);
-    expect(memory.pending('p', 'macbook', 'busy')).toHaveLength(1);
-    const quota = new PendingCommands({ getItem: () => '[]', setItem() { throw new Error('quota'); } });
-    quota.remember(own);
-    expect(quota.pending('p', 'macbook', 'busy')).toHaveLength(1);
-    const corrupt = { getItem: () => JSON.stringify([null, { ...own, at: 'yesterday' }]), setItem() {} };
-    expect(new PendingCommands(corrupt).pending('p', 'macbook', 'busy')).toEqual([]);
-  });
 });

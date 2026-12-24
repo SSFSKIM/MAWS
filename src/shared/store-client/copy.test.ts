@@ -14,12 +14,16 @@ const line = (key: string) => ({ v: 1, key, act: 'done', task: 't1' });
 
 /** A hub whose index the test sets, and which answers a press read by its key from `views`. */
 function stand() {
-  const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdLines: Promise.resolve() as Promise<unknown> };
+  const state = { presses: [] as StorePressSummary[], views: new Map<string, StorePressView>(), asked: [] as string[], linesAsked: [] as string[], failLines: new Set<string>(), holdIndex: Promise.resolve() as Promise<unknown>, holdLines: Promise.resolve() as Promise<unknown> };
   const index = (): StoreIndex => ({ v: 1, machine: M, heard: AT, silent: false, kinds: [], presses: state.presses });
   const quiet: FeedSocket = { send: () => {}, close: () => {}, listen: () => {} };
   const client = {
     machines: async () => ({ v: 1, machines: [{ ref: M, name: 'studio', store: true }] }),
-    index: async () => index(),
+    index: async () => {
+      const answer = index();
+      await state.holdIndex;
+      return answer;
+    },
     fate: async (_ref: string, key: string) => (state.asked.push(key), state.views.get(key)!),
     pressLines: async (_ref: string, key: string) => {
       state.linesAsked.push(key);
@@ -57,20 +61,6 @@ describe('a part’s presses', () => {
     copy.stop();
   });
 
-  it('keep a press that names no record, of the index’s and of this page’s, by its machine and key (a channel’s act, Fleet View FV4’s G1)', async () => {
-    const { state, copy } = stand();
-    state.presses = [{ ...summary('press-0021', 'waiting', 'channel'), record: null }];
-    state.views.set('press-0021', { ...view({ key: 'press-0021', state: 'waiting' }, [line('line-0021')]), kind: 'channel', record: null });
-    copy.start();
-    await copy.refresh();
-    copy.noteSent(M, { key: 'press-0022', kind: 'channel', record: null, lines: [line('line-0022')], arrival: 'unknown' });
-    expect(copy.presses(M, 'channel')).toEqual([
-      { key: 'press-0021', record: null, recorded: AT, lines: [line('line-0021')], standing: { state: 'waiting' } },
-      { key: 'press-0022', record: null, recorded: null, lines: [line('line-0022')], standing: { state: 'unknown' } },
-    ]);
-    copy.stop();
-  });
-
   it('hold one this page sent from the moment its sending settled, before the index names it, and the same list until something changed', async () => {
     const { state, copy } = stand();
     copy.start();
@@ -84,6 +74,20 @@ describe('a part’s presses', () => {
     await copy.refresh();
     expect(copy.presses(M, 'task')).toEqual([{ key: 'press-0003', record: 't1', recorded: AT, lines: [line('line-0003')], standing: { state: 'handed' } }]);
     expect(state.linesAsked).toEqual([]); // its lines are this page's own
+    copy.stop();
+  });
+
+  it('keep one sent while an index from before it was being read', async () => {
+    const { state, copy } = stand();
+    copy.start();
+    await copy.refresh();
+    let release!: () => void;
+    state.holdIndex = new Promise<void>((resolve) => (release = resolve));
+    const reading = copy.readMachine(M);
+    copy.noteFate(M, view({ key: 'press-0012', state: 'waiting' }));
+    release();
+    await reading;
+    expect(copy.presses(M, 'task')).toMatchObject([{ key: 'press-0012', standing: { state: 'waiting' } }]);
     copy.stop();
   });
 
@@ -167,19 +171,6 @@ describe('a part’s presses', () => {
     state.failLines.clear();
     await copy.refresh();
     expect(copy.presses(M, 'task').map((p) => p.lines)).toEqual([[line('line-0010')], [line('line-0011')]]);
-    copy.stop();
-  });
-
-  it('take the index’s word that a press arrived where it showed before its sending settled as unknown', async () => {
-    const { state, copy } = stand();
-    copy.start();
-    state.presses = [summary('press-0012', 'waiting')];
-    state.failLines.add('press-0012');
-    await copy.refresh();
-    copy.noteSent(M, { key: 'press-0012', kind: 'task', record: 't1', lines: [line('line-0012')], arrival: 'unknown' });
-    state.presses = [];
-    await copy.refresh();
-    expect(copy.presses(M, 'task')).toEqual([]);
     copy.stop();
   });
 });

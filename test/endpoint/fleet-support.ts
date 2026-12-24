@@ -2,8 +2,8 @@
 // inputs of the reader of src/endpoint/fleet/, each a stand-in a suite edits. `FakeRecords` is the endpoint's records as
 // `rl10.members` holds them, telling `onSeen` as Members does; `FakeSource` is mawsd's `FleetSource`, with a listing and
 // each channel's `channel show` object a suite writes, every call counted, and a gate to hold `fresh()` where a test needs
-// a moment inside it. Its door (M3) is the scripted door of set 3: a ledger by line key, a barrier before it resolves the
-// thread and another between applying and printing. Every id, host and text here is invented; hosts end in `.test`.
+// a moment inside it. Its door (M3) is the scripted door of set 3: a ledger by line key and a barrier
+// between applying and printing. Every id, host and text here is invented; hosts end in `.test`.
 import { createHash } from 'node:crypto';
 import type { FleetActRun, FleetDoorSet, FleetListing, FleetSource } from '@shared/fleet/source';
 import type { SeenWhat } from '../../src/endpoint/rl10/members';
@@ -116,12 +116,8 @@ export class FakeSource implements FleetSource {
   readonly ledger = new Map<string, { line: string; verdict: Record<string, unknown> }>();
   /** Where set, every run of the door answers this in its stead (an exit, a timeout, a run that did not start). */
   run: FleetActRun | null = null;
-  /** Awaited before the door resolves the thread: where a seat is refilled between the daemon's check and the door's. */
-  beforeResolve: (() => Promise<void>) | null = null;
   /** Awaited between applying and printing; true: the run dies there, and what it would have printed is lost. */
   afterApply: (() => Promise<boolean>) | null = null;
-  /** A retire the door refuses, in these words. */
-  refuseRetire: string | null = null;
   /** Runs asked for under a token that is not the installed door's, which ran nothing. */
   refusedRuns = 0;
   freshCalls = 0;
@@ -131,16 +127,12 @@ export class FakeSource implements FleetSource {
   gate: Promise<void> | null = null;
   /** Where set, `channel()` awaits it before answering. */
   showGate: Promise<void> | null = null;
-  /** Called at the start of each `fresh()`. */
-  onFresh: (() => void) | null = null;
-  readAt: () => string = () => new Date().toISOString();
 
   async fresh(): Promise<FleetListing> {
     this.freshCalls += 1;
-    this.onFresh?.();
     const rows = structuredClone(this.rows);
     const failing = this.failing;
-    const readAt = this.readAt();
+    const readAt = new Date().toISOString();
     if (this.gate !== null) await this.gate;
     return failing === null ? { ok: true, readAt, rows } : { ok: false, why: failing };
   }
@@ -169,7 +161,6 @@ export class FakeSource implements FleetSource {
     const printed = (verdict: Record<string, unknown>): FleetActRun => ({ started: true, timedOut: false, code: 0, stdout: `${JSON.stringify(verdict)}\n` });
     const kept = this.ledger.get(line.key!);
     if (kept !== undefined) return printed(kept.line === text ? kept.verdict : { v: 1, key: line.key, act: line.act, verdict: 'refused', reason: 'key-reused', words: 'this key was sent before with another line: nothing was applied; a new act takes a new key' });
-    await this.beforeResolve?.();
     const verdict = this.#resolve(line);
     this.ledger.set(line.key!, { line: text, verdict });
     if (verdict.verdict !== 'refused') this.applied.push(line.key!);
@@ -191,7 +182,6 @@ export class FakeSource implements FleetSource {
       return { ...head, verdict: 'refused', words: `thread ${line.thread!.slice(0, 8)} went on in another session since session ${line.session!.slice(0, 8)}, which the ${act} was asked for: nothing was written` };
     }
     if (act === 'retire') {
-      if (this.refuseRetire !== null) return { ...head, verdict: 'refused', words: this.refuseRetire };
       this.rows.splice(index, 1);
       return { ...head, verdict: 'applied', words: `retired ${String(held.alias)}` };
     }

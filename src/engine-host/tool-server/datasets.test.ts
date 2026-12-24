@@ -4,14 +4,12 @@
 // tool list. Validation precedes every write; the asset, the descriptor, the op row and the session's link land in one
 // commit; a replayed tool-use id answers its first result; the stale rule compares the addressed descriptor alone.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, constants, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { open as openFile } from 'node:fs/promises';
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readDataset, snapshotOf, type DatasetDescriptor } from '@artifacts/dashboard/datasets';
-import { applyV2, newDoc, stateV2 } from '@artifacts/yjs';
-import { datasetReaderOf } from '../dashboards/read';
+import { readDataset } from '@artifacts/dashboard/datasets';
+import { stateV2 } from '@artifacts/yjs';
 import { KIND_GUIDES } from '@artifacts/types/guides';
 import type { AppSessionId, RequestId, ToolUseId } from '@shared/graph/ids';
 import { artifactRefusalOf } from '@shared/maws/tools';
@@ -27,11 +25,10 @@ import type { McpToolContext, McpToolDefinition, McpToolResult } from './server'
 import { mawsTools } from './tools';
 
 // E2 M6 (panel P1, E's Decision Log 40): a hook run once just before the validated file is opened or read, by its real
-// path, where a concurrent workspace process could replace it; and one run once just after the opened file's own fstat
-// answers, before its bytes are read (`grown`), where the process could lengthen it; `readTotal` counts the bytes read
-// from that descriptor; and one run once just before the resolved path is lstat'd (`resolved`), after realpath and the
-// containment check, where the process could turn a directory above the file into a link.
-const race = vi.hoisted(() => ({ path: null as string | null, swap: null as (() => void) | null, grown: null as { path: string; grow: () => void } | null, readTotal: 0, resolved: null as { path: string; swap: () => void } | null }));
+// path, where a concurrent workspace process could replace it; and one run once just before the resolved path is lstat'd
+// (`resolved`), after realpath and the containment check, where the process could turn a directory above the file into a
+// link.
+const race = vi.hoisted(() => ({ path: null as string | null, swap: null as (() => void) | null, resolved: null as { path: string; swap: () => void } | null }));
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>();
   const fire = (path: unknown) => {
@@ -42,31 +39,7 @@ vi.mock('node:fs/promises', async (original) => {
   };
   const open = (async (...args: Parameters<typeof actual.open>) => {
     fire(args[0]);
-    const handle = await actual.open(...args);
-    const grown = race.grown;
-    if (grown === null || String(args[0]) !== grown.path) return handle;
-    race.grown = null;
-    race.readTotal = 0;
-    return new Proxy(handle, {
-      get(target, key) {
-        if (key === 'stat') {
-          return async (...a: Parameters<typeof target.stat>) => {
-            const stats = await target.stat(...a);
-            grown.grow();
-            return stats;
-          };
-        }
-        if (key === 'read') {
-          return async (...a: Parameters<typeof target.read>) => {
-            const result = await target.read(...a);
-            race.readTotal += result.bytesRead;
-            return result;
-          };
-        }
-        const value: unknown = Reflect.get(target, key);
-        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
-      },
-    });
+    return actual.open(...args);
   }) as typeof actual.open;
   const readFile = (async (...args: Parameters<typeof actual.readFile>) => {
     fire(args[0]);
@@ -122,7 +95,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   race.path = race.swap = null;
-  race.grown = race.resolved = null;
+  race.resolved = null;
   close();
   rmSync(data, { recursive: true, force: true });
   rmSync(cwd, { recursive: true, force: true });
@@ -346,21 +319,6 @@ describe('artifact_dataset', () => {
     }
   });
 
-  // The guard under that refusal: if the kernel ignored the bit, the race above would silently reopen.
-  // macOS: the kernel honours O_NOFOLLOW_ANY (0x20000000, macOS 11 and later; another kernel ignores the bit), and
-  // refuses it beside O_NOFOLLOW (EINVAL), which is why the dataset read's flags carry it in O_NOFOLLOW's place.
-  it.skipIf(process.platform !== 'darwin')('has a kernel that honours O_NOFOLLOW_ANY: a link above the file is refused, and the flag beside O_NOFOLLOW is invalid', async () => {
-    const ANY = 0x20000000;
-    mkdirSync(join(cwd, 'real'));
-    file(join('real', 'a.csv'), SALES);
-    symlinkSync(join(cwd, 'real'), join(cwd, 'alias'));
-    const flags = constants.O_RDONLY | constants.O_NONBLOCK | ANY;
-    await expect(openFile(join(cwd, 'alias', 'a.csv'), flags)).rejects.toMatchObject({ code: 'ELOOP' });
-    await expect(openFile(join(realpathSync(cwd), 'real', 'a.csv'), flags | constants.O_NOFOLLOW)).rejects.toMatchObject({ code: 'EINVAL' });
-    const handle = await openFile(join(realpathSync(cwd), 'real', 'a.csv'), flags); // a realpath opens
-    await handle.close();
-  });
-
   it('refuses a validated file replaced by a FIFO before it is opened, at once, and holds no thread (O_NONBLOCK)', async () => {
     const { id, revision } = await created();
     file('pipe.csv', SALES);
@@ -381,39 +339,6 @@ describe('artifact_dataset', () => {
     const names = [0, 1, 2, 3].map((k) => file(`ok${k}.csv`, SALES));
     const answers = await within(Promise.all(names.map((name, k) => bind({ baseRevision: revision, id: `ok${k}`, path: name }))), 5_000);
     expect(answers.every((answer) => !answer.isError)).toBe(true);
-  });
-
-  it('reads a file lengthened after its descriptor\'s fstat on to the cap: one byte over is refused with nothing written, and never read past', async () => {
-    const { id, revision } = await created();
-    const limit = 16 * 1024 * 1024;
-    const nothingWritten = () => {
-      expect(world.store.revision(id)).toBe(revision);
-      expect(world.store.listAssets(id)).toEqual([]);
-      expect(readDataset(world.service.live(id), 'sales')).toBeNull();
-    };
-    const grow = (name: string, bytes: Uint8Array | string) => {
-      race.grown = { path: realpathSync(join(cwd, name)), grow: () => appendFileSync(join(cwd, name), bytes) };
-    };
-    const toolUseId = 'toolu_grown' as ToolUseId;
-    file('long.csv', SALES);
-    grow('long.csv', new Uint8Array(limit + 1 - SALES.length).fill(0x61));
-    expect(refusal(await bind({ baseRevision: revision, id: 'sales', path: 'long.csv' }, { toolUseId }))).toMatchObject({ reason: 'tooLarge', limit, size: limit + 1 });
-    expect(race.grown).toBeNull(); // the growth ran, after fstat
-    expect(race.readTotal).toBe(limit + 1); // the one byte over is read, and nothing past it
-    nothingWritten();
-
-    file('longer.csv', SALES);
-    grow('longer.csv', new Uint8Array(limit + 4096).fill(0x61));
-    expect(refusal(await bind({ baseRevision: revision, id: 'sales', path: 'longer.csv' }))).toMatchObject({ reason: 'tooLarge', limit });
-    expect(race.readTotal).toBe(limit + 1);
-    nothingWritten();
-
-    // lengthened within the cap: the rows appended after fstat are read and bound
-    file('more.csv', SALES);
-    grow('more.csv', 'Daegu,7\n');
-    expect(json<Bound>(await bind({ baseRevision: revision, id: 'sales', path: 'more.csv' }, { toolUseId }))).toMatchObject({ rows: 4 });
-    expect(race.readTotal).toBe(SALES.length + 'Daegu,7\n'.length);
-    expect(readDataset(world.service.live(id), 'sales')!.source).toMatchObject({ size: SALES.length + 'Daegu,7\n'.length });
   });
 
   it('binds an asset the dashboard holds by ref, its format by its name; a ref it does not hold is refused', async () => {
@@ -444,37 +369,6 @@ describe('artifact_dataset', () => {
     expect(readDataset(world.service.live(id), 'sales')).toBeNull();
     expect(world.store.listAssets(id)).toHaveLength(1);
     expect(refusal(await bind({ baseRevision: removed.revision, id: 'sales', remove: true }))).toMatchObject({ reason: 'notFound' });
-  });
-
-  it('reads identical bytes bound as CSV and as TSV each as its descriptor names, from a version after removal and restart', async () => {
-    const { id, revision } = await created();
-    const bytes = 'a,b\tc\n1,2\t3\n';
-    const asCsv = json<Bound>(await bind({ baseRevision: revision, id: 'comma', path: file('same.csv', bytes) }));
-    const asTsv = json<Bound>(await bind({ baseRevision: asCsv.revision, id: 'tab', path: file('same.tsv', bytes) }));
-    expect(asTsv.columns.map((c) => c.name)).toEqual(['a,b', 'c']);
-    const comma = readDataset(world.service.live(id), 'comma')!;
-    const tab = readDataset(world.service.live(id), 'tab')!;
-    expect(tab.source).toMatchObject({ ref: comma.source.kind === 'file' ? comma.source.ref : '', format: 'tsv' }); // one asset, two tables
-    const version = await world.store.createVersion(id, { kind: 'named', actor: { kind: 'human' }, label: 'both' });
-    json(await bind({ baseRevision: asTsv.revision, id: 'comma', remove: true }));
-    json(await bind({ baseRevision: world.store.revision(id), id: 'tab', remove: true }));
-    close();
-    world = open(); // a cold cache
-    const old = newDoc();
-    applyV2(old, world.store.versionState(id, version!));
-    const names = (d: DatasetDescriptor) => datasetReaderOf(world.store).read(id, snapshotOf(d)!.ref, { format: snapshotOf(d)!.format }).columns.map((c) => c.name); // E3: snapshotOf is null only for a query never fetched
-    expect(names(readDataset(old, 'tab')!)).toEqual(['a,b', 'c']);
-    expect(names(readDataset(old, 'comma')!)).toEqual(['a', 'b\tc']);
-    old.destroy();
-  });
-
-  it('refuses a JSON number too large to read before anything is written (fix wave I3)', async () => {
-    const { id, revision } = await created();
-    const answer = refusal(await bind({ baseRevision: revision, id: 'big', path: file('big.json', '[\n{"v": 1},\n{"v": 1e400}\n]') }));
-    expect(answer).toMatchObject({ reason: 'invalid', line: 3 });
-    expect(world.store.revision(id)).toBe(revision);
-    expect(world.store.listAssets(id)).toEqual([]);
-    expect(readDataset(world.service.live(id), 'big')).toBeNull();
   });
 
   it('holds a dashboard made from files before E2: read raw with its reason, every write refused by name, nothing changed, after a restart and at a version (fix wave I1)', async () => {

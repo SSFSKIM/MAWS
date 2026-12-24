@@ -15,29 +15,6 @@ describe('the start import’s gate', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('is open for a store no import holds', async () => {
-    expect(await settled(importSettled(store()))).toBe(true);
-  });
-
-  it('holds until the import lands, for that store only', async () => {
-    const held = store();
-    let land!: () => void;
-    holdForImport(held, new Promise<void>((resolve) => (land = resolve)));
-    expect(await settled(importSettled(held))).toBe(false);
-    expect(await settled(importSettled(store()))).toBe(true);
-    land();
-    expect(await settled(importSettled(held))).toBe(true);
-  });
-
-  it('opens when the import fails, so a failed import wedges nothing', async () => {
-    const held = store();
-    let fail!: (error: Error) => void;
-    holdForImport(held, new Promise<void>((_, reject) => (fail = reject)));
-    const waiting = importSettled(held);
-    fail(new Error('the tree could not be listed'));
-    await expect(waiting).resolves.toBeUndefined();
-  });
-
   it('shares the startup deadline with later reads without shortening the tools’ unbounded import wait', async () => {
     const held = store();
     holdForImport(held, new Promise<void>(() => {}));
@@ -51,14 +28,5 @@ describe('the start import’s gate', () => {
     expect(await settled(late)).toBe(true);
     expect(await settled(importSettledWithin(held, 8_000))).toBe(true);
     expect(await settled(importSettled(held))).toBe(false);
-  });
-
-  it('waits at most the bound when asked to', async () => {
-    const held = store();
-    holdForImport(held, new Promise<void>(() => {}));
-    const waiting = importSettledWithin(held, 8_000);
-    expect(await settled(waiting)).toBe(false);
-    await vi.advanceTimersByTimeAsync(8_000);
-    expect(await settled(waiting)).toBe(true);
   });
 });

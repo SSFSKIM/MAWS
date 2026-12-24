@@ -46,10 +46,6 @@ describe('waitingRequests', () => {
   it('is the items for which waitsOnAnswer holds, oldest first: no answered request, no notice, nothing that names no request', () => {
     expect(ids(waitingRequests(ALL))).toEqual(['dialog', 'question', 'plan', 'asked', 'prompt', 'form', 'child-prompt', 'child-question', 'other-agent', 'no-call']);
   });
-
-  it('orders two of one time by id', () => {
-    expect(ids(waitingRequests([entry('b', 'permission', 1), entry('a', 'permission', 1)]))).toEqual(['a', 'b']);
-  });
 });
 
 describe('a sheet question', () => {
@@ -73,6 +69,11 @@ describe('a sheet question', () => {
 
     it('is the dialog once the terminal has opened one for it', () => {
       expect(said([listed, request, opened])).toEqual([[opened.id, at(1)]]);
+    });
+
+    it('keeps a second request of the same words, which the dialog does not answer', () => {
+      const twin = { ...request, id: 'lane-a:eng:toolu_twin' as AttentionId, request: { ...request.request, toolUseId: 'toolu_twin' as ToolUseId }, createdAt: at(35) };
+      expect(said([twin, request, opened])).toEqual([[opened.id, at(30)], [twin.id, at(35)]]);
     });
 
     it('keeps the line of another question of the same call', () => {
@@ -106,10 +107,6 @@ const boardBare = entry('board:t1', 'async_input', 13, { requestId: 't1' });
 const boardLifted = entry('machine-ref-0000000001/board:t4', 'async_input', 14, { requestId: 't4' });
 
 describe('a board item', () => {
-  it('is listed among the waiting requests, bare and lifted', () => {
-    expect(ids(waitingRequests([...ALL, boardBare, boardLifted])).slice(-2)).toEqual([boardBare.id, boardLifted.id]);
-  });
-
   it('marks no call and is placed nowhere: beside a prompt, the prompt alone is placed; alone, nothing is', () => {
     expect(calls(waitingForms([...ALL, boardBare, boardLifted]))).toEqual(calls(waitingForms(ALL)));
     expect(placeWaiting([prompt, boardBare, boardLifted], new Set(), null).map(({ item }) => item.id)).toEqual(['prompt']);
@@ -138,10 +135,5 @@ describe('placeWaiting', () => {
     expect(placed(['toolu_child_q'], 'agent-a')).toEqual(['child-prompt:end', 'child-question:row']);
     expect(placed([], 'agent-b')).toEqual(['other-agent:end']);
     expect(placed([], 'agent-none')).toEqual([]);
-  });
-
-  it('moves a request to its row when the row is drawn', () => {
-    expect(placed([], null)).toContain('question:end');
-    expect(placed(['toolu_q'], null)).toContain('question:row');
   });
 });

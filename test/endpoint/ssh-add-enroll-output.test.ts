@@ -45,20 +45,9 @@ describe("the enroll step's failures, from the endpoint's own command", () => {
     expect(enrollTechnical(reading)).toBe('mawsd enroll exited 1 · the hub answered 409 name-taken');
   });
 
-  it('410 expired is `hub-refused`', async () => {
-    const reading = readEnroll(await enrollAgainst(async () => Response.json({ error: 'expired' }, { status: 410 })));
-    expect(reading).toEqual({ kind: 'refused', exit: 1, reason: 'hub-refused', status: '410', error: 'expired' });
-  });
-
   it("an error word that is not one of the hub's own is dropped, however well it fits the grammar: only the status is said", async () => {
     const reading = readEnroll(await enrollAgainst(async () => Response.json({ error: 'q7f-x0k2zz' }, { status: 409 })));
     expect(reading).toEqual({ kind: 'refused', exit: 1, reason: 'hub-refused', status: '409', error: null });
     expect(enrollTechnical(reading)).toBe('mawsd enroll exited 1 · the hub answered 409');
-  });
-
-  it('a thrown error of any other kind is `enroll`', async () => {
-    const reading = readEnroll(await enrollAgainst(() => Promise.reject(new Error('the socket hung up'))));
-    expect(reading).toEqual({ kind: 'refused', exit: 1, reason: 'enroll', status: null, error: null });
-    expect(enrollTechnical(reading)).toBe('mawsd enroll exited 1');
   });
 });

@@ -1,8 +1,8 @@
 // DX4's `output` answer (composite DX4, "`output`"), as the fake machine gives it: a known task's output tail, served
 // only at the path the loop's rows named for it and only under DX4's containment rule — the named path carries
 // `<session>/tasks/<taskId>.output`, and its realpath is exactly `<realpath of a root>/<taskId>.output` and a regular
-// file. DC8's shared vectors pin it (dx4/dx4-jobs.json, `outputCases`). It reads the tail synchronously: the fake has no
-// thread to spare, and a recording's files are small.
+// file. DC8's shared vectors are its contract (dx4/dx4-jobs.json, `outputCases`). It reads the tail synchronously: the
+// fake has no thread to spare, and a recording's files are small.
 import { closeSync, fstatSync, lstatSync, openSync, readlinkSync, readSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { TaskOutput } from '../src/protocol/session';

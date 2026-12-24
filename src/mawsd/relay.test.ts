@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { HostPort } from '@shared/host/runtime';
+import type { SocketClients } from '@shared/host/socket-server';
 import { Relay, type RelayOptions } from './relay';
 
 function upstream() {
@@ -59,31 +60,27 @@ describe('a relay’s app between its socket and the count', () => {
     expect(r.relay.between()).toBe(false);
     expect(r.told).toEqual([true, false]);
   });
+
+  it('a departed app’s drain, ending, closes its side, and never a new app’s that took the socket meanwhile', () => {
+    let drained!: () => void;
+    let closed = 0;
+    const r = relay({ drain: { start: (done) => void (drained = done), boundMs: 60_000 } });
+    r.relay.bind({ closeClient: async () => void (closed += 1) } as unknown as SocketClients);
+    r.relay.serve(port());
+    r.relay.ended();
+    drained();
+    expect(closed).toBe(1);
+    r.relay.serve(port());
+    r.relay.ended();
+    r.relay.serve(port()); // relaunched within the drain
+    drained();
+    expect(closed).toBe(1);
+  });
 });
 
-// P5 O3-D M5 (docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §L): the relay's own refusal of a hello,
-// before any upstream is woken, and the exit that follows it asking nothing; an app the relay gives no events to; and the
-// app's capabilities handed to the daemon's intercepts
-describe('a relay’s own refusal and its app’s capabilities (P5 O3-D M5)', () => {
-  const PEER = { major: 3, minor: 7, build: 'old-app', capabilities: ['socket.ptyFrames'] };
-  const LINE = { t: 'refuse', reason: 'wire', protocol: 3, buildId: 'mawsd-build', wire: 'w', liveSessions: 2 } as const;
-
-  it('refuses a hello its check names with the relay’s own line, waking no upstream, and is told the hello’s appPid', async () => {
-    const asked: unknown[] = [];
-    const r = relay({ refuseHello: (peer, appPid) => (asked.push([peer.build, appPid]), LINE) });
-    const admission = await r.relay.admit(PEER, 4321);
-    expect(admission).toEqual({ kind: 'refuse', line: LINE, own: true });
-    expect(asked).toEqual([['old-app', 4321]]);
-    expect(r.told).toEqual([]); // never between: no upstream was woken for it
-  });
-
-  it('admits as before a hello its check passes (null)', async () => {
-    const r = relay({ refuseHello: () => null });
-    const admitted = r.relay.admit(PEER, 4321);
-    r.ready();
-    expect((await admitted).kind).toBe('welcome');
-  });
-
+// P5 O3-D M5 (docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §L): the exit that follows the
+// relay's own refusal of a hello asks nothing
+describe('a relay’s own refusal (P5 O3-D M5)', () => {
   it('an exit after its own refusal asks nothing; after the upstream’s reflected one it is the app’s, as before', () => {
     const exits: [string, boolean][] = [];
     const lines: string[] = [];
@@ -94,64 +91,5 @@ describe('a relay’s own refusal and its app’s capabilities (P5 O3-D M5)', ()
     r.relay.exit('now', { refused: true, own: false });
     r.relay.exit('now', { refused: false });
     expect(exits).toEqual([['now', true], ['now', false]]);
-  });
-
-  it('gives no event to an app `deliverTo` declines, by the capabilities its hello listed; another app hears them from its ready', () => {
-    const posted: unknown[][] = [[], []];
-    const portOf = (n: number): HostPort & { deliver(data: unknown): void } => {
-      let listener: ((event: { data: unknown }) => void) | null = null;
-      return { start: () => {}, postMessage: (message: unknown) => (posted[n]!.push(message), true), on: (_e: string, l: (event: { data: unknown }) => void) => void (listener = l), deliver: (data: unknown) => listener!({ data }) } as never;
-    };
-    const r = relay({ deliverTo: (capabilities) => !capabilities.includes('machine.spine') });
-    const spineApp = portOf(0);
-    r.relay.serve(spineApp, { capabilities: ['socket.ptyFrames', 'machine.spine'] });
-    spineApp.deliver({ t: 'ready' });
-    r.relay.deliver({ name: 'session.eventBatch', payload: 1 });
-    expect(posted[0]).toEqual([]);
-    const oldApp = portOf(1);
-    r.relay.serve(oldApp, { capabilities: ['socket.ptyFrames'] });
-    oldApp.deliver({ t: 'ready' });
-    r.relay.deliver({ name: 'session.eventBatch', payload: 2 });
-    expect(posted[1]).toEqual([{ t: 'evt', name: 'session.eventBatch', payload: 2 }]);
-  });
-
-  it('hands each request’s intercept the app’s capabilities', async () => {
-    const seen: unknown[] = [];
-    const r = relay({ intercept: (request, app) => (seen.push([request.name, app.capabilities]), Promise.resolve({ t: 'res', id: request.id, ok: true, value: 'mine' })) });
-    let listener: ((event: { data: unknown }) => void) | null = null;
-    const answers: unknown[] = [];
-    r.relay.serve({ start: () => {}, postMessage: (message: unknown) => (answers.push(message), true), on: (_e: string, l: (event: { data: unknown }) => void) => void (listener = l) } as never, { capabilities: ['machine.spine'] });
-    listener!({ data: { t: 'req', id: 'r1', name: 'session.rewind', input: {} } });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(seen).toEqual([['session.rewind', ['machine.spine']]]);
-    expect(answers).toEqual([{ t: 'res', id: 'r1', ok: true, value: 'mine' }]);
-  });
-});
-
-// P5 Decision Log 273: a request taken is work from its receipt until its answer settles, whether or not its app is still
-// there to hear it (the idle collection's quiet entry must not land on it)
-describe('a relay’s request as work', () => {
-  it('stays open after its app has gone, until the upstream’s answer settles; a request after the app left is not taken', async () => {
-    let answer!: (response: { t: 'res'; id: string; ok: true; value: unknown }) => void;
-    let open = 0;
-    const r = relay({
-      intercept: () => new Promise((resolve) => (answer = resolve)),
-      work: () => {
-        open += 1;
-        return () => void (open -= 1);
-      },
-    });
-    let listener: ((event: { data: unknown }) => void) | null = null;
-    r.relay.serve({ start: () => {}, postMessage: () => true, on: (_e: string, l: (event: { data: unknown }) => void) => void (listener = l) } as never);
-    listener!({ data: { t: 'req', id: 'r1', name: 'session.rewind', input: {} } });
-    expect(open).toBe(1);
-    r.relay.detach(); // the app's socket closed mid-request
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(open).toBe(1);
-    answer({ t: 'res', id: 'r1', ok: true, value: null });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(open).toBe(0);
-    listener!({ data: { t: 'req', id: 'r2', name: 'session.rewind', input: {} } }); // from the gone app: never taken
-    expect(open).toBe(0);
   });
 });

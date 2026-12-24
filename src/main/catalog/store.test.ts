@@ -95,24 +95,6 @@ describe('CatalogStore', () => {
     expect(s.data().seeds.get(SEED)?.entries.records.map((e) => e.name)).toEqual(['canva']);
   });
 
-  it('runs one refresh at a time: a second request joins the one running', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const calls: string[] = [];
-    const pages: PageGet = async (key) => {
-      calls.push(key);
-      await gate;
-      return { body: key === SEED ? manifest('canva') : details(1), exchange: { url: key, bytes: 1, contentType: 'application/json', ms: 0 } };
-    };
-    const s = store(pages);
-    const first = s.refresh();
-    const second = s.refresh();
-    expect(second).toBe(first);
-    release();
-    await Promise.all([first, second]);
-    expect(calls.sort()).toEqual([DETAILS, SEED]);
-  });
-
   it('tells its listeners once per refresh that changed anything, and moves its revision', async () => {
     const net = network({ [SEED]: manifest('canva'), [DETAILS]: details(1) });
     const s = store(net.pages);

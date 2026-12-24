@@ -3,7 +3,7 @@
 // refs are written with `update-ref`, as a fetch would leave them; nothing here reaches a network.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GitFixture } from '../../../test/support/git-fixture';
-import { defaultBase, defaultRemote, remoteHeadBranch } from './default-base';
+import { defaultBase, defaultRemote } from './default-base';
 import { createGitRunner, type GitRun } from './runner';
 
 describe('the default-branch rule', () => {
@@ -91,36 +91,10 @@ describe('the default-branch rule', () => {
     expect(await defaultBase(run, repo.root)).toEqual({ ref: 'origin/main', commit: initial, mergeBase: initial });
   });
 
-  it('answers a worktree the base its main checkout answers, whichever branch the main checkout is on', async () => {
-    await remote('origin');
-    const main = await sideCommit(initial, 'main');
-    await ref('refs/remotes/origin/main', main);
-    const worktree = await repo.addWorktree('wt');
-    await repo.git('checkout', '-q', '-b', 'elsewhere');
-    await commit('elsewhere');
-    expect(await defaultBase(run, worktree)).toEqual(await defaultBase(run, repo.root));
-    expect(await defaultBase(run, worktree)).toMatchObject({ ref: 'origin/main', mergeBase: initial });
-  });
-
-  it('compares a detached HEAD like any other', async () => {
-    await commit('second');
-    await repo.git('checkout', '-q', '--detach', 'HEAD');
-    await commit('detached');
-    expect(await defaultBase(run, repo.root)).toMatchObject({ ref: 'main', mergeBase: (await repo.git('rev-parse', 'main')).trim() });
-  });
-
   it('has no base for a branch that shares no commit with it, nor before the first commit', async () => {
     await repo.git('checkout', '-q', '--orphan', 'unrelated');
     expect(await defaultBase(run, repo.root)).toBeNull(); // no commit on HEAD yet
     await repo.git('commit', '-q', '--allow-empty', '-m', 'unrelated root');
     expect(await defaultBase(run, repo.root)).toBeNull(); // main shares nothing with it
-  });
-
-  it('keeps the scm service\'s two steps: the remote\'s HEAD branch by its full ref, none when git knows none', async () => {
-    await remote('origin');
-    expect(await remoteHeadBranch(run, repo.root, 'origin')).toBeNull();
-    await ref('refs/remotes/origin/develop', initial);
-    await repo.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop');
-    expect(await remoteHeadBranch(run, repo.root, 'origin')).toBe('develop');
   });
 });

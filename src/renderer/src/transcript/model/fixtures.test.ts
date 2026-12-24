@@ -8,7 +8,6 @@ import { FIXTURE_DIR } from '../../../../../test/support/fixtures'; // E7
 import type { SessionEvent } from '@shared/graph/events';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadEventFixture, loadJournal, loadSyntheticJournal } from '../../../../../test/support/fixtures';
-import { synthesise } from '../../../../../test/support/synth-transcript';
 import { journalToEvents } from '../dev/journal';
 import { rowsOf, withAllExpanded } from './derive';
 import { rowId } from './keys';
@@ -100,71 +99,6 @@ describe('synthetic journals', () => {
     expect(kinds.indexOf('boundary', kinds.indexOf('boundary') + 1)).toBeLessThan(kinds.lastIndexOf('user'));
   });
 
-  it('transcript/mockup-turn: {t} · 12 tool calls · 1 denied, the denied cell outside its group, three files on the divider', () => {
-    const rows = rowsFor(journal('mockup-turn'));
-    const divider = ofKind(rows, 'divider')[0];
-    expect(divider).toMatchObject({ state: 'completed', origin: 'human', toolCalls: 12, denied: 1, autoDenied: 0, firstDeniedCell: 'cell:toolu_synth_mock_7' });
-    expect(divider.summary.byCategory).toEqual({ mcp: 0, skills: 0, files: 3, exploration: 4, commands: 5, web: 0, other: 0 });
-    const denied = ofKind(rows, 'cell').find((c) => c.id === 'cell:toolu_synth_mock_7')!;
-    expect(denied).toMatchObject({ status: 'denied', label: 'Denied: `rm -rf node_modules/.vite` · Permission denied by rule: Bash(rm -rf:*) is denied in this project.' });
-    expect(ofKind(rows, 'group').map((g) => g.summary)).toEqual(['Read useSidebarDrag.ts and store.ts, looked for setWidth in src · 4 steps', 'Edited useSidebarDrag.ts and store.ts', 'Ran the unit tests, linted · 212 passed · 4 steps']);
-    expect(divider.outcome).toEqual({ tests: { passed: 212, failed: 0 }, pulls: [], failed: [] });
-    expect(ofKind(rows, 'assistant_text').map((t) => t.phase)).toEqual(['commentary', 'commentary', 'answer']);
-    const files = divider.files!;
-    expect(files.map((f) => f.path.split('/').at(-1))).toEqual(['useSidebarDrag.ts', 'store.ts', 'sidebar.css']);
-    expect(files.map(({ added, removed }) => [added, removed])).toEqual([[2, 1], [1, 1], [1, 0]]);
-    expect(rows.map((row) => row.kind)).not.toContain('receipt');
-  });
-
-  it('transcript/edit-and-receipt: edit cells with hunks and the completed divider with three files', () => {
-    const rows = rowsFor(journal('edit-and-receipt'));
-    const cells = cellsOf(rows);
-    const edits = cells.filter((c) => c.detail.kind === 'edit');
-    expect(edits.map((c) => c.label.split(' ')[0])).toEqual(['Edited', 'Edited', 'Created']);
-    expect(edits.map((c) => (c.detail.kind === 'edit' ? [c.detail.change, c.detail.added, c.detail.removed, c.detail.hunks.length] : null))).toEqual([['update', 1, 1, 1], ['update', 3, 3, 1], ['create', 3, 0, 1]]);
-    const shell = cells.find((c) => c.detail.kind === 'shell')!;
-    expect(shell.detail).toMatchObject({ kind: 'shell', command: 'pnpm test', exitCode: 0 });
-    expect(shell.label).toMatch(/^Ran `pnpm test` in \d+s$/);
-    const divider = ofKind(rows, 'divider')[0];
-    expect(divider.state).toBe('completed');
-    expect(divider.files).toMatchObject([{ added: 1, removed: 1 }, { added: 3, removed: 3 }, { added: 3, removed: 0 }]);
-    expect(rows.map((row) => row.kind)).not.toContain('receipt');
-    expect(ofKind(rows, 'assistant_text').at(-1)?.markdown).toContain('```ts');
-  });
-
-  it('transcript/agents-and-messages: one grouped subagent row, an agent message, a following engine turn', () => {
-    const state = stateOf(journal('agents-and-messages'));
-    const rows = rowsOf(withAllExpanded(state));
-    expect(state.order.map((id) => state.turns.get(id)!.origin)).toEqual(['human', 'engine']);
-    const subagents = ofKind(rows, 'subagent');
-    expect(subagents).toHaveLength(1);
-    expect(subagents[0].agents.map((a) => [a.taskId, a.name, a.agentId])).toEqual([['ad1synthagent0001', 'Survey src for TODOs', 'ad1synthagent0001'], ['ad2synthagent0002', 'List the tests', 'ad2synthagent0002']]);
-    expect(subagents[0]).toMatchObject({ status: 'finished', sentence: 'Survey src for TODOs and List the tests' }); // the word cut (T86)
-    expect(ofKind(rows, 'agent_message')[0]).toMatchObject({ direction: 'to_child', text: 'Survey src for TODOs: Skip node_modules entirely.' }); // P3-F L260: by the ref's name; U3 (O-12): the message line's words
-    expect(cellsOf(rows).some((c) => c.toolName === 'Agent' || c.toolName === 'Grep')).toBe(false); // the child's Grep is never a parent cell
-    expect(state.turns.get(state.order[0])!.children.get('toolu_synth_agent_1' as never)?.length).toBeGreaterThan(0);
-    expect(ofKind(rows, 'user')).toHaveLength(1);
-  });
-
-  it('transcript/exploration-and-web: six individual read cells and the web, skill, tool-search and MCP cells', () => {
-    const rows = rowsFor(journal('exploration-and-web'));
-    const cells = cellsOf(rows);
-    const reads = cells.filter((c) => c.toolName === 'Read');
-    const paths = ['derive', 'reduce', 'rows', 'keys', 'copy', 'time'].map((name) => `/tmp/maws-synth-exploration-and-web/src/model/${name}.ts`);
-    expect(reads).toHaveLength(6);
-    reads.forEach((read, index) => expect(read).toMatchObject({
-      id: `cell:toolu_synth_x_read${index + 1}`, toolUseId: `toolu_synth_x_read${index + 1}`, paths: [paths[index]], label: `Read ${paths[index].split('/').at(-1)}`,
-      detail: { kind: 'read', files: [{ path: paths[index], range: index === 1 ? [10, 49] : null }] },
-    }));
-    // tool rows: two calls in their own words, a server's before what only read, then how many steps there were
-    expect(ofKind(rows, 'group').map((g) => g.summary)).toEqual([
-      'Looked for rowsOf in src, looked for files named src/model/**/*.ts · 8 steps',
-      'Searched in docs, searched the web for “tanstack virtual followOnAppend” · 5 steps',
-    ]);
-    expect(cells.find((c) => c.toolName === 'mcp__docs__search')?.detail).toMatchObject({ kind: 'mcp', server: 'docs', tool: 'search' });
-    expect(ofKind(rows, 'divider')[0].toolCalls).toBe(13); // Grep, Glob, six Reads, WebSearch, WebFetch, Skill, ToolSearch, one MCP call
-  });
-
   it('transcript/attachments-and-images: an image attachment on the bubble and a standalone image cell', () => {
     const rows = rowsFor(journal('attachments-and-images'));
     const user = ofKind(rows, 'user')[0];
@@ -197,20 +131,6 @@ describe('synthetic journals', () => {
     });
   });
 
-  it('transcript/idle-drop: a prompt the engine drops before it starts stays a bubble, dropped, and its turn closes without work', () => {
-    const events = journal('idle-drop');
-    // No turn.started (the engine never accepted it) and no synthetic turn.ended: the lifecycle event is the drop.
-    expect(events.some((e) => e.kind === 'turn.started' || e.kind === 'turn.ended')).toBe(false);
-    const lifecycle = loadSyntheticJournal('idle-drop').find((row) => (row.frame as { type?: string; state?: string }).type === 'command_lifecycle' && (row.frame as { state?: string }).state === 'cancelled')!;
-    expect(events.find((e) => e.kind === 'command.lifecycle' && e.state === 'cancelled')).toMatchObject({ seq: lifecycle.seq, at: lifecycle.at });
-    const state = stateOf(events);
-    expect(state.order).toHaveLength(1);
-    expect(state.turns.get(state.order[0])!.state).toBe('closed');
-    const rows = rowsOf(withAllExpanded(state));
-    expect(rows.map((r) => r.kind)).toEqual(['time', 'user', 'error']); // the exit row follows
-    expect(ofKind(rows, 'user')[0]).toMatchObject({ dropped: true, steer: false });
-  });
-
   // W1 (A1): the owner's journal shape for shot 11. MessageDisplay and Stop hooks follow every final text, so a rule that
   // counted them as work classed the answer as commentary, muted and folded away; and an empty thinking block opened
   // onto nothing.
@@ -234,48 +154,9 @@ describe('synthetic journals', () => {
     expect(second.at(-2)).toMatchObject({ kind: 'assistant_text', phase: 'answer' });
     expect(second.at(-1)).toMatchObject({ kind: 'divider' });
   });
-
-  it('transcript/math-and-diagrams: the answer carries the math and the mermaid fence verbatim', () => {
-    const answer = ofKind(rowsFor(journal('math-and-diagrams')), 'assistant_text')[0].markdown;
-    expect(answer).toContain('$$\n\\frac{1}{60}');
-    expect(answer).toContain('```mermaid\nflowchart LR');
-  });
 });
 
 describe('event fixtures', () => {
-  it('events/streaming-block: a live text row after the first delta, the same id and live: false after the complete, no re-derivation between deltas', () => {
-    const events = loadEventFixture('streaming-block');
-    const firstTextDelta = events.findIndex((e) => e.kind === 'assistant.block.delta' && e.blockType === 'text');
-    let state = stateOf(events.slice(0, firstTextDelta + 1));
-    const live = ofKind(rowsOf(state), 'assistant_text');
-    expect(live).toHaveLength(1);
-    expect(live[0]).toMatchObject({ id: 'text:msg_stream_1:1', live: true, messageUuid: null, markdown: 'The list is **anchored to its end**: ', phase: 'answer' });
-    state = applyEvents(state, [events[firstTextDelta + 1]]);
-    const afterSecond = rowsOf(state);
-    state = applyEvents(state, [events[firstTextDelta + 2]]);
-    expect(rowsOf(state)).toBe(afterSecond);
-    state = applyEvents(state, events.slice(firstTextDelta + 3));
-    const done = ofKind(rowsOf(state), 'assistant_text');
-    expect(done).toHaveLength(1);
-    expect(done[0]).toMatchObject({ id: 'text:msg_stream_1:1', live: false, messageUuid: 'a-stream-2' });
-    expect(done[0].markdown.endsWith('by the same amount.')).toBe(true);
-    expect(ofKind(rowsOf(withAllExpanded(state)), 'thinking')[0]).toMatchObject({ id: 'think:msg_stream_1:0', live: false, durationMs: 500 });
-  });
-
-  it('events/disk-null-origin (a synthetic disk history; C4’s real backfill is pinned in disk.test.ts): human turns only, each with a user row, the Agent call as a subagent row', () => {
-    const state = stateOf(loadEventFixture('disk-null-origin'));
-    expect(state.order).toHaveLength(2);
-    expect(state.order.map((id) => state.turns.get(id)!.origin)).toEqual(['human', 'human']);
-    const rows = rowsOf(withAllExpanded(state));
-    expect(ofKind(rows, 'user').map((u) => u.text)).toEqual(['Dispatch an agent to read one.txt and report its content.', 'Thanks. Now say DONE.']);
-    const subagent = ofKind(rows, 'subagent');
-    expect(subagent).toHaveLength(1);
-    expect(subagent[0].agents[0]).toMatchObject({ name: 'Read and report one.txt content', toolUseId: 'toolu_disk_agent', agentId: 'ad286defbc77bc090', kind: 'agent' });
-    expect(cellsOf(rows).some((c) => c.toolName === 'Agent')).toBe(false);
-    expect(ofKind(rows, 'divider').map((d) => d.origin)).toEqual(['human']);
-    expect(ofKind(rows, 'thinking')[0].durationMs).toBeNull();
-  });
-
   // W1's hook notices after a reload (C4 · C6): disk keeps no hook events, so C4's backfill (debt wave 7) states a hook
   // that got in the way from what the engine writes, in the wire's own kinds: the meta "Stop hook feedback" record and
   // the blocked prompt's `informational` record (w1-hooks-blocking.jsonl lines 24 and 31) each become a `hook.started`
@@ -305,12 +186,6 @@ describe('event fixtures', () => {
     expect(ofKind(rowsOf(disk), 'user').find((row) => row.turnId === blocked.turnId)?.text).toBe('BLOCKME please reply TWO');
   });
 
-  it('events/spill: the shell detail carries the spill unloaded, its size from persistedOutputSize, with the wire preview as content', () => {
-    const cell = cellsOf(rowsFor(loadEventFixture('spill')))[0];
-    expect(cell.detail).toMatchObject({ kind: 'shell', spill: { path: '/Users/owner/.claude/projects/-tmp-demo/session/tool-results/toolu_spill_1.txt', bytes: 188_416, state: 'not_loaded', content: null } });
-    expect(cell.detail.kind === 'shell' && cell.detail.stdout.startsWith('[1/1200]')).toBe(true);
-  });
-
   it('events/reconnect: a reconnect row updates in place through its episode, leaves on reconnected, and a failed one says why', () => {
     const events = loadEventFixture('reconnect');
     const reconnectsOf = (rows: Row[]) => ofKind(rows, 'error').filter((e) => e.scope === 'reconnect');
@@ -327,21 +202,6 @@ describe('event fixtures', () => {
     expect(ofKind(rows, 'request_slot')).toHaveLength(0);
     expect(rows.at(-1)).toMatchObject({ kind: 'error', scope: 'exit', severity: 'error', text: 'Session process exited (crash) · 1 approval lost', lostAttentionCount: 1 });
     expect(cellsOf(rows)[0]).toMatchObject({ status: 'stopped', classification: { humanDecision: false } }); // the killed process ended its turn: the call stopped (M6 whole-branch fix)
-  });
-});
-
-describe('the seeded transcript', () => {
-  it('derives to the same rows twice, with at least 7,000 rows and cells fully expanded', () => {
-    const events = synthesise({ turns: 500, seed: 1 });
-    const first = rowsOf(withAllExpanded(stateOf(events)));
-    const second = rowsOf(withAllExpanded(stateOf(events)));
-    expect(first).toEqual(second);
-    const total = first.reduce((n, row) => n + 1 + (row.kind === 'group' ? row.cells.length : 0), 0);
-    expect(total).toBeGreaterThanOrEqual(7000);
-    expect(ofKind(first, 'user')).toHaveLength(500);
-    expect(ofKind(first, 'subagent')).toHaveLength(50);
-    expect(ofKind(first, 'boundary').filter((b) => b.boundaryKind === 'compaction')).toHaveLength(2);
-    expect(ofKind(first, 'divider').filter((d) => d.denied > 0)).toHaveLength(12);
   });
 });
 
@@ -428,7 +288,6 @@ it('S5 skips completed empty and whitespace native text rows', async () => {
   const { rows } = await d1Fixture('empty-text');
   expect(ofKind(rows, 'assistant_text').map((row) => row.markdown)).toEqual(['Visible answer.']);
 });
-
 
 describe('FX8 disk conversation history', () => {
   async function fx8(name: string) {

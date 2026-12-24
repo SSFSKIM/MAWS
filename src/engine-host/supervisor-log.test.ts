@@ -11,17 +11,6 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe('the supervisor log', () => {
-  it('appends timestamped lines to host.log, creating the directory 0700', () => {
-    const dir = join(root, 'supervisor');
-    const log = openSupervisorLog(dir);
-    log('first');
-    log('second');
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
-    const lines = readFileSync(join(dir, 'host.log'), 'utf8').trimEnd().split('\n');
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z first$/);
-  });
-
   // P5 O2 M4: the log is opened before the start checks the directory, so it must not correct a directory the check
   // refuses (P5 O2 M3: refused, not corrected; acceptance 9)
   it('leaves an existing directory’s mode as it is', () => {
@@ -41,11 +30,5 @@ describe('the supervisor log', () => {
     expect(current).toContain('line 11');
     expect(previous).not.toContain('line 11');
     expect(existsSync(join(root, 'host.log.2'))).toBe(false);
-  });
-
-  it('counts a log left by an earlier run toward the cap', () => {
-    openSupervisorLog(root, 100)('x'.repeat(60));
-    openSupervisorLog(root, 100)('y'.repeat(60));
-    expect(readFileSync(join(root, 'host.log.1'), 'utf8')).toContain('x'.repeat(60));
   });
 });

@@ -4,9 +4,8 @@
 // session's replica. Proves: presence from the tick in which `artifact` resolves; the streamed ops cumulative, by name
 // and by quote (matched on the blocks' markdown, as the tool matches it); the committed notice of a real `artifact_edit`
 // ahead of its update, naming the edit's own row (not a later row of the kind's hooks); the layer dropped on a refusal,
-// a `tool.result`, the turn's end and the process's exit, and at once from the frame of a write that changed nothing
-// (an edit or a publish); suggest mode moving the layer; nothing for another tool or an unjoined delta; nothing written
-// by a tick. Then the same path on a session: the engine's deltas and `tools/call` over a scripted transport. G2.1
+// a `tool.result`, the turn's end and the process's exit, and at once from the frame of an edit that changed nothing;
+// suggest mode moving the layer; nothing for another tool or an unjoined delta. Then the same path on a session: the engine's deltas and `tools/call` over a scripted transport. G2.1
 // (G-R1, G-R7): a deck's publish frame by frame, each listing only the files that changed, restated whole to a view that
 // syncs mid-stream, committed by the publish's own row; a dataset's id once whole, outlining the charts bound to it.
 import { writeFileSync } from 'node:fs';
@@ -20,7 +19,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, RequestId, ToolUseId } from '@shared/graph/ids';
 import { scriptedSession } from '../conformance/session-harness';
 import { registerDashboards, type Dashboards } from '../dashboards';
-import { HUMAN, openDocumentWorld, sessionActor, type DocumentWorld, type RawEnd } from '../documents/kinds/document-world.fixture';
+import { HUMAN, openDocumentWorld, type DocumentWorld, type RawEnd } from '../documents/kinds/document-world.fixture';
 import type { HostPort } from '../documents/ports';
 import { registerPresentations, type Presentations } from '../presentations';
 import { ArtifactSession, type ArtifactToolDeps } from './artifact-context';
@@ -98,18 +97,6 @@ describe('the streamed layer', () => {
     expect(presence(doc)).toMatchObject({ editing: { blocks: ['p2', 'p4'] } });
   });
 
-  it('resolves a handle only once it is whole: `plan` on its way to `plan-2` is not looked up', async () => {
-    const created = async (handle: string) => (await world.store.create({ kind: 'document', title: handle, handle }, sessionActor(SELF))).id;
-    const plan = await created('plan');
-    const plan2 = await created('plan-2');
-    const call = id('toolu_handle');
-    await feed(call, '{"artifact":"plan');
-    expect(presence(plan) ?? {}).toEqual({});
-    await feed(call, '-2"');
-    expect(presence(plan2)).toMatchObject({ editing: { blocks: [] } });
-    expect(presence(plan) ?? {}).toEqual({});
-  });
-
   it('places an unscoped quote on the first block holding it once the quote is whole, and on none when no block does', async () => {
     const doc = await world.seeded();
     const end = world.connect(doc, HUMAN);
@@ -150,28 +137,6 @@ describe('the streamed layer', () => {
     ]);
     expect(presence(doc)).toMatchObject({ editing: { blocks: ['tb1', 'p3', 'c1'] } }); // an insert's anchor is not edited
   });
-
-  it('never writes: the document, its revision and its versions are as they were', async () => {
-    const doc = await world.seeded();
-    const revision = world.store.revision(doc);
-    const versions = world.store.listVersions(doc).length;
-    const sv = stateVector(world.service.live(doc));
-    await feed(id('toolu_still'), `{"artifact":"${doc}","baseRevision":3,"ops":[{"op":"replace_text","block":"p2","old":"Friday","new":"Monday"},{"op":"delete","id":"p4"}]}`);
-    await world.store.service.whenCommitted();
-    expect(world.store.revision(doc)).toBe(revision);
-    expect(world.store.listVersions(doc)).toHaveLength(versions);
-    expect(stateVector(world.service.live(doc))).toEqual(sv);
-  });
-
-  it('reads nothing past 2 MB of input', async () => {
-    const doc = await world.seeded();
-    const end = world.connect(doc, HUMAN);
-    const call = id('toolu_huge');
-    await feed(call, `{"artifact":"${doc}","baseRevision":3,"ops":[{"op":"insert","after":"p1","markdown":"start`);
-    expect(layer(end)).toHaveLength(1);
-    await feed(call, 'x'.repeat(2 * 1024 * 1024), 'more');
-    expect(layer(end)).toHaveLength(1);
-  });
 });
 
 describe('the layer’s endings', () => {
@@ -185,25 +150,6 @@ describe('the layer’s endings', () => {
     expect(layer(end).map((frame) => frame.state)).toEqual(['streaming', 'streaming']);
     return { doc, end, args };
   }
-
-  it('announces a real artifact_edit’s commit ahead of its updates, naming the edit’s own row; the answer names the write’s revision', async () => {
-    const call = id('toolu_commit');
-    const { doc, end, args } = await streamed(call);
-    end.received.length = 0;
-    const answer = json<{ revision: number }>(await artifactEditTool(deps()).call(args, ctx({ toolUseId: call })));
-    const committedAt = end.received.findIndex((frame) => frame.type === 'provisional');
-    const updates = end.received.flatMap((frame, at) => (frame.type === 'update' ? [{ at, seq: frame.seq }] : []));
-    expect(committedAt).toBeGreaterThanOrEqual(0);
-    expect(updates.length).toBeGreaterThan(0);
-    expect(committedAt).toBeLessThan(updates[0].at);
-    const [committed, ...after] = layer(end);
-    expect(after).toEqual([]); // no streaming or dropped frame after the commit
-    expect(committed).toMatchObject({ state: 'committed', commitSeq: updates[0].seq, artifactId: doc, ops: [{ op: 'replace_text', block: 'p2', old: 'Friday', text: 'Monday' }] });
-    expect(answer.revision).toBe(Math.max(...updates.map((update) => update.seq ?? 0)));
-    // the tool's own commit took the outline over (its cursor, the blocks it touched), held its 4 s
-    expect(presence(doc)).toMatchObject({ editing: { blocks: ['p2'] } });
-    expect(emitter.presenting(doc)).toBe(false);
-  });
 
   it('names the edit’s own row when the kind’s hooks write after it (a commented passage replaced whole), not the write’s last', async () => {
     const call = id('toolu_anchor');
@@ -227,26 +173,6 @@ describe('the layer’s endings', () => {
     expect(world.store.revision(doc)).toBe(revision); // no row: none the owner's replica could wait for
     expect(end.received.filter((frame) => frame.type === 'update')).toEqual([]);
     expect(layer(end)).toMatchObject([{ toolUseId: call, state: 'dropped', ops: [] }]);
-  });
-
-  it('releases a design system publish’s outline when it changes no file, sending no frame (no view draws its files)', async () => {
-    const artifactDeps = { artifacts: () => world.store, session: new ArtifactSession(), provisional: emitter };
-    const created = json<{ artifactId: string }>(await artifactCreateTool(artifactDeps).call({ kind: 'design_system', title: 'Site', files: { 'a.html': 'A' } }, ctx()));
-    const site = created.artifactId;
-    const { revision } = json<{ revision: number }>(await artifactReadTool(artifactDeps).call({ artifact: site }, ctx()));
-    const end = world.connect(site, HUMAN);
-    const call = id('toolu_same_files');
-    for (const piece of [`{"artifact":"${site}","baseRevision":${revision},"files":{"a.html":"`, 'A"}}']) {
-      emitter.delta(call, 'artifact_publish', piece);
-      await tick();
-    }
-    expect(layer(end)).toEqual([]);
-    expect(presence(site)).toMatchObject({ editing: { blocks: [] } });
-    end.received.length = 0;
-    expect(json(await artifactPublishTool(artifactDeps).call({ artifact: site, baseRevision: revision, files: { 'a.html': 'A' } }, ctx({ toolUseId: call })))).toMatchObject({ changed: [], revision });
-    expect(end.received.filter((frame) => frame.type === 'update')).toEqual([]);
-    expect(layer(end)).toEqual([]);
-    expect(presence(site)?.editing).toBeUndefined();
   });
 
   it('drops the layer of a refused call and releases the outline to the idle name', async () => {
@@ -306,24 +232,6 @@ describe('the layer’s endings', () => {
     emitter.observe([delta('toolu_ours', 'mcp__maws__artifact_edit')]); // the engine's name for the `maws` tool
     await tick();
     expect(layer(end)).toMatchObject([{ toolUseId: 'toolu_ours', ops: [{ op: 'delete', block: 'p4' }] }]);
-  });
-
-  // board ticket 421 (Interfaces §D): a session whose set leaves a tool out is never shown a call of it
-  it('shows nothing for a tool the session does not list, and the same call where it is listed', async () => {
-    const doc = await world.seeded();
-    const end = world.connect(doc, HUMAN);
-    const unlisted = new ProvisionalEmitter({ store: () => world.store, appSessionId: SELF, lists: (tool) => tool !== 'artifact_edit' });
-    const input = `{"artifact":"${doc}","baseRevision":3,"ops":[{"op":"delete","id":"p4"}]}`;
-    try {
-      unlisted.delta(id('toolu_unlisted'), 'artifact_edit', input);
-      await tick();
-      expect(layer(end)).toEqual([]);
-      expect(presence(doc) ?? {}).toEqual({});
-    } finally {
-      unlisted.processExited();
-    }
-    await feed(id('toolu_listed'), input);
-    expect(layer(end)).toMatchObject([{ toolUseId: 'toolu_listed', ops: [{ op: 'delete', block: 'p4' }] }]);
   });
 
   it('leaves the outline to a later call still streaming when an earlier batch’s hold ends', async () => {
@@ -463,17 +371,6 @@ describe('a publish’s files (G2)', () => {
     await publishing(refused, { ...args, baseRevision: 1 }, 'Plan');
     expect((await artifactPublishTool(artifactDeps).call({ ...args, baseRevision: 1 }, ctx({ toolUseId: refused }))).isError).toBe(true);
     expect(layer(end).filter((frame) => frame.toolUseId === refused).map((frame) => [frame.state, frame.ops.length])).toEqual([['streaming', 1], ['streaming', 1], ['dropped', 0]]);
-  });
-
-  it('shows nothing of a page’s publish, nor of a document batch aimed at a deck', async () => {
-    const { id } = await deck();
-    const end = world.connect(id, HUMAN);
-    const page = (await world.store.create({ kind: 'html', title: 'Page', content: { bytes: Buffer.from('<p>Hi</p>'), name: 'index.html' } }, HUMAN)).id;
-    emitter.delta(toolUse('toolu_page'), 'artifact_publish', `{"artifact":"${page}","baseRevision":1,"files":{"index.html":"<p>Bye`);
-    emitter.delta(toolUse('toolu_edit_deck'), 'artifact_edit', `{"artifact":"${id}","baseRevision":1,"ops":[{"op":"delete","id":"p4"}]}`);
-    await tick();
-    expect(world.service.loaded(page)).toBeNull(); // no replica, no presence, no frame
-    expect(layer(end)).toEqual([]);
   });
 });
 

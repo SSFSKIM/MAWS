@@ -785,7 +785,7 @@ export function retiredFront(stored: unknown): { page: Destination } | 'settings
       return null;
   }
 }
-/** The page hydration opens by rules 3 to 5 of "At hydration". Pure, so the store and the rehearsal run the same code. */
+/** The page hydration opens by rules 3 to 5 of "At hydration". Pure. */
 export function pageAtStart(input: { rawMain: unknown; canonical: boolean; stored: Destination | null }): Destination | null {
   const front = retiredFront(input.rawMain);
   if (front === 'settings') return null; // rule 3: a Settings tab in front opens none, and no stored page over it

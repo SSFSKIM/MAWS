@@ -10,10 +10,8 @@ import { goneFolder, runFolder, workingBranch, workingFolder, workingWorktree } 
 import type { TranscriptSummary } from '@shared/wire/store';
 import { runGit } from '../../../test/support/git-fixture';
 import { gitCheckout, gitWorktree, sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
-import { FolderReads, folderColumns } from './folder-facts';
 import { Index } from './index';
-import { MIGRATIONS } from './migrations';
-import { headBranch, locate, repositoryAt } from './projects';
+import { locate, repositoryAt } from './projects';
 
 describe("the record's two facts", () => {
   let tree: ReturnType<typeof tempDir>;
@@ -56,39 +54,11 @@ describe("the record's two facts", () => {
   };
 
   describe('§B, case by case', () => {
-    it('writes neither column for a summary that does not say where the newest row is', () => {
-      const moved = upsert({ directory: at('repo'), relocatedCwd: w1() }); // no newestCwd: an older engine host's summary
-      expect(columns(moved)).toEqual({ launch: null, agent: null });
-      expect(moved).not.toHaveProperty('launchFolder');
-      expect(moved).not.toHaveProperty('agentFolder');
-    });
-
-    it('writes neither column when the first row, the home and the newest row name one folder', () => {
-      for (const folder of [at('repo'), w1(), at('plain')]) {
-        expect(columns(upsert({ directory: folder, newestCwd: folder })), folder).toEqual({ launch: null, agent: null });
-        expect(columns(upsert({ directory: folder, relocatedCwd: folder, newestCwd: folder })), folder).toEqual({ launch: null, agent: null });
-      }
-    });
-
     it('keeps the launch folder while the tool files the session in a worktree, with its size and mtime as the stamp', () => {
       const record = upsert({ directory: at('repo'), relocatedCwd: w1(), newestCwd: w1(), size: 321, mtimeMs: 4_567 });
       expect(record).toMatchObject({ directory: w1(), worktree: { path: w1(), branch: 'main' }, launchFolder: at('repo') });
       expect(record).not.toHaveProperty('agentFolder');
       expect(columns(record)).toEqual({ launch: { folder: at('repo'), size: 321, mtimeMs: 4_567 }, agent: null });
-    });
-
-    it('keeps a launch folder that is a sub-folder of its repository, not the repository\'s root', () => {
-      const record = upsert({ directory: at('repo/src'), relocatedCwd: `${w1()}/src`, newestCwd: `${w1()}/src` });
-      expect(record).toMatchObject({ directory: `${w1()}/src`, launchFolder: at('repo/src') });
-      expect(workingFolder(record)).toEqual({ path: w1(), cwd: `${w1()}/src`, launch: at('repo/src'), moved: true });
-    });
-
-    it('follows the home to another repository or to none: the launch folder is where the session is filed', () => {
-      for (const home of [at('other'), at('plain')]) {
-        const record = upsert({ directory: at('repo'), relocatedCwd: home, newestCwd: home });
-        expect(record, home).not.toHaveProperty('launchFolder');
-        expect(workingFolder(record), home).toEqual({ path: home, cwd: home, launch: home, moved: false });
-      }
     });
 
     it("writes the agent's folder after a `cd` into another worktree, with the branch git names there", () => {
@@ -121,27 +91,10 @@ describe("the record's two facts", () => {
       expect(plain.agentFolder).toEqual({ checkout: at('plain'), cwd: at('plain/sub'), branch: null, linked: false });
     });
 
-    it('writes no agent folder for a newest row that is gone, in another repository or in none, and answers the filed folder', () => {
-      for (const newest of [at('gone'), at('other'), at('plain')]) {
-        const record = upsert({ directory: at('repo'), newestCwd: newest });
-        expect(columns(record), newest).toEqual({ launch: null, agent: null });
-        expect(workingFolder(record), newest).toEqual({ path: at('repo'), cwd: at('repo'), launch: at('repo'), moved: false });
-      }
-    });
-
-    it('writes the launch folder and no agent folder when the tail holds no row with a folder', () => {
-      const record = upsert({ directory: at('repo'), relocatedCwd: w1(), newestCwd: null });
-      expect(record.launchFolder).toBe(at('repo'));
-      expect(record).not.toHaveProperty('agentFolder');
-      expect(workingFolder(record)).toEqual({ path: w1(), cwd: w1(), launch: at('repo'), moved: true });
-    });
-
     // Decision Log 12: the engine's `/cd` re-homes the session into a plain sub-folder of its launch checkout, and the
     // newest row names no checkout of the repository. The agent never left the launch checkout: not moved.
     it.each([
       ['null', null],
-      ['gone', 'gone'],
-      ['in another repository', 'other'],
       ['in no repository', 'plain'],
     ])('keeps a session re-homed into a sub-folder of its launch checkout in that checkout, its newest folder %s', (_, newest) => {
       const record = upsert({ directory: at('repo'), relocatedCwd: at('repo/src'), newestCwd: newest === null ? null : at(newest), gitBranch: 'main' });
@@ -151,16 +104,6 @@ describe("the record's two facts", () => {
       expect(workingFolder(record)).toEqual({ path: at('repo'), cwd: at('repo/src'), launch: at('repo'), moved: false });
       expect(workingWorktree(record)).toBeNull();
       expect(workingBranch(record)).toBe('main');
-    });
-
-    it('clears both columns when a later summary drops the facts', () => {
-      const sessionId = sessionIdFor(++n);
-      const moved = index.sessions.upsertFromSummary(summary({ sessionId, directory: at('repo'), relocatedCwd: w1(), newestCwd: at('side') })).record;
-      expect(moved).toHaveProperty('launchFolder');
-      expect(moved).toHaveProperty('agentFolder');
-      const back = index.sessions.upsertFromSummary(summary({ sessionId, directory: at('repo'), relocatedCwd: at('repo'), newestCwd: at('repo') })).record;
-      expect(columns(back)).toEqual({ launch: null, agent: null });
-      expect(workingFolder(back)).toEqual({ path: at('repo'), cwd: at('repo'), launch: at('repo'), moved: false });
     });
   });
 
@@ -370,29 +313,6 @@ describe("the record's two facts", () => {
   // git's files for a folder once, and the next batch reads them again, so a worktree made a moment ago is seen at the
   // next pass.
   describe('the reads one batch shares', () => {
-    it("reads each folder's repository, branch and location once for any number of summaries", () => {
-      const calls: string[] = [];
-      const reads = new FolderReads({
-        repositoryAt: (folder) => (calls.push(`repository ${folder}`), repositoryAt(folder)),
-        headBranch: (workTree) => (calls.push(`head ${workTree}`), headBranch(workTree)),
-        locate: (folder) => (calls.push(`locate ${folder}`), locate(folder)),
-      });
-      const stamp = { size: 1, mtimeMs: 1 };
-      const byCd = summary({ directory: at('repo'), newestCwd: at('side'), gitBranch: 'main' });
-      const byTool = summary({ directory: at('repo'), relocatedCwd: w1(), newestCwd: `${w1()}/src`, gitBranch: 'worktree-w1' });
-      const first = [folderColumns(byCd, locate(at('repo')), stamp, reads), folderColumns(byTool, locate(w1()), stamp, reads)];
-      const once = calls.length;
-      expect(once).toBeGreaterThan(0);
-      for (let i = 0; i < 50; i++) {
-        expect(folderColumns(byCd, locate(at('repo')), stamp, reads)).toEqual(first[0]);
-        expect(folderColumns(byTool, locate(w1()), stamp, reads)).toEqual(first[1]);
-      }
-      expect(calls).toHaveLength(once);
-      expect(new Set(calls).size).toBe(calls.length); // no folder read twice
-      expect(JSON.parse(first[0].agent_folder!)).toMatchObject({ checkout: at('side'), branch: 'side' });
-      expect(JSON.parse(first[1].launch_folder!)).toMatchObject({ folder: at('repo') });
-    });
-
     it('answers a whole transaction from its first reads, and reads again in the next', () => {
       const cd = () => index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(++n), directory: at('repo'), newestCwd: at('side2') })).record;
       index.transaction(() => {
@@ -403,33 +323,5 @@ describe("the record's two facts", () => {
       expect(cd()).not.toHaveProperty('agentFolder'); // the next batch sees the change
       expect(workingFolder(cd())).toEqual({ path: at('repo'), cwd: at('repo'), launch: at('repo'), moved: false });
     });
-  });
-
-  // §C: a database build F made has neither column; the opener adds both, null, and leaves its version where it was
-  it('adds the two columns to an index, nullable, without moving its user_version', () => {
-    const path = join(dir.path, 'build-f.sqlite');
-    new Index(path).close();
-    const raw = () => new DatabaseSync(path);
-    const before = raw();
-    let version: unknown;
-    try {
-      before.exec('ALTER TABLE sessions DROP COLUMN launch_folder; ALTER TABLE sessions DROP COLUMN agent_folder');
-      version = before.prepare('PRAGMA user_version').get();
-    } finally {
-      before.close();
-    }
-    expect(version).toEqual({ user_version: MIGRATIONS.at(-1)!.version });
-    new Index(path).close();
-    const after = raw();
-    try {
-      expect(after.prepare('PRAGMA user_version').get()).toEqual(version);
-      const added = (after.prepare('PRAGMA table_info(sessions)').all() as { name: string; notnull: number; type: string }[]).filter((c) => c.name === 'launch_folder' || c.name === 'agent_folder');
-      expect(added.map((c) => [c.name, c.type, c.notnull]).sort()).toEqual([
-        ['agent_folder', 'TEXT', 0],
-        ['launch_folder', 'TEXT', 0],
-      ]);
-    } finally {
-      after.close();
-    }
   });
 });

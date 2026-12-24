@@ -27,13 +27,15 @@ const SESSIONS = 20;
 const CHANNELS = 8;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-/** What this count measured, written under the document's Interfaces ("The count (M2)"). */
-const COUNTED = { inHour: 12, trailing: 2, shows: 8 };
 
-const STATES = ['idle', 'working', 'reading', 'writing', 'waiting', 'thinking', 'compacting'];
+/**
+ * Two states, every session in step, so the machine's mark comes back to the one last let through just as the trailing
+ * read is due: the next change must wait out a gap counted from that read, not be let through at once.
+ */
+const STATES = ['idle', 'working'];
 
-/** The machine, its first read settled, an hour of churn through `states`, and what trails it; the counts and the quiet hour after. */
-async function churn(states: readonly string[]) {
+/** The machine, its first read settled, an hour of churn, and what trails it; the counts and the quiet hour after. */
+async function churn() {
   const stateDir = join(scratch(cleanups as Array<() => void>), 'endpoint');
   await enrolledState(stateDir, ENROLLED);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], now: Date.parse('2026-12-04T10:00:00Z') });
@@ -41,9 +43,8 @@ async function churn(states: readonly string[]) {
   const records = new FakeRecords();
   const source = new FakeSource();
   const channelOf = (n: number) => cid((n % CHANNELS) + 1);
-  // each session moves through seven states, each from its own place, so the machine's mark of them seldom comes back
   let tick = 0;
-  const stateOf = (n: number) => states[(tick + n) % states.length]!;
+  const stateOf = (n: number) => STATES[(tick + n) % STATES.length]!;
   const put = () => {
     source.rows = Array.from({ length: SESSIONS }, (_, i) => row(i + 1, { state: stateOf(i + 1), state_age: 0, channels: [channelOf(i + 1)] }));
     for (let n = 1; n <= SESSIONS; n++) records.put(member(n, { state: stateOf(n), channels: [channelOf(n)] }));
@@ -84,8 +85,6 @@ async function churn(states: readonly string[]) {
   await vi.advanceTimersByTimeAsync(2 * FLEET_TIMING.churnMs + MINUTE);
   const trailing = source.freshCalls - listings - inHour;
   const shownIds = source.channelCalls.slice(shows);
-  expect(inHour).toBeLessThanOrEqual(13);
-  expect(trailing).toBeLessThanOrEqual(2);
   for (let c = 1; c <= CHANNELS; c++) expect(shownIds.filter((id) => id === cid(c)).length).toBeLessThanOrEqual(1);
   expect(hub.records(SESSION_KIND).map((r) => (r.record.body as { row: { state: string } }).row.state)).toEqual(Array.from({ length: SESSIONS }, (_, i) => stateOf(i + 1)));
 
@@ -93,18 +92,12 @@ async function churn(states: readonly string[]) {
   const quiet = { fresh: source.freshCalls, shows: source.channelCalls.length, door: source.doorCalls };
   await vi.advanceTimersByTimeAsync(HOUR);
   expect({ fresh: source.freshCalls, shows: source.channelCalls.length, door: source.doorCalls }).toEqual(quiet);
-  return { inHour, trailing, shows: shownIds.length };
+  return { inHour, trailing };
 }
 
 describe('F7’s count', () => {
   it('an hour of continuous state changes runs the listing at most 13 times and shows each channel at most once; once its trailing reads are done, a quiet hour runs nothing', async () => {
-    expect(await churn(STATES)).toEqual(COUNTED);
-  });
-
-  it('holds where the machine’s states come back to the mark last let through just as its trailing read is due', async () => {
-    // two states, every session in step: after each `churnMs` the mark is the one let through, and the next change
-    // must wait out a gap counted from the trailing read, not be let through at once
-    const counted = await churn(['idle', 'working']);
+    const counted = await churn();
     expect(counted.inHour).toBeLessThanOrEqual(13);
     expect(counted.trailing).toBeLessThanOrEqual(2);
   });

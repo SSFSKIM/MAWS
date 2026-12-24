@@ -24,7 +24,7 @@ export type ArtifactExportAnswer = MawsArtifactExportAnswer;
 export type ExportBridge = HostBridge<ArtifactExportRequest, ArtifactExportAnswer>;
 
 // The number of page objects in a PDF as Chromium writes it; null when none is found.
-export function countPdfPages(bytes: Uint8Array): number | null {
+function countPdfPages(bytes: Uint8Array): number | null {
   const count = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g)?.length ?? 0;
   return count > 0 ? count : null;
 }

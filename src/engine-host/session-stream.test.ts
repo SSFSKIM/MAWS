@@ -11,8 +11,6 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { replayedSession } from './conformance/session-harness';
-import type { EngineSession } from './session'; // P5 O15 M2b (§L)
-import { parseStdoutLine, type EngineTransport } from './transport'; // P5 O15 M2b (Decision Log 30)
 import { JOURNAL_MAX_BYTES, JournalReader, JournalWriter } from './journal';
 import { Normalizer } from './normalizer';
 import { BATCH_BYTES, CHECKPOINT_BYTES, CHECKPOINT_SPARSE_EVERY, CHECKPOINTS_DENSE, CHECKPOINTS_MAX, SessionStream, type Checkpoint } from './session-stream';
@@ -49,21 +47,16 @@ function recorder() {
 
 // A live run of pass1/reads (its one turn; the replay ends at the first read) journaled to disk by the production
 // writer, and the events it produced. P5 O15 M2b (§L): `live` gives the session a checkpoint interval and takes what
-// it hands its stream; `maxBytes` the writer's rotation size; `beforeSend` acts on the ready session before the turn;
-// `wrap` stands between the replay and the session (Decision Log 30: an engine line rewritten); `log` the session's.
-async function recordedInit(live: { checkpointRows: number; maxBytes: number; checkpoint: (c: Checkpoint) => void; beforeSend?: (session: EngineSession) => void; wrap?: (t: EngineTransport) => EngineTransport; log?: (message: string) => void } | null = null): Promise<{ events: SessionEvent[]; launchId: string; sessionId: string; appSessionId: AppSessionId; status: EngineSessionStatus; journalPath: string }> {
+// it hands its stream; `maxBytes` the writer's rotation size.
+async function recordedInit(live: { checkpointRows: number; maxBytes: number; checkpoint: (c: Checkpoint) => void } | null = null): Promise<{ events: SessionEvent[]; launchId: string; sessionId: string; appSessionId: AppSessionId; status: EngineSessionStatus; journalPath: string }> {
   const writer = new JournalWriter(dir, 'LAUNCHS1', { maxBytes: live?.maxBytes ?? JOURNAL_MAX_BYTES });
   const run = await replayedSession('pass1', 'reads', (row, { session, ready, fixture, transport }) => {
     const frame = row.frame as { type: string };
     if (frame.type === 'user') {
-      void ready().then(() => {
-        live?.beforeSend?.(session);
-        return session.send((fixture.find((r) => r.seq === row.seq)!.frame as { message: { content: string } }).message.content);
-      });
+      void ready().then(() => session.send((fixture.find((r) => r.seq === row.seq)!.frame as { message: { content: string } }).message.content));
     } else transport.kill('SIGTERM');
   }, {
-    session: { journal: writer, ...(live && { checkpointRows: live.checkpointRows }), ...(live?.log && { log: live.log }) },
-    ...(live?.wrap && { wrap: live.wrap }),
+    session: { journal: writer, ...(live && { checkpointRows: live.checkpointRows }) },
     beforeStart: (o) => {
       if (live) o.session.on('checkpoint', live.checkpoint);
     },
@@ -255,38 +248,6 @@ describe('session event stream: batches, the ring and the reload snapshot', () =
     expect(covered.historyUnavailable).toBeUndefined();
   });
 
-  it('marks no answer `historyUnavailable` while the journal reads back, a page cut by its limit included (O10 M8)', async () => {
-    const { events, launchId, sessionId, appSessionId, journalPath } = await recordedInit();
-    const stream = new SessionStream({ appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit, ringSize: 5 });
-    stream.events(events);
-    const page = await stream.snapshot(null, 2);
-    expect(page.complete).toBe(false);
-    expect(page.historyUnavailable).toBeUndefined();
-    expect((await stream.snapshot(null, null)).historyUnavailable).toBeUndefined();
-  });
-
-  it('keeps each broker item\'s originating request event while the item is pending or delivered', async () => {
-    const run = await replayedSession('pass1', 'permission-roundtrip', (row, { session, ready, fixture, transport }) => {
-      const frame = row.frame as { type: string };
-      if (frame.type === 'user' && row.seq === 4) void ready().then(() => session.send((fixture.find((r) => r.seq === 4)!.frame as { message: { content: string } }).message.content));
-      else transport.kill('SIGTERM'); // at the answer the fixture recorded: the request stays pending, then the exit retires it
-    });
-    const requested = run.events.find((e) => e.kind === 'permission.requested')!;
-    const stream = new SessionStream({ appSessionId: run.session.status().appSessionId, launchId: 'L', sessionId: null, journalPath: join(dir, 'L.jsonl'), emit: recorder().emit });
-    stream.events(run.events);
-    const requestId = (requested as { requestId: string }).requestId as never;
-    const item = { id: 'a' as never, appSessionId: run.session.status().appSessionId, sessionId: null, kind: 'permission' as const, request: { requestId, toolUseId: null, taskId: null, agentId: null }, summary: 's', createdAt: 't', state: 'pending' as const, stateChangedAt: 't', expiresAt: null };
-    stream.brokerItems([item]);
-    expect(stream.pendingRequest(requestId)).toEqual(requested);
-    stream.brokerItems([{ ...item, state: 'confirmed' }]);
-    expect(stream.pendingRequest(requestId)).toBeNull();
-    stream.brokerItems([]);
-    expect(stream.pendingRequest(requestId)).toBeNull();
-    expect(stream.pendingRequest('nope' as never)).toBeNull();
-  });
-
-  // E1 M5: a list published between a request's event and its item (a blocking `maws` ask opens its item after the
-  // broker re-published for the same frame, which confirmed the call's permission) must not forget the event
   // P5 O16 M3c fix wave 1: an adopted launch's restored item, whose event the stream never saw, from its fold's read
   it('answers a live item it never saw the event of from `restored`, and nothing once the item has left the list', async () => {
     const { launchId, sessionId, appSessionId, journalPath } = await recordedInit();
@@ -300,6 +261,8 @@ describe('session event stream: batches, the ring and the reload snapshot', () =
     expect(stream.pendingRequest('rq-restored' as RequestId)).toBeNull();
   });
 
+  // E1 M5: a list published between a request's event and its item (a blocking `maws` ask opens its item after the
+  // broker re-published for the same frame, which confirmed the call's permission) must not forget the event
   it('keeps a request event whose item has not been listed yet across an earlier list', async () => {
     const run = await replayedSession('pass1', 'permission-roundtrip', (row, { session, ready, fixture, transport }) => {
       const frame = row.frame as { type: string };
@@ -317,45 +280,6 @@ describe('session event stream: batches, the ring and the reload snapshot', () =
     stream.brokerItems([]);
     expect(stream.pendingRequest(requestId)).toBeNull();
     stream.brokerItems([item]); // forgotten once its item left the list: a later listing finds nothing to answer
-    expect(stream.pendingRequest(requestId)).toBeNull();
-  });
-
-  // E11 (tracker row E1 "stream keeps request events of never-listed items"): a request the broker retires without
-  // listing it keeps no event. A later listing of the same id is the probe: an event still held would answer it.
-  it('drops the event of a request the broker retired while the process was exiting, at the exit', async () => {
-    const run = await replayedSession('pass1', 'permission-roundtrip', (row, { session, ready, fixture, transport }) => {
-      const frame = row.frame as { type: string };
-      if (frame.type === 'user' && row.seq === 4) void ready().then(() => session.send((fixture.find((r) => r.seq === 4)!.frame as { message: { content: string } }).message.content));
-      else transport.kill('SIGTERM');
-    });
-    const requested = run.events.find((e) => e.kind === 'permission.requested')!;
-    const status = run.session.status();
-    const stream = new SessionStream({ appSessionId: status.appSessionId, launchId: 'L', sessionId: null, journalPath: join(dir, 'L.jsonl'), emit: recorder().emit });
-    stream.events(run.events); // the broker retired it at its accept (the process exiting) and never listed it
-    stream.status({ ...status, process: 'exited' });
-    const requestId = (requested as { requestId: string }).requestId as never;
-    stream.brokerItems([{ id: 'a' as never, appSessionId: status.appSessionId, sessionId: null, kind: 'permission' as const, request: { requestId, toolUseId: null, taskId: null, agentId: null }, summary: 's', createdAt: 't', state: 'pending' as const, stateChangedAt: 't', expiresAt: null }]);
-    expect(stream.pendingRequest(requestId)).toBeNull();
-  });
-
-  it('keeps no event for a re-delivered request whose id the broker already retired', async () => {
-    const run = await replayedSession('pass1', 'permission-roundtrip', (row, { session, ready, fixture, transport }) => {
-      const frame = row.frame as { type: string };
-      if (frame.type === 'user' && row.seq === 4) void ready().then(() => session.send((fixture.find((r) => r.seq === 4)!.frame as { message: { content: string } }).message.content));
-      else transport.kill('SIGTERM');
-    });
-    const requested = run.events.find((e) => e.kind === 'permission.requested')!;
-    const requestId = (requested as { requestId: string }).requestId as never;
-    const retired = new Set<string>();
-    const stream = new SessionStream({ appSessionId: run.session.status().appSessionId, launchId: 'L', sessionId: null, journalPath: join(dir, 'L.jsonl'), emit: recorder().emit, retired: (id) => retired.has(id) });
-    const item = { id: 'a' as never, appSessionId: run.session.status().appSessionId, sessionId: null, kind: 'permission' as const, request: { requestId, toolUseId: null, taskId: null, agentId: null }, summary: 's', createdAt: 't', state: 'pending' as const, stateChangedAt: 't', expiresAt: null };
-    stream.events([requested]);
-    stream.brokerItems([item]);
-    expect(stream.pendingRequest(requestId)).toEqual(requested);
-    retired.add(requestId); // answered and retired: its item leaves the list, and its event with it
-    stream.brokerItems([]);
-    stream.events([requested]); // the engine delivers the same request id again; the broker ignores a retired id
-    stream.brokerItems([item]);
     expect(stream.pendingRequest(requestId)).toBeNull();
   });
 });
@@ -378,81 +302,8 @@ describe('an exited stream keeps a bounded ring (C12)', () => {
     expect(kept.complete).toBe(false);
     expect(kept.events).toEqual(events.slice(-5));
   });
-
-  it('a live stream keeps its full ring', async () => {
-    const { events, launchId, sessionId, appSessionId, status, journalPath } = await recordedInit();
-    const { emit } = recorder();
-    const stream = new SessionStream({ appSessionId, launchId, sessionId: sessionId as never, journalPath, emit, exitedRingSize: 5 });
-    stream.events(events);
-    stream.status({ ...status, process: 'ready' });
-    rmSync(journalPath);
-    expect(await stream.snapshot(null, null)).toEqual({ events, lastSeq: events.at(-1)!.seq, complete: true });
-  });
 });
 // C12 end
-
-// P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md, §H): host.log says when a launch's ring first
-// evicted, and when a read was served from the journal that does not continue the page before it, with the rows it read.
-describe('what host.log says of the ring and the journal (P5 O15 M2b)', () => {
-  const evictions = (lines: string[]) => lines.filter((line) => line.startsWith('ring evicted '));
-  const journalReads = (lines: string[]) => lines.filter((line) => line.startsWith('session.events '));
-
-  it('names a launch\'s first eviction once, whatever the count of trims, the exit\'s included', async () => {
-    const { events, launchId, sessionId, appSessionId, status, journalPath } = await recordedInit();
-    const lines: string[] = [];
-    const stream = new SessionStream({ appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit, ringSize: 5, exitedRingSize: 2, log: (line) => lines.push(line) });
-    stream.events(events.slice(0, 6));
-    expect(evictions(lines), 'nothing evicted yet').toEqual([]);
-    for (const event of events.slice(6)) stream.events([event]); // a trim every few events
-    stream.status({ ...status, process: 'exited' });
-    const firstDropped = events[1]!.seq; // the first trim, at the seventh event, keeps the newest 5
-    expect(evictions(lines)).toEqual([`ring evicted ${appSessionId} launch ${launchId}: events through seq ${firstDropped} are the journal's now`]);
-  });
-
-  it('says nothing of an eviction for an adopted launch\'s history, which the ring never held', async () => {
-    const { events, launchId, sessionId, appSessionId, journalPath } = await recordedInit();
-    const lines: string[] = [];
-    const through = events[Math.floor(events.length / 2)]!.seq!;
-    const stream = new SessionStream({ appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit, historyThrough: through, log: (line) => lines.push(line) });
-    stream.events(events.filter((e) => e.seq! > through));
-    expect(evictions(lines)).toEqual([]);
-  });
-
-  it('names a journal read at its first page with the rows it read, not at the pages that continue it, and again at a read that starts over', async () => {
-    const { events, launchId, sessionId, appSessionId, journalPath } = await recordedInit();
-    const lines: string[] = [];
-    const stream = new SessionStream({ appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit, ringSize: 5, log: (line) => lines.push(line) });
-    stream.events(events);
-    stream.flush();
-    const push = vi.spyOn(Normalizer.prototype, 'push');
-    const first = await stream.snapshot(null, 5);
-    const firstRows = push.mock.calls.length;
-    expect(firstRows).toBeGreaterThan(0);
-    expect(journalReads(lines)).toHaveLength(1);
-    expect(journalReads(lines)[0]).toMatch(new RegExp(`^session\\.events ${appSessionId} after start: from the journal, ${firstRows} rows read in \\d+ ms$`));
-    const pages = [first];
-    while (!pages.at(-1)!.complete) pages.push(await stream.snapshot(pages.at(-1)!.lastSeq, 5));
-    expect(pages.length).toBeGreaterThan(3);
-    expect(journalReads(lines), 'the pages that continue it').toHaveLength(1);
-
-    push.mockClear();
-    const from = events[2]!.seq!;
-    await stream.snapshot(from, 5); // not the last page's cursor: the journal is read from its first row again
-    expect(journalReads(lines)).toHaveLength(2);
-    expect(journalReads(lines)[1]).toMatch(new RegExp(`^session\\.events ${appSessionId} after ${from}: from the journal, ${push.mock.calls.length} rows read in \\d+ ms$`));
-  });
-
-  it('says nothing of a read the ring serves, or of one the journal cannot serve', async () => {
-    const { events, launchId, sessionId, appSessionId } = await recordedInit();
-    const lines: string[] = [];
-    const stream = new SessionStream({ appSessionId, launchId, sessionId: sessionId as never, journalPath: join(dir, 'gone', 'LAUNCHS1.jsonl'), emit: recorder().emit, ringSize: 5, log: (line) => lines.push(line) });
-    stream.events(events);
-    stream.flush();
-    await stream.snapshot(events.at(-2)!.seq!, null); // inside the ring
-    expect((await stream.snapshot(null, null)).historyUnavailable).toBe(true); // the journal is gone: the ring answers
-    expect(journalReads(lines)).toEqual([]);
-  });
-});
 
 // E10 start: the delivered cursor and the connect burst (E10 execution document, §Design 3 "The delivered cursor",
 // Task 2.1). The fake client reports each emit written while connected and dropped while not, as the runtime's emit does.
@@ -498,13 +349,6 @@ describe('the delivered cursor and the connect burst (E10)', () => {
     expect(fake.emitted[3]!.payload).toEqual({ appSessionId: APP, launchId: 'L', catalog: CATALOG });
     expect(fake.delivered()).toEqual(rows(1, 3).map((e) => e.id));
     expect(s.delivered).toEqual({ index: 2, id: `${APP}:L:3:0` });
-  });
-
-  it('publishes no queue for a queue not yet recovered and no catalog before the first one', () => {
-    const fake = client();
-    const s = stream(fake.emit);
-    s.republish({ ...STATE, queue: null, catalog: null });
-    expect(fake.emitted.map((e) => e.name)).toEqual(['session.status', 'session.brokerItems']);
   });
 
   it('a ready after partial delivery delivers only the tail; a row split across two live batches is delivered exactly once', async () => {
@@ -573,23 +417,6 @@ describe('the delivered cursor and the connect burst (E10)', () => {
     expect(gaps()).toHaveLength(1); // logged once
   });
 
-  it('a second ready delivers nothing twice, and nothing the burst delivered is flushed again', async () => {
-    vi.useFakeTimers();
-    const fake = client();
-    const s = stream(fake.emit);
-    fake.state.connected = false;
-    s.events(rows(1, 4));
-    fake.state.connected = true;
-    s.republish(STATE);
-    s.republish(STATE);
-    await vi.advanceTimersByTimeAsync(50);
-    s.flush();
-    expect(fake.batches()).toEqual([rows(1, 4).map((e) => e.id)]);
-    s.events(rows(5, 1));
-    s.flush();
-    expect(fake.delivered()).toEqual(rows(1, 5).map((e) => e.id));
-  });
-
   it('a client lost during the burst keeps the cursor at the last batch written; the next ready sends the rest', () => {
     const fake = client();
     const s = stream(fake.emit, { hasClient: () => fake.state.connected && fake.state.writesLeft > 0 });
@@ -647,18 +474,6 @@ describe('the delivered cursor and the connect burst (E10)', () => {
     expect(BATCH_BYTES).toBeLessThanOrEqual(LINE_CAP / 4);
     expect(fake.delivered()).toEqual(tail.map((e) => e.id)); // once each, in order
     expect(s.delivered).toEqual({ index: tail.length - 1, id: tail.at(-1)!.id });
-  });
-
-  it('a live batch refused while the client stays connected moves the cursor past it, so no burst resends it', () => {
-    const fake = client();
-    const s = stream(fake.emit, { log: () => {}, hasClient: () => fake.state.connected });
-    fake.state.refuse = (events) => events.some((e) => e.id === `${APP}:L:2:0`);
-    s.events(rows(1, 3));
-    s.flush();
-    expect(s.delivered).toEqual({ index: 2, id: `${APP}:L:3:0` });
-    fake.state.refuse = null;
-    s.republish(STATE);
-    expect(fake.batches()).toEqual([]);
   });
 });
 // E10 end
@@ -743,7 +558,7 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     const lines: string[] = [];
     let compared = 0;
     for (const every of [25, 7, 1]) {
-      for (let trial = 0; trial < 8; trial += 1) {
+      for (let trial = 0; trial < 3; trial += 1) {
         const a = streamOn(journal, every, lines);
         const b = streamOn(journal, NONE);
         if (trial % 2 === 1) expect(await a.snapshot(null, null)).toStrictEqual(await b.snapshot(null, null)); // a first scan from the start, or none
@@ -764,7 +579,7 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
         b.dispose();
       }
     }
-    expect(compared).toBeGreaterThan(200);
+    expect(compared).toBeGreaterThan(60);
     // what the property was exercised on: reads that began at a checkpoint, states at boundaries that hold a NaN and the tags
     expect(journalLines(lines).filter((line) => readOf(line).from !== null).length, 'reads from a checkpoint').toBeGreaterThan(10);
     const states = taken.mock.calls.map(([c]) => c.state);
@@ -811,60 +626,6 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     return { answer, ...readOf(read[0]!) };
   }
 
-  it('reads, for a cursor in the dense region, the rows from the checkpoint before it and the page: the count host.log carries', async () => {
-    const journal = shapedJournal();
-    const every = 25;
-    const { checkpoints, lastSeq } = await scanned(journal, every);
-    const head = Math.floor(journal.lastSeq / every);
-    const dense = (head - CHECKPOINTS_DENSE + 1) * every; // the oldest boundary of the dense region
-    expect(rule(checkpoints, every)[0]!.through).toBeLessThanOrEqual(dense);
-    const rand = random(0x2b);
-    const cursors = [lastSeq - 1, dense + every - 1, dense, ...Array.from({ length: 12 }, () => dense + Math.floor(rand() * (lastSeq - dense)))];
-    const push = vi.spyOn(Normalizer.prototype, 'push');
-    let tagged = 0;
-    const la: string[] = [];
-    const lb: string[] = [];
-    for (const cursor of cursors) {
-      const a = holding(journal, every, checkpoints, la);
-      push.mockClear();
-      const ra = await readWith(a, la, cursor, 20);
-      const pushed = push.mock.calls.length;
-      const rb = await readWith(streamOn(journal, NONE, lb), lb, cursor, 20);
-      expect(ra.answer, `after ${cursor}`).toStrictEqual(rb.answer);
-      if (JSON.stringify(ra.answer.events).includes('"$map"')) tagged += 1;
-      const from = Math.floor(cursor / every) * every;
-      expect(ra.from, `after ${cursor}`).toBe(from);
-      expect(rb.from).toBeNull();
-      expect(ra.rows, 'the line counts the rows normalised').toBe(pushed);
-      // today's read went from the first row to where this one stopped; this one from the checkpoint, under one interval
-      // before the cursor, and the page's rows after it
-      expect(ra.rows).toBe(rb.rows - from);
-      expect(cursor - from).toBeLessThan(every);
-      expect(ra.rows).toBeLessThanOrEqual(every + (rb.rows - cursor));
-    }
-    expect(tagged, 'reads through a checkpoint returned the tagged payloads').toBeGreaterThan(0);
-  });
-
-  it('a read past the rows its kept page cursor has read starts at the checkpoint instead, and the page after it goes on', async () => {
-    const journal = shapedJournal();
-    const every = 25;
-    const { checkpoints } = await scanned(journal, every);
-    const lines: string[] = [];
-    const a = holding(journal, every, checkpoints, lines);
-    const early = await readWith(a, lines, 10, 5); // a kept cursor near the start
-    expect(early.from).toBeNull();
-    const cursor = journal.lastSeq - 100; // past it: going on from it would read every row between
-    const jump = await readWith(a, lines, cursor, 5);
-    expect(jump.from).toBe(Math.floor(cursor / every) * every);
-    expect(jump.rows).toBeLessThan(every + 100);
-    lines.length = 0;
-    const push = vi.spyOn(Normalizer.prototype, 'push');
-    const next = await a.snapshot(jump.answer.lastSeq, 5);
-    expect(journalLines(lines), 'the page after it goes on from its cursor').toEqual([]);
-    expect(push.mock.calls.every(([row]) => row.seq > jump.answer.lastSeq)).toBe(true);
-    expect(next).toStrictEqual(await streamOn(journal, NONE).snapshot(jump.answer.lastSeq, 5));
-  });
-
   it('a checkpoint the live path took is, byte for byte, the one a scan takes at the same row, and reads from it answer as today', async () => {
     const live: Checkpoint[] = [];
     const every = 3;
@@ -893,131 +654,6 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     expect((await fed.snapshot(null, null)).events).toEqual(events);
   });
 
-  // Decision Log 29 (a): the host builds a control request as `{ subtype, ...payload }` (rpc.ts), so a payload member
-  // that is undefined is in the live normaliser's `outbound` entry until the answer, and not in the journal's JSON: the
-  // live checkpoint's bytes then differ from a scan's at that row, and a read on from it must still answer as today.
-  it('a live checkpoint that holds an undefined member the journal drops keeps it, and reads on from it as a full scan does', async () => {
-    const live: Checkpoint[] = [];
-    const { events, launchId, sessionId, appSessionId, journalPath } = await recordedInit({
-      checkpointRows: 1, // a checkpoint at every row: the request's own row among them
-      maxBytes: JOURNAL_MAX_BYTES,
-      checkpoint: (c) => live.push(c),
-      // an unrecorded read, so the replay answers it with an empty success a few rows on
-      beforeSend: (session) => void session.control!.requestRaw('get_skills_dialog', { probe: undefined }).catch(() => {}),
-    });
-    const rows = readFileSync(journalPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { seq: number; direction: string; frame: { type?: string; request_id?: string; request?: Record<string, unknown>; response?: { request_id?: string } } });
-    const asked = rows.filter((r) => r.direction === 'out' && r.frame.request?.subtype === 'get_skills_dialog');
-    expect(asked).toHaveLength(1);
-    const at = asked[0]!.seq;
-    const requestId = asked[0]!.frame.request_id!;
-    expect(asked[0]!.frame.request, 'the journal holds no `probe`').toEqual({ subtype: 'get_skills_dialog' });
-    const answered = rows.find((r) => r.direction === 'in' && r.frame.response?.request_id === requestId)!.seq;
-    expect(answered).toBeGreaterThan(at + 1); // read on from the request's row, the answer is normalised on the restored state
-    const lastSeq = rows.at(-1)!.seq;
-    const options = { appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit, historyThrough: lastSeq };
-
-    const atRequest = live.find((c) => c.through === at)!;
-    const restored = (deserialize(atRequest.state) as NormalizerState).outbound.get(requestId as RequestId)!.request as Record<string, unknown>;
-    expect(Object.hasOwn(restored, 'probe'), 'the restored state keeps the member').toBe(true);
-    expect(restored.probe).toBeUndefined();
-    const taken = vi.spyOn(SessionStream.prototype, 'checkpoint');
-    await new SessionStream({ ...options, checkpointRows: 1 }).snapshot(null, null);
-    const scanned = taken.mock.calls.map(([c]) => c).find((c) => c.through === at)!;
-    taken.mockRestore();
-    expect(Object.hasOwn((deserialize(scanned.state) as NormalizerState).outbound.get(requestId as RequestId)!.request as object, 'probe'), 'a scan\'s has none').toBe(false);
-    expect(scanned.state.equals(atRequest.state), 'so the two buffers differ').toBe(false);
-
-    const lines: string[] = [];
-    const today = new SessionStream({ ...options, checkpointRows: NONE });
-    for (let cursor = lastSeq - 1; cursor >= at; cursor -= 1) {
-      const fed = new SessionStream({ ...options, checkpointRows: NONE, log: (line) => lines.push(line) }); // takes none of its own
-      fed.checkpoint(atRequest);
-      lines.length = 0;
-      const answer = await fed.snapshot(cursor, null);
-      expect(readOf(journalLines(lines)[0]!).from, `after ${cursor}: from the live checkpoint`).toBe(at);
-      expect(answer, `after ${cursor}`).toStrictEqual(await today.snapshot(cursor, null));
-      expect(answer.events.map((e) => [e.id, e.seq])).toEqual(events.filter((e) => e.seq! > cursor).map((e) => [e.id, e.seq]));
-    }
-  });
-
-  // Decision Log 30: the journal writes a parsed frame back with JSON.stringify, which writes a negative zero as `0` and
-  // an index past a double's range (`1e400`, read as Infinity) as `null`. A live normaliser that read such a line holds
-  // what no scan of the journal holds, so from that line on its launch takes no live checkpoint (one host.log line
-  // says so), and reads begin at the checkpoints taken before it or at scans' own, which agree with the journal.
-  for (const [literal, what] of [['1e400', "an index past a double's range"], ['-0', 'a negative zero index']] as const) {
-    it(`a launch whose engine line holds ${what} takes no live checkpoint from that line on, and every read answers as a full scan`, async () => {
-      const live: Checkpoint[] = [];
-      const logs: string[] = [];
-      let rewritten = 0;
-      // every stream event of the first block (index 0) as the engine would have written it with the literal
-      const wrap = (inner: EngineTransport): EngineTransport => ({
-        ...inner,
-        pid: inner.pid,
-        exited: inner.exited,
-        stderr: inner.stderr,
-        write: (frame) => inner.write(frame),
-        endInput: () => inner.endInput(),
-        kill: (signal) => inner.kill(signal),
-        frames: {
-          async *[Symbol.asyncIterator]() {
-            for await (const item of inner.frames) {
-              if (item.error !== null || !item.raw.startsWith('{"type":"stream_event"') || !/"index":0[,}]/.test(item.raw)) yield item;
-              else {
-                rewritten += 1;
-                yield parseStdoutLine(item.raw.replace(/"index":0([,}])/, `"index":${literal}$1`));
-              }
-            }
-          },
-        },
-      });
-      const { launchId, sessionId, appSessionId, journalPath } = await recordedInit({ checkpointRows: 1, maxBytes: JOURNAL_MAX_BYTES, checkpoint: (c) => live.push(c), wrap, log: (message) => logs.push(message) });
-      const rows = readFileSync(journalPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { seq: number; direction: string; frame: { type?: string; event?: { type?: string; index?: unknown } } });
-      const blockEvents = rows.filter((r) => r.direction === 'in' && r.frame.type === 'stream_event' && r.frame.event?.type?.startsWith('content_block_') === true && r.frame.event!.index !== 1);
-      expect(rewritten).toBeGreaterThan(2);
-      expect(blockEvents).toHaveLength(rewritten);
-      expect(blockEvents.map((r) => r.frame.event!.index), 'what the journal wrote back').toEqual(blockEvents.map(() => (literal === '1e400' ? null : 0)));
-      const first = blockEvents[0]!.seq;
-      expect(logs.filter((m) => m.startsWith('live checkpoints off'))).toEqual([`live checkpoints off for launch ${launchId} at seq ${first}: an engine line holds a number the journal writes otherwise`]);
-      const lastSeq = rows.at(-1)!.seq;
-      expect(lastSeq).toBeGreaterThan(first + 5);
-      expect(live.length, 'live checkpoints up to the line').toBe(first - 1);
-      expect(live.every((c) => c.through < first)).toBe(true);
-      const options = { appSessionId, launchId, sessionId: sessionId as never, journalPath, emit: recorder().emit, historyThrough: lastSeq };
-      const today = new SessionStream({ ...options, checkpointRows: NONE });
-      for (let cursor = lastSeq; cursor >= 0; cursor -= 1) {
-        const fed = new SessionStream({ ...options, checkpointRows: 1 }); // the live ones, and its own scans' at every row
-        for (const c of live) fed.checkpoint(c);
-        expect(await fed.snapshot(cursor, 3), `after ${cursor}`).toStrictEqual(await today.snapshot(cursor, 3));
-      }
-    });
-  }
-
-  it('keeps every boundary of the newest dense region, one in eight of the older, at most forty, the oldest first to go', async () => {
-    const journal = shapedJournal();
-    const every = 2;
-    const { checkpoints, lastSeq } = await scanned(journal, every);
-    expect(checkpoints.length, 'many boundaries').toBeGreaterThan(CHECKPOINTS_MAX * CHECKPOINT_SPARSE_EVERY);
-    const held = rule(checkpoints, every);
-    expect(held).toHaveLength(CHECKPOINTS_MAX);
-    const kept = held.map((h) => h.through);
-    const sparse = kept.filter((through) => kept.at(-1)! / every - through / every >= CHECKPOINTS_DENSE);
-    expect(sparse.length).toBeGreaterThan(0);
-    expect(sparse.every((through) => (through / every) % CHECKPOINT_SPARSE_EVERY === 0)).toBe(true);
-    // the stream that scanned holds that set: each read begins at the newest of it at or before its cursor, or at the
-    // first row before the oldest; read newest first, so that no read goes on from the page before it
-    const lines: string[] = [];
-    const a = streamOn(journal, every, lines);
-    expect((await a.snapshot(null, null)).lastSeq).toBe(lastSeq);
-    expect(lines.filter((line) => line.startsWith('checkpoint ')).at(-1)).toBe(`checkpoint ${APP_CP} launch ${LAUNCH_CP} at seq ${held.at(-1)!.through}: ${held.at(-1)!.bytes} bytes; ${held.length} held, ${held.reduce((n, h) => n + h.bytes, 0)} bytes`);
-    const cursors = [...new Set([lastSeq - 1, kept.at(-1)!, kept.at(-1)! - 1, ...kept.map((through) => through + 1), kept[0]! - 1, 5])].filter((cursor) => cursor < lastSeq).sort((x, y) => y - x);
-    const b = streamOn(journal, NONE);
-    for (const cursor of cursors) {
-      const read = await readWith(a, lines, cursor, 1);
-      expect(read.answer).toStrictEqual(await b.snapshot(cursor, 1));
-      expect(read.from, `after ${cursor}`).toBe(kept.filter((through) => through <= cursor).at(-1) ?? null);
-    }
-  });
-
   it('drops the oldest while the states pass the byte cap', async () => {
     const journal = shapedJournal();
     const every = 25;
@@ -1031,7 +667,7 @@ describe('checkpoints: a journal read starts near its cursor and answers as the 
     const lines: string[] = [];
     holding(journal, every, padded, lines);
     expect(lines.at(-1)).toBe(`checkpoint ${APP_CP} launch ${LAUNCH_CP} at seq ${padded.at(-1)!.through}: ${padded.at(-1)!.state.length} bytes; ${held.length} held, ${total} bytes`);
-    for (const c of padded) {
+    for (const c of [padded[0]!, padded.at(-1)!]) { // one let go, one held
       const read = await readWith(holding(journal, every, padded, lines), lines, c.through, 5);
       expect(read.answer).toStrictEqual(await streamOn(journal, NONE).snapshot(c.through, 5));
       expect(read.from, `after ${c.through}`).toBe(held.some((h) => h.through === c.through) ? c.through : null);

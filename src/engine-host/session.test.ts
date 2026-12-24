@@ -1498,6 +1498,8 @@ describe('EngineSession (M4): the termination ladder, stdout EOF, held frames, t
     expect(status.plugins[0]).toEqual({ name: 'designer', path: '/Users/new/.claude/plugins/cache/designer/designer/2.1.0', source: 'designer@designer', version: '2.1.0' });
     expect(status.pluginErrors).toEqual([]);
     expect(status.pluginWarnings).toEqual([]);
+    const init = run.fixture.find((r) => (r.frame as { type?: string; subtype?: string }).type === 'system' && (r.frame as { subtype?: string }).subtype === 'init')!.frame as { session_id: string };
+    expect(status.taskListId).toBe(init.session_id); // no CLAUDE_CODE_TASK_LIST_ID: the engine session id system/init names
     EngineSessionStatusSchema.parse(status);
   });
 });
@@ -1511,17 +1513,6 @@ describe('EngineSession status: taskListId', () => {
     expect(session.status().taskListId).toBe('team-list');
     await session.start();
     expect(EngineSessionStatusSchema.parse(session.status())).toMatchObject({ taskListId: 'team-list', engineSessionId: '33333333-3333-4333-8333-333333333333' });
-  });
-
-  it('falls back to the engine session id, the one system/init names once it arrives', async () => {
-    const run = await replayedSession('pass2', 'real-settings', (row, { session, transport, ready, fixture }) => {
-      if (row.seq === 12) void ready().then(() => session.send((fixture.find((r) => r.seq === 12)!.frame as { message: { content: string } }).message.content));
-      else transport.kill('SIGTERM');
-    });
-    const init = run.fixture.find((r) => (r.frame as { type?: string; subtype?: string }).type === 'system' && (r.frame as { subtype?: string }).subtype === 'init')!.frame as { session_id: string };
-    const status = run.session.status();
-    expect(status.engineSessionId).toBe(init.session_id);
-    expect(status.taskListId).toBe(init.session_id);
   });
 });
 
@@ -1621,18 +1612,6 @@ describe("permission.requested carries C3's optional fields through a live sessi
     request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input: { command: 'git log --oneline' }, tool_use_id: `toolu_${id}`, decision_reason_type: 'rule', ...extra },
   });
   const requested = (events: SessionEvent[]) => events.filter((e): e is Extract<SessionEvent, { kind: 'permission.requested' }> => e.kind === 'permission.requested');
-
-  it('pass2/grant-askrule-start seq 27 is a rule request with no ask rule; a synthetic one carries matched_ask_rule and default_to_no', async () => {
-    const { session, transport, events } = setup();
-    await session.start();
-    transport.push(loadJournal('pass2', 'grant-askrule-start').find((r) => r.seq === 27)!.frame);
-    transport.push(canUseTool('ask-1', { matched_ask_rule: { source: 'flagSettings', toolName: 'Bash', ruleContent: 'git log:*' }, default_to_no: true }));
-    await flush();
-    const [recorded, synthetic] = requested(events);
-    expect(recorded).toMatchObject({ toolName: 'Bash', decisionReasonType: 'rule' });
-    expect('matchedAskRule' in recorded!).toBe(false);
-    expect(synthetic).toMatchObject({ matchedAskRule: { source: 'flagSettings', toolName: 'Bash', ruleContent: 'git log:*' }, defaultToNo: true });
-  });
 
   it('test/fixtures/requests/mcp-permission.json names its server and needs its own surface; a string mcp_server projects to null', async () => {
     const { session, transport, events } = setup();

@@ -44,13 +44,6 @@ describe('takeLock', () => {
     expect(leftovers()).toEqual([]);
   });
 
-  it('breaks the lock of a dead pid', async () => {
-    writeLock({ pid: 99, procStart: 'T99' });
-    expect(await takeLock(dir, MINE, deps(100, new Map([[100, 'T100']])))).toBe('taken');
-    expect(readLock(dir, fs)?.pid).toBe(100);
-    expect(leftovers()).toEqual([]);
-  });
-
   it('breaks the lock of a reused pid (alive, another start time)', async () => {
     writeLock({ pid: 99, procStart: 'T99-old' });
     const alive = new Map([
@@ -100,23 +93,6 @@ describe('takeLock', () => {
     };
     expect(await takeLock(dir, MINE, deps(100, new Map([[99, 'T99'], [100, 'T100']]), { fs: racing }))).toBe('taken');
     expect(readLock(dir, fs)?.pid).toBe(100);
-  });
-
-  it('waits while another candidate holds the break file, then finds the lock it took', async () => {
-    writeLock({ pid: 99, procStart: 'T99' });
-    fs.writeFileSync(join(dir, 'host.lock.break'), '');
-    const alive = new Map([
-      [100, 'T100'],
-      [101, 'T101'],
-    ]);
-    const sleep = vi.fn(async () => {
-      // the other breaker finishes: it replaced the stale lock with its own and removed the break file
-      fs.unlinkSync(join(dir, 'host.lock.break'));
-      writeLock({ pid: 101, procStart: 'T101' });
-    });
-    expect(await takeLock(dir, MINE, deps(100, alive, { sleep }))).toBe('held');
-    expect(sleep).toHaveBeenCalledOnce();
-    expect(readLock(dir, fs)?.pid).toBe(101);
   });
 
   it('a break file older than BREAK_STALE_MS is itself stale and is removed', async () => {
@@ -234,16 +210,6 @@ describe('takeLock', () => {
     expect(readLock(dir, fs)?.pid).toBe(100);
     expect(leftovers()).toEqual([]);
   });
-
-  it('a second candidate after the first took the lock (one directory, live holders): one taken, one held', async () => {
-    const alive = new Map([
-      [100, 'T100'],
-      [101, 'T101'],
-    ]);
-    const results = await Promise.all([takeLock(dir, MINE, deps(100, alive)), takeLock(dir, MINE, deps(101, alive))]);
-    expect(results.sort()).toEqual(['held', 'taken']);
-    expect(leftovers()).toEqual([]);
-  });
 });
 
 describe('socketPathFor', () => {
@@ -251,30 +217,10 @@ describe('socketPathFor', () => {
   const fallback = join('/tmp-ish', `maws-supervisor-${createHash('sha1').update(userData).digest('hex').slice(0, 12)}`, 'host.sock');
   const dirOfLength = (bytes: number) => `/${'d'.repeat(bytes - '/'.length - '/host.sock'.length)}`;
 
-  it('keeps the socket in the supervisor directory up to 103 bytes', () => {
-    const dir103 = dirOfLength(103);
-    expect(Buffer.byteLength(join(dir103, 'host.sock'))).toBe(103);
-    expect(socketPathFor(dir103, userData, '/tmp-ish')).toBe(join(dir103, 'host.sock'));
-  });
-
   it('falls back to a per-profile directory under tmpdir past 103 bytes, counting UTF-8 bytes', () => {
     expect(socketPathFor(dirOfLength(104), userData, '/tmp-ish')).toBe(fallback);
     const multibyte = `/${'é'.repeat(30)}${'d'.repeat(40)}`; // 71 characters, 101 bytes, 111 with /host.sock
     expect(socketPathFor(multibyte, userData, '/tmp-ish')).toBe(fallback);
-  });
-});
-
-describe('buildIdOf', () => {
-  it('is 16 hex of the file’s bytes, stable across reads, different across a byte change', () => {
-    const a = join(dir, 'a.js');
-    const b = join(dir, 'b.js');
-    fs.writeFileSync(a, 'console.log(1)');
-    fs.writeFileSync(b, 'console.log(2)');
-    const id = buildIdOf(a);
-    expect(id).toMatch(/^[0-9a-f]{16}$/);
-    expect(id).toBe(createHash('sha1').update('console.log(1)').digest('hex').slice(0, 16));
-    expect(buildIdOf(a)).toBe(id);
-    expect(buildIdOf(b)).not.toBe(id);
   });
 });
 

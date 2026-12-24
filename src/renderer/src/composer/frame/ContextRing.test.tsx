@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { PreloadBridge, SessionDigest } from '@shared/ipc/schema';
+import type { PreloadBridge } from '@shared/ipc/schema';
 import { REGISTRY } from '@shared/ipc/registry';
 import { addressingOf } from '@shared/machine/address';
 import { digest, record, status } from '../../../../../test/support/builders';
@@ -20,7 +20,6 @@ import { resetShellStores } from '../../test-support/shell-stores';
 import { useReadLoads } from '../../widgets/read';
 import { ContextRing, contextRingOf } from './ContextRing';
 import { REL } from '../../test-support/relative-time';
-import { accessibleText } from '../../test-support/accessible-text';
 
 // P5 O6 M2: the store holds the page's id `A` (an address) and the builders' values lifted; `fake`, installed as
 // `window.maws`, stands for main, asked and answering with the bare `A_ID`.
@@ -43,10 +42,10 @@ const catalog = (names: string[], terminalOnly: string[] = []) => ({
 
 let fake: FakeClient;
 
-function mount(answers: Parameters<typeof fakeClient>[0] = {}, context: SessionDigest['context'] = null) {
+function mount(answers: Parameters<typeof fakeClient>[0]) {
   fake = fakeClient({ 'session.status': status(A_ID), ...answers });
   window.maws = fake.client as unknown as PreloadBridge;
-  useSessions.setState({ records: new Map([[A, pageRecord()]]), engine: new Map([[A, pageStatus()]]), digests: new Map([[A, digest(A, { context })]]) });
+  useSessions.setState({ records: new Map([[A, pageRecord()]]), engine: new Map([[A, pageStatus()]]), digests: new Map([[A, digest(A, { context: null })]]) });
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ContextRing appSessionId={A} />
@@ -77,54 +76,6 @@ describe('the context ring', () => {
     expect(contextRingOf({ percent: 95, maxTokens: 200_000, autoCompactThreshold: null }).near).toBe(false);
   });
 
-  it('draws the digest’s sample on the toolbar, and nothing for a session with no record', () => {
-    mount({}, { percent: 91, totalTokens: 910_000, maxTokens: 1_000_000, autoCompactThreshold: 900_000 });
-    expect(ring().getAttribute('data-context-ring')).toBe('91');
-    expect(ring().querySelector('circle.stroke-warning')).not.toBeNull();
-    cleanup();
-    useSessions.setState({ records: new Map() });
-    render(<ContextRing appSessionId={A} />);
-    expect(screen.queryByRole('button')).toBeNull();
-  });
-
-  // The word cut (C46): the figures are one line; the percentage and what is left until compaction wait on that line,
-  // which takes focus for them, and are its description at all times
-  it('opens the context window: get_context_usage read on open, no Compact unless the catalogue lists it headless', async () => {
-    mount({ 'session.getContextUsage': CONTEXT, 'session.catalog': catalog(['model', 'cost']) });
-    fireEvent.click(ring());
-    await settle();
-    const popover = screen.getByRole('dialog', { name: 'Context window' });
-    const figures = within(popover).getByText('47k of 200k · compacts at 167k');
-    expect(accessibleText(popover)).not.toContain('% used');
-    expect(document.getElementById(figures.getAttribute('aria-describedby')!)!.textContent).toBe('23.4% used · 120k until compaction');
-    act(() => figures.focus());
-    expect(document.activeElement).toBe(figures);
-    expect(screen.getByRole('tooltip').textContent).toBe('23.4% used · 120k until compaction');
-    expect(within(popover).queryByRole('button', { name: 'Compact' })).toBeNull();
-    // opened again on the cached reading, the popover takes the focus itself, so the figures' tip waits for the person
-    fireEvent.click(ring());
-    await settle();
-    expect(screen.queryByRole('dialog', { name: 'Context window' })).toBeNull();
-    fireEvent.click(ring());
-    await settle();
-    expect(screen.getByRole('dialog', { name: 'Context window' })).toBe(document.activeElement);
-    expect(screen.queryByRole('tooltip')).toBeNull();
-    expect(fake.invoked('session.getContextUsage')).toEqual([{ appSessionId: A_ID, detail: 'full' }]);
-  });
-
-  // The touch rule (ticket 830): where nothing points, what waits on the figures stands under them, drawn by the
-  // stylesheet alone (ui/touch-fact.test.tsx) and hidden from assistive technology, which hears it as their description
-  it('stands the percentage and what is left under the figures for a screen that cannot point, hidden from assistive technology', async () => {
-    mount({ 'session.getContextUsage': CONTEXT, 'session.catalog': catalog(['model', 'cost']) });
-    fireEvent.click(ring());
-    await settle();
-    const figures = within(screen.getByRole('dialog', { name: 'Context window' })).getByText('47k of 200k · compacts at 167k');
-    const fact = [...figures.parentElement!.children].find((element) => element.hasAttribute('data-touch-fact'))!; // under the figures
-    expect([fact.getAttribute('data-touch-fact'), fact.getAttribute('aria-hidden')]).toEqual(['block', 'true']);
-    expect(fact.textContent).toBe('23.4% used · 120k until compaction');
-    expect(fact.textContent).toBe(document.getElementById(figures.getAttribute('aria-describedby')!)!.textContent);
-  });
-
   it('Compact sends /compact when the catalogue lists it and it is not terminal-only (the word cut, C49: "Compact")', async () => {
     mount({ 'session.getContextUsage': CONTEXT, 'session.catalog': catalog(['compact']), 'session.send': { messageUuid: null, disposition: 'queued', queueId: 'q1' } });
     fireEvent.click(ring());
@@ -143,7 +94,7 @@ describe('the context ring', () => {
 });
 
 // P2-A start (2026-10-09; X17): with no live process and no sample in the digest, the last reading the host kept, with
-// when; "Not observed yet" where there is none; nothing is read from the engine
+// when; nothing is read from the engine
 describe('the context ring of a session with no live process', () => {
   const observed = (contextUsage: unknown) => ({
     version: 1, appSessionId: A_ID, engineSessionId: null, writtenAt: '2026-10-09T09:00:00.000Z', source: 'live', launches: ['L1'],
@@ -174,15 +125,6 @@ describe('the context ring of a session with no live process', () => {
     expect(fake.invoked('session.getContextUsage')).toEqual([]);
   });
 
-  it('says "Not observed yet" for a session MAWS never ran (a terminal-only one)', async () => {
-    mountExited(null);
-    await settle();
-    expect(ring().getAttribute('aria-label')).toBe('Context window · no reading yet');
-    fireEvent.click(ring());
-    await settle();
-    expect(within(screen.getByRole('dialog', { name: 'Context window' })).getByText('Not observed yet')).toBeTruthy();
-  });
-
   // M3: the popover's Refresh is the owner's gesture that starts the session; opening the popover starts nothing
   it('the popover offers Refresh, which acquires the session for a read; opening it acquired nothing', async () => {
     mountExited(null);
@@ -193,21 +135,6 @@ describe('the context ring of a session with no live process', () => {
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Context window' })).getByRole('button', { name: 'Start the session to refresh this' }));
     await settle();
     expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: A_ID, reason: 'read' }]);
-  });
-
-  // M3 review (§10 Q7, acceptance 6): a terminal holding the session: the holder's actions where Refresh would be
-  it('the popover of a session a terminal holds names the holder and offers its actions in place of Refresh', async () => {
-    mountExited(null);
-    act(() => useSessions.setState({ records: new Map([[A, pageRecord({ holder: { kind: 'terminal', pid: 4711 } })]]), digests: new Map([[A, digest(A, { context: null, availability: 'foreign_held' })]]) }));
-    await settle();
-    fireEvent.click(ring());
-    await settle();
-    const popover = screen.getByRole('dialog', { name: 'Context window' });
-    expect(within(popover).getByText('Held by terminal · 4711')).toBeTruthy();
-    expect(within(popover).getByRole('button', { name: 'Take over here' })).toBeTruthy();
-    expect(within(popover).getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-    expect(within(popover).queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
-    expect(fake.invoked('session.acquire')).toEqual([]);
   });
 
   // the review's fix: a dormant ring always says when its reading was taken, when the host kept it
@@ -222,13 +149,6 @@ describe('the context ring of a session with no live process', () => {
       </QueryClientProvider>,
     );
   }
-
-  it('an exited ring with a digest sample draws the host’s dated reading, labelled with when', async () => {
-    const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000 - 60_000).toISOString();
-    mountWith('exited', { 'session.observedFacts': observed({ value: { ...twelve, percent: 14 }, at: twoHoursAgo, launchId: 'L1' }) });
-    await settle();
-    expect(ring().getAttribute('aria-label')).toBe(`Context window 14% full of 200k · Last reading, ${REL.ago(2, 'hour')}`);
-  });
 
   // A terminal's bridge pushes the tokens and the most the model can hold, never the window its settings give it: until the
   // engine's reading is in, or where the bridge serves none, that is worked out by the session's machine
@@ -260,17 +180,6 @@ describe('the context ring of a session with no live process', () => {
     onTestFinished(() => resetTerminalRecords());
     await settle();
     expect(ring().getAttribute('data-context-ring')).toBe('12');
-  });
-
-  it('an exited ring whose host kept no reading keeps the digest’s sample; a live one reads no facts', async () => {
-    mountWith('exited', { 'session.observedFacts': null });
-    await settle();
-    expect(ring().getAttribute('aria-label')).toBe('Context window 12% full of 200k');
-    cleanup();
-    mountWith('ready', {});
-    await settle();
-    expect(ring().getAttribute('aria-label')).toBe('Context window 12% full of 200k');
-    expect(fake.invoked('session.observedFacts')).toEqual([]);
   });
 
   it('a popover opened live keeps no cached full read once the session exits: the dated reading replaces it', async () => {

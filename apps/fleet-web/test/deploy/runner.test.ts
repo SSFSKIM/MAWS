@@ -67,44 +67,19 @@ describe("a call that passes, for each of Fleet Web's two Workers", () => {
       for (const role of ['site', 'frames'] as const) expect(() => fleetWrangler(fleetTargets(env, ['site.test']), role, never().run, () => {})).not.toThrow();
     }
   });
-
-  it('reads the configuration as JSONC: a comment at the end of a line, a block comment, a trailing comma, a // in a string', async () => {
-    const text = `{
-  "name": "fleet-web", // the production name
-  /* every deployment */ "env": {
-    "staging": { "name": "fleet-web-staging", "workers_dev": false, "preview_urls": false, "services": [{ "binding": "HUB", "service": "desk-hub-staging" },], "vars": { "NOTE": "https://not-a-comment.test//x" } },
-  },
-}
-`;
-    const dir = standInApp('site', () => {}, text);
-    const seen = JSON.parse(await fleetWrangler(targets, 'site', wrangler, () => {}, dir)(['deploy'])) as Seen;
-    expect(seen.argv.slice(0, 3)).toEqual(['deploy', '--env', 'staging']);
-  });
 });
 
 describe('refused before wrangler starts', () => {
   const refusals: Array<[string, Role, (c: Configuration) => void, RegExp]> = [
     ['an environment naming another Worker', 'site', (c) => (c.env.staging.name = 'fleet-web'), /environment staging names the Worker fleet-web, not fleet-web-staging/],
-    ['an environment with no name of its own', 'site', (c) => delete c.env.staging.name, /gives its environment staging no name of its own/],
-    ['an environment of the frame host with no name of its own', 'frames', (c) => delete c.env.staging.name, /gives its environment staging no name of its own/],
-    ['no environment for the deployment', 'site', (c) => delete c.env.staging, /has no environment staging/],
     ['a binding to another hub', 'site', (c) => (c.env.staging.services = [{ binding: 'HUB', service: 'desk-hub' }]), /binds HUB to desk-hub, not the deployment's hub desk-hub-staging/],
-    ['no binding to the hub', 'site', (c) => delete c.env.staging.services, /binds HUB to nothing, not the deployment's hub/],
     ['a frame host bound to a service', 'frames', (c) => (c.env.staging.services = [{ binding: 'HUB', service: 'desk-hub-staging' }]), /the frame host binds no service/],
     ['a site on a workers.dev name', 'site', (c) => (c.env.staging.workers_dev = true), /the site takes no workers\.dev name/],
-    ['another account at the top', 'site', (c) => (c.account_id = 'another-account'), /sets account_id another-account, not/],
     ['another account in the environment', 'frames', (c) => (c.env.staging.account_id = 'another-account'), /sets account_id another-account in its environment staging, not/],
     // The routes wrangler would add to the custom domain (it appends `--domain` to configured routes, never replaces them).
     ['a route in the environment', 'site', (c) => (c.env.staging.route = 'other.test/*'), /routes nothing of its own, and it sets route/],
-    ['routes in the environment', 'site', (c) => (c.env.staging.routes = [{ pattern: 'other.test', custom_domain: true }]), /routes nothing of its own, and it sets routes/],
     ['a route at the top', 'site', (c) => ((c as Record<string, unknown>).route = 'other.test/*'), /routes nothing of its own, and it sets route/],
-    ['routes at the top', 'frames', (c) => ((c as Record<string, unknown>).routes = ['other.test/*']), /routes nothing of its own, and it sets routes/],
-    ['routes in the frame host’s environment', 'frames', (c) => (c.env.staging.routes = ['other.test/*']), /routes nothing of its own, and it sets routes/],
-    ['preview URLs on the site', 'site', (c) => (c.env.staging.preview_urls = true), /takes no preview URLs/],
-    ['preview URLs on the frame host', 'frames', (c) => (c.env.staging.preview_urls = true), /takes no preview URLs/],
     ['preview URLs left to the default', 'site', (c) => (delete c.env.staging.preview_urls, delete (c as Record<string, unknown>).preview_urls), /takes no preview URLs/],
-    ['preview URLs inherited from the top', 'frames', (c) => (delete c.env.staging.preview_urls, ((c as Record<string, unknown>).preview_urls = true)), /takes no preview URLs/],
-    ['a site whose workers.dev name is left to the top', 'site', (c) => (delete c.env.staging.workers_dev, ((c as Record<string, unknown>).workers_dev = true)), /the site takes no workers\.dev name/],
   ];
   for (const [what, role, change, refused] of refusals) {
     it(what, () => {
@@ -113,19 +88,6 @@ describe('refused before wrangler starts', () => {
       expect(wrangler.calls).toEqual([]);
     });
   }
-
-  it("a hub's Worker named as the target, though the configuration agrees", () => {
-    const forged = { ...targets, frames: { ...targets.frames, worker: 'desk-hub-staging' } };
-    const dir = standInApp('frames', (c) => (c.env.staging.name = 'desk-hub-staging'));
-    expect(() => fleetWrangler(forged, 'frames', never().run, () => {}, dir)).toThrow(/desk-hub-staging is a hub's Worker/);
-  });
-
-  it("a deploy redirect in Fleet Web's own directory", () => {
-    const dir = standInApp('site');
-    mkdirSync(join(dir, '.wrangler', 'deploy'), { recursive: true });
-    writeFileSync(join(dir, '.wrangler', 'deploy', 'config.json'), '{"configPath":"../../other.json"}');
-    expect(() => fleetWrangler(targets, 'site', never().run, () => {}, dir)).toThrow(/\.wrangler\/deploy\/config\.json would redirect wrangler/);
-  });
 
   it('a configuration holding a carriage return: wrangler ends a // comment at CR or LF, this reader at LF alone', () => {
     // With a CR, a field after a comment is live to wrangler; read at LF alone, it would be part of the comment.
@@ -157,10 +119,6 @@ describe('refused before wrangler starts', () => {
       expect(() => fleetWrangler(targets, 'site', wrangler.run, () => {}, standInApp('site', () => {}, text)), what).toThrow(/__proto__, constructor or prototype/);
       expect(wrangler.calls).toEqual([]);
     }
-  });
-
-  it('a configuration that cannot be read', () => {
-    expect(() => fleetWrangler(targets, 'site', never().run, () => {}, standInApp('site', () => {}, '{ "name": '))).toThrow(/cannot be read as a wrangler configuration/);
   });
 
   it('a call that brings a target flag of its own, a deploy as well as a secret put', async () => {

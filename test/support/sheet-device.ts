@@ -4,8 +4,7 @@
 // operation id, or sent again as the same bytes), a query of its operation, and the machine's `sheet` feed. It counts
 // what it sent, so a suite can say a device asked nothing. Its capability gate (M3) is the app's: a sheet call, a sheet
 // act and the `sheet` feed's `sub` are sent only where the endpoint's `h2` listed `rl2.sheet` (`sheetOffered`, which
-// C6.2's adapter asks), and answered `not-offered` here otherwise, with nothing sent; `regardless` sends them all the
-// same, for the cases that show what the endpoint answers.
+// C6.2's adapter asks), and answered `not-offered` here otherwise, with nothing sent.
 //
 // The question sheet's C6.3 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md M2): a phone's device (one made
 // with the hub's `origin`) seals each act with its passkey's assertion over the action's digest (`seal`); a put may carry
@@ -34,8 +33,6 @@ export class SheetDevice {
   readonly inbox: ChannelMessage[] = [];
   /** What this client sent: calls, acts, queries and `sheet` subs. */
   readonly sent = { calls: 0, acts: 0, queries: 0, subs: 0 };
-  /** Send the sheet's requests whatever the endpoint listed (a case that shows what the endpoint answers). */
-  regardless = false;
   /** The endpoint's handshake messages as the carrier brought them (`h2`, each page), where the opener kept them. */
   handshake: Array<Record<string, unknown>> = [];
 
@@ -67,9 +64,9 @@ export class SheetDevice {
     throw new Error(`no answer within ${ms} ms`);
   }
 
-  /** Whether the endpoint's `h2` listed `rl2.sheet` (or the client was told to send regardless). */
+  /** Whether the endpoint's `h2` listed `rl2.sheet`. */
   get offered(): boolean {
-    return this.regardless || sheetOffered(this.channel.peer.capabilities);
+    return sheetOffered(this.channel.peer.capabilities);
   }
 
   /** A call of the sheet, answered by its result: the output, or the refusal's code (`not-offered` here, unsent, where the endpoint did not list the sheet). */

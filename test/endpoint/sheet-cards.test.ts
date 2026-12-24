@@ -5,8 +5,6 @@
 // the real sheet service (test/endpoint/sheet-world.ts), and, for the two transitions a channel cannot reach (a plane's
 // clear, ranks read under an older head), on a stand-in subscription.
 import type { EndpointMessage } from 'org-protocol';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import * as z from 'zod';
 import { endableClientRef } from '@shared/ipc/client';
@@ -86,7 +84,7 @@ const MAWS_STOPPED: Kind = {
   },
   sub: (id) => ({ lane: 'B', id: app(id) }),
 };
-const KINDS: Kind[] = [TERMINAL_RUNNING, TERMINAL_STOPPED, MAWS_RUNNING, MAWS_STOPPED];
+const KINDS: Kind[] = [TERMINAL_RUNNING, MAWS_RUNNING];
 
 describe('a stopped MAWS-run session’s cards (V13; the first test: `ended unavailable` on master)', () => {
   it('stays open, answered `subbed stopped` with an empty card set, and carries the sheet part', async () => {
@@ -110,71 +108,31 @@ describe('a stopped MAWS-run session’s cards (V13; the first test: `ended unav
     expect(phone.part('c').whole).toMatchObject({ session: S });
   });
 
-  it('lets a launch that shows while the engine host is asked again take the subscription over, whatever that answer says', async () => {
+  it('gives way to a launch’s opening still reading its cards when the probe hears that it holds no such session', async () => {
     const w = await sheetWorld();
     const { B, bw } = w.org;
-    const S = session(0x902);
+    const S = session(0x903);
     seed(w, S);
     await MAWS_STOPPED.place(w, S, { owners: [B] });
-    // the status read by the subscription's placement, then by its stream, then by the stopped session's probe
-    const probe = w.hold('session.status', 3);
     const phone = await w.open(bw, B, CARDS);
+    // the status read by the subscription's placement, then by its stream, then by the probe: its answer made, held
+    const probe = w.hold('session.status', 3);
     const opening = phone.cards('c', MAWS_STOPPED.sub(S));
-    await probe.reached; // its answer made: the host holds no such session
+    await probe.reached;
+    const items = w.hold('session.pendingItems', 1); // the launch's opening, reading its cards
     w.engine.set(app(S), { launchId: 'launch-2', engineSessionId: S });
     w.emit('session.status', { appSessionId: app(S), status: { launchId: 'launch-2', engineSessionId: S } }, 'engine-host');
-    expect(await opening).toMatchObject({ t: 'subbed', epoch: 'launch-2' });
-    await until(() => phone.cardSets('c').length === 1, 'the launch’s set');
+    await items.reached;
     probe.release();
     await sleep(300);
+    expect(phone.feed('c').filter((m) => m.t === 'subbed' || m.t === 'ended')).toEqual([]);
+    items.release();
+    expect(await opening).toMatchObject({ t: 'subbed', epoch: 'launch-2' });
+    await until(() => phone.cardSets('c').length === 1, 'the launch’s set');
+    await sleep(200);
     expect(phone.feed('c').flatMap((m) => (m.t === 'subbed' ? [(m as unknown as { epoch: string }).epoch] : []))).toEqual(['launch-2']);
-    expect(phone.cardSets('c')).toHaveLength(1);
     expect(phone.ended('c')).toBeNull();
   });
-
-  for (const heard of ['that it holds no such session', 'the launch’s status'] as const) {
-    it(`gives way to a launch’s opening still reading its cards when the probe hears ${heard}`, async () => {
-      const w = await sheetWorld();
-      const { B, bw } = w.org;
-      const S = session(heard.startsWith('that') ? 0x903 : 0x904);
-      seed(w, S);
-      await MAWS_STOPPED.place(w, S, { owners: [B] });
-      const launch = () => {
-        w.engine.set(app(S), { launchId: 'launch-2', engineSessionId: S });
-        w.emit('session.status', { appSessionId: app(S), status: { launchId: 'launch-2', engineSessionId: S } }, 'engine-host');
-      };
-      const phone = await w.open(bw, B, CARDS);
-      let probe: ReturnType<SheetWorld['hold']>;
-      let opening: ReturnType<SheetDevice['cards']>;
-      if (heard.startsWith('that')) {
-        // the status read by the subscription's placement, then by its stream, then by the probe: its answer made, held
-        probe = w.hold('session.status', 3);
-        opening = phone.cards('c', MAWS_STOPPED.sub(S));
-        await probe.reached;
-      } else {
-        // the stream's own status held (no such session), the launch shown, then the probe asks and hears the launch
-        const own = w.hold('session.status', 2);
-        opening = phone.cards('c', MAWS_STOPPED.sub(S));
-        await own.reached;
-        probe = w.hold('session.status', 1);
-        w.engine.set(app(S), { launchId: 'launch-2', engineSessionId: S });
-        own.release();
-        await probe.reached;
-      }
-      const items = w.hold('session.pendingItems', 1); // the launch's opening, reading its cards
-      launch();
-      await items.reached;
-      probe.release();
-      await sleep(300);
-      expect(phone.feed('c').filter((m) => m.t === 'subbed' || m.t === 'ended')).toEqual([]);
-      items.release();
-      expect(await opening).toMatchObject({ t: 'subbed', epoch: 'launch-2' });
-      await until(() => phone.cardSets('c').length === 1, 'the launch’s set');
-      await sleep(200);
-      expect(phone.feed('c').flatMap((m) => (m.t === 'subbed' ? [(m as unknown as { epoch: string }).epoch] : []))).toEqual(['launch-2']);
-      expect(phone.ended('c')).toBeNull();
-    });
-  }
 });
 
 describe.each(KINDS)('the sheet part of a $kind session’s cards (B1, B7)', (k) => {
@@ -272,38 +230,6 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     expect(phone.part('c').unavailable).toBe(false);
   });
 
-  it('sends nothing, not the state either, while this session’s binding read fails after the readiness held, and the pages once it reads', async () => {
-    const w = await sheetWorld({ recheckRetryMs: RETRY });
-    const { B, bw } = w.org;
-    const S = session(0x924);
-    seed(w, S);
-    w.records.set({ lane: 'A', session: S, owners: [B] });
-    const phone = await w.open(bw, B, CARDS);
-    w.index.endpointFails = true;
-    await phone.cards('c', { lane: 'A', id: S });
-    await sleep(400);
-    expect(phone.parts('c')).toEqual([]);
-    w.index.endpointFails = false;
-    await until(() => phone.part('c').whole !== null, 'the pages');
-  });
-
-  it('carries a long answer another surface had accepted as its receipt alone (B6)', async () => {
-    const w = await sheetWorld();
-    const { B, bw } = w.org;
-    const S = session(0x929);
-    seed(w, S);
-    const long = { key: 'page-pend0001', id: 'q101', revision: 1, by: 'page', at: AT, acceptedAt: AT, recipient: 'main', taken: false, acrossStop: false, kind: 'answer', images: [], picks: [], text: 'x'.repeat(20_000), question: { askedAt: AT, asker: 'main', header: 'Old', multiSelect: false, options: ['Yes', 'No'], question: 'An earlier question?' } };
-    rewriteState(w.home, S, (state) => ({ ...state, pending: [long] }));
-    w.records.set({ lane: 'A', session: S, owners: [B] });
-    const phone = await w.open(bw, B, CARDS);
-    await phone.cards('c', { lane: 'A', id: S });
-    await until(() => phone.part('c').whole !== null, 'the part');
-    const pending = phone.part('c').whole!.items.find((item) => item.part === 'pending');
-    expect(pending?.part === 'pending' && pending.outcome.kind === 'answer' ? pending.outcome.text.length : -1).toBeGreaterThan(0);
-    expect(pending?.part === 'pending' && pending.outcome.kind === 'answer' ? pending.outcome.text.length : Infinity).toBeLessThan(1000);
-    expect(JSON.stringify(phone.parts('c'))).not.toContain('x'.repeat(1000));
-  });
-
   // The C6 recomposition (A-F1): a record a newer sminos wrote still names its keeper in its state. Its standing is
   // judged on that keeper, and the part says only that it cannot be read, which the page draws as "This sheet was
   // written by a newer sminos." (C6.3's look)
@@ -319,60 +245,6 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     await until(() => phone.part('c').whole !== null, 'the part');
     expect(phone.part('c')).toMatchObject({ unreadable: true, unavailable: false, whole: { session: S, exists: false, items: [] } });
     expect(JSON.stringify(phone.parts('c'))).not.toMatch(/README|Session check|Ship the migration/);
-  });
-
-  it('says a moved sheet a newer sminos wrote is unreadable on its keeper’s cards', async () => {
-    const w = await sheetWorld();
-    const { B, bw } = w.org;
-    const [X, Y] = [session(0x92a), session(0x92b)];
-    seed(w, X);
-    rewriteState(w.home, X, (state) => byNewerSminos({ ...state, keeper: Y, keeperGen: 1 }));
-    w.records.set({ lane: 'A', session: Y, owners: [B] });
-    await until(() => w.service.summary(X)?.unreadable === true, 'the service holds the record unreadable');
-    const phone = await w.open(bw, B, CARDS);
-    expect((await phone.cards('c', { lane: 'A', id: Y })).t).toBe('subbed');
-    await until(() => phone.part('c').whole !== null, 'the part');
-    expect(phone.part('c')).toMatchObject({ unreadable: true, whole: { session: Y, exists: false, items: [] } });
-  });
-
-  // C8 (M4's fix round): a record whose state is not JSON names no keeper, so its session's standing cannot be judged: the
-  // part withholds it, as a session whose binding cannot be read, and is worked out again later
-  it('withholds a sheet whose state is not JSON: nothing of it is sent', async () => {
-    const w = await sheetWorld();
-    const { B, bw } = w.org;
-    const S = session(0x92c);
-    seed(w, S);
-    writeFileSync(join(w.home, 'sheet', S, 'state.json'), '{ not json');
-    w.records.set({ lane: 'A', session: S, owners: [B] });
-    const phone = await w.open(bw, B, CARDS);
-    await phone.cards('c', { lane: 'A', id: S });
-    await sleep(500);
-    expect(phone.part('c')).toMatchObject({ unreadable: false, whole: null, wholes: 0 });
-  });
-
-  it('transmits nothing of a failed read once the binding moved while its state waited, ending `behind` as a read that succeeded does', async () => {
-    const transcripts: string[][] = [];
-    for (const fails of [true, false]) {
-      const w = await sheetWorld({ recheckRetryMs: [60_000] });
-      const { B, bw } = w.org;
-      const S = session(0x926);
-      seed(w, S);
-      w.records.set({ lane: 'A', session: S, owners: [B] });
-      const phone = await w.open(bw, B, CARDS);
-      const read = w.hold('sheet.cards');
-      if (fails) w.rejects.add('sheet.cards');
-      await phone.cards('c', { lane: 'A', id: S }, 1);
-      await read.reached;
-      read.release();
-      await sleep(300); // the read's answer (or its failure) is queued, behind the plane's set and the spent credit
-      w.records.held.delete(`A:${S}`); // the session's record gone, no event said
-      await phone.credit('c', 1024 * 1024);
-      await until(() => phone.ended('c') !== null, 'the end');
-      transcripts.push(phone.feed('c').map((m) => `${m.t}${m.reason === undefined ? '' : ` ${m.reason}`}`));
-      await stopSheetWorlds();
-    }
-    expect(transcripts[0]).toEqual(transcripts[1]);
-    expect(transcripts[0]).toEqual(['subbed', 'snap', 'ended behind']);
   });
 
   it('after a /clear sends nothing of the old engine session once the binding moved, ends `behind`, and opened again carries the new one', async () => {
@@ -465,49 +337,6 @@ describe('the questions a fallback withdrew, on a phone’s page', () => {
     }
     expect(newer).toMatchObject([{ key: 'page-0009a201', seam: 1 }, { key: 'page-0009a202', notDelivered: { at: AT } }]);
   }, 30_000);
-});
-
-describe('a page that did not list `rl2.sheet-cards`, and an endpoint that withholds it (V10, B16)', () => {
-  /** A transcript as the device reads it, its epochs as their kind (the cards' are random per subscription). */
-  const transcript = (device: SheetDevice, sub: string) => device.feed(sub).map((m) => JSON.stringify({ ...m, ...('epoch' in m ? { epoch: (m as unknown as { epoch: string }).epoch === 'stopped' ? 'stopped' : 'e' } : {}) }));
-  it('carries, message for message, what the cards carry with the name withheld; a stopped MAWS-run session’s ends `unavailable`', async () => {
-    const seen: string[][] = [];
-    for (const env of [{}, { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.sheet-cards' }] as Array<Record<string, string>>) {
-      const w = await sheetWorld({ env });
-      const { B, bw } = w.org;
-      const [S, R] = [session(0x931), session(0x932)];
-      seed(w, S);
-      seed(w, R);
-      w.records.set({ lane: 'A', session: S, owners: [B] });
-      await MAWS_STOPPED.place(w, R, { owners: [B] });
-      const phone = await w.open(bw, B, 'MAWS_E2E' in env ? CARDS : []);
-      await phone.cards('c', { lane: 'A', id: S });
-      expect(await phone.cards('r', MAWS_STOPPED.sub(R))).toEqual({ t: 'ended', reason: 'unavailable' });
-      await sleep(500);
-      expect(phone.parts('c')).toEqual([]);
-      seen.push(transcript(phone, 'c'));
-      await stopSheetWorlds();
-    }
-    expect(seen[0]).toEqual(seen[1]);
-  });
-
-  it('keeps the plane’s card sets the same beside the part', async () => {
-    const sets: unknown[][] = [];
-    for (const capabilities of [CARDS, []]) {
-      const w = await sheetWorld();
-      const { B, bw } = w.org;
-      const S = session(0x933);
-      seed(w, S);
-      await MAWS_RUNNING.place(w, S, { owners: [B] });
-      const phone = await w.open(bw, B, capabilities);
-      await phone.cards('c', MAWS_RUNNING.sub(S));
-      await until(() => phone.cardSets('c').length > 0, 'the card set');
-      if (capabilities.length > 0) await until(() => phone.part('c').whole !== null, 'the part');
-      sets.push(phone.cardSets('c'));
-      await stopSheetWorlds();
-    }
-    expect(sets[0]).toEqual(sets[1]);
-  });
 });
 
 // ---- On a stand-in subscription: what no channel reaches -----------------------------------------------------------

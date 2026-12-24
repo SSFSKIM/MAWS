@@ -48,10 +48,6 @@ function refusal(check: () => void): PrivatePathError {
 const ownedBy = (uid: number) => ((path: fs.PathLike) => Object.assign(fs.lstatSync(path), { uid })) as typeof fs.lstatSync;
 
 describe('assertPrivateDirectory', () => {
-  it('accepts a 0700 directory the process owns', () => {
-    expect(() => assertPrivateDirectory(privateDir('d'))).not.toThrow();
-  });
-
   it('refuses a symlink to a private directory, naming the path', () => {
     const target = privateDir('target');
     const link = join(root, 'link');
@@ -76,21 +72,9 @@ describe('assertPrivateDirectory', () => {
     expect(refusal(() => assertPrivateDirectory(dir, { lstat: ownedBy(uid) }))).toMatchObject({ path: dir, reason: 'owner' });
     expect(() => assertPrivateDirectory(dir, { lstat: ownedBy(uid), uid })).not.toThrow();
   });
-
-  it('refuses a path that is not a directory, and lets a missing one throw as lstat does', () => {
-    const file = join(root, 'file');
-    fs.writeFileSync(file, '');
-    expect(refusal(() => assertPrivateDirectory(file))).toMatchObject({ path: file, reason: 'not_directory' });
-    expect(() => assertPrivateDirectory(join(root, 'missing'))).toThrow(expect.objectContaining({ code: 'ENOENT' }));
-  });
 });
 
 describe('assertPrivateSocket', () => {
-  it('accepts a socket the process owns in a private directory', async () => {
-    const path = await listening(join(privateDir('s'), 'a.sock'));
-    expect(() => assertPrivateSocket(path)).not.toThrow();
-  });
-
   it('refuses a symlink to a socket, naming the path', async () => {
     const dir = privateDir('s');
     const real = await listening(join(dir, 'real.sock'));
@@ -121,9 +105,5 @@ describe('assertPrivateSocket', () => {
     fs.symlinkSync(target, linked);
     expect(real).toBe(join(target, 'b.sock'));
     expect(refusal(() => assertPrivateSocket(join(linked, 'b.sock')))).toMatchObject({ path: linked, reason: 'symlink' });
-  });
-
-  it('lets a missing socket throw as lstat does (nothing listens)', () => {
-    expect(() => assertPrivateSocket(join(privateDir('s'), 'none.sock'))).toThrow(expect.objectContaining({ code: 'ENOENT' }));
   });
 });

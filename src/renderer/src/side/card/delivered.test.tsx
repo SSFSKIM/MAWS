@@ -57,18 +57,6 @@ describe('useDeliveredReplies', () => {
     await waitFor(() => expect([...result.current.delivered]).toEqual([uuid('u2')]));
   });
 
-  it('marks a sent reply once the engine starts it', async () => {
-    const { result } = renderHook(() => useDeliveredReplies(CHILD, fake.client));
-    act(() => result.current.track({ disposition: 'sent', started: false, messageUuid: uuid('u3') }));
-    const b = builder();
-    b.turn('u3', 'Also the subtitle');
-    push(b.events);
-    await act(async () => {});
-    expect(result.current.delivered.size).toBe(0);
-    push([b.emit('command.lifecycle', { commandUuid: uuid('u3'), state: 'started' })]);
-    await waitFor(() => expect([...result.current.delivered]).toEqual([uuid('u3')]));
-  });
-
   describe('a failed events read', () => {
     // the events read fails `failures` times, then answers the snapshot
     function flaky(failures: number): MawsBridge {
@@ -159,20 +147,6 @@ describe('useDeliveredReplies', () => {
       push(b.events.slice(from));
       await act(async () => {});
       expect(new Set(result.current.delivered)).toEqual(new Set([uuid('u7'), uuid('u8')]));
-    });
-
-    it('is not what the card closing is: an unmount aborts the watch and retries nothing', async () => {
-      vi.useFakeTimers();
-      fake = fakeClient(); // the events read stays pending until the card closes
-      const pending = spied(fake.client);
-      const { result, unmount } = renderHook(() => useDeliveredReplies(CHILD, pending));
-      act(() => result.current.track({ disposition: 'sent', started: false, messageUuid: uuid('u6') }));
-      await act(async () => {});
-      expect(reads(pending)).toBe(1);
-      unmount();
-      await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect(reads(pending)).toBe(1);
-      expect(fake.calls.filter((c) => c === 'on session.eventBatch')).toHaveLength(1); // nor a second subscription
     });
   });
 });

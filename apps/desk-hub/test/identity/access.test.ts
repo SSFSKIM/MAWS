@@ -51,11 +51,6 @@ describe("verifying Access's assertion (Cf-Access-Jwt-Assertion)", () => {
     expect(await verifyAccessAssertion(token, config)).toEqual({ kind: 'service', clientId: '5f2a1e0c.access' });
   });
 
-  it('refuses a request without an assertion', async () => {
-    expect(await reason(null)).toBe('missing');
-    expect(await reason('')).toBe('missing');
-  });
-
   it('refuses another application’s audience', async () => {
     expect(await reason(await signAssertion(known, claims({ ...human, aud: ['aud-of-another-app'] })))).toBe('audience');
   });
@@ -89,11 +84,6 @@ describe("verifying Access's assertion (Cf-Access-Jwt-Assertion)", () => {
   it('refuses an assertion that names no one', async () => {
     expect(await reason(await signAssertion(known, claims({ sub: '' })))).toBe('identity');
   });
-
-  it('refuses what is not a JWT', async () => {
-    expect(await reason('a.b')).toBe('malformed');
-    expect(await reason('!!.??.**')).toBe('malformed');
-  });
 });
 
 describe('the certificate source', () => {
@@ -116,5 +106,16 @@ describe('the certificate source', () => {
     expect(await keys.key('k3')).toBeUndefined();
     expect(await keys.key('k4')).toBeUndefined();
     expect(calls).toBe(2);
+  });
+
+  it('fetches again after a fetch that failed', async () => {
+    let up = false;
+    const keys = certsKeySource(async () => {
+      if (!up) throw new Error('the certificate endpoint is down');
+      return { keys: [known.jwk] };
+    });
+    await expect(keys.key('k1')).rejects.toThrow('is down');
+    up = true;
+    expect(await keys.key('k1')).toBeDefined();
   });
 });

@@ -23,7 +23,7 @@ import type { StoredForm } from '../composer/composed-prefill'; // ticket 733a
 export interface Prefill {
   text: string; // the row's text with `[Pasted text #n +L lines]` placeholders in place
   pasted?: Array<{ name: string; text: string }>; // placeholder order; each becomes a Pasted atom; a placeholder with no entry becomes an unavailable atom
-  // W3 (B6): instead of `pasted`, an edited text's bodies keyed by the placeholder that named each (`bodiesByPlaceholder`):
+  // W3 (B6): instead of `pasted`, an edited text's bodies keyed by the placeholder that named each:
   // a placeholder takes the body it names wherever the edit moved it; one it does not name is unavailable
   bodies?: Readonly<Record<string, string>>;
   images?: Array<{ name: string; mediaType: string; data: string }>; // base64, re-attached
@@ -347,7 +347,6 @@ export function setInlineText(appSessionId: AppSessionId, text: string): void {
 }
 
 export const resubmitRecordOf = (state: ComposerState, appSessionId: AppSessionId): Resubmit => state.resubmit.get(appSessionId) ?? IDLE_RESUBMIT;
-export const resubmitOf = (state: ComposerState, appSessionId: AppSessionId): ResubmitState => resubmitRecordOf(state, appSessionId).state;
 
 // Replaces the session's record: a bare state, or a state with the flags it carries (every flag not given is false).
 export function setResubmit(appSessionId: AppSessionId, next: ResubmitState | (Partial<Resubmit> & { state: ResubmitState })): void {

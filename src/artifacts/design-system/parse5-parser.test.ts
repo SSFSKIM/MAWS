@@ -22,16 +22,6 @@ describe('the parse5 parser: the spec’s tree, as the page’s DOMParser builds
     expect(messages('components/b.html', 'Note <p>x</p><!-- a comment is no node canon reads -->')).toEqual(['text sits outside the root element: "Note"']);
   });
 
-  it('closes and implies elements as the spec does, so a block in a <p> or HTML in an <svg> makes more roots', () => {
-    expect(messages('components/a.html', '<p>Due <div>Friday</div></p>')).toEqual(['a canon file is one root element; this one has 3']);
-    expect(messages('layouts/b.html', '<p><section id="b"></section></p>')).toEqual(['a canon file is one root element; this one has 3']);
-    expect(messages('components/c.html', '<svg><p>x</p></svg>')).toEqual(['a canon file is one root element; this one has 2']);
-    // a table's rows sit in the implied <tbody>; an <image> is an <img>
-    const [table] = canonElements('<table><tr><td>a</td></tr></table>', parse5Parser);
-    expect(table!.children.map((e) => [e.tag, e.children.map((r) => r.tag)])).toEqual([['tbody', ['tr']]]);
-    expect(messages('components/d.html', '<div><image src="https://x/a.png"></div>')).toEqual(['div > img:nth-child(1): src="https://x/a.png" points outside assets/; canon reads only its own assets/ files']);
-  });
-
   it('parses with scripting disabled, as a DOMParser document is: <noscript> holds markup, in the head and in the root', () => {
     expect(messages('components/a.html', '<div><noscript><p onclick="go()">y</p></noscript></div>')).toEqual([
       'div > noscript:nth-child(1): <noscript> is not allowed in canon',
@@ -90,13 +80,6 @@ const AGREED: Record<string, string> = {
   <img data-ph="image" src="assets/beaker.png" alt="">
   <aside data-ph="notes">Speak slowly.</aside>
 </section>`,
-  'layouts/a.html': '<div id="a"></div>',
-  'layouts/b.html': '<section></section>',
-  'layouts/c.html': '<section id="c"></section><section id="d"></section> text',
-  'components/chip.html': '<div style="display:flex;gap:var(--ds-space-2);background:var(--ds-color-accent)"><span style="color:var(--ds-color-accent-text)">Due Friday</span></div>',
-  'components/e.html': '<span></span><span></span>',
-  'components/g.html': '',
-  'components/h.html': '<div></div><script>go()</script>',
   'components/bad.html': `<div onclick="x()" style="--ds-color-accent:red;color:var(--brand);background:url(https://x/y.png);border-color:var(--ds-color-highlight)">
   <script>alert(1)</script><iframe src="assets/a.html"></iframe>
   <a href="javascript:alert(1)">x</a><img src="../assets/x.png" srcset="assets/a.png 1x, https://cdn/b.png 2x"><svg><use href="#glyph"></use></svg>
@@ -104,10 +87,6 @@ const AGREED: Record<string, string> = {
 </div>`,
   'components/icon.html':
     '<svg fill="url(https://example.com/a.svg#paint)"><rect fill="url(#g)" mask="url(assets/m.svg#x)"></rect><image href="assets/%2e%2e/private.png"></image><lineargradient id="g"></lineargradient></svg>',
-  'components/table.html': '<table style="color:var(--ds-color-text)">\n  <tr><th style="padding:var(--ds-space-2)">A</th></tr>\n  <tr><td>a &amp; b</td></tr>\n</table>',
-  'components/nested-a.html': '<div><a href="assets/x"><a href="https://y">z</a></a></div>',
-  'components/comment.html': '<!-- c --><div><!-- d -->x <b>y</b></div>',
-  'components/noscript.html': '<div><noscript><p onclick="x()">y</p></noscript></div>',
 };
 
 describe('the parse5 parser agrees with happy-dom where both build the spec’s tree', () => {

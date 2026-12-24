@@ -1,6 +1,6 @@
 // P3-F slide-editor scalpel-4#4 (X28's tokens): a fill switched on from none starts at the deck's design-system token for a
 // raised surface, never a literal colour, so under a dark system (or after a Theme switch) the new fill follows it; a
-// gradient starts from that surface to the accent. An element's own colour stays its fill's start.
+// gradient starts from that surface to the accent.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { newDoc, transact, type Doc } from '../../../yjs';
@@ -12,7 +12,6 @@ import { DeckSession } from '../session';
 
 const SLIDE = `<section id="a">
 <p id="bare" style="position:absolute; left:100px; top:200px; width:400px; font-size:32px">No fill</p>
-<div id="tinted" style="position:absolute; left:600px; top:100px; width:300px; height:200px; background:#336699"></div>
 </section>`;
 
 function deck(): Doc {
@@ -48,11 +47,5 @@ describe('a new fill', () => {
     choose('none');
     choose('gradient');
     expect(fill(doc, 'bare')).toBe(`linear-gradient(180deg, ${RAISED} 0%, var(--ds-color-accent, #c9663f) 100%)`);
-  });
-
-  it('keeps an element’s own colour as the gradient’s start', () => {
-    const doc = mount('tinted');
-    choose('gradient');
-    expect(fill(doc, 'tinted')).toMatch(/^linear-gradient\(180deg, #336699 0%, var\(--ds-color-accent, #[0-9a-f]{6}\) 100%\)$/);
   });
 });

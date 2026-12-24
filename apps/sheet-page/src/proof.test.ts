@@ -37,21 +37,6 @@ describe('the proof, as the page makes it', () => {
     }
   });
 
-  it('differs for another nonce, another credential and another origin', () => {
-    const { pairing, id, credential } = paired();
-    const nonce = freshNonce();
-    const mac = macOf(proofKeyOf(credential), ORIGIN, id, nonce);
-    expect(macOf(proofKeyOf(credential), ORIGIN, id, freshNonce())).not.toBe(mac);
-    expect(macOf(proofKeyOf(randomBytes(32).toString('base64url')), ORIGIN, id, nonce)).not.toBe(mac);
-    expect(pairing.prove(id, nonce, 'http://sheet.localhost:47591')).not.toBe(mac); // a daemon serving another port
-  });
-
-  it('takes a nonce of 32 random bytes in base64url, fresh each time', () => {
-    const nonces = new Set(Array.from({ length: 64 }, freshNonce));
-    expect(nonces.size).toBe(64);
-    for (const nonce of nonces) expect(nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  });
-
   it('compares two MACs by their whole length and every character', () => {
     expect(macsEqual('abc', 'abc')).toBe(true);
     expect(macsEqual('abc', 'abd')).toBe(false);

@@ -3,13 +3,14 @@
 // Two waiters that find the same dead holder at once could both take it over; it guards test steps, not data.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 
+const POLL_MS = 200;
+
 export interface FileLockOptions {
   waitMs: number; // how long to wait for a live holder before failing
-  pollMs?: number; // default 200
 }
 
 // Resolves with the release once the lock is held. Releasing removes the file only while it still names this process.
-export async function acquireFileLock(path: string, { waitMs, pollMs = 200 }: FileLockOptions): Promise<() => void> {
+export async function acquireFileLock(path: string, { waitMs }: FileLockOptions): Promise<() => void> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     try {
@@ -24,7 +25,7 @@ export async function acquireFileLock(path: string, { waitMs, pollMs = 200 }: Fi
     if (holder === null) continue; // released between the two reads
     if (holder > 0 && !alive(holder)) rmSync(path, { force: true });
     else if (Date.now() >= deadline) throw new Error(`the lock ${path} is still held (pid ${holder || 'not yet written'})`);
-    else await new Promise((resolve) => setTimeout(resolve, pollMs));
+    else await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
 }
 

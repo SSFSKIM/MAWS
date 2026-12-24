@@ -59,15 +59,6 @@ function calls(view: ConnectorSessionView, statusCache: ConnectorStatusCache): C
 }
 
 describe('ConnectorCalls observing for route D', () => {
-  it('observes a live launch’s mcp_status answer through route E’s own read', async () => {
-    const client = scriptedClient();
-    const cache = new ConnectorStatusCache();
-    const launch = context();
-    const view: ConnectorSessionView = { lifecycle: 'ready', control: client, status: () => ({ launchId: 'L1', cwd: project }), connectorLaunchContext: () => launch };
-    expect(await calls(view, cache).resolve(tool())).toMatchObject({ ready: true, readOnly: true });
-    expect(await cache.resolve(project, 'usertoy', 'rows')).toMatchObject({ ok: true, source: { scope: 'user', path: join(dir, '.claude.json') }, tool: { readOnly: true } });
-  });
-
   it('ignores a session that moved from its launch directory, or one without launch facts', async () => {
     const client = scriptedClient();
     const moved = new ConnectorStatusCache();

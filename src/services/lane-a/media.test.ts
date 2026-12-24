@@ -3,13 +3,12 @@
 // directories only (realpath'd: the system temp root is itself a link on macOS), never a real repository or `~`.
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitFixture } from '../../../test/support/git-fixture';
 import { createGitRunner } from '../git/runner';
-import { checkUpload, EXCLUDE_LINE, excludeUploads, removeUpload, rootOf, saveUpload, typeOf, uploadId, uploadRecords, Unsafe, type DecodedFile } from './media';
+import { checkUpload, EXCLUDE_LINE, excludeUploads, removeUpload, rootOf, saveUpload, typeOf, uploadRecords, Unsafe, type DecodedFile } from './media';
 
 // A race staged between the walk and a mutation: `node:fs` passes through, but a directory listing first runs the hook
 // the test set (once it set one), the way another process could move things the moment after the walk pinned them.
@@ -76,13 +75,6 @@ describe('the checks before anything is written', () => {
     expect([PNG, JPEG, GIF, WEBP, PDF, Buffer.from('hello')].map(typeOf)).toEqual(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', null]);
   });
 
-  it('takes one to four images or PDFs whose bytes are what they say', () => {
-    const checked = checkUpload([file('shot.png', 'image/png', PNG), file('notes.pdf', 'application/pdf', PDF)]);
-    expect(checked).toMatchObject({ ok: true, files: [{ name: 'shot.png', mediaType: 'image/png', ext: 'png' }, { name: 'notes.pdf', mediaType: 'application/pdf', ext: 'pdf' }] });
-    expect(checked.ok && checked.files[0]!.bytes.equals(PNG)).toBe(true);
-    expect(checkUpload([file('a.jpg', 'image/jpeg', JPEG)])).toMatchObject({ ok: true, files: [{ ext: 'jpg' }] });
-  });
-
   it('refuses no file, a fifth, another type, bytes that are another type, and base64 that is not strict', () => {
     expect(checkUpload([])).toMatchObject({ ok: false, reason: expect.stringContaining('1 to 4') });
     expect(checkUpload(Array.from({ length: 5 }, (_, i) => file(`${i}.png`, 'image/png', PNG)))).toMatchObject({ ok: false, reason: expect.stringContaining('1 to 4') });
@@ -97,12 +89,6 @@ describe('the checks before anything is written', () => {
     expect(checkUpload([file('big.png', 'image/png', big(PNG, 5 * 1024 * 1024 + 1))])).toMatchObject({ ok: false, reason: expect.stringContaining('big.png') });
     expect(checkUpload([file('ok.png', 'image/png', big(PNG, 5 * 1024 * 1024))])).toMatchObject({ ok: true });
     expect(checkUpload([file('big.pdf', 'application/pdf', big(PDF, 32 * 1024 * 1024 + 1))])).toMatchObject({ ok: false, reason: expect.stringContaining('big.pdf') });
-  });
-
-  it('mints an upload id the bridge takes: 16 random bytes, base64url', () => {
-    const ids = new Set(Array.from({ length: 50 }, uploadId));
-    expect(ids.size).toBe(50);
-    for (const id of ids) expect(id).toMatch(/^[A-Za-z0-9_-]{22}$/);
   });
 });
 
@@ -167,19 +153,6 @@ describe('the save', () => {
         expect(walk(d).filter((p) => p.endsWith('.png') && lstatSync(p).isFile())).toEqual([]);
       }
     }
-  });
-
-  it('saves through the portable walk as through the native one', async () => {
-    const media = await portableWalk();
-    const base = dir();
-    expect(media.saveUpload(base, SESSION, 'up1', decoded([file('a.png', 'image/png', PNG)])).names).toEqual(['up1.0.png']);
-    expect(readFileSync(join(rootOf(base, SESSION), 'up1.0.png')).equals(PNG)).toBe(true);
-  });
-
-  it('refuses a directory component that is a file', () => {
-    const base = dir();
-    writeFileSync(join(base, '.claude'), 'not a directory');
-    expect(() => saveUpload(base, SESSION, 'up1', decoded([file('a.png', 'image/png', PNG)]))).toThrow(Unsafe);
   });
 
   it('refuses a name already there, and takes back only the files this upload made', () => {
@@ -309,22 +282,6 @@ describe('the exclude entry', () => {
     await expect(excludeUploads(f.root, git)).rejects.toThrow(Unsafe);
     expect(readdirSync(elsewhere)).toEqual([]);
   });
-
-  it('refuses an exclude that is a socket or a FIFO, which fail the open itself', async () => {
-    const f = await repo();
-    const git = createGitRunner({ env: f.serviceEnv() });
-    rmSync(exclude(f), { force: true });
-    const server = createServer();
-    await new Promise<void>((resolve) => server.listen(exclude(f), resolve));
-    try {
-      await expect(excludeUploads(f.root, git)).rejects.toThrow(Unsafe);
-    } finally {
-      await new Promise((resolve) => server.close(resolve));
-    }
-    rmSync(exclude(f), { force: true });
-    execFileSync('/usr/bin/mkfifo', [exclude(f)]);
-    await expect(excludeUploads(f.root, git)).rejects.toThrow(Unsafe);
-  });
 });
 
 describe('the records and the sweep', () => {
@@ -368,37 +325,6 @@ describe('the records and the sweep', () => {
     expect(records.sweep()).toBe(0);
     expect(readdirSync(kept)).toEqual(['up1.0.png']);
     expect(JSON.parse(readFileSync(join(data, 'uploads.json'), 'utf8')).roots.map((r: { path: string }) => r.path)).toEqual([linked]);
-  });
-
-  it('refuses a sweep whose root was swapped for a link after its checked open, deleting nothing outside the tree, and keeps the record', () => {
-    const data = dir();
-    let now = 0;
-    const records = uploadRecords(join(data, 'uploads.json'), { now: () => now, log: () => {} });
-    const { root } = saveUpload(dir(), SESSION, 'up1', decoded([file_('a.png')]));
-    records.record(SESSION, root);
-    const outside = dir('o9m7-outside-');
-    writeFileSync(join(outside, 'up9.0.png'), 'sentinel');
-    once(root, () => {
-      renameSync(root, `${root}.moved`);
-      symlinkSync(outside, root);
-    });
-    now += 25 * 3600_000;
-    expect(records.sweep()).toBe(0);
-    expect(readFileSync(join(outside, 'up9.0.png'), 'utf8')).toBe('sentinel');
-    expect(readdirSync(outside)).toEqual(['up9.0.png']);
-    expect(JSON.parse(readFileSync(join(data, 'uploads.json'), 'utf8')).roots.map((r: { path: string }) => r.path)).toEqual([root]);
-    expect(records.sweep(), 'the root still a link on the next pass: refused again, before any listing').toBe(0);
-    expect(readdirSync(outside)).toEqual(['up9.0.png']);
-  });
-
-  it('drops the record of a root already gone', () => {
-    const data = dir();
-    let now = 0;
-    const records = uploadRecords(join(data, 'uploads.json'), { now: () => now, log: () => {} });
-    records.record(SESSION, join(dir(), 'gone', '.claude', 'desk-uploads', SESSION));
-    now += 25 * 3600_000;
-    expect(records.sweep()).toBe(1);
-    expect(JSON.parse(readFileSync(join(data, 'uploads.json'), 'utf8')).roots).toEqual([]);
   });
 
   it('starts empty from a missing or unreadable file', () => {

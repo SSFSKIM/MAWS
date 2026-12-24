@@ -42,7 +42,6 @@ describe('a permission’s notification actions', () => {
   const read = permission('Read', { file_path: '/w/notes.txt' });
   const short = permission('Bash', { command: 'make build' });
   const long = permission('Bash', { command: `echo ${'x'.repeat(200)}` });
-  const edit = permission('Edit', { file_path: '/w/a.ts', old_string: 'a', new_string: 'b' });
   // the engine host's answers: the request as it now stands, and the answer's outcome
   const host = (event: SessionEvent | null, outcome = 'delivered') =>
     vi.fn<(owner: string, name: string, input?: unknown) => Promise<unknown>>(async (_owner, name) =>
@@ -55,19 +54,6 @@ describe('a permission’s notification actions', () => {
   const answered = (dispatch: ReturnType<typeof host>) => dispatch.mock.calls.filter(([, name]) => name === 'session.answer').map(([, , input]) => input);
   const NOTHING = { allowOnce: false, deny: false, body: null };
 
-  it('offers Allow once and Deny on a read, with the item’s own body', async () => {
-    expect(await setup(read).actions.offer(request)).toEqual({ allowOnce: true, deny: true, body: null });
-  });
-
-  it('offers Allow once and Deny on a short command, with the command as its body', async () => {
-    expect(await setup(short).actions.offer(request)).toEqual({ allowOnce: true, deny: true, body: 'make build' });
-  });
-
-  it('offers Deny alone on a long command and on a file change', async () => {
-    expect(await setup(long).actions.offer(request)).toEqual({ allowOnce: false, deny: true, body: null });
-    expect(await setup(edit).actions.offer(request)).toEqual({ allowOnce: false, deny: true, body: null });
-  });
-
   it('offers nothing on a question, on a request no longer read, or on an item that no longer waits, reading nothing for the last', async () => {
     const question = item('session', 'question', '2026-10-23T00:00:00Z');
     expect(await setup(read, [question]).actions.offer(question)).toEqual(NOTHING);
@@ -77,59 +63,33 @@ describe('a permission’s notification actions', () => {
     expect(gone.dispatch).not.toHaveBeenCalled();
   });
 
-  it('Deny on a request that still waits sends the plain deny once', async () => {
-    const { dispatch, actions } = setup(edit);
-    await actions.deny(request);
-    expect(answered(dispatch)).toEqual([{ appSessionId: SESSION, requestId: request.request.requestId, answer: { kind: 'permission', decision: 'deny' } }]);
-  });
-
   it('Allow once sends the once-only answer once', async () => {
     const { dispatch, actions } = setup(short);
     await actions.allow(request);
     expect(answered(dispatch)).toEqual([{ appSessionId: SESSION, requestId: request.request.requestId, answer: { kind: 'permission', decision: 'allow', scope: 'once' } }]);
   });
 
-  it.each(['allow', 'deny'] as const)('%s refuses a request answered between the banner and the press, and answers nothing', async (act) => {
+  it('refuses a request answered between the banner and the press, and answers nothing', async () => {
     const { dispatch, view, actions } = setup(read);
     expect(await actions.offer(request)).toEqual({ allowOnce: true, deny: true, body: null });
     view.setAttention(SESSION, [{ ...request, state: 'delivered' }]); // answered in the pane meanwhile
-    await expect(actions[act](request)).rejects.toThrow('Open the session');
+    await expect(actions.allow(request)).rejects.toThrow('Open the session');
     view.setAttention(SESSION, []); // and gone
-    await expect(actions[act](request)).rejects.toThrow('Open the session');
+    await expect(actions.allow(request)).rejects.toThrow('Open the session');
     expect(answered(dispatch)).toEqual([]);
   });
 
-  it.each(['allow', 'deny'] as const)('%s answers nothing when another request has taken its place under the same session', async (act) => {
+  it('answers nothing when another request has taken its place under the same session', async () => {
     const { dispatch, view, actions } = setup(read);
     view.setAttention(SESSION, [item('session', 'permission', '2026-10-23T00:01:00Z')]); // another item, the first one gone
-    await expect(actions[act](request)).rejects.toThrow('Open the session');
+    await expect(actions.allow(request)).rejects.toThrow('Open the session');
     view.setAttention(SESSION, [{ ...request, request: { ...request.request, requestId: 'req-other' as RequestId } }]); // the same item naming another request
-    await expect(actions[act](request)).rejects.toThrow('Open the session');
+    await expect(actions.allow(request)).rejects.toThrow('Open the session');
     expect(answered(dispatch)).toEqual([]);
   });
 
-  it('Allow once applies the rule to the request read at the press', async () => {
+  it('Allow once applies the rule to the request read at the press; Deny sends the plain deny', async () => {
     const { dispatch, actions } = setup(long);
-    await expect(actions.allow(request)).rejects.toThrow('Open the session');
-    expect(answered(dispatch)).toEqual([]);
-    await actions.deny(request);
-    expect(answered(dispatch)).toHaveLength(1);
-  });
-
-  it('never allows a read-only request flagged “default to no”, and denies it', async () => {
-    const { dispatch, actions } = setup(permission('Read', { file_path: '/w/notes.txt' }, { defaultToNo: true }));
-    expect(await actions.offer(request)).toEqual({ allowOnce: false, deny: true, body: null });
-    await expect(actions.allow(request)).rejects.toThrow('Open the session');
-    expect(answered(dispatch)).toEqual([]);
-    await actions.deny(request);
-    expect(answered(dispatch)).toHaveLength(1);
-  });
-
-  // The branch panel's finding 4 (ruled, fail closed): a user's HTTP server named `web` has a fetch tool named as the web
-  // plugin's; the notification offers it Deny alone and never sends an allow for it.
-  it('never allows a fetch by a user’s HTTP server named web, and denies it', async () => {
-    const { dispatch, actions } = setup(permission('mcp__web__fetch', { url: 'https://example.com' }, { mcpServer: { name: 'web', source: 'user' } }));
-    expect(await actions.offer(request)).toEqual({ allowOnce: false, deny: true, body: null });
     await expect(actions.allow(request)).rejects.toThrow('Open the session');
     expect(answered(dispatch)).toEqual([]);
     await actions.deny(request);

@@ -271,6 +271,7 @@ function applyStart(draft: Draft, e: Extract<SessionEvent, { kind: 'subagent.sta
     description: e.description || current.description,
     status: 'running',
     stopping: restarted ? false : current.stopping,
+    report: restarted ? null : current.report, // the last run's
     startedAt: e.at,
     endedAt: null,
     isBackground: e.isBackground,
@@ -414,9 +415,10 @@ const NAMED_FAILURE = /^Agent "[\s\S]*?" failed: (?=\S)/;
 const saysNothing = (summary: string): boolean => POINTER.test(summary) || BARE_END.test(summary.trim());
 
 // What a Done row says the agent did: the engine's summary; where that only points at a report or says that the agent
-// ended, the first line of the report the parent received (null until it has, or when none came).
+// ended, the first line of the report the parent received (null until it has, or when none came). While it runs there is no report.
 export function outcomeSummary(node: TaskNode): string | null {
   if (node.summary && !saysNothing(node.summary)) return node.summary.replace(NAMED_FAILURE, '');
+  if (node.status === 'running') return null;
   const line = node.report?.split('\n').find((text) => text.trim() !== '');
   return line?.trim() ?? null;
 }
