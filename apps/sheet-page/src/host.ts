@@ -18,12 +18,15 @@
 // a video by its `video=`, and drawn from an object URL of its bytes, made only once their first bytes are read as the
 // kind asked and their length is within its bound: anything else is `gone`, whatever type the answer declared. A read its
 // signal ended, or a body that ended short of its length, makes no URL.
+//
+// The question sheet's C11: the page has the record's history, the session's previous questions, each read by a route of
+// its own with the credential; a picture one captured is asked through the question that names it, and drawn as above.
 import type { AttachedFileLoad } from '@shared/attached-files/host';
-import { ATTACHED_HEAD_BYTES, boundOf, isVideo, kindOfBytes } from '@shared/attached-files/kinds';
+import { ATTACHED_HEAD_BYTES, boundOf, isVideo, kindOfBytes, type AttachedKind } from '@shared/attached-files/kinds';
 import type { SheetImageType, SheetPutResult } from '@shared/sheet/model';
 import { downscaleImage } from '../../../src/renderer/src/composer/editor/attachments';
 import type { SheetHost } from '../../../src/renderer/src/sheet';
-import type { Api } from './api';
+import type { Api, BytesAnswer } from './api';
 import { SEND } from './copy';
 
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
@@ -44,6 +47,19 @@ function newKey(): string {
   }
   if (bits > 0) out += BASE32[(value << (5 - bits)) & 31];
   return `page-${out}`;
+}
+
+// A file drawn from an object URL of the bytes an answer brought, by the rules of Track V above
+async function fileOf(asked: Promise<BytesAnswer>, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
+  const answer = await asked;
+  if (signal.aborted) return { ok: false, why: 'failed' };
+  if (!answer.ok) return answer;
+  if (answer.bytes.size > boundOf(kind)) return { ok: false, why: 'gone' };
+  const head = new Uint8Array(await answer.bytes.slice(0, ATTACHED_HEAD_BYTES).arrayBuffer());
+  if (kindOfBytes(head) !== kind) return { ok: false, why: 'gone' };
+  if (signal.aborted) return { ok: false, why: 'failed' };
+  const url = URL.createObjectURL(new Blob([answer.bytes], { type: kind }));
+  return { ok: true, url, release: () => URL.revokeObjectURL(url) };
 }
 
 const bytesOf = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -67,16 +83,12 @@ export function pageSheetHost(deps: {
       const answer = await api.frame(document);
       return answer.ok ? { ok: true, url: answer.url, release: () => {} } : { ok: false };
     },
-    async file(session, { sha256, kind }, signal): Promise<AttachedFileLoad> {
-      const answer = await api.bodyBytes(session, isVideo(kind) ? { video: sha256 } : { ref: sha256 }, signal);
-      if (signal.aborted) return { ok: false, why: 'failed' };
-      if (!answer.ok) return answer;
-      if (answer.bytes.size > boundOf(kind)) return { ok: false, why: 'gone' };
-      const head = new Uint8Array(await answer.bytes.slice(0, ATTACHED_HEAD_BYTES).arrayBuffer());
-      if (kindOfBytes(head) !== kind) return { ok: false, why: 'gone' };
-      if (signal.aborted) return { ok: false, why: 'failed' };
-      const url = URL.createObjectURL(new Blob([answer.bytes], { type: kind }));
-      return { ok: true, url, release: () => URL.revokeObjectURL(url) };
+    file: (session, { sha256, kind }, signal) => fileOf(api.bodyBytes(session, isVideo(kind) ? { video: sha256 } : { ref: sha256 }, signal), kind, signal),
+    history: {
+      list: (session) => api.previous(session),
+      question: (session, id) => api.previousQuestion(session, id),
+      body: (session, id, ref) => api.previousBody(session, id, ref),
+      file: (session, id, { sha256, kind }, signal) => fileOf(api.previousBytes(session, id, sha256, signal), kind, signal),
     },
     async saveImage(session, image) {
       let scaled: { mediaType: string; data: string };

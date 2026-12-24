@@ -87,8 +87,9 @@ describe('admit: §L’s table, row by row', () => {
     expect(status(admit(ask('GET', '/', [host(), origin()], true), PORT))).toBe(404); // an upgrade anywhere else
   });
 
-  it('GET /api/sheets/<session> and …/body: the Host, the page’s Origin or none, then the credential', () => {
-    for (const target of [`/api/sheets/${SESSION}`, `/api/sheets/${SESSION}/body?ref=${'a'.repeat(64)}`, `/api/sheets/${SESSION}/body?video=${'a'.repeat(64)}` /* C9, Track V */]) {
+  it('GET /api/sheets/<session>, …/body and …/closed: the Host, the page’s Origin or none, then the credential', () => {
+    const previous = [`/api/sheets/${SESSION}/closed`, `/api/sheets/${SESSION}/closed/q7`, `/api/sheets/${SESSION}/closed/q7/body?ref=${'a'.repeat(64)}`]; // C11
+    for (const target of [`/api/sheets/${SESSION}`, `/api/sheets/${SESSION}/body?ref=${'a'.repeat(64)}`, `/api/sheets/${SESSION}/body?video=${'a'.repeat(64)}` /* C9, Track V */, ...previous]) {
       const route = routeOf('GET', target);
       expect(admit(ask('GET', target, [host(), bearer()]), PORT)).toEqual({ route, credential: CREDENTIAL });
       expect(admit(ask('GET', target, [host(), origin(), bearer()]), PORT)).toEqual({ route, credential: CREDENTIAL });

@@ -13,6 +13,9 @@
 // stubs: each card draws as one, and Send leaves such a question out and does not count it; its draft stays in the
 // memory, where `reconcile` keeps it while the question is listed, and is offered again when it is drawable again.
 //
+// The question sheet's C11: at full density, on a host that has the record's history, the session's previous questions
+// stand folded under everything else (./PreviousQuestions.tsx); nothing else of the sheet counts or lists them.
+//
 // The hosted store's H7 (docs/doperpowers/plans/2026-12-06-hosted-store-h7-components.md, "The look", KS3, KS6, KS10 to
 // KS12; Z7, S14): a sheet drawn from a machine's copy is given a store's host (`'press' in host`), its machine, the
 // presses the host holds, what the part's copy says of itself, what the sheet drew (`shown`) and the questions whose
@@ -34,7 +37,7 @@
 // link never confirmed is offered again here as one press of the same lines, where the copy holds what they answer, and
 // a Take back of that press also withdraws each line tried over the link. Once the sheet is the link's again, what still
 // stands at the hub is drawn on its card (`carried`), with Send again over the link under the same keys.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import { sheetTakes, type SheetShown } from '@shared/sheet/store-host';
 import type { SheetTooLarge } from '@shared/sheet/view';
@@ -49,6 +52,8 @@ import { attach, carryHold, closeNote, closeStoreNote, editDraft, letGoLost, put
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
 import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
 import { CopyAge } from './CopyAge';
+import { useMinute } from './minute';
+import { PreviousQuestions, previousOf } from './PreviousQuestions';
 import { behindLine, cardPresses, carriedCards, hiddenSettling, retractsOut, standsOver, targetsOf } from './press-words';
 import { QuestionCard } from './QuestionCard';
 import { OwnPart } from '../ui/own-look'; // mod client repair, U6
@@ -98,17 +103,6 @@ const QUIET = 'shrink-0 rounded-sm text-ui-sm text-fg-muted outline-accent hover
 const NO_PRESSES: readonly StorePress<SheetLine>[] = [];
 const NONE_SETTLING: ReadonlyMap<string, 'applied' | 'other'> = new Map();
 const S = SHEET_WORDS.store;
-
-// The time a copy's age is read against, a minute at a time, and only where a copy is drawn: a door's sheet keeps no clock
-function useMinute(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(timer);
-  }, [active]);
-  return now;
-}
 
 export function SessionSheet(props: SessionSheetProps) {
   const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere, aged = true } = props;
@@ -266,6 +260,7 @@ export function SessionSheet(props: SessionSheetProps) {
   const goneAct = (act: SentAct) => (door === null && act.kind !== 'retract' && act.id !== null && !model.open.some((question) => question.id === act.id) ? act : null);
   const compact = density === 'compact';
   const withdrawn = movedAway(model.closed); // C8: the questions a fallback withdrew, which the sheet keeps saying
+  const previous = !compact && door?.history !== undefined && previousOf(model).size > 0; // C11: never in place, where the sheet is what waits
   const beside = stored?.beside ?? [];
   const nothing = beside.length === 0 && model.open.length === 0 && model.pending.length === 0 && model.hidden.length === 0 && withdrawn.length === 0;
 
@@ -339,7 +334,7 @@ export function SessionSheet(props: SessionSheetProps) {
       {behind !== null && <CopyAge text={behind.text} exact={behind.exact} className={compact ? 'pb-1.5' : 'px-3 pt-3'} />}
       {!pinned && notices}
       {nothing ? (
-        <p className={`m-0 text-center text-fg-muted ${compact ? 'py-2' : 'flex min-h-42 flex-1 items-center justify-center p-6'}`}>{SHEET_WORDS.empty}</p>
+        <p className={`m-0 text-center text-fg-muted ${compact ? 'py-2' : `flex min-h-42 items-center justify-center p-6 ${previous ? '' : 'flex-1'}`}`}>{SHEET_WORDS.empty}</p>
       ) : (
         <div className={`flex min-w-0 flex-col ${compact ? '' : 'gap-2 p-3'}`}>
           {model.open.map((question) => (
@@ -403,6 +398,7 @@ export function SessionSheet(props: SessionSheetProps) {
           ))}
         </div>
       )}
+      {previous && <PreviousQuestions model={model} host={door!} inView={inView} />}
     </>
   );
 

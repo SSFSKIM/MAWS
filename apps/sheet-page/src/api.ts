@@ -15,7 +15,10 @@
 // the id, kind and size the service staged it under, or why not: `busy` while another staging of this browser's is read.
 // And a linked copy (the Task Board's B9, docs/doperpowers/plans/2026-12-06-task-board-b9-linked-files.md §51; the
 // holder's J9): its bytes as plain data, `application/octet-stream`, whose kind the page judges from the bytes itself.
+// And a session's previous questions (the question sheet's C11): the list, one as it stood when it closed, and a text or an
+// image that one captured, asked under the question that names it.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
+import { SheetClosedLineSchema, SheetClosedQuestionSchema, type SheetClosedLine, type SheetClosedQuestion } from '@shared/sheet/closed';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import type * as z from 'zod';
 import { lineText } from '@shared/task-board/lines';
@@ -67,6 +70,12 @@ export interface Api extends FrameApi {
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>; // rejects where it could not be asked or read
   upload(session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }): Promise<UploadAnswer>;
   bodyBytes(session: string, of: SheetFileOf, signal: AbortSignal): Promise<BytesAnswer>; // C9, Track V: a question's file, whole
+  // The question sheet's C11: a session's previous questions, and one as it stood when it closed; null where it was not
+  // had: no proven connection, a failure, or none of that name
+  previous(session: string): Promise<SheetClosedLine[] | null>;
+  previousQuestion(session: string, id: string): Promise<SheetClosedQuestion | null>;
+  previousBody(session: string, id: string, ref: string): Promise<SheetBody>; // a text or an image that question captured; rejects as `body` does
+  previousBytes(session: string, id: string, ref: string, signal: AbortSignal): Promise<BytesAnswer>; // the same image, whole, as `bodyBytes` has one
 }
 
 // The Task Board's requests, made by the same createApi
@@ -94,6 +103,7 @@ function isTicketAddress(url: string, port: string): boolean {
 }
 
 const sheetPath = (session: string) => `/api/sheets/${encodeURIComponent(session)}`;
+const closedPath = (session: string, id: string) => `${sheetPath(session)}/closed/${encodeURIComponent(id)}`;
 const HASH = /^[0-9a-f]{64}$/;
 const bodyQuery = (of: SheetBodyRequest) => ('ref' in of ? `ref=${of.ref}` : 'text' in of ? `text=${of.text}` : `upload=${encodeURIComponent(of.upload.slice('uploads/'.length))}`);
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
@@ -145,6 +155,47 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
     if (response.status !== 200) return { ok: false, why: 'failed' };
     const parsed = schema.safeParse(await read(response));
     return parsed.success ? { ok: true, read: parsed.data } : { ok: false, why: 'failed' };
+  }
+
+  // One member of a read's answer held to its schema, or null where it was not had
+  async function readMember<T>(url: string, member: string, schema: z.ZodType<T>): Promise<T | null> {
+    try {
+      const response = await authorized(url, { method: 'GET' });
+      if (response === 'unproven' || response.status !== 200) return null;
+      const parsed = schema.safeParse((await read(response))[member]);
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // A body as text or an image's bytes; rejects where it could not be asked or read
+  async function bodyAt(url: string): Promise<SheetBody> {
+    const response = await authorized(url, { method: 'GET' });
+    if (response === 'unproven') throw new Error('not connected');
+    if (response.status === 404) return { kind: 'gone' };
+    if (response.status !== 200) throw new Error(`answered ${response.status}`);
+    const type = (response.headers.get('content-type') ?? '').split(';', 1)[0]!.trim().toLowerCase();
+    if (type === 'text/plain') return { kind: 'text', text: await response.text() };
+    const image = SheetImageTypeSchema.safeParse(type);
+    if (!image.success) return { kind: 'gone' }; // rule 4: no other type is a body
+    return { kind: 'image', mediaType: image.data, data: base64(new Uint8Array(await response.arrayBuffer())) };
+  }
+
+  // A file's bytes whole
+  async function bytesAt(url: string, signal: AbortSignal): Promise<BytesAnswer> {
+    try {
+      const response = await authorized(url, { method: 'GET', signal });
+      if (response === 'unproven') return { ok: false, why: 'failed' };
+      if (response.status === 404) return { ok: false, why: 'gone' };
+      const length = Number(response.headers.get('Content-Length') ?? Number.NaN);
+      if (response.status !== 200 || !Number.isSafeInteger(length)) return { ok: false, why: 'failed' };
+      const bytes = await response.blob();
+      // a body cut short of the length it declared is no file: the route ends an answer that failed so
+      return bytes.size === length ? { ok: true, bytes } : { ok: false, why: 'failed' };
+    } catch {
+      return { ok: false, why: 'failed' };
+    }
   }
 
   return {
@@ -216,17 +267,7 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
       return result.success ? result.data : failed(SEND.noAnswer);
     },
 
-    async body(session, of) {
-      const response = await authorized(`${sheetPath(session)}/body?${bodyQuery(of)}`, { method: 'GET' });
-      if (response === 'unproven') throw new Error('not connected');
-      if (response.status === 404) return { kind: 'gone' };
-      if (response.status !== 200) throw new Error(`answered ${response.status}`);
-      const type = (response.headers.get('content-type') ?? '').split(';', 1)[0]!.trim().toLowerCase();
-      if (type === 'text/plain') return { kind: 'text', text: await response.text() };
-      const image = SheetImageTypeSchema.safeParse(type);
-      if (!image.success) return { kind: 'gone' }; // rule 4: no other type is a body
-      return { kind: 'image', mediaType: image.data, data: base64(new Uint8Array(await response.arrayBuffer())) };
-    },
+    body: (session, of) => bodyAt(`${sheetPath(session)}/body?${bodyQuery(of)}`),
 
     async upload(session, image) {
       let response: Response | 'unproven';
@@ -243,20 +284,13 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
 
     async bodyBytes(session, of, signal) {
       const hash = 'video' in of ? of.video : of.ref;
-      if (!HASH.test(hash)) return { ok: false, why: 'gone' };
-      try {
-        const response = await authorized(`${sheetPath(session)}/body?${'video' in of ? 'video' : 'ref'}=${hash}`, { method: 'GET', signal });
-        if (response === 'unproven') return { ok: false, why: 'failed' };
-        if (response.status === 404) return { ok: false, why: 'gone' };
-        const length = Number(response.headers.get('Content-Length') ?? Number.NaN);
-        if (response.status !== 200 || !Number.isSafeInteger(length)) return { ok: false, why: 'failed' };
-        const bytes = await response.blob();
-        // a body cut short of the length it declared is no file: the route ends an answer that failed so
-        return bytes.size === length ? { ok: true, bytes } : { ok: false, why: 'failed' };
-      } catch {
-        return { ok: false, why: 'failed' };
-      }
+      return HASH.test(hash) ? bytesAt(`${sheetPath(session)}/body?${'video' in of ? 'video' : 'ref'}=${hash}`, signal) : { ok: false, why: 'gone' };
     },
+
+    previous: (session) => readMember(`${sheetPath(session)}/closed`, 'closed', SheetClosedLineSchema.array()),
+    previousQuestion: (session, id) => readMember(closedPath(session, id), 'question', SheetClosedQuestionSchema),
+    previousBody: (session, id, ref) => bodyAt(`${closedPath(session, id)}/body?ref=${ref}`),
+    previousBytes: async (session, id, ref, signal) => (HASH.test(ref) ? bytesAt(`${closedPath(session, id)}/body?ref=${ref}`, signal) : { ok: false, why: 'gone' }),
 
     board: () => boardGet('/api/tasks', BoardReadSchema),
     closed: () => boardGet('/api/tasks/closed', BoardReadSchema),

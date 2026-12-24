@@ -33,17 +33,20 @@
 // asks for no further page; a page already asked of main may finish there (the bridge has no cancel), and its answer is
 // let go. The loop is the board's (R/task-board-app/host.ts) written again on purpose (E14). Another machine's session's
 // host reads no file (M7's): its card draws a picture as its chip and a video as its name.
+//
+// The question sheet's C11: this Mac's host has the record's history, the session's previous questions; another
+// machine's has none, so its sheet draws no line for them.
 import type { AttachedFileLoad } from '@shared/attached-files/host';
 import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, boundOf, isVideo, kindOfBytes, type AttachedKind } from '@shared/attached-files/kinds';
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import type { MawsBridge } from '@shared/ipc/schema';
+import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { SheetImageType, SheetPutResult } from '@shared/sheet/model';
 import { downscaleImage } from '../../composer/editor/attachments';
 import { ipc } from '../../ipc/client';
-import type { SheetHost } from '../../sheet';
+import type { SheetHistory, SheetHost } from '../../sheet';
 import { openFile } from '../code/open-file';
 import { registeredActions } from '../../transcript/view/registry';
 
@@ -78,7 +81,28 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
     openPath: openPathFor(appSessionId, true),
     sessionHeld: held,
     frame: (document) => sealedFrame(client, document),
-    file: (session, { sha256, kind }, signal) => (isVideo(kind) ? readVideo(client, session, sha256, kind, signal) : readPicture(client, session, sha256, kind, signal)),
+    file: (session, { sha256, kind }, signal) => (isVideo(kind) ? readVideo(client, session, sha256, kind, signal) : readPicture(() => client.invoke('sheet.body', { session, of: { ref: sha256 } }), kind, signal)),
+    history: historyOf(client),
+  };
+}
+
+// C11: the session's previous questions, by the three calls of this machine's service. A call the wire could not carry,
+// or a service of a build before it, is not read now
+function historyOf(client: MawsBridge): SheetHistory {
+  return {
+    list: async (session) => {
+      const result = await client.invoke('sheet.closed', { session }).catch(() => null);
+      return result?.ok ? result.value.closed : null;
+    },
+    question: async (session, id) => {
+      const result = await client.invoke('sheet.closedQuestion', { session, id }).catch(() => null);
+      return result?.ok ? result.value.question : null;
+    },
+    body: async (session, id, ref) => {
+      const result = await client.invoke('sheet.closedBody', { session, id, ref }).catch(() => null);
+      return result?.ok ? result.value : { kind: 'gone' };
+    },
+    file: (session, id, { sha256, kind }, signal) => readPicture(() => client.invoke('sheet.closedBody', { session, id, ref: sha256 }), kind, signal),
   };
 }
 
@@ -129,11 +153,11 @@ function urlOf(pages: readonly Uint8Array<ArrayBuffer>[], kind: AttachedKind): A
   return { ok: true, url, release: () => URL.revokeObjectURL(url) };
 }
 
-// C9, Track V: a picture's bytes, as `sheet.body` answers an image reference
-async function readPicture(client: MawsBridge, session: string, sha256: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
+// C9, Track V: a picture's bytes, as `sheet.body` answers an image reference, or (C11) `sheet.closedBody` a closed question's
+async function readPicture(ask: () => Promise<CommandResult<'sheet.body'> | CommandResult<'sheet.closedBody'>>, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
   if (signal.aborted) return FAILED; // a read ended before it began asks nothing
   try {
-    const result = await untilEnded(client.invoke('sheet.body', { session, of: { ref: sha256 } }), signal);
+    const result = await untilEnded(ask(), signal);
     if (result === 'ended' || !result.ok) return FAILED;
     const body = result.value;
     if (body.kind !== 'image') return GONE; // a text, or a body the record no longer holds
