@@ -4,13 +4,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CollectedRun } from './remote-runner';
-import { checksSummary, noGitHubRemote, readChecks, readPrView } from './pr-state';
+import { checksSummary, noGitHubRemote, readChecks, readGhProbe, readPrView } from './pr-state';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/scm');
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), 'utf8');
 const run = (over: Partial<CollectedRun>): CollectedRun => ({ exitCode: 0, signal: null, stdout: '', stderr: '', failure: null, ...over });
 
 describe('scm pr state parses gh answers', () => {
+  it('takes no sign-in from a gh too slow to say whether it is signed in', () => {
+    expect(readGhProbe('/gh', run({ stdout: 'gh version 2.97.0' }), run({ exitCode: null, failure: 'timed out after 30 s' }))).toEqual({ state: 'missing', unread: 'gh' });
+  });
+
   describe('pr view', () => {
     it('reads an open PR with its review decision and merge state', () => {
       expect(readPrView(run({ stdout: fixture('gh-pr-view-open.json') }))).toEqual({

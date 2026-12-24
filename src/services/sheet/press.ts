@@ -16,6 +16,7 @@
 // result into the app's words and takes lines of today's schema; a press's lines carry `press` and `bound`).
 //
 // Nothing logs content: an exit code and a cause, never what sminos printed.
+import type { ShellSource } from '@shared/host/shell-env';
 import { lstat, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isSheetSession, keeperOf } from '@shared/sheet/model';
@@ -30,7 +31,7 @@ import { SHEET_TIMING, type SheetTiming } from './timing';
 
 export interface SheetPressesDeps {
   home: Promise<string>; // the sminos home the reader reads
-  shell: Promise<Record<string, string>>; // the login shell's environment
+  shell: ShellSource; // the login shell's environment, read at each run
   env: Record<string, string | undefined>; // MAWS's own (MAWS_SMINOS_CLI is read from it)
   configHome: Promise<string>; // the engine's config home, where the plugin's installation is read
   locate?: Pick<LocateDeps, 'underTest' | 'systemRoot'>; // the tests' seam: the locator's own
@@ -106,13 +107,13 @@ export async function storedKeys(dir: string, read: StoredRead, keys: readonly s
 export function createSheetPresses(deps: SheetPressesDeps): SheetPresses {
   const timing = { probeMs: SHEET_TIMING.probeMs, putMs: SHEET_TIMING.putMs, ...deps.timing };
   const log = deps.log ?? (() => {});
-  for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {}); // each awaited only when a call runs
+  for (const input of [deps.home, deps.configHome]) input.catch(() => {}); // each awaited only when a call runs
   let stopped = false;
   let kept: Exclude<QuestionDoorSet, { is: 'unknown' }> | null = null; // the door's last definite answer, by its token
 
   /** The command, resolved once so the file whose token is proved is the file run; null where none is found. */
   async function find(): Promise<Located | null> {
-    const inputs = await Promise.all([deps.shell, deps.configHome, deps.home]).catch(() => null);
+    const inputs = await Promise.all([deps.shell.read(), deps.configHome, deps.home]).catch(() => null);
     if (inputs === null) return null;
     const [shell, configHome, home] = inputs;
     const env = boardEnvironment(shell);

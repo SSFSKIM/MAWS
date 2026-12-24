@@ -11,6 +11,7 @@ import { MachineRefSchema } from '@shared/machine/ref';
 import { ghChild } from '../../../test/support/fake-gh-child';
 import { github, oid, pull, repository } from '../../../test/support/fake-github';
 import type { MainContext } from '../ipc/router';
+import { knownShell } from '../../../test/support/known-shell';
 
 const DEV_URL = 'http://localhost:5173/';
 const LOCAL = MachineRefSchema.parse('LocalMachineRef0000000');
@@ -84,7 +85,7 @@ beforeEach(async () => {
     file: join('/nowhere-invented', 'tells.json'),
     accounts: join('/nowhere-invented', 'accounts.json'),
     hosts: async () => ({ ok: false, error: { code: 'internal', message: 'not here' } }),
-    captured: () => Promise.resolve({ PATH: '/invented' }),
+    shell: () => knownShell({ PATH: '/invented' }),
     env: { MAWS_GH: '/invented/gh', MAWS_E2E: '1' },
     spawn: child.spawn,
   }).stop;

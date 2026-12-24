@@ -81,7 +81,8 @@ export interface DeliveryDeps {
   bus: Pick<ServicesBus, 'register' | 'emit'>;
   hosts: Pick<SpineHosts, 'dispatch'>; // the engine host's `artifacts.get`
   connectors: OwnerDelivery | null; // route D's owner delivery; null: no route D
-  shellEnv(): Promise<Record<string, string>>; // the login-shell environment the spine captured (SpineDeps.engineEnv)
+  shellEnv(): Promise<Record<string, string>>; // the login-shell environment as it is known now
+  shellAnswered?(): boolean; // whether that is the shell's own answer yet; absent, it is
   port: Pick<ClientPort, 'openExternal'>; // the client port (OX4): gws's sign-in page, in the asking client's browser
   artifactsRoot: string; // <profile>/artifacts: where `delivery.deliver` admits an export
   gws?: GwsDriver; // tests
@@ -241,7 +242,7 @@ export function startDelivery(deps: DeliveryDeps): { stop(): void } {
   async function driveState(signal: AbortSignal): Promise<{ bin: string | null; env: Record<string, string>; state: GwsState }> {
     const env = await deps.shellEnv();
     const bin = await gws.find(env);
-    if (bin === null) return { bin, env, state: { state: 'absent' } };
+    if (bin === null) return { bin, env, state: deps.shellAnswered?.() === false ? { state: 'failed', why: 'unreadable', message: 'MAWS is still reading your shell’s settings.' } : { state: 'absent' } };
     return { bin, env, state: await gws.state(bin, env, { signal }) };
   }
 

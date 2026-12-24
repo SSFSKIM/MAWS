@@ -4,15 +4,17 @@
 // interval, keeps the last snapshot, and tells the windows once for every state that differs from the last it told, the
 // store's `seq` included. No file event is waited on: nothing moves here but the clock this suite advances.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ShellSource } from '@shared/host/shell-env';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardSnapshot } from '@shared/task-board/model';
 import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES, boardStep, heardCalls, seedStore } from '../../../test/support/task-board-records';
 import { createTaskBoardService, type TaskBoardService } from './service';
 import { BOARD_WATCH, watchBoard, type BoardWatch } from './watch';
+import { busyShell, knownShell } from '../../../test/support/known-shell';
 
 const ASKER = '5eed0000-0000-4000-8000-0000000000a1'; // the asker of every task in the pin's steps used here
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -65,7 +67,7 @@ interface Scene {
 }
 
 // A watch over the real service, the stand-in named in MAWS_SMINOS_CLI, a scratch sminos home seeded by `seed`
-function scene({ seed, on = true, targets = {} }: { seed?: (home: string) => void; on?: boolean; targets?: Record<string, unknown> } = {}): Scene {
+function scene({ seed, on = true, targets = {}, shell }: { seed?: (home: string) => void; on?: boolean; targets?: Record<string, unknown>; shell?: ShellSource } = {}): Scene {
   const dir = mkdtempSync(join(tmpdir(), 'maws-board-watch-'));
   scratch.push(dir);
   const home = join(dir, 'sminos');
@@ -76,7 +78,7 @@ function scene({ seed, on = true, targets = {} }: { seed?: (home: string) => voi
   seed?.(home);
   const service = createTaskBoardService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard, FAKE_SMINOS_TARGETS: targetsFile }),
+    shell: shell ?? knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard, FAKE_SMINOS_TARGETS: targetsFile }),
     env: {},
     configHome: Promise.resolve(join(dir, 'no-config')),
     copies: join(dir, 'copies'),
@@ -86,7 +88,7 @@ function scene({ seed, on = true, targets = {} }: { seed?: (home: string) => voi
   const clock = manualClock();
   const emitted: BoardState[] = [];
   const at = { home, heard, targets: targetsFile, service, clock, emitted, reads: [] as (BoardSnapshot | null)[] } as Scene;
-  const watch = watchBoard({ service, home: Promise.resolve(home), on: Promise.resolve(on), wakes: () => false, emit: (state) => void emitted.push(state), clock });
+  const watch = watchBoard({ service, home: Promise.resolve(home), on: Promise.resolve(on), wakes: () => false, emit: (state) => void emitted.push(state), clock, ...(shell !== undefined && { onShellAnswer: (listener) => shell.onAnswer(listener) }) });
   watch.onRead((snapshot) => void at.reads.push(snapshot));
   watches.push(watch);
   at.watch = watch;
@@ -112,6 +114,23 @@ const printed = (at: Scene): unknown => {
 };
 
 describe('the watch, on', { timeout: 30_000 }, () => {
+  // A busy Mac: the shell had not said its PATH, whose bare stand-in finds macOS's Python 3.9, and the page said for good
+  // that sminos could not be started
+  it('says no more than that it tries again while the shell is silent, and reads the board as soon as the shell answers', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'maws-board-shell-'));
+    scratch.push(dir);
+    const old = join(dir, 'sminos');
+    writeFileSync(old, "#!/bin/sh\necho 'sminos needs Python 3.10 or newer' >&2\nexit 1\n");
+    chmodSync(old, 0o755);
+    const shell = busyShell({ PATH: '/usr/bin:/bin', MAWS_SMINOS_CLI: old });
+    const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before'), shell });
+    await readsReach(at, 1);
+    expect(at.watch.state()).toEqual(state(null, null, 'failed'));
+    shell.answer({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD });
+    await readsReach(at, 2); // the clock has not moved
+    expect(at.watch.state()).toMatchObject({ why: null, counts: { open: 2 } });
+  });
+
   it('reads at its start and keeps the snapshot the command prints; the state’s counts are its open and open blocking tasks, a task whose target has ended among them', async () => {
     const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before'), targets: { [ASKER]: { state: 'ended' } } }); // t1 open blocking, t2 open needed
     expect(at.watch.state()).toEqual({ on: false }); // before the switch's answer is read

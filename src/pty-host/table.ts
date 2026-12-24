@@ -71,7 +71,7 @@ interface PtyEntry {
 export interface PtyTableOptions {
   emit: HostEmit;
   // The terminal environment every pty starts with (`terminalEnvironment` over `baseEnvironment()`); a promise
-  // because the login-shell capture runs once, asynchronously, at host start.
+  // because the login shell is asked at host start; `setEnvironment` gives a later one.
   environment: Promise<Record<string, string>>;
   onLive?(live: number): void; // the live ptys' count after each spawn and each exit (P5 Decision Log 124's quiet)
   onShutdown?(): void; // shutdown began, before it ends any pty (the idle collection stops)

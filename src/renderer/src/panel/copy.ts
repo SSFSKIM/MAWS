@@ -69,6 +69,7 @@ export const SUMMARY_COPY = {
   openSourceControl: 'Open Source control',
   prUntrusted: 'Trust this folder to see PR state',
   ghMissing: 'GitHub CLI not installed',
+  ghUnread: { shell: 'MAWS is still reading your shell’s settings', gh: 'GitHub CLI not answering yet' },
   install: 'Install',
   ghSignedOut: 'GitHub CLI not signed in',
   signIn: 'Sign in',

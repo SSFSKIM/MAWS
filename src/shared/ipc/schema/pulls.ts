@@ -21,7 +21,7 @@ const TextSchema = z.string().max(65_536); // GitHub's own bound on a body
 
 // Why a read gave no fresh answer. `detail` is gh's or GitHub's own sentence; `until`, when an allowance returns.
 export const PullTroubleSchema = z.strictObject({
-  kind: z.enum(['gh_missing', 'signed_out', 'no_access', 'offline', 'allowance', 'failed']),
+  kind: z.enum(['shell_unread', 'gh_missing', 'signed_out', 'no_access', 'offline', 'allowance', 'failed']),
   detail: z.string(),
   until: z.string().nullable(),
 });

@@ -16,6 +16,7 @@
 // Absence is told from what could not be read (`Found`): a door's `none` can end a press (`old-door`), so it is said
 // only where nothing is installed for certain, or where `--set` exits 2; an installation that could not be read (a
 // registry torn mid-write by a plugin update, a path that does not resolve) is `unknown`, a wait, at every door.
+import type { ShellSource } from '@shared/host/shell-env';
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { locateCommand, sminosToken, type LocateDeps } from './sheet/locate';
@@ -28,7 +29,7 @@ export type DoorSet = { is: 'set'; set: number; acts: string[]; token: string } 
 
 export interface SminosDoorDeps {
   home: Promise<string>; // the sminos home, as the board's service gets it
-  shell: Promise<Record<string, string>>; // the login shell's environment
+  shell: ShellSource; // the login shell's environment, read at each run
   env: Record<string, string | undefined>; // MAWS's own (MAWS_SMINOS_CLI is read from it)
   configHome: Promise<string>; // the engine's config home, where the plugin's installation is read
   locate?: Pick<LocateDeps, 'underTest' | 'systemRoot'>; // the tests' seam: the locator's own
@@ -89,12 +90,12 @@ export function sminosDoor(deps: SminosDoorDeps, door: DoorSpec): SminosDoor {
   const log = deps.log ?? (() => {});
   const command = `\`sminos ${door.verb.join(' ')}\``;
   const setCommand = `\`sminos ${door.verb.join(' ')} --set\``;
-  for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {}); // each awaited only when a call runs
+  for (const input of [deps.home, deps.configHome]) input.catch(() => {}); // each awaited only when a call runs
   let stopped = false;
   let kept: Extract<DoorSet, { token: string }> | null = null; // the door's last definite answer, by its token
 
   async function find(): Promise<Found> {
-    const inputs = await Promise.all([deps.shell, deps.configHome, deps.home]).catch(() => null);
+    const inputs = await Promise.all([deps.shell.read(), deps.configHome, deps.home]).catch(() => null);
     if (inputs === null) return { is: 'unknown' };
     const [shell, configHome, home] = inputs;
     const env = boardEnvironment(shell);

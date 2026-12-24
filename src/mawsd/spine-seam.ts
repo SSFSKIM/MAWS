@@ -61,7 +61,7 @@ export interface LazySpineOptions {
   hosts: EngineLink; // the daemon's supervisor, for the engine host's link
   intercept: EngineIntercept; // the daemon's engine-host intercepts (daemon.ts's interceptEngine)
   load(): Promise<SpineEntry>; // the deferred chunk
-  deps(): Omit<SpineDeps, 'data' | 'hosts'>; // mawsd's bindings, built at each load (one login-shell capture per load)
+  deps(): Omit<SpineDeps, 'data' | 'hosts'>; // mawsd's bindings, built at each load (the login shell asked again)
   quietMs(): number; // the daemon's idle time, or MAWS_SPINE_QUIET_MS under a measured scene (D6)
   reexecute: boolean; // exit 75 after a release: a unit daemon with the switch on (D38, daemon.ts); otherwise the link stays open and the hold starts
   wakeOnEvents: boolean; // a session.eventBatch while cold loads the spine (M2: off in the product until main stops composing its own; daemon.ts)

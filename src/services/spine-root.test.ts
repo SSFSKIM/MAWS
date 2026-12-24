@@ -31,6 +31,7 @@ import { ScmService } from './scm/service';
 import { transcriptPathOf } from './sessions/context';
 import { currentTranscriptOf, openSpineData, startSpine, transcriptOfRecord, type SpineData, type SpineRoot } from './spine-root';
 import { takeSpineLock } from './settings/spine-lock';
+import { knownShell } from '../../test/support/known-shell';
 
 const JOURNAL = join(FIXTURE_DIR, 'permission-roundtrip.jsonl');
 const MACHINE = 'TestMachineRef00000000' as MachineRef;
@@ -137,7 +138,7 @@ describe('the spine and the checkouts composed under plain Node', () => {
       interest: () => new Set(),
       browserSocket: () => null,
       trash: async () => {},
-      engineEnv,
+      shell: knownShell(engineEnv),
       env: { SMINOS_HOME: sminos, ...env },
       packaged: false,
       appPath: dir.path, // no checkout's fixtures beside it

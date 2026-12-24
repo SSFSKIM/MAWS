@@ -159,6 +159,7 @@ export class SessionService {
   private readonly setupListeners = new Set<(event: SetupEvent) => void>(); // U9 (M2): a fork from another machine waits for its `launching`
   private readonly now: () => string;
   private readonly log: (message: string) => void;
+  private environment: NodeJS.ProcessEnv | null = null; // the shell's own, once it answered (setEnvironment)
   private readonly prestarts = new PrestartRequests(); // ticket 851, M3: this root's prestart requests (prestart.ts)
 
   constructor(private readonly deps: SessionServiceDeps) {
@@ -186,6 +187,12 @@ export class SessionService {
     return this.readyPromise;
   }
 
+  /** The login shell answered: what is judged from here on (a folder's trust, the machine's route) reads its environment. */
+  setEnvironment(env: NodeJS.ProcessEnv): void {
+    this.environment = env;
+    if (this.setup) this.setup.env = env;
+  }
+
   // Stops listening and halts every watch in flight, leaving their setups where they are (the tests' app restart; P5
   // O3-D M2: the root's stop, after which a startup still waiting resumes into nothing, since the index may be closed and
   // spine.lock another process's).
@@ -208,7 +215,7 @@ export class SessionService {
       this.rewinds.observe(status); // P5 O3-D M4: a launch's end through end_session
       this.resumeAfterHandover(status); // P5 O16 M3b
     });
-    const env = await this.deps.env;
+    const env = this.environment ?? (await this.deps.env);
     if (this.disposed) return;
     this.setup = {
       sessions: this.deps.index.sessions,

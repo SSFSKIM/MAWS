@@ -31,6 +31,7 @@ import { pressOfProof, type WordsDoor } from '../../src/shared/message-store/rep
 import { answered, nextKey, SIGNER_OTHER, SIGNER_OWNER, storeSigner } from './store-press-rig';
 import { StoreHub } from './store-hub';
 import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
+import { knownShell } from '../support/known-shell';
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -124,7 +125,7 @@ async function world(options: { registry?: string } = {}) {
   if (options.registry !== undefined) registry(options.registry);
   const service = createWordsService({
     home: Promise.resolve(join(root, 'sminos')),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_LOG: files.log, FAKE_SMINOS_DOOR: files.knobs, FAKE_SMINOS_PRINT_BARRIER: files.barrier, FAKE_SMINOS_DIE: files.die, CLAUDE_CODE_SESSION_ID: PARENT }),
+    shell: knownShell({ PATH: process.env.PATH ?? '/usr/bin:/bin', FAKE_SMINOS_LOG: files.log, FAKE_SMINOS_DOOR: files.knobs, FAKE_SMINOS_PRINT_BARRIER: files.barrier, FAKE_SMINOS_DIE: files.die, CLAUDE_CODE_SESSION_ID: PARENT }),
     env: options.registry === undefined ? { MAWS_SMINOS_CLI: command } : {},
     configHome: Promise.resolve(join(root, 'claude')),
     locate: options.registry === undefined ? { underTest: true } : { underTest: false, systemRoot: join(root, 'system') },

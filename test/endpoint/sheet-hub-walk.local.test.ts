@@ -25,6 +25,7 @@ import { SheetDevice } from '../support/sheet-device';
 import { RelayDialer } from './carriers';
 import { fakeServices, type FakeServices } from './fake-services';
 import { ADMIN, credentials, ORG, persisted, sleep, startHubScene, terminalMember, until, uuid, type HubScene } from './hub-scene';
+import { knownShell } from '../support/known-shell';
 
 let scene: HubScene;
 /** How long the case waits to see that nothing more arrives. */
@@ -83,7 +84,7 @@ function sheetMachine(): { services: FakeServices; home: string; cleanup(): void
   const bus = fakeBus();
   const service = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '' }),
+    shell: knownShell({ PATH: process.env.PATH ?? '' }),
     env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,

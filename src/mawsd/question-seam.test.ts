@@ -13,6 +13,7 @@ import { fixtureSession, readerModel, rewriteState, seedRecord, asked, type Stor
 import { createSheetService, type SheetService, type SheetStoreCalls, type StoredRead } from '../services/sheet/service';
 import type { SpineRoot } from '../services/spine-root';
 import { listSheets, QUESTION_STORE_DEFAULT_ON, QUESTION_STORE_MARKER, questionExtras, questionSource, readSheets, refIn, sheetStamps, type SheetIndex, type SheetReads } from './question-seam';
+import { knownShell } from '../../test/support/known-shell';
 
 const dirs: string[] = [];
 const services: SheetService[] = [];
@@ -42,7 +43,7 @@ function service(stored: Record<string, StoredRead> = {}) {
 function realService(home: string): SheetService & SheetStoreCalls {
   const sheet = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({}),
+    shell: knownShell({}),
     env: {},
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,

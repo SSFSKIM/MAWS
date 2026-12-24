@@ -18,6 +18,7 @@ import { keeperOf, type SheetModel } from '@shared/sheet/model';
 import { sheetCalm, type QuestionKeys, type QuestionIndexed, type QuestionPutRun, type QuestionSheetRead, type QuestionSource, type QuestionStaged } from '@shared/sheet/store-source';
 import { FAKE_SMINOS } from '../support/sheet-records';
 import { FakeRecords } from './fleet-support';
+import { knownShell } from '../support/known-shell';
 
 /** One run of the scripted door, as it logged it. */
 export type DoorRun = { args: string[]; stdin: string };
@@ -103,7 +104,7 @@ export class SheetSourceFake implements QuestionSource {
   get #press(): SheetPresses {
     return (this.#presses ??= createSheetPresses({
       home: Promise.resolve(this.home),
-      shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_DOOR: this.#knobs, FAKE_SMINOS_LOG: this.#runs }),
+      shell: knownShell({ PATH: process.env.PATH ?? '', FAKE_SMINOS_DOOR: this.#knobs, FAKE_SMINOS_LOG: this.#runs }),
       env: { MAWS_SMINOS_CLI: this.door },
       configHome: Promise.resolve(`${this.home}.config`),
       timing: { probeMs: 1_000, putMs: 5_000 },

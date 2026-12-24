@@ -16,7 +16,7 @@ import type { RelayHealth } from '@shared/engine/relay-health';
 import { HostCommandError, type HostEmit, type HostOn } from '@shared/host/runtime';
 import { OpLedger } from '@shared/host/op-ledger'; // P5 O10 M7
 import type { HandlerContext } from '@shared/ipc/client'; // P5 O10 M7
-import { captureShellEnvironment, SHELL_CAPTURE_GRACE_MS, SHELL_CAPTURE_TIMEOUT_MS } from '@shared/host/shell-env';
+import { captureShellEnvironment, shellEnvironment, SHELL_CAPTURE_GRACE_MS, SHELL_CAPTURE_TIMEOUT_MS } from '@shared/host/shell-env';
 import type { CommandInput, CommandName, CommandOutput } from '@shared/ipc/schema';
 import type { C3_ENGINE_COMMANDS, O10_ENGINE_COMMANDS /* P5 O10 */ } from '@shared/ipc/schema/engine';
 import type { SessionEvent } from '@shared/graph/events'; // UX wave, ticket 777
@@ -309,7 +309,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   const relayCheck = deps.checkRelay ?? ((force: boolean) => checkRelayHealth(RELAY_URL, undefined, { force }));
   const relayCached = deps.cachedRelay ?? (() => cachedRelayHealth(RELAY_URL)); // ticket 851 (the xhigh panel, scalpel-3 finding 5)
   const captureEnv = deps.captureEnv ?? (() => captureShellEnvironment());
-  const binaryProbe = deps.binaryProbe ?? createBinaryProbe({ captureEnv }); // W13: the installed binary, per call
+  const binaryProbe = deps.binaryProbe ?? createBinaryProbe({ captureEnv, ...(deps.captureEnv === undefined && { shellAnswered: () => shellEnvironment().answered() }) }); // W13: the installed binary, per call
   // E8 start: the engine's plugin CLI, run by the binary a launch would run under the captured environment; after a
   // successful mutation it reloads every ready session, applying each answer to that session's status (D-4, D-13)
   const plugins = new PluginsRunner({

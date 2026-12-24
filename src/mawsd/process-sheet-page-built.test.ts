@@ -18,7 +18,8 @@ import { startDaemon, type RunningDaemon } from './daemon';
 let loginShell: Record<string, string> = {};
 vi.mock('@shared/host/shell-env', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@shared/host/shell-env')>();
-  return { ...actual, captureShellEnvironment: async () => ({ ...loginShell }) };
+  const { knownShell } = await import('../../test/support/known-shell');
+  return { ...actual, shellEnvironment: () => knownShell(() => ({ ...loginShell })) };
 });
 
 const REPO = resolve(__dirname, '../..');

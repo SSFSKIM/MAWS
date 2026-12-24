@@ -16,6 +16,7 @@ import { Index } from '../index/index';
 import type { HostEvents } from '../sessions/context';
 import { installToHumanPlugin } from '../../../test/support/to-human-plugin';
 import { startOwnerChannel } from './register';
+import { knownShell } from '../../../test/support/known-shell';
 
 const SUPPLEMENTED = 'external-style-plus-supplement' as const;
 const SUPP = 'supplement:3' as const;
@@ -60,7 +61,7 @@ describe('startOwnerChannel', () => {
     startOwnerChannel({
       index,
       settings: () => settings,
-      engineEnv: Promise.resolve({ HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'engine-config') }),
+      shell: knownShell({ HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'engine-config') }),
       onEvent: ((name: string, listener: (payload: unknown) => void) => {
         listeners.set(name, [...(listeners.get(name) ?? []), listener]);
         return () => listeners.set(name, (listeners.get(name) ?? []).filter((l) => l !== listener));

@@ -18,6 +18,7 @@ import { START_RETRIES_MS } from '../sheet/owed';
 import { Work } from '../work';
 import { createTaskBoardService } from './service';
 import { BOARD_WAKE_DEFAULT_ON, owedRow, startBoardWaker, WAKE, wakeOn, type BoardWaker, type BoardWakerDeps } from './waker';
+import { knownShell } from '../../../test/support/known-shell';
 
 const S1 = '5eed0000-0000-4000-8000-0000000000b1';
 const S2 = '5eed0000-0000-4000-8000-0000000000b2';
@@ -560,7 +561,7 @@ describe('the telling through the door: the pin’s `tell` steps, replayed', { t
     const heard = join(dir, 'heard.jsonl');
     const service = createTaskBoardService({
       home: Promise.resolve(home),
-      shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: installedStandIn(join(dir, 'plugin'), 5), FAKE_SMINOS_TARGETS: targets, FAKE_SMINOS_BOARD_HEARD: heard }),
+      shell: knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: installedStandIn(join(dir, 'plugin'), 5), FAKE_SMINOS_TARGETS: targets, FAKE_SMINOS_BOARD_HEARD: heard }),
       env: {},
       configHome: Promise.resolve(join(dir, 'no-config')),
       copies: join(dir, 'copies'),

@@ -1,5 +1,6 @@
 // Pull requests in the app: the reads, the acts and the pictures behind `pulls.*`, composed in main, on the Mac whose
 // `gh` and login they use. The router answers these names for a live page of the app's window alone.
+import type { ShellSource } from '@shared/host/shell-env';
 import type { ServicesBus } from '@shared/spine/bus';
 import type { SpineView } from '@shared/spine/view';
 import { ipcError } from '@shared/ipc/errors';
@@ -28,14 +29,15 @@ export interface PullsDeps {
   file: string; // which sessions are told of which pull requests
   accounts: string; // the accounts of what pull requests change
   hosts: HostCall; // this Mac's: which engine its sessions run, and by which route
-  captured(): Promise<Record<string, string>>;
+  shell(): ShellSource; // the login shell's environment: gh's and git's
   env: NodeJS.ProcessEnv;
   spawn?: SpawnFn;
 }
 
-export function startPulls({ register, emit, view, invoke, send, file, accounts: accountsFile, hosts, captured, env, spawn }: PullsDeps): { stop(): Promise<void> } {
+export function startPulls({ register, emit, view, invoke, send, file, accounts: accountsFile, hosts, shell, env, spawn }: PullsDeps): { stop(): Promise<void> } {
+  const captured = () => shell().read();
   const git = new LocalGit({ captured, env });
-  const gh = new Gh({ captured, env, ...(spawn !== undefined && { spawn }) });
+  const gh = new Gh({ captured, shellAnswered: () => shell().answered(), env, ...(spawn !== undefined && { spawn }) });
   const folders = projectFolders({ projects: () => view.projects(), git: git.read });
   const repositories = async () => repositoriesOf(await folders());
   const reads = new PullReads({ gh, repositories });
@@ -44,6 +46,11 @@ export function startPulls({ register, emit, view, invoke, send, file, accounts:
     reads.forget(refs);
     emit('pulls.changed', { pulls: refs });
   };
+  // what was asked without the shell's own PATH and sign-in is asked again, of all that is on screen
+  const offShell = shell().onAnswer(() => {
+    reads.forget([]);
+    emit('pulls.changed', { pulls: null });
+  });
   // a session's engine reported a push to one, or opened, edited or merged it: what is on screen of it is read again
   const reported = new Map<AppSessionId, string>();
   const since = Date.now();
@@ -115,6 +122,7 @@ export function startPulls({ register, emit, view, invoke, send, file, accounts:
   return {
     stop: async () => {
       off();
+      offShell();
       await accounts.close();
       gh.close();
       git.close();

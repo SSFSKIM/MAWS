@@ -17,6 +17,7 @@ import { COMMAND_BUDGETS_MS } from '../command-budgets';
 import { recordIo, type RecordIo } from './reader';
 import { SHEET_TIMING } from './timing';
 import { createSheetService, registerSheet, type SheetService, type SheetServiceDeps } from './service';
+import { busyShell, knownShell } from '../../../test/support/known-shell';
 
 const scratch: string[] = [];
 const services: SheetService[] = [];
@@ -40,7 +41,7 @@ type Facts = { appSessionId: AppSessionId; title: string | null; live: boolean }
 
 // A service over a scratch home, MAWS_SMINOS_CLI naming the stand-in, the index a table the test moves.
 // `timing`: the tests' fast timing unless the test names its own, or 'production' for the service's own.
-function start(options: { named?: string | null; io?: RecordIo; locate?: SheetServiceDeps['locate']; configHome?: string; timing?: SheetServiceDeps['timing'] | 'production' } = {}) {
+function start(options: { named?: string | null; io?: RecordIo; locate?: SheetServiceDeps['locate']; configHome?: string; timing?: SheetServiceDeps['timing'] | 'production'; shell?: SheetServiceDeps['shell'] } = {}) {
   const home = tempDir();
   const ran = join(tempDir(), 'ran');
   const sessions = new Map<string, Facts>();
@@ -49,7 +50,7 @@ function start(options: { named?: string | null; io?: RecordIo; locate?: SheetSe
   const env: Record<string, string> = options.named === null ? {} : { MAWS_SMINOS_CLI: options.named ?? FAKE_SMINOS };
   const service = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_RAN: ran }),
+    shell: options.shell ?? knownShell({ PATH: process.env.PATH ?? '', FAKE_SMINOS_RAN: ran }),
     env,
     configHome: Promise.resolve(options.configHome ?? join(home, 'no-config')),
     sessionOf: (id) => sessions.get(id) ?? null,
@@ -211,7 +212,7 @@ describe('what it holds, for the count (the question sheet’s C6.3, §Q5)', () 
     let releaseHome!: (home: string) => void;
     const service = createSheetService({
       home: new Promise<string>((resolve) => (releaseHome = resolve)),
-      shell: Promise.resolve({}),
+      shell: knownShell({}),
       env: {},
       configHome: Promise.resolve(join(home, 'no-config')),
       sessionOf: () => null,
@@ -267,7 +268,7 @@ describe('what it holds, for the count (the question sheet’s C6.3, §Q5)', () 
   it('with no home, holds a scan that is not complete', async () => {
     const service = createSheetService({
       home: Promise.reject(new Error('no home under a test runner')),
-      shell: Promise.resolve({}),
+      shell: knownShell({}),
       env: {},
       configHome: Promise.resolve('/nowhere'),
       sessionOf: () => null,
@@ -318,6 +319,27 @@ describe('following the index', () => {
 });
 
 describe('when the door is found', () => {
+  it('is found as soon as the shell says where, and again after one too slow to answer, with nothing read again', async () => {
+    const shell = busyShell({ PATH: '/usr/bin:/bin' });
+    const t = start({ named: null, shell });
+    seedRecord(t.home, 'two-surfaces');
+    await vi.waitFor(async () => expect(await t.service.read(TWO)).not.toBeNull());
+    await vi.waitFor(() => expect(t.service.door()).toMatchObject({ known: true, available: false }));
+    shell.answer({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS });
+    await vi.waitFor(() => expect(t.service.door()).toEqual({ known: true, available: true }), { timeout: 10_000 });
+
+    const go = join(tempDir(), 'go');
+    const busy = join(tempDir(), 'sminos');
+    writeFileSync(busy, `#!/bin/sh\n[ -e "${go}" ] || exec sleep 30\nexec "${FAKE_SMINOS}" "$@"\n`);
+    chmodSync(busy, 0o755);
+    const late = start({ named: busy, timing: { probeMs: 3_000, doorAgainMs: 50 } });
+    seedRecord(late.home, 'two-surfaces');
+    await vi.waitFor(async () => expect(await late.service.read(TWO)).not.toBeNull());
+    await vi.waitFor(() => expect(late.service.door()).toMatchObject({ known: true, available: false }), { timeout: 10_000 });
+    writeFileSync(go, '');
+    await vi.waitFor(() => expect(late.service.door()).toEqual({ known: true, available: true }), { timeout: 20_000 });
+  }, 60_000);
+
   it('starts no process at a list or with no record, and does at the first read of a record with an open question', async () => {
     const t = start();
     expect(t.service.door()).toEqual({ known: false });

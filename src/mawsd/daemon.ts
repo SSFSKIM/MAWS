@@ -115,7 +115,7 @@ import { BrowserRefused, type BrowserFeed } from '@shared/browser/screencast'; /
 import { eventNews, idleCollector, type Collect, type HeapSize } from '@shared/host/idle-collect';
 import { makePrivateDirectory, clearSocketPath } from '@shared/host/private-listen';
 import { PrivatePathError } from '@shared/host/private-path';
-import { captureShellEnvironment, SHELL_START_TIMEOUT_MS } from '@shared/host/shell-env';
+import { shellEnvironment } from '@shared/host/shell-env';
 import { writeToken } from '@shared/host/socket-host';
 import { CLOSE_GRACE_MS } from '@shared/host/socket-port';
 import { ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, HOST_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL, type DocumentsOpen, type ServerRefuse } from '@shared/host/socket-protocol';
@@ -403,13 +403,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const projectsSource = spineProjects(() => spine.root());
   // The question sheet's C6.3 (sheet-seam.ts, sheet-watch.ts): the sheet service's holdings for the count, and the watch of
   // the records while the spine is released, which loads it as an event that wakes no engine host. The sminos home is the
-  // page server's rule: the daemon's environment, and unless it names SMINOS_HOME, the one capture of the login shell's.
+  // page server's rule: the daemon's environment, and unless it names SMINOS_HOME, the login shell's, for its life (`lasting`).
   // C6.4: found once, at the first that asks (the watch's start, or the cards registration's first write), and shared.
+  const shell = shellEnvironment();
   let sheetHomeFound: Promise<string | null> | null = null;
   const sheetHome = (): Promise<string | null> =>
     (sheetHomeFound ??= (async () => {
       try {
-        return sminosHome(env, env.SMINOS_HOME ? null : await captureShellEnvironment());
+        return sminosHome(env, env.SMINOS_HOME ? null : await shell.lasting());
       } catch (error) {
         log(`[sheet] no sminos home for the sheet watch or the cards registration (${error instanceof Error ? error.message : String(error)})`);
         return null;
@@ -441,10 +442,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     { ensure: (reason) => spine.ensure(reason) },
     {
       home: sheetHome,
-      boardOn: () => boardOn(env, () => captureShellEnvironment()),
+      boardOn: () => boardOn(env, () => shell.lasting()),
       wakeOn: () =>
         import('../services/task-board/waker').then(
-          (waker) => waker.wakeOn(env, () => captureShellEnvironment()),
+          (waker) => waker.wakeOn(env, () => shell.lasting()),
           () => false,
         ),
       profile: profileDir,
@@ -508,7 +509,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     dir,
     defaultProfile,
     env,
-    shell: () => captureShellEnvironment(), // one capture, kept (the default cache), and only once the page is going to serve
+    shell: () => shell.lasting(), // only once the page is going to serve
     bundleDir: join(dirname(entryOnDisk), '..', 'sheet-page'), // the real path, so a release flipped under it is never half-served
     // M3 (§N; T15, T29): the sheets through the spine, which a request loads; the discovery wake a session.list from a
     // client that is not the app makes; the spine's events and the daemon's holds. Each is read when it is used, after
@@ -551,7 +552,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       browserSocketPath: (appSessionId) => (cua === null ? null : daemonCuaSocketPath(cuaDir, appSessionId)),
       appBundles: () => front.appBundles(), // UX wave U6e: MAWS's own folders, as the apps told them (decision 8)
       trash: (path) => trashPath(path, { platform, home: homedir(), env }), // D10: mawsd's own move into the user's trash
-      engineEnv: captureShellEnvironment({ cache: false, timeoutMs: SHELL_START_TIMEOUT_MS }), // one capture per load
+      shell,
       env,
       packaged,
       appPath: join(dirname(options.modules.self), '..', '..'),
@@ -590,6 +591,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sheetPage.spineState(state); // the question sheet's C4 (T15)
       sheetWaiting.spineState(state); // the question sheet's C6.3: the loaded service's inventories, for the count
       sheetReach.spineState(state); // the question sheet's C6.4: no cards registration while yielded to an older app (R6)
+      if (state === 'cold') shell.askAgain(); // the next load is a later day's: the person's shell may say something else
       if (state === 'cold') heldWatch?.spineReleased(); // MAWS #974: what its reader left pending is asked for again
     },
     onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`
@@ -1036,7 +1038,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       const { route, ...legacy } = input;
       let uncertain = false;
       if (route === 'machine') {
-        const env = await (options.routeResolution?.env ?? (() => captureShellEnvironment()))();
+        const env = await (options.routeResolution?.env ?? (() => shell.read()))();
         const cwd = typeof input.cwd === 'string' ? input.cwd : null;
         const resolution = await effectiveBaseUrl({ env, cwd, platform, systemRoot: options.routeResolution?.systemRoot }).catch((): BaseUrlResolution => ({ kind: 'uncertain', why: 'unresolved' }));
         if (resolution.kind === 'resolved') legacy.gateway = legacyRouteOf(resolution.baseUrl, RELAY_URL);
@@ -1940,6 +1942,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   log(`serving; engine host ${engineAdopted ? 'adopted' : 'parked'}, pty host ${ptyAdopted ? 'adopted' : 'parked'}`);
   clocks.served(); // its quiet is told from here: no client yet is its first entry, with the start's garbage behind it
   sheetPage.start(); // the question sheet's C4: in the background, so nothing of it delays the start (T6)
+  // The login shell, slow to answer, names another sminos home, engine config folder or switch than this daemon and its
+  // spine opened: started over, since watches, files and registrations stand on them. The hosts, and so every session and
+  // terminal, keep running, and the answer is remembered, so the next daemon opens the right ones at once.
+  shell.onMoved(() => void stop('the login shell names other folders or switches', EXIT_RESTART));
 
   return {
     paths, ref, hosts, services, projects, status, stop, render: { exportForLibrary: (input) => render.exportForLibrary(input) },

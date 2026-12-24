@@ -85,6 +85,7 @@ export interface ScmServiceDeps {
   mutate: MutateRun;
   refresh(directory: string): void; // GitService.refresh: the watcher re-reads the root after a mutation
   captured: () => Promise<Record<string, string>>; // the login-shell capture (the roots' engineEnv): the trust reader's env and both runners' base
+  shellAnswered?(): boolean; // whether `captured` is the shell's own answer yet; absent, it is
   env: NodeJS.ProcessEnv; // MAWS_GIT, MAWS_GH only
   emit(event: ScmRemoteOutput): void;
   spawn?: SpawnFn; // the remote runner's and gh reads' seam for tests
@@ -421,13 +422,16 @@ export class ScmService {
     if (!refresh && kept !== null && this.now() - kept.at < GH_PROBE_KEPT_MS) return kept.value;
     const value = (async (): Promise<ScmGhState> => {
       const captured = await this.deps.captured();
+      // a gh not had without the shell's own answer proves nothing: its PATH may hold one, its variables the sign-in
+      const unread: ScmGhState | null = this.deps.shellAnswered?.() === false ? { state: 'missing', unread: 'shell' } : null;
       const path = await ghProgram(childEnvironment(captured, 'remote'), this.deps.env);
-      if (path === null) return { state: 'missing' };
+      if (path === null) return unread ?? { state: 'missing' };
       const [version, auth] = await Promise.all([
         this.collect(path, ['--version'], GH_PROBE_CWD, captured),
         this.collect(path, ['auth', 'status', '--active'], GH_PROBE_CWD, captured),
       ]);
-      return readGhProbe(path, version, auth);
+      const read = readGhProbe(path, version, auth);
+      return read.state === 'ready' ? read : (unread ?? read);
     })();
     const probe = { at: this.now(), value };
     this.ghProbe = probe;

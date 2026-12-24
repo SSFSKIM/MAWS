@@ -14,7 +14,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { ScmPrState, ScmStatus } from '@shared/ipc/schema/scm';
 import { ipc } from '../../ipc/client';
-import { IpcCommandError, queryClient, useCommand } from '../../ipc/query';
+import { againWhenBusy, IpcCommandError, queryClient, useCommand } from '../../ipc/query';
 
 // `useCommand`'s keys (`['maws', name, input]`), and each command's prefix for every session. UX wave U8c-2 (the branch
 // review, finding 7): the PR state's key names the checkout after its input, which is the session's alone: main answers
@@ -26,6 +26,8 @@ export const scmStatusKey = (appSessionId: AppSessionId) => [...SCM_STATUS_QUERI
 export const prStateKey = (appSessionId: AppSessionId, checkout: string) => [...PR_STATE_QUERIES, { appSessionId, refresh: false }, { checkout }];
 
 export const PR_STATE_POLL = { staleTime: 60_000, refetchInterval: 120_000, refetchIntervalInBackground: false } as const; // main keeps an answer 60 s
+const GH_AGAIN_MS = 5_000; // while whether gh is there is not known: its machine has not read its shell's settings, or gh was too slow
+const ghUnread = (answer: ScmStatus | ScmPrState | undefined) => answer?.gh.state === 'missing' && answer.gh.unread !== undefined;
 
 // The scm queries of the sessions `which` picks, every one of `prefixes` (both reads by default).
 export function invalidateScmQueries(which: (appSessionId: AppSessionId) => boolean, prefixes: readonly (readonly unknown[])[] = [SCM_STATUS_QUERIES, PR_STATE_QUERIES]): void {
@@ -98,7 +100,8 @@ export async function refreshPrState(appSessionId: AppSessionId, checkout: strin
 // upstream set by a push change the remotes and defaults it answers; the watcher reads `config` as refs) and when a
 // session's setup records trust.
 export function useScmStatus(appSessionId: AppSessionId) {
-  return useCommand('scm.status', { appSessionId });
+  // nothing else asks again for one that could not be answered, or not of gh
+  return useCommand('scm.status', { appSessionId }, { refetchInterval: (query) => (ghUnread(query.state.data) ? GH_AGAIN_MS : againWhenBusy(query)) });
 }
 
 // Something to ask gh about: a branch of a trusted checkout with a remote.
@@ -127,6 +130,7 @@ export function usePrState(appSessionId: AppSessionId, { checkout, branch, scm }
       return result.value;
     },
     ...PR_STATE_POLL,
+    refetchInterval: (asked) => (ghUnread(asked.state.data) ? GH_AGAIN_MS : PR_STATE_POLL.refetchInterval),
     enabled,
   });
   const answer = query.data;

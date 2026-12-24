@@ -16,6 +16,7 @@ import { BoardWaitingSchema } from '@shared/task-board/model';
 import { BOARD_OUTPUT_MAX, boardEnvironment } from './cli';
 import { namelessFile } from './files';
 import { createTaskBoardService, type TaskBoardServiceDeps } from './service';
+import { knownShell } from '../../../test/support/known-shell';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -39,7 +40,7 @@ function service(cli: string, { shell = {}, timing, wakes }: { shell?: Record<st
   const parent = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_PID: '4242', CLAUDECODE: '1' };
   const board = createTaskBoardService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...parent, ...shell }),
+    shell: knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...parent, ...shell }),
     env: { ...parent },
     configHome: Promise.resolve(join(home, 'no-config')),
     copies: join(tempDir(), 'copies'),
@@ -220,7 +221,7 @@ describe('the board’s service reads each exit as §8’s table says', { timeou
 
   it('no sminos, one named by a relative path, one older than the sheet, one gone after it was proven', async () => {
     const home = tempDir();
-    const none = createTaskBoardService({ home: Promise.resolve(home), shell: Promise.resolve({}), env: {}, configHome: Promise.resolve(home), copies: join(home, 'copies'), locate: { underTest: true } });
+    const none = createTaskBoardService({ home: Promise.resolve(home), shell: knownShell({}), env: {}, configHome: Promise.resolve(home), copies: join(home, 'copies'), locate: { underTest: true } });
     expect(await none.board()).toMatchObject({ ok: false, why: 'not-installed' });
     expect(await none.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`])).toMatchObject({ ok: false, why: 'not-installed' });
     expect(await service('sminos').board.board()).toMatchObject({ ok: false, why: 'not-runnable' });
@@ -269,8 +270,8 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
     const record = (reason: unknown) => void unhandled.push(reason);
     process.on('unhandledRejection', record);
     try {
-      const noHome = createTaskBoardService({ home: Promise.reject(new Error('a home under the real ~/.claude')), shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli }), env: {}, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
-      const noShell = createTaskBoardService({ home: Promise.resolve(tempDir()), shell: Promise.reject(new Error('the capture failed')), env: { MAWS_SMINOS_CLI: cli }, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
+      const noHome = createTaskBoardService({ home: Promise.reject(new Error('a home under the real ~/.claude')), shell: knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli }), env: {}, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
+      const noShell = createTaskBoardService({ home: Promise.resolve(tempDir()), shell: knownShell(() => { throw new Error('the capture failed'); }), env: { MAWS_SMINOS_CLI: cli }, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
       await sleep(50); // a rejection nobody handles is reported by now
       expect(unhandled).toEqual([]);
       expect(await noHome.board()).toMatchObject({ ok: false, why: 'failed' });
@@ -287,7 +288,7 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
     const cli = shellStandIn(`echo "$@" >> "${log}"; echo '${EMPTY_BOARD}'`);
     let give: (shell: Record<string, string>) => void = () => {};
     const shell = new Promise<Record<string, string>>((resolve) => (give = resolve));
-    const board = createTaskBoardService({ home: Promise.resolve(tempDir()), shell, env: {}, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), timing: { readMs: 300, actMs: 300 }, locate: { underTest: true } });
+    const board = createTaskBoardService({ home: Promise.resolve(tempDir()), shell: knownShell(shell), env: {}, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), timing: { readMs: 300, actMs: 300 }, locate: { underTest: true } });
     const started = Date.now();
     const acted = await board.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`]);
     expect(acted).toMatchObject({ ok: false, why: 'failed' });
@@ -605,7 +606,7 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
   it('opens no path under the sminos home: its code reaches the store through `sminos` alone', () => {
     // Every line of code that names the home only hands it on to the locator, which sets SMINOS_HOME for the command
     const code = (file: string) => readFileSync(join(__dirname, file), 'utf8').split('\n').map((line) => line.replace(/\/\/.*$/, '')).filter((line) => !/^\s*\*/.test(line));
-    const handsOn = [/home: Promise<string>;/, /noHome: '/, /\[deps\.home, deps\.shell, deps\.configHome\]/, /Promise\.all\(\[deps\.shell, deps\.configHome, deps\.home\]\)/, /const \[shell, configHome, home\] = inputs/, /locateSminos\(\{[^}]*\bhome\b/];
+    const handsOn = [/home: Promise<string>;/, /noHome: '/, /\[deps\.home, deps\.configHome\]/, /Promise\.all\(\[deps\.shell\.read\(\), deps\.configHome, deps\.home\]\)/, /const \[shell, configHome, home\] = inputs/, /locateSminos\(\{[^}]*\bhome\b/];
     for (const file of ['service.ts', 'files.ts', 'cli.ts']) {
       const naming = code(file).filter((line) => /\bhome\b/.test(line));
       expect(naming.filter((line) => !handsOn.some((pattern) => pattern.test(line))), file).toEqual([]);
@@ -690,7 +691,7 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
     };
     const board = createTaskBoardService({
       home: Promise.resolve(tempDir()),
-      shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard }),
+      shell: knownShell({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard }),
       env: {},
       configHome: Promise.resolve(join(tempDir(), 'no-config')),
       copies: join(tempDir(), 'copies'),

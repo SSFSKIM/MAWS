@@ -10,6 +10,9 @@ const READ_TIMEOUT_MS = 10_000;
 const FETCH_TIMEOUT_MS = 120_000;
 const BYTES = 1024 * 1024;
 
+/** A read that did not end in time: it says nothing of the repository. */
+export class GitLate extends Error {}
+
 /** A local read's output; '' where git says there is nothing (its exit 1). */
 export type GitRead = (directory: string, args: readonly string[]) => Promise<string>;
 
@@ -21,7 +24,7 @@ export class LocalGit {
   readonly read: GitRead = async (directory, args) => {
     const run = await this.run(directory, args, READ_TIMEOUT_MS);
     if (run.exitCode === 0 || run.exitCode === 1) return run.stdout.toString('utf8');
-    throw new Error(why(run, `git ${args[0]!} failed`));
+    throw new (run.failure === 'timeout' ? GitLate : Error)(why(run, `git ${args[0]!} failed`));
   };
 
   /** Why it brought nothing, or null once it did. */

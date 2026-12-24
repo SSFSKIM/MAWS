@@ -108,7 +108,7 @@ import { baseUrlFrom, ClaudeUsageControl } from './usage/claude-usage-control'; 
 import { shell } from 'electron';
 // C8c end
 // C10 start (emit comes with C3's imports, shell with C8c's)
-import { captureShellEnvironment, SHELL_START_TIMEOUT_MS } from '@shared/host/shell-env';
+import { captureShellEnvironment, shellEnvironment } from '@shared/host/shell-env';
 // C10 end
 // C11 start
 // (electron's `shell` comes with C8c's imports above, `onEmitted` with C7's)
@@ -369,10 +369,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       : null;
   // P5 O8 M4c: where a new delegation's provisioning code goes (main's own <profile>/provisioning-secret.json, never a
   // settings file: O7 M9), and its custody: gcloud, resolved at each step through the login shell's PATH (the engine's
-  // captured environment, below, read when a create runs) and then Homebrew's two places and ~/google-cloud-sdk/bin
+  // login-shell environment, read when a create runs) and then Homebrew's two places and ~/google-cloud-sdk/bin
   const provisioningSecret = openProvisioningSecret(join(profile, PROVISIONING_SECRET_FILE));
   const provisioningCustody = secretStore({
-    gcloud: () => resolveGcloud({ loginPath: async () => (await engineEnv).PATH ?? null, home: app.getPath('home') }),
+    gcloud: () => resolveGcloud({ loginPath: async () => (await captureShellEnvironment()).PATH ?? null, home: app.getPath('home') }),
     log: (line) => console.log(`[org] ${line}`),
   });
   // P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md §D to §G): the wake source and the reach, made
@@ -718,10 +718,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     roster = refs;
     for (const listener of [...rosterListeners]) listener();
   });
-  // The engine's environment (the login-shell capture): main's gcloud lookup reads its PATH (mawsd captures its own for
-  // the spine's launches, the checkouts' scm and Send to's gws).
   const home = app.getPath('home');
-  const engineEnv = captureShellEnvironment({ timeoutMs: SHELL_START_TIMEOUT_MS });
+  // The login shell, asked now so that its environment is there when gcloud, ssh or a pull request's gh needs it, each of
+  // which reads it at its use (mawsd asks for its own).
+  void captureShellEnvironment();
   // P5 O3-C (docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, Interfaces §D); P5 O3-D M5b: the spine is
   // `mawsd`'s; main holds of it only its view through main's mirror, the one way the code that stays in the app reads the
   // spine (the notifier, the quit guard, the chat panels, the interest report, the browser, the export authors, the org
@@ -1203,7 +1203,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       file: join(app.getPath('userData'), 'pull-request-tells.json'),
       accounts: join(app.getPath('userData'), 'pull-request-accounts.json'),
       hosts: (host, name, input) => hosts.dispatch(host, name, input) as never,
-      captured: () => captureShellEnvironment(),
+      shell: () => shellEnvironment(),
       env: process.env,
     }).stop,
   );
@@ -1372,7 +1372,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       : createSshAddRun({
           port: sshPort,
           open: async (target, ask, signal) =>
-            openSshSession(target, sshScene === null ? { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await engineEnv) } : { program: sshScene.ssh, spawn, env: process.env }, ask, signal),
+            openSshSession(target, sshScene === null ? { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await captureShellEnvironment()) } : { program: sshScene.ssh, spawn, env: process.env }, ask, signal),
           packs: packSource({ base: sshScene?.packs ?? PACKS_BASE, fetch: globalThis.fetch, build: sshBuild, cacheDir: join(app.getPath('userData'), 'mawsd-packs') }),
           app: sshBuild === null ? null : { sha: sshBuild.sha, order: sshBuild.order },
           links: sshLinks,

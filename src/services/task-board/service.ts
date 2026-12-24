@@ -56,6 +56,7 @@
 // `sminos task list --all --json`, each task handed on as the parsed object the reader printed, never under the
 // model, which drops what it does not know and is pinned at an older version of the set than an installed sminos prints.
 // `handLine` is one run of the door with one line, never sent again and unread: its exit and what it printed.
+import type { ShellSource } from '@shared/host/shell-env';
 import { readFile, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
@@ -72,7 +73,7 @@ import type { TaskHanded, TaskWhole } from '@shared/task-store/source';
 
 export interface TaskBoardServiceDeps {
   home: Promise<string>; // the sminos home, as the sheet's service gets it
-  shell: Promise<Record<string, string>>; // the login shell's environment
+  shell: ShellSource; // the login shell's environment, read at each run
   env: Record<string, string | undefined>; // MAWS's own (MAWS_SMINOS_CLI is read from it)
   configHome: Promise<string>; // the engine's config home, where the plugin's installation is read
   copies: string; // B7: the daemon's own directory where the nameless copies of files and uploads are made, never under the sminos home
@@ -192,9 +193,10 @@ const STAGE_WORDS = {
   notAllowed: 'Attaching is no longer allowed from here; nothing was attached.',
 } as const;
 
-// A location that failed, as the board says it: a sminos older than the sheet is older than the Task Board too.
-const cannotOf = (located: Extract<Located, { ok: false }>): Cannot =>
-  located.reason === 'no-sheet-verbs' ? { ok: false, why: 'old-sminos', detail: DETAIL.oldSminos } : { ok: false, why: located.reason, detail: located.detail };
+// A location that failed, as the board says it: a sminos older than the sheet is older than the Task Board too, and one
+// that did not answer (a busy Mac, a shell not read yet) is asked again, so it is no more than that.
+const cannotOf = ({ reason, detail }: Extract<Located, { ok: false }>): Cannot =>
+  reason === 'no-sheet-verbs' ? { ok: false, why: 'old-sminos', detail: DETAIL.oldSminos } : { ok: false, why: reason === 'no-answer' ? 'failed' : reason, detail };
 
 /**
  * A run shared by every caller that asks while it has not started (P9): a caller that arrives while one is out waits
@@ -292,7 +294,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   // The inputs are promises the spine made (the sminos home's can reject, under a test runner, for a home under the
   // real ~/.claude); one is awaited only when a board is asked for, so each is handled here, where it is made, and a
   // board asked for then answers that it cannot be read.
-  for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {});
+  for (const input of [deps.home, deps.configHome]) input.catch(() => {});
 
   // The command found and run within one bound, `ms` for the whole call: the waits on the inputs and on the locator
   // are raced against it, and the deadline is read again before the command starts, so a call whose time ran out never
@@ -316,13 +318,13 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   // The command found, and proven by the locator's probe unless its proof is kept, within `deadline`
   async function locate(deadline: number): Promise<{ ok: true; cli: SminosCli } | Cannot> {
     const late: Cannot = { ok: false, why: 'failed', detail: DETAIL.noAnswer };
-    const inputs = await within(Promise.all([deps.shell, deps.configHome, deps.home]), deadline).catch(() => null);
+    const inputs = await within(Promise.all([deps.shell.read(), deps.configHome, deps.home]), deadline).catch(() => null);
     if (inputs === null) return { ok: false, why: 'failed', detail: DETAIL.noHome };
     if (inputs === LATE) return late;
     const [shell, configHome, home] = inputs;
     const left = deadline - Date.now();
     if (left <= 0) return late;
-    const located = await within(locateSminos({ env: deps.env, shell: boardEnvironment(shell), configHome, home, proofs, probeMs: Math.min(SHEET_TIMING.probeMs, left), ...deps.locate }), deadline).catch(() => null);
+    const located = await within(locateSminos({ env: deps.env, shell: boardEnvironment(shell), shellAnswered: deps.shell.answered(), configHome, home, proofs, probeMs: Math.min(SHEET_TIMING.probeMs, left), ...deps.locate }), deadline).catch(() => null);
     if (located === LATE || Date.now() >= deadline) return late;
     if (located === null) return { ok: false, why: 'failed', detail: DETAIL.failed };
     if (!located.ok) return cannotOf(located);
@@ -593,7 +595,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
       if (stopped) return null;
       // where the command is, found and never run: no process, and nothing read under the sminos home
       const deadline = Date.now() + timing.readMs;
-      const inputs = await within(Promise.all([deps.shell, deps.configHome]), deadline).catch(() => null);
+      const inputs = await within(Promise.all([deps.shell.read(), deps.configHome]), deadline).catch(() => null);
       if (inputs === null || inputs === LATE) return null;
       const [shell, configHome] = inputs;
       const found = await within(locateCommand({ env: deps.env, shell: boardEnvironment(shell), configHome, ...deps.locate }), deadline).catch(() => null);

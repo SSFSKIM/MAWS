@@ -54,9 +54,10 @@ describe('scm service', () => {
     remoteUrl: null, ahead: 0, behind: 0, dirty: files.length > 0, files: [...files], stashCount: 0, checkedAt: '2026-10-06T00:00:00.000Z',
   });
 
-  function service({ admitMs }: { admitMs?: number } = {}): ScmService {
+  function service({ admitMs, shellAnswered }: Pick<ScmServiceDeps, 'admitMs' | 'shellAnswered'> = {}): ScmService {
     return new ScmService({
       admitMs,
+      shellAnswered,
       view,
       read, status: readStatus, mutate, refresh,
       pushRead: () => read, // E11: status lists remotes through the push's own reader; the fake answers both
@@ -270,6 +271,16 @@ describe('scm service', () => {
       });
       await expect(scm.status(ID)).rejects.toThrow('the login shell did not answer');
       expect(await scm.status(ID)).toMatchObject({ gh: { state: 'missing' } });
+    });
+
+    // A busy Mac: MAWS looked on its own bare PATH and said "GitHub CLI not installed" for as long as it ran
+    it('says gh is missing only once the shell has said the person’s PATH', async () => {
+      let answered = false;
+      const scm = service({ shellAnswered: () => answered });
+      captured = { ...captured, PATH: join(root, 'nowhere') };
+      expect((await scm.status(ID)).gh).toEqual({ state: 'missing', unread: 'shell' });
+      answered = true;
+      expect((await scm.status(ID)).gh).toEqual({ state: 'missing' });
     });
 
     it('answers a directory outside any repository without reading remotes', async () => {

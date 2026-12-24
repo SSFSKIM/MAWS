@@ -259,6 +259,7 @@ export const SHEET = {
 } as const;
 
 const TROUBLE: Record<PullTrouble['kind'], (trouble: PullTrouble) => string> = {
+  shell_unread: () => 'MAWS is still reading your shell’s settings. This shows once it has.',
   gh_missing: () => 'GitHub’s command-line tool, gh, is not installed on this Mac. Install it, then run gh auth login in a terminal.',
   signed_out: () => 'gh is not signed in to GitHub. Run gh auth login in a terminal.',
   no_access: ({ detail }) => `Your GitHub account cannot see this. ${detail}`,
