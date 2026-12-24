@@ -326,12 +326,12 @@ describe('a prompt a plugin submitted as itself', () => {
       message: { role: 'user', content: `The tracker plugin sent a message${while_}:\n${text}\n\nThis is how Claude Code surfaces ${while_ === '' ? 'a prompt' : 'prompts'} a plugin submits. It is not from the user.` },
     });
     const state = stateOf(live(handWritten([
-      inn(init), out(prompt('u-1')), inn(started('u-1')), inn(said('m-1', 'Starting.')), inn(submitted('p-1', 'Item 7 changed state.', ' while you were working')), inn(said('m-2', 'Noted.')), inn(result({})),
-      inn(submitted('p-2', 'Item 8 was closed.')), inn(said('m-3', 'Reading it.')), inn(result({ uuid: 'r-2' })),
+      out(prompt('u-1')), inn(started('u-1')), inn(init), inn(said('m-1', 'Starting.')), inn(submitted('p-1', 'Item 7 changed state.', ' while you were working')), inn(said('m-2', 'Noted.')), inn(result({})),
+      inn(init), inn(submitted('p-2', 'Item 8 was closed.')), inn(said('m-3', 'Reading it.')), inn(result({ uuid: 'r-2' })),
     ])));
     expect(notices(drawn(state))).toEqual(['plugin: Prompt from the tracker plugin · Item 7 changed state.', 'plugin: Prompt from the tracker plugin · Item 8 was closed.']);
     expect(drawn(state).flatMap((row) => (row.kind === 'user' ? [row.text] : []))).toEqual(['Start the demo job.']);
-    expect(turnsOf(state).map((turn) => turn.origin)).toEqual(['human', 'task-notification']);
+    expect(turnsOf(state).map((turn) => turn.origin)).toEqual(['human', 'engine']);
   });
 });
 

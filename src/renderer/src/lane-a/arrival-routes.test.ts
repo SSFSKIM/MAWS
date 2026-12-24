@@ -226,7 +226,7 @@ describe('a prompt a plugin submitted as itself, on both routes', () => {
       ['plugin', 'tracker', 'Prompt from the tracker plugin · Item 7 changed state.', null],
       ['plugin', 'tracker', 'Prompt from the tracker plugin · Item 8 was closed.', 'Item 8 was closed.\n\nIts reviewer left a remark.'],
     ]);
-    expect(turnsOf(file).map((turn) => turn.origin)).toEqual(['human', 'task-notification']);
+    expect(turnsOf(file).map((turn) => turn.origin)).toEqual(['human', 'engine']);
     // One it submitted as the person is the person's
     expect((await both(transcript(submitted('Rerun the lint.'), said('Rerunning.'), ended()))).users).toEqual(['Rerun the lint.']);
   });
