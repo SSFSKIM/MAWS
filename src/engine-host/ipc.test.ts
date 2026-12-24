@@ -985,8 +985,10 @@ describe('the live first page while the transcript is read again (perf-under-loa
     it('is never issued for a first page whose transcript was rebound while its seam was read', { timeout: 30_000 }, async () => {
       const id = 'app-rebound-first' as AppSessionId;
       const service = await slowService(id);
-      const { first } = await launched(service, id);
-      const asked = first(); // waits on the transcript's read
+      const { first } = await launched(service, id, {
+        diskSeam: async (appSessionId, journal, page) => (await new Promise((resolve) => setTimeout(resolve, 400)), service.historySeam(appSessionId, journal, page)),
+      });
+      const asked = first();
       await new Promise((resolve) => setTimeout(resolve, 200));
       await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript meanwhile
       const page = await asked;

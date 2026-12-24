@@ -784,8 +784,6 @@ export class FsService {
   // UX wave, ticket 777: the cursor before a live launch's seam in its session's transcript (Follow.seamCursor), read
   // through the quiet follow its older pages come from, given the backfill the same SNAPSHOT_WAIT_MS a window is; null
   // when the transcript holds nothing before the seam or was not read through in that time, and for a replay.
-  // RW4: a live session's first page is in hand already, so its seam is given FIRST_SEAM_WAIT_MS alone, whatever the read
-  // would wait for: past it the seam is SEAM_READING, the read goes on, and the older pages' asks find it.
   // `journal`, the launch's message uuids, is read once the transcript has been: a message of the launch it already
   // holds has reached the stream by then, so the seam is never past it; null when they cannot place it.
   // perf-under-load M12's Mac diagnostic: `page`, which page the seam is read for (a live session's first page, or the
@@ -793,13 +791,9 @@ export class FsService {
   // it had read none of found answers the cursor's asks, never a first page's.
   async historySeam(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older' = 'first'): Promise<EventId | null> {
     if (this.replays?.snapshot(appSessionId)) return null;
-    const read = (info?: AnswerInfo) => {
-      const seam = this.seamOf(appSessionId, journal, page, info);
-      return page === 'first' ? inTime(seam) : seam;
-    };
-    if (!probing()) return read();
+    if (!probing()) return this.seamOf(appSessionId, journal, page);
     const info: AnswerInfo = { bytesRead: 0, from: 'log', waited: false };
-    return this.probedRead('historySeam', page, appSessionId, () => read(info), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'), info);
+    return this.probedRead('historySeam', page, appSessionId, () => this.seamOf(appSessionId, journal, page, info), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'), info);
   }
 
   private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older', info?: AnswerInfo): Promise<EventId | null> {
@@ -2479,18 +2473,6 @@ async function snapshotOf(follow: Follow, request: HistoryRequest, info?: Answer
 
 // An index's report summed over its five terms (B-16), what the budget counts
 const bytesOf = (bytes: IndexBytes): number => bytes.rows + bytes.occurrences + bytes.literal + bytes.dictionaries + bytes.resolver;
-
-// Long enough for a transcript already followed, or a short one, to answer with its own cursor; not seen in an open.
-const FIRST_SEAM_WAIT_MS = 50;
-
-async function inTime(seam: Promise<EventId | null>): Promise<EventId | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([seam, new Promise<EventId>((resolve) => (timer = setTimeout(() => resolve(SEAM_READING), FIRST_SEAM_WAIT_MS)))]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 async function backfilled(follow: Follow): Promise<void> {
   if (follow.backfillDone) return;

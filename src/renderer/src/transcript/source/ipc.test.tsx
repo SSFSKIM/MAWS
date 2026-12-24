@@ -2894,7 +2894,7 @@ describe('another machine’s history read that failed for a transport reason (b
     const invoke = vi.fn();
     const { fake, hydrated } = await opened('up', (client) => {
       const inner = client.invoke;
-      client.invoke = ((...args: Parameters<typeof inner>) => (invoke(args[0]), inner(...args))) as typeof inner;
+      client.invoke = ((name: never, input: never, options: never) => (invoke(name), inner(name, input, options))) as typeof inner;
     });
     const asked = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
     expect(asked(), 'while the history is on its way').toBe(1);

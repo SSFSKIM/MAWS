@@ -592,6 +592,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   // A stream kept after its process exited still issues one (board 951, Landing 3's xhigh review): its newest page is that
   // stream's while no other process holds the session, the case of every session Landing 4 releases.
   const READING = 'history-seam-reading:';
+  const FIRST_SEAM_WAIT_MS = 50; // a transcript already followed, or a short one, answers with its own cursor by then
   const READINGS_PER_SESSION = 8;
   const run = randomUUID();
   let readingsIssued = 0;
@@ -646,7 +647,12 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   const withEarlier = async (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null, stream: SessionStream, transcript: string | null): Promise<EventsSnapshot> => {
     if (!deps.diskSeam || page.historyUnavailable === true) return page;
     const held = uuidsOf(page.events);
-    const seam = await deps.diskSeam(id, journalOf(stream, held, page.complete), 'first').catch(() => null);
+    // RW4: the page is in hand, so it waits FIRST_SEAM_WAIT_MS for its seam, not for a long transcript to be read. The read
+    // goes on past it, and the older pages' asks (`beforeReading`) find it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reading = new Promise<EventId>((resolve) => (timer = setTimeout(() => resolve(SEAM_READING), FIRST_SEAM_WAIT_MS)));
+    const seam = await Promise.race([deps.diskSeam(id, journalOf(stream, held, page.complete), 'first').catch(() => null), reading]);
+    clearTimeout(timer);
     // a relaunch or a rebind during the reads: the seam is no longer this page's, and the page carries none
     if (seam === null || streams.get(id) !== stream || (deps.diskTranscript?.(id) ?? null) !== transcript) return page;
     const earlier = seam === SEAM_READING ? issueReading(id, { launchId: stream.launchId, transcript, held, complete: page.complete }) : seam;
