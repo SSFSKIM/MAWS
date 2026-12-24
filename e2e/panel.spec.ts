@@ -372,6 +372,7 @@ const EXPLORATION_SOURCES = [
   'https://tanstack.com/virtual/latest/docs/api/virtualizer',
   ...['time', 'copy', 'keys', 'rows', 'reduce', 'derive'].map((name) => `${name}.ts /tmp/maws-synth-exploration-and-web/src/model`),
 ]; // the Grep's search scope `src` is no source: C6 lists only file reads
+const FIRST_EDIT = '/tmp/maws-synth-edit-and-receipt/src/util/rows.ts';
 const EDIT_SOURCES = [['rows.ts', 'src/util'], ['store.ts', 'src'], ['app.ts', 'src']].map(([name, folder]) => `${name} /tmp/maws-synth-edit-and-receipt/${folder}`);
 
 test.describe('the #panel harness: strip, summary, R7 and themes', () => {
@@ -522,8 +523,8 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
         const filesTab = (await panel.tabs()).find((tab) => tab.toolId === 'files')!;
         await expect
           .poll(async () => (await panel.layout<{ params?: Record<string, { file?: unknown }> }>('panelTools.params'))?.params?.[filesTab.id]?.file, { message: 'the tab holds the row’s file' })
-          .toBe(EDIT_SOURCES[0]);
-        await expect(panel.page.locator(`[data-region="panel"] [data-file-viewer][data-path="${EDIT_SOURCES[0]}"]`), 'the file beside the chat').toBeVisible();
+          .toBe(FIRST_EDIT);
+        await expect(panel.page.locator(`[data-region="panel"] [data-file-viewer][data-path="${FIRST_EDIT}"]`), 'the file beside the chat').toBeVisible();
         const stored = Object.values((await panel.layout<{ sets: Record<string, { panes: { tabs: { kind: string }[] }[] }> }>('main.tabs'))?.sets ?? {}).flatMap((set) => set.panes.flatMap((pane) => pane.tabs));
         expect(stored.filter((tab) => tab.kind === 'file'), 'no main file tab').toEqual([]);
       });
