@@ -166,7 +166,7 @@ describe('pty host checkpoint and replay window', () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(h.table.inspect(ptyId).flow.total).toBe(before.total); // and still nothing flows
 
-    h.table.attach({ ptyId, credit: true });
+    h.table.attach({ ptyId }); // the window's own attach names no credit, and takes it
     expect(h.table.inspect(ptyId).flow).toMatchObject({ mode: 'flowing', acked: before.total });
     await h.until(() => h.table.inspect(ptyId).flow.total > before.total, WAIT_MS, 'the pty resumed');
   });
@@ -334,6 +334,14 @@ describe('pty host environment', () => {
 });
 
 describe('pty host lifecycle', () => {
+  it('lists a live pty with its session, label and the size it was last given', async () => {
+    const h = harness();
+    const input = spawnInput({ shell: '/bin/sh', args: [] });
+    const { ptyId, pid } = await h.table.spawn(input);
+    h.table.resize({ ptyId, cols: 100, rows: 30 });
+    expect(h.table.list().ptys).toEqual([expect.objectContaining({ ptyId, pid, appSessionId: SESSION, label: input.label, cwd: '/tmp', cols: 100, rows: 30, alive: true, exit: null })]);
+  });
+
   it('keeps a pty that exited on its own as a dead entry: writes fail with "pty exited", kill removes it', async () => {
     const h = harness();
     const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'exit 3'] }));

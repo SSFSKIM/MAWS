@@ -222,6 +222,9 @@ describe('the notice (T5)', () => {
         reopens: [humanReopen(8, done(7, OTHER_SESSION)), humanReopen(10, dismissal(9))],
       });
       expect(read(printed, 9).opening).toBe(2);
+      // a decline the human then reopened is no done undone: were it counted, a later opening would repeat this one's id
+      const declined = { how: 'declined', seq: 11, at, text: 'no', by: closer(TARGET) };
+      expect(read({ ...printed, reopens: [...(printed.reopens as Task[]), humanReopen(12, declined)] }, 9).opening).toBe(2);
       const older = { ...printed };
       delete older.closings;
       expect(read(older, 8).opening).toBe(1); // a reader before set 9: the done outcomes less the human's reopens of a done

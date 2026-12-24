@@ -7,7 +7,7 @@ import { tabId } from '@shared/ipc/schema/layout';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { discardChat } from '../../../keymap/actions-runtime';
 import { registerPanelTool } from '../../../panel/host';
-import { askBeforeRemoval } from '../../../shell/removal';
+import { askBeforeRemoval, letGo } from '../../../shell/removal';
 import { useLayout } from '../../../stores/layout';
 import { heldTabs, HOME } from '../../../stores/spaces';
 import { installDisk } from '../../../test-support/code-disk';
@@ -92,6 +92,7 @@ describe('a session the person removes', () => {
     await answer(LIB, 'cancel');
     expect(await refused).toBeNull();
     expect([dirty(APP), dirty(LIB)]).toEqual([true, true]);
+    expect(letGo(A, KEY(APP)), 'the session stays, so what was let go for its removal counts as unsaved again').toBe(false);
     const asked = askBeforeRemoval(A);
     await answer(APP, 'discard');
     await answer(LIB, 'discard');

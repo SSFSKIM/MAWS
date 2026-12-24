@@ -1942,6 +1942,21 @@ describe('a prepared submission', () => {
     expect(writes.map((w) => w.message.content)).toEqual([[{ type: 'text', text: 'fresh' }, READ]]);
   });
 
+  it('a second Stop holds the send being prepared though the first one’s pause still stands over a waiting message', async () => {
+    const g = gate();
+    const { queue, writes, h } = await harness({ prepare: preparer({ fresh: g.opened }).prepare });
+    h.turn = true;
+    await queue.send('held'); // it keeps the first Stop's pause standing, so the second finds the queue paused
+    await queue.pause('interrupt');
+    h.turn = false;
+    const sending = queue.send('fresh');
+    await flush();
+    await queue.pause('interrupt');
+    g.open();
+    expect((await sending).disposition).toBe('queued');
+    expect(writes).toEqual([]);
+  });
+
   it('l2-transcript-15: a prepared fresh send bypasses only the interrupt pause and leaves it paused', async () => {
     const p = preparer();
     const { queue, writes, h } = await harness({ prepare: p.prepare });
