@@ -41,7 +41,7 @@ function makeManifest() {
     device:manifest.device, anchor:{genesis:'genesis',head:bound.head}};
   write('p/org/registration.json',registration);
   write('p/org/chain.json',{chain:[{state}]});
-  return {root,file,write,registration};
+  return {root,file,manifest,write,registration};
 }
 
 test('the staged device, owner, generation, signed target and staging origin must agree before launch', () => {
