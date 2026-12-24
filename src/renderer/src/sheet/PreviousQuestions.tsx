@@ -89,14 +89,14 @@ function PreviousLine({ line, now, ...surface }: Surface & { line: SheetClosedLi
     <li data-sheet-previous-line={line.id} className="min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={LINE}>
         <Chevron className={MARK} />
-        <span className="shrink-0 text-ui-sm text-fg-faint tabular-nums">{line.id}</span>
-        {/* on one row, each of the two takes the room the other leaves, and half where neither fits */}
-        <span className="grid min-w-0 flex-1 grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-1.5 @min-[560px]:grid-cols-[minmax(0,max-content)_max-content_minmax(0,max-content)]">
-          <span className="col-span-2 truncate @min-[560px]:col-span-1">{questionSentence(drawnStart(line.question))}</span>
-          <span aria-hidden="true" className="transcript-question-arrow">
+        <span className="min-w-6 shrink-0 text-ui-sm text-fg-faint tabular-nums">{line.id}</span>
+        {/* on one row the answer takes the room it needs and the sentence is cut first, down to its first words */}
+        <span className="grid min-w-0 flex-1 grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-1.5 @min-[560px]:flex">
+          <span className="col-span-2 min-w-0 truncate">{questionSentence(drawnStart(line.question))}</span>
+          <span aria-hidden="true" className="transcript-question-arrow shrink-0">
             →
           </span>
-          <span className={`truncate ${line.how === 'answered' ? 'text-fg' : ''}`}>{outcome}</span>
+          <span className={`truncate @min-[560px]:max-w-[calc(100%_-_9rem)] @min-[560px]:shrink-0 ${line.how === 'answered' ? 'text-fg' : ''}`}>{outcome}</span>
         </span>
         <time dateTime={line.at} className="shrink-0 text-ui-sm tabular-nums">
           {new Date(at).toDateString() === new Date(now).toDateString() ? formatClock(at) : formatShortDate(at, now)}
