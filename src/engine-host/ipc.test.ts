@@ -986,12 +986,12 @@ describe('the live first page while the transcript is read again (perf-under-loa
       const id = 'app-rebound-first' as AppSessionId;
       const service = await slowService(id);
       const { first } = await launched(service, id, {
-        diskSeam: async (appSessionId, journal, page) => (await new Promise((resolve) => setTimeout(resolve, 400)), service.historySeam(appSessionId, journal, page)),
+        diskSeam: async (appSessionId, journal, page) => {
+          await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId }]); // a /clear's new transcript meanwhile
+          return service.historySeam(appSessionId, journal, page);
+        },
       });
-      const asked = first();
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript meanwhile
-      const page = await asked;
+      const page = await first();
       expect(page.earlier, 'no cursor into the transcript bound after the page was read').toBeUndefined();
     });
 
