@@ -223,9 +223,9 @@ Full session control and review from mobile or web is later, not this delivery; 
 | Child | Grain | Base SHA | Artifact / PR | Status | Notes |
 |---|---|---|---|---|---|
 | RW0 | direct | `a46a95e24` | MAWS #1192 `c4e72377e` | landed | `rw-x1.1` at `15be05fb8`; [gate](https://github.com/SSFSKIM/MAWS/actions/runs/50579269195) |
-| RW1 | direct | `1bce13f54` | MAWS #1195, #1201, #1200, #1206 | verification open | Native reader `b9a33444d`, continuation regression `2f5f735eb`, peer reader `2b7999e61`, paired preflight `8b22e58b6`; hardware and route coverage outstanding |
-| RW2 | direct | `1bce13f54` | [doperpowers #925](https://github.com/SSFSKIM/doperpowers/pull/925), [#929](https://github.com/SSFSKIM/doperpowers/pull/929) | verification open | Terminal producer `fd3bc71e9`, peer producer `c26fb9d61`; two-host evidence outstanding |
-| RW3 | spike | — | — | not-dispatched | RW1 + RW2; 400-slot small baseline on the mini alone |
+| RW1 | direct | `1bce13f54` | MAWS #1195, #1201, #1200, #1206, #1214 | verification open | Native reader `b9a33444d`, continuation regression `2f5f735eb`, peer reader `2b7999e61`, paired preflight `8b22e58b6`; the four correctness fixes `feee3830e` (#1214); hardware and route coverage outstanding |
+| RW2 | direct | `1bce13f54` | [doperpowers #925](https://github.com/SSFSKIM/doperpowers/pull/925), [#929](https://github.com/SSFSKIM/doperpowers/pull/929), [#981](https://github.com/SSFSKIM/doperpowers/pull/981) | verification open | Terminal producer `fd3bc71e9`, peer producer `c26fb9d61`; tab-switch reader `1f92076c2`; two-host evidence outstanding |
+| RW3 | spike | `ba79c0ff8` | harness #1256 | in progress | The 400-slot small baseline, queued on the mini in pieces (collection `base1`); its build is in the interfaces spec, "Release pair" |
 | RW4 | spec | — | — | not-dispatched | RW3 |
 | RW5 | spec | — | — | not-dispatched | RW4 |
 | RW6 | spec | — | — | not-dispatched | RW4 + X4 context |
