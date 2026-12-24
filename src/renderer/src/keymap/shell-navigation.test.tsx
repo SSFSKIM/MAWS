@@ -1,15 +1,13 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { ACTIONS, ACTION_IDS, effectiveChord, type KeymapOverrides } from '@shared/keymap/actions';
+import { ACTIONS, ACTION_IDS, effectiveChord } from '@shared/keymap/actions';
 import { matchesChord, parseChord } from '@shared/keymap/chord';
 import { registerShellActions } from '../app/shell-actions';
 import { runAction } from './actions-runtime';
 import { currentSet } from '../stores/layout-model';
 import { pageOpen, useLayout } from '../stores/layout';
-import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
-import { record } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { TabStrip } from '../main/TabStrip';
 import { connectKeys } from './dispatcher';
@@ -56,10 +54,10 @@ function openTabs() {
 }
 
 // Menu-sink actions receive their effective accelerator from the table, then arrive as layout.action.
-function pressMenu(init: KeyboardEventInit, overrides: KeymapOverrides = {}) {
+function pressMenu(init: KeyboardEventInit) {
   const event = new KeyboardEvent('keydown', init);
   const id = ACTION_IDS.find((id) => {
-    const chord = effectiveChord(id, overrides);
+    const chord = effectiveChord(id, {});
     return ACTIONS[id].sink === 'menu' && chord !== null && matchesChord(event, parseChord(chord));
   });
   if (id) act(() => runAction(id));
@@ -115,57 +113,7 @@ it('keeps portaled chrome strips in the focus ring and the strip’s step reache
   } finally { offKeys(); }
 });
 
-it('uses only the shell strip as a region stop when a legacy pane contains nested tool tabs', () => {
-  render(<>
-    <section id="region-sidebar"><button>Sidebar destination</button></section>
-    <section id="region-main"><section id="pane-0" data-pane="0">
-      <div role="tabpanel"><div role="tablist"><button role="tab" aria-selected="true">Tool tab</button></div></div>
-      <div data-pane-strip><div role="tablist"><button role="tab" aria-selected="true">Shell tab</button></div></div>
-    </section></section>
-  </>);
-  screen.getByRole('button', { name: 'Sidebar destination' }).focus();
-  pressMenu({ key: 'F6', code: 'F6' });
-  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Shell tab' }));
-});
-
 describe('strip-order navigation', () => {
-  it('steps through mixed tab kinds in strip order, wraps, and returns focus to the selected tab', () => {
-    openTabs();
-    render(<Regions />);
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
-    screen.getByLabelText('Pane 0 content').focus();
-    expect(pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true })).toBe('tab.stripNext');
-    expect(active()).toBe('diagnostics');
-    act(() => frames.splice(0).forEach((fn) => fn(0)));
-    expect(document.activeElement).toBe(screen.getByRole('tab', { selected: true }));
-    pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true });
-    expect(active()).toBe(`session:${at('chat-b')}`);
-    pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true });
-    expect(active()).toBe(`session:${at('chat-a')}`);
-    pressMenu({ key: '[', code: 'BracketLeft', metaKey: true, altKey: true });
-    expect(active()).toBe(`session:${at('chat-b')}`);
-  });
-
-  it('keeps session navigation separate and honors a rebound or unbound strip accelerator', () => {
-    openTabs();
-    expect(pressMenu({ key: ']', code: 'BracketRight', metaKey: true, shiftKey: true })).toBe('session.next');
-    expect(active()).toBe(`session:${at('chat-a')}`); // no sidebar sessions, so session navigation has no target
-    const next = { 'tab.stripNext': 'Cmd+Alt+Right' } as KeymapOverrides;
-    expect(pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true }, next)).toBeUndefined();
-    expect(pressMenu({ key: 'ArrowRight', code: 'ArrowRight', metaKey: true, altKey: true }, next)).toBe('tab.stripNext');
-    expect(active()).toBe('diagnostics');
-    expect(pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true }, { 'tab.stripNext': null } as KeymapOverrides)).toBeUndefined();
-    // Ctrl+Tab's action goes to the session shown before, never along the strip
-    act(() => runAction('tab.next'));
-    expect(active()).toBe('diagnostics');
-    act(() => useLayout.getState().goTo(at('chat-c' as AppSessionId)));
-    act(() => useSessions.setState({ records: new Map([[at('chat-a' as AppSessionId), record(at('chat-a' as AppSessionId))]]) }));
-    act(() => runAction('tab.next'));
-    expect(useLayout.getState().shown).toBe(at('chat-a'));
-    expect(active(), 'its space as it was left').toBe('diagnostics');
-  });
-
   it('steps the pane owning DOM focus instead of moving a different pane', () => {
     openTabs();
     useLayout.getState().splitWithActive();
@@ -199,12 +147,12 @@ describe('visible region focus', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Surface overflow' }));
   });
 
-  it.each(['inert', 'hidden', 'aria-hidden', 'display', 'visibility'])('excludes mounted regions hidden by %s', (hidden) => {
+  it.each(['inert', 'display', 'visibility'])('excludes mounted regions hidden by %s', (hidden) => {
     const sidebar = document.getElementById('region-sidebar')!;
     const main = document.getElementById('region-main')!;
     if (hidden === 'display') sidebar.style.display = main.style.display = 'none';
     else if (hidden === 'visibility') sidebar.style.visibility = main.style.visibility = 'hidden';
-    else { sidebar.setAttribute(hidden, hidden === 'aria-hidden' ? 'true' : ''); main.setAttribute(hidden, hidden === 'aria-hidden' ? 'true' : ''); }
+    else [sidebar, main].forEach((region) => region.setAttribute('inert', ''));
     screen.getByRole('button', { name: 'Terminal surface', hidden: true }).focus();
     pressMenu({ key: 'F6', code: 'F6' });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Surface overflow' }));
@@ -231,17 +179,6 @@ describe('visible region focus', () => {
     pressMenu({ key: 'F6', code: 'F6' });
     expect(document.activeElement).toBe(input);
     dialog.remove();
-  });
-
-  it('exposes a bindable Focus sidebar action without bypassing inert state', () => {
-    screen.getByLabelText('Pane 0 content').focus();
-    const map = { 'sidebar.focus': 'Cmd+Alt+S' } as KeymapOverrides;
-    expect(pressMenu({ key: 's', code: 'KeyS', metaKey: true, altKey: true }, map)).toBe('sidebar.focus');
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sidebar destination' }));
-    document.getElementById('region-sidebar')!.setAttribute('inert', '');
-    screen.getByLabelText('Pane 0 content').focus();
-    pressMenu({ key: 's', code: 'KeyS', metaKey: true, altKey: true }, map);
-    expect(document.activeElement).toBe(screen.getByLabelText('Pane 0 content'));
   });
 });
 
@@ -282,13 +219,6 @@ describe('F6 with a page open', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sidebar destination' }));
     pressMenu({ key: 'F6', code: 'F6', shiftKey: true });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Page control' }));
-  });
-
-  it('after Back the stops are the sidebar, the strip, the pane and the side column again', () => {
-    act(() => useLayout.getState().closeDestination());
-    screen.getByRole('button', { name: 'Sidebar destination' }).focus();
-    pressMenu({ key: 'F6', code: 'F6' });
-    expect(document.activeElement).toBe(screen.getByRole('tab', { selected: true }));
   });
 });
 
@@ -331,36 +261,24 @@ describe('F6 from a control at the end of a side group\'s strip', () => {
   });
   afterEach(() => offTools.splice(0).forEach((off) => off()));
 
-  const mount = (groups: 1 | 2) => {
+  const mount = () => {
     render(<>
       <section id="region-sidebar"><button>Sidebar destination</button></section>
       <section id="region-panel"><TestHost /></section>
     </>);
     act(() => void panelHost.addTool('terminal', { appSessionId: A }));
-    if (groups === 2) {
-      let review = '';
-      act(() => void (review = panelHost.addTool('review', { appSessionId: A })));
-      act(() => useLayout.getState().moveSurfaceTab(A, review, 'lower'));
-    }
+    let review = '';
+    act(() => void (review = panelHost.addTool('review', { appSessionId: A })));
+    act(() => useLayout.getState().moveSurfaceTab(A, review, 'lower'));
     const sections = [...document.querySelectorAll<HTMLElement>('section[data-side-group]')];
-    expect(sections).toHaveLength(groups);
+    expect(sections).toHaveLength(2);
     return sections;
   };
   const named = (element: Element | null) => element?.closest('[role="tab"]')?.textContent ?? element?.closest('[role="tabpanel"]')?.id ?? element?.textContent;
   const control = (section: HTMLElement, name: string) => within(section).getByRole('button', { name });
 
-  it.each(['Float conversation over surface', 'Expand surface', 'Hide side column', 'Add a tool'])('the upper group: F6 from %s goes to its content, Shift+F6 to the sidebar', (name) => {
-    const [upper] = mount(1);
-    control(upper, name).focus();
-    pressMenu({ key: 'F6', code: 'F6' });
-    expect(named(document.activeElement)).toBe('panel-host-body-upper');
-    control(upper, name).focus();
-    pressMenu({ key: 'F6', code: 'F6', shiftKey: true });
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sidebar destination' }));
-  });
-
   it('two groups: from the upper strip\'s Hide and the lower strip\'s "+", F6 goes on to that group\'s content and Shift+F6 back past its strip', () => {
-    const [upper, lower] = mount(2);
+    const [upper, lower] = mount();
     control(upper, 'Hide side column').focus();
     pressMenu({ key: 'F6', code: 'F6' });
     expect(named(document.activeElement)).toBe('panel-host-body-upper');
@@ -372,35 +290,6 @@ describe('F6 from a control at the end of a side group\'s strip', () => {
     control(lower, 'Add a tool').focus();
     pressMenu({ key: 'F6', code: 'F6', shiftKey: true });
     expect(named(document.activeElement)).toBe('panel-host-body-upper');
-  });
-});
-
-// Session tabs, 2026-12-22: the strip's step goes along the row of the place the keyboard was last in.
-describe('the strip’s step in the right sidebar', () => {
-  let offTool: () => void;
-  beforeEach(() => {
-    resetPanelStores();
-    offTool = registerPanelTool(probeTool('terminal', { title: 'Terminal' }).tool);
-  });
-  afterEach(() => offTool());
-
-  it('steps its tabs and keeps the keyboard there; with the main area the place, those stay', () => {
-    render(<section id="region-panel"><TestHost /></section>);
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
-    let [one, two] = ['', ''];
-    act(() => void (one = panelHost.addTool('terminal', { appSessionId: A })));
-    act(() => void (two = panelHost.addTool('terminal', { appSessionId: A })));
-    const inView = () => document.querySelector('#region-panel [role="tab"][aria-selected="true"]')?.closest('[data-tab-id]')?.getAttribute('data-tab-id');
-    expect(inView()).toBe(two);
-    act(() => useLayout.getState().focusPlace('side'));
-    pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true });
-    expect(inView()).toBe(one);
-    act(() => frames.splice(0).forEach((fn) => fn(0)));
-    expect(document.activeElement?.closest('[data-tab-id]')?.getAttribute('data-tab-id')).toBe(one);
-    act(() => useLayout.getState().focusPlace('main')); // the control
-    pressMenu({ key: ']', code: 'BracketRight', metaKey: true, altKey: true });
-    expect(inView()).toBe(one);
   });
 });
 

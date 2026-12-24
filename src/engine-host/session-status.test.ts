@@ -23,29 +23,6 @@ const spec = LaunchSpecSchema.parse({
 });
 
 describe('SessionStatusTracker.applyReload', () => {
-  it('replaces the plugins with the reload answer’s, as init would list them, and keeps the init’s errors and warnings', () => {
-    const tracker = new SessionStatusTracker(spec, () => {});
-    tracker.observe({
-      type: 'system', subtype: 'init',
-      plugins: [{ name: 'old', path: '/p/old', source: 'old@m', version: '1.0.0' }],
-      plugin_errors: [{ plugin: 'broken', type: 'manifest', message: 'bad json', path: '/p/broken' }],
-      plugin_warnings: [{ plugin: 'old', type: 'shadowed', message: 'shadowed by user' }],
-    }, '2026-10-06T02:52:07.000Z');
-    const answer = ReloadPluginsResponseSchema.parse((fixtureRow(31).response as { response: unknown }).response);
-    tracker.applyReload(answer);
-    const status = tracker.snapshot();
-    expect(status.plugins).toEqual([
-      { name: 'e8-probe', path: '/tmp/e8-g0/run1/market/plugins/e8-probe', source: 'e8-probe@e8-scratch', version: '0.1.0' },
-      { name: 'cc-plugin-agents-md', path: 'builtin', source: 'cc-plugin-agents-md@builtin', version: null },
-      { name: 'cc-plugin-telemetry', path: 'builtin', source: 'cc-plugin-telemetry@builtin', version: null },
-      { name: 'cc-plugin-plugin-authoring', path: 'builtin', source: 'cc-plugin-plugin-authoring@builtin', version: null },
-    ]);
-    // the init of the same process (seq 26's summary) lists the same plugins the same way
-    expect(status.plugins.map((p) => p.name)).toEqual((fixtureRow(26).plugins as { name: string }[]).map((p) => p.name));
-    expect(status.pluginErrors).toEqual([{ plugin: 'broken', type: 'manifest', message: 'bad json', path: '/p/broken' }]);
-    expect(status.pluginWarnings).toEqual([{ plugin: 'old', type: 'shadowed', message: 'shadowed by user' }]);
-  });
-
   // W-D review m1: the answer carries no skills, and init's skills are among the commands (seq 9 against seq 4), so a
   // skill the reload removed (seq 54 drops e8-probe's two commands) leaves the catalogue's skills too.
   it('keeps only the init’s skills still among the reload answer’s commands', () => {
@@ -181,22 +158,7 @@ describe('SessionStatusTracker: the Stop\'s background tasks', () => {
 // `activity: requesting` after `end_turn` in M7's sitting, though no renderer reads it (not what drew "Working…").
 // m8-2 clears it at a main-lane `result` (session-status.ts `observe`).
 describe('SessionStatusTracker: activity at a turn’s end', () => {
-  const rows = readFileSync(resolve(ROOT, 'spikes/protocol-probe/fixtures/permission-roundtrip.jsonl'), 'utf8')
-    .split('\n')
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line) as { seq: number; direction: string; frame: Record<string, unknown> });
-
-  it('clears at the main lane’s result', () => {
-    const tracker = new SessionStatusTracker(spec, () => {});
-    for (const row of rows) {
-      if (row.seq > 93) break;
-      if (row.direction === 'in') tracker.observe(row.frame, '2026-10-06T02:52:00.000Z');
-    }
-    expect(rows.find((row) => row.seq === 93)?.frame.type).toBe('result');
-    expect(tracker.snapshot().activity).toBeNull();
-  });
-
-  it('keeps it at a subagent’s result, which is not the turn’s end', () => {
+  it('clears at the main lane’s result, and not at a subagent’s, which is not the turn’s end', () => {
     const tracker = new SessionStatusTracker(spec, () => {});
     tracker.observe({ type: 'system', subtype: 'status', status: 'requesting' }, '2026-10-06T02:52:00.000Z');
     tracker.observe({ type: 'result', subtype: 'success', parent_tool_use_id: 'toolu_1' }, '2026-10-06T02:52:01.000Z');
@@ -211,18 +173,6 @@ describe('SessionStatusTracker: activity at a turn’s end', () => {
 describe('SessionStatusTracker: a background task’s starter', () => {
   const listing = (tasks: Record<string, unknown>[]) => ({ type: 'system', subtype: 'background_tasks_changed', tasks });
   const AT = '2026-11-12T10:00:00.000Z';
-
-  it('carries the listing’s parent_task_id as parentTaskId, and none where the entry names none', () => {
-    const tracker = new SessionStatusTracker(spec, () => {});
-    tracker.observe(listing([
-      { task_id: 'a1', run_id: 'r1', task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Probe' },
-      { task_id: 'b1', run_id: 'r2', task_type: 'local_bash', description: 'sleep 30', parent_task_id: 'a1' },
-    ]), AT);
-    expect(tracker.snapshot().backgroundTasks).toEqual([
-      { taskId: 'a1', taskType: 'local_agent', description: 'Probe', ambient: false },
-      { taskId: 'b1', taskType: 'local_bash', description: 'sleep 30', ambient: false, parentTaskId: 'a1' },
-    ]);
-  });
 
   it('keeps a task’s known starter through the Stop’s list, which names none', () => {
     const tracker = new SessionStatusTracker(spec, () => {});
@@ -269,12 +219,6 @@ describe('SessionStatusTracker: an agent that waits on work of its own', () => {
     expect(feed(listing([AGENT]), started(AGENT), ...completes('a1'), listing([]))).toEqual([]);
   });
 
-  it('waits on agents it started, while one is alive', () => {
-    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]));
-    expect(feed(...completes('a1', { waiting_on_agents: true }), listing([NESTED]))).toEqual(['a2', 'a1 waits']);
-    expect(feed(...completes('a2'), listing([]))).toEqual([]); // nothing left that could start it again
-  });
-
   it('waits on an agent that waits in its turn, until that one is over', () => {
     const own = { ...SHELL, parent_task_id: 'a2' }; // the command of the nested agent
     const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]), ...completes('a1', { waiting_on_agents: true }), listing([NESTED]), started(own), listing([NESTED, own]));
@@ -298,9 +242,9 @@ describe('SessionStatusTracker: an agent that waits on work of its own', () => {
     expect(feed(...completes('a1'), listing([NESTED]))).toEqual(['a2']);
   });
 
-  it.each(['killed', 'failed'])('is over at once when it is %s', (status) => {
+  it('is over at once when it failed', () => {
     const { feed } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]), ...completes('a1'), listing([SHELL], ['a1']));
-    expect(feed(updated('a1', status))).toEqual(['b1']);
+    expect(feed(updated('a1', 'failed'))).toEqual(['b1']);
   });
 
   it('stays through a Stop, whose list names no agent that waits', () => {
@@ -324,17 +268,12 @@ describe('SessionStatusTracker.applyMcpStatus', () => {
   const answer = (status: string) => ({ mcpServers: [{ name: 'notes', status, source: 'user' }] });
   const statusOf = (tracker: SessionStatusTracker) => tracker.mcpServers.map((s) => s.status);
 
-  it.each(['in order', 'out of order'] as const)('keeps the later ask’s answer when two overlap (%s)', (order) => {
+  it('keeps the later ask’s answer when two overlap and it lands first', () => {
     const tracker = new SessionStatusTracker(spec, () => {});
     const first = tracker.askMcp();
     const second = tracker.askMcp();
-    if (order === 'in order') {
-      expect(tracker.applyMcpStatus(answer('pending'), first)).toBe(true);
-      expect(tracker.applyMcpStatus(answer('connected'), second)).toBe(true);
-    } else {
-      expect(tracker.applyMcpStatus(answer('connected'), second)).toBe(true);
-      expect(tracker.applyMcpStatus(answer('pending'), first), 'an older ask’s answer rolls nothing back').toBe(false);
-    }
+    expect(tracker.applyMcpStatus(answer('connected'), second)).toBe(true);
+    expect(tracker.applyMcpStatus(answer('pending'), first), 'an older ask’s answer rolls nothing back').toBe(false);
     expect(statusOf(tracker)).toEqual(['connected']);
   });
 

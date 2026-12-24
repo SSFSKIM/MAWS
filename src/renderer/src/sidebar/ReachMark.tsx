@@ -44,7 +44,7 @@ export function ReachLine({ address }: { address: string }) {
   const reach = useReach(address);
   if (reach === null) return null;
   return (
-    <p data-testid="hover-reach" className="m-0 flex min-w-0 items-center gap-1.5 text-fg-muted">
+    <p className="m-0 flex min-w-0 items-center gap-1.5 text-fg-muted">
       {reach.mark === 'private' ? <LockIcon className="size-[11px]" /> : <PeopleIcon className="size-[11px]" />}
       <span className="min-w-0 truncate">{reachWords(reach)}</span>
     </p>

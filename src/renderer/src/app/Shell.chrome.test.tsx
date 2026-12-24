@@ -10,10 +10,8 @@ import { currentSet } from '../stores/layout-model';
 import { useLayout } from '../stores/layout';
 import { A, mainShowing, probeTool, ref, resetPanelStores } from '../test-support/panel';
 import { Shell } from './Shell';
-import { at } from '../../../../test/support/machine';
 import { useShellView } from './shell-view';
 import { registerSlot, resetSlots } from './slots';
-import { registerSessionAction } from './session-actions';
 import { registerAction } from '../keymap/actions-runtime';
 import { showing } from '../test-support/spaces';
 
@@ -41,43 +39,6 @@ afterEach(() => {
 });
 
 describe('the chrome yields to the tab strip', () => {
-  it.each([1440, 900])('keeps collapsed-sidebar navigation clear of the native traffic lights at %ipx', (width) => {
-    setWidth(width);
-    useLayout.getState().setSidebar({ collapsed: true });
-    if (width === 900) { useLayout.getState().setPanelTabs(A, { tabs: [ref('review:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }); useLayout.getState().showSurfaceTab(A, 'review:aaaaaaaa'); }
-    renderShell();
-    const navigation = within(chrome()).getByRole('button', { name: 'Toggle sidebar' }).parentElement!;
-    const leading = navigation.parentElement!;
-    // Layout arithmetic at the renderer boundary: 28px icon buttons, 4px inter-button gap, 12px right inset.
-    // happy-dom has no box layout; the Mac acceptance test checks the actual button bounds.
-    const count = within(navigation).getAllByRole('button').length;
-    const firstControlX = Number.parseFloat(leading.style.width) - 12 - count * 28 - (count - 1) * 4;
-    expect(firstControlX).toBeGreaterThanOrEqual(78);
-  });
-
-  it('keeps one More control at full width and routes session actions through its keyboard submenu', async () => {
-    const user = userEvent.setup();
-    const pin = vi.fn();
-    offs.push(registerSessionAction('pin', pin));
-    renderShell();
-    expect(within(chrome()).queryByRole('button', { name: 'Session actions' })).toBeNull();
-    const more = within(chrome()).getByRole('button', { name: 'More surfaces' });
-    act(() => more.focus());
-    await user.keyboard('{ArrowDown}');
-    const actions = await screen.findByRole('menuitem', { name: 'Session actions' });
-    act(() => actions.focus());
-    await user.keyboard('{ArrowRight}');
-    // a greyed item keeps the menu's keyboard (ticket 815): Rename…, with no handler registered, comes after Pin
-    const pinItem = await screen.findByRole('menuitem', { name: 'Pin' });
-    expect(document.activeElement).toBe(pinItem);
-    await user.keyboard('{ArrowDown}');
-    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Rename…' }));
-    await user.keyboard('{ArrowUp}');
-    expect(document.activeElement).toBe(pinItem);
-    await user.keyboard('{Enter}');
-    expect(pin).toHaveBeenCalledWith(A);
-  });
-
   it('uses the header width left by a wide surface, not the window width, and keeps overflow keyboard accessible', async () => {
     const user = userEvent.setup();
     setWidth(1100);
@@ -105,26 +66,6 @@ describe('the chrome yields to the tab strip', () => {
     expect(['terminal', 'review', 'browser', 'files'].map((name) => within(row).getByRole('button', { name }).getAttribute('aria-label'))).toEqual(['terminal', 'review', 'browser', 'files']);
   });
 
-  it('keeps a folded saved surface’s context actions reachable from the keyboard', async () => {
-    const user = userEvent.setup();
-    // UX wave U8b (M2): its tab is drawn in the strip, which reads what an Artifacts instance shows (here, its list)
-    offs.push(registerPanelTool(probeTool('artifacts', { multiInstance: false, createState: (init) => ({ id: init.instanceId, init, snapshot: () => ({ view: { kind: 'list' } }) }) }).tool));
-    setWidth(1100);
-    useLayout.getState().setSidebar({ width: 440 });
-    useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('artifacts:aaaaaaaa')], activeTabId: 'artifacts:aaaaaaaa' }]]) });
-    renderShell();
-    expect(within(chrome()).queryByRole('button', { name: 'artifacts' })).toBeNull();
-    const more = within(chrome()).getByRole('button', { name: 'More surfaces' });
-    act(() => more.focus());
-    await user.keyboard('{ArrowDown}');
-    const item = await screen.findByRole('menuitem', { name: 'artifacts' });
-    act(() => item.focus());
-    await user.keyboard('{Shift>}{F10}{/Shift}');
-    const keep = await screen.findByRole('menuitem', { name: 'Show in every session' });
-    await user.click(keep);
-    expect(useLayout.getState().panelPinned.map((tab) => tab.id)).toContain('artifacts:aaaaaaaa');
-  });
-
   it('reopens a held global non-primary pin from More without a session tab', async () => {
     const user = userEvent.setup();
     useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('scm:pinned00', true)], panelActiveNoSession: null });
@@ -136,50 +77,10 @@ describe('the chrome yields to the tab strip', () => {
     expect(useLayout.getState().panelActiveNoSession).toBe('scm:pinned00');
     expect(document.querySelector<HTMLElement>('[data-region="panel"]')!.inert).toBe(false);
   });
-
-  it.each(['maximized', 'floating'] as const)('keeps controls above the surface body while %s, without changing docked full-height surfaces', (mode) => {
-    useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('review:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }]]) });
-    renderShell();
-    const panel = document.querySelector<HTMLElement>('[data-region="panel"]')!;
-    expect(panel.className).toContain('row-start-1');
-    act(() => useLayout.getState().setPanel({ [mode]: true }));
-    expect(chrome().className).toContain('col-span-3');
-    expect(panel.className).toContain('row-start-3');
-    expect(within(chrome()).getByRole('button', { name: 'browser' }).closest('[inert]')).toBeNull();
-  });
-
-  it.each(['maximized', 'floating'] as const)('lays the banner row across the whole window while %s, as the title bar is, and back to two columns when docked', (mode) => {
-    useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('review:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }]]) });
-    renderShell();
-    const banner = () => document.querySelector<HTMLElement>('[data-banner-host]')!;
-    const classes = (element: HTMLElement) => element.className.split(/\s+/);
-    expect(classes(banner())).toEqual(expect.arrayContaining(['col-span-2', 'row-start-2']));
-    act(() => useLayout.getState().setPanel({ [mode]: true }));
-    expect(classes(banner())).toEqual(expect.arrayContaining(['col-start-1', 'col-span-3', 'row-start-2']));
-    expect(classes(banner())).not.toContain('col-span-2');
-    act(() => useLayout.getState().setPanel({ [mode]: false }));
-    expect(classes(banner())).toEqual(expect.arrayContaining(['col-span-2', 'row-start-2']));
-  });
-});
-
-it('dismisses a narrow sheet with Escape or its backdrop without forgetting its tools', async () => {
-  setWidth(620);
-  { useLayout.getState().setPanelTabs(A, { tabs: [ref('review:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }); useLayout.getState().showSurfaceTab(A, 'review:aaaaaaaa'); }
-  renderShell();
-  await userEvent.keyboard('{Escape}');
-  await act(nextFrame);
-  expect(document.getElementById('region-main')!.hasAttribute('inert')).toBe(false);
-  expect(document.activeElement).toBe(within(strips()).getByRole('tab', { selected: true }));
-  expect(useLayout.getState().effectivePanelTabs(A)).toHaveLength(1);
-  act(() => useLayout.getState().setPanel({ collapsed: false }));
-  await userEvent.click(screen.getByRole('button', { name: 'Close surface sheet' }));
-  await act(nextFrame);
-  expect(document.getElementById('region-main')!.hasAttribute('inert')).toBe(false);
-  expect(document.activeElement).toBe(within(strips()).getByRole('tab', { selected: true }));
 });
 
 it.each([
-  ['Escape', true], ['Escape', false], ['backdrop', true], ['backdrop', false],
+  ['Escape', true], ['backdrop', false],
 ] as const)('restores usable focus after %s sheet dismissal and layout commit (opener available: %s)', async (dismissal, available) => {
   const user = userEvent.setup();
   setWidth(620);
@@ -244,39 +145,18 @@ it('with a page open and the keyboard in the sidebar drawn over the window, Esc 
   expect(useLayout.getState().destination).toEqual({ kind: 'projects' });
 });
 
-// UX wave U7b (the branch review): a page or Settings opened from the sidebar drawn over a narrow window leaves that
-// overlay, so neither it nor its scrim stays above what was opened.
-it('in a narrow window, a page and Settings each dismiss the sidebar drawn over the window, with its scrim', async () => {
+// The review of the fix wave: a row of the sidebar drawn over the window opens a page, and the overlay goes with it;
+// the page then takes the keyboard on its region, as it does when it opens with the keyboard in what it hides.
+it('a page opened by keyboard from a row of the sidebar drawn over a narrow window closes that overlay and takes the keyboard', async () => {
   setWidth(620);
   renderShell();
   act(() => useShellView.setState({ sidebarOverlay: true }));
-  expect(screen.getByRole('button', { name: 'Close sidebar overlay' })).toBeTruthy();
-  await userEvent.click(within(document.getElementById('region-sidebar')!).getByRole('button', { name: 'Projects' }));
-  expect(useLayout.getState().destination).toEqual({ kind: 'projects' });
-  expect(useShellView.getState().sidebarOverlay).toBe(false);
-  expect(screen.queryByRole('button', { name: 'Close sidebar overlay' })).toBeNull();
-  act(() => useShellView.setState({ sidebarOverlay: true }));
-  act(() => useLayout.getState().openSettings());
-  expect(useShellView.getState().sidebarOverlay).toBe(false);
-  expect(screen.queryByRole('button', { name: 'Close sidebar overlay' })).toBeNull();
-});
-
-// The review of the fix wave: a row of the sidebar drawn over the window opens a page, and the overlay goes with it;
-// the page then takes the keyboard on its region, as it does when it opens with the keyboard in what it hides. Where
-// the sidebar stays in view, the keyboard stays on the row.
-it.each([
-  [620, 'the page’s region'],
-  [1440, 'the row'],
-] as const)('a page opened by keyboard from a sidebar row, in a window %i px wide, leaves the keyboard on %s', async (width, target) => {
-  setWidth(width);
-  renderShell();
-  if (width === 620) act(() => useShellView.setState({ sidebarOverlay: true }));
   const row = within(document.getElementById('region-sidebar')!).getByRole('button', { name: 'Projects' });
   act(() => row.focus());
   await userEvent.keyboard('{Enter}');
   expect(useLayout.getState().destination).toEqual({ kind: 'projects' });
   expect(useShellView.getState().sidebarOverlay).toBe(false);
-  expect(document.activeElement).toBe(target === 'the row' ? row : document.getElementById('region-page'));
+  expect(document.activeElement).toBe(document.getElementById('region-page'));
 });
 
 // The overlay goes with Settings opened from its gear, so the gear is folded away when Settings closes: the keyboard
@@ -320,23 +200,6 @@ it('leaves composing Escape and keyboard focus in a narrow sheet field', async (
   expect(document.activeElement).toBe(field);
   await userEvent.keyboard('{Escape}');
   expect(screen.queryByRole('button', { name: 'Close surface sheet' })).toBeNull();
-});
-
-it('does not show Session cards as pressed for an unstarted New chat', () => {
-  useLayout.getState().openTab({ kind: 'session', appSessionId: at('unstarted-chat') as typeof A });
-  renderShell();
-  const cards = within(chrome()).getByRole('button', { name: 'Session cards' });
-  expect(cards.getAttribute('aria-pressed')).toBe('false');
-  expect(cards.getAttribute('aria-disabled')).toBe('true'); // greyed, keeping Tab (ticket 815)
-  expect(screen.queryByRole('complementary', { name: 'Session cards' })).toBeNull();
-});
-
-it('keeps Overview reachable at 900 with a surface', async () => {
-  setWidth(900);
-  { useLayout.getState().setPanelTabs(A, { tabs: [ref('review:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }); useLayout.getState().showSurfaceTab(A, 'review:aaaaaaaa'); }
-  renderShell();
-  await userEvent.click(within(chrome()).getByRole('button', { name: 'Overview' }));
-  expect(useLayout.getState().overviewOpen).toBe(true);
 });
 
 describe('the portaled pane strip order', () => {

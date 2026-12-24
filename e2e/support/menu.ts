@@ -1,4 +1,4 @@
-// A menu item of the application menu clicked by its id in main (lifted from e2e/palette.spec.ts for E4a's browser spec):
+// A menu item of the application menu clicked by its id in main:
 // a menu accelerator such as ⌘K cannot be fired through Playwright's CDP keys, which reach the page and never the menu.
 // The item is polled until it is enabled: main enables an item when the page registers its handler, and some register
 // only once the machine has answered after the launch returned (New chat waits on mawsd's launch mode), so a check made

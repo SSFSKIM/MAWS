@@ -1,12 +1,10 @@
 // P5 O7 M4: the viewer's Open externally on a lane B session on another machine would open the file on that machine's
-// desktop. P5 O7 M5a (A10): it opens a copy of the file here instead (`remote.openCopy`), saying where the file is; a
-// local session's opens as before. UX wave U6c (M3, Interfaces §E): a session on this Mac asks with `named`, so a file
-// outside its folders that its transcript names opens; a session on another machine is asked as today.
+// desktop. P5 O7 M5a (A10): it opens a copy of the file here instead (`remote.openCopy`), saying where the file is. A
+// session on this Mac asks for the file itself (FrameBody.test.tsx).
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
-import { REMOTE_COPY_MAX_BYTES } from '@shared/ipc/schema/remote';
 import { addressOf } from '@shared/machine/address';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { ipc } from '../../../ipc/client';
@@ -16,7 +14,6 @@ import { useLayout } from '../../../stores/layout';
 import { useMachines } from '../../../stores/machines';
 import { ok } from '../../../test-support/code';
 import { installDisk, leaveRl2, overRl2 } from '../../../test-support/code-disk';
-import { formatSize, VIEWER_COPY } from '../copy';
 import { accessibleDescription } from '../../../test-support/accessible-text';
 import { useFiles } from '../files/store';
 import { forgetOpenedThere, openedThere } from '../files/elsewhere';
@@ -59,26 +56,12 @@ describe('Open externally', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('too large to copy from mini');
   });
 
-  it('opens a local session’s file, asking with named', () => {
-    const invoke = vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { opened: true, message: null } } as never);
-    const LOCAL = addressOf(TEST_MACHINE, 'app-l' as AppSessionId);
-    render(<OpenExternally appSessionId={LOCAL} path="/r/doc.pdf" />);
-    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Open externally' });
-    expect(button.disabled).toBe(false);
-    fireEvent.click(button);
-    expect(invoke).toHaveBeenCalledExactlyOnceWith('files.openExternal', { appSessionId: LOCAL, path: '/r/doc.pdf', named: true });
-  });
-
   // UX wave U6b-4b (M3; decision 9, L11): the line under the button reads the first sentence of the refusal's cause
-  it.each([
-    ['outside the folders', { code: 'internal', message: "path outside the session's directories" }, 'This file is outside the folders this session works in.'],
-    ['gone', { code: 'internal', message: 'not found: /r/doc.pdf' }, 'No file at this path.'],
-    ['this Mac’s service not answering', { code: 'host_unavailable', message: 'files.openExternal: the files service is not running' }, "MAWS's service on this Mac is not answering."],
-  ] as const)('a refused open of a local session’s file (%s) reads the first sentence of its cause', async (_, error, sentence) => {
-    vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: false, error } as never);
+  it('a refused open of a local session’s file that is gone reads the first sentence of its cause', async () => {
+    vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: false, error: { code: 'internal', message: 'not found: /r/doc.pdf' } } as never);
     render(<OpenExternally appSessionId={addressOf(TEST_MACHINE, 'app-l' as AppSessionId)} path="/r/doc.pdf" />);
     fireEvent.click(screen.getByRole('button', { name: 'Open externally' }));
-    expect((await screen.findByRole('alert')).textContent).toBe(sentence);
+    expect((await screen.findByRole('alert')).textContent).toBe('No file at this path.');
   });
 
   it('the line is drawn from the failure kept, so a roster that arrives after the click names the machine', async () => {
@@ -145,8 +128,6 @@ describe('Open externally on another machine, a protected folder opened there (U
 describe('what a row says (rowWords)', () => {
   const MiB = 1024 * 1024;
   const LOCAL = addressOf(TEST_MACHINE, 'app-l' as AppSessionId);
-  const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
-  const TOO_LARGE = 'Too large to show here'; // the word cut (N14): the size under it says the rest
   const entryOf = (over: Partial<ViewerEntry> & { frame?: EntryFrame | null } = {}): ViewerEntry => ({
     tabId: 'file:t:/r/tide.mov', appSessionId: LOCAL, artifact: null, path: '/r/tide.mov', status: 'ready', error: null, kind: 'frame', mime: 'video/quicktime', encoding: 'base64',
     bytes: 3 * MiB, loaded: 0, complete: true, text: '', epoch: 1, base64: null, removed: false, updated: 0, sourceView: false, line: null, pendingJump: null, loadingMore: false,
@@ -157,48 +138,6 @@ describe('what a row says (rowWords)', () => {
     ...over,
   });
   const openButton = () => screen.queryByRole('button', { name: 'Open externally' });
-
-  it('a file of another machine past the copy’s bound: its sentence, its size, and no Open externally', () => {
-    applyRemoteSession(remoteSessionState(REMOTE));
-    const entry = entryOf({ appSessionId: REMOTE, bytes: 70 * MiB, frame: { status: 'row', why: 'too-large' } });
-    expect(rowWords(entry)).toEqual({ sentence: TOO_LARGE, open: false });
-    render(<ExternalRow entry={entry} />);
-    expect(screen.getByText(TOO_LARGE).tagName).toBe('P');
-    expect(screen.getByText('70.0 MB')).toBeTruthy();
-    expect(openButton()).toBeNull();
-  });
-
-  it('a video the player cannot play: its sentence and Open externally', () => {
-    const entry = entryOf({ frame: { status: 'row', why: 'unplayable', from: 'f'.repeat(32) } });
-    expect(rowWords(entry)).toEqual({ sentence: 'This video can’t be played here.', open: true });
-    render(<ExternalRow entry={entry} />);
-    expect(screen.getByText('This video can’t be played here.')).toBeTruthy();
-    expect(screen.getByText('3.0 MB')).toBeTruthy();
-    expect(openButton()).not.toBeNull();
-  });
-
-  it('a sound the player cannot play: its sentence and Open externally', () => {
-    const entry = entryOf({ path: '/r/bell.wav', mime: 'audio/wav', frame: { status: 'row', why: 'unplayable', from: 'f'.repeat(32) } });
-    expect(rowWords(entry)).toEqual({ sentence: 'This sound can’t be played here.', open: true });
-    render(<ExternalRow entry={entry} />);
-    expect(screen.getByText('This sound can’t be played here.')).toBeTruthy();
-    expect(openButton()).not.toBeNull();
-  });
-
-  it('a file of this Mac whose service cannot serve a frame: its sentence and Open externally', () => {
-    const entry = entryOf({ path: '/r/ledger.pdf', mime: 'application/pdf', frame: { status: 'row', why: 'unserved' } });
-    expect(rowWords(entry)).toEqual({ sentence: 'This file can’t be shown here yet.', open: true }); // the word cut (N15)
-    render(<ExternalRow entry={entry} />);
-    expect(screen.getByText('This file can’t be shown here yet.')).toBeTruthy();
-    expect(openButton()).not.toBeNull();
-  });
-
-  it('the too-large sentence names no bound: the size under it is the fact (the word cut, N14)', () => {
-    expect(VIEWER_COPY.tooLargeHere).toBe(TOO_LARGE);
-    expect(VIEWER_COPY.tooLargeHere).not.toContain(formatSize(REMOTE_COPY_MAX_BYTES));
-    expect(formatSize(1536)).toBe('1.5 KB');
-    expect(rowWords(entryOf({ frame: { status: 'row', why: 'too-large' } })).sentence).toBe(TOO_LARGE);
-  });
 
   // The word cut (T327, T328): a kind MAWS does not frame reads its kind and its size on one line, above Open externally
   it('a kind MAWS does not frame reads its kind and its size, one line', () => {

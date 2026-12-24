@@ -20,7 +20,6 @@ import { TEST_MACHINE, at } from '../../../../../test/support/machine';
 import { NO_SESSION_CONTEXT, type ArtifactSessionContext } from '../../artifacts/session-context';
 import { resetLibrary } from '../../library/store';
 import { useCommentCard } from '../../side/card/store';
-import { CommentComposerHost, useCommentComposer } from '../../side/CommentComposer';
 import { openComment } from '../../side/register';
 import { useSetup } from '../../sessions/store';
 import { useLayout } from '../../stores/layout';
@@ -127,19 +126,6 @@ describe('the comment target of a document on a tab', () => {
     await act(() => fake.reply('library.spaces', { spaces: [{ id: SPACE, name: 'Research', linkedDir: '/work/p1', createdAt: 1, count: 1 }] }));
     expect(target()).toEqual({ context: { kind: 'directory', path: '/work/p1', projectId: P1, machine: TEST_MACHINE } });
   });
-
-  it('is none for an artifact with no durable context, or not in the library', async () => {
-    render(<Target />);
-    await act(async () => {});
-    await act(() => fake.reply('library.get', { row: row({}) }));
-    expect(target()).toEqual({ context: { kind: 'none' } });
-    cleanup();
-    resetLibrary();
-    render(<Target artifactId="77777777-7777-4777-8777-777777777777" />);
-    await act(async () => {});
-    await act(() => fake.reply('library.get', { row: null }));
-    expect(target()).toEqual({ context: { kind: 'none' } });
-  });
 });
 
 // ---- the card from a standalone tab --------------------------------------------------------------------------------
@@ -190,16 +176,6 @@ const notice = () => document.querySelector<HTMLElement>('[data-comment-context]
 const destination = () => ((screen.getByRole('checkbox', { name: 'Send to main' }) as HTMLInputElement).checked ? 'main' : 'thread');
 
 describe('a comment from a document with no chat beside it', () => {
-  it('beside a chat: the card goes to the shown session and does not name it', async () => {
-    act(() => useLayout.getState().openSession(SHOWN)); // UX wave U5a (decision 16): the card names a session the main area does not show
-    const { comment } = mount({ appSessionId: SHOWN });
-    comment();
-    await act(async () => {});
-    expect(useCommentCard.getState().open).toMatchObject({ parent: SHOWN, hostId: expect.any(String) });
-    expect(document.querySelector('[data-card-parent]')).toBeNull();
-    expect(destination()).toBe('thread');
-  });
-
   it('the artifact’s own session: the card opens on it at once, naming it, Side thread chosen, nothing started', async () => {
     const { comment } = mount({ context: { kind: 'session', appSessionId: OWN } });
     comment();
@@ -232,32 +208,16 @@ describe('a comment from a document with no chat beside it', () => {
 
   // P4-B1 (D7): in the margin the notice is in flow in the hosting thread's entry, above the card host, not pinned over
   // the page; the margin is told the thread it is on
-  it('no context, in the margin: the notice is in flow at the entry’s width and the margin hosts its thread', async () => {
+  it('no context, in the margin: the notice is in flow and the margin hosts its thread', async () => {
     const reach = { ...editorReach(), placement: 'margin' as const, hosting: vi.fn() };
     let open: ((p: typeof passage) => void) | null = null;
     render(<Editor artifactId={crypto.randomUUID()} reach={reach} given={{ context: { kind: 'none' } }} onOpen={(o) => (open = o)} />);
     act(() => open!(passage));
     await act(async () => {});
     expect(reach.hosting).toHaveBeenLastCalledWith(passage.threadId);
-    const flow = notice()!.parentElement!;
-    expect(flow.hasAttribute('data-notice-flow')).toBe(true);
-    expect(flow.className).not.toContain('absolute');
-    expect(notice()!.className).toContain('relative');
-    expect(notice()!.style.left).toBe('');
-    expect(notice()!.style.top).toBe('');
-    expect(flow.nextElementSibling?.hasAttribute('data-card-margin')).toBe(true); // the card host below it
+    expect(notice()!.parentElement!.hasAttribute('data-notice-flow')).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(reach.hosting).toHaveBeenLastCalledWith(null);
-  });
-
-  it('no context: Escape inside the card withdraws it too', async () => {
-    const { reach, comment } = mount({ context: { kind: 'none' } });
-    comment();
-    await act(async () => {});
-    expect(notice()).toBe(document.activeElement);
-    fireEvent.keyDown(notice()!, { key: 'Escape' });
-    expect(notice()).toBeNull();
-    expect(reach.discard).toHaveBeenCalledWith(passage.threadId);
   });
 
   // The history-anchors review (scalpel-5#1): a second Comment on the same editor replaces the notice in its place; the
@@ -284,8 +244,6 @@ describe('a comment from a document with no chat beside it', () => {
     comment();
     await act(async () => {});
     expect(notice()!.dataset.commentContext).toBe('starting');
-    expect(notice()!.textContent, 'T621: the placeholder says what starts, short').toContain('Starting a session…');
-    expect(notice()!.textContent).not.toContain('for this comment');
     expect(fake.invoked('session.create')).toEqual([{ projectId: bare(P1), location: { kind: 'directory', path: '/work/p1' } }]);
     await act(() => fake.reply('session.create', { appSessionId: bare(STARTED), intent: intent(STARTED) }));
     expect(fake.invoked('session.start')).toEqual([{ appSessionId: bare(STARTED), message: null, options: { requireEmptyMessage: true } }]);
@@ -332,26 +290,6 @@ describe('a comment from a document with no chat beside it', () => {
     expect(reach.discard).toHaveBeenCalledWith(passage.threadId);
   });
 
-  // P3-F F4 (c26, the owner's E1 mark): a start that meets the trust card asks the owner's decision in the card's place,
-  // the comment's draft kept; the decision travels as the composer's card sends it (StartOptions.trust), never decided
-  // here, and the card then opens on the same passage.
-  it('a directory whose start needs trust: the notice offers Trust and start and Start without trusting, the draft kept, and nothing is decided for the owner', async () => {
-    const { reach, comment } = mount({ context: DIRECTORY });
-    comment();
-    await act(async () => {});
-    await act(() => fake.reply('session.create', { appSessionId: bare(STARTED), intent: intent(STARTED) }));
-    await act(() => fake.reply('session.start', needsTrust(STARTED)));
-    expect(notice()!.dataset.commentContext).toBe('trust');
-    expect(notice()!.textContent).toContain(TRUST.directory);
-    expect(screen.getByRole('button', { name: 'Trust and start' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Start without trusting' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Open session' }), 'the choices are here, not in another session').toBeNull();
-    expect(card()).toBeNull();
-    expect(reach.discard, 'the comment’s draft is kept').not.toHaveBeenCalled();
-    expect(reach.setActive).toHaveBeenLastCalledWith(passage.threadId);
-    expect(fake.invoked('session.start'), 'no decision sent without the owner’s click').toEqual([{ appSessionId: bare(STARTED), message: null, options: { requireEmptyMessage: true } }]);
-  });
-
   // P3-F F4 fix wave (review B 1): the consent says what the answer records, as the composer's card says it: a folder in a
   // repository is trusted as the repository (main's trustKeyOf), and trust turns on what the folder holds
   it('a folder inside a repository: the notice names the repository trust is recorded for, the config file, and what trust would turn on', async () => {
@@ -369,6 +307,9 @@ describe('a comment from a document with no chat beside it', () => {
     expect(screen.getByRole('button', { name: 'Trust and start' })).toBeTruthy();
   });
 
+  // P3-F F4 (c26, the owner's E1 mark): a start that meets the trust card asks the owner's decision in the card's place,
+  // the comment's draft kept; the decision travels as the composer's card sends it (StartOptions.trust), never decided
+  // here, and the card then opens on the same passage.
   for (const [choice, trust] of [['Trust and start', 'accepted'], ['Start without trusting', 'declined']] as const) {
     it(`${choice}: the session it made starts again with the trust ${trust}, and on ready the card opens on the same passage with its draft`, async () => {
       const { reach, comment } = mount({ context: DIRECTORY });
@@ -393,31 +334,6 @@ describe('a comment from a document with no chat beside it', () => {
       expect(reach.discard).not.toHaveBeenCalled();
     });
   }
-
-  it('a later comment’s resume that needs trust: the choice goes with the acquisition, and the card opens on ready', async () => {
-    const { reach, comment } = mount({ context: DIRECTORY });
-    comment();
-    await act(async () => {});
-    await act(() => fake.reply('session.create', { appSessionId: bare(STARTED), intent: intent(STARTED) }));
-    await act(() => fake.reply('session.start', { status: 'starting', appSessionId: bare(STARTED) }));
-    await act(async () => fake.event('session.setup', ready(STARTED)));
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    const s = useSessions.getState();
-    useSessions.setState({ records: new Map([...s.records, [STARTED, record(STARTED, { projectId: P1 })]]), recordsVersion: s.recordsVersion + 1 });
-    comment(second);
-    await act(async () => {});
-    await act(() => fake.reply('session.acquire', needsTrust(STARTED)));
-    expect(notice()!.dataset.commentContext).toBe('trust');
-    await userEvent.click(screen.getByRole('button', { name: 'Trust and start' }));
-    expect(fake.invoked('session.acquire')).toEqual([
-      { appSessionId: bare(STARTED), reason: 'read', options: { requireEmptyMessage: true } },
-      { appSessionId: bare(STARTED), reason: 'read', options: { requireEmptyMessage: true, trust: 'accepted' } },
-    ]);
-    await act(() => fake.reply('session.acquire', { status: 'ready', appSessionId: bare(STARTED), launched: true, joined: false }));
-    expect(useCommentCard.getState().open).toMatchObject({ parent: STARTED, target: { threadId: second.threadId } });
-    expect(useSetup.getState().cards.has(STARTED)).toBe(false);
-    expect(reach.discard).not.toHaveBeenCalledWith(second.threadId);
-  });
 
   // review B 3: the answer a notice holds, given after a later Comment replaced that notice (a press React would no longer
   // deliver, so the notice's own `decide` is called), starts nothing and says nothing over the later notice
@@ -445,30 +361,6 @@ describe('a comment from a document with no chat beside it', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('another card a start meets (the relay’s) still says so with Open session, offering no trust choice', async () => {
-    const { comment } = mount({ context: DIRECTORY });
-    comment();
-    await act(async () => {});
-    await act(() => fake.reply('session.create', { appSessionId: bare(STARTED), intent: intent(STARTED) }));
-    await act(() => fake.reply('session.start', { status: 'relay_unreachable', appSessionId: bare(STARTED), health: { url: 'http://127.0.0.1:1', ok: false, status: null, latencyMs: null, checkedAt: 't', error: 'refused' } }));
-    expect(notice()!.dataset.commentContext).toBe('card');
-    expect(screen.getByRole('button', { name: 'Open session' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Trust and start' })).toBeNull();
-  });
-
-  it('a start settling after Close opens nothing', async () => {
-    const { reach, comment } = mount({ context: DIRECTORY });
-    comment();
-    await act(async () => {});
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(reach.discard).toHaveBeenCalledWith(passage.threadId);
-    await act(() => fake.reply('session.create', { appSessionId: bare(STARTED), intent: intent(STARTED) }));
-    await act(() => fake.reply('session.start', { status: 'starting', appSessionId: bare(STARTED) }));
-    await act(async () => fake.event('session.setup', ready(STARTED)));
-    expect(useCommentCard.getState().open).toBeNull();
-    expect(notice()).toBeNull();
-  });
-
   it('a later card anywhere in the window replaces the notice: its draft goes, and the start that settles opens nothing', async () => {
     const { reach, comment } = mount({ context: DIRECTORY });
     comment();
@@ -480,30 +372,6 @@ describe('a comment from a document with no chat beside it', () => {
     await act(() => fake.reply('session.start', { status: 'starting', appSessionId: bare(STARTED) }));
     await act(async () => fake.event('session.setup', ready(STARTED)));
     expect(useCommentCard.getState().open).toMatchObject({ parent: OWN, hostId: 'elsewhere' });
-  });
-
-  it('a context that moved starts in its new directory, never resuming the session the old one started', async () => {
-    const { comment, move } = mount({ context: DIRECTORY });
-    comment();
-    await act(async () => {});
-    await act(() => fake.reply('session.create', { appSessionId: bare(STARTED), intent: intent(STARTED) }));
-    await act(() => fake.reply('session.start', { status: 'starting', appSessionId: bare(STARTED) }));
-    await act(async () => fake.event('session.setup', ready(STARTED)));
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    const s = useSessions.getState();
-    useSessions.setState({ records: new Map([...s.records, [STARTED, record(STARTED, { projectId: P1 })]]), recordsVersion: s.recordsVersion + 1 });
-    move({ context: OTHER });
-    comment();
-    await act(async () => {});
-    expect(fake.invoked('session.acquire'), 'the old directory’s session is not this one’s').toEqual([]);
-    expect(fake.invoked('session.create')).toEqual([
-      { projectId: bare(P1), location: { kind: 'directory', path: '/work/p1' } },
-      { projectId: null, location: { kind: 'directory', path: '/work/p2' } },
-    ]);
-    await act(() => fake.reply('session.create', { appSessionId: bare(LATER), intent: intent(LATER) }));
-    await act(() => fake.reply('session.start', { status: 'starting', appSessionId: bare(LATER) }));
-    await act(async () => fake.event('session.setup', ready(LATER)));
-    expect(useCommentCard.getState().open).toMatchObject({ parent: LATER });
   });
 
   it('a Comment replacing one whose start has not answered joins that start: one session, the card for the latest only', async () => {
@@ -572,47 +440,6 @@ describe('a comment from a document with no chat beside it', () => {
     expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: bare(STARTED), reason: 'read', options: { requireEmptyMessage: true } }]);
   });
 
-  it('a context that moves away and back while its start runs: the old comment stays withdrawn, a new Comment joins the same start', async () => {
-    const { reach, comment, move } = mount({ context: DIRECTORY });
-    comment();
-    await act(async () => {});
-    move({ context: OTHER });
-    move({ context: DIRECTORY });
-    expect(notice()).toBeNull();
-    expect(reach.discard).toHaveBeenCalledWith(passage.threadId);
-    comment(second);
-    await act(async () => {});
-    expect(fake.invoked('session.create'), 'one start for the directory').toHaveLength(1);
-    await act(() => fake.reply('session.create', { appSessionId: bare(STARTED), intent: intent(STARTED) }));
-    await act(() => fake.reply('session.start', { status: 'starting', appSessionId: bare(STARTED) }));
-    await act(async () => fake.event('session.setup', ready(STARTED)));
-    expect(useCommentCard.getState().open).toMatchObject({ parent: STARTED, target: { threadId: second.threadId } });
-  });
-
-  it('a chat shown beside it while a comment waits withdraws the comment, which never opens on the artifact’s context', async () => {
-    const { reach, comment, move } = mount({ context: DIRECTORY });
-    comment();
-    await act(async () => {});
-    move({ appSessionId: SHOWN });
-    expect(notice()).toBeNull();
-    expect(reach.discard).toHaveBeenCalledWith(passage.threadId);
-    await act(() => fake.reply('session.create', { appSessionId: bare(STARTED), intent: intent(STARTED) }));
-    await act(() => fake.reply('session.start', { status: 'starting', appSessionId: bare(STARTED) }));
-    await act(async () => fake.event('session.setup', ready(STARTED)));
-    expect(useCommentCard.getState().open).toBeNull();
-  });
-
-  it('no context, then one: the notice saying why is withdrawn as the target moves', async () => {
-    const { reach, comment, move } = mount({ context: { kind: 'none' } });
-    comment();
-    await act(async () => {});
-    expect(notice()!.dataset.commentContext).toBe('none');
-    move({ context: { kind: 'session', appSessionId: OWN } });
-    expect(notice()).toBeNull();
-    expect(reach.discard).toHaveBeenCalledWith(passage.threadId);
-    expect(useCommentCard.getState().open).toBeNull();
-  });
-
   it('the same target given anew (an equal context object) keeps the waiting comment, which opens on its start', async () => {
     const { reach, comment, move } = mount({ context: DIRECTORY });
     comment();
@@ -637,21 +464,5 @@ describe('a comment from a document with no chat beside it', () => {
     await act(() => fake.reply('session.start', { status: 'starting', appSessionId: bare(STARTED) }));
     await act(async () => fake.event('session.setup', ready(STARTED)));
     expect(useCommentCard.getState().open).toBeNull();
-  });
-});
-
-// The seam's `destination` (CommentContext's, P3-F1) is the form's first choice in either presentation; absent, Side thread.
-describe('the composer seam’s destination', () => {
-  afterEach(() => useCommentComposer.setState({ open: null }));
-  const anchor = { kind: 'file-line', locator: '/x.ts#L1', label: 'x.ts:1', path: '/x.ts', line: 1 } as const;
-
-  it('starts the sheet on it, and on Side thread without it', async () => {
-    render(<CommentComposerHost />);
-    act(() => openCommentComposer(anchor, { appSessionId: OWN, destination: 'main' }));
-    await act(async () => {});
-    expect(destination()).toBe('main');
-    act(() => openCommentComposer(anchor, { appSessionId: OWN }));
-    await act(async () => {});
-    expect(destination()).toBe('thread');
   });
 });

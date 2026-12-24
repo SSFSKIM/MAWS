@@ -198,9 +198,12 @@ describe('a field a mod leaves alone', () => {
     type(field, 'h');
     field.draw('while open', tick());
     expect(text(field)).toBe('h');
+    const meanwhile = tick();
     await settle();
-    field.draw('asked before', early);
-    expect(text(field)).toBe('h');
+    for (const asked of [early, meanwhile]) {
+      field.draw('asked before it closed', asked);
+      expect(text(field)).toBe('h');
+    }
     field.draw('filled by a button', tick());
     expect(text(field)).toBe('filled by a button');
     // a change of its own did not make it a field the mod steers: a drawing without news leaves the draft

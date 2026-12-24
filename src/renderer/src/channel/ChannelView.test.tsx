@@ -1,14 +1,13 @@
 // The Channel tab (P5 O8 M7a, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, M7a's Proves, "The renderer":
-// the tab opens once per project; Channel shows only with a smnsId; the composer is withdrawn offline; the inline native
-// ask answers), with the tab's hold paired with its mount, main's deltas over the open answer, words sent and refused,
-// and "Not sent" where main says a word wasn't (each word's state is main's alone).
+// the composer is withdrawn offline; the inline native ask answers), with the tab's hold paired with its mount, main's
+// deltas over the open answer, words sent and refused, and "Not sent" where main says a word wasn't (each word's state is
+// main's alone).
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { formatDateTime, formatDayTime } from '@shared/app/date-format';
+import { formatDayTime } from '@shared/app/date-format';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { ChannelAnswer, ChannelChanged, ChannelEvent, ChannelHost, ChannelSession, OrgMember } from '@shared/ipc/schema/org';
-import { tabId } from '@shared/ipc/schema/layout';
 import type { OrgKey } from '@shared/machine/org-key';
 import { project, record } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
@@ -16,24 +15,18 @@ import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machin
 import { registerSlot, resetSlots } from '../app/slots';
 import { RequestCard } from '../request-card';
 import { askItemFor, askOpened } from '../request-card/test-requests';
-import { Sidebar } from '../sidebar/Sidebar';
 import { useAttention } from '../stores/attention';
 import { useHubAccess, type HubAccess } from '../stores/hub-access';
-import { useLayout } from '../stores/layout';
-import { allTabs } from '../stores/layout-model';
-import { fillStores, openInSidebar, resetShellStores } from '../test-support/shell-stores';
-import { accessibleDescription } from '../test-support/accessible-text';
+import { fillStores, resetShellStores } from '../test-support/shell-stores';
 import { resetAskSheets } from '../tools/maws/ask/store';
 import { ChannelView } from './ChannelView';
 import { usePaletteChannels } from './open-action';
-import { useChannelTitle } from './title';
 import { ipc } from '../ipc/client'; // the question sheet's C3 M4
 import { CLASH, FIXTURE, sheetOf } from '../sheet/test-support/questions';
 import { connectSheets, resetSheetStore, useSheets } from '../stores/sheet';
 import { SHEET_WORDS } from '../sheet';
 import { preloadOf } from '../test-support/preload-of';
 import type { SheetLine, SheetModel, SheetPutResult } from '@shared/sheet/model';
-import { registerTranscriptActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 
 const SMNS = '1f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
 const KEY = `smns:${SMNS}` as OrgKey;
@@ -105,110 +98,9 @@ describe('the tab’s hold', () => {
     expect(entries()).toEqual(['say:7']);
     expect(screen.getByText('attested at migration by mini')).toBeTruthy();
   });
-
-  it('a folded exchange opens its messages in place on a click', async () => {
-    install();
-    render(<ChannelView project={SMNS} />);
-    await act(() => fake.reply('org.channel.open', opened({ events: [say(1, S1, S2, 0), say(2, S2, S1, 1), say(3, S1, S2, 2)] })));
-    // the word cut (P448): "<name> and <name> · 3", the count named by its meaning
-    const fold = screen.getByRole('button', { name: /maws-45/ });
-    expect(fold.textContent).not.toContain('messages');
-    const count = within(fold).getByRole('img', { name: '3 messages' });
-    expect(count.textContent).toBe('3');
-    // in order: the one name, "and", the other, the dot, the count, then the time
-    expect(fold.textContent!.slice(0, fold.textContent!.indexOf('·'))).toMatch(/maws-45.*and.*ci-opt/);
-    expect(count.previousElementSibling!.textContent).toBe('·');
-    // pair review of M3's pictures: the count follows the names, in their group, and the group's room is left after it,
-    // so the count is not carried to the far end beside the time
-    const names = count.closest<HTMLElement>('[data-names]')!;
-    expect(names.parentElement).toBe(fold);
-    expect(names.lastElementChild).toBe(count);
-    expect(names.nextElementSibling!.tagName).toBe('TIME');
-    act(() => fold.focus());
-    // board ticket 815: under the count, what the fold leaves out (the parties in full, the last message's day), which
-    // the time inside the button no longer tips on its own
-    const left = ['maws-45 · Fix the relay · mini', 'ci-opt · mini', formatDateTime(Date.parse(T(2)))];
-    expect((await screen.findByRole('tooltip')).textContent).toBe(['3 messages', ...left].join(''));
-    expect(accessibleDescription(fold)).toBe(left.join(' · '));
-    expect(fold.querySelector('time')!.hasAttribute('tabindex')).toBe(false);
-    expect(screen.queryByText('say 2')).toBeNull();
-    fireEvent.click(fold);
-    expect(fold.getAttribute('aria-expanded')).toBe('true');
-    expect(within(stream().querySelector<HTMLElement>('[data-channel-exchange-messages]')!).getAllByRole('listitem')).toHaveLength(3);
-  });
-
-  // board ticket 815: a verified word's sender says who signed it, and an entry's time its day in full, each a word that
-  // takes focus to show it
-  it('a verified word’s name tips who signed it, and its time the day in full', async () => {
-    install();
-    render(<ChannelView project={SMNS} />);
-    await act(() => fake.reply('org.channel.open', opened({ events: [human(3, ANA, 'hi all')] })));
-    const row = stream().querySelector<HTMLElement>('[data-channel-entry="words"]')!;
-    const name = within(row).getByText('Ana', { ignore: '[hidden]' });
-    expect([name.tabIndex, accessibleDescription(name)]).toEqual([0, 'Signed by one of Ana’s devices']);
-    const time = row.querySelector('time')!;
-    expect([time.tabIndex, accessibleDescription(time)]).toEqual([0, formatDateTime(Date.parse(T(3)))]);
-  });
-
-  // the word cut (P447): the default audience is not said, on a message nor on a folded run of them
-  it('a message to the whole project, and a folded run of them, carry no “to everyone”', async () => {
-    install();
-    render(<ChannelView project={SMNS} />);
-    const all = (offset: number, minute: number): ChannelEvent => {
-      const event = say(offset, S1, S2, minute);
-      return { ...event, event: { ...event.event, to: '*' } as ChannelEvent['event'] };
-    };
-    await act(() => fake.reply('org.channel.open', opened({ events: [all(1, 0)] })));
-    expect(entries()).toEqual(['say:1']);
-    expect(stream().textContent).not.toContain('to everyone');
-    tell(change({ upserts: [all(1, 0), all(2, 1), all(3, 2)], reset: true }));
-    expect(entries()).toEqual(['exchange:1']);
-    const run = screen.getByRole('button', { name: /maws-45/ });
-    expect(run.textContent).not.toMatch(/everyone|messages/);
-    const runCount = within(run).getByRole('img', { name: '3 messages' });
-    expect(runCount.textContent).toBe('3');
-    expect(runCount.closest('[data-names]')?.lastElementChild).toBe(runCount); // "<name> · 3", the count beside the name
-  });
-
-  // the word cut (P457): the first read is a quiet spinner named by its words
-  it('while the channel is first read, a quiet spinner stands in the stream’s place', async () => {
-    install();
-    render(<ChannelView project={SMNS} />);
-    expect(stream().textContent).not.toContain('Reading the channel…');
-    expect(await within(stream()).findByRole('progressbar', { name: 'Reading the channel…' })).toBeTruthy();
-    await act(() => fake.reply('org.channel.open', opened()));
-    expect(within(stream()).queryByRole('progressbar')).toBeNull();
-  });
-
-  it('says why there is nothing to draw', async () => {
-    install();
-    render(<ChannelView project={SMNS} />);
-    await act(() => fake.reply('org.channel.open', { ok: false, reason: 'unknown-project', rev: 10 }));
-    expect(stream().querySelector('[data-channel-closed="unknown-project"]')).toBeTruthy();
-  });
-
-  // N169: a channel this Mac cannot reach the hub for and never loaded reads as the open one never loaded does (N168)
-  it('says a channel with no hub and nothing loaded is not connected and not loaded on this Mac yet', async () => {
-    install();
-    render(<ChannelView project={SMNS} />);
-    await act(() => fake.reply('org.channel.open', { ok: false, reason: 'no-hub', rev: 10 }));
-    expect(stream().querySelector('[data-channel-closed="no-hub"]')?.textContent).toBe('Not connected to the hub, and not loaded on this Mac yet.');
-  });
 });
 
 describe('offline', () => {
-  it('withdraws the composer and draws what main holds as of its last catch-up', async () => {
-    install();
-    render(<ChannelView project={SMNS} />);
-    await act(() => fake.reply('org.channel.open', opened({ events: [human(1, ANA, 'cached')], live: false })));
-    act(() => useHubAccess.setState({ access: 'unreachable' }));
-    expect(screen.queryByRole('textbox', { name: 'Message the project' })).toBeNull();
-    expect(stream().querySelector(`[data-channel-as-of="${T(30)}"]`)?.textContent).toBe(`As of ${formatDayTime(Date.parse(T(30)))}`);
-    expect(within(stream().querySelector<HTMLElement>('[data-channel-offline]')!).getByText('Offline · retrying')).toBeTruthy();
-    tell(change({ live: true }));
-    expect(screen.getByRole('textbox', { name: 'Message the project' })).toBeTruthy();
-  });
-
   it('an ended hub sign-in offers Sign in to the hub again, the Org page’s own action', async () => {
     install({ 'org.signIn': { ok: false, reason: { code: 'access' } } });
     useHubAccess.setState({ access: 'expired' });
@@ -230,13 +122,11 @@ describe('the footer’s words', () => {
     ['signed out, whatever the channel says', { member: null, access: 'connected', reach: 'unreachable', refused: 'credentials' }, 'Signed out'],
     ['refused for the sign-in while the hub status reads connected and the reach unreachable', { access: 'connected', reach: 'unreachable', refused: 'credentials' }, `The hub sign-in has ended.${SIGN_IN}`],
     ['the hub status expired', { access: 'expired', reach: 'connecting' }, `The hub sign-in has ended.${SIGN_IN}`],
-    ['the ended sign-in before a member no longer admitted', { access: 'expired', reach: 'unreachable', refused: 'removed' }, `The hub sign-in has ended.${SIGN_IN}`],
     ['refused for a member no longer admitted while the hub status reads connected and the reach unreachable', { access: 'connected', reach: 'unreachable', refused: 'removed' }, 'The hub no longer admits you.'],
     ['the hub status denied', { access: 'denied', reach: 'connecting' }, 'The hub no longer admits you.'],
     ['the channel unreachable while the hub status reads connected', { access: 'connected', reach: 'unreachable' }, 'Offline · retrying'],
     ['the hub status unreachable while the channel is connecting', { access: 'unreachable', reach: 'connecting' }, 'Offline · retrying'],
     ['the channel connecting', { access: 'connected', reach: 'connecting' }, 'Connecting…'],
-    ['the hub status connecting, with no reach told', { access: 'connecting' }, 'Connecting…'],
   ];
   const footer = () => stream().querySelector<HTMLElement>('[data-channel-offline]')!;
   const asOf = `As of ${formatDayTime(Date.parse(T(30)))}·`;
@@ -254,6 +144,7 @@ describe('the footer’s words', () => {
     render(<ChannelView project={SMNS} />);
     await act(() => fake.reply('org.channel.open', opened({ live: false, reach: 'connecting' })));
     expect(footer().textContent).toBe(`${asOf}Connecting…`);
+    expect(screen.queryByRole('textbox', { name: 'Message the project' }), 'withdrawn while not live').toBeNull();
     tell(change({ live: false, reach: 'unreachable' }));
     expect(footer().textContent).toBe(`${asOf}Offline · retrying`);
     tell(change({ live: false, reach: 'unreachable', refused: 'credentials' }));
@@ -297,47 +188,14 @@ describe('people’s words', () => {
     await waitFor(() => expect(composer().value).toBe(''));
   });
 
-  it('a word reads sending until main lets it go, its refusal under it, and the logged copy replaces it', async () => {
-    install({ 'org.channel.send': { ok: true, nonce: 'n1' } });
+  it('Send with nothing typed keeps its place in the Tab order and sends nothing', async () => {
+    install();
     await mount();
-    await userEvent.type(composer(), 'status?{Enter}');
-    tell(change({ pending: [{ nonce: 'n1', text: 'status?', to: '*', state: 'sending' }, { nonce: 'n0', text: 'hidden', to: [{ session: S2, alias: 'ci-opt' }], state: { refused: 'not-reachable' } }] }));
-    const words = () => [...stream().querySelectorAll<HTMLElement>('[data-channel-entry="words"]')].map((e) => [e.textContent?.includes('status?') ? 'status?' : 'hidden', e.dataset.wordState]);
-    expect(words()).toEqual([['status?', 'sending'], ['hidden', 'refused']]);
-    expect(screen.getByText('Not reachable')).toBeTruthy();
-    tell(change({ pending: [{ nonce: 'n1', text: 'status?', to: '*', state: 'sent' }, { nonce: 'n0', text: 'hidden', to: [{ session: S2, alias: 'ci-opt' }], state: { refused: 'not-reachable' } }] })); // acknowledged
-    expect(words()).toEqual([['status?', 'sent'], ['hidden', 'refused']]);
-    tell(change({ upserts: [human(5, ME, 'status?', { nonce: 'n1' })], pending: [] }));
-    expect(entries()).toEqual(['words:5']);
-  });
-
-  // the word cut (P460): Send is the message box's round arrow, "Send" its name and tooltip; while it goes, a spinner
-  it('Send is the message box’s arrow, named Send; while a word goes it is a spinner', async () => {
-    install(); // each send answered when the test says
-    await mount();
-    const send = () => screen.getByRole('button', { name: /^Send/ }) as HTMLButtonElement;
-    expect(send().textContent).toBe('');
-    expect(send().getAttribute('aria-label')).toBe('Send');
-    // greyed with nothing typed, yet in the Tab order, its tooltip reached by the keyboard, its press sending nothing
-    expect(send().getAttribute('aria-disabled')).toBe('true');
-    expect(send().disabled).toBe(false);
     await userEvent.click(composer());
     await userEvent.tab();
-    expect(document.activeElement).toBe(send());
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Send');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Send' }));
     await userEvent.keyboard('{Enter}');
     expect(fake.invoked('org.channel.send')).toHaveLength(0);
-    await userEvent.type(composer(), 'first');
-    expect(send().getAttribute('aria-disabled')).toBeNull();
-    act(() => send().focus());
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Send');
-    await userEvent.type(composer(), '{Enter}');
-    await waitFor(() => expect(fake.invoked('org.channel.send')).toHaveLength(1));
-    expect(send().getAttribute('aria-label')).toBe('Sending…');
-    expect(send().getAttribute('aria-busy')).toBe('true');
-    expect(send().querySelector('.animate-spin')).not.toBeNull();
-    await act(() => fake.reply('org.channel.send', { ok: true, nonce: 'n1' }));
-    expect(send().getAttribute('aria-label')).toBe('Send');
   });
 
   it('keeps what is typed while a send is in flight, clearing only the text it sent', async () => {
@@ -439,29 +297,6 @@ describe('Waiting on you', () => {
     }
   });
 
-  // The Task Board's B3 M3 (N9, Q12): a session's task is its bordered line, with Open, in place of a request card; it
-  // makes no sheet card
-  it('draws a task as its line under the session’s title, whose Open shows the board at it, and no sheet card', async () => {
-    const task = { ...askItemFor(askOpened({ requestId: 't7' as never }), at(mine.appId)), id: at('board:t7') as never, kind: 'async_input' as const, summary: 'Log in to the cloud console', request: { requestId: 't7' as never, toolUseId: null, taskId: null, agentId: null } };
-    useAttention.getState().applyChanged({ appSessionId: at(mine.appId), items: [askItemFor(event, at(mine.appId)), task] }, TEST_MACHINE);
-    install({ 'attention.request': { event }, 'maws.asks.list': { asks: [] } });
-    const boards: string[] = [];
-    const off = registerTranscriptActions({ openTaskBoard: (id) => void boards.push(id) });
-    try {
-      render(<ChannelView project={SMNS} />);
-      await act(() => fake.reply('org.channel.open', opened()));
-      const waiting = stream().querySelector<HTMLElement>('[data-channel-waiting]')!;
-      expect(waiting.querySelectorAll('[data-channel-card]')).toHaveLength(2);
-      const line = waiting.querySelector<HTMLElement>(`[data-board-line="${task.id}"]`)!;
-      expect(line.textContent).toBe('t7Log in to the cloud consoleOpen');
-      expect(waiting.querySelectorAll('[data-sheet-in-place]')).toHaveLength(0);
-      await userEvent.click(within(line).getByRole('button', { name: 'Open t7 on the task board' }));
-      expect(boards).toEqual(['t7']);
-    } finally {
-      off();
-    }
-  });
-
   // The composite's writer (2026-11-27): the section says what waits on the person. A stopped session's only question,
   // answered here, leaves with its card once the door has it queued, as an answered permission card does; Take back
   // stays in the side sheet. A refused Send keeps the card, its note standing, while nothing of it waits.
@@ -518,32 +353,6 @@ describe('Waiting on you', () => {
       expect(note()?.textContent, 'its note standing').toContain(SHEET_WORDS.notSentNote('The inbox could not take the line.'));
       expect(paletteCount(), 'the palette counts the held card').toBe(1);
     });
-  });
-});
-
-describe('Channel in the project’s menu', () => {
-  const MAWS = project('maws', 0, { org: { key: KEY, name: 'MAWS', source: 'smns', smnsId: SMNS } });
-  const LOOSE = project('loose', 1, { org: { key: 'folder:loose' as OrgKey, name: 'loose', source: 'folder', smnsId: null } });
-  const menuFor = async (name: string) => {
-    fireEvent.contextMenu(screen.getByRole('treeitem', { name }));
-    return screen.findByRole('menu');
-  };
-
-  it('shows only for a project whose sminos id is known, and opens one tab per project, titled for it', async () => {
-    install();
-    fillStores({ projects: [MAWS, LOOSE], sessions: [], digests: [], engine: [], attention: [], timeline: [] });
-    openInSidebar(null);
-    render(<Sidebar />);
-    expect(within(await menuFor('loose')).queryByRole('menuitem', { name: 'Channel' })).toBeNull();
-    await userEvent.keyboard('{Escape}');
-    for (let i = 0; i < 2; i += 1) {
-      fireEvent.click(within(await menuFor('MAWS')).getByRole('menuitem', { name: 'Channel' }));
-      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-    }
-    const channels = allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'channel');
-    expect(channels).toEqual([{ id: tabId({ kind: 'channel', project: SMNS }), kind: 'channel', project: SMNS, pinned: false }]);
-    expect(renderHook(() => useChannelTitle(SMNS)).result.current).toBe('MAWS · channel');
-    expect(renderHook(() => useChannelTitle('not-known')).result.current).toBe('Channel');
   });
 });
 

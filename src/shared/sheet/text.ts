@@ -38,3 +38,11 @@ export const hasLoneSurrogate = (text: string): boolean => LONE_SURROGATE.test(t
 
 /** A string with each lone surrogate written as U+FFFD, as `sminos sheet show` prints one. */
 export const wellFormed = (text: string): string => (hasLoneSurrogate(text) ? text.replace(LONE_SURROGATES, '�') : text);
+
+/** Every string of a value, keys included, as `wellFormed` writes it (the README's "A reader never fails on a record's strings"). */
+export function printable<T>(value: T): T {
+  if (typeof value === 'string') return wellFormed(value) as T;
+  if (Array.isArray(value)) return value.map(printable) as T;
+  if (typeof value === 'object' && value !== null) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [wellFormed(key), printable(inner)])) as T;
+  return value;
+}

@@ -22,8 +22,7 @@ import type { EventPayload, ProjectRecord, SessionDigest } from '@shared/ipc/sch
 import type { OrgMember, OrgProjects, OrgRows, RemoteRow } from '@shared/ipc/schema/org';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import type { NeedsYouRow } from '../attention/derive';
-import { issuedAt, lastActivity, orderProjects, seenActivity, seenAt, sortSessions, type ListDigest, type SidebarSort, type StreamingDigestField } from '../overview/derive';
+import { issuedAt, lastActivity, orderProjects, seenActivity, seenAt, type ListDigest, type StreamingDigestField } from '../overview/derive';
 import { EMPTY_REGISTRY, registryRecords } from './registry';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
 import { sameValue } from './same'; // perf-under-load M7
@@ -536,33 +535,6 @@ export function selectHiddenProjects(state: SessionsState): ProjectRecord[] {
 // turns its stream delivered here), for its row's age; undefined with neither.
 export const selectSeenAt = (state: Pick<SessionsState, 'listed' | 'turnsSeen'>, appSessionId: AppSessionId): number | undefined =>
   seenAt(state.listed.get(appSessionId), state.turnsSeen.get(appSessionId));
-
-const sessionsOfMemo = new Map<string, ReturnType<typeof memo<number, SessionRecord[]>>>();
-export function selectSessionsOf(state: SessionsState, projectId: ProjectId | null): SessionRecord[] {
-  const key = projectId ?? '\u0000none';
-  let m = sessionsOfMemo.get(key);
-  if (!m) sessionsOfMemo.set(key, (m = memo<number, SessionRecord[]>()));
-  return m(
-    state.records,
-    state.recordsVersion,
-    () => [...state.records.values()].filter((r) => !r.archived && r.projectId === projectId),
-    (a, b) => a === b,
-  );
-}
-
-type SortKey = { records: number; digests: number; sort: SidebarSort; rows: NeedsYouRow[]; now: number }; // `rows` comes memoised from selectNeedsYou
-const sortedMemo = new Map<string, ReturnType<typeof memo<SortKey, SessionRecord[]>>>();
-export function selectSortedSessions(state: SessionsState, projectId: ProjectId | null, sort: SidebarSort, rows: NeedsYouRow[], now: number): SessionRecord[] {
-  const id = projectId ?? '\u0000none';
-  let m = sortedMemo.get(id);
-  if (!m) sortedMemo.set(id, (m = memo<SortKey, SessionRecord[]>()));
-  return m(
-    state.records,
-    { records: state.recordsVersion, digests: state.digestsVersion, sort, rows, now },
-    () => sortSessions(selectSessionsOf(state, projectId), sort, { digests: state.digests, rows, now }),
-    (a, b) => a.records === b.records && a.digests === b.digests && a.sort === b.sort && a.rows === b.rows && a.now === b.now,
-  );
-}
 
 // ---- perf-under-load M7 (board 951; the spec's Design §6, "The quiet shell"): the list's projections -------------------
 //

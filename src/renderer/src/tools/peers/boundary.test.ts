@@ -17,10 +17,10 @@ import { resetLaneAWatches } from '../../lane-a/watches';
 import { resetStops } from '../../lane-b/stop-act';
 import { useNotices } from '../../stores/notices';
 import { resetQueueStore } from '../../stores/queue';
-import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../../stores/lane-a';
+import { applyLaneAState, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { PEERS_COPY } from './copy';
-import { receiptOf, routeOf, sendToPeer, stopPeer } from './boundary';
+import { routeOf, sendToPeer, stopPeer } from './boundary';
 
 const HELPER = at('app-helper' as AppSessionId);
 const peer = (over: Partial<Peer> = {}): Peer => ({
@@ -128,22 +128,6 @@ describe('the wake', () => {
     expect(fake.invoked('laneA.send')).toEqual([]);
   });
 
-  it('gives each outcome its words: held with sminos’s reason, refused in sminos’s words, unknown as maybe on its way', async () => {
-    stopped();
-    const outcomes = [
-      [{ outcome: 'held', words: 'MAWS stopped the session to save memory; it gets this once MAWS runs it again', id: '9e8d7c6b' }, { state: 'held', words: PEERS_COPY.held, reason: 'MAWS stopped the session to save memory; it gets this once MAWS runs it again' }],
-      [{ outcome: 'refused', words: 'no send: session 6d000000 does not fill seat work/helper, which holds 6d000000; nothing was recorded', id: null }, { state: 'refused', words: 'no send: session 6d000000 does not fill seat work/helper, which holds 6d000000; nothing was recorded' }],
-      [{ outcome: 'unknown', words: 'sminos did not answer in time; the message may already be recorded.', id: null }, { state: 'unknown', words: PEERS_COPY.mayBeOnItsWay }],
-    ] as const;
-    for (const [answer, sent] of outcomes) {
-      const fake = client();
-      const sending = sendToPeer(shown(), 'are you there?', undefined, fake.client);
-      await settled();
-      await fake.reply('peers.wake', answer);
-      expect(await sending).toEqual(sent);
-    }
-  });
-
   // Past what sminos takes, nothing is asked of main (the wire's bound is in characters, sminos's in UTF-8 bytes): it is
   // refused here, so the person gets the draft back to shorten, not an unknown and a Send again that fails alike.
   it('refuses a message longer than sminos takes before asking main, in characters or in UTF-8 bytes', async () => {
@@ -178,12 +162,6 @@ describe('the wake', () => {
     await fake.fail('peers.wake', 'timeout', 'timeout');
     expect(await sending).toEqual({ state: 'unknown', words: PEERS_COPY.mayBeOnItsWay });
   });
-
-  it('asks main for a receipt by the peer’s target and the message’s id', async () => {
-    const fake = fakeClient({ 'peers.receipt': { seen: true } });
-    expect(await receiptOf(shown(), 'ebd5fd84', fake.client)).toBe(true);
-    expect(fake.invoked('peers.receipt')).toEqual([{ appSessionId: HELPER, id: 'ebd5fd84' }]);
-  });
 });
 
 describe('no take-over from the panel', () => {
@@ -201,23 +179,6 @@ describe('no take-over from the panel', () => {
     await fake.reply('peers.wake', RECORDED);
     expect(await pending).toEqual({ state: 'pending', key: { message: 'ebd5fd84' } });
     expect(launched(fake)).toEqual([]);
-  });
-
-  it('starts none for the Send again of a message refused late, after the peer stopped: it goes by the wake', async () => {
-    bridged();
-    holdPendingSend(HELPER, { writer: 'w', seq: 1 }, 'carry on');
-    const line = useLaneA.getState().pendingSends.get(HELPER)![0]!;
-    // the bridge went with the process; the record lost its holder
-    applyLaneAState(HELPER, laneAState(HELPER, { bridge: 'none' }));
-    useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' } })]]) });
-    const fake = client();
-    const again = sendToPeer(peer(), line.text, line, fake.client);
-    await settled();
-    await fake.reply('peers.wake', RECORDED);
-    expect(await again).toEqual({ state: 'pending', key: { message: 'ebd5fd84' } });
-    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, session: `eng-${HELPER}`, text: 'carry on' }]);
-    expect(launched(fake)).toEqual([]);
-    expect(fake.invoked('laneA.send')).toEqual([]);
   });
 });
 

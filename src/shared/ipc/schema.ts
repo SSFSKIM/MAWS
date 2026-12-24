@@ -1,8 +1,8 @@
 // X2 IPC schema, canonical file (charter §13 X2; C1 execution document, Interfaces "X2 — IPC schema").
 // The registries are composed from one module per namespace under `schema/` (charter §12 C1 *IPC registry
 // composition*); this file merges them and is the only module anyone imports. A child adds entries to its own
-// namespace module, never here. `schema.test.ts` pins that every module's keys carry its namespace and that the merged
-// registries lose no key to a duplicate, which the spread below would otherwise overwrite without a word.
+// namespace module, never here. Each module's `satisfies` holds its keys to its namespace, so the merge below loses
+// none to a duplicate; `schema.test.ts` pins each namespace's name lists to its module's keys.
 import type * as z from 'zod';
 import type { IpcError } from './errors';
 import type { BridgedCommandName, BridgedEventName, MainOnlyCommandName, MainOnlyEventName } from './names';

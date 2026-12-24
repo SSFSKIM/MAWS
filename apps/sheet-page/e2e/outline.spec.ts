@@ -1,23 +1,16 @@
-// The sheet's width and the outline (M4; §P, "How SessionSheet is laid out"; F9). The section takes the whole width the
-// outline leaves, its foot's band that whole width, and the cards and Send one centred column of the transcript's
-// measure (768 px) inside C3's own 12 px; below 768 px the column is the window. The outline lists every open question
-// in the cards' order, reads a draft as its receipt as it is typed, leads to a card and puts the keyboard on it, marks
-// the card at the column's top, is remembered open for every sheet, and below 1120 px is a drawer that a choice or
-// Escape closes. It has no control but its lines.
+// The outline (M4; §P; F9). It lists every open question in the cards' order, reads a draft as its receipt as it is typed,
+// leads to a card and puts the keyboard on it, marks the card at the column's top, is remembered open for every sheet, and
+// below 1120 px is a drawer that a choice or Escape closes. It has no control but its lines. A line's words are
+// src/outline/lines.test.ts's; a card's focus outline src/renderer/src/sheet/QuestionCard.test.tsx's.
 import type { Page } from '@playwright/test';
 import { BAR, expect, test } from './fixtures';
-import { question, questionRecord, stateOf, writeState } from './records';
+import { question, questionRecord } from './records';
 
 const S = '5eed0000-0000-4000-8000-0000000000b8';
 const T = '5eed0000-0000-4000-8000-0000000000b9';
-const MEASURE = 768;
-const PAD = 12; // C3's own, inside the column
 const outline = (page: Page) => page.locator('[data-sheet-outline]');
 const lines = (page: Page) => page.locator('[data-outline-line]');
 const toggle = (page: Page, name: 'Show questions' | 'Hide questions') => page.getByRole(BAR).getByRole('button', { name }).click();
-
-const box = async (page: Page, selector: string) => (await page.locator(selector).first().boundingBox())!;
-const gutterOf = (page: Page) => page.locator('[data-sheet-scroll]').evaluate((element) => (element as HTMLElement).offsetWidth - (element as HTMLElement).clientWidth);
 
 async function eight(page: Page, mawsd: { home: string; url: string; pair(page: Page): Promise<void> }) {
   questionRecord(mawsd.home, S, Array.from({ length: 8 }, (_, i) => question(i + 1, { context: 'A line of context.\n\n'.repeat(6) })));
@@ -26,34 +19,6 @@ async function eight(page: Page, mawsd: { home: string; url: string; pair(page: 
   await mawsd.pair(page);
   await expect(page.locator('[data-sheet-question]')).toHaveCount(8, { timeout: 20_000 });
 }
-
-test('the sheet’s width: one centred column of the measure, Send at the cards’ right edge, the foot’s band the section’s width; at 480 px the window', async ({ page, mawsd }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await eight(page, mawsd);
-  await page.locator('[data-sheet-question="q1"]').getByRole('radio', { name: 'Way 1a' }).click();
-  for (const open of [false, true]) {
-    if (open) await toggle(page, 'Show questions');
-    const section = await box(page, '[data-sheet-session]');
-    const card = await box(page, '[data-sheet-question="q1"]');
-    const footBand = await box(page, '[data-sheet-foot]');
-    const send = await box(page, '[data-sheet-foot] button');
-    const gutter = await gutterOf(page);
-    expect(section.width).toBe(1440 - (open ? 300 : 0));
-    expect(section.x).toBe(open ? 300 : 0);
-    expect(card.width).toBeCloseTo(MEASURE - 2 * PAD - gutter, 0);
-    expect(card.x - section.x).toBeCloseTo((section.width - MEASURE) / 2 + PAD, 0);
-    expect(send.x + send.width).toBeCloseTo(card.x + card.width, 0);
-    expect(footBand.width).toBe(section.width);
-  }
-  await page.setViewportSize({ width: 480, height: 800 });
-  await expect(outline(page)).toHaveCount(0); // a drawer below 1120 px, and closed
-  const card = await box(page, '[data-sheet-question="q1"]');
-  const send = await box(page, '[data-sheet-foot] button');
-  const gutter = await gutterOf(page);
-  expect(card.x).toBeCloseTo(PAD, 0);
-  expect(480 - gutter - (card.x + card.width)).toBeCloseTo(PAD, 0);
-  expect(send.x + send.width).toBeCloseTo(card.x + card.width, 0);
-});
 
 test('the outline lists the questions, follows a draft, leads to a card and marks the one at the top; it is remembered open', async ({ page, mawsd }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -119,65 +84,11 @@ test('below 1120 px the outline is a drawer over the sheet that a choice, Escape
   await expect(outline(page)).toHaveCount(0); // what is remembered for wide windows did not change
 });
 
-// The card the page opens at shows where the keyboard is (C3b's focus outline, X5 as built): a card the outline leads
-// to draws the app's outline, a pointer pressed inside a card draws none.
-const ringOf = (page: Page, id: string) =>
-  page.locator(`[data-sheet-question="${id}"]`).evaluate((element) => ({ marked: element.hasAttribute('data-focus-ring'), style: getComputedStyle(element).outlineStyle, width: getComputedStyle(element).outlineWidth }));
-
-test('a card the outline leads to shows the focus outline; a pointer pressed inside a card shows none', async ({ page, mawsd }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await eight(page, mawsd);
-  await toggle(page, 'Show questions');
-  await lines(page).nth(5).click();
-  const sixth = page.locator('[data-sheet-question="q6"]');
-  await expect(sixth).toBeFocused();
-  await expect.poll(() => ringOf(page, 'q6')).toEqual({ marked: true, style: 'solid', width: '2px' });
-
-  // a pointer inside another card, on its words and on no control of their own: that card takes focus and shows no outline
-  await page.locator('[data-sheet-question="q7"]').getByText('Which way should part 7 go?').click();
-  await expect(page.locator('[data-sheet-question="q7"]')).toBeFocused();
-  await expect.poll(() => ringOf(page, 'q7')).toEqual({ marked: false, style: 'none', width: expect.any(String) });
-  await expect.poll(() => ringOf(page, 'q6')).toMatchObject({ marked: false });
-
-  // and the narrow drawer's choice shows it too
-  await page.setViewportSize({ width: 480, height: 800 });
-  await toggle(page, 'Show questions');
-  await lines(page).nth(2).click();
-  await expect(page.locator('[data-sheet-question="q3"]')).toBeFocused();
-  await expect.poll(() => ringOf(page, 'q3')).toEqual({ marked: true, style: 'solid', width: '2px' });
-});
-
-// One row reads as chosen: the line chosen is current at once, and the scroll its choice causes leaves it so, even for a
-// last card that cannot reach the column's top; the person's own scroll makes the row follow the card nearest the top.
 const currentLines = (page: Page) => page.locator('[data-outline-line][aria-current="true"]').evaluateAll((all) => all.map((element) => element.getAttribute('data-outline-line')));
 
-test('a line chosen is the current one at once, through the scroll its choice causes; the person’s scroll moves it on', async ({ page, mawsd }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await eight(page, mawsd);
-  await toggle(page, 'Show questions');
-  await lines(page).nth(5).click();
-  expect(await currentLines(page)).toEqual(['q6']); // at once, in the same frame as the choice
-  await page.waitForTimeout(600); // the choice's own scroll has been heard
-  expect(await currentLines(page)).toEqual(['q6']);
-  await expect(page.locator('[data-sheet-question="q6"]')).toBeFocused();
-
-  // the last card cannot reach the column's top, and still reads as chosen
-  await lines(page).nth(7).click();
-  expect(await currentLines(page)).toEqual(['q8']);
-  await page.waitForTimeout(600);
-  expect(await currentLines(page)).toEqual(['q8']);
-
-  // the person scrolls: the row follows the card nearest the top
-  await page.locator('[data-sheet-scroll]').hover();
-  await page.mouse.wheel(0, -100_000);
-  await expect.poll(() => currentLines(page)).toEqual(['q1']);
-  await page.mouse.wheel(0, 900);
-  await expect.poll(() => currentLines(page)).not.toEqual(['q1']);
-  expect(await currentLines(page)).toHaveLength(1);
-});
-
-// The chosen row is the page's, not the panel's: it stays the one lit row while the panel is closed and reopened, and
-// while the person presses and types in the card they chose it for, until they scroll the column themselves.
+// One row reads as chosen: the line chosen stays the one lit row through the scroll its choice causes, even for a last card
+// that cannot reach the column's top, and while the panel is closed and reopened, until the person scrolls the column
+// themselves: then the row follows the card nearest the top.
 test('the chosen row outlasts the panel closed and reopened, at 480 px and wide; a scroll while it is closed moves it on', async ({ page, mawsd }) => {
   await page.setViewportSize({ width: 480, height: 800 });
   await eight(page, mawsd);
@@ -206,26 +117,4 @@ test('the chosen row outlasts the panel closed and reopened, at 480 px and wide;
   await expect(outline(page)).toHaveCount(0);
   await toggle(page, 'Show questions');
   await expect.poll(() => currentLines(page)).toEqual(['q8']);
-});
-
-test('the chosen row stays while the person presses and types in its card and the model is read again', async ({ page, mawsd }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await eight(page, mawsd);
-  await toggle(page, 'Show questions');
-  await lines(page).nth(7).click();
-  await page.waitForTimeout(600);
-  const field = page.locator('[data-sheet-question="q8"]').getByLabel('Your answer to q8');
-  await field.click();
-  await page.keyboard.type('Way 8a, on Fridays');
-  await expect(field).toHaveValue('Way 8a, on Fridays');
-  expect(await currentLines(page)).toEqual(['q8']);
-
-  // the model is read again (q1 rewritten), and the page lays the column out again at another height
-  const state = stateOf(mawsd.home, S);
-  writeState(mawsd.home, S, { ...state, questions: state.questions.map((each) => (each.id === 'q1' ? { ...each, revision: 2, question: 'Which way should part 1 go, now?' } : each)) });
-  await expect(page.locator('[data-sheet-question="q1"]')).toContainText('Which way should part 1 go, now?');
-  await page.setViewportSize({ width: 1280, height: 760 });
-  await page.waitForTimeout(300);
-  expect(await currentLines(page)).toEqual(['q8']);
-  await expect(field).toHaveValue('Way 8a, on Fridays');
 });

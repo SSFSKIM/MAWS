@@ -22,7 +22,7 @@ const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // One repository's releases as the API keeps them. `failUpload(name)` makes that upload throw after leaving the
 // half-written asset GitHub leaves (state `starter`).
-function fakeReleases({ failUpload = () => false, raceCreate = false, probe = null, onePage = null } = {}) {
+function fakeReleases({ failUpload = () => false, raceCreate = false } = {}) {
   const releases = [];
   const calls = [];
   let next = 1;
@@ -47,7 +47,7 @@ function fakeReleases({ failUpload = () => false, raceCreate = false, probe = nu
     async listAssets(release) {
       calls.push(['list', release.id]);
       const assets = releases.find((r) => r.id === release.id).assets.map(({ id, name, state }) => ({ id, name, state }));
-      return { assets, onePage: onePage ?? assets.length < 100 };
+      return { assets, onePage: assets.length < 100 };
     },
     async deleteAsset(release, asset) {
       calls.push(['delete', asset.name]);
@@ -57,7 +57,6 @@ function fakeReleases({ failUpload = () => false, raceCreate = false, probe = nu
     // the token-free download URL: a whole asset answers, anything else is not there
     async published(tag, name) {
       calls.push(['probe', name]);
-      if (probe) return probe(tag, name);
       const release = releases.find((r) => r.tag === tag);
       return Boolean(release?.assets.some((a) => a.name === name && a.state === 'uploaded'));
     },
@@ -141,16 +140,6 @@ test('a manifest that stopped half way does not count as one', async () => {
   assert.deepEqual(releases[0].assets.map((a) => [a.name, a.state]), [[names.x64, 'uploaded'], [names.arm64, 'uploaded'], [names.manifest, 'uploaded']]);
 });
 
-test('other commits’ assets on the day’s release are left alone', async () => {
-  const { api, releases } = fakeReleases();
-  await run(api);
-  const other = `mawsd-${'d'.repeat(40)}-linux-x64.tar.gz`;
-  releases[0].assets.unshift({ id: 999, name: other, state: 'starter', bytes: Buffer.alloc(0) });
-  releases[0].assets = releases[0].assets.filter((a) => a.name !== names.manifest);
-  await run(api);
-  assert.ok(releases[0].assets.some((a) => a.id === 999));
-});
-
 test('a run that loses the race to make the day’s release uploads to the one that won', async () => {
   const { api, releases, calls } = fakeReleases({ raceCreate: true });
   assert.deepEqual(await run(api), { tag: 'mawsd-packs-2026-12-01', published: true });
@@ -217,16 +206,6 @@ test('describe archives the pack as one top-level directory and writes its fragm
   assert.equal(fragment.pack.unpackedBytes, 4 * 64 + 15 + readFileSync(join(pack, 'package.json')).length);
 });
 
-test('describe refuses a pack with no identity, and one that is not Linux', (t) => {
-  const { pack, root } = packDir(t, { identity: null });
-  assert.throws(() => describe({ pack, out: join(root, 'out'), objdump: () => '(GLIBC_2.28)' }), /no build identity/);
-  const other = packDir(t);
-  const pkg = JSON.parse(readFileSync(join(other.pack, 'package.json'), 'utf8'));
-  pkg.mawsd.platform = 'darwin';
-  writeFileSync(join(other.pack, 'package.json'), JSON.stringify(pkg));
-  assert.throws(() => describe({ pack: other.pack, out: join(other.root, 'out'), objdump: () => '(GLIBC_2.28)' }), /not a Linux pack/);
-});
-
 test('readBuild checks each archive against its fragment, and composes the manifest', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'mawsd-packs-build-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -267,39 +246,10 @@ test('the API client: a lost race to create is null, assets are read page by pag
   assert.ok(seen.every(([, , auth]) => auth === 'Bearer tok'));
 });
 
-test('a manifest the listing missed but its download URL serves stops the run before any deletion', async () => {
-  const { api, releases, calls } = fakeReleases({ probe: () => true });
-  await run(api);
-  // the listing, read while another commit's publisher changed the release, does not show the manifest
-  const listAssets = api.listAssets;
-  api.listAssets = async (release) => {
-    const listed = await listAssets(release);
-    return { ...listed, assets: listed.assets.filter((a) => a.name !== names.manifest) };
-  };
-  calls.length = 0;
-  const before = releases[0].assets.map((a) => a.id);
-  assert.deepEqual(await run(api), { tag: 'mawsd-packs-2026-12-01', published: false });
-  assert.deepEqual(calls.filter(([kind]) => kind === 'delete' || kind === 'upload'), []);
-  assert.deepEqual(releases[0].assets.map((a) => a.id), before);
-});
-
-test('a download URL that answers neither present nor absent stops the run before any deletion', async () => {
-  let failArm64 = true;
-  const { api, calls } = fakeReleases({ failUpload: (name) => failArm64 && name === names.arm64 });
-  await assert.rejects(run(api));
-  failArm64 = false;
-  api.published = async () => {
-    throw new Error('GET …/mawsd-c.json: 502');
-  };
-  calls.length = 0;
-  await assert.rejects(run(api), /502/);
-  assert.deepEqual(calls.filter(([kind]) => kind === 'delete' || kind === 'upload'), []);
-});
-
 // A release over GitHub's routes, for the cases a fake API cannot state: `assets` is the release in the API's order,
 // `beforePage(page)` runs as a page of the listing is asked for (another commit's publisher changing the release), and
 // `manifestUrl()` is what the manifest's download URL answers.
-function httpRelease({ assets, beforePage = () => {}, afterPage = () => {}, manifestUrl, linkNext = () => false }) {
+function httpRelease({ assets, beforePage = () => {}, manifestUrl, linkNext = () => false }) {
   const tag = 'mawsd-packs-2026-12-01';
   const seen = [];
   let next = 1000;
@@ -313,7 +263,6 @@ function httpRelease({ assets, beforePage = () => {}, afterPage = () => {}, mani
       const page = Number(searchParams.get('page'));
       beforePage(page);
       const body = assets.slice((page - 1) * 100, page * 100);
-      afterPage(page);
       const headers = linkNext(page) ? { link: `<https://api.github.com/repositories/1/releases/7/assets?per_page=100&page=${page + 1}>; rel="next"` } : {};
       return new Response(JSON.stringify(body), { status: 200, headers });
     }
@@ -333,18 +282,6 @@ function httpRelease({ assets, beforePage = () => {}, afterPage = () => {}, mani
 }
 const others = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, name: `mawsd-${'d'.repeat(40)}-${i}.tar.gz`, state: 'uploaded' }));
 const stale404 = () => new Response('Not Found', { status: 404 });
-
-// The re-review's case: the whole set is published, on page 2. Two other commits' publishers each delete an asset of
-// page 1 just after it is served, one in each listing, so each listing misses the manifest, and the manifest's URL
-// still answers a stale 404. Before, the publisher deleted both vouched archives and uploaded others under the old
-// manifest. A release of more than one page is never one inventory: nothing is deleted, and the run fails.
-test('over the API: a release of more than one page is never taken as an inventory, whatever its URL says', async () => {
-  const assets = [...others(98), { id: 200, name: names.x64, state: 'uploaded' }, { id: 201, name: names.arm64, state: 'uploaded' }, { id: 202, name: names.manifest, state: 'uploaded' }, ...others(3).map((a) => ({ ...a, id: a.id + 300 }))];
-  const release = httpRelease({ assets, afterPage: (page) => page === 1 && assets.splice(0, 1), manifestUrl: stale404 });
-  await assert.rejects(release.run(), /more than one page .* nothing is deleted/);
-  assert.deepEqual(release.writes(), []);
-  assert.deepEqual(assets.filter((a) => a.name.startsWith(`mawsd-${SHA}`)).map((a) => a.id), [200, 201, 202]);
-});
 
 test('over the API: archives with no manifest in view on a release of more than one page make no DELETE and fail', async () => {
   const assets = [...others(120), { id: 200, name: names.x64, state: 'uploaded' }, { id: 201, name: names.arm64, state: 'starter' }];

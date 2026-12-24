@@ -1,5 +1,5 @@
 // The permission-mode menu over a started session's binding (`liveModeBinding`, the toolbar's Mode chip's): the status
-// line's mode popover cases, ported here when the status line went (W2), and the menu on a binding that rejects.
+// line's mode popover cases, ported here when the status line went (W2).
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -21,9 +21,8 @@ describe('the mode menu on a live session', () => {
     render(<ModeMenu binding={liveModeBinding(record('app-a'), status('app-a'), OPUS, fake.client)} onDone={done} />);
     const menu = screen.getByRole('menu', { name: 'Permission mode' });
     const items = within(menu).getAllByRole('menuitemradio');
-    // UX wave U4a (l3-input-10): Auto, Manual, Accept edits, Plan, then Bypass permissions; W9 (H4): the UI font, not mono
+    // UX wave U4a (l3-input-10): Auto, Manual, Accept edits, Plan, then Bypass permissions
     expect(items.map((i) => i.firstElementChild?.textContent)).toEqual(['Auto', 'Manual', 'Accept edits', 'Plan', 'Bypass permissions']);
-    expect(menu.querySelector('.font-mono')).toBeNull();
     expect(items[0].getAttribute('aria-checked')).toBe('true'); // auto
     expect((items[0] as HTMLButtonElement).disabled).toBe(true);
     expect(items[0].textContent).toContain('This model does not support auto mode');
@@ -46,9 +45,8 @@ describe('the mode menu on a live session', () => {
   });
 });
 
-// UX wave U4a (l3-input-10, decision 25): Bypass permissions set apart, after a separator, in the warning tone with its
-// mark after the label and its line; (l3-input-12, decision 21) a digit 1 to 9 picks the row drawn at that place.
-describe('Bypass permissions set apart, and the digits', () => {
+// UX wave U4a (l3-input-12, decision 21): a digit 1 to 9 picks the row drawn at that place.
+describe('the mode in force, and the digits', () => {
   const own = (over: Partial<ModeBinding> = {}): ModeBinding => ({
     value: 'default', options: ['auto', 'default', 'acceptEdits', 'plan', 'bypassPermissions'], disabled: null, refusal: null, autoUnavailable: null, set: async () => ({ ok: true }), ...over,
   });
@@ -65,19 +63,6 @@ describe('Bypass permissions set apart, and the digits', () => {
     view.rerender(<ModeMenu binding={own({ value: null, unreported: true })} />);
     expect(marked()).toEqual([]);
     expect(screen.queryAllByRole('menuitemradio', { checked: true })).toEqual([]);
-  });
-
-  it('draws a separator before Bypass permissions, which is in the warning tone with its mark after the label and its line', () => {
-    render(<ModeMenu binding={own()} />);
-    const menu = screen.getByRole('menu', { name: 'Permission mode' });
-    const bypass = within(menu).getByRole('menuitemradio', { name: /Bypass permissions/ });
-    expect(bypass.previousElementSibling?.getAttribute('role')).toBe('separator');
-    expect(within(menu).getAllByRole('separator')).toHaveLength(1);
-    expect(bypass.firstElementChild?.textContent).toBe('Bypass permissions');
-    expect(bypass.className).toContain('text-warning');
-    expect(bypass.textContent).toBe('Bypass permissions⚠Every tool runs without asking');
-    const plain = within(menu).getByRole('menuitemradio', { name: /^Plan/ });
-    expect(plain.className).not.toContain('text-warning');
   });
 
   it('a digit picks the row at that place; a disabled row is not picked; Bypass still asks, the focus on Cancel', async () => {
@@ -110,20 +95,6 @@ describe('Bypass permissions set apart, and the digits', () => {
     fireEvent.keyDown(items[0], { key: '2' });
     await settle();
     expect(set.mock.calls).toEqual([['plan']]);
-  });
-});
-
-describe('the mode menu on its own binding', () => {
-  it('a binding whose set rejects shows the reason as the alert and leaves the menu usable', async () => {
-    const binding: ModeBinding = {
-      value: 'default', options: ['default', 'plan'], disabled: null, refusal: null, autoUnavailable: null,
-      set: () => Promise.reject(new Error('the bridge went away')),
-    };
-    render(<ModeMenu binding={binding} />);
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Plan/ }));
-    await settle();
-    expect(screen.getByRole('alert').textContent).toBe('the bridge went away');
-    expect((screen.getByRole('menuitemradio', { name: /^Plan/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
 

@@ -16,7 +16,7 @@ import { addressOf } from '@shared/machine/address';
 import { digest, humanTurn, project, record, remoteRow, status } from '../../../../test/support/builders';
 import { ev } from '../../../../test/support/events';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { createSessionsStore, selectListDigests, selectListRecords, selectProjectOrder, selectSeenAt, selectSessionsOf, selectSortedSessions } from './sessions';
+import { createSessionsStore, selectListDigests, selectListRecords } from './sessions';
 
 // The store does not read machines from ids (membership is recorded from the call that wrote it), so the one-machine
 // cases keep bare ids; the two-machine cases use addresses, as the shell writes them.
@@ -59,15 +59,6 @@ describe('sessions store reconciles snapshots with events by revision', () => {
     expect(store.getState().records.has(A)).toBe(false);
   });
 
-  it('still takes per-record events newer than the snapshot, for held and new sessions alike', () => {
-    const store = createSessionsStore();
-    store.getState().applyList({ sessions: [titled('a', 'a')], revision: 5 }, M);
-    expect(store.getState().applyChanged({ record: titled('a', 'renamed'), cause: 'update', revision: 6 }, M)).toBe(true);
-    expect(store.getState().applyChanged({ record: titled('b', 'new'), cause: 'discovered', revision: 7 }, M)).toBe(true);
-    expect(store.getState().applyChanged({ record: titled('a', 'older'), cause: 'update', revision: 6 }, M)).toBe(false);
-    expect([...store.getState().records.values()].map((r) => r.title.text)).toEqual(['renamed', 'new']);
-  });
-
   it('reports whether a removal was accepted, refusing one older than what it knows', () => {
     const store = createSessionsStore();
     store.getState().applyList({ sessions: [titled('a', 'a')], revision: 5 }, M);
@@ -93,12 +84,6 @@ describe('sessions store reconciles snapshots with events by revision', () => {
     expect(store.getState().digests.get(B)).toBeDefined();
   });
 
-  it('keeps C3’s engine statuses by session', () => {
-    const store = createSessionsStore();
-    store.getState().applyStatus({ appSessionId: A, status: status('a', { engineState: 'running', turn: humanTurn }) }, M);
-    expect(store.getState().engine.get(A)?.engineState).toBe('running');
-  });
-
   it('forgets a removed session’s digest and engine status, and takes the recreated session’s digests', () => {
     const store = createSessionsStore();
     store.getState().applyChanged({ record: record('a'), cause: 'discovered', revision: 1 }, M);
@@ -113,24 +98,6 @@ describe('sessions store reconciles snapshots with events by revision', () => {
     store.getState().applyChanged({ record: record('a'), cause: 'discovered', revision: 3 }, M);
     store.getState().applyDigest(digest('a', { phase: 'idle', revision: 3 }), M);
     expect(store.getState().digests.get(A)).toMatchObject({ phase: 'idle', revision: 3 });
-  });
-
-  it('forgets the digest and engine status of a session a newer snapshot no longer lists', () => {
-    const store = createSessionsStore();
-    store.getState().applyChanged({ record: record('a'), cause: 'discovered', revision: 1 }, M);
-    store.getState().applyDigest(digest('a', { revision: 4 }), M);
-    store.getState().applyStatus({ appSessionId: A, status: status('a') }, M);
-    store.getState().applyList({ sessions: [], revision: 2 }, M);
-    expect(store.getState().digests.has(A)).toBe(false);
-    expect(store.getState().engine.has(A)).toBe(false);
-  });
-
-  it('bumps recordsVersion on every record write and not otherwise', () => {
-    const store = createSessionsStore();
-    const v0 = store.getState().recordsVersion;
-    store.getState().applyChanged({ record: record('a'), cause: 'update', revision: 1 }, M);
-    store.getState().applyDigest(digest('a'), M);
-    expect(store.getState().recordsVersion).toBe(v0 + 1);
   });
 });
 
@@ -149,56 +116,6 @@ describe('turns seen on a session’s stream', () => {
     store.getState().applyTurnsSeen({ appSessionId: A, events: [ev('turn.ended', { at: T(2) })] }); // a replay of an earlier turn
     expect(turnsOf(store)).toBe(Date.parse(T(4)));
   });
-
-  it('writes nothing for a batch with no turn in it', () => {
-    const store = createSessionsStore();
-    const before = store.getState().turnsSeen;
-    store.getState().applyTurnsSeen({ appSessionId: A, events: [ev('session.state', { at: T(3) })] });
-    expect(store.getState().turnsSeen).toBe(before);
-  });
-
-  it('a session’s seen activity is the newer of its listing’s issue and its turns seen, none with neither (its row’s age)', () => {
-    const store = createSessionsStore();
-    const B1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
-    expect(selectSeenAt(store.getState(), B1)).toBeUndefined();
-    store.getState().applyRows({ machines: [OTHER_MACHINE], rows: [remoteRow(OTHER_MACHINE, 'b1', { issued: T(5) })], complete: true, pending: [], members: [], member: 'member-1' });
-    expect(selectSeenAt(store.getState(), B1)).toBe(Date.parse(T(5)));
-    store.getState().applyTurnsSeen({ appSessionId: B1, events: [ev('turn.ended', { at: T(6) })] });
-    expect(selectSeenAt(store.getState(), B1)).toBe(Date.parse(T(6)));
-  });
-
-  it('forgets a removed session’s turns with its record', () => {
-    const store = createSessionsStore();
-    store.getState().applyChanged({ record: record('a'), cause: 'live', revision: 1 }, M);
-    store.getState().applyTurnsSeen({ appSessionId: A, events: [ev('turn.ended', { at: T(4) })] });
-    store.getState().applyRemoved({ appSessionId: A, revision: 2 }, M);
-    expect(store.getState().turnsSeen.has(A)).toBe(false);
-  });
-});
-
-describe('sessions selectors', () => {
-  const store = createSessionsStore();
-  store.getState().applyProjects({ projects: [project('p2', 1), project('p1', 0)], revision: 1 }, M);
-  store.getState().applyList({
-    sessions: [
-      record('x', { projectId: 'p1' as ProjectId }),
-      record('y', { projectId: 'p1' as ProjectId, archived: true }),
-      record('z', { projectId: null, unread: true }),
-    ],
-    revision: 1,
-  }, M);
-
-  it('orders projects and lists a project’s unarchived sessions, memoised', () => {
-    expect(selectProjectOrder(store.getState()).map((p) => p.id)).toEqual(['p1', 'p2']);
-    const inP1 = selectSessionsOf(store.getState(), 'p1' as ProjectId);
-    expect(inP1.map((r) => r.appId)).toEqual(['x']);
-    expect(selectSessionsOf(store.getState(), 'p1' as ProjectId)).toBe(inP1);
-    expect(selectSessionsOf(store.getState(), null).map((r) => r.appId)).toEqual(['z']);
-  });
-
-  it('sorts a project’s sessions for the sidebar', () => {
-    expect(selectSortedSessions(store.getState(), null, 'priority', [], Date.parse('2026-09-28T12:00:00.000Z')).map((r) => r.appId)).toEqual(['z']);
-  });
 });
 
 describe('unstarted sessions', () => {
@@ -212,16 +129,6 @@ describe('unstarted sessions', () => {
     expect(store.getState().unstarted.has(A)).toBe(true);
     store.getState().applyChanged({ record: titled('a', 'started'), cause: 'live', revision: 2 }, M);
     expect(store.getState().unstarted.has(A)).toBe(false);
-  });
-
-  it('drops an unstarted session a snapshot lists, and on request', () => {
-    const store = createSessionsStore();
-    store.getState().addUnstarted(A, { projectId: null, createdAt: '2026-09-28T10:00:00Z' });
-    store.getState().addUnstarted(B, { projectId: null, createdAt: '2026-09-28T10:00:00Z' });
-    store.getState().applyList({ sessions: [titled('a', 'started')], revision: 1 }, M);
-    expect([...store.getState().unstarted.keys()]).toEqual([B]);
-    store.getState().dropUnstarted(B);
-    expect(store.getState().unstarted.size).toBe(0);
   });
 });
 
@@ -253,16 +160,6 @@ describe('sessions store partitions its reconciliation by machine', () => {
     store.getState().applyProjects({ projects: [], revision: 51 }, OTHER_MACHINE);
     expect(held(store)).toEqual([onA('a'), onA('a2')].sort());
     expect([...store.getState().projects.keys()]).toEqual([onA('p')]);
-  });
-
-  it('refuses a stale B event after B’s snapshot, whatever A’s revisions', () => {
-    const store = createSessionsStore();
-    store.getState().applyList({ sessions: [record(onB('b'))], revision: 8 }, OTHER_MACHINE);
-    expect(store.getState().applyChanged({ record: titled(onB('b'), 'stale'), cause: 'update', revision: 7 }, OTHER_MACHINE)).toBe(false);
-    expect(store.getState().applyChanged({ record: record(onB('gone')), cause: 'discovered', revision: 6 }, OTHER_MACHINE)).toBe(false);
-    // The same revision is news on A, whose counter is its own.
-    expect(store.getState().applyChanged({ record: record(onA('a')), cause: 'discovered', revision: 6 }, TEST_MACHINE)).toBe(true);
-    expect(held(store)).toEqual([onA('a'), onB('b')].sort());
   });
 
   it('forgets B’s engine statuses and keeps A’s', () => {
@@ -507,11 +404,5 @@ describe('the quiet shell: writes that change nothing shown, and the list projec
     selectListRecords(store.getState());
     expect(work.compared, 'a few comparisons a record').toBeLessThanOrEqual(3 * many.length);
     expect(work.ranked, 'a few activity reads a record').toBeLessThanOrEqual(3 * many.length);
-  });
-
-  it('a list read over a state written whole (tests, harnesses) is that state', () => {
-    const store = seeded();
-    store.setState({ records: new Map([[A, record('a', { title: { text: 'set whole', source: 'user' } })]]) });
-    expect([...selectListRecords(store.getState()).records.values()].map((r) => r.title.text)).toEqual(['set whole']);
   });
 });

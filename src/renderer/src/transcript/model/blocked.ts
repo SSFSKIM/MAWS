@@ -11,7 +11,7 @@ import type { BlockedCall, Cell, CellId, Row, TurnId } from './rows';
 const OPENING = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: ';
 const AFTER = '. If you have other tasks';
 const REASON_MAX = 1000;
-export const STAND_IN_REASONS: ReadonlySet<string> = new Set([
+const STAND_IN_REASONS: ReadonlySet<string> = new Set([
   'Blocked by classifier',
   'Blocked by fast classifier',
   'No reason provided',
@@ -57,7 +57,7 @@ export const readsApproved = (state: BlockedState): boolean => state.grant === '
 
 // UX wave U1c (Design 6; Interfaces §E; Decision Log 8): the line names the grant's subject whole only up to this many
 // UTF-16 units, so a row's line never grows to many lines; a longer command stands in the subject's block.
-export const LINE_SUBJECT_MAX = 200;
+const LINE_SUBJECT_MAX = 200;
 /** Whether the row's line shows the grant's subject whole and exactly: a command with no line break and no backtick, drawn as that same string. */
 export function lineNamesWhole(drawn: Cell, call: BlockedCall): boolean {
   if (call.kind !== 'command' || drawn.detail.kind !== 'shell' || drawn.detail.command !== call.subject) return false;

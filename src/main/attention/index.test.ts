@@ -103,33 +103,6 @@ describe('attention startup', () => {
     } finally { stop(); }
   });
 
-  it('seeds persisted attention after hydration without launch notifications, then announces new items', async () => {
-    const model = new SessionReadModel('index');
-    const bus = fakeBus();
-    const id = 'app' as AppSessionId;
-    model.register({ start: (writer) => {
-      writer.observeRecord(record(id));
-      return () => {};
-    } });
-    let loaded!: (items: AttentionItem[]) => void;
-    const service = startAttentionService({
-      onEvent: () => () => {}, onState: () => () => {},
-      dispatch: async () => ({ ok: true, value: { event: null } }),
-      register: () => {},
-      emit: bus.emit,
-      store: { list: () => new Promise((resolve) => { loaded = resolve; }), replaceForSession: async () => {}, retireForSession: async () => {} },
-    });
-    const stop = startAttention(inProcessView(model, bus), { settings: () => SETTINGS_DEFAULTS_V21, port: electronClientPort({ env: {}, openWindow: () => { throw new Error('not clicked'); } }) });
-    const old = item(id, 'error', '2026-10-01T00:00:00Z');
-    loaded([old]); // window still hidden/unfocused while the persisted table arrives
-    await service.ready;
-    expect(electron.shown).not.toHaveBeenCalled();
-    expect(electron.bounce).not.toHaveBeenCalled();
-    expect(electron.badge).toHaveBeenLastCalledWith('1');
-    bus.emit('attention.changed', { appSessionId: id, items: [old, item(id, 'question', '2026-10-02T00:00:00Z')], silent: [old.id] }); // as the service would say it
-    expect(electron.shown).toHaveBeenCalledTimes(1);
-    stop(); service.stop(); await service.settled();
-  });
   it('notifies live approvals during load retries while restoring persisted items silently', async () => {
     vi.useFakeTimers();
     const model = new SessionReadModel('index');

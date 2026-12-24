@@ -4,7 +4,7 @@
 // `getComputedStyle(document.documentElement).getPropertyValue`.
 import type { TerminalFont, TerminalTheme } from './renderer';
 
-export const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const;
+const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const;
 
 const BASE_TOKENS = {
   background: '--term-bg',
@@ -21,7 +21,7 @@ const ANSI_TOKENS = [
 
 export const TERMINAL_TOKEN_NAMES: readonly string[] = [...Object.values(BASE_TOKENS), ...ANSI_TOKENS];
 
-export function readTerminalTheme(read: (name: string) => string): TerminalTheme {
+function readTerminalTheme(read: (name: string) => string): TerminalTheme {
   // A missing token is a bug in tokens.css, not a reason to draw a black terminal.
   const value = (name: string) => {
     const v = read(name).trim();

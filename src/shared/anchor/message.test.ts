@@ -15,7 +15,7 @@ import { wrapPasted } from '../composer/pasted-framing';
 import { LINE_LEFT_OUT } from '../engine/composed-content';
 import { asTyped, GRANT_BREAK, NAME_LEFT_OUT, neutraliseGrant, quotesGrant } from '../engine/grant';
 import { slottedAnchor } from './message'; // ticket 733a M3: the anchor's fields by the name's rule
-import { commentsMessageBeforeLastPass } from './message'; // ticket 733a: the write-back's assembly, held here to its last pass (the guard allows this test)
+import { commentsMessageBeforeLastPass } from './message'; // ticket 733a: the write-back's assembly, held here to its last pass
 
 // UX wave U5a (decision 15): a message of one comment as `readAnchoredMessage` reads it, in the one comment's shape
 // (`{ anchor, text, destination }`); a message read as several comments throws, since none of these cases writes one

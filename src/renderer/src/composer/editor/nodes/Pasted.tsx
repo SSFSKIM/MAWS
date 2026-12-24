@@ -14,7 +14,7 @@ import { Tip } from '../../../ui/tip';
 import { plainTextSlice } from '../clipboard';
 import type { PastedAttrs } from '../doc';
 
-export const UNAVAILABLE_TITLE = 'The body of this paste is not stored';
+const UNAVAILABLE_TITLE = 'The body of this paste is not stored';
 export const SHOW_IN_TEXT_FIELD = 'Show in text field';
 
 // A numbered name (`Pasted text #k`, `Image #k`, `PDF #k`) takes the atom's place in the document, the number `display`

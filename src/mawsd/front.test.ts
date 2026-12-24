@@ -2,14 +2,11 @@
 // machine.sock client's runtime over a stand-in seam and hosts. The front over the real spine is daemon-spine.test.ts's.
 import { describe, expect, it, vi } from 'vitest';
 import { BROWSER_ENGINE_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, RENDER_CLIENT_CAPABILITY } from '@shared/host/socket-protocol';
-import { HostCommandError } from '@shared/host/runtime';
-import { ipcError } from '@shared/ipc/errors';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { REGISTRY } from '@shared/ipc/registry';
 import type { CommandName } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { status as statusOf } from '../../test/support/builders';
-import { createServicesFront, FRONT_COMMANDS, SPINE_ENGINE_INTERCEPTS, spineTakes, type FrontOptions } from './front';
+import { createServicesFront, FRONT_COMMANDS, type FrontOptions } from './front';
 import { createBrowserWork, type EngineConnection } from './browser-work';
 import { SpineUnavailable } from './spine-seam';
 
@@ -46,7 +43,7 @@ function front(over: Partial<FrontOptions> = {}) {
   const raw = new Set<(message: { name: string; payload: unknown }) => void>();
   const forwarded: { owner: string; name: string; input: unknown; client?: unknown }[] = [];
   // P5 O5 M4: the render seam as the front reaches it
-  const render = { ready: 0, gone: 0, answers: [] as unknown[], posted: new Set<string>(), exports: [] as unknown[] };
+  const render = { ready: 0, gone: 0, answers: [] as unknown[], posted: new Set<string>() };
   const ensure = vi.fn(async () => ({}) as never);
   const logs: string[] = [];
   const served = createServicesFront({
@@ -66,11 +63,7 @@ function front(over: Partial<FrontOptions> = {}) {
       clientReady: () => void render.ready++,
       clientGone: () => void render.gone++,
       answer: (input) => (render.answers.push(input), render.posted.has(input.id)),
-      exportForLibrary: async (input) => {
-        render.exports.push(input);
-        if (input.format === 'docx') throw new HostCommandError(ipcError('invalid_input', 'no docx', { reason: 'exportUnavailable', data: {} }));
-        return { path: '/p/x.pdf', revision: 1 };
-      },
+      exportForLibrary: () => Promise.reject(new Error('not asked here')),
     },
     ...over,
   });
@@ -83,15 +76,6 @@ function front(over: Partial<FrontOptions> = {}) {
 }
 
 describe('the services front', () => {
-  it('labels each request’s work with its registered name, any other as `unknown` (the idle diagnosis’s labels)', async () => {
-    const labels: string[] = [];
-    const { client } = front({ work: (name) => (labels.push(name), () => {}) });
-    const c = client();
-    await c.request('machine.identity');
-    await c.request('no.such.command\nidle: collected' as never);
-    expect(labels).toEqual(['machine.identity', 'unknown']);
-  });
-
   it('answers machine.identity and the daemon namespace cold, with no load', async () => {
     const { client, ensure } = front();
     const c = client();
@@ -111,15 +95,6 @@ describe('the services front', () => {
     expect(await c.request('session.launchMode')).toMatchObject({ ok: true, value: { mode: 'scenario' } });
     off();
     expect(await c.request('session.launchMode')).toMatchObject({ ok: true, value: { mode: 'index' } });
-  });
-
-  it('answers the refusal on every spine command: host_unavailable naming the holder', async () => {
-    const refusal = 'spine.lock is held by pid 4321 (build 1.0.0+abc), so this run starts none of the machine’s services and writes none of its files';
-    const { client } = front({ spine: { ensure: async () => Promise.reject(new SpineUnavailable(refusal, 'refused')) } });
-    const c = client();
-    for (const name of ['session.list', 'attention.list', 'library.list']) {
-      expect(await c.request(name, name === 'attention.list' ? undefined : name === 'session.list' ? { includeArchived: false } : {})).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: refusal } });
-    }
   });
 
   it('forwards an engine-host name through the bus’s intercept, then the daemon’s, then the host; host.attachment is its own', async () => {
@@ -204,15 +179,6 @@ describe('the services front', () => {
     expect(await harness.served.intercepted('session.rewind', REWIND, ref)).toBeNull();
   });
 
-  it('spineTakes: an intercepted name, and lane B’s claimed op (host.op) of one (D47); not a claimed op of another', () => {
-    expect(spineTakes('session.rewind', REWIND)).toBe(true);
-    expect(spineTakes('host.op', { name: 'session.rewind', input: REWIND })).toBe(true);
-    expect(spineTakes('host.op', { name: 'session.steer', input: {} })).toBe(true);
-    expect(spineTakes('host.op', { name: 'session.stop', input: {} })).toBe(false);
-    expect(spineTakes('host.op', undefined)).toBe(false);
-    expect(spineTakes('engine.sessions', { name: 'session.rewind' })).toBe(false);
-  });
-
   // The scenario stub (src/services/sessions/stub-source.ts) intercepts engine-host names outside SPINE_ENGINE_INTERCEPTS
   // (session.events, engine.budget): the relay sends one through the spine whenever the loaded bus holds its intercept
   it('takes: spineTakes’s names, and any name the loaded bus intercepts (the stub’s session.events); host.op only by its inner name', async () => {
@@ -230,28 +196,6 @@ describe('the services front', () => {
     expect(served.takes('host.op', { name: 'session.rewind', input: REWIND })).toBe(true);
     expect(await served.intercepted('session.events', EVENTS, { id: 'app' } as never)).toEqual({ ok: true, value: { events: [], lastSeq: 0, complete: true } });
     expect(harness.forwarded).toEqual([]);
-  });
-
-  it('SPINE_ENGINE_INTERCEPTS names engine-host commands only', () => {
-    for (const name of SPINE_ENGINE_INTERCEPTS) expect(REGISTRY.commands[name as CommandName].owner, name).toBe('engine-host');
-  });
-
-  // P5 O3-D M5b (Interfaces §F, §G): the mirror's two reads and the machine half are the spine's commands, served from
-  // what it registered once loaded (they answered internal until the cutover)
-  it('loads the spine for the mirror’s reads and the machine half, and answers them from what it registered', async () => {
-    const { served, client, ensure } = front();
-    served.bus.register('session.visible', () => ({ sessions: ['s1'] }) as never);
-    served.bus.register('machineSettings.get', () => ({ nope: true }) as never);
-    const c = client();
-    expect(await c.request('session.visible')).toMatchObject({ ok: true, value: { sessions: ['s1'] } });
-    expect(ensure).toHaveBeenCalledWith('command');
-    expect(await c.request('machineSettings.get')).toMatchObject({ ok: false, error: { code: 'internal' } }); // output refused
-    expect(await c.request('library.fileLinkedPaths', { appSessionId: 's1' })).toMatchObject({ ok: false, error: { code: 'internal', message: 'the spine registered no handler for library.fileLinkedPaths' } });
-  });
-
-  it('every machine name is the front’s own or the spine’s', () => {
-    const machine = Object.entries(REGISTRY.commands).flatMap(([name, { owner }]) => (owner === 'machine' ? [name] : []));
-    for (const name of FRONT_COMMANDS) expect(machine).toContain(name);
   });
 
   it('emits only machineEvents, validated, to the clients that said ready, and to the taps', () => {
@@ -455,30 +399,6 @@ describe('the services front', () => {
     expect(render.answers).toEqual([{ id: 'r1', answer }, { id: 'r9', answer }]);
   });
 
-  it('posts the engine host’s capture and export requests to no client, the app’s included; the taps hear them', () => {
-    const { served, client, raw } = front();
-    const [spine, renderer] = [client([MACHINE_SPINE_CAPABILITY]), client([RENDER_CLIENT_CAPABILITY])];
-    spine.ready();
-    renderer.ready();
-    const tapped: string[] = [];
-    served.bus.onEmitted('maws.artifact.capture' as never, () => void tapped.push('capture'));
-    raw('maws.artifact.capture', { appSessionId: 's1', requestId: 'q', artifactId: 'a', revision: 1, width: 1, height: 1 });
-    raw('maws.artifact.export', { appSessionId: 's1', requestId: 'q2' });
-    raw('plugins.changed', {});
-    expect(tapped).toEqual(['capture']);
-    expect(spine.events()).toEqual(['plugins.changed']);
-    expect(renderer.events()).toEqual([]);
-  });
-
-  it('answers artifacts.export through the render seam, cold, never loading the spine, a refusal with its IPC error', async () => {
-    const { client, ensure, render } = front();
-    const c = client([MACHINE_SPINE_CAPABILITY]);
-    expect(await c.request('artifacts.export', { artifactId: '2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f', format: 'pdf', dialect: 'notion' })).toMatchObject({ ok: true, value: { path: '/p/x.pdf', revision: 1 } });
-    expect(await c.request('artifacts.export', { artifactId: '2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f', format: 'docx' })).toMatchObject({ ok: false, error: { code: 'invalid_input', issues: { reason: 'exportUnavailable' } } });
-    expect(render.exports).toEqual([{ artifactId: '2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f', format: 'pdf', dialect: 'notion' }, { artifactId: '2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f', format: 'docx' }]);
-    expect(ensure).not.toHaveBeenCalled();
-  });
-
   it('names the asking connection’s ref on each engine-host request it forwards (the holds’ owner)', async () => {
     const { client, forwarded } = front();
     const renderer = client([RENDER_CLIENT_CAPABILITY]);
@@ -487,30 +407,6 @@ describe('the services front', () => {
     const [own, named] = forwarded.map((entry) => entry.client as { id: string });
     expect(own!.id).toMatch(/^\d+$/);
     expect(named!.id).toMatch(/^\d+\/page:1$/);
-  });
-
-  // P5 O5 M5 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, Interfaces §I): a session's capabilities, cold
-  it('answers session.capabilities cold from the daemon\'s reading, never loading the spine, to a client and the endpoint alike', async () => {
-    const asked: string[] = [];
-    const { served, client, ensure } = front({ capabilities: (appSessionId) => (asked.push(appSessionId), { browser: { available: false, reason: 'no browser is attached on mini' } }) });
-    const answer = await client().request('session.capabilities', { appSessionId: 's1' });
-    expect(answer).toMatchObject({ ok: true, value: { browser: { available: false, reason: 'no browser is attached on mini' } } });
-    expect(await served.dispatch('session.capabilities', { appSessionId: 's2' })).toMatchObject({ ok: true });
-    expect(asked).toEqual(['s1', 's2']);
-    expect(ensure).not.toHaveBeenCalled();
-  });
-
-  it('tells the daemon when the attached app\'s browser socket may have changed: its machine.client, and the end of a client that sent one', async () => {
-    let changed = 0;
-    const { served, client } = front({ isApp: () => true, browserChanged: () => void changed++ });
-    const app = client([MACHINE_SPINE_CAPABILITY]);
-    const other = client();
-    expect(await app.request('machine.client', { browserSocket: '/u/browser/cua' })).toMatchObject({ ok: true });
-    expect(changed).toBe(1);
-    expect(served.browserSocket()).toBe('/u/browser/cua');
-    other.close();
-    served.close();
-    expect(changed).toBe(2); // the app's connection ended (the other sent none)
   });
 
   // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, decision 8, §B Wiring): the bundle

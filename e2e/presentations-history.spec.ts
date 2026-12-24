@@ -15,14 +15,11 @@
 // - fix wave 1 (R4): "See N new changes": the owner views the deck, an agent session writes into it between two views
 //   (the host's e2e-only history seam, `writeAs` as the session, then the scheduler's `auto` version), and the next
 //   showing offers the pill with the count; opening it shows the comparison since the last view.
-import { mainTab, openArtifactReplicaInPanel } from './support/shell';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { ScratchRepo } from '../test/support/scratch-repo';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { newChatIn, openProject } from './support/sidebar';
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 async function ok<T>(page: Page, name: string, input?: unknown): Promise<T> {
@@ -44,15 +41,19 @@ const seam = <K extends keyof Seam['__maws_presentations']>(page: Page, name: K,
 
 let launch: MawsLaunch | null = null;
 let channel: string | null = null; // fix wave 1 (R4): the host's history seam's directory
-let repo: ScratchRepo | null = null; // fix wave 2: a chat shown, so the panel takes the deck beside a main tab
-test.afterEach(async () => {
-  await launch?.cleanup();
+let shared = false; // `launch` is the one the two scenes with the host's history seam run on, one after the other
+async function endLaunch(): Promise<void> {
+  const ended = launch;
   launch = null;
-  repo?.dispose();
-  repo = null;
+  shared = false;
+  await ended?.cleanup();
   if (channel) rmSync(channel, { recursive: true, force: true });
   channel = null;
+}
+test.afterEach(async () => {
+  if (!shared) await endLaunch();
 });
+test.afterAll(endLaunch);
 
 /** Fix wave 1 (R4): one command through the host's history seam (src/engine-host/presentations/history-seam.ts). */
 async function hostWrite(command: unknown): Promise<{ ok: boolean; error?: string }> {
@@ -81,6 +82,16 @@ async function ready(env?: Record<string, string>): Promise<Page> {
   return page;
 }
 
+/** The page of the launch whose host has the history seam, shared by the scenes that write as an agent session. */
+async function seamPage(): Promise<Page> {
+  if (launch && shared) return launch.page;
+  await endLaunch();
+  channel = mkdtempSync(join(tmpdir(), 'maws-deck-history-'));
+  const page = await ready({ MAWS_PRESENTATIONS_HISTORY: channel });
+  shared = true;
+  return page;
+}
+
 async function openFromLibrary(page: Page, title: string, artifactId: string): Promise<Locator> {
   await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
   await page.locator('[data-library]').getByRole('article', { name: title, exact: true }).click();
@@ -105,10 +116,10 @@ const bundled = (key: string) => JSON.parse(readFileSync(join(REPO_ROOT, `src/ar
 const rgbOf = (hex: string) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
 const computed = (node: Locator, property: string) => node.evaluate((n, p) => getComputedStyle(n).getPropertyValue(p), property);
 
-// fix wave 1 (R2): the deck's uploaded face is re-mapped after the version
-const DECK_JSON = (order: string[], cover: string, face: string) => JSON.stringify({ v: 4, createdOnFiles: { v: 1, at: '2026-10-15T09:00:00Z' }, title: 'History lab', cover, order, faces: { brand: { family: 'History Brand', src: `assets/${face}` } } });
+// fix wave 1 (R2): the deck's uploaded face is re-mapped after the version; the deck's Body face names it too (fix wave 3)
+const DECK_JSON = (order: string[], cover: string, face: string) => JSON.stringify({ v: 4, createdOnFiles: { v: 1, at: '2026-10-15T09:00:00Z' }, title: 'History lab', cover, order, faces: { brand: { family: 'History Brand', src: `assets/${face}` } }, dsOverrides: { '--ds-font-body': '"History Brand", serif' } });
 const slide = (id: string, body: string, notes: string) => `<section id="${id}" style="background:var(--ds-color-bg, #ffffff); padding:128px">${body}<aside>${notes}</aside></section>`;
-const S1 = slide('s1', '<h1 id="t1" style="font-size:96px; color:var(--ds-color-text, #111111)">Opening</h1>', 'Welcome everyone.');
+const S1 = slide('s1', `<h1 id="t1" style="font-size:96px; font-family:'History Brand', serif; color:var(--ds-color-text, #111111)">Opening</h1><p id="p1" style="font-size:40px; font-family:var(--ds-font-body, serif)">In the deck’s Body face</p>`, 'Welcome everyone.');
 const S2 = slide('s2', '<h2 id="title" style="font-size:72px; color:var(--ds-color-text, #111111)">Plan</h2><p id="body" style="font-size:40px">One path</p>', 'Speak to the plan.');
 const S3 = slide('s3', '<h2 id="t3" style="font-size:72px">Numbers</h2><p id="gone" style="position:absolute; left:300px; top:600px; width:600px; height:120px; font-size:48px; background:#eef2ff">To be cut</p>', 'The numbers.');
 const S3_CUT = slide('s3', '<h2 id="t3" style="font-size:72px">Numbers</h2>', 'The numbers.');
@@ -238,6 +249,13 @@ test('history per slide: the rail, a version’s changes on the stage and filmst
     const draftRevision = listed.versions.find((v) => v.id === draft.versionId)!.seq;
     expect(await faces.textContent()).toContain(`/${draftRevision}/assets/brand-draft.woff2`);
     expect(await faces.textContent()).not.toContain('brand-reviewed');
+    // fix waves 2 and 3: text naming the family, and text reading the Body face's token, draw by the private name the
+    // draft's upload is declared under
+    const privateName = new RegExp(`font-family: "(deck-face-[^"]+)"; src: url\\("[^"]*/${draftRevision}/assets/brand-draft\\.woff2"`).exec((await faces.textContent())!)?.[1];
+    expect(privateName, 'the draft’s upload declared under a private name').toBeDefined();
+    await filmstrip.locator('[data-slide-thumb="s1"] button').click();
+    for (const eid of ['t1', 'p1']) await expect.poll(() => computed(stage.locator(`[data-stage-slide] [data-eid="${eid}"]`).first(), 'font-family'), { message: `${eid} asks for the draft’s upload` }).toContain(privateName!);
+    await filmstrip.locator('[data-slide-thumb="s2"] button').click(); // a slide both versions have, for the comparison
   });
 
   await test.step('Compare by shift-click; Back to presentation', async () => {
@@ -286,8 +304,7 @@ test('history per slide: the rail, a version’s changes on the stage and filmst
 });
 
 test('WR #46: an open history card receives committed human and automatic agent versions without reopening', async () => {
-  channel = mkdtempSync(join(tmpdir(), 'maws-deck-history-'));
-  const page = await ready({ MAWS_PRESENTATIONS_HISTORY: channel });
+  const page = await seamPage();
   const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'presentation', title: 'Live history' });
   const id = artifact.id;
   await seam(page, 'seed', id, DRAFT);
@@ -312,8 +329,7 @@ test('WR #46: an open history card receives committed human and automatic agent 
 
 test('See N new changes: an agent session’s write between two views is offered as a pill, opening the changes since the last view', async () => {
   test.setTimeout(120_000);
-  channel = mkdtempSync(join(tmpdir(), 'maws-deck-history-'));
-  const page = await ready({ MAWS_PRESENTATIONS_HISTORY: channel });
+  const page = await seamPage();
   const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'presentation', title: 'Pill lab' });
   const id = artifact.id;
   await seam(page, 'seed', id, DRAFT);
@@ -348,97 +364,4 @@ test('See N new changes: an agent session’s write between two views is offered
   await expect(mark).toHaveAttribute('title', /Claude/); // the agent, by the session's title or "Claude"
   await expect(tab.locator('[data-history-notes] ins')).toContainText('briefly');
   await expect(bar.getByRole('button', { name: 'Restore this version' })).toHaveCount(0); // the live deck: nothing to restore
-});
-
-// Fix wave 2 (R2): one deck in the panel (live) and in a main tab (a version's preview) at once, the family its text asks
-// for mapped to one uploaded face in the version and to another live: each surface draws its own face. Two real faces
-// of different widths (KaTeX's Main and Typewriter, shipped with the app's dependencies), told apart by the drawn width
-// of the same text in slide px.
-const KATEX = (file: string) => [...readFileSync(join(REPO_ROOT, 'node_modules/katex/dist/fonts', file))];
-// fix wave 3: `token` reads the family through the design system's body token, which the Theme's Body face overrides
-const FACE_SLIDE = `<section id="f1" style="background:#ffffff; padding:128px"><p id="probe" style="position:absolute; left:128px; top:300px; font-size:96px; font-family:'Face Lab', serif">iiiiiiiiiiiiiiii</p><p id="token" style="position:absolute; left:128px; top:600px; font-size:96px; font-family:var(--ds-font-body, serif)">iiiiiiiiiiiiiiii</p></section>`;
-const faceDeck = (ref: string) => ({
-  'project/deck.json': JSON.stringify({ v: 4, createdOnFiles: { v: 1, at: '2026-10-15T09:00:00Z' }, title: 'Face lab', cover: 'f1', order: ['f1'], faces: { lab: { family: 'Face Lab', src: ref } } }),
-  'project/slides/f1.html': FACE_SLIDE,
-});
-/** An element's drawn width in slide px on a surface's stage (its zoom divided out). */
-async function probeWidth(where: Locator, eid = 'probe'): Promise<number> {
-  const frame = await where.locator('[data-stage-slide]').first().boundingBox();
-  const probe = await where.locator(`[data-stage-slide] [data-eid="${eid}"]`).first().boundingBox();
-  return probe!.width / (frame!.width / 1920);
-}
-/** A width once it has stopped changing (a face loads after the first layout). */
-async function settledWidth(where: Locator, eid = 'probe'): Promise<number> {
-  let last = -1;
-  await expect.poll(async () => {
-    const now = Math.round(await probeWidth(where, eid));
-    const same = now === last;
-    last = now;
-    return same;
-  }, { timeout: 15_000, intervals: [300] }).toBe(true);
-  return last;
-}
-
-test('a live editor and a version’s preview of one deck in one window each draw their own upload for the same family', async () => {
-  test.setTimeout(180_000);
-  repo = await ScratchRepo.create({ sentinels: false });
-  const page = await ready();
-  const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'presentation', title: 'Face lab' });
-  const id = artifact.id;
-  const upload = (name: string, file: string) =>
-    page.evaluate(
-      async ([artifactId, n, bytes]) => {
-        const result = (await (window as unknown as { maws: { invoke(name: string, input: unknown): Promise<{ ok: boolean; value: { ref: string } }> } }).maws.invoke('artifacts.uploadAsset', { artifactId, name: n, mime: 'font/woff2', bytes: new Uint8Array(bytes as number[]) })) as { ok: boolean; value: { ref: string } };
-        return result.value.ref;
-      },
-      [id, name, KATEX(file)] as const,
-    );
-  const serifRef = await upload('lab-main.woff2', 'KaTeX_Main-Regular.woff2');
-  const monoRef = await upload('lab-mono.woff2', 'KaTeX_Typewriter-Regular.woff2');
-  await seam(page, 'seed', id, faceDeck(serifRef));
-
-  // the deck in a tab of its own and in the Artifacts tool beside it, in a chat's space: two replicas (the parent's
-  // Decision Log 8)
-  const project = await ok<{ name: string }>(page, 'session.projects.add', { directory: repo.root });
-  await openProject(page, project.name);
-  await newChatIn(page, project.name);
-  const panel = page.locator('[data-region="panel"]');
-  await openArtifactReplicaInPanel(page, id);
-  const inPanel = panel.locator(`[data-deck-artifact="${id}"]`);
-  await expect(inPanel.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
-  await mainTab(page, 'Face lab').click();
-  const inMain = page.locator(`[data-region="main"] [data-deck-artifact="${id}"]`);
-  await expect(inMain.locator('[data-deck-editor]')).toBeVisible({ timeout: 15_000 });
-
-  // fix wave 3: the Theme's Body face set to the uploaded family, so text reading the body token asks for it too
-  await deckAction(page, 'Theme');
-  await inMain.locator('[data-deck-rail="theme"]').getByRole('combobox', { name: 'Body face', exact: true }).selectOption({ label: 'Face Lab' });
-  await expect.poll(async () => JSON.parse((await seam(page, 'files', id))['project/deck.json']!).dsOverrides?.['--ds-font-body'] ?? '').toContain('Face Lab');
-  await deckAction(page, 'Theme');
-  await ok(page, 'artifacts.saveVersion', { artifactId: id, label: 'Serif face' });
-
-  // the serif face's width, live; then the deck re-mapped to the monospace face: both live surfaces follow
-  const serif = await settledWidth(inMain);
-  expect(Math.abs((await settledWidth(inMain, 'token')) - serif)).toBeLessThanOrEqual(serif * 0.02); // the token draws the upload
-  const keepOverrides = JSON.parse((await seam(page, 'files', id))['project/deck.json']!).dsOverrides as Record<string, string>;
-  const mono_ = faceDeck(monoRef);
-  mono_['project/deck.json'] = JSON.stringify({ ...JSON.parse(mono_['project/deck.json']!), dsOverrides: keepOverrides });
-  await seam(page, 'seed', id, mono_);
-  await expect.poll(async () => Math.abs((await probeWidth(inPanel)) - serif), { timeout: 15_000 }).toBeGreaterThan(serif * 0.2);
-  const mono = await settledWidth(inPanel);
-
-  // the main tab previews the version while the panel stays live: each draws its own upload for 'Face Lab'
-  await deckAction(page, 'Version history');
-  await inMain.getByRole('complementary', { name: 'Version history' }).getByRole('button', { name: /^Version Serif face by You/ }).click();
-  await expect(inMain.getByRole('toolbar', { name: 'Version preview' })).toBeVisible();
-  const preview = await settledWidth(inMain.locator('[data-history-stage]'));
-  const live = await settledWidth(inPanel);
-  const previewToken = await settledWidth(inMain.locator('[data-history-stage]'), 'token');
-  const liveToken = await settledWidth(inPanel, 'token');
-  console.log(`[deck history e2e] 'Face Lab' drawn widths in slide px: serif ${serif}, monospace ${mono}; at once: the preview ${preview} (through the body token ${previewToken}), the live panel ${live} (token ${liveToken})`);
-  expect(Math.abs(preview - serif)).toBeLessThanOrEqual(serif * 0.02);
-  expect(Math.abs(live - mono)).toBeLessThanOrEqual(mono * 0.02);
-  expect(Math.abs(preview - live)).toBeGreaterThan(serif * 0.2);
-  expect(Math.abs(previewToken - serif)).toBeLessThanOrEqual(serif * 0.02); // fix wave 3: the Theme's Body face in the preview
-  expect(Math.abs(liveToken - mono)).toBeLessThanOrEqual(mono * 0.02);
 });

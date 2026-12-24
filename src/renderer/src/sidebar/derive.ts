@@ -233,7 +233,7 @@ export function sessionAge(record: SessionRecord, digest: SessionDigest | null |
 }
 
 // A waiting request shows how long its item has waited (the request preview, C7's card).
-export const needsYouAge = (oldest: AttentionItem, now: number): string => formatAge(now - Date.parse(oldest.createdAt));
+const needsYouAge = (oldest: AttentionItem, now: number): string => formatAge(now - Date.parse(oldest.createdAt));
 
 // E11 F2b (plan 2.4): an outcome (a failed turn, an interruption) says when it happened; anything else waits on an answer and says for how
 // long ("waiting 5m").

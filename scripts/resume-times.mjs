@@ -333,8 +333,7 @@ function option(argv, name) {
   return resolve(argv[i + 1]);
 }
 
-// Run as a script, never when imported: e2e/release-cost.spec.ts imports `launchOf` through Playwright's CommonJS
-// transform, where neither import.meta nor a top-level await is allowed, so the check reads the script's name. A failure
+// Run as a script, never when imported: the check reads the script's name. A failure
 // is told in fixed words: an error's own text would carry a path.
 if (process.argv[1] !== undefined && basename(process.argv[1]) === 'resume-times.mjs') {
   const fail = (what) => {

@@ -2,7 +2,6 @@
 // API*). Types only, so the e2e project can import them. It reads what Review, Files and the file viewer show (their
 // DOM and the stores behind it) and drives them as a reader would (clicks), over C8a's page; C8a's `panel` object is
 // untouched. Actions that need a render before they are done answer a promise.
-import type { TabTarget } from '@shared/ipc/schema/layout';
 
 // Review's scopes (`tools/code/review/review-model.ts`), restated: that module reaches the transcript's components,
 // which the e2e project does not compile.
@@ -54,8 +53,6 @@ export interface CodeHarnessApi {
   review(surface?: ReviewSurface): CodeHarnessReview | null;
   selectScope(scope: ReviewScope): void;
   selectFile(path: string, surface?: ReviewSurface): void; // brings the file's section to the top of the stack
-  nextHunk(surface?: ReviewSurface): void;
-  prevHunk(surface?: ReviewSurface): void;
   setMode(mode: 'unified' | 'split', surface?: ReviewSurface): void; // through the View menu: read `review().mode` after
   toggleWrap(surface?: ReviewSurface): void; // through the View menu: read `review().wrap` after
   markViewed(path: string, surface?: ReviewSurface): Promise<void>; // brings the file's section to the top, then marks it
@@ -67,8 +64,4 @@ export interface CodeHarnessApi {
   selectEntry(path: string): void;
   viewer(): CodeHarnessViewer | null; // the focused pane's file tab
   toggleSource(): void;
-  transcriptKey(): string | null; // the store key the left column's Transcript renders over: the loaded HarnessSession's `harness:<n>`
-  storeKeys(): string[]; // the transcript store's entry keys
-  changedTurns(key: string): string[]; // turn ids with changed files in divider metadata
-  openTab(target: TabTarget): void; // C5's openTab, for a diff or file tab in the left column
 }

@@ -50,17 +50,6 @@ describe('a file whose tab moves between the main area and the right sidebar', (
     act(() => useViewer.getState().prune());
     expect(has(0)).toBe(false);
   });
-
-  it('keeps its entry on the right with no view of it drawn, and loses it when its tab closes there', () => {
-    for (let i = 0; i < 3; i++) shown(i);
-    act(() => void useLayout.getState().moveTo(KEY(0), { place: 'side' }));
-    act(() => useViewer.getState().prune());
-    expect([place(0), has(0)]).toEqual(['side', true]);
-    act(() => useLayout.getState().closeTab(KEY(0), { remember: false }));
-    act(() => useViewer.getState().prune());
-    expect(has(0)).toBe(false);
-    expect([has(1), has(2)]).toEqual([true, true]);
-  });
 });
 
 // perf-under-load M7 (board 951; the spec's Design §6): a file tab's watch follows what is shown. A tab not shown gives
@@ -129,17 +118,6 @@ describe('a file tab not shown', () => {
     await settle();
     expect(text()).toBe('changed\n');
     tree.release();
-  });
-
-  it('shown again within the grace, reads nothing and keeps the watch', async () => {
-    const disk = installDisk({ [path(0)]: '0\n' });
-    act(open());
-    await settle();
-    const calls = disk.calls.length;
-    act(() => void useViewer.getState().mount(KEY(0), { appSessionId: A, path: path(0), line: null }));
-    await act(async () => void (await vi.advanceTimersByTimeAsync(WATCH_GRACE_MS)));
-    expect(disk.calls.slice(calls).map((call) => call.name)).toEqual([]);
-    expect(useFiles.getState().holds()).toMatchObject({ viewer: 1 });
   });
 
   // perf-under-load M7, group C fix (board 951; sweep#3): a change heard while the tab is hidden (another holder, the

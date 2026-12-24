@@ -204,7 +204,7 @@ useLayout.subscribe((state, before) => {
 // UX wave U10b (§F.1; the owner's answer of 2026-11-15 to the card "Other session", "As you left it"): over a side
 // surface the card follows the session in front, and when another session's tab comes in front the chat shows what
 // `presentationForNewSession` answers, the keyboard left where it was. The one place a different answer changes.
-export function presentationForNewSession(left: ChatPresentation): ChatPresentation {
+function presentationForNewSession(left: ChatPresentation): ChatPresentation {
   return left;
 }
 useLayout.subscribe((state, before) => {

@@ -74,7 +74,7 @@ function pendingOf(person: Person): 'add' | 'change' | 'remove' | undefined {
  * A save's input from the policy the sheet opened on and its people: the access if it changed, then each person's change
  * in the list's order. Null when nothing changed.
  */
-export function saveOf(address: AppSessionId, policy: Policy, access: ShareAccess, people: readonly Person[]): OrgPolicySetInput | null {
+function saveOf(address: AppSessionId, policy: Policy, access: ShareAccess, people: readonly Person[]): OrgPolicySetInput | null {
   const shares = people.filter((p) => pendingOf(p) !== undefined).map(({ member, grade }) => ({ member, grade }));
   const changedAccess = access !== policy.access;
   if (!changedAccess && shares.length === 0) return null;

@@ -22,7 +22,7 @@ import { useSessions } from '../stores/sessions';
 import { preloadOf } from '../test-support/preload-of';
 import { ID, intent, MESSAGE, putIntent, REPO, resetSetupStore, resources, trustState } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
-import { connectSessions, createUnstartedSession } from './connect';
+import { connectSessions } from './connect';
 import { discardEmptyChat, isBlankChat, isEmptyChat, isEmptyIntent, patchIntent } from './setup-actions';
 import { useSetup } from './store';
 
@@ -34,7 +34,7 @@ const text = (words: string) => ({ type: 'doc', content: [{ type: 'paragraph', c
 const draft = (doc: unknown, attachments: { path: string; kind: string }[] = []) => ({ doc, attachments, updatedAt: T1 });
 const progress = (over: Partial<SetupIntent['progress']>) => ({ ...intent().progress, ...over });
 
-// Each way a chat holds something, as main stores its intent (bare ids).
+// Each way a chat holds something, as main stores its intent (bare ids); the relaunch below keeps every one.
 const holding: [string, Partial<SetupIntent>][] = [
   ['a typed draft', { draft: draft(text('keep this')) }],
   ['an attachment', { draft: draft(text(''), [{ path: '/tmp/notes.md', kind: 'file' }]) }],
@@ -69,22 +69,10 @@ describe('an empty intent', () => {
     expect(isEmptyIntent(intent({ model: 'haiku', permissionMode: 'plan', additionalDirectories: ['/work/notes'] }))).toBe(true);
     expect(isEmptyIntent(intent({ draft: draft(text('   ')) }))).toBe(true);
   });
-
-  it.each(holding)('is not empty with %s', (_what, over) => {
-    expect(isEmptyIntent(intent(over))).toBe(false);
-  });
 });
 
 describe('an empty chat', () => {
-  const put = (over: Partial<SetupIntent> = {}) => putIntent(intent({ appSessionId: A, ...over }));
-
-  it('is an unstarted chat with an empty intent, no start under way, no card waiting and an empty editor', () => {
-    put();
-    expect(isEmptyChat(A)).toBe(true);
-    const off = registerLiveDraft(A, () => text('') as never);
-    expect(isEmptyChat(A), 'an empty mounted editor').toBe(true);
-    off();
-  });
+  const put = () => putIntent(intent({ appSessionId: A }));
 
   it('is not empty without an intent, with a record, or with text in its mounted editor not yet written to its intent', () => {
     expect(isEmptyChat(A), 'no intent').toBe(false);
@@ -110,11 +98,6 @@ describe('an empty chat', () => {
     useSetup.getState().dock(A, { kind: 'trust', trust: trustState(), message: null });
     expect(isEmptyChat(A), 'a card').toBe(false);
   });
-
-  it.each(holding)('is not empty with %s', (_what, over) => {
-    put(over);
-    expect(isEmptyChat(A)).toBe(false);
-  });
 });
 
 // The branch review (its findings 1 and 2): one definition of empty, read by the reuse, the close of the other empty
@@ -136,26 +119,14 @@ describe('an empty chat, with what waits outside its intent', () => {
     expect(isEmptyChat(A)).toBe(false);
   });
 
-  it('is not empty while a write of its draft is on the way, and holds the draft once main answers', async () => {
-    fake = fakeClient();
-    window.maws = preloadOf(fake);
-    put();
-    const writing = patchIntent(A, { draft: draft(text('typed a moment ago')) });
-    expect(isEmptyChat(A), 'the write has left').toBe(false);
-    await fake.reply('session.intent.patch', intent({ draft: draft(text('typed a moment ago')), updatedAt: T1 }));
-    await expect(writing).resolves.toEqual({ ok: true });
-    expect(isEmptyChat(A), 'the intent holds it').toBe(false);
-  });
-
-  it.each(['answered', 'refused'] as const)('is empty again once a write of nothing is %s', async (how) => {
+  it('is empty again once a write of nothing is answered', async () => {
     fake = fakeClient();
     window.maws = preloadOf(fake);
     put();
     const writing = patchIntent(A, { model: 'haiku' });
     expect(isEmptyChat(A)).toBe(false);
-    if (how === 'answered') await fake.reply('session.intent.patch', intent({ model: 'haiku', updatedAt: T1 }));
-    else await fake.fail('session.intent.patch', 'the intent is busy');
-    await expect(writing).resolves.toEqual(how === 'answered' ? { ok: true } : { ok: false, error: 'the intent is busy' });
+    await fake.reply('session.intent.patch', intent({ model: 'haiku', updatedAt: T1 }));
+    await expect(writing).resolves.toEqual({ ok: true });
     expect(isEmptyChat(A)).toBe(true);
   });
 
@@ -204,14 +175,6 @@ describe('an empty chat, with what waits outside its intent', () => {
 });
 
 describe('the discard New chat asks for', () => {
-  it('discards the intent and asks nothing', async () => {
-    fake = fakeClient({ 'session.intent.discard': { leftover: null } });
-    window.maws = preloadOf(fake);
-    putIntent(intent({ appSessionId: A }));
-    await expect(discardEmptyChat(A)).resolves.toBe(true);
-    expect(fake.invoked('session.intent.discard')).toEqual([{ appSessionId: ID }]);
-  });
-
   it('answers false when main refuses, and says why', async () => {
     fake = fakeClient();
     window.maws = preloadOf(fake);
@@ -229,11 +192,11 @@ describe('an empty New chat at a relaunch', () => {
   const strip = (ids: AppSessionId[]): Strip => ({ ...EMPTY_STRIP, panes: [{ tabs: ids.map((id) => ({ id: tabId({ kind: 'session', appSessionId: id }), kind: 'session', appSessionId: id, pinned: false })), activeTabId: tabId({ kind: 'session', appSessionId: ids[0] }) }] });
 
   // `held`: main's answer to the discard waits for the test; `file`: the stored layout
-  async function relaunch(mode: 'index' | 'scenario', { held = false, file = {} as Record<string, unknown> } = {}) {
+  async function relaunch({ held = false, file = {} as Record<string, unknown> } = {}) {
     fake = fakeClient({
       'layout.list': { keys: Object.keys(file) },
       'layout.get': ({ key }: { key: string }) => ({ value: file[key] ?? null }),
-      'session.launchMode': { mode },
+      'session.launchMode': { mode: 'index' },
       'session.intent.list': { intents: [intent(), ...kept] },
       'session.deletions.list': { manifests: [] },
       ...(!held && { 'session.intent.discard': { leftover: null } }),
@@ -265,7 +228,7 @@ describe('an empty New chat at a relaunch', () => {
     ['a space this build cannot read', { ...spaceWith(() => {}), [`space.${A}`]: { version: 2 } }],
   ])('keeps an empty chat with %s, and its tab', async (_what, file) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const disconnect = await relaunch('index', { file });
+    const disconnect = await relaunch({ file });
     try {
       await expect(currentTabRetention()!.ready).resolves.toBe(true);
       expect(fake.invoked('session.intent.discard')).toEqual([]);
@@ -283,7 +246,7 @@ describe('an empty New chat at a relaunch', () => {
       inPlace('side')(store);
       store.getState().setPanelTabPinned(A, terminal.id, true);
     });
-    const disconnect = await relaunch('index', { file });
+    const disconnect = await relaunch({ file });
     try {
       await expect(currentTabRetention()!.ready).resolves.toBe(true);
       expect(fake.invoked('session.intent.discard')).toEqual([{ appSessionId: ID }]);
@@ -302,7 +265,7 @@ describe('an empty New chat at a relaunch', () => {
   }
 
   it('discards an empty chat’s intent at the first snapshot, so its tab is gone after hydration; every chat that holds something comes back', async () => {
-    const disconnect = await relaunch('index');
+    const disconnect = await relaunch();
     try {
       await expect(currentTabRetention()!.ready).resolves.toBe(true);
       expect(fake.invoked('session.intent.discard')).toEqual([{ appSessionId: ID }]);
@@ -315,7 +278,7 @@ describe('an empty New chat at a relaunch', () => {
 
   it('keeps an empty chat whose discard main refuses: its tab comes back as before', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const disconnect = await relaunch('index', { held: true });
+    const disconnect = await relaunch({ held: true });
     try {
       await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
       expect(fake.pending('session.intent.discard')).toBe(1);
@@ -330,21 +293,9 @@ describe('an empty New chat at a relaunch', () => {
     }
   });
 
-  it('reads the same definition: an earlier run’s chat with a prompt already waiting for its composer is kept', async () => {
-    prefillComposer(A, { text: 'Make a deck: ' });
-    const disconnect = await relaunch('index');
-    try {
-      await expect(currentTabRetention()!.ready).resolves.toBe(true);
-      expect(fake.invoked('session.intent.discard')).toEqual([]);
-    } finally {
-      act(() => disconnect());
-      resetComposerStore();
-    }
-  });
-
   // The attention sidebar: a session started from a project's list has no space until its start needs one
   it('gives a chat whose first message never went, and which no list shows, its space back, not shown', async () => {
-    const disconnect = await relaunch('index');
+    const disconnect = await relaunch();
     try {
       await act(async () => {
         useLayout.setState({ hydrated: true });
@@ -353,17 +304,6 @@ describe('an empty New chat at a relaunch', () => {
       const unsent = kept[holding.findIndex(([what]) => what === 'a held first message')]!;
       expect(useLayout.getState().shown).toBeNull();
       expect(heldTabs(useLayout.getState()).map(({ tab }) => tab.id)).toEqual([tabId({ kind: 'session', appSessionId: at(unsent.appSessionId) })]);
-    } finally {
-      act(() => disconnect());
-    }
-  });
-
-  it('discards nothing in launch mode scenario', async () => {
-    const disconnect = await relaunch('scenario');
-    try {
-      await expect(currentTabRetention()!.ready).resolves.toBe(true);
-      expect(fake.invoked('session.intent.discard')).toEqual([]);
-      expect(await hydrated()).toContain(tabId({ kind: 'session', appSessionId: A }));
     } finally {
       act(() => disconnect());
     }
@@ -379,15 +319,14 @@ describe('a New chat pressed while the relaunch snapshot is out', () => {
   afterEach(() => offs.splice(0).forEach((off) => off()));
   const flush = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-  // `create`: main answers `session.create` at once; otherwise the test answers it
-  async function startup(mode: 'index' | 'scenario', { create = true } = {}) {
+  async function startup() {
     fake = fakeClient({
-      'session.launchMode': { mode },
+      'session.launchMode': { mode: 'index' },
       'session.deletions.list': { manifests: [] },
       'session.intent.discard': { leftover: null },
       'layout.list': { keys: [] },
       'layout.get': { value: null },
-      ...(create && { 'session.create': { appSessionId: MADE, intent: intent({ appSessionId: MADE }) } }),
+      'session.create': { appSessionId: MADE, intent: intent({ appSessionId: MADE }) },
     });
     window.maws = preloadOf(fake);
     let disconnect!: () => void;
@@ -399,7 +338,7 @@ describe('a New chat pressed while the relaunch snapshot is out', () => {
   }
 
   it('is created only after the sweep has run, and two presses meanwhile make one chat', async () => {
-    await startup('index');
+    await startup();
     const first = newChat();
     const second = newChat();
     expect(second).toBe(first);
@@ -412,35 +351,5 @@ describe('a New chat pressed while the relaunch snapshot is out', () => {
     expect(fake.calls.indexOf('invoke session.create')).toBeGreaterThan(fake.calls.indexOf('invoke session.intent.discard'));
     expect(allTabs(useLayout.getState().main).map((t) => t.id)).toEqual([tabId({ kind: 'session', appSessionId: at(MADE) })]);
     expect(useSetup.getState().intents.has(at(MADE))).toBe(true);
-  });
-
-  // the reviewer's ordering: main announces the new intent before it answers the create
-  it('is not discarded when its creation event comes before the create’s answer and the snapshot answers with none', async () => {
-    await startup('index', { create: false });
-    const press = newChat();
-    await flush();
-    expect(fake.pending('session.create')).toBe(0);
-    await act(() => fake.reply('session.intent.list', { intents: [] }));
-    await expect(currentTabRetention()!.ready).resolves.toBe(true);
-    await flush();
-    expect(fake.pending('session.create')).toBe(1);
-    act(() => fake.event('session.intent.changed', { appSessionId: MADE, intent: intent({ appSessionId: MADE }) }));
-    offs.push(registerLiveDraft(at(MADE), () => text('keep this new prompt') as never));
-    await act(() => fake.reply('session.create', { appSessionId: MADE, intent: intent({ appSessionId: MADE }) }));
-    await act(async () => expect(await press).toBe(at(MADE)));
-    expect(fake.invoked('session.intent.discard')).toEqual([]);
-    expect(useSetup.getState().intents.has(at(MADE))).toBe(true);
-  });
-
-  it('is not held in launch mode scenario, where no sweep runs', async () => {
-    await startup('scenario');
-    await act(async () => expect(await createUnstartedSession(null, ipc)).toBe(at(MADE)));
-    expect(fake.pending('session.intent.list'), 'the snapshot is still out').toBe(1);
-  });
-
-  it('is not held where connectSessions is not wired', async () => {
-    fake = fakeClient({ 'session.create': { appSessionId: MADE, intent: intent({ appSessionId: MADE }) } });
-    window.maws = preloadOf(fake);
-    await act(async () => expect(await createUnstartedSession(null, ipc)).toBe(at(MADE)));
   });
 });

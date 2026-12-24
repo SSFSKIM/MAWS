@@ -35,7 +35,7 @@ function requestCheck(key: string): void {
 }
 
 /** The header's saved state from the replica's (A's `DocumentState`). */
-export function savedStateOf(state: DocumentState): SavedState {
+function savedStateOf(state: DocumentState): SavedState {
   if (state.readOnly) return 'readonly';
   if (state.phase !== 'live') return 'reconnecting';
   return state.unsaved > 0 ? 'saving' : 'saved';

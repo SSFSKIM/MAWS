@@ -62,7 +62,7 @@ export function present(listing: GetHooksListingResponse): HooksView {
   };
 }
 
-export function HooksBody({ view }: { view: HooksView }) {
+function HooksBody({ view }: { view: HooksView }) {
   return (
     <div className="flex flex-col">
       {view.policy && <p className="m-0 mb-2 text-ui-sm text-warning">{view.policy}</p>}

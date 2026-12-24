@@ -157,6 +157,27 @@ describe('files watch', { timeout: 20_000 }, () => {
     expect(files.watching()).toEqual([dir]);
   });
 
+  it('hands on what a directory written to without pause has so far within a second, not once the writer stops', async () => {
+    const watcher = new EventEmitter();
+    let heard!: (event: string, name: string) => void;
+    vi.spyOn(fs, 'watch').mockImplementation(((_path: string, _options: object, listener: typeof heard) => {
+      heard = listener;
+      return Object.assign(watcher, { close: () => {} });
+    }) as unknown as typeof fs.watch);
+    await files.watch(A, dir, 'p1');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      calls.length = 0;
+      for (let ms = 0; ms < 1_200; ms += 200) {
+        heard('change', 'old.txt'); // sooner each time than the 250 ms a batch waits for quiet
+        vi.advanceTimersByTime(200);
+      }
+      expect(calls).toContain('before-batch');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // #891: with every event lost (a deaf watch), the listing under the watch still reports each change within its period.
   it('with every event lost, reports a file created, written and removed, and invalidates a removed directory, by listing', async () => {
     vi.spyOn(fs, 'watch').mockImplementation((() => Object.assign(new EventEmitter(), { close: () => {} })) as unknown as typeof fs.watch);

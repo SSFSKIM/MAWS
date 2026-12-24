@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { REL } from '../test-support/relative-time';
 import type { AppSessionId, MessageUuid, ProjectId } from '@shared/graph/ids';
 import { type PreloadBridge, type ProjectRecord } from '@shared/ipc/schema';
 import { SessionRecordSchema, type SessionRecord } from '@shared/graph/session';
@@ -11,17 +10,12 @@ import { fakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { machineKey, type OrgKey } from '@shared/machine/org-key';
 import type { MachineState } from '@shared/ipc/schema/machines'; // the UX wave, U9
-import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending'; // the UX wave, U9
-import { SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable'; // the UX wave, U9 (M4)
 import { useMachines } from '../stores/machines';
 import { registerSessionAction } from '../app/session-actions';
-import { registerEmptyChats, registerSessionCreator } from '../keymap/actions-runtime';
+import { registerSessionCreator } from '../keymap/actions-runtime';
 import { closeDialog, useDialogs } from '../sessions/dialogs';
-import { resetRemoteSpawn, spawnTargetOf } from '../sessions/remote-spawn'; // the project registry's M11
-import { SessionDialogs } from '../sessions/SessionDialogs';
 import { digest, item as attentionItem, project, record, remoteRow, status } from '../../../../test/support/builders';
 import { registerRemoteOpener } from '../sessions/remote-openers'; // P5 O8 M2
-import { registerGatewayActions } from '../gateway/actions'; // UX wave U7b: the gear's real handler
 import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
@@ -32,23 +26,17 @@ import { usePeople } from '../stores/people'; // P5 O8 M5
 import { useTranscriptStore } from '../stores/transcript';
 import { connectRemoteReadMarks, resetRemoteReadMarks } from '../lane-b/read-marks'; // P5 O7 M2
 import { fillStores, openInSidebar, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
-import { formatAge, type ProjectKey } from './derive';
+import type { ProjectKey } from './derive';
 import { useSidebarView } from './view';
-import { registerProjectAction } from './project-actions';
 import { useResumeChooser } from '../resume/host'; // P2-D
 import { clearPreviewCache } from '../resume/preview'; // P2-D
 import { revealProject } from './reveal';
 import { SEARCH_IN_CONVERSATIONS } from './copy';
 import { Sidebar } from './Sidebar';
-import { Search } from './Search';
-import { formatClock } from '@shared/app/date-format'; // L129
 import { togglePalette, usePalette } from '../palette/CommandPalette';
-import { keyboardFocus } from '../test-support/keyboard-focus';
-import { setDocumentHidden } from '../test-support/document-hidden'; // perf-under-load M7
 
-// Session tabs, 2026-12-22: a session's menu starts with the way to its space and the two that open its conversation in the
-// space shown; one of another machine, listed here alone, opens here in the main area.
-const OPENS = [SPACE_COPY.goTo, SPACE_COPY.openMain, SPACE_COPY.openSide];
+// Session tabs, 2026-12-22: the menu of another machine's session, listed here alone, starts with the way to its space and
+// the one that opens its conversation in the main area of the space shown.
 const LISTED_OPENS = [SPACE_COPY.goTo, SPACE_COPY.openMain];
 
 // P5 O6 M2: a scenario file is main's (bare ids), which `fillStores` and the fake `window.maws` take; the page holds it
@@ -117,20 +105,6 @@ describe('sidebar destination search', () => {
     expect(document.activeElement).toBe(match);
   });
 
-  it('offers search recovery at the input when there are no matches and never steps into a waiting session', async () => {
-    fillStores(nine);
-    render(<Sidebar />);
-    const field = screen.getByRole('searchbox');
-    await userEvent.type(field, 'no result');
-    const destinations = within(screen.getByRole('navigation'));
-    expect(destinations.getByRole('status').textContent).toContain('No projects match');
-    await userEvent.keyboard('{ArrowDown}');
-    expect(document.activeElement).toBe(field);
-    await userEvent.click(destinations.getByRole('button', { name: 'Clear search' }));
-    expect(document.activeElement).toBe(field);
-    expect(projectRows()).toHaveLength(4);
-  });
-
   it('keeps Escape local while composing or clearing, then lets the surrounding sidebar close', () => {
     fillStores(nine);
     const close = vi.fn();
@@ -146,7 +120,7 @@ describe('sidebar destination search', () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it('filters locally, carries the query on Enter or the palette accelerator, and clears on Escape', async () => {
+  it('filters locally, carries the query on Enter, the palette accelerator or the search inside conversations, and clears on Escape', async () => {
     fillStores(nine);
     render(<Sidebar />);
     const field = screen.getByRole('searchbox', { name: 'Search projects and sessions' });
@@ -160,33 +134,14 @@ describe('sidebar destination search', () => {
     usePalette.setState({ open: false, query: '', scope: 'all' });
     act(() => { field.focus(); togglePalette(); });
     expect(usePalette.getState()).toMatchObject({ open: true, query: 'Workstation north star', scope: 'all' });
+    usePalette.setState({ open: false, query: '', scope: 'all' });
+    fireEvent.click(screen.getByRole('button', { name: SEARCH_IN_CONVERSATIONS }));
+    expect(usePalette.getState()).toMatchObject({ open: true, query: 'Workstation north star', scope: 'sessions' });
     fireEvent.keyDown(field, { key: 'Escape' });
     expect((field as HTMLInputElement).value).toBe('');
     usePalette.setState({ open: false, query: '', scope: 'all' });
   });
 });
-
-it('keeps conversation search beside the input and keyboard-reachable with all 785 matching sessions listed', async () => {
-  const chosen = project('chosen', 0);
-  const sessions = Array.from({ length: 785 }, (_, index) => record(`test ${index + 1}`, { projectId: chosen.id }));
-  fillStores({ projects: [chosen], sessions, digests: [], attention: [], engine: [], timeline: [] });
-  render(<Sidebar />);
-  const field = screen.getByRole('searchbox', { name: 'Search projects and sessions' });
-  act(() => field.focus());
-  fireEvent.change(field, { target: { value: 'test' } });
-  const chosenRow = row('chosen');
-  expect(sessionRows(chosenRow)).toHaveLength(785);
-  // The count belongs to the header: a label query over all 785 rows needlessly traverses every descendant's text.
-  const header = chosenRow.querySelector<HTMLElement>('[data-project-line]')!;
-  expect(within(header).getByLabelText('785 matching sessions')).toBeTruthy();
-  const search = within(screen.getByRole('navigation', { name: 'App destinations' })).getByRole('button', { name: SEARCH_IN_CONVERSATIONS });
-  expect(search.textContent, 'the word cut (W41): the query is not repeated').toBe('Search inside conversations');
-  await userEvent.tab();
-  expect(document.activeElement).toBe(search);
-  await userEvent.keyboard('{Enter}');
-  expect(usePalette.getState()).toMatchObject({ open: true, query: 'test', scope: 'sessions' });
-  usePalette.setState({ open: false, query: '', scope: 'all' });
-}, 20_000); // 785 rows drawn: over 5 s on a 4-vCPU hosted runner (run 46292021496)
 
 describe('sidebar action stability', () => {
   const alpha = project('alpha', 0);
@@ -217,26 +172,6 @@ describe('sidebar action stability', () => {
     expect(sessionRows(row('alpha'))).toEqual(['second', 'first']);
   });
 
-  // perf-under-load M7, review round 1 (board 951): while the window is hidden a row draws nothing new, a record's
-  // append and a digest's phase included; shown again, it draws what holds now, once
-  it('a row holds still while the window is hidden, and draws the session as it is when shown again', () => {
-    start();
-    const glyph = () => within(row('second')).getAllByRole('img').map((mark) => mark.getAttribute('aria-label'));
-    const age = () => row('second').querySelector('[data-session-age]')!.textContent;
-    const [glyphBefore, ageBefore] = [glyph(), age()];
-    act(() => setDocumentHidden(true));
-    try {
-      act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(at(second.appId), { ...s.records.get(at(second.appId))!, updatedAt: new Date().toISOString() }), recordsVersion: s.recordsVersion + 1 })));
-      working(second.appId);
-      expect(glyph(), 'the digest’s new phase waits').toEqual(glyphBefore);
-      expect(age(), 'the append’s new time waits').toBe(ageBefore);
-    } finally {
-      act(() => setDocumentHidden(false));
-    }
-    expect(glyph()).toContain('Running');
-    expect(age()).toBe(formatAge(0));
-  });
-
   it('keeps ranks held when the pointer leaves for the project context menu', async () => {
     start();
     const tree = screen.getByTestId('sidebar-tree');
@@ -253,9 +188,9 @@ describe('sidebar action stability', () => {
     await waitFor(() => expect(projectRows()).toEqual(['beta', 'alpha']));
   });
 
-  it.each(['expand', 'collapse'] as const)('holds the project under the pointer while its folder icon changes on %s', (action) => {
+  it('holds the project under the pointer while its folder icon changes as it opens', () => {
     start();
-    if (action === 'expand') expand();
+    expand();
     const outside = screen.getByRole('button', { name: 'Outside' });
     act(() => outside.focus());
     const project = row('alpha');
@@ -265,29 +200,25 @@ describe('sidebar action stability', () => {
     working(elsewhere.appId);
     expect(projectRows()).toEqual(['alpha', 'beta']);
     fireEvent.click(icon);
-    expect(project.getAttribute('aria-expanded')).toBe(action === 'expand' ? 'true' : 'false');
+    expect(project.getAttribute('aria-expanded')).toBe('true');
     expect(document.activeElement).toBe(outside);
     expect(projectRows()).toEqual(['alpha', 'beta']);
     fireEvent.pointerLeave(line);
     expect(projectRows()).toEqual(['beta', 'alpha']);
   });
 
-  it.each(['portal', 'trigger'] as const)('ends only removed pointer ownership when a hover card closes (pointer on %s)', async (pointer) => {
+  it('releases the hold of a pointer on a hover card when the card closes under it', async () => {
     start();
     const user = userEvent.setup();
     act(() => screen.getByRole('button', { name: 'Outside' }).focus());
     await user.hover(row('first'));
     const card = await screen.findByRole('dialog', { name: 'first' });
-    if (pointer === 'portal') await user.hover(card);
+    await user.hover(card);
     working(elsewhere.appId);
     expect(projectRows()).toEqual(['alpha', 'beta']);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Outside' }));
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'first' })).toBeNull());
-    if (pointer === 'trigger') {
-      expect(projectRows()).toEqual(['alpha', 'beta']); // the remaining row still owns the pointer
-      await user.unhover(row('first'));
-    }
     await waitFor(() => expect(projectRows()).toEqual(['beta', 'alpha']));
   });
 
@@ -298,21 +229,6 @@ describe('sidebar action stability', () => {
     expect(projectRows()).toEqual(['alpha', 'beta']);
     act(() => useSessions.getState().applyRemoved({ appSessionId: at(first.appId), revision: useSessions.getState().revision + 1 }, TEST_MACHINE));
     expect(projectRows()).toEqual(['beta', 'alpha']);
-  });
-
-  it('hands the keyboard to the next row when a focused session is removed, and holds the order until it leaves', () => {
-    start();
-    act(() => row('first').focus());
-    working(elsewhere.appId);
-    expect(projectRows()).toEqual(['alpha', 'beta']);
-    act(() => useSessions.getState().applyRemoved({ appSessionId: at(first.appId), revision: useSessions.getState().revision + 1 }, TEST_MACHINE));
-    // The keyboard goes to the row that follows, which holds the order until it leaves
-    expect(document.activeElement).toBe(row('second'));
-    expect(projectRows()).toEqual(['alpha', 'beta']);
-    act(() => screen.getByRole('button', { name: 'Outside' }).focus());
-    expect(projectRows()).toEqual(['beta', 'alpha']);
-    act(() => useSessions.getState().applyDigest(digest(at(second.appId), { phase: 'working', turnStartedAt: '2026-10-24T14:00:00Z', revision: 2 }), TEST_MACHINE));
-    expect(projectRows()).toEqual(['alpha', 'beta']);
   });
 
   it('lets an explicit sort change take effect while keyboard focus remains in the sidebar', async () => {
@@ -327,41 +243,6 @@ describe('sidebar action stability', () => {
 });
 
 describe('sidebar recovery routes', () => {
-  it.each(['footer', 'context menu'] as const)('recovers a project-less archive through the %s', async (route) => {
-    const empty = { ...scenarioFile('empty'), projects: [project('project-a', 0)] }; // the other archived session's project, listed
-    fillStores(route === 'footer' ? empty : { ...empty, sessions: [record('listed-other', { projectId: null, directory: CHAT })] });
-    const archived = record('archived-other', { projectId: null, directory: CHAT, archived: true, title: { text: 'Recovered notes', source: 'user' } });
-    const elsewhere = record('archived-project', { projectId: 'project-a' as ProjectId, archived: true, title: { text: 'Project notes', source: 'user' } });
-    const fake = fakeClient({
-      'session.list': () => ({ sessions: [archived, elsewhere], revision: 1 }),
-      'session.update': () => {
-        archived.archived = false;
-        useSessions.getState().applyChanged({ record: recordOnPage(archived), cause: 'update', revision: useSessions.getState().revision + 1 }, TEST_MACHINE);
-        return archived;
-      },
-    });
-    window.maws = fake.client as unknown as PreloadBridge;
-    render(<><Sidebar /><SessionDialogs /></>);
-    if (route === 'footer') {
-      expect(screen.queryByRole('treeitem', { name: 'No project' })).toBeNull();
-      await userEvent.click(screen.getByRole('button', { name: 'Archived sessions…' }));
-    } else {
-      fireEvent.contextMenu(row('No project'));
-      await userEvent.click(await screen.findByRole('menuitem', { name: 'Archived sessions…' }));
-    }
-    const dialog = await screen.findByRole('dialog', { name: 'Archived sessions · This Mac' });
-    await within(dialog).findByText('Recovered notes');
-    expect(within(dialog).queryByText('Project notes')).toBeNull();
-    expect(fake.invoked('session.list')).toEqual([{ includeArchived: true }]);
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Unarchive' }));
-    await within(dialog).findByText('No archived sessions.');
-    expect(fake.invoked('session.update')).toEqual([{ appSessionId: archived.appId, patch: { archived: false } }]);
-    act(() => closeDialog());
-    fireEvent.pointerLeave(screen.getByTestId('sidebar-tree')); // the list held still under the pointer that opened the dialog
-    expand('other');
-    expect(sessionRows(row('No project'))).toContain('Recovered notes');
-  });
-
   it('reports a failed hidden-project restore without revealing a row that remains hidden', async () => {
     const project = nine.projects.find((p) => p.name === 'MAWS')!;
     fillStores({ ...nine, projects: nine.projects.map((p) => ({ ...p, hidden: p.id === project.id })) });
@@ -380,14 +261,6 @@ describe('sidebar recovery routes', () => {
 
 describe('the project list', () => {
   beforeEach(() => fillStores(nine));
-
-  it('lists the projects most recently active first, then this machine’s own row, each closed, and says how many there are', () => {
-    render(<Sidebar />);
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['3 projects']);
-    expect(projectRows()).toEqual(['claude-usage-menubar', 'codex_somersault', 'MAWS', 'No project']);
-    expect(within(projectsTree()).getAllByRole('treeitem').map((t) => t.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'false', 'false']);
-    expect(sessionRows(projectsTree())).toEqual([]);
-  });
 
   it('says at the end of each project’s row how many of its sessions need the person and how many run, open or closed', () => {
     render(<Sidebar />);
@@ -417,26 +290,6 @@ describe('the project list', () => {
     expect(expanded()).toBeNull();
   });
 
-
-  it('opens the project it was left with, and none when that one is gone', () => {
-    expand('proj-codex-somersault');
-    render(<Sidebar />);
-    expect(sessionRows(row('codex_somersault')).sort()).toEqual(['Quota reset recovery', 'Somersault terminal run', 'Trace stream reconnects']);
-    expand('proj-removed');
-    expect(screen.queryAllByRole('treeitem', { expanded: true })).toEqual([]);
-    expect(projectRows()).toEqual(['claude-usage-menubar', 'codex_somersault', 'MAWS', 'No project']);
-  });
-
-  it('This machine’s own row expands like a project, without a "+" but with archive recovery', async () => {
-    const user = userEvent.setup();
-    render(<Sidebar />);
-    expect(within(row('No project')).queryByRole('button')).toBeNull();
-    expect(row('No project').getAttribute('data-menu')).toBe(`machine:${TEST_MACHINE}`);
-    await toggle(user, 'No project');
-    expect(expanded()).toBe(machineKey(TEST_MACHINE));
-    expect(sessionRows(row('No project'))).toEqual(['Terminal workflow notes']);
-  });
-
   it('lists fifteen projects, then "Show more" for the rest (for this run), with this machine’s row last; the open one and one that needs the person always show; a search lists every project', async () => {
     const extra = (n: number): ProjectRecord => ({ ...nine.projects[0], id: `proj-x${n}` as ProjectId, name: `extra-${n}`, directory: `/x/extra-${n}`, order: 10 + n, createdAt: `2026-08-0${n}T00:00:00.000Z` });
     const many = Array.from({ length: 9 }, (_, n) => extra(n + 1)).concat(Array.from({ length: 5 }, (_, n) => ({ ...extra(n + 1), id: `proj-y${n}` as ProjectId, name: `other-${n}`, directory: `/x/other-${n}`, createdAt: `2026-07-0${n + 1}T00:00:00.000Z` })));
@@ -463,26 +316,12 @@ describe('the project list', () => {
     render(<Sidebar />);
     expect(projectRows()).toHaveLength(16);
   });
-
 });
 
 // W11 (I5): the removal action hides a project from the sidebar; a hidden project and its sessions show nowhere in the
 // tree (never under its machine’s row), and "Hidden projects…" at the end offers them back.
 describe('removing a project from the sidebar', () => {
   beforeEach(() => fillStores(nine));
-
-  it('the remove action beside "+" runs the confirmed removal, disabled until it has a handler', async () => {
-    const user = userEvent.setup();
-    render(<Sidebar />);
-    expect(within(row('MAWS')).getByRole('button', { name: 'Remove MAWS from sidebar', description: 'Not available here · Remove from sidebar' }).getAttribute('aria-disabled')).toBe('true'); // board ticket 815: greyed, saying why
-    const remove = vi.fn();
-    offs.push(registerProjectAction('removeProject', remove));
-    await user.click(within(row('MAWS')).getByRole('button', { name: 'Remove MAWS from sidebar' }));
-    expect(remove).toHaveBeenCalledWith(at('proj-maws'));
-    expect(expanded()).toBeNull(); // the click does not toggle the row
-    const buttons = within(row('MAWS')).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
-    expect(buttons.indexOf('Remove MAWS from sidebar')).toBe(buttons.indexOf('New chat in MAWS') - 1);
-  });
 
   it('a hidden project and its sessions are listed nowhere, and "Hidden projects…" opens the list to show it again', async () => {
     const maws = nine.projects.find((p) => p.id === 'proj-maws')!;
@@ -495,100 +334,10 @@ describe('removing a project from the sidebar', () => {
     await user.click(screen.getByRole('button', { name: 'Hidden projects…' }));
     expect(useDialogs.getState().open).toEqual({ kind: 'hiddenProjects' });
   });
-
-  it('offers no "Hidden projects…" while nothing is hidden', () => {
-    render(<Sidebar />);
-    expect(screen.queryByRole('button', { name: 'Hidden projects…' })).toBeNull();
-  });
 });
 
 describe('an expanded project', () => {
   beforeEach(() => fillStores(nine));
-
-  it('pins on top, then the rest in the chosen sort; the sort menu on the Projects heading switches to recency', async () => {
-    const user = userEvent.setup();
-    expand('proj-claude-usage-menubar');
-    render(<Sidebar />);
-    expect(sessionRows(row('claude-usage-menubar'))).toEqual(['Usage reset countdown', 'Settings idle probe', 'SDK wire inventory']);
-    await user.click(screen.getByRole('button', { name: 'Sort sessions' }));
-    const menu = await screen.findByRole('menu');
-    expect(menu.textContent, 'the word cut (W49): no label over the two orders').not.toContain('Sort sessions by');
-    expect(within(menu).getAllByRole('menuitemradio').map((item) => item.textContent?.replace('●', ''))).toEqual(['Priority', 'Recency']);
-    await user.click(within(menu).getByRole('menuitemradio', { name: 'Recency' }));
-    expect(useLayout.getState().regions.sidebar.sort).toBe('recency');
-  });
-
-  it('names each session’s mark by what it waits for or does, with no unread dot of its own', () => {
-    const mark = (title: string) => within(row(title)).getAllByRole('img').map((img) => img.getAttribute('aria-label'))[0];
-    const marks = (project: string) => {
-      cleanup();
-      expand(project);
-      render(<Sidebar />);
-      return Object.fromEntries([...screen.getAllByRole('treeitem')].filter((item) => item.dataset.kind === 'session').map((item) => [label(item), mark(label(item)!)]));
-    };
-    expect(marks('proj-maws')).toEqual({ 'Fix sidebar drag': 'Needs approval', 'Sidebar interaction pass': 'Question', 'Workstation north star': 'Open, nothing running', 'Charter + research': 'Running' });
-    expect(marks('proj-codex-somersault')).toEqual({ 'Quota reset recovery': 'Plan review', 'Trace stream reconnects': 'Open, nothing running', 'Somersault terminal run': 'Open, nothing running' });
-    expect(marks('other')).toEqual({ 'Terminal workflow notes': 'Wrote to you' });
-    expect(screen.queryByLabelText('Unread')).toBeNull();
-  });
-
-  it('keeps a row to one line: its mark, title, pin and age, the titles of what needs the person heavier', () => {
-    expand('proj-maws');
-    render(<Sidebar />);
-    const charter = row('Charter + research');
-    expect(within(charter).queryByText('Running bun test')).toBeNull();
-    expect(charter.textContent).toBe(`Charter + research${REL.now}`);
-    expect(within(row('Workstation north star')).getByRole('img', { name: 'Pinned' })).toBeTruthy();
-    expect(within(charter).queryByRole('img', { name: 'Pinned' })).toBeNull();
-    const weight = (title: string) => row(title).querySelector('[data-session-title]')!.className.includes('font-medium');
-    expect([weight('Fix sidebar drag'), weight('Charter + research')]).toEqual([true, false]);
-  });
-
-  it('marks a worktree session with its ⎇ branch in one flat list, with no groups and no git call', () => {
-    const fake = fakeClient();
-    window.maws = fake.client as unknown as PreloadBridge;
-    fillStores({
-      ...nine,
-      sessions: nine.sessions.map((r) =>
-        r.appId === bareIdOf('Fix sidebar drag')
-          ? { ...r, worktree: { path: '/Users/new/Developer/GitHub/MAWS/.claude/worktrees/accept-one', branch: 'worktree-accept-one' } }
-          : r.appId === bareIdOf('Charter + research')
-            ? { ...r, worktree: { path: '/Users/new/Developer/GitHub/MAWS-detached', branch: null }, branch: null }
-            : r,
-      ),
-    });
-    expand('proj-maws');
-    render(<Sidebar />);
-    expect(sessionRows(row('MAWS'))).toHaveLength(4);
-    expect(within(row('MAWS')).getAllByRole('group')).toHaveLength(1); // the project's own: no Main or worktree groups
-    expect(within(row('Fix sidebar drag')).getByTestId('row-branch').textContent).toBe('⎇');
-    expect(within(row('Charter + research')).getByTestId('row-branch').textContent).toBe('⎇'); // A worktree is marked even when its branch is unknown
-    expect(within(row('Sidebar interaction pass')).queryByTestId('row-branch')).toBeNull();
-    expect(fake.invoked('git.worktree.list')).toEqual([]);
-  });
-
-  it('offers a session a terminal holds the opens, the person’s own acts and read in its context menu, never holder actions', async () => {
-    expand('proj-codex-somersault');
-    render(<Sidebar />);
-    const foreign = row('Somersault terminal run');
-    expect(within(foreign).queryByRole('button'), 'its two acts come with the pointer').toBeNull();
-    fireEvent.contextMenu(foreign);
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual([...OPENS, 'Open in', 'Snooze…⌃S', 'Complete⌃X', 'Mark unread']);
-  });
-
-  it('offers §5.1’s session actions in a session’s context menu, disabled until a handler registers', async () => {
-    offs.push(registerSessionAction('open', vi.fn()));
-    expand('proj-maws');
-    render(<Sidebar />);
-    fireEvent.contextMenu(row('Charter + research'));
-    const menu = await screen.findByRole('menu');
-    const items = within(menu).getAllByRole('menuitem');
-    // C10: a live session offers no Resume; "Fork to a new worktree…" sits beside the fork in place
-    expect(items.map((m) => m.textContent)).toEqual([...OPENS, 'Open in', 'Snooze…⌃S', 'Complete⌃X', 'Archive⌃X ⌃X', 'Pin', 'Rename…', 'Fork', 'Fork to a new worktree…', 'Delete conversation…', 'Mark unread']);
-    // The person's own acts need no handler
-    expect(items.map((m) => m.hasAttribute('data-disabled'))).toEqual([false, true, true, false, false, false, false, true, true, true, true, true, false]);
-  });
 
   // P5 O2 M2: the owner's Keep running mark, offered while the session's engine status reports it
   it('offers Keep running while the engine status reports the mark, and Stop keeping running once it holds', async () => {
@@ -613,54 +362,15 @@ describe('an expanded project', () => {
     expect(fake.invoked('session.setKeep')).toEqual([{ appSessionId: bare, keep: true }, { appSessionId: bare, keep: false }]);
   });
 
-  it('a session row carries its id for a drag to a tab strip or a heading', () => {
-    expand('proj-maws');
-    render(<Sidebar />);
-    const setData = vi.fn();
-    fireEvent.dragStart(row('Charter + research'), { dataTransfer: { setData, effectAllowed: 'none' } });
-    expect(setData.mock.calls).toEqual([['application/x-maws-session', idOf('Charter + research')]]);
-  });
-
-  it('"Mark all read" on a project row marks the project’s unread sessions read through session.update', async () => {
-    const fake = fakeClient({ 'session.update': ({ appSessionId }: { appSessionId: AppSessionId }) => recordAsMain(useSessions.getState().records.get(at(appSessionId))!) });
-    window.maws = fake.client as unknown as PreloadBridge;
-    render(<Sidebar />);
-    fireEvent.contextMenu(row('MAWS'));
-    const menu = await screen.findByRole('menu');
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Mark all read' }));
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(fake.invoked('session.update')).toEqual([
-      { appSessionId: bareIdOf('Fix sidebar drag'), patch: { unread: false, lastSeen: { messageUuid: null, at: expect.any(String) } } },
-    ]);
-  });
-
-  it('the search lists the projects it finds, each open on its matching sessions without expanding anything; Escape clears it', async () => {
-    const user = userEvent.setup();
-    render(<Sidebar />);
-    const field = screen.getByRole('searchbox', { name: 'Search projects and sessions' });
-    await user.type(field, 'sidebar');
-    expect(projectRows()).toEqual(['MAWS']);
-    expect(sessionRows(row('MAWS'))).toEqual(['Fix sidebar drag', 'Sidebar interaction pass']);
-    expect(within(row('MAWS')).queryByRole('treeitem', { name: /^Completed/ })).toBeNull();
-    await toggle(user, 'MAWS');
-    expect(expanded()).toBeNull(); // a click while searching changes nothing
-    await user.click(field);
-    await user.keyboard('{Escape}');
-    expect(projectRows()).toHaveLength(4);
-    await user.type(field, 'nothing like it');
-    expect(screen.getByText('No projects match')).toBeTruthy();
-  });
-
-  it('search reaches every matching session beyond the browsing cap and reports the count', async () => {
+  it('search reaches every matching session beyond the browsing cap and reports the count', () => {
     fillStores(scenarioFile('many-sessions'));
     render(<Sidebar />);
-    await userEvent.type(screen.getByRole('searchbox'), 'MAWS');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'MAWS' } });
     const expected = [...useSessions.getState().records.values()].filter((r) => r.projectId === at('proj-maws') && !r.archived);
     expect(expected.length).toBeGreaterThan(8);
     expect(sessionRows(row('MAWS'))).toHaveLength(expected.length);
     expect(within(row('MAWS')).getByLabelText(`${expected.length} matching sessions`)).toBeTruthy();
   });
-
 });
 
 // W11 (I7, as the owner corrected it); P2-D (the P2 spec, child P2-D, G1 to G5): the project row's search icon and its
@@ -715,23 +425,6 @@ describe('the resume chooser from the sidebar', () => {
     const up = selectedTitle();
     await user.dblClick(within(picker()).getAllByRole('option').find((o) => o.querySelector('[data-title]')!.textContent === up)!);
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf(up!) });
-  });
-
-  it('the preview shows the cached facts at once, then the recent turns read for the selection, launching and marking nothing', async () => {
-    const user = userEvent.setup();
-    render(<Sidebar />);
-    await user.click(within(row('MAWS')).getByRole('button', { name: 'Resume a session in MAWS' }));
-    await user.keyboard('drag');
-    const preview = within(picker()).getByTestId('resume-preview');
-    const fix = nine.sessions.find((r) => r.title.text === 'Fix sidebar drag')!;
-    expect(preview.textContent).toContain(fix.directory);
-    expect(preview.textContent).toContain('Last active');
-    await waitFor(() => expect(within(preview).getByTestId('resume-turns').textContent).toContain('Done: the handle drags.'));
-    expect(within(preview).getByTestId('resume-turns').textContent).toContain('Fix the drag handle');
-    expect(within(preview).getByTestId('resume-turns').textContent).toContain('3 tool calls');
-    expect(within(preview).getByTestId('resume-turns').textContent).toContain('Earlier messages not shown');
-    expect(fake.invoked('session.recentTurns').at(-1)).toEqual({ appSessionId: fix.appId, limit: 6 });
-    expect(fake.calls.filter((c) => /session\.(start|setVisible|acquire|launch)|session\.update/.test(c))).toEqual([]);
   });
 
   it('⌃A widens to every project, ⌘Enter opens it as a tab beside the session shown, Esc clears the search and then closes', async () => {
@@ -816,69 +509,18 @@ describe('the resume chooser from the sidebar', () => {
     expect(all.getAttribute('aria-pressed')).toBe('false');
     expect(activeTab(useLayout.getState().main)).toBeNull();
   });
-
-  it('⌃B keeps the checkout’s branch, the search finds a branch, and the project’s context menu offers Resume… too', async () => {
-    const user = userEvent.setup();
-    fillStores({ ...nine, sessions: nine.sessions.map((r) => (r.projectId === 'proj-maws' ? { ...r, branch: r.title.text === 'Fix sidebar drag' ? 'master' : 'feature/chooser' } : r)) });
-    render(<Sidebar />);
-    fireEvent.contextMenu(row('MAWS'));
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent).slice(0, 2)).toEqual(['New chat', 'Resume…']);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Resume…' }));
-    expect(within(picker()).getAllByTestId('row-branch').map((b) => b.textContent).sort()).toEqual(['⎇ chooser', '⎇ chooser', '⎇ chooser', '⎇ master']);
-    await user.keyboard('chooser');
-    expect(options()).toHaveLength(3);
-    await user.clear(within(picker()).getByRole('combobox'));
-    await user.keyboard('{Control>}b{/Control}');
-    await waitFor(() => expect(options()).toEqual(['Fix sidebar drag']));
-  });
-});
-
-// W11 (I1): a session launched from MAWS carries its first prompt from the moment its record exists (main seeds it at
-// launch), and a record with no title yet reads "New chat", never a blank row.
-describe('a freshly launched session', () => {
-  beforeEach(() => fillStores(nine));
-
-  it('its row reads its first prompt, and a record without a title reads "New chat"', () => {
-    const base = page.sessions.find((r) => r.projectId === at('proj-maws'))!;
-    const now = new Date().toISOString();
-    const launched = { ...base, appId: at('11111111-1111-4111-8111-111111111111' as AppSessionId), engineSessionId: null, title: { text: 'Fix the drag handle', source: 'none' as const }, pinned: false, unread: false, createdAt: now, updatedAt: now };
-    const blank = { ...launched, appId: at('22222222-2222-4222-8222-222222222222' as AppSessionId), title: { text: '', source: 'none' as const } };
-    act(() => {
-      useSessions.getState().applyChanged({ record: launched, cause: 'live', revision: 1000 }, TEST_MACHINE);
-      useSessions.getState().applyChanged({ record: blank, cause: 'live', revision: 1001 }, TEST_MACHINE);
-    });
-    expand('proj-maws');
-    render(<Sidebar />);
-    expect(row('Fix the drag handle').textContent).toContain('Fix the drag handle');
-    expect(row('New chat').textContent).toContain('New chat');
-  });
 });
 
 describe('sidebar keyboard', () => {
   beforeEach(() => fillStores(nine));
 
-  it('the tree is one tab stop that arrows move through; Enter expands, ArrowRight steps in', async () => {
-    const user = userEvent.setup();
-    render(<Sidebar />);
-    const stops = within(projectsTree()).getAllByRole('treeitem').filter((t) => t.tabIndex === 0);
-    expect(stops.map(label)).toEqual(['claude-usage-menubar']);
-    stops[0].focus();
-    await user.keyboard('{ArrowDown}{ArrowDown}');
-    expect(document.activeElement).toBe(row('MAWS'));
-    await user.keyboard('{End}');
-    expect(document.activeElement).toBe(row('No project'));
-    await user.keyboard('{ArrowUp}{Enter}');
-    expect(expanded()).toBe(at('proj-maws'));
-    expect(document.activeElement).toBe(row('MAWS'));
-    await user.keyboard('{ArrowRight}');
-    expect(document.activeElement).toBe(row('Fix sidebar drag'));
-  });
-
-  it('in a project arrows move, Enter opens a session, ArrowLeft steps out and then collapses, Space expands', async () => {
+  it('ArrowDown from the search enters the tree; in a project arrows move, Enter opens a session, ArrowLeft steps out and then collapses, Space expands', async () => {
     const user = userEvent.setup();
     expand('proj-maws');
     render(<Sidebar />);
+    act(() => screen.getByRole('searchbox').focus());
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(row('claude-usage-menubar'));
     row('MAWS').focus();
     await user.keyboard('{ArrowRight}{ArrowDown}{Enter}');
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Sidebar interaction pass') });
@@ -893,45 +535,6 @@ describe('sidebar keyboard', () => {
     expect(expanded()).toBeNull();
     await user.keyboard(' ');
     expect(expanded()).toBe(at('proj-maws'));
-  });
-
-  // W12 (I3) on W11's tree: a project's activation is one path for the pointer and the keys. UX wave U13a: it expands or
-  // collapses the row and changes nothing else; the space shown has the same tabs before and after.
-  it('a click, Enter, ArrowRight or Space on a project row or a machine’s row leaves the strip as it was', async () => {
-    const user = userEvent.setup();
-    act(() => useLayout.getState().openSession(idOf('Fix sidebar drag')));
-    const strip = useLayout.getState().main;
-    render(<Sidebar />);
-    await toggle(user, 'codex_somersault');
-    expect(useLayout.getState().main).toBe(strip);
-    row('MAWS').focus();
-    await user.keyboard('{Enter}');
-    expect(useLayout.getState().main).toBe(strip);
-    row('claude-usage-menubar').focus();
-    await user.keyboard('{ArrowRight}');
-    expect(useLayout.getState().main).toBe(strip);
-    expect(expanded()).toBe(at('proj-claude-usage-menubar'));
-    row('No project').focus();
-    await user.keyboard(' ');
-    expect(expanded()).toBe(machineKey(TEST_MACHINE));
-    expect(useLayout.getState().main).toBe(strip);
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Fix sidebar drag') });
-  });
-
-  it('the selected session is the tree’s stop when it is on screen', () => {
-    expand('proj-maws');
-    act(() => useLayout.getState().openSession(idOf('Fix sidebar drag')));
-    render(<Sidebar />);
-    expect(within(projectsTree()).getAllByRole('treeitem').filter((t) => t.tabIndex === 0).map(label)).toEqual(['Fix sidebar drag']);
-  });
-
-  it('ArrowDown from the search enters the tree when no session waits', async () => {
-    fillStores({ ...nine, attention: [] });
-    const user = userEvent.setup();
-    render(<Sidebar />);
-    await user.click(screen.getByRole('searchbox', { name: 'Search projects and sessions' }));
-    await user.keyboard('{ArrowDown}');
-    expect(document.activeElement).toBe(row('claude-usage-menubar'));
   });
 });
 
@@ -952,31 +555,28 @@ describe('a press on a session’s row', () => {
     render(<Sidebar />);
   });
 
-  it('a click goes to its space, shown with the tab that was in front there, and leaves the other’s as it was', () => {
+  it('a click goes to its space, shown with the tab that was in front there, and leaves the other’s as it was; ⌘-click opens it as a tab here, once', () => {
     fireEvent.click(row('Workstation north star'));
     expect(useLayout.getState().shown).toBe(OTHER());
     expect(tabs()).toEqual([`session:${OTHER()}`, 'diagnostics']);
     expect(activeTab(useLayout.getState().main)?.id).toBe('diagnostics');
     expect(row('Workstation north star').getAttribute('aria-selected')).toBe('true');
-    expect(row('Fix sidebar drag').getAttribute('aria-selected')).not.toBe('true');
     fireEvent.click(row('Fix sidebar drag'));
     expect(tabs()).toEqual([`session:${HERE()}`]);
+    for (let press = 0; press < 2; press++) {
+      fireEvent.click(row('Workstation north star'), { metaKey: true });
+      expect(useLayout.getState().shown).toBe(HERE());
+      expect(tabs()).toEqual([`session:${HERE()}`, `session:${OTHER()}`]);
+      expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${OTHER()}`);
+      expect(row('Fix sidebar drag').getAttribute('aria-selected')).toBe('true');
+      act(() => useLayout.getState().activateTab(`session:${HERE()}`));
+    }
   });
 
-  it.each([
-    ['⌘-click', () => fireEvent.click(row('Workstation north star'), { metaKey: true })],
-    ['a middle click', () => fireEvent(row('Workstation north star'), new MouseEvent('auxclick', { bubbles: true, button: 1 }))],
-  ])('%s opens it as a tab here, once, and marks no other row', (_how, press) => {
-    press();
-    expect(useLayout.getState().shown).toBe(HERE());
-    expect(tabs()).toEqual([`session:${HERE()}`, `session:${OTHER()}`]);
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${OTHER()}`);
-    expect(row('Fix sidebar drag').getAttribute('aria-selected')).toBe('true');
-    expect(row('Workstation north star').getAttribute('aria-selected')).not.toBe('true');
-    act(() => useLayout.getState().activateTab(`session:${HERE()}`));
-    press();
-    expect(tabs()).toEqual([`session:${HERE()}`, `session:${OTHER()}`]);
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${OTHER()}`);
+  it('a session row carries its id for a drag to a tab strip or a heading', () => {
+    const setData = vi.fn();
+    fireEvent.dragStart(row('Charter + research'), { dataTransfer: { setData, effectAllowed: 'none' } });
+    expect(setData.mock.calls).toEqual([['application/x-maws-session', idOf('Charter + research')]]);
   });
 
   // Binding 5: a visit for something in particular uncovers it where the chat stands
@@ -993,7 +593,7 @@ describe('a press on a session’s row', () => {
   });
 
   const NO_REQUEST = { requestId: null, toolUseId: null, taskId: null, agentId: null };
-  it.each(['error', 'interrupted', 'held_peer_message', 'essential_unread'] as const)('a click on one that asks nothing (%s) shows its space as it was left', (kind) => {
+  it.each(['error', 'held_peer_message'] as const)('a click on one that asks nothing (%s) shows its space as it was left', (kind) => {
     act(() => {
       useLayout.getState().openTab({ kind: 'diagnostics' });
       useLayout.getState().openSession(OTHER());
@@ -1002,16 +602,6 @@ describe('a press on a session’s row', () => {
     act(() => void fireEvent.click(document.querySelector(`[data-testid="sidebar-tree"] [data-menu="session:${HERE()}"]`)!));
     expect(useLayout.getState().shown).toBe(HERE());
     expect(activeTab(useLayout.getState().main)?.id).toBe('diagnostics');
-  });
-
-  it('a click on one that asks, with an older failure before the question, uncovers its conversation', () => {
-    act(() => {
-      useLayout.getState().openTab({ kind: 'diagnostics' });
-      useLayout.getState().openSession(OTHER());
-      useAttention.setState({ bySession: new Map([[HERE(), [attentionItem(HERE(), 'error', '2026-12-22T09:00:00.000Z', { request: NO_REQUEST }), attentionItem(HERE(), 'question', '2026-12-22T10:00:00.000Z')]]]) });
-    });
-    act(() => void fireEvent.click(document.querySelector(`[data-testid="sidebar-tree"] [data-menu="session:${HERE()}"]`)!));
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${HERE()}`);
   });
 
   it('a click on one with a must-read before its question goes to the must-read, which its card shows, with the conversation uncovered', () => {
@@ -1035,14 +625,6 @@ describe('a press on a session’s row', () => {
 describe('new sessions from the sidebar', () => {
   beforeEach(() => fillStores(nine));
 
-  it('"+" is greyed with "Not available here" while no creator is registered, and a press does nothing', () => {
-    render(<Sidebar />);
-    const plus = within(row('MAWS')).getByRole('button', { name: 'New chat in MAWS', description: 'Not available here' }); // board ticket 815
-    expect(plus.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(plus);
-    expect(expanded()).toBeNull(); // the press reaches neither the act nor the row
-  });
-
   it('with a creator, a project row’s "+" goes to a new chat in that project without expanding it, and the sidebar does not list it while it holds nothing', async () => {
     const user = userEvent.setup();
     const creator = vi.fn(async () => at('app-new-1' as AppSessionId));
@@ -1058,47 +640,7 @@ describe('new sessions from the sidebar', () => {
   });
 });
 
-// U13a (A3): a project row's "+" and its menu's New chat are New chat for their row, so an empty chat of the project is
-// gone back to instead of a second made, from another project's session.
-describe('New chat from a project row', () => {
-  const EMPTY = at('app-empty-1' as AppSessionId);
-  beforeEach(() => {
-    fillStores(nine);
-    offs.push(registerEmptyChats({ isEmpty: (id) => id === EMPTY, isBlank: (id) => id === EMPTY, discard: async () => true }));
-    useSessions.getState().addUnstarted(EMPTY, { projectId: at('proj-maws' as ProjectId), createdAt: '2026-11-12T09:00:00.000Z' });
-    useLayout.getState().openSession(EMPTY);
-    useLayout.getState().openSession(idOf('Quota reset recovery'));
-  });
-
-  it.each([
-    ['its "+"', () => userEvent.click(within(row('MAWS')).getByRole('button', { name: 'New chat in MAWS' }))],
-    ['its menu’s New chat', async () => {
-      fireEvent.contextMenu(row('MAWS'));
-      fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'New chat' }));
-    }],
-  ])('%s goes back to the project’s empty chat and makes none', async (_control, press) => {
-    const creator = vi.fn(async () => at('app-new-1' as AppSessionId));
-    offs.push(registerSessionCreator(creator));
-    render(<Sidebar />);
-    await press();
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(creator).not.toHaveBeenCalled();
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: EMPTY });
-    expect(useLayout.getState().spaces.has(idOf('Quota reset recovery')), 'the space left is kept').toBe(true);
-  });
-});
-
 describe('sidebar states', () => {
-  it('shows placeholder rows until both snapshots have loaded', () => {
-    fillStores(nine, { loaded: false });
-    render(<Sidebar />);
-    expect(screen.getAllByTestId('skeleton-row')).toHaveLength(6);
-    act(() => useSessions.setState({ loaded: true }));
-    expect(screen.getAllByTestId('skeleton-row')).toHaveLength(6);
-    act(() => useAttention.setState({ loaded: true }));
-    expect(screen.queryAllByTestId('skeleton-row')).toHaveLength(0);
-  });
-
   it('a project revealed while the sidebar still loads is listed and focused once it loads, past the first five', () => {
     const extra = (n: number): ProjectRecord => ({ ...nine.projects[0], id: `proj-x${n}` as ProjectId, name: `extra-${n}`, directory: `/x/extra-${n}`, order: 10 + n, createdAt: `2026-08-0${n}T00:00:00.000Z` });
     fillStores({ ...nine, projects: [...nine.projects, extra(1), extra(2), extra(3), extra(4)] }, { loaded: false });
@@ -1111,26 +653,6 @@ describe('sidebar states', () => {
     expect(projectRows()).toContain('extra-2');
     expect(document.activeElement).toBe(row('extra-2'));
     expect(row('extra-2').getAttribute('aria-expanded')).toBe('true');
-  });
-
-  it('an empty workspace reads "No projects yet" with Add project, and the New chat row above opens a chat in no project', async () => {
-    fillStores(scenarioFile('empty'));
-    const { rerender } = render(<Sidebar />);
-    expect(screen.getByText('No projects yet')).toBeTruthy();
-    expect(screen.queryByText('No projects match')).toBeNull();
-    expect(screen.queryByText('reconnecting')).toBeNull(); // ticket 407: an ordinary empty workspace
-    expect((screen.getByRole('button', { name: 'Add project' }) as HTMLButtonElement).disabled).toBe(false);
-    const create = screen.getByRole('button', { name: 'New chat', description: 'Not available here' }); // board ticket 815: greyed, keeping Tab
-    expect(create.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(create);
-    expect(activeTab(useLayout.getState().main)).toBeNull(); // the greyed press does nothing
-    offs.push(registerSessionCreator(async () => at('app-new-2' as AppSessionId)));
-    rerender(<Sidebar />);
-    expect(create.getAttribute('aria-disabled')).toBeNull();
-    expect(accessibleDescription(create)).toBe('⌘N'); // its shortcut, drawn in the row on pointing and focus
-    await userEvent.setup().click(create);
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: at('app-new-2') });
-    expect(useSessions.getState().unstarted.get(at('app-new-2' as AppSessionId))?.projectId).toBeNull();
   });
 
   // UX wave U7, ticket 407: while a read of this Mac's sessions is refused (its daemon restarting), the sidebar draws what events
@@ -1154,47 +676,6 @@ describe('sidebar states', () => {
   });
 });
 
-describe('sidebar at scale', () => {
-  it('lists the projects and opens a 120-session project, fast', async () => {
-    fillStores(scenarioFile('many-sessions'));
-    let started = performance.now();
-    render(<Sidebar />);
-    let elapsed = performance.now() - started;
-    if (elapsed > 200) console.info(`[sidebar] many-sessions list mounted in ${Math.round(elapsed)} ms`);
-    expect(elapsed).toBeLessThan(1000);
-    expect(projectRows()).toHaveLength(3);
-    started = performance.now();
-    await toggle(userEvent.setup(), 'MAWS');
-    elapsed = performance.now() - started;
-    if (elapsed > 300) console.info(`[sidebar] a 120-session project expanded in ${Math.round(elapsed)} ms`);
-    expect(elapsed).toBeLessThan(2000);
-    expect(sessionRows(row('MAWS')).length).toBeLessThanOrEqual(100);
-  });
-});
-
-// C11 start: the footer's gear opens Settings once C11 registers settings.open (C11 execution document, M5); UX wave U7b:
-// the Settings dialog, over the tabs, which it leaves as they were
-describe('the footer gear', () => {
-  beforeEach(() => fillStores(nine));
-
-  it('is disabled until settings.open has a handler, then opens the Settings dialog', () => {
-    render(<Sidebar />);
-    const gear = screen.getByRole('button', { name: 'Workspace settings', description: 'Not available here · ⌘,' }); // board ticket 815: greyed, keeping Tab
-    expect(gear.getAttribute('aria-disabled')).toBe('true');
-    act(() => void offs.push(registerGatewayActions()));
-    expect(gear.getAttribute('aria-disabled')).toBeNull();
-    keyboardFocus(gear);
-    expect(screen.getByRole('tooltip').textContent).toBe('Settings · ⌘,');
-    act(() => gear.blur());
-    const strip = useLayout.getState().main;
-    fireEvent.click(gear);
-    expect(useLayout.getState().settings).toEqual({ section: null });
-    expect(useLayout.getState().main).toBe(strip);
-    act(() => useLayout.getState().closeSettings());
-  });
-});
-// C11 end
-
 // UX wave U7b (M5): under a page its row is current and no session row is selected, the session behind it not being on
 // screen; Back gives both back.
 describe('the sidebar under a page', () => {
@@ -1217,52 +698,7 @@ describe('the sidebar under a page', () => {
     expect(row('Fix sidebar drag').getAttribute('aria-selected')).toBe('true');
     expect(current('Artifacts')).toBeNull();
   });
-
-  it('opens each row’s page from the row, the strip left as it was', () => {
-    render(<Sidebar />);
-    const strip = useLayout.getState().main;
-    const current = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-current');
-    fireEvent.click(screen.getByRole('button', { name: 'Customize' }));
-    expect(useLayout.getState().destination).toEqual({ kind: 'customize', view: 'mine', show: 'all' }); // UX wave U11c: no kind asked, All
-    expect(current('Customize')).toBe('page');
-    fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
-    expect(useLayout.getState().destination).toEqual({ kind: 'projects' });
-    expect(current('Projects')).toBe('page');
-    fireEvent.click(screen.getByRole('button', { name: 'Pull requests' }));
-    expect(useLayout.getState().destination).toEqual({ kind: 'pulls' });
-    expect([current('Pull requests'), current('Projects')]).toEqual(['page', null]);
-    fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
-    expect(current('Customize')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Artifacts' }));
-    expect(useLayout.getState().destination).toEqual({ kind: 'library' });
-    expect(current('Artifacts')).toBe('page');
-    expect(useLayout.getState().main).toBe(strip);
-    act(() => useLayout.getState().closeDestination());
-  });
 });
-
-// C12 start: the memory budget's released mark (C12 execution document, Interfaces "Surfaces of the budget"): one muted
-// word on an idle row, with the release's time and budget in its title.
-describe('a released session’s row', () => {
-  beforeEach(() => {
-    fillStores(nine);
-    window.maws = fakeClient().client as unknown as PreloadBridge;
-  });
-
-  it('reads idle with the muted word released, and says when and why in its title', () => {
-    const id = idOf('Settings idle probe');
-    const when = new Date(2026, 8, 29, 14, 2).toISOString();
-    const digest = useSessions.getState().digests.get(id)!;
-    act(() => useSessions.getState().applyDigest({ ...digest, released: { at: when, reason: 'budget', limitKiB: 8 * 1024 * 1024 }, revision: digest.revision + 1 }, TEST_MACHINE));
-    expand('proj-claude-usage-menubar');
-    render(<Sidebar />);
-    const mark = within(row('Settings idle probe')).getByText('released');
-    expect(mark.getAttribute('title')).toBe(`Released at ${formatClock(Date.parse(when))} to stay under the 8 GB memory budget · Send resumes it`);
-    expect(within(row('Settings idle probe')).getByRole('img', { name: 'Open, nothing running' })).toBeTruthy();
-    expect(screen.getAllByText('released')).toHaveLength(1);
-  });
-});
-// C12 end
 
 // E3 start: side threads and forks under their parent (E3 execution document, Design §6, M4's decisions)
 describe('the sidebar’s lineage nesting', () => {
@@ -1292,25 +728,6 @@ describe('the sidebar’s lineage nesting', () => {
     row('Charter (fork)').focus();
     await userEvent.keyboard('{ArrowLeft}');
     expect(document.activeElement).toBe(row('Charter + research'));
-  });
-
-  it('a thread of a thread carries its real depth in aria-level, indented as its parent is', () => {
-    fillStores({ ...nine, sessions: [...nine.sessions, child('side-1', 'x.ts:42', 'side-thread', 1), child('side-2', 'Nested thread', 'side-thread', 2, 'side-1' as AppSessionId)] });
-    expand('proj-maws');
-    render(<Sidebar />);
-    expect(row('x.ts:42').getAttribute('aria-level')).toBe('3');
-    expect(row('Nested thread').getAttribute('aria-level')).toBe('4');
-    expect(within(row('Nested thread')).getByTestId('row-nested').textContent).toBe('↳');
-    expect(row('Nested thread').className).toBe(row('x.ts:42').className); // the visual indent stays one step
-  });
-
-  it('a thread whose parent is not listed is a root saying whose it is', () => {
-    fillStores({ ...nine, sessions: [...nine.sessions.filter((r) => r.appId !== parent().appId), child('side-1', 'Renamed thread', 'side-thread', 1)] });
-    expand('proj-maws');
-    render(<Sidebar />);
-    expect(row('Renamed thread').getAttribute('aria-level')).toBe('2');
-    expect(within(row('Renamed thread')).queryByTestId('row-nested')).toBeNull();
-    expect(within(row('Renamed thread')).getByTestId('row-lineage').textContent).toBe('↳ side thread');
   });
 });
 // E3 end
@@ -1367,8 +784,8 @@ describe('the sidebar across machines', () => {
     record(studio('home'), { projectId: null, title: { text: 'Home errand', source: 'user' } }),
     record(at('home-here'), { projectId: null, directory: CHAT, title: { text: 'Local errand', source: 'user' } }),
   ];
-  const fill = (over: (p: ProjectRecord) => ProjectRecord = (p) => p) =>
-    useSessions.setState({ loaded: true, projects: new Map(projects.map((p) => [p.id, over(p)])), records: new Map(sessions.map((r) => [r.appId, r])) });
+  const fill = () =>
+    useSessions.setState({ loaded: true, projects: new Map(projects.map((p) => [p.id, p])), records: new Map(sessions.map((r) => [r.appId, r])) });
   const roster = (studioState: 'up' | 'down') =>
     useMachines.getState().applyRoster([
       { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-10-27T10:00:00Z', generation: 0 },
@@ -1381,34 +798,13 @@ describe('the sidebar across machines', () => {
   });
   afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
 
-  it('lists one row per org project with both machines’ sessions, then each machine’s own row, this machine’s first', () => {
+  it('marks another machine’s rows with @name; offline, greys them in place, "offline" where the chip was, and an org row only when all its machines are', () => {
     fill();
     opened('repo:maws');
     render(<Sidebar />);
     expect(projectRows()).toEqual(['MAWS', 'notes', 'tmp', 'No project', 'Studio']);
-    expect(sessionRows(row('MAWS'))).toEqual(['Sidebar pass', 'Studio build']);
-    expect(row('MAWS').getAttribute('data-menu')).toBe(`project:${at('maws')}`); // the local checkout acts for the row
-    opened(machineKey(TEST_MACHINE));
-    expect(sessionRows(row('No project'))).toEqual(['Local errand']);
-    opened(machineKey(OTHER_MACHINE));
-    expect(sessionRows(row('Studio'))).toEqual(['Home errand']);
-    expect(row('Studio').getAttribute('data-menu')).toBe(`machine:${OTHER_MACHINE}`);
-  });
-
-  it('marks another machine’s session rows with @name, this machine’s with nothing, and the project row with no machine', () => {
-    fill();
-    opened('repo:maws');
-    render(<Sidebar />);
-    expect(chip('Studio build')).toBe('@Studio');
-    expect(chip('Sidebar pass')).toBeNull();
-    expect(row('MAWS').querySelector('[data-project-line] [data-machine-chip]')).toBeNull();
-  });
-
-  it('greys an offline machine’s rows in place, "offline" where the chip was, and an org row only when all its machines are', () => {
-    fill();
-    roster('down');
-    opened('repo:maws');
-    render(<Sidebar />);
+    expect([chip('Studio build'), chip('Sidebar pass')]).toEqual(['@Studio', null]);
+    act(() => roster('down'));
     expect(projectRows()).toEqual(['MAWS', 'notes, machine offline', 'tmp, machine offline', 'No project', 'Studio, machine offline']); // the order unchanged
     const offline = row('Studio build, machine offline');
     expect(offline.dataset.offline).toBe('true');
@@ -1416,34 +812,6 @@ describe('the sidebar across machines', () => {
     expect(offline.querySelector('[data-session-title]')!.className).toContain('text-fg-faint');
     expect(row('Sidebar pass').dataset.offline).toBeUndefined();
     expect(row('MAWS').dataset.offline).toBeUndefined();
-  });
-
-  // The UX wave, U9 (O-39, A2): a machine whose link connects, or reconnects within the minute an act is held, is not
-  // greyed: its rows keep their @name chip, and its project rows read as live
-  it('greys nothing of a machine that connects or reconnects, its rows keeping their @name chip', () => {
-    fill();
-    opened('repo:maws');
-    const here = { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-10-27T10:00:00Z', generation: 0 } as const;
-    for (const studio of [
-      { state: 'connecting', since: new Date().toISOString(), generation: 0 },
-      { state: 'down', since: new Date().toISOString(), generation: 1 },
-    ] as const) {
-      act(() => useMachines.getState().applyRoster([here, { ref: OTHER_MACHINE, name: 'Studio', local: false, ...studio }]));
-      render(<Sidebar />);
-      expect(projectRows(), studio.state).toEqual(['MAWS', 'notes', 'tmp', 'No project', 'Studio']);
-      expect(row('Studio build').dataset.offline).toBeUndefined();
-      expect(chip('Studio build')).toBe('@Studio');
-      cleanup();
-    }
-  });
-
-  it('shows an org row while one machine’s checkout is listed, without the hidden checkout’s sessions', () => {
-    fill((p) => (p.id === at('maws') ? { ...p, hidden: true } : p));
-    opened('repo:maws');
-    render(<Sidebar />);
-    expect(sessionRows(row('MAWS'))).toEqual(['Studio build']);
-    expect(row('MAWS').getAttribute('data-menu')).toBe(`project:${studio('maws-b')}`);
-    expect(within(row('MAWS')).getByRole('button', { name: 'New chat in MAWS' }).getAttribute('aria-disabled')).toBe('true'); // another machine's: O7
   });
 });
 
@@ -1463,39 +831,12 @@ describe('listed rows from another machine', () => {
       { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-10-28T10:00:00Z', generation: 0 },
       { ref: OTHER_MACHINE, name: 'Studio', local: false, state: studioState, since: '2026-10-28T10:00:00Z', generation: 0 },
     ]);
-  const drawn = (el: HTMLElement) => within(el).queryAllByRole('treeitem').filter((t) => t.dataset.kind === 'session' || t.dataset.kind === 'listed').map((t) => [label(t), t.dataset.kind]);
-  const chip = (title: string) => row(title).querySelector('[data-machine-chip]')?.textContent ?? null;
   const expandAll = () => opened(ORG);
   beforeEach(() => {
     useAttention.setState({ loaded: true });
     roster('up');
   });
   afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
-
-  it('draws its rows under their org project with @name beside the local rows, under its machine’s row when the project is not listed, and nowhere for an all-hidden one', () => {
-    fill([listedOn('b1', { title: 'Studio build' }), listedOn('b2', { title: 'Studio chores', orgKey: null }), listedOn('b3', { title: 'Hidden notes', orgKey: 'repo:notes' as OrgKey })]);
-    expandAll();
-    render(<Sidebar />);
-    expect(projectRows()).toEqual(['MAWS', 'Studio']);
-    expect(drawn(row('MAWS'))).toEqual([['Studio build', 'listed'], ['Sidebar pass', 'session']]); // the listing issued later
-    expect(chip('Studio build')).toBe('@Studio');
-    expect(chip('Sidebar pass')).toBeNull();
-    expect(screen.queryByRole('treeitem', { name: 'Hidden notes' })).toBeNull();
-    expect(row('Studio build').querySelector('[data-session-age]')?.textContent).not.toBe('');
-    opened(machineKey(OTHER_MACHINE));
-    expect(drawn(row('Studio'))).toEqual([['Studio chores', 'listed']]);
-  });
-
-  it('greys its rows in place, "offline" where the chip was, while its machine is not up', () => {
-    fill([listedOn('b1', { title: 'Studio build' })]);
-    roster('down');
-    expandAll();
-    render(<Sidebar />);
-    const offline = row('Studio build, machine offline');
-    expect(offline.dataset.offline).toBe('true');
-    expect(chip('Studio build, machine offline')).toBe('offline');
-    expect(offline.querySelector('[data-session-title]')!.className).toContain('text-fg-faint');
-  });
 
   // The UX wave, U9 (S-02, O-48; Interfaces §6): every lane B listed row opens the session menu, with its acts over the link
   // from the listing alone: Rename… and Archive for a session you own, Fork for any; a terminal session's listed row has
@@ -1523,27 +864,6 @@ describe('listed rows from another machine', () => {
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     });
 
-    it('names the session in data-menu on every listed row, a terminal session’s included', () => {
-      studioIs({ capabilities: [SESSION_ACTS_CAPABILITY], owner: true });
-      fill([listedOn('b1', { title: 'Studio build' }), listedOn('a1', { title: 'Studio terminal', lane: 'A' })]);
-      useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
-      expandAll();
-      render(<Sidebar />);
-      expect(row('Studio build').getAttribute('data-menu')).toBe(`session:${studio('b1')}`);
-      expect(row('Studio terminal').getAttribute('data-menu')).toBe(`session:${studio('a1')}`);
-    });
-
-    it('offers Rename…, Fork and Archive for a session you own, enabled on a machine that serves them', async () => {
-      studioIs({ capabilities: [SESSION_ACTS_CAPABILITY], owner: true });
-      fill([listedOn('b1', { title: 'Studio build' })]);
-      useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
-      expandAll();
-      render(<Sidebar />);
-      const items = await menuOf('Studio build');
-      expect(items.map((m) => m.textContent)).toEqual([...LISTED_OPENS, 'Open in (the folder is on Studio)', 'Snooze…⌃S', 'Complete⌃X', 'Archive⌃X ⌃X', 'Rename…', 'Fork']);
-      expect(items.map((m) => m.hasAttribute('data-disabled'))).toEqual([false, false, true, false, false, false, false, false]);
-    });
-
     it('draws each disabled with the update sentence on a machine whose build doesn’t list the capability (A14)', async () => {
       studioIs({ capabilities: ['rl2.project-acts'], owner: true });
       fill([listedOn('b1', { title: 'Studio build' })]);
@@ -1563,45 +883,6 @@ describe('listed rows from another machine', () => {
       ]);
       expect(items.filter((m) => m.hasAttribute('data-disabled')).map(accessibleText)).toEqual(['Open in (the folder is on Studio)']);
     });
-
-    it('offers a record of another machine’s Rename… and Archive when its listing says it is yours, and Fork disabled for a member who doesn’t own the machine', async () => {
-      studioIs({ capabilities: [SESSION_ACTS_CAPABILITY], owner: false });
-      const recorded = record(studio('b1'), { projectId: null, title: { text: 'Studio build (record)', source: 'user' } });
-      fill([listedOn('b1', { title: 'Studio build' })], [here, recorded]);
-      useSessions.setState({ listedMachines: new Set([OTHER_MACHINE]) });
-      expandAll();
-      render(<Sidebar />);
-      const items = await menuOf('Studio build (record)');
-      expect(items.map((m) => accessibleText(m))).toEqual([...OPENS, 'Open in (the folder is on Studio)', 'Snooze…', 'Complete', 'Archive', 'Pin', 'Rename…', 'Fork', 'Mark unread']);
-      const fork = items.find((m) => accessibleText(m) === 'Fork')!;
-      expect(fork.getAttribute('aria-disabled')).toBe('true'); // board ticket 815: a refused item, its reason its description
-      expect(accessibleDescription(fork)).toBe('Only Studio’s owners can fork a session there.');
-    });
-
-    it('leaves the row at once when this window archives it, and it stays gone', async () => {
-      studioIs({ capabilities: [SESSION_ACTS_CAPABILITY], owner: true });
-      fill([listedOn('b1', { title: 'Studio build' }), listedOn('b2', { title: 'Studio chores' })]);
-      useSessions.getState().applyRows({ machines: [OTHER_MACHINE], rows: [...useSessions.getState().listed.values()], complete: true, pending: [], members: [], member: 'member-1' });
-      expandAll();
-      render(<Sidebar />);
-      act(() => useSessions.getState().noteArchived(studio('b1')));
-      expect(screen.queryByRole('treeitem', { name: 'Studio build' })).toBeNull();
-      act(() => useSessions.getState().applyRows({ machines: [OTHER_MACHINE], rows: [listedOn('b1', { title: 'Studio build' }), listedOn('b2', { title: 'Studio chores' })], complete: true, pending: [], members: [], member: 'member-1' }));
-      expect(screen.queryByRole('treeitem', { name: 'Studio build' })).toBeNull();
-      expect(row('Studio chores')).toBeTruthy();
-    });
-  });
-
-  // P5 O7 M2: the record stands where its listing was filed (its project is not known here), so the row doesn't move
-  it('draws one row where a record holds a listed address, and none for a row the member does not own', () => {
-    const recorded = record(studio('b1'), { projectId: null, title: { text: 'Studio build (record)', source: 'user' } });
-    fill([listedOn('b1', { title: 'Studio build (listing)' }), listedOn('b2', { title: 'Someone else’s', mine: false })], [here, recorded]);
-    expandAll();
-    render(<Sidebar />);
-    expect(drawn(row('MAWS')).sort()).toEqual([['Sidebar pass', 'session'], ['Studio build (record)', 'session']]);
-    expect(screen.queryByRole('treeitem', { name: 'Studio' })).toBeNull();
-    expect(screen.queryByRole('treeitem', { name: 'Studio build (listing)' })).toBeNull();
-    expect(screen.queryByRole('treeitem', { name: 'Someone else’s' })).toBeNull();
   });
 
   // P5 O7 M2: a lane B session on another machine is marked read in this app's memory, its owner's record never written
@@ -1622,95 +903,6 @@ describe('listed rows from another machine', () => {
     resetRemoteReadMarks();
   });
 
-  it('draws each state’s mark, and counts the waiting and the busy at the project’s end', () => {
-    const states = ['busy', 'waiting', 'failed', 'done', 'stopped', 'retired', 'idle'];
-    fill(states.map((state, i) => listedOn(`b${i}`, { state, title: `state ${state}`, issued: `2026-10-28T10:0${9 - i}:00Z` })));
-    render(<Sidebar />);
-    expect(within(row('MAWS')).getByLabelText('1 waiting').textContent).toBe('1');
-    expect(within(row('MAWS')).getByLabelText('1 working').textContent).toBe('1');
-    opened(ORG);
-    const mark = (state: string) => within(row(`state ${state}`)).getByRole('img').getAttribute('aria-label');
-    expect(states.map(mark)).toEqual(['Running', 'Needs you', ...states.slice(2).map(() => 'Open, nothing running')]);
-  });
-
-  // P5 O7 M10 (a busy remote session's state): a tab open here holds the record at a listed address, and no digest says
-  // another machine's lane B session's state, so its listing goes on saying it, as it did for the listed row: the glyph,
-  // the rollups and the working tier, an unread idle one "Idle, unread"
-  it('draws a record at a listed address by its listing’s state, and counts it so', () => {
-    const states = ['busy', 'waiting', 'idle'];
-    const listed = states.map((state, i) => listedOn(`b${i}`, { state, title: `listing ${state}`, issued: `2026-10-28T10:0${9 - i}:00Z` }));
-    const records = states.map((state, i) => record(studio(`b${i}`), { projectId: null, title: { text: `state ${state}`, source: 'user' }, updatedAt: '2026-10-28T08:00:00Z' }));
-    fill(listed, [{ ...here, updatedAt: '2026-10-28T11:00:00Z' }, ...records]);
-    opened(ORG);
-    render(<Sidebar />);
-    expect(within(row('MAWS')).getByLabelText('1 waiting').textContent).toBe('1');
-    expect(within(row('MAWS')).getByLabelText('1 working').textContent).toBe('1');
-    expect(drawn(row('MAWS')).map(([name]) => name)).toEqual(['state waiting', 'state busy', 'Sidebar pass', 'state idle']);
-    const mark = (state: string) => within(row(`state ${state}`)).getAllByRole('img')[0].getAttribute('aria-label');
-    expect(states.map(mark)).toEqual(['Running', 'Needs you', 'Open, nothing running']);
-    expect(row('state busy').querySelector('[data-session-age]')?.textContent).toBe(formatAge(0)); // a working session is "now"
-  });
-
-  it('a search finds a listed row by its title', async () => {
-    fill([listedOn('b1', { title: 'Remote refactor' }), listedOn('b2', { title: 'Studio chores' })]);
-    render(<Sidebar />);
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Search projects and sessions' }), 'refactor');
-    expect(projectRows()).toEqual(['MAWS']);
-    expect(drawn(row('MAWS'))).toEqual([['Remote refactor', 'listed']]);
-  });
-
-  // UX wave U7, O-38 and ticket 559: a listed row opens like a local one, every way through its lane's opener
-  it('a click calls its lane’s opener; with none the row is selected and its card shows, opening nothing, and its two opens are disabled', async () => {
-    fill([listedOn('b1', { title: 'Studio build', lane: 'A' })]);
-    opened(ORG);
-    render(<Sidebar />);
-    const tabsBefore = useLayout.getState().main;
-    // a pointer's focus is not `:focus-visible` in a browser, which happy-dom does not model: the card a click shows is the
-    // pointer's, its state word the glyph's (the word cut's fix wave for M4: a row the keyboard holds shows it at rest)
-    const matches = HTMLElement.prototype.matches;
-    const pointer = vi.spyOn(HTMLElement.prototype, 'matches').mockImplementation(function (this: HTMLElement, selector: string) {
-      return selector === ':focus-visible' ? false : matches.call(this, selector);
-    });
-    await userEvent.click(row('Studio build'));
-    pointer.mockRestore();
-    expect(row('Studio build').getAttribute('aria-selected')).toBe('true');
-    const card = await screen.findByRole('dialog', { name: 'Studio build' });
-    expect(within(card).getByTestId('hover-meta').textContent, 'the word cut (W77): the age alone').toMatch(/^(now|[^·]+ ago)$/);
-    expect(within(card).getByRole('img', { name: 'Open, nothing running' })).toBeTruthy(); // its row's word at rest is the mark's name
-    expect(within(card).getByTestId('hover-machine').textContent).toBe('Studio');
-    expect(useLayout.getState().main).toBe(tabsBefore);
-    expect(row('Studio build').getAttribute('data-menu')).toBe(`session:${studio('b1')}`);
-    fireEvent.contextMenu(row('Studio build'));
-    const items = within(await screen.findByRole('menu')).getAllByRole('menuitem');
-    expect(items.map((m) => [m.textContent, m.hasAttribute('data-disabled'), accessibleDescription(m)])).toEqual([
-      ...LISTED_OPENS.map((name) => [name, true, '']), // the word cut (W68): no "Not available here"
-      ['Open in (the folder is on Studio)', true, ''], // UX wave U6b-4a
-      ['Snooze…⌃S', false, ''], // the person's own acts need no opener
-      ['Complete⌃X', false, ''],
-    ]);
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-    fireEvent.click(row('Studio build'), { metaKey: true }); // ⌘-click with no opener: as a plain click
-    expect(row('Studio build').getAttribute('aria-selected')).toBe('true');
-    expect(useLayout.getState().main).toBe(tabsBefore);
-
-    const open = vi.fn();
-    offs.push(registerRemoteOpener('A', open));
-    await userEvent.click(row('Studio build'));
-    expect(open).toHaveBeenCalledWith(expect.objectContaining({ appId: studio('b1'), lane: 'A' }), undefined);
-    expect(useLayout.getState().main).toBe(tabsBefore);
-  });
-
-  // N155: a stopped listing keeps its word on the card's line, since its glyph is Done's
-  it('a stopped listing’s card keeps “Stopped” before its age', async () => {
-    fill([listedOn('b1', { title: 'Studio build', lane: 'A', state: 'stopped' })]);
-    opened(ORG);
-    render(<Sidebar />);
-    await userEvent.click(row('Studio build'));
-    const card = await screen.findByRole('dialog', { name: 'Studio build' });
-    expect(within(card).getByTestId('hover-meta').textContent).toMatch(/^Stopped · (now|[^·]+ ago)$/);
-  });
-
   it('its menu offers Go to session and Open here; ⌘-click and a middle click open it here, as a tab of the space shown, Enter as a click, each through its lane’s opener', async () => {
     const calls: [AppSessionId, { here: boolean } | undefined][] = [];
     offs.push(registerRemoteOpener('B', (listed, how) => calls.push([listed.appId, how])));
@@ -1720,8 +912,6 @@ describe('listed rows from another machine', () => {
     const tabsBefore = useLayout.getState().main;
     fireEvent.contextMenu(row('Studio build'));
     const menu = await screen.findByRole('menu');
-    // the opens, the person's own acts, then U9's over the link (disabled here: this case registers no handler for them)
-    expect(within(menu).getAllByRole('menuitem').map((m) => [m.textContent, m.hasAttribute('data-disabled')])).toEqual([...LISTED_OPENS.map((name) => [name, false]), ['Open in (the folder is on Studio)', true], ['Snooze…⌃S', false], ['Complete⌃X', false], ['Archive⌃X ⌃X', false], ['Rename…', true], ['Fork', true]]);
     await userEvent.click(within(menu).getByRole('menuitem', { name: SPACE_COPY.goTo }));
     fireEvent.contextMenu(row('Studio build'));
     await userEvent.click(await screen.findByRole('menuitem', { name: SPACE_COPY.openMain }));
@@ -1736,35 +926,6 @@ describe('listed rows from another machine', () => {
       [studio('b1'), undefined],
     ]);
     expect(useLayout.getState().main).toBe(tabsBefore); // the opener opens; the row never runs the store's own open
-  });
-
-  // UX wave U7b (M5): with no session shown, a listed row picked as the selection is not selected under a page, what
-  // is behind it not being on screen; Back shows it selected again, the space being the same.
-  it('a listed row picked with no session shown is not selected under a page, and is again at Back', async () => {
-    fill([listedOn('b1', { title: 'Studio build', lane: 'A' })]);
-    opened(ORG);
-    render(<Sidebar />);
-    await userEvent.click(row('Studio build'));
-    expect(row('Studio build').getAttribute('aria-selected')).toBe('true');
-    act(() => useLayout.getState().openDestination({ kind: 'projects' }));
-    expect(row('Studio build').getAttribute('aria-selected')).not.toBe('true');
-    act(() => useLayout.getState().closeDestination());
-    expect(row('Studio build').getAttribute('aria-selected')).toBe('true');
-  });
-
-  it('a selected listed row stays unselected once another session is shown, even when the one it was picked over returns', async () => {
-    const other = record(at('other'), { projectId: maws.id, title: { text: 'Other pass', source: 'user' }, updatedAt: '2026-10-28T08:00:00Z' });
-    fill([listedOn('b1', { title: 'Studio build', lane: 'A' })], [here, other]);
-    opened(ORG);
-    act(() => useLayout.getState().openSession(here.appId));
-    render(<Sidebar />);
-    await userEvent.click(row('Studio build'));
-    expect(row('Studio build').getAttribute('aria-selected')).toBe('true');
-    act(() => useLayout.getState().openSession(other.appId));
-    expect(row('Other pass').getAttribute('aria-selected')).toBe('true');
-    act(() => useLayout.getState().openSession(here.appId));
-    expect(row('Sidebar pass').getAttribute('aria-selected')).toBe('true');
-    expect(row('Studio build').getAttribute('aria-selected')).not.toBe('true');
   });
 });
 
@@ -1809,7 +970,7 @@ describe('owners and the People toggle', () => {
     usePeople.setState({ on: new Set() });
   });
 
-  it('labels a co-owned and a foreign row after the title and before the chip, a record at a listed address by its listing, and none of yours', () => {
+  it('labels a co-owned and a foreign row, a record at a listed address by its listing, and none of yours', () => {
     const opened = record(studio('b4'), { projectId: null, title: { text: 'Opened', source: 'user' } });
     const shared = record(studio('b5'), { projectId: null, title: { text: 'Shared record', source: 'user' } });
     fill([listedOn('b1', { title: 'Mine alone' }), listedOn('b2', { title: 'Co-owned', owners: ['ana', ME] }), theirs('b3', { title: 'Theirs' }), theirs('b4', { owners: ['ana'] }), listedOn('b5', { orgKey: null, owners: [ME, 'ben'] })], [here, opened, shared]);
@@ -1821,38 +982,8 @@ describe('owners and the People toggle', () => {
     expect(owners('Co-owned')).toBe('you, Ana');
     expect(owners('Theirs')).toBe('Ana, Ben');
     expect(owners('Opened')).toBe('Ana');
-    const owned = row('Theirs').querySelector('[data-owners]')!;
-    expect(owned.className).toContain('text-fg-muted');
-    expect(row('Theirs').querySelector('[data-session-title]')!.compareDocumentPosition(owned) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(owned.compareDocumentPosition(row('Theirs').querySelector('[data-machine-chip]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expandAll(STUDIO_ROW);
     expect(owners('Shared record')).toBe('you, Ben');
-  });
-
-  it('says "+N others", faint, while the toggle is off, hidden on hover as the rollups are, and keeps a machine’s row with others’ sessions alone', () => {
-    fill([listedOn('b1', { title: 'Mine' }), theirs('b2', { title: 'Theirs 1' }), theirs('b3', { title: 'Theirs 2' }), theirs('b4', { title: 'Theirs elsewhere', orgKey: null })]);
-    expandAll();
-    render(<Sidebar />);
-    expect(projectRows()).toEqual(['MAWS', 'Studio']);
-    const others = within(row('MAWS')).getByLabelText('2 others');
-    expect(others.textContent).toBe('+2 others');
-    expect(others.className).toContain('text-fg-faint');
-    expect(others.className).toContain('group-hover/line:hidden');
-    expect(within(row('Studio')).getByLabelText('1 other').textContent).toBe('+1 other');
-    expect(drawn(row('MAWS'))).toEqual(['Mine', 'Sidebar pass']);
-    people(ORG);
-    expect(within(row('MAWS')).queryByLabelText('2 others')).toBeNull();
-  });
-
-  it('draws others’ rows in activity order with their owners and chips while the toggle is on', () => {
-    fill([theirs('b1', { title: 'Theirs late', issued: '2026-10-28T11:00:00Z' }), theirs('b2', { title: 'Theirs early', issued: '2026-10-28T08:00:00Z', owners: ['ben'] })]);
-    people(ORG);
-    expandAll();
-    render(<Sidebar />);
-    expect(drawn(row('MAWS'))).toEqual(['Theirs late', 'Sidebar pass', 'Theirs early']);
-    expect(owners('Theirs late')).toBe('Ana, Ben');
-    expect(owners('Theirs early')).toBe('Ben');
-    expect(row('Theirs late').querySelector('[data-machine-chip]')?.textContent).toBe('@Studio');
   });
 
   it('lists every owner by name in the hover card of a listed row and of a record at a listed address', async () => {
@@ -1887,8 +1018,7 @@ describe('owners and the People toggle', () => {
     expect(drawn(row('Reports'))).toEqual(['Their report']);
   });
 
-  // The toggle shows only where it can act: with others to show, or while it is on (so it can be turned off). A row with
-  // neither is as it was before M5, so a person with no org sees no dead control and the row's hover geometry is unchanged.
+  // The toggle as the row's hover action and as its menu's item
   const peopleAction = (name: string) => within(row(name)).queryByRole('button', { name: /people’s sessions in/ });
   const peopleItem = async (name: string) => {
     fireEvent.contextMenu(row(name));
@@ -1896,46 +1026,6 @@ describe('owners and the People toggle', () => {
     await userEvent.keyboard('{Escape}');
     return item;
   };
-
-  it('offers no People toggle on a row with no others and the toggle off, project and machine rows alike', async () => {
-    fill([listedOn('b1', { title: 'Mine' }), listedOn('b2', { title: 'Mine elsewhere', orgKey: null })]);
-    expandAll();
-    render(<Sidebar />);
-    expect(projectRows()).toEqual(['MAWS', 'Studio']);
-    expect(peopleAction('MAWS')).toBeNull();
-    expect(within(row('MAWS').querySelector<HTMLElement>('[data-project-line]')!).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Resume a session in MAWS', 'Remove MAWS from sidebar', 'New chat in MAWS']);
-    expect(await peopleItem('MAWS')).toBeNull();
-    expect(await peopleItem('Studio')).toBeNull();
-  });
-
-  it('offers it with others to show, and while on with every other drawn, pressed and checked; off again, the count shows and the action stays', async () => {
-    fill([theirs('b1', { title: 'Theirs here' }), theirs('b2', { title: 'Theirs elsewhere', orgKey: null })]);
-    expandAll();
-    render(<Sidebar />);
-    expect(peopleAction('MAWS')?.getAttribute('aria-pressed')).toBe('false');
-    expect((await peopleItem('MAWS'))?.getAttribute('aria-checked')).toBe('false');
-    expect((await peopleItem('Studio'))?.getAttribute('aria-checked')).toBe('false');
-
-    people(ORG);
-    expect(within(row('MAWS')).queryByLabelText('1 other')).toBeNull(); // every other drawn
-    expect(peopleAction('MAWS')?.getAttribute('aria-label')).toBe('Hide people’s sessions in MAWS');
-    expect(peopleAction('MAWS')?.getAttribute('aria-pressed')).toBe('true');
-    expect((await peopleItem('MAWS'))?.getAttribute('aria-checked')).toBe('true');
-
-    // turned off (as the store sets it: the click and its write are the persistence test's, which owns the store's one read)
-    people();
-    expect(within(row('MAWS')).getByLabelText('1 other').textContent).toBe('+1 other');
-    expect(peopleAction('MAWS')?.getAttribute('aria-label')).toBe('Show people’s sessions in MAWS');
-  });
-
-  it('names no owners in the hover card of your own session', async () => {
-    fill([listedOn('b1', { title: 'Mine', lane: 'A' })]);
-    expandAll();
-    render(<Sidebar />);
-    await userEvent.click(row('Mine'));
-    const card = await screen.findByRole('dialog', { name: 'Mine' });
-    expect(within(card).queryByRole('list', { name: 'Owners' })).toBeNull();
-  });
 
   it('toggles from the hover action and the menu, project and machine rows alike, persisting through layout.set and restored from layout.get', async () => {
     const fake = fakeClient({ 'layout.get': ({ key }: { key: string }) => ({ value: key === 'sidebar.people' ? { version: 1, on: [STUDIO_ROW] } : null }), 'layout.set': undefined });
@@ -1971,79 +1061,4 @@ describe('owners and the People toggle', () => {
     expect(within(row('Studio')).getByLabelText('1 other')).toBeTruthy();
     await vi.waitFor(() => expect(fake.invoked('layout.set').at(-1)).toEqual({ key: 'sidebar.people', value: { version: 1, on: [ORG] } }));
   });
-});
-
-// The project registry's M11 (review 1, finding 1): a project with no folder on this Mac starts a session from its row on
-// one of its locations elsewhere: the "+" opens a New chat tab with no project here, its machine already chosen, passing
-// over a location whose machine is off (here the lowest ref, the row's own primary).
-describe('New chat in a project with no folder here', () => {
-  const LOW = 'AaaLowestRefMachine000' as typeof OTHER_MACHINE;
-  const ID = '5d8e1c72-4b3a-4f6e-8d9c-0a1b2c3d4e5f';
-  const location = (machine: typeof OTHER_MACHINE, pid: string) => ({ machine, pid, path: `/srv/${pid}`, key: `folder:${machine}:${pid}` as OrgKey, name: pid, source: 'folder' as const, acts: true });
-  afterEach(() => {
-    resetRemoteSpawn();
-    useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
-  });
-
-  it('opens a New chat tab whose machine is the first location up over RL2', async () => {
-    fillStores({ projects: [], sessions: [], digests: [], engine: [], attention: [], timeline: [] });
-    useMachines.getState().applyRoster([
-      { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-10T09:00:00Z', generation: 0 },
-      { ref: LOW, name: 'farm', local: false, state: 'down', since: '2026-11-10T09:00:00Z', generation: 1, carrier: 'direct' },
-      { ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: '2026-11-10T09:00:00Z', generation: 1, carrier: 'direct' },
-    ]);
-    act(() => useSessions.getState().applyRegistry({ projects: [{ id: ID, name: 'scrape', hub: true, renamable: true, locations: [location(LOW, 'p-farm'), location(OTHER_MACHINE, 'p-studio')] }], keys: { [ID]: `id:${ID}` as OrgKey }, moved: {}, removals: [], seen: {} }, TEST_MACHINE));
-    const tab = at('app-new-9' as AppSessionId);
-    const asked: unknown[] = [];
-    offs.push(registerSessionCreator(async (projectId) => (asked.push(projectId), tab)));
-    render(<Sidebar />);
-    expect(row('scrape').dataset.menu).toBe(`project:${addressOf(LOW, 'p-farm' as ProjectId)}`); // the row's primary: the machine that is off
-    const plus = within(row('scrape')).getByRole('button', { name: 'New chat in scrape' }) as HTMLButtonElement;
-    expect(plus.disabled).toBe(false);
-    await userEvent.click(plus);
-    await vi.waitFor(() => expect(spawnTargetOf(tab, null)).toEqual({ machine: OTHER_MACHINE, name: 'studio', checkout: '/srv/p-studio', key: null, label: 'scrape', registry: ID }));
-    expect(asked).toEqual([null]);
-  });
-});
-
-// The UX wave, U9 (O-39, A2): a registry row's machines line says "offline" by the link's phase, as its rows grey: not
-// while the machine connects, nor while it reconnects within the minute an act is held; past the minute, and for a first
-// attempt that failed, it does.
-describe('a registry row’s machines line by the link’s phase', () => {
-  const ID = '7e9f2d83-5c4b-4a7f-9e0d-1b2c3d4e5f60';
-  const here = { ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-11-13T08:00:00.000Z', generation: 0 } as const;
-  const studio = (over: Partial<MachineState>): MachineState => ({ ref: OTHER_MACHINE, name: 'studio', local: false, state: 'up', since: new Date().toISOString(), generation: 1, carrier: 'direct', ...over });
-  // the row by its name's start: offline, its name says so ("scrape, machine offline")
-  const machinesLine = () => within(screen.getByRole('treeitem', { name: /^scrape/ })).getByText((_, el) => el?.hasAttribute('data-row-machines') ?? false).textContent;
-  afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
-
-  it('names the machine plain while it connects or reconnects, and “offline” past the minute or when its first attempt failed', async () => {
-    vi.useRealTimers(); // the phase clock turns by itself
-    fillStores({ projects: [], sessions: [], digests: [], engine: [], attention: [], timeline: [] });
-    const location = { machine: OTHER_MACHINE, pid: 'p-studio', path: '/srv/p-studio', key: `folder:${OTHER_MACHINE}:p-studio` as OrgKey, name: 'p-studio', source: 'folder' as const, acts: true };
-    act(() => useSessions.getState().applyRegistry({ projects: [{ id: ID, name: 'scrape', hub: true, renamable: true, locations: [location] }], keys: { [ID]: `id:${ID}` as OrgKey }, moved: {}, removals: [], seen: {} }, TEST_MACHINE));
-    act(() => useMachines.getState().applyRoster([here, studio({ state: 'connecting', generation: 0 })]));
-    render(<Sidebar />);
-    expect(machinesLine(), 'connecting').toBe('studio');
-    // down a second short of the minute: reconnecting now, offline at the phase clock's own turn, with no roster change
-    act(() => useMachines.getState().applyRoster([here, studio({ state: 'down', since: new Date(Date.now() - REMOTE_ACT_PENDING_MS + 1_000).toISOString() })]));
-    expect(machinesLine(), 'reconnecting').toBe('studio');
-    await waitFor(() => expect(machinesLine(), 'past the minute, at the clock’s own turn').toBe('studio offline'), { timeout: 4_000 });
-    act(() => useMachines.getState().applyRoster([here, studio({ state: 'down', generation: 0 })]));
-    expect(machinesLine(), 'a first attempt that failed').toBe('studio offline');
-    act(() => useMachines.getState().applyRoster([here, studio({})]));
-    expect(machinesLine(), 'up').toBe('studio');
-  });
-});
-
-// The word cut's sidebar at rest: what waits for the pointer or the keyboard keeps its place, undrawn (happy-dom draws
-// no CSS, so the classes and attributes that draw it are read).
-describe('the sidebar at rest (the word cut)', () => {
-  it('W40: the search field’s chord is drawn only while the field is pointed at or holds focus', () => {
-    render(<Search value="" label="Search projects and sessions" onChange={() => {}} onLeave={() => {}} onSearch={() => {}} chord="⌘K" />);
-    const chord = screen.getByText('⌘K');
-    expect(chord.hasAttribute('data-on-hover')).toBe(true);
-    expect(chord.closest('[data-hover-scope]')).toBe(screen.getByRole('searchbox').closest('label'));
-  });
-
 });

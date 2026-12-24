@@ -101,8 +101,8 @@ describe('useDialogFocus, as a dialog closes', () => {
     await waitFor(() => expect(document.querySelector('[data-under]')!.contains(document.activeElement)).toBe(true));
   });
 
-  // UX wave U6b-5a M5's re-review: the late restore's order, pinned here rather than by a forced frame order in
-  // e2e/palette.spec.ts, since nothing on the palette's close asks for a frame.
+  // UX wave U6b-5a M5's re-review: the late restore's order, pinned here because nothing on the palette's close asks for
+  // a frame.
   it('runs the close’s autofocus after a row the closing press focused has the keyboard, and leaves it there; a close that moved nothing gives it back to the opener', async () => {
     const seen: Seen = [];
     const view = render(<Revealing open={false} reveal={false} seen={seen} />);

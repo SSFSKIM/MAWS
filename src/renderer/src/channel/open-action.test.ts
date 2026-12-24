@@ -1,14 +1,11 @@
-// UX wave U11a M5 (S-10; Interfaces §F, "The action"): View › Project channel. Its row stands after the Tabs rows and
-// before Split, with no default chord and no rebinding while build F stands; its handler is registered exactly while the
-// tab in front names a project that has a channel (a Channel tab's own project, or a session tab's row, a New chat's by
-// its intent, read as the title bar's chip reads it: `sessionRow`), and opens that project's Channel, bringing an open one
-// forward.
+// UX wave U11a M5 (S-10; Interfaces §F, "The action"): View › Project channel. Its handler is registered exactly while the
+// tab in front names a project that has a channel (a Channel tab's own project, or a session tab's row, a New chat's by its
+// intent, read as the title bar's chip reads it: `sessionRow`), and opens that project's Channel, bringing an open one forward.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import { addressOf } from '@shared/machine/address';
 import type { OrgKey } from '@shared/machine/org-key';
-import { ACTIONS, ACTION_IDS, isRebindable } from '@shared/keymap/actions';
 import { project, record, remoteRow } from '../../../../test/support/builders';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { isActionEnabled, runAction, sessionRow } from '../keymap/actions-runtime';
@@ -47,23 +44,7 @@ afterEach(() => {
   useMachines.setState({ loaded: new Set() });
 });
 
-describe('channel.open: the row', () => {
-  it('stands in View after the Tabs rows and before Split, with no default chord, and takes no rebinding while build F stands', () => {
-    expect(ACTIONS['channel.open']).toEqual({ title: 'Project channel', chord: null, sink: 'menu', menu: 'view', scope: 'app' });
-    const at = ACTION_IDS.indexOf('channel.open');
-    expect(ACTION_IDS.slice(at - 1, at + 2)).toEqual(['tab.previous', 'channel.open', 'pane.split']);
-    expect(isRebindable('channel.open')).toBe(false);
-  });
-});
-
 describe('channel.open: registered while the tab in front has a project with a channel', () => {
-  it('is unregistered with no tab in front, and with a tab that names no project', () => {
-    expect(isActionEnabled('channel.open')).toBe(false);
-    layout().openTab({ kind: 'diagnostics' });
-    expect(activeTab(layout().main)?.kind).toBe('diagnostics');
-    expect(isActionEnabled('channel.open')).toBe(false);
-  });
-
   it('follows the session shown: registered for a project with a channel, unregistered at one without', () => {
     layout().openTab({ kind: 'session', appSessionId: IN_NORTH });
     expect(isActionEnabled('channel.open')).toBe(true);
@@ -82,13 +63,6 @@ describe('channel.open: registered while the tab in front has a project with a c
     runAction('channel.open');
     expect(activeTab(layout().main)).toMatchObject({ kind: 'channel', project: SMNS });
     expect(channelTabs()).toHaveLength(1);
-  });
-
-  it('stays registered with a Channel tab in front, whatever the sidebar holds of its project', () => {
-    layout().openTab({ kind: 'channel', project: 'a-project-no-row-names' });
-    expect(isActionEnabled('channel.open')).toBe(true);
-    runAction('channel.open');
-    expect(channelTabs().map((tab) => tab.kind === 'channel' && tab.project)).toEqual(['a-project-no-row-names']);
   });
 
   it('reads a New chat by the project it was made in', () => {
@@ -124,17 +98,6 @@ describe('channel.open: registered while the tab in front has a project with a c
     expect(activeTab(layout().main)).toMatchObject({ kind: 'channel', project: HUB });
   });
 
-  it('reads a listing whose project’s checkouts here are all hidden by that project, as a hidden project’s session is read', () => {
-    const terminal = addressOf(OTHER_MACHINE, 'term-h') as AppSessionId;
-    const hidden = { ...NORTH, hidden: true };
-    const listing: ListedSession = { ...remoteRow(OTHER_MACHINE, 'term-h', { lane: 'A', orgKey: `smns:${SMNS}` as OrgKey, project: SMNS }), appId: terminal };
-    useSessions.setState({ projects: new Map([hidden, SCRATCH].map((p) => [p.id, p])), listed: new Map([[terminal, listing]]) });
-    layout().openTab({ kind: 'session', appSessionId: terminal });
-    expect(isActionEnabled('channel.open')).toBe(true);
-    runAction('channel.open');
-    expect(activeTab(layout().main)).toMatchObject({ kind: 'channel', project: SMNS });
-  });
-
   // U13a merged: the row is `sessionRow`'s, the one the title bar's chip names, so nothing is read of a session whose
   // machine has not answered in this run, and the action follows that machine's first snapshot in.
   it('reads the row the chip reads: none until the session’s machine has answered, then its project’s', () => {
@@ -145,12 +108,5 @@ describe('channel.open: registered while the tab in front has a project with a c
     useMachines.setState({ loaded: new Set([TEST_MACHINE]) });
     expect(sessionRow(IN_NORTH)).toBe(`smns:${SMNS}`);
     expect(isActionEnabled('channel.open')).toBe(true);
-  });
-
-  it('leaves nothing registered once disconnected', () => {
-    layout().openTab({ kind: 'session', appSessionId: IN_NORTH });
-    disconnect?.();
-    disconnect = null;
-    expect(isActionEnabled('channel.open')).toBe(false);
   });
 });

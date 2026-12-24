@@ -12,8 +12,8 @@
 //
 // The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, M5) reuses the machine through
 // `MachineOptions`: its environment (the question's switch among it), lines its launcher runs first (the sheet's verbs
-// sent to the stand-in door, question-machine.ts), its project, which sminos may open on the log plane so that its
-// sessions are listed and the older road pushes, and a proxy that can refuse every connection.
+// sent to the stand-in door, question-machine.ts), and its project, which sminos may open on the log plane so that its
+// sessions are listed and the older road pushes.
 //
 // The hosted store's H5 (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, M7) adds what its scene needs and
 // no other user calls: sminos's `host` message for a session it holds (`host`), sent again at every link as sminos sends
@@ -82,7 +82,6 @@ export class CaptureProxy {
     readonly url: string,
     readonly bodies: CapturedBody[],
     private readonly sockets: Set<Socket>,
-    private readonly away: { cut: boolean },
   ) {}
 
   static async start(upstream: string): Promise<CaptureProxy> {
@@ -90,9 +89,7 @@ export class CaptureProxy {
     const host = `${target.hostname}:${target.port}`;
     const bodies: CapturedBody[] = [];
     const sockets = new Set<Socket>();
-    const away = { cut: false };
     const server = createServer((req, res) => {
-      if (away.cut) return void req.socket.destroy();
       const chunks: Buffer[] = [];
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
       req.on('end', () => {
@@ -110,7 +107,6 @@ export class CaptureProxy {
       });
     });
     server.on('upgrade', (req, socket: Socket, head: Buffer) => {
-      if (away.cut) return void socket.destroy();
       const up = connect(Number(target.port), target.hostname, () => {
         const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
         for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i]!.toLowerCase() === 'host' ? host : req.rawHeaders[i + 1]}`);
@@ -130,17 +126,7 @@ export class CaptureProxy {
       s.on('close', () => sockets.delete(s));
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-    return new CaptureProxy(server, `http://127.0.0.1:${(server.address() as { port: number }).port}`, bodies, sockets, away);
-  }
-
-  /** The hub away from this machine (the hosted store's H3, M5): every connection ended, and each new one, until `mend`. */
-  cut(): void {
-    this.away.cut = true;
-    for (const s of this.sockets) s.destroy();
-  }
-
-  mend(): void {
-    this.away.cut = false;
+    return new CaptureProxy(server, `http://127.0.0.1:${(server.address() as { port: number }).port}`, bodies, sockets);
   }
 
   close(): Promise<void> {

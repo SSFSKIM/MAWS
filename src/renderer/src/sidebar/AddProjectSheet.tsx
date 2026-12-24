@@ -48,7 +48,7 @@ export function machineChoices(machines: ReadonlyMap<MachineRef, MachineState>, 
  * down, its rights changed) is kept, closed with why, until the person chooses another, so a folder is never added on
  * another machine than the one chosen (review 1, finding 3).
  */
-export function pickedMachine(choices: readonly MachineChoice[], ref: MachineRef, name: string): MachineChoice {
+function pickedMachine(choices: readonly MachineChoice[], ref: MachineRef, name: string): MachineChoice {
   return choices.find((c) => c.ref === ref) ?? { ref, name, local: false, serves: false, closed: REGISTRY.machineGone(name) };
 }
 

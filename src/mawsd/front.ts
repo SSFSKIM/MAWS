@@ -115,8 +115,8 @@ const CLIENT_COMMANDS: ReadonlySet<string> = new Set(['browserEngine.answer', 'b
 // window bridge: on the app's connection (its hello lists machine.spine) and carrying the asking page's ClientRef. Any
 // other caller (the command line, the render host, another profile's link, the spine's own invoke) is refused before the
 // spine is asked. The token admits every one of them to machine.sock; the hello's list is what tells them apart, as it is
-// for render.answer.
-const WINDOW_COMMANDS: ReadonlySet<string> = new Set(['sheet.file']);
+// for render.answer. C11's three, a session's previous questions, are this machine's alone the same way.
+const WINDOW_COMMANDS: ReadonlySet<string> = new Set(['sheet.file', 'sheet.closed', 'sheet.closedQuestion', 'sheet.closedBody']);
 // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Stored state"): what the person
 // did with their sessions is their own view of them, for the app they sit at. Its windows ask, and main's mirror with no
 // page asking, both on the app's connection, as WINDOW_COMMANDS is told apart; any other caller is refused before the

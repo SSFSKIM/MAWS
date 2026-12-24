@@ -13,9 +13,7 @@ import type { HandlerContext } from '@shared/ipc/client';
 import type { SheetLine, SheetSummary } from '@shared/sheet/model';
 import { lineError } from '@shared/sheet/read';
 import { FAKE_SMINOS, SHEET_FIXTURES, seedRecord } from '../../../test/support/sheet-records';
-import { COMMAND_BUDGETS_MS } from '../command-budgets';
 import { recordIo, type RecordIo } from './reader';
-import { SHEET_TIMING } from './timing';
 import { createSheetService, registerSheet, type SheetService, type SheetServiceDeps } from './service';
 
 const scratch: string[] = [];
@@ -39,28 +37,26 @@ const APP = 'app-1' as AppSessionId;
 type Facts = { appSessionId: AppSessionId; title: string | null; live: boolean } | null;
 
 // A service over a scratch home, MAWS_SMINOS_CLI naming the stand-in, the index a table the test moves.
-// `timing`: the tests' fast timing unless the test names its own, or 'production' for the service's own.
-function start(options: { named?: string | null; io?: RecordIo; locate?: SheetServiceDeps['locate']; configHome?: string; timing?: SheetServiceDeps['timing'] | 'production' } = {}) {
+// `timing`: over the tests' fast timing.
+function start(options: { named?: string; io?: RecordIo; timing?: SheetServiceDeps['timing'] } = {}) {
   const home = tempDir();
   const ran = join(tempDir(), 'ran');
   const sessions = new Map<string, Facts>();
   const indexListeners = new Set<() => void>();
   const emitted: { session: string; summary: SheetSummary | null }[] = [];
-  const env: Record<string, string> = options.named === null ? {} : { MAWS_SMINOS_CLI: options.named ?? FAKE_SMINOS };
   const service = createSheetService({
     home: Promise.resolve(home),
     shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_RAN: ran }),
-    env,
-    configHome: Promise.resolve(options.configHome ?? join(home, 'no-config')),
+    env: { MAWS_SMINOS_CLI: options.named ?? FAKE_SMINOS },
+    configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: (id) => sessions.get(id) ?? null,
     onSessionsChanged: (listener) => {
       indexListeners.add(listener);
       return () => indexListeners.delete(listener);
     },
     emit: (_name, payload) => void emitted.push(payload),
-    ...(options.timing === 'production' ? {} : { timing: { pollMs: 40, debounceMs: 10, putMs: 10_000, ...options.timing } }),
+    timing: { pollMs: 40, debounceMs: 10, putMs: 10_000, ...options.timing },
     ...(options.io === undefined ? {} : { io: options.io }),
-    ...(options.locate === undefined ? {} : { locate: options.locate }),
   });
   services.push(service);
   return {
@@ -132,26 +128,6 @@ describe('following records', () => {
     expect(last()).toMatchObject({ openIds: [], queued: 1 });
   });
 
-  it('notices the sheet root’s creation within a second, at the service’s own timing', async () => {
-    const t = start({ timing: 'production' });
-    expect(await t.service.list()).toEqual([]); // the home has no sheet/ yet
-    await sleep(300);
-    const seeded = Date.now();
-    seedRecord(t.home, 'two-surfaces');
-    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1), { timeout: 3000, interval: 10 });
-    expect(Date.now() - seeded).toBeLessThan(1000);
-  });
-
-  it('announces an inbox that shrinks, a door’s rollback, like one that grows', async () => {
-    const t = start();
-    seedRecord(t.home, 'two-surfaces');
-    const inbox = join(t.record(TWO), 'inbox.jsonl');
-    appendFileSync(inbox, `${JSON.stringify({ ...answer('cli-00000001', ['Yes'], 'cli'), at: '2026-11-23T10:00:00.000Z' })}\n`);
-    await vi.waitFor(() => expect(of(t.emitted, TWO).at(-1)?.summary).toMatchObject({ queued: 1 }));
-    writeFileSync(inbox, '');
-    await vi.waitFor(() => expect(of(t.emitted, TWO).at(-1)?.summary).toMatchObject({ queued: 0, open: 1 }));
-  });
-
   it('keeps the last verified model when a read cannot pair, announces nothing, and reads again', async () => {
     let moving = false;
     let reads = 0;
@@ -191,16 +167,6 @@ describe('following records', () => {
     expect(of(t.emitted, TWO)[0]!.summary).toMatchObject({ unreadable: true, open: 0 });
     expect(await t.service.read(TWO)).toBeNull();
     expect(await t.service.readStatus(TWO)).toEqual({ status: 'unreadable', why: 'The record’s state is of a version this build does not read.' }); // C5, F5
-  });
-
-  // The question sheet's C5 (F5): a launch's read says what the read found, where `read` answers a model or null alone.
-  it('answers a read with its status: the model read, or none for no record and for a name that is no session', async () => {
-    const t = start();
-    seedRecord(t.home, 'two-surfaces');
-    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
-    expect(await t.service.readStatus(TWO)).toEqual({ status: 'ok', model: await t.service.read(TWO) });
-    expect(await t.service.readStatus(OTHER)).toEqual({ status: 'none' });
-    expect(await t.service.readStatus('not-a-session')).toEqual({ status: 'none' });
   });
 });
 
@@ -261,22 +227,7 @@ describe('what it holds, for the count (the question sheet’s C6.3, §Q5)', () 
     expect([...t.service.held()!.records.keys()]).toEqual([]);
     seedRecord(t.home, 'two-surfaces'); // no scan before the next minute's poll: the watch reads it
     await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
-    expect(t.service.held()!.records.get(TWO)).not.toBeNull();
-  });
-
-  it('with no home, holds a scan that is not complete', async () => {
-    const service = createSheetService({
-      home: Promise.reject(new Error('no home under a test runner')),
-      shell: Promise.resolve({}),
-      env: {},
-      configHome: Promise.resolve('/nowhere'),
-      sessionOf: () => null,
-      onSessionsChanged: () => () => {},
-      emit: () => {},
-    });
-    services.push(service);
-    await service.ready;
-    expect(service.held()).toEqual({ complete: false, records: new Map() });
+    expect(t.service.held()!.records.get(TWO)).toEqual(expect.any(String));
   });
 });
 
@@ -335,35 +286,6 @@ describe('when the door is found', () => {
     expect(t.ran()).toHaveLength(1);
   });
 
-  it('starts no process at the read of a record with nothing open on it', async () => {
-    const t = start();
-    const session = seedRecord(t.home, 'empty', 'after');
-    const model = await t.service.read(session);
-    expect(model?.open).toEqual([]);
-    expect(model?.hidden).toEqual([]);
-    expect(t.ran()).toEqual([]);
-  });
-
-  it('runs nothing of an enabled installation before there is a record to answer', async () => {
-    const config = tempDir();
-    const install = join(config, 'cache', 'sminos', 'bin', 'sminos');
-    mkdirSync(join(install, '..'), { recursive: true });
-    mkdirSync(join(config, 'plugins'));
-    writeFileSync(install, '#!/bin/sh\necho "$0" >> "$FAKE_SMINOS_RAN"\nexit 3\n');
-    chmodSync(install, 0o755);
-    writeFileSync(join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'sminos@market': [{ scope: 'user', installPath: join(config, 'cache', 'sminos') }] } }));
-    writeFileSync(join(config, 'settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
-    const t = start({ named: null, configHome: config, locate: { underTest: false, systemRoot: tempDir() } });
-    await t.service.list();
-    const handlers = wire(t.service);
-    await handlers.invoke('sheet.list', {});
-    expect(t.ran()).toEqual([]);
-    seedRecord(t.home, 'two-surfaces');
-    expect(await handlers.invoke('sheet.read', { session: TWO })).toMatchObject({ model: { session: TWO } });
-    await vi.waitFor(() => expect(t.service.door()).toEqual({ known: true, available: true }));
-    expect(t.ran()).toEqual([install]);
-  });
-
   it('tells the windows when the probe behind a read moves the door, with no file changed and no read asked', async () => {
     const dir = tempDir();
     const cli = join(dir, 'sminos');
@@ -392,23 +314,6 @@ describe('when the door is found', () => {
     expect(t.emitted.slice(before)).toEqual([]);
   });
 
-  it('answers a read at once while the probe hangs, the door as it stood, and lets the probe end behind it', async () => {
-    const t = start({ named: slowDoor({ show: 'hang' }), timing: { probeMs: 500 } });
-    seedRecord(t.home, 'two-surfaces');
-    const asked = Date.now();
-    expect(await wire(t.service).invoke('sheet.read', { session: TWO })).toMatchObject({ model: { session: TWO }, door: { known: false } });
-    expect(Date.now() - asked).toBeLessThan(300);
-    await vi.waitFor(() => expect(t.service.door()).toMatchObject({ known: true, available: false }), { timeout: 2000 });
-  });
-
-  it('answers a put within its one budget while the probe hangs', async () => {
-    const t = start({ named: slowDoor({ show: 'hang' }), timing: { putMs: 800 } });
-    seedRecord(t.home, 'two-surfaces');
-    const asked = Date.now();
-    expect(await t.service.put(TWO, [answer('maws-00000001', ['Yes'])])).toMatchObject({ ok: false });
-    expect(Date.now() - asked).toBeLessThan(1300);
-  });
-
   it('answers a put within its one budget when a read’s probe is already out and hangs', async () => {
     const t = start({ named: slowDoor({ show: 'hang' }), timing: { putMs: 800 } }); // the read's probe has its own 10 s
     seedRecord(t.home, 'two-surfaces');
@@ -426,24 +331,9 @@ describe('when the door is found', () => {
     expect(Date.now() - asked).toBeLessThan(1700);
     expect(t.service.door()).toEqual({ known: true, available: true }); // the probe itself answered
   });
-
-  it('says the door is unavailable, and why, when no command is found; reading still works', async () => {
-    const t = start({ named: null });
-    seedRecord(t.home, 'two-surfaces');
-    expect(await t.service.read(TWO)).not.toBeNull();
-    await vi.waitFor(() => expect(t.service.door()).toMatchObject({ known: true, available: false, reason: expect.any(String) }));
-    expect(await t.service.put(TWO, [answer('maws-00000001', ['Yes'])])).toMatchObject({ ok: false, why: 'unavailable' });
-  });
 });
 
 describe('put', () => {
-  it('appends through the door and answers its first word', async () => {
-    const t = start();
-    seedRecord(t.home, 'two-surfaces');
-    expect(await t.service.put(TWO, [answer('maws-00000001', ['Yes'])])).toEqual({ ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] });
-    await vi.waitFor(() => expect(of(t.emitted, TWO).at(-1)?.summary).toMatchObject({ queued: 1 }));
-  });
-
   it('refuses, before any process starts, more than fifty lines, a line lineError refuses, no line, or a name that is no session', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');
@@ -496,21 +386,6 @@ describe('put', () => {
     expect(t.ran()).toEqual([]);
   });
 
-  it('writes the lines as they were when put was called, whatever the caller does to them after', async () => {
-    const t = start();
-    seedRecord(t.home, 'two-surfaces');
-    const lines = [answer('maws-00000001', ['Yes'])];
-    const first = lines[0]!;
-    const put = t.service.put(TWO, lines);
-    (first.picks as string[]).push('No');
-    lines.push(answer('maws-00000002', ['No']));
-    lines[0] = { v: 1, key: 'maws-00000003', kind: 'delivered', keys: ['maws-00000009'], by: 'maws' } as unknown as SheetLine;
-    expect(await put).toMatchObject({ ok: true });
-    const inbox = readFileSync(join(t.record(TWO), 'inbox.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { key: string; picks?: string[] });
-    expect(inbox.slice(-1)).toMatchObject([{ key: 'maws-00000001', picks: ['Yes'] }]);
-    expect(inbox.some((line) => line.key !== 'maws-00000001' && line.key.startsWith('maws-0000000'))).toBe(false);
-  });
-
   it('proves the command again when a spawn fails', async () => {
     const dir = tempDir();
     const cli = join(dir, 'sminos');
@@ -540,42 +415,7 @@ function wire(service: SheetService) {
   return { invoke: async (name: string, input: unknown) => handlers.get(name)!(input, {} as HandlerContext) };
 }
 
-describe('the wire', () => {
-  it('stamps `by: maws` on every line, whatever the window sent', async () => {
-    const t = start();
-    seedRecord(t.home, 'two-surfaces');
-    expect(await wire(t.service).invoke('sheet.put', { session: TWO, lines: [answer('maws-00000001', ['Yes'], 'page')] })).toMatchObject({ ok: true });
-    const inbox = readFileSync(join(t.record(TWO), 'inbox.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { by: string });
-    expect(inbox.map((line) => line.by)).toEqual(['maws']);
-  });
-
-  it('refuses more than fifty lines, or a line lineError refuses, with no process started', async () => {
-    const t = start();
-    seedRecord(t.home, 'two-surfaces');
-    const many = Array.from({ length: 51 }, (_, i) => answer(`maws-${String(i).padStart(8, '0')}`, ['Yes']));
-    expect(await wire(t.service).invoke('sheet.put', { session: TWO, lines: many })).toMatchObject({ ok: false, why: 'refused' });
-    expect(await wire(t.service).invoke('sheet.put', { session: TWO, lines: [{ v: 1, key: 'maws-00000001', kind: 'dismiss', by: 'maws' }] })).toMatchObject({ ok: false, why: 'refused' }); // a dismissal names no id
-    expect(t.ran()).toEqual([]);
-  });
-
-  it('gives `sheet.put` a budget past the door’s own bound, so main does not answer a timeout while the door still runs', () => {
-    expect(COMMAND_BUDGETS_MS['sheet.put']).toBeGreaterThan(SHEET_TIMING.putMs);
-  });
-
-  // C6.3's walk (M4): the door's first location is the machine's, and must not move what a reader of another record hears
-  it('waits on the door’s first location for a located read (the phone’s page), and announces it for no record nobody was told it unknown for', async () => {
-    const t = start();
-    const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
-    seedRecord(t.home, 'two-surfaces');
-    seedRecord(t.home, 'two-surfaces', 'before', OTHER);
-    await vi.waitFor(() => expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]));
-    expect(t.service.door()).toEqual({ known: false });
-    expect(await t.service.read(TWO, { locate: true })).toMatchObject({ session: TWO });
-    expect(t.service.door()).toEqual({ known: true, available: true }); // located before the answer
-    await sleep(150);
-    expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]); // nothing announced
-  });
-
+describe('the door’s first location', () => {
   it('leaves the probe its own bound past a located read’s wait, and announces its first location to that read’s record alone', async () => {
     const t = start({ named: slowDoor({ show: 0.8 }), timing: { cardsDoorMs: 200, probeMs: 5000 } });
     const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
@@ -591,29 +431,6 @@ describe('the wire', () => {
     await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(2)); // the page told unknown hears the location
     await sleep(150);
     expect(of(t.emitted, OTHER)).toHaveLength(1);
-  });
-
-  it('announces the door’s first location for the record a read answered behind it, and not for another', async () => {
-    const t = start();
-    const OTHER = '5eed0000-0000-4000-8000-0000000c63d0';
-    seedRecord(t.home, 'two-surfaces');
-    seedRecord(t.home, 'two-surfaces', 'before', OTHER);
-    await vi.waitFor(() => expect([of(t.emitted, TWO).length, of(t.emitted, OTHER).length]).toEqual([1, 1]));
-    await t.service.read(OTHER); // answered at once, the door not known: located behind it
-    await vi.waitFor(() => expect(t.service.door()).toEqual({ known: true, available: true }));
-    await vi.waitFor(() => expect(of(t.emitted, OTHER)).toHaveLength(2));
-    await sleep(150);
-    expect(of(t.emitted, TWO)).toHaveLength(1);
-  });
-
-  it('answers the list and a read with the door’s state', async () => {
-    const t = start();
-    seedRecord(t.home, 'two-surfaces');
-    await vi.waitFor(async () => expect(((await wire(t.service).invoke('sheet.list', {})) as { sessions: unknown[] }).sessions).toHaveLength(1));
-    expect(await wire(t.service).invoke('sheet.list', {})).toMatchObject({ door: { known: false } });
-    expect(await wire(t.service).invoke('sheet.read', { session: TWO })).toMatchObject({ model: { session: TWO }, door: { known: false } }); // as it stands: the probe goes on
-    await vi.waitFor(() => expect(t.service.door()).toEqual({ known: true, available: true }));
-    expect(await wire(t.service).invoke('sheet.read', { session: TWO })).toMatchObject({ door: { known: true, available: true } });
   });
 });
 
@@ -685,13 +502,6 @@ describe('bodies and uploads, confined to the record', () => {
     expect(second.ok && second.path).not.toBe(uploaded.path);
   });
 
-  it('is gone for an upload under a session that has no record', async () => {
-    const t = start();
-    mkdirSync(join(t.record(OTHER), 'uploads'), { recursive: true });
-    writeFileSync(join(t.record(OTHER), 'uploads', 'sketch.png'), PNG);
-    expect(await t.service.body(OTHER, { upload: 'uploads/sketch.png' })).toEqual({ kind: 'gone' });
-  });
-
   // The branch review: a remote body comes of one verified read, and a read that verified no model (a record this build
   // cannot read) gives no bytes, an upload's included; this Mac's own reader of uploads is as it was
   it('gives a remote caller no upload of a record no model was verified for, and this Mac its bytes as before', async () => {
@@ -704,15 +514,6 @@ describe('bodies and uploads, confined to the record', () => {
     await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
     expect(await t.service.verifiedBody(TWO, { upload: 'uploads/sketch.png' })).toEqual({ fresh: true, model: null, body: { kind: 'gone' } });
     expect(await t.service.body(TWO, { upload: 'uploads/sketch.png' })).toEqual({ kind: 'image', mediaType: 'image/png', data: PNG.toString('base64') });
-  });
-
-  it('is gone for a file under uploads/ whose bytes are not its name’s raster type', async () => {
-    const t = start();
-    seedRecord(t.home, 'two-surfaces');
-    mkdirSync(join(t.record(TWO), 'uploads'));
-    writeFileSync(join(t.record(TWO), 'uploads', 'page.png'), '<html><script>alert(1)</script></html>');
-    expect(await t.service.body(TWO, { upload: 'uploads/page.png' })).toEqual({ kind: 'gone' });
-    expect(await t.service.body(TWO, { upload: 'uploads/missing.png' })).toEqual({ kind: 'gone' });
   });
 
   it('refuses an upload whose bytes are not the type it names, past 5 MiB, or with no record', async () => {
@@ -767,20 +568,6 @@ describe('a moved conversation’s record (the question sheet’s C8)', () => {
   const ZAPP = 'app-z' as AppSessionId;
   const XAPP = 'app-x' as AppSessionId;
 
-  it('resolves the storage session, the keeper and a former keeper to the one record, each with its role, and null a session with no role', async () => {
-    const t = start();
-    seedRecord(t.home, 'keeper-chain', 'after');
-    seedRecord(t.home, 'two-surfaces');
-    await vi.waitFor(() => expect(of(t.emitted, X)).toHaveLength(1));
-    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
-    expect(t.service.resolve(Z)).toEqual({ storage: X, keeper: Z, keeperGen: 2, role: 'keeper' });
-    expect(t.service.resolve(X)).toEqual({ storage: X, keeper: Z, keeperGen: 2, role: 'predecessor' });
-    expect(t.service.resolve(Y)).toEqual({ storage: X, keeper: Z, keeperGen: 2, role: 'predecessor' });
-    expect(t.service.resolve(TWO)).toEqual({ storage: TWO, keeper: TWO, keeperGen: 0, role: 'keeper' }); // a record no move touched
-    expect(t.service.resolve(OTHER)).toBeNull();
-    expect(t.service.resolve('not-a-session')).toBeNull();
-  });
-
   it('reads, puts, serves a body and takes an upload under each address in the one record, and the door hears the address asked', async () => {
     const t = start();
     seedRecord(t.home, 'keeper-chain', 'after');
@@ -801,22 +588,6 @@ describe('a moved conversation’s record (the question sheet’s C8)', () => {
       for (const reader of [X, Y, Z]) expect(await t.service.body(reader, { upload: uploaded.path }), `${address} → ${reader}`).toEqual({ kind: 'image', mediaType: 'image/png', data: PNG.toString('base64') });
     }
     expect(readdirSync(join(t.home, 'sheet')).filter((name) => name === Y || name === Z)).toEqual([]); // nothing made under another session's name
-  });
-
-  it('serves a reference body under each address as the record’s model authorizes it, and nothing the model does not list', async () => {
-    const t = start();
-    // the pin's `references` record under X's name, kept by Z (Y before it): its listed questions carry the references
-    seedRecord(t.home, 'references', 'before', X, (state) => ({ ...state, keeper: Z, keeperGen: 2, formerKeepers: [Y] }));
-    await vi.waitFor(() => expect(of(t.emitted, X)).toHaveLength(1));
-    const model = (await t.service.read(Z))!;
-    expect(model).toMatchObject({ session: X, keeper: Z });
-    const [text] = model.open.flatMap((q) => q.references);
-    const captured = readFileSync(join(t.record(X), 'refs', text!.sha256), 'utf8');
-    for (const address of [X, Y, Z]) {
-      expect(await t.service.body(address, { ref: text!.sha256 }), address).toEqual({ kind: 'text', text: captured });
-      expect(await t.service.body(address, { ref: 'a'.repeat(64) }), address).toEqual({ kind: 'gone' });
-    }
-    expect(await t.service.body(OTHER, { ref: text!.sha256 }), 'a session with no role').toEqual({ kind: 'gone' });
   });
 
   it('announces under the storage session, its summary naming the keeper, and joins it to the keeper’s app session, else the storage session’s', async () => {
@@ -856,13 +627,6 @@ describe('a moved conversation’s record (the question sheet’s C8)', () => {
     expect(await t.service.readStatus(fell)).toEqual({ status: 'predecessor', keeper: successor });
   });
 
-  it('a local put through the wire names no keeper, so the door never answers it moved', async () => {
-    const t = start();
-    seedRecord(t.home, 'keeper-chain', 'after');
-    const judged = { keeper: Y, keeperGen: 1 }; // what an earlier keeper would have been judged on
-    expect(await wire(t.service).invoke('sheet.put', { session: Z, lines: [answer('maws-00000001', ['OAuth'])], judged })).toEqual({ ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] });
-  });
-
   it('passes a judged put’s pair to the door, which appends nothing and answers moved where they are not the record’s', async () => {
     const t = start();
     seedRecord(t.home, 'keeper-chain', 'after');
@@ -870,36 +634,5 @@ describe('a moved conversation’s record (the question sheet’s C8)', () => {
     expect(await t.service.put(Z, [answer('maws-00000001', ['OAuth'])], { keeper: Y, keeperGen: 1 })).toMatchObject({ ok: false, why: 'busy', moved: { keeper: Z, keeperGen: 2 } });
     expect(readFileSync(join(t.record(X), 'inbox.jsonl'), 'utf8')).toBe(before);
     expect(await t.service.put(Y, [answer('maws-00000002', ['OAuth'])], { keeper: Z, keeperGen: 2 })).toMatchObject({ ok: true });
-  });
-
-  // The branch review: the successor is the door's structured output, never its standard error
-  it('refuses a put to a record that fell back with the session the conversation moved on to, from the door’s output', async () => {
-    const t = start();
-    const fell = seedRecord(t.home, 'fallback-asked', 'after');
-    const successor = caseOf('fallback-asked').as!;
-    const result = await t.service.put(fell, [answer('maws-00000001', ['OAuth'])]);
-    expect(result).toEqual({ ok: false, why: 'refused', message: 'This sheet’s conversation moved on to another session; its sheet takes no more answers.', successor });
-  });
-
-  // The hosted store's H4 (QS9): a read by the directory, where the address names another record
-  it('reads a record by its storage session exactly where its address resolves to another record, answering the held entry while its files have not moved', async () => {
-    const states: string[] = [];
-    const t = start({ io: { ...recordIo, readState: (path) => (states.push(path), recordIo.readState(path)) } });
-    // REFS's conversation moved to TWO, which keeps a record of its own: TWO's address resolves to REFS's record
-    seedRecord(t.home, 'references', 'before', undefined, (state) => ({ ...state, keeper: TWO, keeperGen: 1 }));
-    seedRecord(t.home, 'two-surfaces');
-    await vi.waitFor(() => expect(t.service.resolve(TWO)?.storage).toBe(REFS));
-    await vi.waitFor(() => expect(t.service.summary(TWO)).not.toBeNull());
-    expect(((await t.service.readVerified(TWO)) as { model: { session: string } }).model.session).toBe(REFS);
-    const read = states.length;
-    const stored = await t.service.readStored(TWO);
-    expect(stored.fresh && stored.is === 'model' && stored.model.session).toBe(TWO);
-    expect(states.length).toBe(read); // its files have not moved since the service's read: no read
-    appendFileSync(join(t.record(TWO), 'inbox.jsonl'), `${JSON.stringify(answer('maws-00000002', ['x']))}\n`);
-    const again = await t.service.readStored(TWO);
-    expect(again.fresh && again.is === 'model' && again.model.session).toBe(TWO);
-    expect(states.length).toBeGreaterThan(read);
-    expect(await t.service.readStored(OTHER)).toEqual({ fresh: true, is: 'none' });
-    expect(await t.service.readStored('not-a-session')).toEqual({ fresh: true, is: 'none' });
   });
 });

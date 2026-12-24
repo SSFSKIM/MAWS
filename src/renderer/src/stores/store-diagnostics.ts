@@ -47,11 +47,11 @@ export interface StoreDiagnosticsStore {
 }
 
 const FLUSH_MS = 50;
-export const FOLLOW_LOG = 20;
+const FOLLOW_LOG = 20;
 
 type RecordChange = { revision: number; record: SessionRecord | null }; // null: removed
 
-export function createStoreDiagnosticsStore(client: MawsBridge, options: { flushMs?: number } = {}) {
+function createStoreDiagnosticsStore(client: MawsBridge, options: { flushMs?: number } = {}) {
   const flushMs = options.flushMs ?? FLUSH_MS;
   // Ids already in the followed view, so a snapshot overlapping its batches adds nothing twice.
   let seen = new Set<string>();

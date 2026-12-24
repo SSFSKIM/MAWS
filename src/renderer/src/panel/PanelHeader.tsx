@@ -31,7 +31,7 @@ import { COPY } from './copy';
 import { SavedStatus } from './SavedStatus';
 import { shownSession, useToolTitle } from './host';
 
-export const HEADER_COPY = {
+const HEADER_COPY = {
   comments: (n: number) => `${n} open comment${n === 1 ? '' : 's'}`,
   more: 'More actions',
   export: 'Export',
@@ -42,11 +42,11 @@ const SHOWN_ACTIONS = 3;
 // UX wave U8b (the branch review's fix wave): what the side column draws around a group's header, so a header in a
 // column at its automatic width is that width less this: the region's padding (`pl-1 pr-1.5`, `PanelRegion`) and a
 // group's border (`border`, one pixel each side, `PanelHost`). Change it with those classes.
-export const COLUMN_CHROME_PX = 4 + 6 + 2;
+const COLUMN_CHROME_PX = 4 + 6 + 2;
 // Under this header width every action and export folds into "More actions" (the controller's ruling on M3: at a 280 px
 // panel three actions and Export had left the title no room at all). UX wave U8b: "narrow" is narrower than the header
 // of a column at its default width, so at that width and wider the actions draw in the row.
-export const NARROW_HEADER_PX = NARROW_AUTOMATIC_WIDTH - COLUMN_CHROME_PX;
+const NARROW_HEADER_PX = NARROW_AUTOMATIC_WIDTH - COLUMN_CHROME_PX;
 const COMMENTS_ACTION = 'comments';
 
 export interface EditorHeaderProps {

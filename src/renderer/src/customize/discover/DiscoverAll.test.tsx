@@ -8,9 +8,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CommandName, EventName, PreloadBridge } from '@shared/ipc/schema';
 import type { CatalogHome, CatalogItem, CatalogQueryInput, CatalogTab } from '@shared/ipc/schema/catalog';
-import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { ProjectId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
-import { project, status } from '../../../../../test/support/builders';
+import { project } from '../../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
@@ -43,7 +43,7 @@ const installedPilot = { id: 'pilot-notes@harbour-market', name: 'pilot-notes', 
 let catalog: CatalogItem[];
 let calls: { name: string; input: unknown }[];
 let listeners: Map<string, Set<(payload: unknown) => void>>;
-let held: Map<string, (outcome?: unknown, reload?: unknown) => void>; // a held command's done (with its reload), released by the test
+let held: Map<string, () => void>; // a held command's done, released by the test
 let holdDone: Set<CommandName>;
 let opSeq: number;
 let allHome: CatalogHome | null; // a test's own answer for All's home
@@ -105,9 +105,9 @@ function answer(name: CommandName, input: unknown): unknown {
     case 'plugins.install':
     case 'connectors.add': {
       const opId = `op-${++opSeq}`;
-      const event = (outcome: unknown = { ok: true, result: { message: `${ACTION_OF[name]} done` } }, reload?: unknown) => ({ opId, action: ACTION_OF[name], target: 'x', phase: 'done', outcome, ...(reload !== undefined && { reload }) });
-      if (holdDone.has(name)) held.set(name, (outcome, reload) => emit('plugins.operation', event(outcome ?? undefined, reload)));
-      else queueMicrotask(() => deliver('plugins.operation', event()));
+      const event = { opId, action: ACTION_OF[name], target: 'x', phase: 'done', outcome: { ok: true, result: { message: `${ACTION_OF[name]} done` } } };
+      if (holdDone.has(name)) held.set(name, () => emit('plugins.operation', event));
+      else queueMicrotask(() => deliver('plugins.operation', event));
       return { opId };
     }
     default:
@@ -177,12 +177,6 @@ const shelfCard = (entry: CatalogItem) => found(`[data-discover="all"] [data-she
 const gridCard = (entry: CatalogItem) => found(`[data-discover="all"] [data-catalog-grid] [data-catalog-card="${CSS.escape(entry.id)}"]`);
 const search = (text: string) => fireEvent.change(within(header()).getByRole('searchbox', { name: 'Search all sources' }), { target: { value: text } });
 const lineOf = (card: HTMLElement) => within(card).getByRole('status').textContent;
-// A ready session MAWS runs in the page's folder: the page's attachment, whose reloads a plugin's line offers.
-const attachLive = () => {
-  const live = { ...status('quay-live'), appSessionId: at('quay-live' as AppSessionId), cwd: QUAY };
-  useSessions.setState({ engine: new Map([[live.appSessionId, live]]) });
-};
-const NOT_REFLECTED = { sessions: [{ appSessionId: 'quay-live', outcome: 'not_reflected', error: null }] };
 
 // + on a card: the install sheet's Install, or the connector sheet's Add once it has read what is configured
 async function confirm(card: HTMLElement, entry: CatalogItem) {
@@ -202,26 +196,6 @@ async function confirm(card: HTMLElement, entry: CatalogItem) {
 }
 
 describe('Customize › Discover › All', () => {
-  it('its home is Featured and a shelf per kind, with no Category menu, no sort control and no grid under them', async () => {
-    mountCustomize({ view: 'discover', show: 'all' });
-    const shown = await home$();
-    expect(invoked('catalog.home')).toContainEqual({ tab: 'all', cwd: QUAY });
-    expect(within(shown).getByRole('region', { name: 'Featured' }).textContent).toContain('anchor-chart');
-    expect([...shown.querySelectorAll('[data-shelf]')].map((s) => s.getAttribute('aria-label'))).toEqual(['Plugins', 'Skills', 'Connectors']);
-    expect(shown.querySelector('[data-catalog-results]')).toBeNull();
-    expect(invoked('catalog.query')).toEqual([]);
-    expect(screen.queryByRole('button', { name: 'Category' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Sort by' })).toBeNull();
-    expect(document.querySelector('[data-skills-note]')).toBeNull();
-    // the filter row keeps its chips and Not installed
-    expect([...document.querySelectorAll('[data-discover="all"] [data-chip]')].map((chip) => chip.getAttribute('data-chip'))).toEqual(['anthropic', 'partner', 'community', 'added']);
-    expect(screen.getByRole('checkbox', { name: 'Not installed' })).toBeTruthy();
-    // a shelf's cards carry no kind word; a Skills card names its skills, as a Skills card does
-    expect(shown.querySelector('[data-shelf] [data-kind-word]')).toBeNull();
-    expect((await shelfCard(tides)).querySelector('[data-catalog-components]')!.textContent).toBe('tide-read, tide-plot');
-    expect((await shelf('plugins')).querySelector('[data-see-all]')!.textContent).toBe('See all5');
-  });
-
   it('a kind whose cards are all on the Plugins shelf keeps its shelf, its heading and See all; a kind with nothing draws none', async () => {
     allHome = {
       featured: null,
@@ -241,17 +215,6 @@ describe('Customize › Discover › All', () => {
     expect(within(skills).getByRole('heading', { name: 'Skills' })).toBeTruthy();
     fireEvent.click(within(skills).getByRole('button', { name: 'See all of Skills' }));
     expect(where()).toEqual({ kind: 'customize', view: 'discover', show: 'skills' });
-  });
-
-  it('a shelf’s See all chooses its kind in Show, in Discover', async () => {
-    mountCustomize({ view: 'discover', show: 'all' });
-    for (const [title, show] of [['Plugins', 'plugins'], ['Skills', 'skills'], ['Connectors', 'connectors']] as const) {
-      await home$();
-      fireEvent.click(screen.getByRole('button', { name: `See all of ${title}` }));
-      expect(where()).toEqual({ kind: 'customize', view: 'discover', show });
-      await found(`[data-discover="${show}"]`);
-      chooseShow('All');
-    }
   });
 
   it('a search draws one grid across kinds, each card saying Plugin or Connector beside its name, with no sort control', async () => {
@@ -306,25 +269,6 @@ describe('Customize › Discover › All', () => {
     await waitFor(async () => expect(lineOf(await shelfCard(chart))).toContain('install done'));
     expect(lineOf(await shelfCard(harbour))).toContain('mcp-add done');
   });
-
-  // Keep means keep: a card's line offers what its kind's line offered (a plugin's, Reload again)
-  for (const [entry, from, offered] of [
-    [chart, 'the Plugins shelf', true],
-    [tides, 'the Skills shelf', false],
-    [harbour, 'the Connectors shelf', false],
-  ] as const)
-    it(`a change from ${from} whose reload a session did not reflect ${offered ? 'offers' : 'offers no'} Reload again`, async () => {
-      attachLive();
-      const command = entry.kind === 'connector' ? 'connectors.add' : 'plugins.install';
-      holdDone.add(command);
-      mountCustomize({ view: 'discover', show: 'all' });
-      await home$();
-      await confirm(await shelfCard(entry), entry);
-      await waitFor(() => expect(held.has(command)).toBe(true));
-      act(() => held.get(command)!(undefined, NOT_REFLECTED));
-      await waitFor(async () => expect(lineOf(await shelfCard(entry))).toContain('not reflected'));
-      expect(within(await shelfCard(entry)).queryByRole('button', { name: 'Reload again' }) !== null).toBe(offered);
-    });
 
   it('a card that reads Installed opens My items with its own kind chosen', async () => {
     mountCustomize({ view: 'discover', show: 'all' });

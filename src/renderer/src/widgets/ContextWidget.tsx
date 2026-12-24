@@ -56,7 +56,7 @@ export function present(usage: GetContextUsageResponse): ContextView {
 
 const SEGMENT = ['bg-fg', 'bg-fg-muted', 'bg-accent', 'bg-fg-faint', 'bg-info'];
 
-export function ContextBody({ view }: { view: ContextView }) {
+function ContextBody({ view }: { view: ContextView }) {
   return (
     <div className="flex flex-col gap-2">
       <p className="m-0">{view.line}</p>

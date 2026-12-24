@@ -175,6 +175,13 @@ const mawsDocsPlugin = {
   rules: { 'one-doc': builtinRules.get('no-restricted-syntax'), 'fixture-imports': builtinRules.get('no-restricted-imports'), 'fixture-dynamic-imports': builtinRules.get('no-restricted-syntax') },
 };
 // UX wave U10a end
+// What loads beneath the layout store takes nothing of it but types: `layout.ts` in a value cycle is handed out without
+// `useLayout` to a module that arrives while it loads (src/renderer/src/stores/layout-stored.ts).
+const BENEATH_LAYOUT = ['stores/{layout,layout-model,layout-read,layout-stored,side-scopes,spaces,spaces-stored}.ts', 'panel/surface-model.ts', 'app/shell-geometry.ts'].map((path) => `src/renderer/src/${path}`);
+const BENEATH_LAYOUT_IMPORTS = {
+  patterns: [{ regex: '(?:^\\.|/stores)/layout(?:-persist)?$', allowTypeImports: true, message: 'The layout store imports this module, so it takes only types from the store and nothing from its writing: a cycle hands out `layout.ts` half-loaded (src/renderer/src/stores/layout-stored.ts).' }],
+};
+const mawsLayoutPlugin = { rules: { beneath: builtinRules.get('no-restricted-imports') } };
 // The desk's web app writes its times through the same module, and its counts too (formatCount, formatCompactCount), so
 // there the rule also refuses every toLocaleString, a Date's or a number's, and every Intl.NumberFormat: in a browser
 // each would write the browser's locale beside the desk's English (the tracker's desk-lane row, 2026-10-21).
@@ -479,6 +486,7 @@ module.exports = defineConfig(
     rules: { 'maws-docs/fixture-imports': ['error', FIXTURE_ONLY_IMPORTS], 'maws-docs/fixture-dynamic-imports': ['error', FIXTURE_ONLY_DYNAMIC] },
   },
   // UX wave U10a end
+  { files: BENEATH_LAYOUT, plugins: { 'maws-layout': mawsLayoutPlugin }, rules: { 'maws-layout/beneath': ['error', BENEATH_LAYOUT_IMPORTS] } },
   // DC3 start: the desk hub's protocol module (apps/desk-hub/src/protocol/) is imported by the Worker, the web app, and
   // the fake machine as it stands, so it imports no runtime's module; apps/desk-hub/tsconfig.protocol.json holds its
   // globals to WebCrypto, text encoding, and URL.

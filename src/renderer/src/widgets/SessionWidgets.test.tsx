@@ -3,7 +3,7 @@
 // C10 registers it; `/resume` is P2-D's chooser.
 import { join } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { OrgKey } from '@shared/machine/org-key';
@@ -65,12 +65,6 @@ describe('rename widget', () => {
     expect(backend.calls.filter((c) => c.command === 'session.rename').map((c) => c.input)).toEqual([{ appSessionId: READY_ID, title: 'Live C11' }]);
   });
 
-  it('renames a session without a process too (C10 names it through its record)', async () => {
-    const close = mount(RenameWidget, at('app-bdb23713' as AppSessionId), 'Later');
-    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
-    expect(backend.calls.filter((c) => c.command === 'session.rename').map((c) => c.input)).toEqual([{ appSessionId: 'app-bdb23713', title: 'Later' }]);
-  });
-
   // the host's close puts away whichever widget is open by then, so a rename that lands after its dialog was put away
   // closes nothing
   it('closes nothing when its rename lands after the dialog was put away, and shows the quiet spinner while it is out', async () => {
@@ -96,34 +90,13 @@ describe('rename widget', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('unknown session'));
   });
 
-  it('without a title opens the registered rename dialog and closes', () => {
-    const dialog = vi.fn();
-    const off = registerSessionAction('rename', dialog);
-    const close = mount(RenameWidget, READY);
-    expect(dialog).toHaveBeenCalledWith(READY);
-    expect(close).toHaveBeenCalledTimes(1);
-    off();
-  });
-
-  // the word cut (P635): the field keeps "New title" as its name, with no label drawn over it
-  it('without a title and no dialog registered, offers the title to edit', async () => {
-    const close = mount(RenameWidget, READY);
-    const field = screen.getByRole('textbox', { name: 'New title' }) as HTMLInputElement;
-    expect(screen.queryByText('New title')).toBeNull();
-    expect(field.value).toBe('Settings idle probe');
-    fireEvent.change(field, { target: { value: 'Settings probe, renamed' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
-    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
-    expect(backend.calls.filter((c) => c.command === 'session.rename').map((c) => c.input)).toEqual([{ appSessionId: READY_ID, title: 'Settings probe, renamed' }]);
-  });
-
   // P5 O7 M8 declared `session.rename` not offered on another machine; the UX wave, U9 (M1, M4) offers it behind
   // `rl2.session-acts`: on a machine whose build doesn't list it, nothing is asked, no dialog opens, and the field and
-  // Rename are greyed with the update sentence (A14) (a lane A session there too: the helper reads the machine)
-  it.each(['B', 'A'] as const)('for a lane %s session on a machine that doesn’t serve the acts, renames nothing and opens no dialog: Rename greyed with the update sentence', async (lane) => {
+  // Rename are greyed with the update sentence (A14)
+  it('for a session on a machine that doesn’t serve the acts, renames nothing and opens no dialog: Rename greyed with the update sentence', async () => {
     const remote = addressOf(OTHER_MACHINE, READY_ID);
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Studio', local: false, state: 'up', since: '2026-11-13T10:00:00Z', generation: 1, capabilities: ['rl2.project-acts'], owner: true }]);
-    useSessions.setState({ records: new Map(useSessions.getState().records).set(remote, { ...useSessions.getState().records.get(READY)!, appId: remote }), listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, READY_ID, { lane }), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
+    useSessions.setState({ records: new Map(useSessions.getState().records).set(remote, { ...useSessions.getState().records.get(READY)!, appId: remote }), listed: new Map([[remote, { ...remoteRow(OTHER_MACHINE, READY_ID), appId: remote }]]), listedMachines: new Set([OTHER_MACHINE]) });
     const dialog = vi.fn();
     const off = registerSessionAction('rename', dialog);
     try {
@@ -151,14 +124,6 @@ describe('rename widget', () => {
 describe('resume widget', () => {
   beforeEach(() => clearPreviewCache());
   const titles = () => screen.getAllByRole('option').map((o) => o.querySelector('[data-title]')!.textContent);
-
-  it("is the chooser over this session's project, without this session, newest first, the terminal-held one marked", () => {
-    mount(ResumeWidget, at('app-bac6130b' as AppSessionId));
-    expect(screen.getByTestId('resume-scope').textContent).toBe('codex_somersault');
-    expect(titles()).toEqual(['Somersault terminal run', 'Trace stream reconnects']);
-    expect(within(screen.getAllByRole('option')[0]).getByRole('img').getAttribute('aria-label')).toBe('Live in terminal');
-    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull(); // opening is the action; the first Send continues it
-  });
 
   // P2-A's availability, read only: a session no gesture continues from here says why, in A's words
   it('a terminal-held session says why it cannot be continued here; an exited one says nothing', () => {

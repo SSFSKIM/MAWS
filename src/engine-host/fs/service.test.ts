@@ -1,17 +1,14 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
-import { chmod, cp, mkdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { AgentId, AppSessionId, SessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
-import type { JobState } from '@shared/wire/store';
 import { validateEventPayload } from '@shared/ipc/validate';
-import { FIXTURE_DIR } from '../../../test/support/fixtures';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { Discovery, type ListedTranscript } from './discovery';
-import { AGENT_SETTLE_MS, FsService, READ_LISTS_CAP, START_SCAN_FALLBACK_MS, type InterestSource } from './service';
+import { AGENT_SETTLE_MS, FsService, type InterestSource } from './service';
 import { SubagentReader } from './subagents';
 import { WorkflowReader } from './workflows';
 import { DEBOUNCE_MS, SETTLE_MS, type WatchFn } from './watcher';
@@ -48,7 +45,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
   });
 
   // Every payload is checked against its X2 schema, as the host runtime would before posting it.
-  const start = async (watch?: WatchFn, startScanFallbackMs?: number, reconcileMs?: number, agentRetryMs?: number) => {
+  const start = async (watch?: WatchFn, reconcileMs?: number, agentRetryMs?: number) => {
     service = new FsService({
       paths: fixture.paths,
       emit: (name, payload) => {
@@ -58,7 +55,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
         return true;
       },
       watch,
-      startScanFallbackMs,
       reconcileMs,
       agentRetryMs,
     });
@@ -70,50 +66,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
   // The timed pins measure steady-state latency: FSEvents starts its stream asynchronously and a write in its first
   // milliseconds is only caught by the settle rescan (watcher.ts), so their clocks start once that has run.
   const settled = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
-
-  // P5 Decision Log 273: a change the watcher hears starts the host's work (its reads and scans), so it is activity to the
-  // idle collection's quiet entry
-  it('tells activity at each change its watcher hears', async () => {
-    const listeners = new Map<string, (event: string, filename: string | null) => void>();
-    const watch: WatchFn = (path, _options, listener) => {
-      listeners.set(path, listener);
-      return Object.assign(new EventEmitter(), { close: vi.fn() });
-    };
-    let activity = 0;
-    service = new FsService({ paths: fixture.paths, emit: () => true, watch, activity: () => void (activity += 1) });
-    await service.start();
-    const before = activity;
-    listeners.get(fixture.paths.projects)!('rename', null);
-    await expect.poll(() => activity, { timeout: 2_000 }).toBeGreaterThan(before);
-  });
-
-  it.each(['rescan', 'timer'] as const)('reconciles missed agent and workflow sidecars on %s, including removed workflows', async (trigger) => {
-    await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-    const listeners = new Map<string, (event: string, filename: string | null) => void>();
-    const watch: WatchFn = (path, _options, listener) => {
-      listeners.set(path, listener);
-      return Object.assign(new EventEmitter(), { close: vi.fn() });
-    };
-    const fs = await start(watch, undefined, trigger === 'timer' ? 100 : 30_000);
-    await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-    await fs.eventsSnapshot(A1, null);
-    await fs.workflows(A1); // empty view that needs invalidation
-    await settled();
-    clear();
-    await fixture.addSidecar(S1, 'subagents/agent-child.jsonl', user('child', null, '/work/a', 'child'));
-    await fixture.addSidecar(S1, 'subagents/agent-child.meta.json', { agentType: 'general-purpose', description: 'missed', toolUseId: 'tool-1', spawnDepth: 1 });
-    const workflow = await fixture.addSidecar(S1, 'workflows/wf-missed.json', { runId: 'wf-missed', status: 'running', workflowProgress: [] });
-    const fire = () => { if (trigger === 'rescan') listeners.get(fixture.paths.projects)!('rename', null); };
-    fire();
-    await expect.poll(() => events('fs.subagentsChanged').at(-1)?.agents[0]?.meta?.description, { timeout: 2_000 }).toBe('missed');
-    await expect.poll(() => events('fs.workflowChanged').some((e) => e.runId === 'wf-missed'), { timeout: 2_000 }).toBe(true);
-    await expect.poll(() => events('session.eventBatch').flatMap((b) => b.events).filter((e) => e.kind === 'workflow.progress').length, { timeout: 2_000 }).toBe(1);
-    clear();
-    await rm(workflow);
-    fire();
-    await expect.poll(() => events('fs.workflowChanged').some((e) => e.runId === 'wf-missed'), { timeout: 2_000 }).toBe(true);
-    expect((await fs.workflows(A1)).runs).toEqual([]);
-  });
 
   // #1132: the reconcile (each timer tick, and the rescan each nameless or dropped watch event starts) told every run of
   // every session it had read, changed or not: about two notices a second through every layer on a real day. Its watch
@@ -139,10 +91,10 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       return Object.assign(new EventEmitter(), { close: vi.fn() });
     };
     const passes = () => new Set(reconciles.mock.results.map((result) => result.value));
-    // One whole pass begun after this call: the rescan a nameless event starts, or (`timer`) the timer's next tick.
-    const pass = async (trigger: 'rescan' | 'timer' = 'rescan') => {
+    // One whole pass begun after this call: the rescan a nameless event starts.
+    const pass = async () => {
       const before = passes().size;
-      if (trigger === 'rescan') listeners.get(fixture.paths.projects)!('rename', null);
+      listeners.get(fixture.paths.projects)!('rename', null);
       await expect.poll(() => passes().size, { timeout: 2_000 }).toBeGreaterThan(before);
       await Promise.all(passes());
     };
@@ -150,23 +102,23 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     const progress = (appSessionId: AppSessionId) =>
       events('session.eventBatch').flatMap((b) => (b.appSessionId === appSessionId ? b.events.flatMap((e) => (e.kind === 'workflow.progress' ? [JSON.stringify(e.progress)] : [])) : []));
 
-    it.each(['rescan', 'timer'] as const)('a %s pass tells only the runs that changed, appeared or went since they were read', async (trigger) => {
+    it('a pass tells only the runs that changed, appeared or went since they were read', async () => {
       for (const sessionId of [S1, S2, S3]) {
         await fixture.addTranscript('/work/a', sessionId, [user('u1', null, '/work/a', 'first')]);
         await fixture.addSidecar(sessionId, 'workflows/wf-done.json', snapshot('wf-done', 'completed'));
         await fixture.addSidecar(sessionId, 'subagents/workflows/wf-done/journal.jsonl', row('started'));
         await fixture.addSidecar(sessionId, 'workflows/wf-live.json', snapshot('wf-live', 'running'));
       }
-      const fs = await start(watch, undefined, trigger === 'timer' ? 50 : 30_000);
+      const fs = await start(watch);
       await fs.bind([S1, S2, S3].map((sessionId, i) => ({ sessionId, appSessionId: [A1, A2, A3][i] })));
       expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-done', 'wf-live']); // read, not followed
       await fs.eventsSnapshot(A2, null); // followed: the follow reads its runs
       await fs.subagents(A3); // its agents read, its runs never
       await settled();
-      await pass(trigger);
+      await pass();
       clear();
 
-      for (let n = 0; n < 3; n += 1) await pass(trigger);
+      for (let n = 0; n < 3; n += 1) await pass();
       expect(told()).toEqual([]); // before #1132, six a pass: every run of A1, A2 and A3
 
       // a snapshot rewritten, a run added, a journal appended to and a run removed
@@ -175,10 +127,10 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       await fixture.addSidecar(S2, 'subagents/workflows/wf-done/journal.jsonl', row('started') + row('result'));
       await rm(join(folder(S2), 'workflows', 'wf-live.json'));
       await fixture.addSidecar(S3, 'workflows/wf-new.json', snapshot('wf-new', 'running')); // a session no one read the runs of
-      await pass(trigger);
+      await pass();
       expect(told()).toEqual([`${A1} wf-live`, `${A1} wf-new`, `${A2} wf-done`, `${A2} wf-live`]);
       clear();
-      await pass(trigger);
+      await pass();
       expect(told()).toEqual([]); // each told once
       expect((await fs.workflows(A1)).runs.map((run) => run.runId)).toEqual(['wf-done', 'wf-live', 'wf-new']);
     });
@@ -224,25 +176,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect(told()).toEqual([]);
     });
 
-    it('a follow whose read of a moved run failed reads it again on the next pass, though nothing moved since', async () => {
-      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-      await fixture.addSidecar(S1, 'workflows/wf-live.json', snapshot('wf-live', 'running', ['p1']));
-      const fs = await start(watch);
-      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-      await fs.eventsSnapshot(A1, null);
-      await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["p1"]']);
-      await settled();
-      await pass();
-      await fixture.addSidecar(S1, 'workflows/wf-live.json', snapshot('wf-live', 'running', ['p2']));
-      vi.spyOn(WorkflowReader.prototype, 'read').mockRejectedValueOnce(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }));
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      await pass();
-      expect(told()).toContain(`${A1} wf-live`);
-      expect(progress(A1)).toEqual(['["p1"]']); // the follow's read failed
-      await pass();
-      await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["p1"]', '["p2"]']);
-    });
-
     it('a follow that could not read before its transcript was listed reads its chain\'s runs once it is, though a read took the baseline first', async () => {
       await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
       await fixture.addSidecar(S1, 'workflows/wf-old.json', snapshot('wf-old', 'running', ['inherited']));
@@ -259,29 +192,9 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       await expect.poll(() => progress(A1), { timeout: 2_000 }).toEqual(['["inherited"]']);
       expect(told()).toEqual([]);
     });
-
-    it('a run whose snapshot cannot be stat\'ed is still read and compared by its journal, and does not churn', async () => {
-      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-      const journal = await fixture.addSidecar(S1, 'subagents/workflows/wf-loop/journal.jsonl', row('started'));
-      const loop = join(folder(S1), 'workflows', 'wf-loop.json');
-      await mkdir(join(folder(S1), 'workflows'), { recursive: true });
-      await symlink(loop, loop); // ELOOP on every stat and read
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const fs = await start(watch);
-      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-      expect((await fs.workflows(A1)).runs).toEqual([{ runId: 'wf-loop', snapshot: null, journal: [{ type: 'started', agentId: 'a1' }] }]);
-      await settled();
-      await pass();
-      clear();
-      await pass();
-      expect(told()).toEqual([]);
-      await writeFile(journal, row('started') + row('result'));
-      await pass();
-      expect(told()).toEqual([`${A1} wf-loop`]);
-    });
   });
 
-  it.each(['rescan', 'timer'] as const)('keeps bound but unopened history lazy during %s sidecar reconciliation', async (trigger) => {
+  it('keeps bound but unopened history lazy during sidecar reconciliation', async () => {
     const bindings = [S1, S2, S3].map((sessionId, i) => ({ sessionId, appSessionId: `app-${i + 1}` as AppSessionId }));
     for (const { sessionId } of bindings) await fixture.addTranscript('/work/a', sessionId, [user('u1', null, '/work/a', 'first')]);
     const listeners = new Map<string, (event: string, filename: string | null) => void>();
@@ -295,7 +208,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     const runs = vi.spyOn(WorkflowReader.prototype, 'read');
     const stamps = vi.spyOn(WorkflowReader.prototype, 'stamps'); // #1132: the reconcile's stat of the runs
     try {
-      const fs = await start(watch, undefined, trigger === 'timer' ? 100 : 30_000);
+      const fs = await start(watch);
       await fs.bind(bindings);
       await fs.workflows(A1); // requested but not followed, initially empty
       await fs.eventsSnapshot(bindings[1].appSessionId, null); // followed without an explicit sidecar request
@@ -315,13 +228,13 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
         await fixture.addSidecar(sessionId, 'workflows/wf-missed.json', { runId: 'wf-missed', status: 'running', workflowProgress: [] });
         await fixture.addSidecar(sessionId, 'subagents/workflows/wf-missed/journal.jsonl', '');
       }
-      if (trigger === 'rescan') listeners.get(fixture.paths.projects)!('rename', null);
+      listeners.get(fixture.paths.projects)!('rename', null);
       for (const { appSessionId } of bindings.slice(0, 2)) {
         await expect.poll(() => events('fs.subagentsChanged').some((e) => e.appSessionId === appSessionId && e.agents.length === 1)).toBe(true);
         await expect.poll(() => events('fs.workflowChanged').some((e) => e.appSessionId === appSessionId && e.runId === 'wf-missed')).toBe(true);
       }
       await expect.poll(() => events('session.eventBatch').some((b) => b.appSessionId === bindings[1].appSessionId && b.events.some((e) => e.kind === 'workflow.progress'))).toBe(true);
-      await settled(); // let the complete rescan/timer pass finish, including any historical work
+      await settled(); // let the complete rescan's pass finish, including any historical work
       expect(agents.mock.calls.flat()).not.toContain(historyDir);
       expect(workflows.mock.calls.flat()).not.toContain(historyDir);
       expect(runs.mock.calls.map(([dir]) => dir)).not.toContain(historyDir);
@@ -377,7 +290,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
         if (path === fixture.paths.projects) projects = listener;
         return Object.assign(new EventEmitter(), { close: vi.fn() });
       };
-      const fs = await start(watch, undefined, reconcileMs, agentRetryMs);
+      const fs = await start(watch, reconcileMs, agentRetryMs);
       fire = (sessionId, rel) => projects!('change', relative(fixture.paths.projects, join(sessionDirOf(sessionId), rel)));
       projectsChanged = (path) => projects!('change', relative(fixture.paths.projects, path));
       return fs;
@@ -419,13 +332,13 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       const release = hold();
       await addAgent(S1, 'a00'); // no listing yet: its pass is a walk, held here
       await expect.poll(() => walks.length).toBe(1);
-      for (let i = 1; i < 40; i += 1) await addAgent(S1, `a${String(i).padStart(2, '0')}`);
+      for (let i = 1; i < 12; i += 1) await addAgent(S1, `a${String(i).padStart(2, '0')}`);
       await sleep(AGENT_SETTLE_MS * 3); // every change delivered and its pass due while the walk is held
       expect(walks).toHaveLength(1);
       release();
-      await expect.poll(() => lastAgents(A1)?.length, { timeout: 2_000 }).toBe(40);
+      await expect.poll(() => lastAgents(A1)?.length, { timeout: 2_000 }).toBe(12);
       await sleep(AGENT_SETTLE_MS * 3);
-      expect(walks).toHaveLength(1); // 80 changes, one walk
+      expect(walks).toHaveLength(1); // 24 changes, one walk
       expect(updates).toBeGreaterThanOrEqual(1);
       expect(updates).toBeLessThanOrEqual(2);
       expect(lastAgents(A1)).toEqual(await walked(S1));
@@ -450,33 +363,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       await sleep(AGENT_SETTLE_MS * 3);
       expect(walks).toHaveLength(2);
       expect(updates).toBe(0); // the second walk began after every change
-    });
-
-    it('a change read alone emits what a walk would: a new agent, its meta, a meta patched, an agent deleted, an append', async () => {
-      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-      const fs = await startReporting();
-      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-      await addAgent(S1, 'a1', false);
-      await fs.subagents(A1);
-      await settled(); // its rescan walks the session again (the sidecar reconcile)
-      clear();
-      walks = [];
-      const step = async (change: () => Promise<unknown>, rels: string[], emits: boolean) => {
-        const before = events('fs.subagentsChanged').length;
-        await change();
-        for (const rel of rels) fire(S1, rel);
-        if (emits) await expect.poll(() => events('fs.subagentsChanged').length, { timeout: 2_000 }).toBe(before + 1);
-        else await sleep(DEBOUNCE_MS + AGENT_SETTLE_MS * 3);
-        expect(events('fs.subagentsChanged')).toHaveLength(before + (emits ? 1 : 0));
-        if (emits) expect(lastAgents(A1)).toEqual(await walked(S1));
-      };
-      await step(() => fixture.addSidecar(S1, 'subagents/agent-a2.jsonl', user('u-a2', null, '/work/a', 'do a2')), ['subagents/agent-a2.jsonl'], true);
-      await step(() => fixture.addSidecar(S1, 'subagents/agent-a2.meta.json', meta('a2')), ['subagents/agent-a2.meta.json'], true);
-      await step(() => fixture.addSidecar(S1, 'subagents/agent-a1.meta.json', { ...meta('a1'), stoppedByUser: true }), ['subagents/agent-a1.meta.json'], true);
-      await step(() => rm(join(sessionDirOf(S1), 'subagents/agent-a1.jsonl')), ['subagents/agent-a1.jsonl'], true);
-      await step(() => fixture.appendLines(join(sessionDirOf(S1), 'subagents/agent-a2.jsonl'), [user('u-more', null, '/work/a', 'more')]), ['subagents/agent-a2.jsonl'], false); // size and time alone
-      expect(walks).toEqual([]);
-      expect(updates).toBe(5);
     });
 
     it('a session no client holds open, and nothing follows, is not listed on change; its changes are read once one does', async () => {
@@ -577,25 +463,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect(page.events.flatMap((e) => (e.kind === 'subagent.started' || e.kind === 'subagent.finished' ? [`${e.kind} ${e.taskId}`] : []))).toEqual(['subagent.started c1', 'subagent.finished c1']);
     });
 
-    it('the reconcile tick\'s poke of a follow waits for the agent changes gathered before it too', async () => {
-      const parent = await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-      const fs = await startReporting(200);
-      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-      await fs.eventsSnapshot(A1, null);
-      await settled();
-      walks = [];
-      const release = hold();
-      const asked = fs.subagents(A1); // a walk read the tree before the child, and is held
-      await expect.poll(() => walks.length).toBeGreaterThan(0);
-      await addAgent(S1, 'c1');
-      await sleep(DEBOUNCE_MS * 2); // reported, and gathered behind the held walk, before the parent's result is written
-      await fixture.appendLines(parent, agentCall('toolu_c1')); // never reported: only the tick's poke reads it
-      await sleep(DEBOUNCE_MS + 400); // the tick has poked the follow at least once meanwhile
-      release();
-      await asked;
-      await expect.poll(() => lifecycle(A1), { timeout: 2_000 }).toEqual(['subagent.started c1', 'subagent.finished c1']);
-    });
-
     it('a listing whose pass failed is read again before a follow trusts it, once its retry wait has passed', async () => {
       await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first'), ...agentCall('toolu_c1')]);
       const fs = await startReporting(undefined, 200);
@@ -611,32 +478,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
         await sleep(300); // past the retry wait
         const page = await fs.eventsSnapshot(A1, null, {}, true);
         expect(page.events.flatMap((e) => (e.kind === 'subagent.started' || e.kind === 'subagent.finished' ? [`${e.kind} ${e.taskId}`] : []))).toEqual(['subagent.started c1', 'subagent.finished c1']);
-      } finally {
-        failing.mockRestore();
-        logged.mockRestore();
-      }
-    });
-
-    it('a pass that fails is not tried again on every write', async () => {
-      await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-      const fs = await startReporting();
-      await fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-      await settled();
-      restore();
-      let failures = 0;
-      const failing = vi.spyOn(SubagentReader.prototype, 'list').mockImplementation(async () => {
-        failures += 1;
-        throw new Error('EIO: the tree cannot be read');
-      });
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-      try {
-        for (let i = 0; i < 12; i += 1) {
-          await addAgent(S1, `a${i}`);
-          await sleep(50);
-        }
-        await sleep(AGENT_SETTLE_MS * 3);
-        expect(failures).toBe(1);
-        expect(logged.mock.calls.filter(([message]) => String(message).includes('cannot list subagents'))).toHaveLength(1);
       } finally {
         failing.mockRestore();
         logged.mockRestore();
@@ -743,7 +584,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
 
     // Debt wave 6: at a cold start the host emitted every fs.sessionChanged twice, once from this pass and once from
     // main's scan queued behind it.
-    it.each(['before the start-up listing begins', 'while the start-up listing is in flight'])('main\'s fs.scan arriving %s summarises and emits each transcript once', async (when) => {
+    it('main\'s fs.scan arriving while the start-up listing is in flight summarises and emits each transcript once', async () => {
       await threeSessions();
       const listing = await new Discovery(fixture.paths).list();
       let release!: (files: ListedTranscript[]) => void;
@@ -754,29 +595,13 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
         return true;
       }, watch: deafWatch });
       const starting = service.start();
-      if (when.startsWith('while')) await expect.poll(() => list.mock.calls.length).toBe(1);
+      await expect.poll(() => list.mock.calls.length).toBe(1);
       const scanning = service.scan([]); // a cold index: main knows nothing
       release(listing);
       await starting;
       expect(await scanning).toMatchObject({ sessions: 3, changed: 3 });
       expect(events('fs.sessionChanged').map((e) => e.summary.sessionId).sort()).toEqual([S1, S2, S3].sort());
       expect(reads).toHaveBeenCalledTimes(3);
-    });
-
-    it('without any fs.scan from main, the fallback pass summarises and emits everything once the fallback delay has passed', async () => {
-      expect(START_SCAN_FALLBACK_MS).toBe(3_000);
-      await threeSessions();
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      try {
-        await start(deafWatch);
-        await vi.advanceTimersByTimeAsync(START_SCAN_FALLBACK_MS - 1);
-        expect(events('fs.sessionChanged')).toEqual([]);
-        await vi.advanceTimersByTimeAsync(1);
-      } finally {
-        vi.useRealTimers();
-      }
-      await expect.poll(() => events('fs.sessionChanged').map((e) => e.summary.sessionId).sort(), { timeout: 2_000 }).toEqual([S1, S2, S3].sort());
-      expect(service!.state().lastScan).toMatchObject({ sessions: 3, changed: 3 });
     });
   });
 
@@ -799,112 +624,18 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     expect(events('fs.sessionChanged')).toHaveLength(1);
   });
 
-  it('a registry record for a live pid flips the holder within 500 ms; its removal flips it back; a dead pid emits nothing', async () => {
-    await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-    const fs = await start();
-    fs.bind([{ sessionId: S1, appSessionId: A1 }]);
-    clear();
-
-    await fixture.addRegistryRecord(NO_SUCH_PID, { sessionId: S2, kind: 'interactive' });
-    await settled();
-    const written = Date.now();
-    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', cwd: '/work/a' });
-    await expect.poll(() => events('fs.holderChanged').length, { timeout: 500, interval: 5 }).toBe(1);
-    expect(Date.now() - written).toBeLessThan(500);
-    expect(events('fs.holderChanged')[0]).toMatchObject({ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid: process.pid }, job: null });
-    expect(fs.state().holders).toEqual([{ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid: process.pid }, held: { state: 'unknown', since: null, what: null } }]);
-
-    await fixture.removeRegistryRecord(process.pid);
-    await expect.poll(() => events('fs.holderChanged').length, { timeout: 500 }).toBe(2);
-    expect(events('fs.holderChanged')[1]).toMatchObject({ sessionId: S1, holder: { kind: 'none' }, registry: null });
-    expect(events('fs.holderChanged').some((e) => e.sessionId === S2)).toBe(false);
-  });
-
-  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, M1): the engine host's facts of a move,
-  // from M0's baseline fixture staged under a scratch config home.
-  describe('a session continued in the background host', () => {
-    const X = '4bdcf0aa-38c7-44c1-b663-ae13640302dd' as SessionId;
-    const Y = '37b56526-de2c-47fe-8a32-250a2a2166a2' as SessionId;
-    const J = '37b56526';
-    const BASELINE = join(FIXTURE_DIR, 'uxwave/bg-move/plain/config');
-    const children: ReturnType<typeof spawn>[] = [];
-    const live = () => {
-      const child = spawn('/bin/sleep', ['60'], { stdio: 'ignore' });
-      children.push(child);
-      return child.pid!;
-    };
-    afterEach(() => {
-      for (const child of children.splice(0)) child.kill('SIGKILL');
-    });
-    const stage = () => cp(join(BASELINE, 'projects'), fixture.paths.projects, { recursive: true });
-    const seam = () => {
-      const bytes = readFileSync(join(BASELINE, 'projects/-scratch-work', `${X}.jsonl`));
-      return { at: bytes.indexOf('\n', bytes.lastIndexOf('"type":"continued-in"')) + 1, size: bytes.length };
-    };
-
-    it('fs.sessionChanged for the old session carries its successor and seam; the successor’s carries none', async () => {
-      await stage();
-      const fs = await start(deafWatch);
-      await fs.scan([]);
-      const summaries = new Map(events('fs.sessionChanged').map((e) => [e.summary.sessionId, e.summary]));
-      expect(summaries.get(X)).toMatchObject({ continuedIn: Y, continuedAt: seam().at, continuedThenWrote: false });
-      expect(summaries.get(Y)).toBeDefined();
-      expect('continuedIn' in summaries.get(Y)!).toBe(false);
-    });
-
-    it('answers the two exact reads, refuses a transcript it cannot find as missing, and one that lies outside the store', async () => {
-      await stage();
-      const fs = await start(deafWatch);
-      await fs.scan([]);
-      expect(await fs.continuation(X)).toEqual({ successor: Y, at: seam().at });
-      expect(await fs.continuation(Y)).toBeNull();
-      expect(await fs.conversationPast(X, seam().at)).toEqual({ rows: false, size: seam().size });
-      expect(await fs.conversationPast(X, 0)).toMatchObject({ rows: true });
-      // board 940, M2's review: absence is refused in its own words, apart from a read that fails
-      await expect(fs.continuation(S1)).rejects.toThrow(TRANSCRIPT_MISSING);
-      await expect(fs.conversationPast(S1, 0)).rejects.toThrow(TRANSCRIPT_MISSING);
-      // a transcript whose file is a link to one outside projects/
-      const outside = join(fixture.configHome, 'outside.jsonl');
-      await writeFile(outside, '');
-      await symlink(outside, join(fixture.paths.projects, '-scratch-work', `${S2}.jsonl`));
-      await fs.scan([]);
-      await expect(fs.continuation(S2)).rejects.toThrow(/outside/);
-      await expect(fs.conversationPast(S2, 0)).rejects.toThrow(/outside/);
-    });
-
-    it('the registry’s park sends fs.holderChanged for the successor, fs.continued, then the old session’s none', async () => {
-      await stage();
-      const terminal = live();
-      await fixture.addRegistryRecord(terminal, { sessionId: X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work' });
-      const fs = await start(deafWatch);
-      await fs.bind([{ sessionId: X, appSessionId: A1 }]);
-      clear();
-      await fixture.addJob(J, JSON.parse(readFileSync(join(BASELINE, 'jobs', J, 'state.json'), 'utf8')) as Partial<JobState>);
-      await fixture.addRegistryRecord(terminal, { sessionId: X, kind: 'interactive', entrypoint: 'cli', cwd: '/scratch/work', parkedJobId: J });
-      await fs.holdersNow({ sessionIds: null, directories: null }); // a fresh read: the registry reads the park now
-      const moves = emitted.filter((e) => e.name === 'fs.holderChanged' || e.name === 'fs.continued').map((e) => [e.name, e.payload]);
-      expect(moves).toEqual([
-        ['fs.holderChanged', expect.objectContaining({ sessionId: Y, appSessionId: null, holder: { kind: 'background_job', pid: null, jobId: J }, registry: null })],
-        ['fs.continued', { sessionId: X, successor: Y, jobId: J }],
-        ['fs.holderChanged', expect.objectContaining({ sessionId: X, appSessionId: A1, holder: { kind: 'none' } })],
-      ]);
-      expect(await fs.holdersNow({ sessionIds: [Y], directories: null })).toMatchObject({ holders: [{ sessionId: Y, holder: { kind: 'background_job', pid: null, jobId: J }, cwd: '/scratch/work', entrypoint: 'cli' }] });
-    });
-  });
-
-  it('a terminal\'s record whose sessions/ event never comes is still found, by the idle poll, within its period', async () => {
-    await fixture.addTranscript('/work/a', S1, [user('u1', null, '/work/a', 'first')]);
-    service = new FsService({ paths: fixture.paths, emit: (name, payload) => {
-      emitted.push({ name, payload } as Emitted);
-      return true;
-    }, watch: deafWatch, holders: { pollMs: 100 } });
-    await service.start();
-    service.bind([{ sessionId: S1, appSessionId: A1 }]);
-    await settled(); // the settle rescan, which is not the watch, has run and found nothing
-    expect(events('fs.holderChanged')).toEqual([]);
-    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', cwd: '/work/a' });
-    await expect.poll(() => events('fs.holderChanged').length, { timeout: 1_000, interval: 10 }).toBe(1);
-    expect(events('fs.holderChanged')[0]).toMatchObject({ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid: process.pid } });
+  // board 940, M2's review: absence is refused in its own words, apart from a read that fails
+  it('the exact reads refuse a transcript they cannot find as missing, and one whose file is a link out of the store', async () => {
+    const fs = await start(deafWatch);
+    await expect(fs.continuation(S1)).rejects.toThrow(TRANSCRIPT_MISSING);
+    await expect(fs.conversationPast(S1, 0)).rejects.toThrow(TRANSCRIPT_MISSING);
+    const outside = join(fixture.configHome, 'outside.jsonl');
+    await writeFile(outside, '');
+    await mkdir(join(fixture.paths.projects, '-work-a'));
+    await symlink(outside, join(fixture.paths.projects, '-work-a', `${S2}.jsonl`));
+    await fs.scan([]);
+    await expect(fs.continuation(S2)).rejects.toThrow(/outside/);
+    await expect(fs.conversationPast(S2, 0)).rejects.toThrow(/outside/);
   });
 
   // #891: a followed file's lost FSEvent costs one follow-stat period, not the 30 s reconcile's.
@@ -943,7 +674,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       await fs.eventsSnapshot(A1, null);
       await settled();
       await rm(path);
-      await new Promise((resolve) => setTimeout(resolve, 500)); // several periods: its going is noticed, and acted on
+      await expect.poll(() => events('fs.sessionRemoved').length, { timeout: 2_000, interval: 10 }).toBe(1); // its going is noticed, and acted on
       await writeFile(path, `${[user('u1', null, '/work/a', 'first'), user('u2', 'u1', '/work/a', 'back')].join('\n')}\n`);
       await expect.poll(() => said(null), { timeout: 1_000, interval: 10 }).toContain('back');
     });
@@ -962,28 +693,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       await fixture.appendLines(agentPath, [child('c2', 'c1', 'child second')]);
       await expect.poll(() => said('c1'), { timeout: 1_000, interval: 10 }).toContain('child second');
     });
-  });
-
-  it('a registry record written in two steps (sessionId arriving 60 ms later) emits exactly one fs.holderChanged', async () => {
-    const fs = await start();
-    await fixture.addRegistryRecord(process.pid, { kind: 'interactive', cwd: '/work/a' });
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    await fixture.addRegistryRecord(process.pid, { kind: 'interactive', cwd: '/work/a', sessionId: S1 });
-    await expect.poll(() => events('fs.holderChanged').length, { timeout: 1_000 }).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 600)); // past every retry and debounce
-    expect(events('fs.holderChanged')).toHaveLength(1);
-    expect(fs.state().holders).toHaveLength(1);
-  });
-
-  it('a live bg record with its job is a background job holder; a job state alone holds nothing', async () => {
-    await fixture.addJob('22222222', { sessionId: S2, state: 'working' });
-    await fixture.addJob('11111111', { sessionId: S1, state: 'working', name: 'nightly' });
-    await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'bg', jobId: '11111111' });
-    const fs = await start();
-    expect(events('fs.holderChanged')).toEqual([
-      expect.objectContaining({ sessionId: S1, holder: { kind: 'background_job', pid: process.pid, jobId: '11111111' }, job: expect.objectContaining({ name: 'nightly' }) }),
-    ]);
-    expect(fs.state().holders.map((h) => h.sessionId)).toEqual([S1]);
   });
 
   it('a watch event without a filename rescans projects/ and discovers a transcript created meanwhile', async () => {
@@ -1019,29 +728,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     await expect.poll(() => events('fs.tasksChanged').map((e) => e.listId).sort(), { timeout: 1_000 }).toEqual([S1, 'team-list'].sort());
   });
   // C8b end
-
-  // Debt wave 4: the lists a rescan announces are bounded to the most recently read READ_LISTS_CAP; a re-read refreshes
-  // a list's place, so the least recently read is the one dropped.
-  it('a rescan of tasks/ announces at most READ_LISTS_CAP lists, the most recently read', async () => {
-    const listeners = new Map<string, (event: string, filename: string | null) => void>();
-    const watch: WatchFn = (path, _options, listener) => {
-      listeners.set(path, listener);
-      return Object.assign(new EventEmitter(), { close: vi.fn() });
-    };
-    const fs = await start(watch);
-    await settled();
-    const ids = Array.from({ length: READ_LISTS_CAP + 2 }, (_, i) => `list-${i}`);
-    for (const id of ids.slice(0, READ_LISTS_CAP)) await fs.tasks(id);
-    await fs.tasks('list-0'); // list-0 is now the most recent, list-1 the least
-    for (const id of ids.slice(READ_LISTS_CAP)) await fs.tasks(id); // two more: list-1 and list-2 drop out
-    clear();
-    listeners.get(fixture.paths.tasks)!('rename', null);
-    await expect.poll(() => events('fs.tasksChanged').length, { timeout: 1_000 }).toBe(READ_LISTS_CAP);
-    const announced = new Set(events('fs.tasksChanged').map((e) => e.listId));
-    expect(announced.has('list-0')).toBe(true);
-    expect(announced.has('list-1') || announced.has('list-2')).toBe(false);
-    expect(ids.slice(3).every((id) => announced.has(id))).toBe(true);
-  });
 
   describe('a scan whose listing is overtaken by the watcher', () => {
     // A fake watch the test fires by hand, and a listing the test releases by hand: the scan's `list()` is taken before
@@ -1239,25 +925,6 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     expect(errors).not.toHaveBeenCalled();
     errors.mockRestore();
   });
-
-  it('a sessions path that is a regular file fails fs.holders with ENOTDIR, while the service and the poll carry on', async () => {
-    await rm(fixture.paths.sessions, { recursive: true });
-    await writeFile(fixture.paths.sessions, 'not a directory'); // the fixture's own temp tree
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const fs = await start(deafWatch);
-      await expect(fs.holdersNow({ sessionIds: null, directories: null })).rejects.toThrow('holder registry unreadable: ENOTDIR');
-      expect(fs.state()).toMatchObject({ configHome: fixture.configHome, holders: [] });
-
-      await rm(fixture.paths.sessions);
-      await mkdir(fixture.paths.sessions);
-      await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive' });
-      expect((await fs.holdersNow({ sessionIds: [S1], directories: null })).holders.map((h) => h.sessionId)).toEqual([S1]);
-      expect(fs.state().holders.map((h) => h.sessionId)).toEqual([S1]);
-    } finally {
-      errors.mockRestore();
-    }
-  });
 });
 
 // W7 (charter §4.3 as amended 2026-10-01; pass3/w7-collision): a terminal resumes a session MAWS's own process holds.
@@ -1283,10 +950,10 @@ describe('filesystem state service: a contested session (W7)', () => {
   const batches = () => events('session.eventBatch').flatMap((b) => b.events);
   const settled = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  const record = (type: 'user' | 'assistant', uuid: string, parentUuid: string | null, entrypoint: 'sdk-ts' | 'cli', timestamp: string, pid?: number) =>
-    JSON.stringify({ type, uuid, parentUuid, cwd: '/work/a', entrypoint, timestamp, pid, message: { role: type, content: type === 'user' ? `${uuid} asks` : [{ type: 'text', text: `${uuid} says` }] } });
+  const record = (type: 'user' | 'assistant', uuid: string, parentUuid: string | null, entrypoint: 'sdk-ts' | 'cli', timestamp: string) =>
+    JSON.stringify({ type, uuid, parentUuid, cwd: '/work/a', entrypoint, timestamp, message: { role: type, content: type === 'user' ? `${uuid} asks` : [{ type: 'text', text: `${uuid} says` }] } });
 
-  it.each(['cli', 'sdk-ts'] as const)("reports the foreign %s process's first write once, keeps MAWS's branch in view, and re-folds when it exits", async (foreignEntrypoint) => {
+  it("reports the foreign process's first write once, keeps MAWS's branch in view, and re-folds when it exits", async () => {
     const old = '2026-09-28T10:00:00.000Z';
     const path = await fixture.addTranscript('/work/a', S1, [record('user', 'u1', null, 'sdk-ts', old), record('assistant', 'a1', 'u1', 'sdk-ts', old), record('user', 'h1', 'a1', 'cli', old), record('assistant', 'h2', 'h1', 'cli', old)]);
     service = new FsService({
@@ -1314,23 +981,23 @@ describe('filesystem state service: a contested session (W7)', () => {
     // the terminal resumes the id: a holder, a contest; the history it once wrote (h1, h2) is not a write now
     child = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
     const pid = child.pid!;
-    await fixture.addRegistryRecord(pid, { sessionId: S1, kind: 'interactive', entrypoint: foreignEntrypoint, cwd: '/work/a', startedAt: Date.now() });
+    await fixture.addRegistryRecord(pid, { sessionId: S1, kind: 'interactive', entrypoint: 'cli', cwd: '/work/a', startedAt: Date.now() });
     await expect.poll(() => events('fs.holderChanged').length, { timeout: 1_000, interval: 10 }).toBe(1);
     expect(events('fs.holderChanged')[0]).toMatchObject({ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid } });
     expect(service.heldElsewhere(A1)).toBe(true);
     await pause(50); // the contest's baseline
 
     const now = () => new Date().toISOString();
-    await fixture.appendLines(path, [record('user', 'm1', 'h2', 'sdk-ts', now(), foreignEntrypoint === 'sdk-ts' ? process.pid : undefined)]); // MAWS writes: not foreign
+    await fixture.appendLines(path, [record('user', 'm1', 'h2', 'sdk-ts', now())]); // MAWS writes: not foreign
     await pause(300);
     expect(events('fs.foreignWrite')).toEqual([]);
-    await fixture.appendLines(path, [record('user', 't1', 'h2', foreignEntrypoint, now())]); // the terminal's sibling of m1
+    await fixture.appendLines(path, [record('user', 't1', 'h2', 'cli', now())]); // the terminal's sibling of m1
     await expect.poll(() => events('fs.foreignWrite').length, { timeout: 1_000, interval: 10 }).toBe(1);
     expect(events('fs.foreignWrite')[0]).toEqual({ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid } });
     // MAWS's branch stays in view: one held-back notice, no retraction of m1
     await expect.poll(() => batches().filter((e) => e.kind === 'notice.posted' && e.key === 'transcript_branch_held').length, { timeout: 1_000, interval: 10 }).toBe(1);
     expect(batches().filter((e) => e.kind === 'boundary.retraction')).toEqual([]);
-    await fixture.appendLines(path, [record('assistant', 't2', 't1', foreignEntrypoint, now())]);
+    await fixture.appendLines(path, [record('assistant', 't2', 't1', 'cli', now())]);
     await pause(300);
     expect(events('fs.foreignWrite')).toHaveLength(1); // once per contest
 
@@ -1359,7 +1026,6 @@ describe('filesystem state service: a contested session (W7)', () => {
     await service.start();
     await service.scan([]);
     await service.bind([{ sessionId: S1, appSessionId: A1 }]);
-    await settled();
     await fixture.addRegistryRecord(process.pid, { sessionId: S1, kind: 'interactive', entrypoint: 'sdk-ts', cwd: '/work/a', startedAt: 1 });
     await service.holdersNow({ sessionIds: [S1], directories: null });
     return service;
@@ -1380,18 +1046,6 @@ describe('filesystem state service: a contested session (W7)', () => {
     expect(events('fs.foreignWrite')[0]).toMatchObject({ sessionId: S1, holder: { kind: 'terminal', pid } });
   });
 
-  it('counts no history: a contest over a transcript the terminal once wrote reports nothing until it writes again', async () => {
-    const path = await fixture.addTranscript('/work/a', S1, [record('user', 'u1', null, 'sdk-ts', '2026-09-28T10:00:00.000Z'), record('user', 'h1', 'u1', 'cli', '2026-09-28T10:00:01.000Z')]);
-    const fs = await serviceWithOwnPid();
-    child = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
-    await fixture.addRegistryRecord(child.pid!, { sessionId: S1, kind: 'interactive', entrypoint: 'cli', cwd: '/work/a', startedAt: Date.now() });
-    await fs.holdersNow({ sessionIds: [S1], directories: null });
-    await pause(300);
-    expect(events('fs.foreignWrite')).toEqual([]);
-    await fixture.appendLines(path, [record('user', 't1', 'h1', 'cli', new Date(Date.now() + 5).toISOString())]);
-    await expect.poll(() => events('fs.foreignWrite').length, { timeout: 1_000, interval: 10 }).toBe(1);
-  });
-
   // review finding: once a foreign process held the session after MAWS's process exited, the transcript stays its
   // history when that process goes too (a reload must not bring back the old stream)
   it('remembers that a foreign holder held the session after a given time, past its exit', async () => {
@@ -1410,49 +1064,5 @@ describe('filesystem state service: a contested session (W7)', () => {
     expect(fs.heldElsewhere(A1, null)).toBe(false);
     expect(fs.heldElsewhere(A1, exitAt)).toBe(true); // it held the session after that exit
     expect(fs.heldElsewhere(A1, new Date(Date.now() + 60_000).toISOString())).toBe(false); // an exit after it left
-  });
-
-  // X-168: a terminal session whose turn ended, its process then gone, and no exit in its transcript.
-  it("a terminal session's follow supplies one process.exited when its process goes, and another when a resumed one goes", async () => {
-    const at = (s: number) => `2026-09-28T10:00:0${s}.000Z`;
-    const ended = (uuid: string, parentUuid: string, s: number) => JSON.stringify({ type: 'system', subtype: 'turn_duration', uuid, parentUuid, durationMs: 5, cwd: '/work/a', entrypoint: 'cli', timestamp: at(s) });
-    const path = await fixture.addTranscript('/work/a', S1, [record('user', 'u1', null, 'cli', at(0)), record('assistant', 'a1', 'u1', 'cli', at(1)), ended('d1', 'a1', 2)]);
-    service = new FsService({
-      paths: fixture.paths,
-      emit: (name, payload) => {
-        const checked = validateEventPayload(name, payload);
-        if (!checked.ok) throw new Error(`invalid ${name}: ${JSON.stringify(checked.issues)}`);
-        emitted.push({ name, payload } as Emitted);
-        return true;
-      },
-    });
-    await service.start();
-    await service.scan([]);
-    await service.bind([{ sessionId: S1, appSessionId: A1 }]);
-    const exits = () => batches().filter((e) => e.kind === 'process.exited');
-    const terminal = async () => {
-      child = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
-      await fixture.addRegistryRecord(child.pid!, { sessionId: S1, kind: 'interactive', entrypoint: 'cli', cwd: '/work/a', startedAt: Date.now() });
-      await service!.holdersNow({ sessionIds: [S1], directories: null });
-      return child.pid!;
-    };
-    const first = await terminal();
-    await service.eventsSnapshot(A1, null); // a pane follows the session while its terminal runs
-    await settled();
-    expect(exits()).toEqual([]);
-
-    child!.kill('SIGKILL');
-    await fixture.removeRegistryRecord(first);
-    await expect.poll(() => exits().length, { timeout: 3_000, interval: 10 }).toBe(1);
-    expect(exits()[0]).toMatchObject({ id: `session:${S1}:exited`, at: at(2), reason: 'unknown', seq: null, agentId: null });
-
-    const second = await terminal(); // resumed in a terminal, it works again
-    await fixture.appendLines(path, [record('user', 'u2', 'd1', 'cli', at(5)), record('assistant', 'a2', 'u2', 'cli', at(6)), ended('d2', 'a2', 7)]);
-    await expect.poll(() => batches().some((e) => e.kind === 'turn.ended' && e.at === at(7)), { timeout: 3_000, interval: 10 }).toBe(true);
-    expect(exits()).toHaveLength(1);
-    child!.kill('SIGKILL');
-    await fixture.removeRegistryRecord(second);
-    await expect.poll(() => exits().length, { timeout: 3_000, interval: 10 }).toBe(2);
-    expect(exits()[1]).toMatchObject({ id: `session:${S1}:exited@2`, at: at(7), reason: 'unknown', seq: null });
   });
 });

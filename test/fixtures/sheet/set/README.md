@@ -13,6 +13,7 @@ ruling of the composite's writer, and raises `version` in `MANIFEST.json`.
 |---|---|
 | `MANIFEST.json` | `{v, version, files: {path: sha256}, digest}`; `digest` is the SHA-256 of the lines `<sha256>  <path>\n` of every other file, sorted by path |
 | `schema/state.schema.json` | a record's `state.json` (I2): structure, not the tool input's bounds |
+| `schema/closed-question.schema.json` | one `closed/<id>.json` of a record: a question kept whole when it closed (version 7) |
 | `schema/inbox-line.schema.json` | one line of `inbox.jsonl` (I3) |
 | `schema/press-line.schema.json` | one line of a record's `press.jsonl`, a press's line (version 4) |
 | `schema/show.schema.json` | what `sminos sheet show --json` prints (I4) |
@@ -32,6 +33,7 @@ ruling of the composite's writer, and raises `version` in `MANIFEST.json`.
 | `fixtures/<case>/` | one step of the record: `case.json` `{name, covers, session, now, event, verdicts, as?}`, `before/` and `after/` (each a `$SMINOS_HOME`: `sheet/<session>/...`, and for a moved conversation `sheet/.keepers/<session>` and another session's record beside it), `show.before.json`, `show.after.json`; from version 4 a case may hold `earlier.before.json` and `earlier.after.json`, the model a reader of the version before the case's computes from that side (version 3's for a case of version 4, version 4's for one of version 5, version 5's for one of version 6) |
 | `sheet/<session>/press.jsonl` | in a record, beside `inbox.jsonl`: a press's lines, appended by the door alone (version 4) |
 | `sheet/<session>/videos/<sha256>` | in a record: a video's bytes, whole, named by their SHA-256; only the files an open question's `videos` names (version 6) |
+| `sheet/<session>/closed/<id>.json` | in a record: a question whole as it stood when it closed, with its answer; written by the step that closed it (version 7) |
 
 The schemas are JSON Schema 2020-12 held to `type`, `properties`, `required`, `additionalProperties`, `enum`,
 `const`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `pattern`, `oneOf` and `$ref` into
@@ -87,7 +89,8 @@ Where the plan's shapes left a choice, the set takes one, the same in the plan's
   (those belong to a delivery). The log's is whole; `Closed.answer` is its first 2,000 characters. `receipt` is
   written for an answered question only. A closed question keeps the `key` of the line that closed it.
 - **A `delivered` line** (I2) sets `closed[id].deliveredAt` for each key it takes out of `pending`, as `landed`
-  does. Only an answered or a dismissed question has a `deliveredAt`: a withdrawal is delivered to nobody (U5).
+  does. Only an answered question has a `deliveredAt`, and a dismissed one a step of before version 8 dismissed: a
+  withdrawal is delivered to nobody (U5), nor is a dismissal from version 8.
 - **`sent`** (I4) lists the keys with a verdict, sorted by key, then the queued lines in inbox order. A queued
   retract carries its `target`. A `delivered` line's own key reads `delivered` (verdict `applied`, never pending).
 - **A line a reader drops** (I4) is one a drain skips (U2): it is not JSON (NaN and the infinities are not), it
@@ -281,6 +284,41 @@ Where the plan's shapes left a choice, the set takes one, the same in the plan's
   model is told of a question it asked is unchanged: an envelope and a start context name labels, never a reference
   or a video (`examples/video/` is what its record composes with every `videos` taken out). The tool's input does
   not move: a video is a reference like any other, and the clauses a refused one's entry gains are `grammar/result.md`'s.
+- **A closed question, kept whole** (version 7). The step that closes a question writes `closed/<id>.json` before it
+  replaces `state.json`: `{v: 1, id, how, at, reason?, question, answer?}`. `how`, `at` and `reason` are those of
+  `state.json`'s `closed[id]`; `question` is the question as the record held it when it closed, every field of it; and
+  an answered one has `answer`, `{key, picks, text, images, at, by}`: the labels picked, the whole text and the images
+  (`[]`, `""` and `[]` where the line had none), who sent it, and `at`, when the person gave it: the outcome's `at`, or
+  for a press the time it was pressed unless that is after it, as in an envelope. Every closing writes it (an answer
+  or a dismissal from either file, a call's withdrawal, the fallback's), nothing writes it again, and it goes with the
+  record's directory. `closed[id]` in `state.json` is the short form, as before version 7, and everything else there
+  and everything a model is told is what version 6 gives. A reader takes a file only where `closed` names its id and
+  the file's `at` is that entry's: a step that died before its replace leaves a file for a question still open
+  (`withdrawn` holds one), and a sminos of before version 7 that then closes the question writes none over it. An id
+  with no such file, or with one it cannot read, is shown from the short form, as every question closed before version
+  7 is.
+  The captured bodies under `refs/` and the images under `uploads/` are there for the record's life; a recording's
+  bytes went when its question closed, so `question.videos` names it and no file holds it. A fixture's `before/` has
+  no file for a question closed in it, as a record of before version 7 has none.
+- **A dismissal is silent** (version 8). The step that applies a dismissal, from either file, closes the question as
+  before (`closed[id]` with `how` `dismissed`, its `closed/<id>.json`, the line's verdict `applied`, the closing the
+  project's log is owed) and leaves nothing in `pending`: no envelope and no start context names it, and nothing it
+  does starts a turn, whoever asked. An agent learns of one where it acts on the question: a revise or a withdrawal is
+  refused `<id> is not open (dismissed at …)` (`grammar/result.md`). So a dismissal's key reads `delivered` in `sent`
+  from the step that applied it, by the rule of every applied key with nothing pending: it says nothing of the line is
+  left to do, not that the agent was told, and its question's `closed` entry has no `deliveredAt`. Every shape stands,
+  since a record may hold what a step of before version 8 left: a `pending` entry of kind `dismiss`, a `deliveredAt`
+  on a dismissed question, a block that lists `dismissed`. Such a pending dismissal is delivered once, as before
+  version 8, by the envelope or the start context that was to carry it (`examples/terminal/` and `examples/more/` are
+  such records; `seam-cleared` and `seam-landed` hold one at the seam).
+- **What a mix does** (version 8). A reader of version 7 reads a record of version 8 as it stands: a dismissed question
+  is closed, and its key reads `delivered`. A step of version 7 that applies a dismissal pends it and tells the agent,
+  on any record; a step of version 8 that comes to the record after delivers that one once and makes no other. An
+  answer is in every mix what it was.
+- **What a mix does** (version 7). A reader of version 6 ignores the directory: the models `show.<side>.json` holds are
+  its own, so no case of version 7 has an `earlier` model. A step of version 6 that closes a question on a record of
+  version 7 leaves no file, and that question is shown from its short form. A record of version 6 under a step of
+  version 7 is what version 6 leaves, with `closed/<id>.json` beside it for each question the step closes.
 - **What an earlier reader computes** (version 6). `earlier.<side>.json` of `video`, `video-revised`,
   `video-closed` and `mixed-video` is a version-5 reader's model of the side. Such a reader copies a stored question
   whole, so `videos` is in it as stored, with no `changed` on a video (it adds `changed` to references alone); what

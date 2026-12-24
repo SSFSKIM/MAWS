@@ -295,7 +295,7 @@ function statusText(status: DaemonStatus, wire: string, label: string | null, no
 }
 
 // P5 O16 M2: the engine host's session hosts, under its line (absent while it is parked or from an older one)
-export function sessionHostsLine(hosts: NonNullable<DaemonStatus['sessionHosts']>): string {
+function sessionHostsLine(hosts: NonNullable<DaemonStatus['sessionHosts']>): string {
   return `session hosts  ${hosts.hosts} (adopted ${hosts.adopted}, failed ${hosts.failed})`;
 }
 

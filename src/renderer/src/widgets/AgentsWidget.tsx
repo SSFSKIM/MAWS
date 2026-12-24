@@ -17,7 +17,7 @@ export function present(catalog: SessionCatalog): { name: string; description: s
   return catalog.agents.map((a) => ({ name: a.name, description: a.description }));
 }
 
-export function AgentsBody({ agents, appSessionId, close }: { agents: { name: string; description: string }[]; appSessionId: AppSessionId; close(): void }) {
+function AgentsBody({ agents, appSessionId, close }: { agents: { name: string; description: string }[]; appSessionId: AppSessionId; close(): void }) {
   if (agents.length === 0) return <p className="m-0 text-ui-sm text-fg-muted">{AGENTS.none}</p>;
   const mention = (name: string) => {
     close();

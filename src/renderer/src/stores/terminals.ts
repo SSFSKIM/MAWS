@@ -13,7 +13,7 @@ export interface TerminalsState {
   hosts: ReadonlyMap<MachineRef, HostState>;
 }
 
-export function createTerminalsStore(registry: Pick<TerminalRegistry, 'list' | 'host' | 'hosts' | 'subscribe'>) {
+function createTerminalsStore(registry: Pick<TerminalRegistry, 'list' | 'host' | 'hosts' | 'subscribe'>) {
   const store = create<TerminalsState>()(() => ({ terminals: registry.list(), host: registry.host(), hosts: registry.hosts() }));
   registry.subscribe((infos, host) => store.setState({ terminals: infos, host, hosts: registry.hosts() }));
   return store;

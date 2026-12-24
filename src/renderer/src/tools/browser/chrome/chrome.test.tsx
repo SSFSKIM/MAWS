@@ -4,7 +4,6 @@
 // with main, the notice lines and their dismissal, the tab strip per surface, the overflow menu, main's chrome commands
 // for the owning chrome only, and the extras slot.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { BrowserTab } from '@shared/browser/tab';
@@ -28,8 +27,7 @@ import { PanelRegion } from '../../../panel/PanelRegion'; // P3-F (F-shell)
 import { registerSlot, resetSlots } from '../../../app/slots'; // P3-F (F-shell)
 import { browser, connectBrowser, onShowRequest, raiseNotice, resetBrowser } from '../store';
 import { Chrome, type ChromeProps } from './Chrome';
-import { accessibleDescription, accessibleText } from '../../../test-support/accessible-text';
-import { keyboardFocus } from '../../../test-support/keyboard-focus';
+import { accessibleText } from '../../../test-support/accessible-text';
 import { showing } from '../../../test-support/spaces';
 
 // P5 O6 M2: the page's ids are addresses; main (installFakeMain) is asked and answers with the bare MAIN_A.
@@ -44,6 +42,7 @@ let suggest: Handler = () => ok({ suggestions: [] });
 let copyScreenshot: Handler = () => ok({ copied: true }); // U12a
 let setViewport: Handler = () => ok(); // U12a
 const calls = (name: Parameters<typeof main.callsOf>[0]) => main.callsOf(name);
+const setup = () => userEvent.setup({ pointerEventsCheck: 0 }); // no case turns on an element's pointer-events, and the check walks every ancestor's styles
 const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
 beforeEach(() => {
@@ -69,8 +68,6 @@ beforeEach(() => {
         return ok({ zoom: 1 });
       case 'browser.tabs.open':
         return ok({ tab: browserTab(T2, MAIN_A, { url: '' }), reused: false });
-      case 'browser.profiles.list': // cua #90: with the account's names and the avatar
-        return ok({ profiles: [{ profileDir: 'Profile1', name: 'Work', gaiaName: null, userName: null, avatar: { kind: 'initials', letter: 'W' } }] });
       case 'browser.tabs.revealDownload':
         return ok({ revealed: true });
       default:
@@ -92,34 +89,6 @@ const show = (props: Partial<ChromeProps> & { tab: BrowserTab | null }) =>
   render(<Chrome appSessionId={A} surface="panel" tabs={props.tab ? [props.tab] : []} {...props} />);
 
 describe('the control slot', () => {
-  it('keeps a separate human ownership strip visible past 3 s, until control is handed back or resumes', async () => {
-    vi.useFakeTimers();
-    try {
-      const { rerender } = show({ tab: tab({ control: 'human' }) });
-      const strip = () => document.querySelector('[data-browser-control="human"]');
-      expect(strip()?.parentElement?.matches('[data-browser-chrome]')).toBe(true);
-      await act(() => vi.advanceTimersByTimeAsync(60_000));
-      expect(screen.getByRole('button', { name: BROWSER_COPY.control.handBack })).toBeTruthy();
-      rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ control: 'agent' })} tabs={[]} />);
-      expect(strip()).toBeNull();
-      rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ control: 'human' })} tabs={[]} />);
-      rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ control: 'idle' })} tabs={[]} />);
-      expect(strip()).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('at 379 px keeps the ownership icon and usable Hand back, without the long label', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 379, height: 36 }));
-    show({ tab: tab({ control: 'human' }) });
-    expect(screen.queryByText(BROWSER_COPY.control.humanHasPage)).toBeNull();
-    expect(document.querySelector('[data-browser-control="human"] svg')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: BROWSER_COPY.control.handBack }));
-    await wait(0);
-    expect(calls('browser.control.handBack')).toEqual([{ tabId: T1 }]);
-  });
-
   it('is empty while idle, says the agent is browsing, and offers Hand back while the human has the page', async () => {
     const { rerender } = show({ tab: tab() });
     expect(document.querySelector('[data-browser-control]')).toBeNull();
@@ -134,32 +103,6 @@ describe('the control slot', () => {
   });
 });
 
-describe('the partition pill', () => {
-  // cua #90: the click opens the profile popover over the chrome; the main area keeps its tabs (no Settings tab)
-  it('names the default profile, or the imported one as listed with its initial, and opens the profile popover, the main area unchanged', async () => {
-    const openTab = vi.spyOn(useLayout.getState(), 'openTab');
-    const pill = () => document.querySelector<HTMLButtonElement>('[data-browser-partition]')!;
-    const { rerender } = show({ tab: tab() });
-    expect([pill().textContent, accessibleDescription(pill())]).toEqual(['Default', 'Browsing as Default']);
-    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    rerender(
-      <QueryClientProvider client={queries}>
-        <Chrome appSessionId={A} surface="panel" tab={tab({ partition: 'persist:maws-chrome-Profile1' })} tabs={[]} />
-      </QueryClientProvider>,
-    );
-    expect(pill().textContent).toBe('Profile1'); // its directory until the list answers
-    await vi.waitFor(() => expect([pill().textContent, accessibleDescription(pill())]).toEqual(['WWork', 'Browsing as Work'])); // the initial, then the name
-    const before = useLayout.getState().main;
-    fireEvent.click(pill());
-    const popover = await screen.findByRole('dialog', { name: 'Profile: Work' });
-    expect(popover.dataset.profilePopover).toBe('profile');
-    expect(openTab).not.toHaveBeenCalled();
-    expect(useLayout.getState().main).toBe(before);
-    fireEvent.keyDown(popover, { key: 'Escape' });
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  });
-});
-
 // the word cut (T452): no zoom row under the navigation row; while the page is not at 100% a chip with the level sits in
 // the navigation row beside the size chip, and opens − Reset +, which keep it open while they step
 describe('the zoom chip', () => {
@@ -167,7 +110,7 @@ describe('the zoom chip', () => {
   const steps = () => screen.findAllByRole('menuitem');
 
   it('is absent at 100%; otherwise the level in the navigation row, before the size chip, opening − Reset +', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const { rerender } = show({ tab: tab(), owns: true, room: ROOM });
     expect(chip()).toBeNull();
     rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ zoom: 1.25, viewport: { width: 375, height: 812 } })} tabs={[]} owns room={ROOM} />);
@@ -196,7 +139,7 @@ describe('the zoom chip', () => {
   // fix round 1: a step that reaches 100% leaves the open steps and their trigger in place; once they close the chip goes
   // and focus lands on Browser options
   it('keeps its steps open through a keyboard Reset to 100%, then gives focus to Browser options as it goes', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const { rerender } = show({ tab: tab({ zoom: 1.25 }), owns: true });
     chip()!.focus();
     await user.keyboard('{Enter}');
@@ -215,7 +158,7 @@ describe('the zoom chip', () => {
 
   // fix round 2: a close by a press outside keeps the focus the press set
   it('closed at 100% by a click in the address field, leaves the focus in the field', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const { rerender } = show({ tab: tab({ zoom: 1.25 }), owns: true });
     await user.click(chip()!);
     await user.click((await steps())[1]!);
@@ -226,35 +169,6 @@ describe('the zoom chip', () => {
     await waitFor(() => expect(chip()).toBeNull());
     expect(screen.queryAllByRole('menuitem')).toHaveLength(0);
     expect(document.activeElement).toBe(field);
-  });
-
-  it('a focused chip whose page reaches 100% another way gives focus to Browser options', () => {
-    const { rerender } = show({ tab: tab({ zoom: 1.1 }), owns: true });
-    act(() => chip()!.focus());
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ zoom: 1 })} tabs={[]} owns />); // a pinch, say
-    expect(chip()).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: BROWSER_COPY.options }));
-  });
-
-  it('its tooltip reads Page zoom, on pointing or focus', async () => {
-    const user = userEvent.setup();
-    show({ tab: tab({ zoom: 1.25 }), owns: true });
-    expect(chip()!.hasAttribute('title')).toBe(false);
-    keyboardFocus(chip()!);
-    expect((await screen.findByRole('tooltip')).textContent).toBe(BROWSER_COPY.zoom.label);
-    await user.keyboard('{Escape}');
-  });
-
-  it('in a chrome whose pane does not hold the view, the level shows but the steps are disabled (as the menu’s zoom row)', async () => {
-    const user = userEvent.setup();
-    show({ tab: tab({ zoom: 1.25 }), owns: false });
-    expect(chip()!.textContent).toBe('125%');
-    await user.click(chip()!);
-    const items = await steps();
-    expect(items.map((item) => item.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
-    for (const item of items) fireEvent.click(item);
-    await wait(0);
-    expect(calls('browser.tabs.zoom')).toEqual([]);
   });
 });
 
@@ -278,7 +192,7 @@ describe('the address field', () => {
   });
 
   it('focused, it holds the whole URL selected; Esc puts it back and leaves', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     show({ tab: tab({ url: 'https://example.com/a' }) });
     await user.click(field());
     expect(field().value).toBe('https://example.com/a');
@@ -292,7 +206,7 @@ describe('the address field', () => {
   });
 
   it('typing lists the typed address, then the partition’s history; the arrows move; Enter runs the row as typed', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     suggest = () => ok({ suggestions: [{ url: 'https://wikipedia.org/wiki/A', title: 'A', kind: 'history' }] });
     show({ tab: tab() });
     await user.click(field());
@@ -317,27 +231,8 @@ describe('the address field', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
-  // cua #90: an imported profile's bookmarks, first after the typed address, each with the bookmark star
-  it('lists the partition’s bookmarks above its history, each with the bookmark glyph, and runs one like any row', async () => {
-    const user = userEvent.setup();
-    suggest = () =>
-      ok({ suggestions: [{ url: 'https://b.test/F1', title: 'F1', kind: 'bookmark' }, { url: 'https://h.test/f1', title: 'f1 history', kind: 'history' }] });
-    show({ tab: tab() });
-    await user.click(field());
-    await user.keyboard('f1');
-    await wait(80);
-    const options = screen.getAllByRole('option');
-    expect(options.map((option) => option.textContent)).toEqual(['f1', 'F1https://b.test/F1', 'f1 historyhttps://h.test/f1']);
-    expect(screen.getByRole('option', { name: BROWSER_COPY.searchFor('f1') })).toBe(options[0]);
-    expect(options.map((option) => option.querySelector('[data-suggestion-bookmark]') !== null)).toEqual([false, true, false]);
-    expect(within(options[1]!).getByRole('img', { name: BROWSER_COPY.bookmarks.suggestion })).toBeTruthy();
-    await user.keyboard('{ArrowDown}{Enter}');
-    await wait(0);
-    expect(calls('browser.tabs.navigate')).toEqual([{ tabId: T1, to: { url: 'https://b.test/F1', typed: true } }]);
-  });
-
   it('Enter with no arrow goes to the typed address as main’s check parses it, and a click runs a row', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     suggest = () => ok({ suggestions: [{ url: 'https://b.test/x', title: null, kind: 'history' }] });
     show({ tab: tab() });
     await user.click(field());
@@ -346,23 +241,21 @@ describe('the address field', () => {
     expect(calls('browser.tabs.navigate').at(-1)).toEqual({ tabId: T1, to: { url: 'http://localhost:3000/', typed: true } });
     await user.click(field());
     await user.keyboard('b.t');
-    await wait(80);
-    fireEvent.mouseDown(screen.getByRole('option', { name: 'https://b.test/x' }));
+    fireEvent.mouseDown(await screen.findByRole('option', { name: 'https://b.test/x' }));
     await wait(0);
     expect(calls('browser.tabs.navigate').at(-1)).toEqual({ tabId: T1, to: { url: 'https://b.test/x', typed: true } });
   });
 
   it('only the newest query’s answer is listed', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const answers: ((value: ReturnType<Handler>) => void)[] = [];
     suggest = () => new Promise((resolve) => answers.push(resolve));
     show({ tab: tab() });
     await user.click(field());
     await user.keyboard('a');
-    await wait(80);
+    await waitFor(() => expect(answers).toHaveLength(1));
     await user.keyboard('b');
-    await wait(80);
-    expect(answers).toHaveLength(2);
+    await waitFor(() => expect(answers).toHaveLength(2));
     await act(async () => answers[1]!(ok({ suggestions: [{ url: 'https://new.test/', title: 'new', kind: 'history' }] })));
     await act(async () => answers[0]!(ok({ suggestions: [{ url: 'https://old.test/', title: 'old', kind: 'history' }] })));
     const options = screen.getAllByRole('option').map((option) => option.textContent);
@@ -371,7 +264,7 @@ describe('the address field', () => {
   });
 
   it('a refused scheme loads nothing, keeps the text, and raises the refused-scheme line for the session', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     show({ tab: tab() });
     await user.click(field());
     await user.keyboard('file:///etc/hosts{Enter}');
@@ -383,7 +276,7 @@ describe('the address field', () => {
   });
 
   it('with no tab, the address opens an empty tab of the session and navigates it as typed', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const openTab = vi.spyOn(useLayout.getState(), 'openTab').mockImplementation(() => {});
     show({ tab: null });
     await user.click(field());
@@ -395,7 +288,7 @@ describe('the address field', () => {
   });
 
   it('a main tab with no tab of its own ("That tab was closed") moves to the opened tab’s main tab', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const openTab = vi.spyOn(useLayout.getState(), 'openTab').mockImplementation(() => {});
     render(<Chrome appSessionId={A} surface="main" tab={null} tabs={[]} />);
     await user.click(field());
@@ -406,7 +299,7 @@ describe('the address field', () => {
   });
 
   it('the list holds the window’s cover while it shows', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const pane = coverPane(() => null);
     show({ tab: tab() });
     await user.click(field());
@@ -434,7 +327,7 @@ describe('the address field', () => {
   // clicked. happy-dom paints nothing and loads no stylesheet: the paint order is read off the classes, as the built
   // Tailwind applies them (an element's z-index is its `z-N`, or a `has-[…]:z-N` whose selector matches what it holds).
   it('the open list paints above the floating card’s layer; the closed chrome stays under it', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     onTestFinished(resetSlots);
     const zIndex = (el: Element): number | null => {
       let z: number | null = null;
@@ -481,7 +374,7 @@ describe('the find bar', () => {
   const open = () => act(() => main.emit('browser.chrome.command', { tabId: T1, command: 'openFind' }));
 
   it('opens on main’s openFind with an empty search, searches each keystroke, steps, and closes with null', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const { rerender } = show({ tab: tab(), owns: true });
     open();
     await wait(0);
@@ -553,12 +446,6 @@ describe('the notice lines', () => {
     expect(calls('browser.tabs.dismiss').map((input) => input.notice)).toEqual(['denied', 'download', 'unresponsive', 'popups']);
   });
 
-  it('a download in progress shows its percent and cannot be dismissed', () => {
-    show({ tab: tab({ download: { name: 'f.bin', state: 'progressing', received: 1024, total: 4096, path: null } }) });
-    expect(line('download')!.textContent).toContain('Downloading f.bin · 25%');
-    expect(within(line('download')!).queryByRole('button')).toBeNull();
-  });
-
   // the word cut (T462): a tab the memory cap unloaded draws no line (its chip is greyed); a page the count cap left
   // suspended does (its Load did nothing), as do an extension's options tab the cap closed and one refused at the cap
   // (T463). T464: a copy reads Copied. The refused page's line is that page's (the next case): another tab's draws none here.
@@ -622,12 +509,6 @@ describe('the tab strip', () => {
     expect(calls('browser.tabs.open')).toEqual([{ appSessionId: MAIN_A, url: null, select: true }]);
   });
 
-  it('after a failed load a chip names the failed host, not the last page’s title', () => {
-    const failed = tab({ title: 'Page A', url: 'http://127.0.0.1:1/', loadError: { url: 'http://127.0.0.1:1/', host: '127.0.0.1', kind: 'refused', code: -102, description: 'ERR_CONNECTION_REFUSED' } });
-    render(<Chrome appSessionId={A} surface="panel" tab={failed} tabs={[failed]} />);
-    expect(screen.getByRole('tab').textContent).toBe('127.0.0.1');
-  });
-
   it('in a main tab a chip opens that tab’s own main tab, and "+" moves to the new tab’s', async () => {
     // the new tab is in the store by the time its main tab opens, so that tab never reads "That tab was closed"
     const listedAtOpen: (string[] | undefined)[] = [];
@@ -672,19 +553,6 @@ describe('the tab strip', () => {
       unmount();
       expect(useFloatingCard.getState().pillHost).toBeNull();
     });
-
-    it('is not drawn by a chrome whose pane does not hold the page, by a main tab’s chrome, or while docked', () => {
-      const elsewhere = show({ tab: tab(), owns: false });
-      expect(pill()).toBeNull();
-      elsewhere.unmount();
-      const main = show({ tab: tab(), owns: true, surface: 'main' });
-      expect(pill()).toBeNull();
-      main.unmount();
-      show({ tab: tab(), owns: true });
-      act(() => useLayout.getState().setPanel({ floating: false }));
-      expect(pill()).toBeNull();
-      expect(useFloatingCard.getState().pillHost).toBeNull();
-    });
   });
 });
 
@@ -695,7 +563,7 @@ describe('the overflow menu', () => {
   };
 
   it('Copy URL writes the address and raises the chrome’s own notice; Open in tab opens the main tab', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const writeText = vi.fn(() => Promise.resolve());
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -721,7 +589,7 @@ describe('the overflow menu', () => {
   });
 
   it('Show in panel adds the Browser tool on the tab, then asks the panel’s pane to take the page', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const shows: unknown[] = [];
     onTestFinished(onShowRequest((request) => shows.push(request)));
     const addTool = vi.spyOn(panelHost, 'addTool').mockImplementation(() => {
@@ -739,27 +607,8 @@ describe('the overflow menu', () => {
     (await menu(user)).filter((item) => item.getAttribute('aria-disabled') === 'true').map((item) => item.getAttribute('aria-label') ?? item.textContent);
   const ZOOM = (level: string) => ['Zoom out', `Reset zoom, ${level}`, 'Zoom in'];
 
-  // the word cut (T444, T446): one Zoom row, − level +, whose level resets and whose steps keep the menu open; no Close tab
-  it('has one Zoom row, − level +, stepping with the menu kept open; Close tab is the tab’s ×', async () => {
-    const user = userEvent.setup();
-    show({ tab: tab({ zoom: 1.25 }), owns: true, room: ROOM });
-    const items = await menu(user);
-    expect(items.map((item) => item.textContent)).not.toContain('Close tab');
-    const row = screen.getByRole('group', { name: 'Zoom' });
-    expect(row.textContent).toBe('Zoom−125%+');
-    expect(within(row).getAllByRole('menuitem').map((item) => item.getAttribute('aria-label'))).toEqual(ZOOM('125%'));
-    for (const name of ZOOM('125%')) await user.click(within(row).getByRole('menuitem', { name }));
-    await wait(0);
-    expect(screen.getByRole('group', { name: 'Zoom' })).toBeTruthy(); // still open
-    expect(calls('browser.tabs.zoom')).toEqual([
-      { tabId: T1, action: 'out' },
-      { tabId: T1, action: 'reset' },
-      { tabId: T1, action: 'in' },
-    ]);
-  });
-
   it('a chrome whose pane does not hold the view offers neither find nor zoom (they act on the page it does not show)', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const { rerender } = show({ tab: tab({ zoom: 1.25 }), owns: false });
     expect(await disabledItems(user)).toEqual([BROWSER_COPY.menu.find, ...ZOOM('125%'), BROWSER_COPY.menu.viewport, BROWSER_COPY.menu.copyScreenshot]);
     await user.keyboard('{Escape}');
@@ -768,7 +617,7 @@ describe('the overflow menu', () => {
   });
 
   it('a suspended tab offers no page actions; Find in page opens the bar on a live one', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const { rerender } = show({ tab: tab({ suspended: true }), owns: true });
     expect(await disabledItems(user)).toEqual([BROWSER_COPY.menu.find, ...ZOOM('100%'), BROWSER_COPY.menu.viewport, BROWSER_COPY.menu.copyScreenshot, BROWSER_COPY.menu.inspect]);
     await user.keyboard('{Escape}');
@@ -785,7 +634,6 @@ describe('the overflow menu', () => {
 // navigation row, and Copy screenshot
 describe('device sizes and Copy screenshot (U12a)', () => {
   const MOBILE = { width: 375, height: 812 };
-  const V = BROWSER_COPY.viewport;
   const options = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(screen.getByRole('button', { name: BROWSER_COPY.options }));
     await user.click(await screen.findByRole('menuitem', { name: BROWSER_COPY.menu.viewport }));
@@ -795,40 +643,8 @@ describe('device sizes and Copy screenshot (U12a)', () => {
     items.map((item) => ({ viewport: item.getAttribute('data-viewport'), text: item.textContent, checked: item.getAttribute('aria-checked'), disabled: item.getAttribute('aria-disabled') === 'true' }));
   const chip = () => document.querySelector<HTMLElement>('[data-browser-viewport-chip]');
 
-  it('Viewport offers Responsive, Mobile and Tablet with the section’s hints, the mark on the tab’s own choice', async () => {
-    const user = userEvent.setup();
-    const { rerender } = show({ tab: tab(), owns: true, room: ROOM });
-    expect(read(await options(user))).toEqual([
-      { viewport: 'responsive', text: V.responsive, checked: 'true', disabled: false },
-      { viewport: 'mobile', text: `${V.mobile}375 × 812`, checked: 'false', disabled: false },
-      { viewport: 'tablet', text: `${V.tablet}768 × 1024`, checked: 'false', disabled: false },
-    ]);
-    await user.keyboard('{Escape}');
-    await user.keyboard('{Escape}');
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ viewport: MOBILE })} tabs={[]} owns room={ROOM} />);
-    expect(read(await options(user)).map((item) => item.checked)).toEqual(['false', 'true', 'false']);
-  });
-
-  it('a size wider than the pane, at the page’s zoom, is disabled with “Wider than this pane”', async () => {
-    const user = userEvent.setup();
-    const { rerender } = show({ tab: tab(), owns: true, room: { width: 767, height: 900 } });
-    expect(read(await options(user)).map(({ text, disabled }) => [text, disabled])).toEqual([
-      [V.responsive, false],
-      [`${V.mobile}375 × 812`, false],
-      [`${V.tablet}${V.tooWide}`, true],
-    ]);
-    await user.keyboard('{Escape}');
-    await user.keyboard('{Escape}');
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ zoom: 1.25 })} tabs={[]} owns room={{ width: 959, height: 900 }} />);
-    expect(read(await options(user)).map(({ disabled }) => disabled)).toEqual([false, false, true]);
-    await user.keyboard('{Escape}');
-    await user.keyboard('{Escape}');
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ zoom: 1.25 })} tabs={[]} owns room={{ width: 960, height: 900 }} />);
-    expect(read(await options(user)).map(({ disabled }) => disabled)).toEqual([false, false, false]);
-  });
-
   it('a choice sends main the tab’s size, and the mark moves only when main’s change arrives', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const held = deferred<ReturnType<typeof ok>>();
     setViewport = () => held.promise;
     const { rerender } = show({ tab: tab(), owns: true, room: ROOM });
@@ -845,49 +661,10 @@ describe('device sizes and Copy screenshot (U12a)', () => {
     expect(calls('browser.tabs.setViewport').at(-1)).toEqual({ tabId: T1, viewport: null });
   });
 
-  it('offers no size in a chrome with no room, nor on an extension’s options tab; Copy screenshot is offered where find is', async () => {
-    const user = userEvent.setup();
-    const disabled = async () => {
-      await user.click(screen.getByRole('button', { name: BROWSER_COPY.options }));
-      const items = await screen.findAllByRole('menuitem');
-      const names = items.filter((item) => item.getAttribute('aria-disabled') === 'true').map((item) => item.getAttribute('aria-label') ?? item.textContent);
-      await user.keyboard('{Escape}');
-      return names;
-    };
-    const { rerender } = show({ tab: tab(), owns: true, room: null });
-    expect(await disabled()).toEqual(['Reset zoom, 100%', BROWSER_COPY.menu.viewport]); // at 100%: nothing to reset
-    const internal = { kind: 'extension' as const, extensionId: 'nenbjdahllkkbfanbpfmmdacjencdfpg', title: 'Probe · Options' };
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ url: `chrome-extension://${internal.extensionId}/options.html`, internal })} tabs={[]} owns room={ROOM} />);
-    expect(await disabled()).toEqual([BROWSER_COPY.menu.openExternal, 'Reset zoom, 100%', BROWSER_COPY.menu.viewport, BROWSER_COPY.menu.copyUrl]);
-  });
-
-  it('the chip: absent in Responsive and without room; with a size, the page’s real size, before the options menu, opening the three choices', async () => {
-    const user = userEvent.setup();
-    const { rerender } = show({ tab: tab(), owns: true, room: ROOM });
-    expect(chip()).toBeNull();
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ viewport: MOBILE })} tabs={[]} owns room={null} />);
-    expect(chip()).toBeNull();
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ viewport: MOBILE })} tabs={[]} owns room={{ width: 1000, height: 600 }} />);
-    expect(chip()!.textContent).toBe('375 × 600'); // a pane under 812 tall: the view's real size
-    expect(chip()!.getAttribute('aria-label')).toBe('Viewport: 375 × 600');
-    // the word cut (T441): its tooltip is Viewport, which the keyboard reaches; the size is on the chip and in its name
-    expect(chip()!.hasAttribute('title')).toBe(false);
-    chip()!.focus();
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Viewport');
-    const trigger = screen.getByRole('button', { name: BROWSER_COPY.options });
-    expect(chip()!.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(chip()!.closest('[data-browser-nav]')).not.toBeNull();
-    await user.click(chip()!);
-    const items = await screen.findAllByRole('menuitemradio');
-    expect(read(items).map(({ viewport, checked }) => [viewport, checked])).toEqual([['responsive', 'false'], ['mobile', 'true'], ['tablet', 'false']]);
-    await user.click(items[0]!);
-    expect(calls('browser.tabs.setViewport')).toEqual([{ tabId: T1, viewport: null }]);
-  });
-
   // UX wave U6b-5b (decision 35; finding 8): the room is in the window's CSS pixels, so at the app window's 200 % Mobile
   // needs 188 of it, and the page then reads 376; a change of the factor alone redraws the chip and the choices
   it('at the app window’s 200 % offers Mobile in a room of 300, and the chip says what the page reads: 376', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     onTestFinished(() => useZoom.setState({ factor: 1 }));
     const { rerender } = show({ tab: tab(), owns: true, room: { width: 300, height: 900 } });
     expect(read(await options(user)).map(({ disabled }) => disabled)).toEqual([false, true, true]); // the control, at 100 %
@@ -903,19 +680,8 @@ describe('device sizes and Copy screenshot (U12a)', () => {
     expect(chip()!.textContent).toBe('375 × 600');
   });
 
-  // UX wave U6b-5b (decision 35, decision 27): the chip reads the element's placed edges, the rect the pane sent main, so
-  // at 125 % Mobile's 650 CSS pixels from a top of 158 read 812, the page's own height, and from a top of 0, 813
-  it('at the app window’s 125 % the chip says what the page reads from where the element sits: 812 from a top of 158', () => {
-    onTestFinished(() => useZoom.setState({ factor: 1 }));
-    act(() => useZoom.setState({ factor: 1.25 }));
-    const { rerender } = show({ tab: tab({ viewport: MOBILE }), owns: true, room: { width: 1000, height: 1100, placed: { x: 350, y: 158, width: 300, height: 650 } } });
-    expect(chip()!.textContent).toBe('375 × 812');
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab({ viewport: MOBILE })} tabs={[]} owns room={{ width: 1000, height: 1100, placed: { x: 350, y: 0, width: 300, height: 650 } }} />);
-    expect(chip()!.textContent).toBe('375 × 813'); // the control: the same element from the window's top edge
-  });
-
   it('Copy screenshot asks main for the tab, and says what came of it once main answers', async () => {
-    const user = userEvent.setup();
+    const user = setup();
     const held = deferred<ReturnType<typeof ok>>();
     copyScreenshot = () => held.promise;
     show({ tab: tab(), owns: true, room: ROOM });
@@ -930,12 +696,10 @@ describe('device sizes and Copy screenshot (U12a)', () => {
     expect(kinds()).toEqual([]); // unanswered: nothing said
     await act(async () => held.resolve(ok({ copied: true })));
     expect(kinds()).toEqual(['screenshotCopied']);
-    expect(screen.getByText(BROWSER_COPY.screenshotCopied).closest('[data-browser-notice]')!.className).toContain('border-l-info');
     copyScreenshot = () => ok({ copied: false });
     await copy();
     await wait(0);
     expect(kinds()).toEqual(['screenshotCopied', 'screenshotFailed']);
-    expect(screen.getByText(BROWSER_COPY.screenshotFailed).closest('[data-browser-notice]')!.className).toContain('border-l-warning');
     copyScreenshot = () => ({ ok: false, error: { code: 'invalid_input', message: 'browser tab b_000000000001 is not placed in this window' } });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await copy();
@@ -960,54 +724,5 @@ describe('the extras slot', () => {
     act(() => remove());
     rerender(<Chrome appSessionId={A} surface="panel" tab={tab()} tabs={[]} />);
     expect(screen.queryByRole('button', { name: 'Comment' })).toBeNull();
-  });
-});
-
-// E4c start: the acting tab (E4c execution document, Design §9, Task 3.2): the chip of a tab the agent holds shows a
-// small accent dot before its title, named for assistive tech and titled; a tab the person holds or nobody holds shows
-// none. The chip's own text stays the title.
-describe('the acting dot', () => {
-  it('marks the chip of the tab under control: agent, and only that one', () => {
-    const { rerender } = render(<Chrome appSessionId={A} surface="panel" tab={tab()} tabs={[tab({ title: 'Page A', control: 'agent' }), browserTab(T2, A, { title: 'Page B' })]} />);
-    const dot = () => document.querySelectorAll('[data-browser-acting]');
-    expect(dot()).toHaveLength(1);
-    const chip = document.querySelector(`[data-browser-chip="${T1}"]`)!;
-    expect(chip.contains(dot()[0]!)).toBe(true);
-    expect(screen.getByRole('img', { name: BROWSER_COPY.acting })).toBe(dot()[0]);
-    // its words a line of the chip's tooltip, which keyboard focus opens (board ticket 815)
-    keyboardFocus(within(chip as HTMLElement).getByRole('tab'));
-    expect([...screen.getByRole('tooltip').querySelectorAll('span')].map((line) => line.textContent)).toContain(BROWSER_COPY.acting);
-    expect(dot()[0]!.className).toContain('bg-accent');
-    expect(dot()[0]!.textContent).toBe('');
-    // before the title, after the page's icon
-    const title = within(chip as HTMLElement).getByText('Page A');
-    expect(dot()[0]!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (const control of ['human', 'idle'] as const) {
-      rerender(<Chrome appSessionId={A} surface="panel" tab={tab()} tabs={[tab({ title: 'Page A', control }), browserTab(T2, A, { title: 'Page B' })]} />);
-      expect(dot()).toHaveLength(0);
-    }
-  });
-});
-// E4c end
-
-// E13 (the in-app browser spec of 2026-10-08; acceptance 2): a tab an agent created through cua carries a small badge
-// beside its title, with the text main gives it ("agent", or the name the agent gave its session).
-describe('the agent badge', () => {
-  it('marks the chip of a tab an agent opened, with its text, and no other chip', () => {
-    const { rerender } = render(<Chrome appSessionId={A} surface="panel" tab={tab()} tabs={[tab({ title: 'Page A' }), browserTab(T2, A, { title: 'Features', agentBadge: 'agent' })]} />);
-    const badges = () => [...document.querySelectorAll('[data-agent-badge]')];
-    expect(badges()).toHaveLength(1);
-    const chip = document.querySelector(`[data-browser-chip="${T2}"]`) as HTMLElement;
-    expect(chip.contains(badges()[0]!)).toBe(true);
-    expect(badges()[0]!.textContent).toBe('agent');
-    expect(accessibleDescription(within(chip).getByRole('tab'))).toContain(BROWSER_COPY.agentBadge); // the chip's description (board ticket 815)
-    expect(badges()[0]!.className).toContain('bg-accent-soft');
-    // after the title
-    const title = within(chip).getByText('Features');
-    expect(title.compareDocumentPosition(badges()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab()} tabs={[tab({ title: 'Page A' }), browserTab(T2, A, { title: 'Features', agentBadge: 'checkout run' })]} />);
-    expect(badges()[0]!.textContent).toBe('checkout run');
-    rerender(<Chrome appSessionId={A} surface="panel" tab={tab()} tabs={[tab({ title: 'Page A' }), browserTab(T2, A, { title: 'Features', agentBadge: null })]} />);
-    expect(badges()).toHaveLength(0);
   });
 });

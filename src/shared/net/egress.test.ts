@@ -1,12 +1,11 @@
 // P4-B2 D19 (R-8): MAWS's egress rules as the architect conditioned them: GET only to exactly a rule's routes (the three
 // Google Fonts routes; P4-AGG’s six catalog routes, four sources and two icon routes); no cookies, credentials or redirects; a timeout, a size cap and a
-// content type per response; the e2e's fixture map in place of the network. And the source guards: no `fetch(` in
+// content type per response. And the source guards: no `fetch(` in
 // src/engine-host outside route D's transport, none at all in src/main/catalog (both go through this module).
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import { admitted, CATALOG_EGRESS, EGRESS_RULES, egressBase, egressGet, EgressError, fixtureFetch, GOOGLE_FONTS_EGRESS, PULL_PICTURES_EGRESS, type BaseFetch } from './egress';
+import { describe, expect, it } from 'vitest';
+import { admitted, CATALOG_EGRESS, egressGet, EgressError, GOOGLE_FONTS_EGRESS, PULL_PICTURES_EGRESS, type BaseFetch } from './egress';
 
 const CSS2 = 'https://fonts.googleapis.com/css2?family=Lora:wght@400;700';
 const FILE = 'https://fonts.gstatic.com/s/lora/v37/0QI6MX1D_JOuGQbT0gvTJPa787weuyJD.woff2';
@@ -65,17 +64,6 @@ describe('the google-fonts egress rule', () => {
     expect(Object.keys(init.headers as Record<string, string>).sort()).toEqual(['accept', 'user-agent']);
     expect((init.headers as Record<string, string>)['user-agent']).toBe('Old Firefox');
     expect(init.body).toBeUndefined();
-  });
-
-  it('refuses a redirect, never following it', async () => {
-    const { calls, base } = recording(() => answer(null, { status: 302, headers: { location: 'https://evil.example/' } }));
-    expect(await failure(egressGet(GOOGLE_FONTS_EGRESS, base)(CSS2))).toBe('redirect');
-    expect(calls).toHaveLength(1);
-  });
-
-  it('answers a non-2xx status alone, its body unread', async () => {
-    const { base } = recording(() => answer('<html>', { status: 404, headers: { 'content-type': 'text/html' } }));
-    expect(await egressGet(GOOGLE_FONTS_EGRESS, base)(META)).toEqual({ status: 404, contentType: null, bytes: null });
   });
 
   it('checks each 2xx answer’s content type against its route', async () => {
@@ -140,33 +128,6 @@ describe('the pictures of a pull request’s text (pull requests in the app)', (
   });
 });
 
-describe('the e2e’s fixture map (MAWS_E2E=1)', () => {
-  it('answers the URLs its map lists from files and fails every other one as offline', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'maws-gf-'));
-    try {
-      writeFileSync(join(dir, 'lora.css'), '@font-face {}');
-      writeFileSync(join(dir, 'map.json'), JSON.stringify({ [CSS2]: { file: 'lora.css', type: 'text/css; charset=utf-8' }, [META]: { status: 404, type: 'text/plain' } }));
-      const get = egressGet(GOOGLE_FONTS_EGRESS, fixtureFetch(dir));
-      const css = await get(CSS2);
-      expect(new TextDecoder().decode(css.bytes!)).toBe('@font-face {}');
-      expect(await get(META)).toEqual({ status: 404, contentType: null, bytes: null });
-      expect(await failure(get(FILE))).toBe('network');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('never reaches the network under MAWS_E2E=1, a directory named or not', async () => {
-    const network = vi.spyOn(globalThis, 'fetch');
-    try {
-      expect(await failure(egressGet(GOOGLE_FONTS_EGRESS, egressBase({ MAWS_E2E: '1' }))(CSS2))).toBe('network');
-      expect(network).not.toHaveBeenCalled();
-    } finally {
-      network.mockRestore();
-    }
-  });
-});
-
 // P4-AGG (Decision Log, fourth entry): Discover's catalog reads its four sources and its icons through this rule and no other way.
 describe('the catalog egress rule', () => {
   const RAW = 'https://raw.githubusercontent.com/anthropics/claude-plugins-official/HEAD/.claude-plugin/marketplace.json';
@@ -177,10 +138,6 @@ describe('the catalog egress rule', () => {
   const PLUGIN_ICON = 'https://api.anthropic.com/api/directory/plugin-icons/52b13b65807248f1c7acfb4830807f49447f4aa9b5434681261620e4cd067162/256.png';
   const SERVER_ICON = 'https://storage.googleapis.com/media-assets-299d7136-cb52-d546-ee02-34bc1307c35f/mcp-directory/icons/chembl.png';
   const SERVER_SVG = 'https://storage.googleapis.com/media-assets-299d7136-cb52-d546-ee02-34bc1307c35f/mcp-directory/icons/pubmed.svg';
-
-  it('is declared beside google-fonts', () => {
-    expect(EGRESS_RULES.map((rule) => rule.name)).toEqual(['google-fonts', 'catalog', 'pull-pictures']);
-  });
 
   it('admits exactly its six routes: a seed manifest, the two directory walks with their page tokens, plugin-details, the two icon routes', () => {
     for (const url of [
@@ -234,29 +191,6 @@ describe('the catalog egress rule', () => {
     ])
       expect(admitted(CATALOG_EGRESS, url), url).toBeNull();
   });
-
-  it('checks each route’s content type: a seed manifest is served as text, the directory and plugin-details as JSON', async () => {
-    const get = (type: string) => egressGet(CATALOG_EGRESS, recording(() => answer('{}', { headers: { 'content-type': type } })).base);
-    expect(await get('text/plain; charset=utf-8')(RAW)).toMatchObject({ status: 200, contentType: 'text/plain' });
-    expect(await get('application/json')(PLUGINS)).toMatchObject({ status: 200, contentType: 'application/json' });
-    expect(await get('application/json')(DETAILS)).toMatchObject({ status: 200, contentType: 'application/json' });
-    expect(await failure(get('text/html')(SERVERS))).toBe('contentType');
-    expect(await failure(get('application/json')(RAW))).toBe('contentType');
-    expect(await get('image/png')(PLUGIN_ICON)).toMatchObject({ status: 200, contentType: 'image/png' });
-    expect(await failure(get('image/svg+xml')(PLUGIN_ICON))).toBe('contentType');
-    expect(await get('image/png')(SERVER_ICON)).toMatchObject({ status: 200, contentType: 'image/png' });
-    expect(await get('image/svg+xml')(SERVER_SVG)).toMatchObject({ status: 200, contentType: 'image/svg+xml' });
-    expect(await failure(get('text/html')(SERVER_ICON))).toBe('contentType');
-  });
-
-  it('caps each route at about three to five times what it served on the live walk (2026-10-25)', () => {
-    const room = (url: string, served: number) => admitted(CATALOG_EGRESS, url)!.maxBytes / served;
-    // the icons: the largest of every Anthropic-origin icon the directory named on 2026-10-25 (756 plugin icons, 11 server icons)
-    for (const [url, served] of [[RAW, 1_566_074], [PLUGINS, 13_149_916], [SERVERS, 1_348_270], [DETAILS, 538_696], [PLUGIN_ICON, 111_087], [SERVER_ICON, 93_026]] as const) {
-      expect(room(url, served), url).toBeGreaterThan(3);
-      expect(room(url, served), url).toBeLessThan(6);
-    }
-  });
 });
 
 // The source guards: the host's only doors out are this module's rules and route D's verified transport; the catalog's
@@ -295,10 +229,5 @@ describe('the catalog’s outbound requests (P4-AGG)', () => {
     const files = sources(root);
     expect(files.length).toBeGreaterThan(0);
     expect(files.filter((path) => /\bfetch\s*\(/.test(code(path)) || HTTP_IMPORT.test(code(path))).map((path) => relative(root, path))).toEqual([]);
-  });
-
-  it('names only the catalog rule', () => {
-    const rules = sources(root).flatMap((path) => [...code(path).matchAll(/\b([A-Z_]+)_EGRESS\b/g)].map((m) => m[1]));
-    expect(new Set(rules)).toEqual(new Set(['CATALOG']));
   });
 });

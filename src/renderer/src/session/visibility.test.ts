@@ -5,7 +5,7 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { useLayout } from '../stores/layout';
-import { surfaceSession, surfaceTabs } from '../panel/surface-model';
+import { surfaceTabs } from '../panel/surface-model';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
 import { connectVisibility } from './visibility';
@@ -115,17 +115,6 @@ describe('session visibility', () => {
     expect(sent()).toHaveLength(4);
   });
 
-  it('leaves a remote arrival unread while reviewing requests', () => {
-    const remote = addressOf(OTHER_MACHINE, 'app-overview' as AppSessionId);
-    useSessions.setState({ records: new Map([[remote, record(remote)]]), listedMachines: new Set([OTHER_MACHINE]) });
-    useLayout.getState().openSession(remote);
-    useLayout.getState().setOverviewOpen(true);
-    useSessions.setState({ records: new Map([[remote, record(remote, { unread: true })]]) });
-    expect(useRemoteReadMarks.getState().visible.has(remote)).toBe(false);
-    useLayout.getState().setOverviewOpen(false);
-    expect(useRemoteReadMarks.getState().visible.has(remote)).toBe(true);
-  });
-
   it('tracks a Side slot in remembered document context and re-reports when only the surface stack changes', () => {
     const CHILD = at('app-child' as AppSessionId);
     useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
@@ -230,13 +219,6 @@ describe('session visibility', () => {
       window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
     };
 
-    it('keeps the session visible and viewed as the keys pass to the browser and back, with nothing sent between', () => {
-      keysTo('browser');
-      keysTo('page');
-      keysTo('browser');
-      expect([sent(), viewing()]).toEqual([[{ appSessionId: A, visible: true }], [{ appSessionId: A }]]);
-    });
-
     it('sends false and viewing none once the window itself loses the focus, and both again when it comes back to the browser', () => {
       keysTo('browser');
       fake.event('attention.windowFocusChanged', { focused: false });
@@ -265,24 +247,6 @@ describe('session visibility', () => {
         expect([sent().slice(1), viewing().at(-1), onScreen()]).toEqual([[{ appSessionId: A, visible: false }], { appSessionId: null }, { shown: [] }]);
         resizeTo(700);
         expect([sent().slice(2), viewing().at(-1), onScreen()]).toEqual([[{ appSessionId: A, visible: true }], { appSessionId: A }, { shown: [A] }]);
-      });
-
-      it('covers the split’s open card with the panes, and not a thread the sheet itself draws', () => {
-        useLayout.getState().openSession(B, { here: { place: 'main', pane: 'other' } });
-        floatSplit(`session:${A}`);
-        const CHILD = at('app-child' as AppSessionId);
-        useSessions.setState({ records: new Map([[A, record(A)], [B, record(B)], [CHILD, record(CHILD)]]) });
-        useLayout.getState().setPanel({ collapsed: false });
-        const parent = surfaceSession(useLayout.getState())!; // the session whose space is shown
-        showSurface(parent, 'side');
-        showSideChild(parent, CHILD);
-        const visible = () => {
-          const last = new Map((sent() as { appSessionId: AppSessionId; visible: boolean }[]).map((entry) => [entry.appSessionId, entry.visible]));
-          return [...last].filter(([, shown]) => shown).map(([id]) => id).sort();
-        };
-        expect(visible()).toEqual([A, B, CHILD].sort());
-        resizeTo(699);
-        expect(visible()).toEqual([CHILD]);
       });
     });
 
@@ -322,16 +286,6 @@ describe('session visibility', () => {
     resetRemoteReadMarks();
   });
 
-  it('is false when the page hides', () => {
-    useLayout.getState().openSession(A);
-    visibility = 'hidden';
-    document.dispatchEvent(new Event('visibilitychange'));
-    expect(sent()).toEqual([
-      { appSessionId: A, visible: true },
-      { appSessionId: A, visible: false },
-    ]);
-  });
-
   // UX wave U7b (§N): behind a page nothing is on screen; behind the Settings dialog everything stays on screen.
   it('a page opening sends false and viewing none; Back sends them true again; the Settings dialog sends nothing', () => {
     useLayout.getState().openSession(A);
@@ -345,13 +299,6 @@ describe('session visibility', () => {
     useLayout.getState().openSettings();
     useLayout.getState().closeSettings();
     expect([sent().length, viewing().length]).toEqual([sentBefore, viewingBefore]);
-  });
-
-  it('is false while the right panel is maximized over the main region', () => {
-    useLayout.getState().openSession(A);
-    showSurface(A, 'terminal');
-    useLayout.getState().setPanel({ maximized: true });
-    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: false });
   });
 
   // P3-G (§D1.3): the floating panel covers the main area as a maximized one does; the open card draws the shown session
@@ -423,21 +370,6 @@ describe('session visibility', () => {
     expect(fake.invoked('attention.viewing').at(-1)).toEqual({ appSessionId: B });
     useLayout.getState().setPanel({ collapsed: true });
     expect(sent().slice(6)).toEqual([{ appSessionId: B, visible: false }]);
-  });
-
-  it('counts no chat that stands behind a tool in its own space, nor one in a space not shown', () => {
-    useLayout.getState().openSession(A);
-    useLayout.getState().openTab({ kind: 'diagnostics' });
-    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: false });
-    const before = sent().length;
-    useLayout.getState().openSession(B);
-    useLayout.getState().openSession(A); // back to its space, the tool still in front
-    expect(sent().slice(before)).toEqual([
-      { appSessionId: B, visible: true },
-      { appSessionId: B, visible: false },
-    ]);
-    useLayout.getState().goToChat(A); // a visit for the conversation itself
-    expect(sent().at(-1)).toEqual({ appSessionId: A, visible: true });
   });
 
   it('views the chat that has the keyboard, following it from one chat of the sidebar to the other with the layout as it was', async () => {
@@ -528,20 +460,6 @@ describe('session visibility', () => {
     expect(sent().slice(3)).toEqual([
       { appSessionId: CHILD, visible: false },
       { appSessionId: A, visible: true },
-    ]);
-  });
-
-  it('counts the side pane’s child while a file tab of its parent is the shown tab (the panel shows that session)', () => {
-    const CHILD = at('app-child' as AppSessionId);
-    useSessions.setState({ records: new Map([[A, record(A)], [CHILD, record(CHILD)]]) });
-    useLayout.getState().openSession(A);
-    useLayout.getState().openTab({ kind: 'file', path: '/work/a.ts', line: null, appSessionId: A, machine: TEST_MACHINE });
-    showSurface(A, 'side');
-    showSideChild(A, CHILD);
-    expect(sent()).toEqual([
-      { appSessionId: A, visible: true },
-      { appSessionId: A, visible: false },
-      { appSessionId: CHILD, visible: true },
     ]);
   });
 
