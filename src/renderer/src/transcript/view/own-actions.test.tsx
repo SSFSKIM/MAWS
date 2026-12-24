@@ -20,7 +20,7 @@ vi.mock('./markdown/Markdown', () => ({
 }));
 
 const EVERY_KEY = Object.keys({
-  openSubagent: true, openFullLog: true, reviewChanges: true, openCommit: true, openFile: true, openExternal: true, editAndResubmit: true, editPrompt: true,
+  openSubagent: true, openFullLog: true, reviewChanges: true, openCommit: true, openFile: true, readPicture: true, openExternal: true, editAndResubmit: true, editPrompt: true,
   loadSpill: true, openAsk: true, openDelivered: true, revealDelivered: true, openSheet: true, openTaskBoard: true, openSideThread: true, replyToPeer: true, peerReplies: true,
   openArtifact: true, openArtifactTab: true, showOpenArtifactTab: true, undeleteArtifact: true, openBrowserUrl: true, openBrowserTab: true, userRowMark: true,
   droppedRowMark: true, outputAction: true, renderBlockedCall: true, forkFrom: true, useRunningLaunch: true, known: true,

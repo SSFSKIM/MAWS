@@ -10,7 +10,7 @@ import { artifactHeading } from './copy'; // E2
 import { BROWSER_ACTION, browserActionError, browserActionHeading, took } from './copy'; // E4c
 import { browserActivityLine } from './copy'; // E13
 import { CONSENT, noticeLine } from './copy'; // UX wave U3
-import { MESSAGE, RELAYED } from '../../owner/view/copy';
+import { relayedWords } from '@shared/owner/relayed';
 import { SHEET_ROW, sheetHead } from './copy'; // the question sheet's C3 M5
 import type { Cell, Row, SheetRowLine } from './rows';
 import { factsOf, textOf, wordsOfCall, type LinePiece } from './told';
@@ -76,7 +76,7 @@ function partOf(row: Row): string | null {
     case 'browser_activity': return `- ${browserActivityLine(row.activity)}`; // E13
     case 'record_fold': return null; // UX wave U2b: the to-human view's own line; the copy is the transcript's
     case 'to_human': return `<message>${row.text}</message>`; // P4-R7: as the span it stands in for copies, verbatim
-    case 'relayed': return `**${row.direction === 'from' ? MESSAGE.label : MESSAGE.reply} ${row.direction === 'from' ? RELAYED.from : RELAYED.to} “${row.task}”**\n\n${row.text}`;
+    case 'relayed': return relayedWords({ ...row, direction: row.direction === 'from' ? 'from_child' : 'to_child' });
     case 'activity': return null; // UX wave U3b (decision 17): what the session does now, no part of what it said
     case 'mod_row': return null; // mod client repair, U4: a mod's drawing, which the conversation does not hold
   }

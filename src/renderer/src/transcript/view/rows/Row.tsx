@@ -9,7 +9,7 @@ import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode, type R
 import { useTranscriptStore } from '../../../stores/transcript';
 import { useDisclosureMotion } from '../../../ui/disclosure';
 import { NOT_IN_CONTEXT } from '../../model/copy';
-import type { Row } from '../../model/rows';
+import type { Row, RowId } from '../../model/rows';
 import { rowElementId, useTranscriptContext, useWorkMotion } from '../context';
 import { inWorkArea } from '../motion';
 import { AskCapsule } from './AskCapsule'; // E1

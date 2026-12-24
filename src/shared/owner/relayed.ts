@@ -56,5 +56,6 @@ export function relayedMessageOf(event: SessionEvent): Relayed | null {
   return relayed?.direction === 'from_child' ? relayed : null;
 }
 
-/** The message where a surface shows text alone, its first line saying whose it is, as the plugin's row does. */
-export const relayedWords = ({ task, text }: Pick<Relayed, 'task' | 'text'>): string => `From subagent "${task}":\n\n${text}`;
+/** The message or reply where a surface shows text alone, its first line saying whose it is, as the plugin's row does. */
+export const relayedWords = ({ direction, task, text }: Pick<Relayed, 'direction' | 'task' | 'text'>): string =>
+  `${direction === 'from_child' ? 'From' : 'You replied to'} subagent "${task}":\n\n${text}`;
