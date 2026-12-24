@@ -267,6 +267,8 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (file: S
   // Keys with a verdict in either map, once, sorted by code unit (keys are ASCII), then the queued lines in the
   // sequence's order (I4 step 4). A key's entry follows its verdict: only an applied key reads accepted (its outcome
   // pending) or delivered, so a key `stale` in `laterVerdicts` reads stale even where an outcome under it is pending.
+  // From the set's version 8 a dismissal pends nothing: delivered from its step on, its question's entry in `closed`
+  // says what became of it.
   const sent: Json[] = [...new Set([...Object.keys(state.verdicts), ...Object.keys(state.laterVerdicts ?? {})])].sort().map((key) => {
     const verdict = verdictOf(state, key);
     const st = verdict.verdict === 'applied' ? (pendingKeys.has(key) ? 'accepted' : 'delivered') : verdict.verdict;
