@@ -7,7 +7,7 @@
 // table of cases (`fold-label-cases.json`, which `label-cases.test.ts` runs) was taken from.
 import type { SessionEvent } from '@shared/graph/events';
 import { plainLine } from '@shared/owner/plain-line';
-import { messageLine } from '@shared/owner/preview';
+import { messageLine as firstLineOf } from '@shared/owner/preview';
 import type { StoredRun } from '@shared/owner/folds';
 import type { TurnState } from '../../transcript/model/reduce';
 import type { Cell, Row, TurnId } from '../../transcript/model/rows';
@@ -525,7 +525,7 @@ export function labelsOf(rows: readonly Row[], labels: StretchLabels | undefined
 
 function saidIn(rows: readonly Row[]): string | undefined {
   for (const row of rows.toReversed()) {
-    const line = row.kind === 'assistant_text' && !row.live ? messageLine(row.markdown, LINE_MAX) : null;
+    const line = row.kind === 'assistant_text' && !row.live ? firstLineOf(row.markdown, LINE_MAX) : null;
     if (line !== null && line !== '') return plainLine(line);
   }
   const told = rows.findLast((row) => (row.kind === 'notice' || row.kind === 'agent_message') && row.text.trim() !== '');
@@ -545,7 +545,7 @@ const doneMemo = new WeakMap<Row, { rows: readonly Row[]; words: string | undefi
 export function doneIn({ head, rows }: Pick<Stretch, 'head' | 'rows'>): string | undefined {
   const first = rows[0];
   if (first === undefined) {
-    const own = head?.kind === 'assistant_text' ? marksOfText(head.markdown).parts.filter((part) => part.kind === 'plain').map((part) => messageLine(part.text, LINE_MAX)).find((line) => line !== null) : null;
+    const own = head?.kind === 'assistant_text' ? marksOfText(head.markdown).parts.filter((part) => part.kind === 'plain').map((part) => firstLineOf(part.text, LINE_MAX)).find((line) => line !== null) : null;
     return own == null ? undefined : plainLine(own) || undefined;
   }
   const known = doneMemo.get(first);
