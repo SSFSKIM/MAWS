@@ -2,15 +2,13 @@
 // at the site's own `https` origin, with the hub on another host behind the site's Worker, takes the code the unmodified
 // `deployment admin pair` makes for that hub; makes a discoverable passkey for the site's exact host (a virtual
 // authenticator) and a channel key it cannot export; posts both through the site's `/api`; shows the fingerprint the Mac
-// prints; and once the Mac approves reads listed and offers the sign-in. A code for another hub, org or member is refused
-// before anything is made, and a browser that holds a passkey the head lists is told to sign in with it, not paired twice.
+// prints; and once the Mac approves reads listed and offers the sign-in. What it refuses, a code for another hub, org or
+// member and a browser whose passkey the head lists, is src/session/pairing.test.ts's and passkey.test.ts's.
 import type { BrowserContext, CDPSession, Page } from '@playwright/test';
-import { base64urlEncode, encodePairingCode, type SignedOrgState } from 'org-protocol';
+import { base64urlEncode, type SignedOrgState } from 'org-protocol';
 import { ADMIN } from './admin';
 import { expect, test } from './fixtures';
 import { SITE, type Rig } from './rig';
-
-test.describe.configure({ mode: 'serial' });
 
 let context: BrowserContext;
 let page: Page;
@@ -20,15 +18,7 @@ let authenticatorId: string;
 type Me = { org: { id: string }; member: { id: string } };
 const read = async <T>(rig: Rig, path: string): Promise<T> => (await rig.hub.fetchAs(ADMIN, path)).json() as Promise<T>;
 const head = async (rig: Rig) => (await read<{ head: SignedOrgState }>(rig, '/api/org/state')).head;
-const pending = async (rig: Rig) => (await read<{ pending: unknown[] }>(rig, '/api/devices/pending')).pending;
 const credentials = async () => ((await cdp.send('WebAuthn.getCredentials', { authenticatorId })) as { credentials: Array<{ credentialId: string; isResidentCredential: boolean; rpId: string; privateKey: string }> }).credentials;
-
-/** A code as a Mac would make one, for `patch`'s hub, org or member; its secret is never used, since each is refused first. */
-async function codeFor(rig: Rig, patch: { hub?: string; org?: string; member?: string } = {}): Promise<string> {
-  const me = await read<Me>(rig, '/api/me');
-  const { root } = (await head(rig)).state;
-  return encodePairingCode({ hub: patch.hub ?? rig.hub.url, org: patch.org ?? me.org.id, member: patch.member ?? me.member.id, roots: root.keys, recoveryPub: root.recoveryPub, k: base64urlEncode(new Uint8Array(16)) });
-}
 
 /** The browser's record as IndexedDB holds it: the channel key's kind, never its bytes (it cannot export them). */
 const stored = (rig: Rig) =>
@@ -57,11 +47,6 @@ const stored = (rig: Rig) =>
     }, me.org.id),
   );
 
-async function fillCode(code: string) {
-  await page.getByLabel('Pairing code').fill(code);
-  await page.getByRole('button', { name: 'Pair', exact: true }).click();
-}
-
 test.beforeAll(async ({ browser, admin }) => {
   void admin; // the org rooted
   context = await browser.newContext();
@@ -77,23 +62,6 @@ test.afterAll(async () => {
   await context?.close();
 });
 
-test('a code for another hub, another org or another member is refused before anything is made', async ({ rig }) => {
-  await page.goto(`${SITE}/`);
-  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
-  const me = await read<Me>(rig, '/api/me');
-  for (const [patch, words] of [
-    [{ hub: 'https://elsewhere.test' }, `That code is for the hub at https://elsewhere.test, not this site’s hub (${rig.hub.url}).`],
-    [{ org: 'org-elsewhere' }, 'That code pairs a device of another org'],
-    [{ member: me.member.id.replace(/^./, (c) => (c === '0' ? '1' : '0')) }, 'That code pairs a device of another account'],
-  ] as const) {
-    await fillCode(await codeFor(rig, patch));
-    await expect(page.getByRole('alert')).toContainText(words);
-  }
-  expect(await credentials()).toEqual([]);
-  expect(await pending(rig)).toEqual([]);
-  expect(await stored(rig)).toBeNull();
-});
-
 test('pairs with the code the unmodified `deployment admin pair` makes, both screens showing one fingerprint, and reads listed once the Mac approves', async ({ rig, admin }) => {
   test.setTimeout(120_000);
   const from = rig.requests.length;
@@ -101,7 +69,8 @@ test('pairs with the code the unmodified `deployment admin pair` makes, both scr
   try {
     const [, code] = await pair.line(/pairing code: (\S+)/);
     await page.goto(`${SITE}/`);
-    await fillCode(code);
+    await page.getByLabel('Pairing code').fill(code);
+    await page.getByRole('button', { name: 'Pair', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Compare at your Mac' })).toBeVisible();
     const shown = (await page.getByTestId('fingerprint').textContent())!;
     expect(shown).toMatch(/^[a-z2-7]{5}-[a-z2-7]{5}$/);
@@ -139,17 +108,4 @@ test('pairs with the code the unmodified `deployment admin pair` makes, both scr
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Paired' })).toBeVisible();
   await expect(page.getByLabel('Pairing code')).toHaveCount(0);
-});
-
-test('after Forget, the passkey this browser holds is one the head lists: it is told to sign in with it, and nothing is posted', async ({ rig }) => {
-  await page.goto(`${SITE}/`);
-  await page.getByRole('button', { name: 'Forget this pairing' }).click();
-  await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
-  const before = (await credentials()).length;
-  const entries = (await pending(rig)).length;
-  await fillCode(await codeFor(rig));
-  await expect(page.getByRole('alert')).toHaveText('This browser already holds a passkey listed for your account here. Sign in with it instead.');
-  expect((await credentials()).length).toBe(before);
-  expect((await pending(rig)).length).toBe(entries);
-  expect(await stored(rig)).toBeNull();
 });

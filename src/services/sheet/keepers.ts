@@ -6,7 +6,7 @@
 // The question sheet's C7 makes the sheet the default way a session asks, so nearly every session has a record and a
 // busy machine holds hundreds; the endpoint resolves every record held at each inventory and at every `session.changed`.
 // The records held therefore keep a reverse map of the sessions they name, and a lookup reads only the records that name
-// the session asked, never every record (keepers.test.ts measures both and pins the map's answers to the scan's).
+// the session asked, never every record (keepers.test.ts pins the map's answers to the scan's).
 import { isSheetSession, keeperOf, type SheetModel } from '@shared/sheet/model';
 import type { RecordKept } from './reader';
 

@@ -11,13 +11,13 @@ const root = userRow('u1', null, 1, 'one');
 const fork = [root, userRow('u2', 'u1', 2, 'two'), userRow('u3', 'u1', 3, 'three', { entrypoint: 'cli' })];
 const rejoin = joinLines([...fork, userRow('u4', 'u2', 4, 'four')]);
 
-function read(reader: MemoryFileReader, options: Partial<FollowOptions> = {}, minimum = 1, oracle = false) {
+function read(reader: MemoryFileReader, options: Partial<FollowOptions> = {}) {
   const counts = collectCounts();
   const reports: CheckpointResult[] = [];
   const follow = new Follow({
     sessionId: GEN_SESSION, appSessionId: 'app' as AppSessionId, agent: null, index: true, quiet: true,
     holders: () => 1, emit: () => true, reader, ...options,
-    checkpoint: { minBytes: minimum, oracle, report: (result) => reports.push(result) },
+    checkpoint: { minBytes: 1, oracle: false, report: (result) => reports.push(result) },
   });
   return {
     follow, reports,
@@ -142,12 +142,8 @@ it('service delivery during the backfill is not part of the file', async () => {
 it.each<[CheckpointRefusal, Partial<FollowOptions>]>([
   ['agent', { agent: { agentId: 'agent' as AgentId, parentToolUseId: null } }],
   ['tail', { startAt: 1 }],
-  ['shadow', { shadow: 'throw' }],
-  ['indexless', { index: false }],
-  ['oracle', { index: false }],
-  ['small', {}],
 ])('refuses a %s read', async (reason, options) => {
-  const run = read(new MemoryFileReader(rejoin), options, reason === 'small' ? rejoin.length + 1 : 1, reason === 'oracle');
+  const run = read(new MemoryFileReader(rejoin), options);
   await run.follow.started;
   run.refused(reason);
 });

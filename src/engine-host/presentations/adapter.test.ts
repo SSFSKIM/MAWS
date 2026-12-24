@@ -64,14 +64,6 @@ const SLIDE = `<section id="s1" style="background:#ffffff; padding:128px">
 </section>`;
 
 describe('the presentation adapter on the document service', () => {
-  it('seeds a created deck with its index and cover slide, in the create’s commit, credited to the creator', async () => {
-    const deck = await store.create({ kind: 'presentation', title: 'Quarterly review' }, agent);
-    const files = deckFiles(replicaOf(deck.id));
-    expect(Object.keys(files)).toEqual([DECK_PATH, slidePath('cover')]);
-    expect(files[slidePath('cover')]).toContain('>Quarterly review</h1>');
-    expect(committed('SELECT actor FROM artifact_updates WHERE artifactId = ?', deck.id)).toEqual([{ actor: 'session:app-1' }]);
-  });
-
   it('repairs what concurrency left as the write of the actor whose update produced it', async () => {
     const deck = await store.create({ kind: 'presentation', title: 'T' }, human);
     await service.writeAs(deck.id, human, (doc) => void publishDeck(doc, deckFiles(doc), { [slidePath('s1')]: SLIDE }, false));

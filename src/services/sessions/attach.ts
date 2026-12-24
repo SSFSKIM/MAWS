@@ -4,7 +4,7 @@
 
 // SPEC §35 27.1; fixture pass2/resume-live-bg.jsonl seq 5: "… is running as a background session (e6dcd828). Run
 // `claude attach e6dcd828` to open it …".
-export const BG_REFUSAL = /is running as a background session(?: \(([0-9a-f]{8})\))?/;
+const BG_REFUSAL = /is running as a background session(?: \(([0-9a-f]{8})\))?/;
 
 export function bgRefusalOf(text: string): { jobId: string | null } | null {
   const match = BG_REFUSAL.exec(text);

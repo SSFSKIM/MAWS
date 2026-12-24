@@ -468,10 +468,6 @@ export class FormCodec {
     this.line = null;
   }
 
-  get holdsLine(): boolean {
-    return this.line !== null;
-  }
-
   private lineOf(record: object): LineIndex {
     if (this.line?.record !== record) this.line = indexLine(record, this.deepStringMin);
     return this.line;

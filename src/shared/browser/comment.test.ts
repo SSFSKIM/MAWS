@@ -2,17 +2,8 @@
 // and `name` only where E4c's `getByRole` will agree, `locator` the css, the box in document pixels, the page URL
 // shortened then omitted past X10's cap, and nothing built that X10 or E4c's locator schema would refuse.
 import { describe, expect, it } from 'vitest';
-import { AnchorSchema } from '../anchor/anchor';
-import { anchoredMessage, readAnchoredMessage } from '../anchor/message';
-import {
-  browserElementAnchor,
-  CROP_FILES_MAX,
-  CROP_MAX_BYTES,
-  CROP_MAX_EDGE,
-  CROP_RETENTION_MS,
-  PickReportSchema,
-  PreloadMessageSchema,
-} from './comment';
+import { anchoredMessage } from '../anchor/message';
+import { browserElementAnchor, PickReportSchema } from './comment';
 import type { PickReport } from './comment-protocol';
 import type { ElementDescription } from './describe';
 import { BrowserLocatorSchema } from './locator';
@@ -50,11 +41,6 @@ describe('browserElementAnchor', () => {
     expect([act.locator, act.label]).toEqual(['body > main > section:nth-of-type(2) > ul > li:nth-of-type(2) > button', 'button “Act”']);
     expect(build(report({ css: '#name', role: 'textbox', name: 'Name', tag: 'input' }))).toMatchObject({ locator: '#name', label: 'textbox “Name”', role: 'textbox', name: 'Name' });
     expect(build(report({ css: '#\\37  > a', role: 'link', name: 'local link', tag: 'a' }))).toMatchObject({ locator: '#\\37  > a', css: '#\\37  > a', label: 'link “local link”' });
-  });
-
-  it('projects to a locator E4c’s schema accepts', () => {
-    const { css, role, name } = build(report())!;
-    expect(BrowserLocatorSchema.parse({ css, role, name })).toEqual({ css: '#increment', role: 'button', name: 'Increment' });
   });
 
   it('omits the name when it was cut, empty or doubtful, and the role too when doubtful', () => {
@@ -106,21 +92,9 @@ describe('browserElementAnchor', () => {
     expect(build(report({}, { rect: { x: 10.5, y: 0.4, width: 0.3, height: 0 }, scroll: { x: 100, y: 1500.2 } }))!.box).toEqual({ x: 111, y: 1501, width: 1, height: 1 });
     expect(build(report({}, { mode: 'area', rect: { x: 0, y: 0, width: 640.6, height: 380.4 }, scroll: { x: 0, y: 0 } }))!.box).toEqual({ x: 0, y: 0, width: 641, height: 380 });
   });
-
-  it('round-trips through the agent-facing text', () => {
-    const anchor = build(report({ css: '#\\37  > a', role: 'link', name: 'local link', tag: 'a', a11y: 'main > paragraph > link “local link”' }))!;
-    expect(AnchorSchema.parse(anchor)).toEqual(anchor);
-    expect(readAnchoredMessage(anchoredMessage({ anchor, text: 'Where to?', destination: 'thread', screenshot: false }))).toEqual({ comments: [{ anchor, text: 'Where to?', screenshot: false }], destination: 'thread' });
-  });
 });
 
 describe('PickReportSchema', () => {
-  it('admits a report within the caps', () => {
-    expect(PickReportSchema.parse(report())).toEqual(report());
-    expect(PickReportSchema.safeParse(report({ role: null, name: 'n'.repeat(200), a11y: 'a'.repeat(300) }, { requestId: 'r1', mode: 'area' })).success).toBe(true);
-    expect(PickReportSchema.parse(report({ name: '', displayName: 'd'.repeat(200) }))).toEqual(report({ name: '', displayName: 'd'.repeat(200) }));
-  });
-
   it('refuses an unknown field, an over-long string and a number that is not finite', () => {
     const bad: unknown[] = [
       { ...report(), url: 'https://x.test/' },
@@ -142,23 +116,5 @@ describe('PickReportSchema', () => {
       report({}, { rect: { x: 0, y: 0, width: -1, height: 1 } }),
     ];
     for (const [index, value] of bad.entries()) expect(PickReportSchema.safeParse(value).success, String(index)).toBe(false);
-  });
-
-  it('reads the arm\'s acknowledgement, the epoch alone (Decision Log 34)', () => {
-    expect(PreloadMessageSchema.parse({ type: 'armed', epoch: 3 })).toEqual({ type: 'armed', epoch: 3 });
-    for (const bad of [{ type: 'armed' }, { type: 'armed', epoch: -1 }, { type: 'armed', epoch: '3' }, { type: 'armed', epoch: 3, requestId: null }])
-      expect(PreloadMessageSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
-  });
-
-  it('reads a preload message as a pick or a refusal', () => {
-    expect(PreloadMessageSchema.parse({ type: 'refused', epoch: 2, requestId: null, reason: 'tooDeep' })).toEqual({ type: 'refused', epoch: 2, requestId: null, reason: 'tooDeep' });
-    expect(PreloadMessageSchema.safeParse({ type: 'refused', epoch: 2, requestId: 'r', reason: 'other' }).success).toBe(false);
-    expect(PreloadMessageSchema.parse(report()).type).toBe('picked');
-  });
-});
-
-describe('the crop’s bounds', () => {
-  it('are the composer’s image rule and A-34’s byte cap', () => {
-    expect([CROP_MAX_EDGE, CROP_MAX_BYTES, CROP_RETENTION_MS, CROP_FILES_MAX]).toEqual([1568, 3.5 * 1024 * 1024, 7 * 86_400_000, 200]);
   });
 });

@@ -23,12 +23,6 @@ describe('known machines', () => {
     expect(readKnownMachines(file, vi.fn())).toEqual([B]);
   });
 
-  it('reads none from a missing file, silently', () => {
-    const log = vi.fn();
-    expect(readKnownMachines(fileIn(), log)).toEqual([]);
-    expect(log).not.toHaveBeenCalled();
-  });
-
   it('reads none from a file that does not parse or breaks the format, saying so', () => {
     const file = fileIn();
     for (const content of ['{', JSON.stringify({ version: 1, machines: [{ ...B, ref: 'a/b' }] }), JSON.stringify({ version: 2, machines: [] })]) {

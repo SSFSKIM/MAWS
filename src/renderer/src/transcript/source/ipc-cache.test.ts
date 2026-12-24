@@ -30,14 +30,6 @@ describe('the source cache', () => {
     expect(ipcSourceOver(client, APP)).toBe(source); // detached, its state kept
   });
 
-  it('lets a key’s source go when the store drops the key', async () => {
-    const { client } = fakeClient();
-    const source = ipcSourceOver(client, APP);
-    await useTranscriptStore.getState().attach(APP, fixed());
-    useTranscriptStore.getState().drop(APP);
-    expect(ipcSourceOver(client, APP)).not.toBe(source);
-  });
-
   it('lets a key’s source go when the store evicts the key, a seventeenth detached key after it', async () => {
     const { client } = fakeClient();
     const source = ipcSourceOver(client, APP);

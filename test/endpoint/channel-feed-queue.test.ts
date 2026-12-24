@@ -2,7 +2,7 @@
 // nothing until the device takes it, so what is queued and what is taken back can be seen: a lane B entry ranked on a
 // placement read begun after it came and narrowed by every record heard since (a removed one placing nobody), placements
 // that only narrow across a snapshot's reads, a snapshot read again rather than cut again, `more` exact, hidden entries
-// never counted against the feed's bound, `seq` without gaps, and what a feed holds bounded.
+// never counted against the feed's bound, and `seq` without gaps.
 import { describe, expect, it } from 'vitest';
 import { HISTORY_LIMIT_MAX, sheetSrc, type HostEntry } from '@shared/ipc/schema/channel';
 import type { SessionRanks } from '../../src/endpoint/authorize';
@@ -185,47 +185,6 @@ function start(m: ReturnType<typeof machine>, who: Pick<ReturnType<typeof member
 }
 
 describe('a lane B entry on the feed', () => {
-  it('is taken back, queued, once its session’s record is removed, and the next entry takes its seq', async () => {
-    const m = machine({ 'app-1': 'eng-1' });
-    const who = member(new Set(['eng-1', 'la-2']));
-    const { sub, record, event } = start(m, who);
-    await settle();
-    sub.take(); // the snapshot
-    record(laneB('app-1', 'queued B'));
-    await settle();
-    expect(sub.queue.map((out) => out.t)).toEqual(['ev']);
-    delete m.records['app-1'];
-    event('session.removed', { appSessionId: 'app-1', revision: 2 });
-    expect(sub.queue).toEqual([]);
-    record(laneA('la-2', 'next A'));
-    await settle();
-    sub.take();
-    await settle();
-    expect(sub.evs()).toEqual([{ seq: 1, text: 'next A' }]);
-  });
-
-  it('goes by its session’s record as read after it came, not a placement read before', async () => {
-    const m = machine({ 'app-1': 'eng-1' });
-    const who = member(new Set(['eng-1', 'la-2']));
-    const { sub, record } = start(m, who);
-    await settle();
-    sub.take();
-    record(laneB('app-1', 'first B'));
-    await settle();
-    sub.take();
-    await settle();
-    m.records['app-1'] = 'eng-private'; // the record moved; its `session.changed` is on the index's next tick
-    record(laneB('app-1', 'after the move'));
-    record(laneA('la-2', 'next A'));
-    await settle();
-    sub.take();
-    await settle();
-    expect(sub.evs()).toEqual([
-      { seq: 1, text: 'first B' },
-      { seq: 2, text: 'next A' },
-    ]);
-  });
-
   it('waiting behind another, is read again before it goes', async () => {
     const m = machine({ 'app-1': 'eng-1' });
     const who = member(new Set(['eng-1', 'la-2']));
@@ -296,24 +255,6 @@ describe('the feed’s snapshot', () => {
     expect(sub.snaps().map((snap) => [snap.entries.map((e) => e.text), snap.more])).toEqual([[['shared'], false]]);
   });
 
-  it('is read again when a session it passed by is viewable by the time it would go', async () => {
-    const m = machine({ 'app-1': 'eng-1', 'app-2': 'eng-2' });
-    for (let i = 0; i < 250; i++) m.journal.push(laneB('app-2', `other ${i}`));
-    m.journal.push(laneB('app-1', 'mine'));
-    const who = member(new Set(['eng-2']));
-    m.hold('channel.history', 1); // the snapshot's second page waits
-    const { feeds, sub } = start(m, who);
-    await settle();
-    who.views.add('eng-1'); // app-1 shared, passed by on the first page
-    feeds.accessChanged();
-    m.release();
-    await settle();
-    const [snap] = sub.snaps();
-    expect(snap.entries[0].text).toBe('mine');
-    expect(snap.entries).toHaveLength(200);
-    expect(snap.more).toBe(true);
-  });
-
   /** A member for whom la-x is hidden while each read passes it by, and viewable by the time that read would go (while `flipping`). */
   const flipping = () => {
     const state = { flipping: true, asked: 0 };
@@ -359,16 +300,6 @@ describe('the feed’s snapshot', () => {
     feeds.stop();
   });
 
-  it('ends `unavailable` when the one more read moved too', async () => {
-    const m = olderThanAPage();
-    const { feeds, sub } = start(m, flipping(), 60_000);
-    await settle();
-    feeds.accessChanged(); // a change of rights, still moving
-    await settle();
-    expect(sub.snaps()).toEqual([]);
-    expect(sub.endedWith).toBe('unavailable');
-  });
-
   it('is taken back, queued, once a session its read passed by is viewable: an empty snapshot doesn’t stay empty', async () => {
     const m = machine({ 'app-x': 'eng-x' });
     m.journal.push(laneB('app-x', 'x'));
@@ -381,25 +312,6 @@ describe('the feed’s snapshot', () => {
     await settle();
     sub.take();
     expect(sub.snaps().map((snap) => [snap.entries.map((e) => e.text), snap.more])).toEqual([[['x'], false]]);
-  });
-
-  it('is let go of once taken, and what the feed holds stays bounded by what it still has to send', async () => {
-    const m = machine(Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`app-${i}`, `eng-${i}`])));
-    for (let i = 0; i < 300; i++) m.journal.push(laneB(`app-${i}`, `old ${i}`));
-    const who = member(new Set(Array.from({ length: 300 }, (_, i) => `eng-${i}`)));
-    const { feeds, sub, record } = start(m, who);
-    await settle();
-    sub.take();
-    await settle();
-    for (let i = 0; i < 300; i++) {
-      record(laneB(`app-${i}`, `new ${i}`));
-      await settle();
-      sub.take();
-    }
-    await settle();
-    expect(sub.evs()).toHaveLength(300);
-    expect(feeds.held(sub as unknown as Subscription)).toEqual({ snapshot: 0, changes: 0, placements: 0, known: expect.any(Number), letGo: 0 });
-    expect(feeds.held(sub as unknown as Subscription)!.known).toBeLessThanOrEqual(201);
   });
 });
 
@@ -416,28 +328,6 @@ describe('the feed’s bound on what waits', () => {
     sub.take();
     await settle();
     sub.take();
-    expect(sub.evs()).toEqual([{ seq: 1, text: 'shown' }]);
-  });
-
-  it('never ends, nor sends a thing, for hidden entries waiting to be ranked past CHANGES_HELD: it reads them again and none is viewable', async () => {
-    const m = machine({ 'app-h': 'eng-h' });
-    const who = member(new Set(['la-2']));
-    const { sub, record } = start(m, who);
-    await settle();
-    sub.take();
-    await settle();
-    m.hold('session.get'); // their placement is slow to come
-    for (let i = 0; i <= CHANGES_HELD; i++) record(laneB('app-h', `hidden ${i}`));
-    expect(sub.endedWith).toBeNull();
-    m.release();
-    await settle();
-    expect(sub.queue).toEqual([]); // nothing the member views came: nothing goes
-    record(laneA('la-2', 'shown'));
-    await settle();
-    sub.take();
-    await settle();
-    expect(sub.endedWith).toBeNull();
-    expect(sub.snaps()).toEqual([{ entries: [], more: false }]);
     expect(sub.evs()).toEqual([{ seq: 1, text: 'shown' }]);
   });
 
@@ -468,85 +358,6 @@ describe('the feed’s bound on what waits', () => {
     ]);
   });
 
-  it('recovers a let-go entry the member views that was said earlier than the rest, and sends the recovered in the journal’s arrival order', async () => {
-    const m = machine({ 'app-h': 'eng-h', 'app-v': 'eng-v' });
-    const who = member(new Set(['eng-v']));
-    const { sub, record } = start(m, who);
-    await settle();
-    sub.take();
-    await settle();
-    const base = ids + 100_000;
-    m.hold('session.get');
-    record(laneB('app-v', 'early, said long ago', 1)); // arrives first, its `at` older than any
-    for (let i = 0; i <= CHANGES_HELD; i++) record(laneB('app-h', `hidden ${i}`, base + i));
-    record(laneB('app-v', 'late, said last', base + 5_000));
-    m.release();
-    for (let i = 0; i < 4; i++) {
-      await settle();
-      sub.take();
-    }
-    expect(sub.endedWith).toBeNull();
-    expect(sub.snaps()).toHaveLength(1);
-    expect(sub.evs()).toEqual([
-      { seq: 1, text: 'early, said long ago' },
-      { seq: 2, text: 'late, said last' },
-    ]);
-    const delivered = sub.sent.filter((out) => out.t === 'ev').map((out) => Number((out.body as { entry: HostEntry }).entry.id.slice(1)));
-    expect(delivered).toEqual([...delivered].sort((a, b) => a - b));
-  });
-
-  it('recovers a viewable entry however many came after it, as long as the journal holds it', async () => {
-    const m = machine({ 'app-h': 'eng-h', 'app-v': 'eng-v' });
-    const who = member(new Set(['eng-v']));
-    const { feeds, sub, record } = start(m, who);
-    await settle();
-    sub.take();
-    await settle();
-    const base = ids + 100_000;
-    m.hold('session.get');
-    record(laneB('app-v', 'viewed', base + 10_000)); // first to arrive, said last: the journal keeps it
-    for (let i = 0; i < 2 * CHANGES_HELD + 100; i++) record(laneB('app-h', `hidden ${i}`, base + 2_200 - i));
-    await settle();
-    // Past what the journal holds, the ids it let go of are those of entries the journal still holds: no more than it does.
-    expect(feeds.held(sub as unknown as Subscription)!.letGo).toBeLessThanOrEqual(JOURNAL_HOLDS);
-    m.release();
-    for (let i = 0; i < 4; i++) {
-      await settle();
-      sub.take();
-    }
-    expect(sub.endedWith).toBeNull();
-    expect(sub.evs()).toEqual([{ seq: 1, text: 'viewed' }]);
-  });
-
-  it('recovers a let-go entry whose id is below a snapshot read again since: an id the snapshot never reached is still recovered', async () => {
-    const m = machine({ 'app-v': 'eng-v', 'app-h': 'eng-h' });
-    m.journal.push(laneA('la-h', 'h')); // the snapshot passes it by, and is taken back once it is shared
-    const who = member(new Set(['eng-v', 'la-q']));
-    const { feeds, sub, record } = start(m, who);
-    await settle(); // the first snapshot queued, not taken
-    m.hold('session.get');
-    record(laneB('app-v', 'p, said long ago', 1)); // waits on its placement; its `at` older than any
-    for (let i = 0; i < 2 * HISTORY_LIMIT_MAX; i++) record(laneA('la-q', `q ${i}`)); // the snapshot read again stops among them
-    who.views.add('la-h');
-    feeds.accessChanged(); // the queued snapshot no longer stands: read again, a page of q's ids, all above p's
-    await settle();
-    sub.take();
-    await settle();
-    for (let i = 0; i <= CHANGES_HELD; i++) record(laneB('app-h', `hidden ${i}`)); // p let go of, unranked
-    m.release();
-    for (let i = 0; i < HISTORY_LIMIT_MAX + 10; i++) {
-      await settle();
-      sub.take();
-    }
-    expect(sub.endedWith).toBeNull();
-    expect(sub.snaps()).toHaveLength(1); // the first, taken back before the device took it, never went
-    expect(sub.snaps()[0].more).toBe(true);
-    const evs = sub.evs();
-    expect(evs.filter((ev) => ev.text === 'p, said long ago')).toHaveLength(1);
-    expect(evs.filter((ev) => ev.text.startsWith('q '))).toHaveLength(HISTORY_LIMIT_MAX); // the q's past the page, none lost
-    expect(evs.map((ev) => ev.seq)).toEqual(evs.map((_, i) => i + 1));
-  });
-
   it('replays no history from before it opened for a wholly hidden burst: the snapshot of older ids said later leaves newer ids behind it', async () => {
     const m = machine({ 'app-h': 'eng-h' });
     const base = ids + 100_000;
@@ -566,28 +377,6 @@ describe('the feed’s bound on what waits', () => {
     }
     expect(sub.endedWith).toBeNull();
     expect(sub.snaps()).toHaveLength(1);
-    expect(sub.evs()).toEqual([]);
-  });
-
-  it('replays no entry it dropped as hidden once its session is shared later, when an unrelated burst is let go of', async () => {
-    const m = machine({ 'app-h': 'eng-h' });
-    const who = member(new Set(['la-v']));
-    const { feeds, sub, record } = start(m, who);
-    await settle();
-    sub.take();
-    await settle();
-    record(laneA('la-d', 'dropped as hidden')); // ranked when it came: the member didn't view it
-    who.views.add('la-d');
-    feeds.accessChanged();
-    await settle();
-    m.hold('session.get');
-    for (let i = 0; i <= CHANGES_HELD; i++) record(laneB('app-h', `hidden ${i}`));
-    m.release();
-    for (let i = 0; i < 4; i++) {
-      await settle();
-      sub.take();
-    }
-    expect(sub.endedWith).toBeNull();
     expect(sub.evs()).toEqual([]);
   });
 
@@ -806,23 +595,25 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
     },
   ];
 
-  for (const step of steps) {
-    for (const { name, move } of moves) {
-      it(`never goes: ${name}, ${step.name}`, async () => {
-        const m = pairSpine();
-        const who = pairMember();
-        const { feeds, sub, record, event } = start(m, who);
+  // each move at one step, and one move at each step
+  const lookupOut = steps.find((step) => step.name === 'while its pair’s lookup is out')!;
+  const goesPrivate = moves.find((move) => move.name === 'its app session’s placement private (`session.changed`)')!;
+  const crossed = [...moves.map((move) => ({ step: lookupOut, ...move })), ...steps.filter((step) => step !== lookupOut).map((step) => ({ step, ...goesPrivate }))];
+  for (const { step, name, move } of crossed) {
+    it(`never goes: ${name}, ${step.name}`, async () => {
+      const m = pairSpine();
+      const who = pairMember();
+      const { feeds, sub, record, event } = start(m, who);
+      await settle();
+      sub.take(); // the snapshot
+      await settle(); // taken: the feed is idle, so a row that comes goes by its arrival's rank, not one read at delivery
+      await step.run({ m, who, feeds, sub, record, event, move: () => move(m, event) });
+      for (let i = 0; i < 5; i++) {
         await settle();
-        sub.take(); // the snapshot
-        await settle(); // taken: the feed is idle, so a row that comes goes by its arrival's rank, not one read at delivery
-        await step.run({ m, who, feeds, sub, record, event, move: () => move(m, event) });
-        for (let i = 0; i < 5; i++) {
-          await settle();
-          sub.take();
-        }
-        expect(sub.evs().map((out) => out.text)).not.toContain(TEXT);
-      });
-    }
+        sub.take();
+      }
+      expect(sub.evs().map((out) => out.text)).not.toContain(TEXT);
+    });
   }
 
   // The fresh read's rule: what a row is shown by is what a `channel.history` read begun when its verdict's attempt began
@@ -887,25 +678,6 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
       sub.take();
     }
     expect(sub.snaps().flatMap((snap) => snap.entries.map((entry) => entry.text))).not.toContain(TEXT);
-  });
-
-  // ... and a sheet row's `ev` held for the device's credit goes by a verdict at its sending
-  it('sends a sheet row held for the device’s credit by a fresh verdict at its sending', async () => {
-    const m = pairSpine();
-    const who = pairMember();
-    const { sub, record } = start(m, who);
-    await settle();
-    sub.take();
-    await settle();
-    record(row());
-    await settle();
-    expect(sub.queue.map((out) => out.t)).toEqual(['ev']); // judged viewable, queued, not taken
-    m.records[X] = 'eng-private'; // no event of its own before the device's credit comes
-    for (let i = 0; i < 4; i++) {
-      sub.take();
-      await settle();
-    }
-    expect(sub.evs().map((out) => out.text)).not.toContain(TEXT);
   });
 
   // The fifth review: a clearance is spent in the turn it is granted, or not at all

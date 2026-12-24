@@ -8,8 +8,7 @@
 // every non-builtin it requires from there, then walks the production closure of those packages: each `dependencies`
 // entry and each non-optional peer, located as Node locates a package directory (the lookup paths the binary's module
 // system gives, which an export map does not change: `<name>/package.json` need not be exported), never by loading one.
-// Cycle-safe (one visit per directory) and bounded. test/support/packaged-resolution.test.ts runs the same script under
-// Node over a scratch tree.
+// Cycle-safe (one visit per directory) and bounded.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';

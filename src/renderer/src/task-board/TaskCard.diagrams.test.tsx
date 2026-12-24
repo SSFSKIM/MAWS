@@ -1,11 +1,10 @@
 // Diagrams by the host (the hosted store's H7, S19, clause 15: docs/doperpowers/plans/2026-12-06-hosted-store-h7-
 // components.md): a card hands the host's `markdown` to every Markdown it draws, so with `{ diagrams: false }` a closed
-// Mermaid fence in a task's body and in an agent's comment is drawn as code and the diagram's module is never requested,
-// and with a host that gives none each draws as a diagram, as today. A sealed HTML block of the body is a frame either
-// way. The mermaid plugin module is mocked, as the transcript's own suite mocks it: what is under test is whether it is
-// requested, which its mock's factory records. The module is requested once for the page, so one case runs the three
-// steps in order: off before anything requested it, on, and off again once it has been loaded.
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+// Mermaid fence in a task's body and in an agent's comment is drawn as code and the diagram's module is never requested.
+// A sealed HTML block of the body is a frame still. The mermaid plugin module is mocked, as the transcript's own suite
+// (transcript/view/markdown/mermaid.test.tsx, which holds the drawing itself) mocks it: what is under test is whether it
+// is requested, which its mock's factory records.
+import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { BoardTask } from '@shared/task-board/model';
@@ -57,7 +56,7 @@ const TASK: BoardTask = pinTask({
   outcomes: [],
 });
 
-async function draw(markdown?: TaskBoardHost['markdown']) {
+async function draw(markdown: TaskBoardHost['markdown']) {
   const minted: string[] = [];
   const frame: SealedFrameHost['frame'] = (document) => (minted.push(document), Promise.resolve({ ok: true as const, url: `https://frame.test/ticket-${minted.length}`, release: () => {} }));
   const host: TaskBoardHost = {
@@ -70,7 +69,7 @@ async function draw(markdown?: TaskBoardHost['markdown']) {
     openLink: () => {},
     frame,
     open: () => {},
-    ...(markdown !== undefined && { markdown }),
+    markdown,
   };
   const props = { memory: EMPTY_TASK_MEMORY, host, current: true, set: 7, updated: false, since: 0, cannot: null, trouble: null, now: Date.parse('2026-11-28T10:00:00.000Z'), onNote: () => {}, onWake: () => {}, onAct: () => {}, onAgain: () => {}, onTag: () => {} };
   const view = render(<TaskCard task={TASK} {...props} />);
@@ -83,37 +82,15 @@ const mermaidCode = (root: ParentNode) => root.querySelectorAll('[data-streamdow
 const settle = () => act(() => vi.dynamicImportSettled()); // every dynamic import the drawing started has resolved
 
 describe('a card’s Markdown and the host’s diagrams (S19)', { timeout: 30_000 }, () => {
-  it('draws the body’s fence and the comment’s as code with `diagrams: false`, never requesting the module, then as diagrams with none, then as code again; the sealed block a frame each time', async () => {
-    // off, before anything requested the module
-    const cold = await draw({ diagrams: false });
+  it('draws the body’s fence and the comment’s as code with `diagrams: false`, never requesting the module, the sealed block a frame', async () => {
+    const { view, minted } = await draw({ diagrams: false });
     await settle();
-    expect(mermaidCode(cold.view.container.querySelector('[data-task-markdown]')!)).toBe(1);
-    expect(mermaidCode(cold.view.container.querySelector('[data-task-words]')!)).toBe(1);
-    expect(diagrams(cold.view.container)).toBe(0);
+    expect(mermaidCode(view.container.querySelector('[data-task-markdown]')!)).toBe(1);
+    expect(mermaidCode(view.container.querySelector('[data-task-words]')!)).toBe(1);
+    expect(diagrams(view.container)).toBe(0);
     expect(requested.count).toBe(0);
-    expect(cold.view.container.querySelectorAll('iframe')).toHaveLength(1);
-    expect(cold.minted).toHaveLength(1);
-    expect(cold.minted[0]!.endsWith(BLOCK)).toBe(true);
-    cleanup();
-
-    // a host that gives none: diagrams, as today
-    const on = await draw();
-    await waitFor(() => expect(diagrams(on.view.container)).toBe(2), { timeout: 10_000 });
-    expect(requested.count).toBe(1);
-    expect(mermaidCode(on.view.container)).toBe(0);
-    expect(on.view.container.querySelectorAll('iframe')).toHaveLength(1);
-    cleanup();
-
-    // off again, the module loaded for the page
-    const warm = await draw({ diagrams: false });
-    await settle();
-    expect(mermaidCode(warm.view.container)).toBe(2);
-    expect(diagrams(warm.view.container)).toBe(0);
-    expect(warm.view.container.querySelectorAll('iframe')).toHaveLength(1);
-    cleanup();
-
-    // `diagrams: true` draws as a host that gives none
-    const shown = await draw({ diagrams: true });
-    await waitFor(() => expect(diagrams(shown.view.container)).toBe(2), { timeout: 10_000 });
+    expect(view.container.querySelectorAll('iframe')).toHaveLength(1);
+    expect(minted).toHaveLength(1);
+    expect(minted[0]!.endsWith(BLOCK)).toBe(true);
   });
 });

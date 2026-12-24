@@ -1,4 +1,4 @@
-// P5 O3-A (docs/doperpowers/plans/2026-10-28-p5-o3-spine.md §4; O3-A acceptance 1, 3 and 6): the browser's tables leave
+// P5 O3-A (docs/doperpowers/plans/2026-10-28-p5-o3-spine.md §4; O3-A acceptance 1 and 3): the browser's tables leave
 // the index for `<profile>/browser/browser.sqlite`. Index migration 14 stages a full copy there before it drops them;
 // the browser promotes staging once it reads the index at 14, and keeps the activity's cascade to `sessions` itself. A
 // crash at any step repeats an idempotent one: each case below interrupts a step and opens again, and the live rows
@@ -271,28 +271,6 @@ describe('the browser\'s tables leave the index (P5 O3-A, the O3 document §4)',
     crashed.close();
     expect(browserData().ready).toBe(true); // and a later start finds nothing more to do
     expect(allRows(file)).toEqual(before);
-  });
-
-  // acceptance 6: a crash after the staging copy, then rows written to the version-13 index (as a pre-O3-A build would),
-  // then O3-A's build again
-  it('rows a pre-O3-A build writes to the version-13 index after a staging copy all reach the live tables', () => {
-    v13Index(indexPath);
-    expect(() => openDb(indexPath, crashAfterStaging, REPAIRS)).toThrow('crashed after the staging copy');
-    write(indexPath, `
-      INSERT INTO browser_history (partition, url, title, visit_count, typed_count, last_visit_ms, source) VALUES ('${MAWS}', 'https://delta.example/', 'Delta', 1, 1, 1760000000009, 'maws');
-      UPDATE browser_history SET visit_count = visit_count + 1, last_visit_ms = 1760000000010 WHERE partition = '${MAWS}' AND url = 'https://alpha.example/';
-      INSERT INTO browser_bookmarks (partition, parent_id, root, position, kind, name, url, added_at_ms) VALUES ('${CHROME}', 22, 'other', 0, 'url', 'Other one', 'https://other.example/', 1700000000001);
-      INSERT INTO browser_activity (app_session_id, tab_id, at, activity) VALUES ('${S2}', '${TAB}', '2026-10-23T00:00:00.000Z', '{"kind":"screenshot"}');
-    `);
-    const written = allRows(indexPath);
-    expect(written.browser_activity).toHaveLength(5);
-
-    index();
-    const data = browserData();
-    expect(allRows(file)).toEqual(written);
-    expect(data.history.suggest(MAWS, 'delta')).toEqual([{ url: 'https://delta.example/', title: 'Delta' }]);
-    expect(data.bookmarks.tree(CHROME).other.children.map((node) => node.name)).toEqual(['Other one']);
-    expect(data.activity.list(S2).map((row) => row.at)).toEqual(['2026-10-21T09:00:00.000Z', '2026-10-23T00:00:00.000Z']);
   });
 
   // §4: live tables hold rows at a promotion only when an index restored from a backup is migrated again

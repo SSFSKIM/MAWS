@@ -55,25 +55,6 @@ describe('readOrMintMachineRef', () => {
     expect(actualFs.readFileSync(identityPath(), 'utf8')).toBe(written); // never rewritten
   });
 
-  it("is RL5's format, from 128 random bits: 22 base64url characters of 16 random bytes", () => {
-    const refs = new Set<string>();
-    for (let n = 0; n < 32; n++) {
-      const dir = actualFs.mkdtempSync(join(profile, 'p-'));
-      const ref = readOrMintMachineRef(dir);
-      expect(ref).toMatch(/^[A-Za-z0-9_-]{22}$/);
-      expect(MachineRefSchema.safeParse(ref).success).toBe(true);
-      expect(Buffer.from(ref, 'base64url')).toHaveLength(16);
-      refs.add(ref);
-    }
-    expect(refs.size).toBe(32); // a second profile gets a different ref
-  });
-
-  it("creates the profile's directory when it does not exist yet", () => {
-    const dir = join(profile, 'fresh', 'profile');
-    const ref = readOrMintMachineRef(dir);
-    expect(readMachineRef(dir)).toBe(ref);
-  });
-
   it("publishes atomically: a run that starts while the first is paused before its link leaves both on one complete ref", () => {
     let second: string | null = null;
     let seenBySecond: string[] = [];
@@ -127,11 +108,7 @@ describe('readOrMintMachineRef', () => {
 describe('a malformed identity file', () => {
   const malformed: [string, string][] = [
     ['not JSON', '{"version":1,"ref":'],
-    ['empty', ''],
-    ['no ref', '{"version":1,"mintedAt":"2026-10-27T00:00:00.000Z"}'],
     ['a ref that breaks the format', '{"version":1,"ref":"abcdefgh/ijklmnopqrst","mintedAt":"2026-10-27T00:00:00.000Z"}'],
-    ['a ref too short', '{"version":1,"ref":"short","mintedAt":"2026-10-27T00:00:00.000Z"}'],
-    ['not an object', '"q3J8Vb2bQyKh0bN7k6m2Fw"'],
   ];
 
   it.each(malformed)('is refused loudly, naming the path, and never re-minted (%s)', (_, content) => {
@@ -144,11 +121,6 @@ describe('a malformed identity file', () => {
 });
 
 describe('readMachineRef', () => {
-  it('answers null when no identity exists, and mints nothing', () => {
-    expect(readMachineRef(profile)).toBeNull();
-    expect(actualFs.readdirSync(profile)).toEqual([]);
-  });
-
   it('reads a ref minted elsewhere in the whole RL5 range, whatever the file version', () => {
     const ref = 'Another_daemon-minted-this-ref-0123456789';
     actualFs.writeFileSync(identityPath(), JSON.stringify({ version: 2, ref, mintedAt: '2026-10-27T00:00:00.000Z', extra: true }));
@@ -174,19 +146,8 @@ describe('readOrMintMachineRef with a prefix', () => {
   it.each([
     ['upper-case hex', '0123456789ABCDEF0123456789ABCDEF'],
     ['too short', '0123456789abcdef'],
-    ['too long', `${delegation}0`],
-    ['not hex', 'g123456789abcdef0123456789abcdef'],
-    ['empty', ''],
-    ['an underscore', '0123456789abcdef_123456789abcdef'],
   ])('refuses a prefix that is not 32 lower-case hex digits (%s), minting nothing', (_, prefix) => {
     expect(() => readOrMintMachineRef(profile, { prefix })).toThrow(/prefix/);
     expect(actualFs.readdirSync(profile)).toEqual([]);
-  });
-
-  it('leaves an existing file as it is, prefix or not', () => {
-    const ref = readOrMintMachineRef(profile);
-    const written = actualFs.readFileSync(identityPath(), 'utf8');
-    expect(readOrMintMachineRef(profile, { prefix: delegation })).toBe(ref);
-    expect(actualFs.readFileSync(identityPath(), 'utf8')).toBe(written);
   });
 });

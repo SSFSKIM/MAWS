@@ -4,8 +4,7 @@
 // The guard settles the machine before the job builds; this wait covers what the build, the app's launch and the spec's
 // own setup leave behind. It is bounded: when the next read would come after the budget, the wait ends, and the trials
 // run anyway under the spec's own admission and bounds, each recording its load. The record (the wait, the load it
-// started at, every read) goes into the spec's results beside the rows. Free of Playwright, so test/support/quiet.test.ts
-// runs it on a fake clock and load.
+// started at, every read) goes into the spec's results beside the rows.
 import { loadavg } from 'node:os';
 
 export const QUIET_LOAD_BELOW = 5;

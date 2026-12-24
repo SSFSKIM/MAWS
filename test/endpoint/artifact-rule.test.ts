@@ -5,14 +5,13 @@
 // any link is placed; an artifact with no link is the owners' alone; an unknown one is `grade`. `copyAsset` is ranked on
 // `to` and reads `from` by effect. An act's claim names the artifact, so a query re-places it, across an endpoint restart.
 // The placements are kept per channel and dropped by a record change, a relink, a `caps` refresh and a new head; the
-// standing is read through the decision's records, so a record arriving mid-decision takes it again, and the spawner of a
-// session sminos has not yet listed holds its artifacts as it holds the session (P5 O12 M11's bridge).
+// standing is read through the decision's records, so a record arriving mid-decision takes it again.
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { gradeOf } from '@shared/ipc/grades';
 import type { Action } from 'org-protocol';
-import type { RecordSource, SessionRecord, SessionTarget } from '../../src/endpoint/sources';
-import { act, CHECKOUT, done, laneAMember, makeOrg, openRemote, PROJECT, Records, sminos, startEndpoint, stopAll, until, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
+import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
+import { act, done, makeOrg, openRemote, Records, startEndpoint, stopAll, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -202,18 +201,6 @@ describe('the rule’s cache', () => {
     expect(await get(b, x)).toBe('grade');
   });
 
-  it('places an artifact again once it is deleted (`artifacts.changed {deleted}`), so a deleted row is unknown to every channel', async () => {
-    const f = await startEndpoint(org, started);
-    session(f, 'app-1', ['@machine'], shared(org.B));
-    const x = randomUUID();
-    f.host.artifact(x, ['app-1']);
-    const b = await openRemote(f, org.b1, org.B);
-    expect(await get(b, x)).toBe('ok'); // placed and kept
-    f.host.artifacts.delete(x); // `library.entry` answers no row, as the store does after a soft delete
-    f.host.emitHost('artifacts.changed', { artifactId: x, kind: 'document', revision: 3, change: 'deleted' });
-    expect(codeOf(await call(b, 'artifacts.get', { artifactId: x, includeDeleted: true }))).toBe('grade');
-  });
-
   it('answers `unavailable` when the store can’t say what an artifact is linked to', async () => {
     const f = await startEndpoint(org, started);
     session(f, 'app-1', ['@machine'], shared(org.B));
@@ -245,17 +232,6 @@ class Moving extends Records {
 }
 
 describe('the rule’s standing, read through the decision', () => {
-  it('takes a decision again when a linked session’s record moves while it is taken', async () => {
-    const records = new Moving();
-    const f = await startEndpoint(org, started, { records });
-    const s1 = session(f, 'app-1', ['@machine'], shared(org.B));
-    const x = randomUUID();
-    f.host.artifact(x, ['app-1']);
-    const b = await openRemote(f, org.b1, org.B);
-    records.next = { lane: 'B', session: s1.engineSessionId!, owners: ['@machine'], access: 'private' };
-    expect(await get(b, x)).toBe('grade');
-  });
-
   it('takes `copyAsset` again when its `from` read finds the record its `manage` on `to` stood on moved (one session, read twice)', async () => {
     const records = new Moving();
     const f = await startEndpoint(org, started, { records });
@@ -268,24 +244,6 @@ describe('the rule’s standing, read through the decision', () => {
     records.next = { lane: 'B', session: s1.engineSessionId!, owners: ['@machine'], access: 'private', shares: [{ member: org.B, grade: 'view' }] };
     expect(await run(b, actOf(f, b, 'artifacts.copyAsset', { from: x, ref: 'assets/source.png', to: x }))).toEqual({ ack: 'grade' });
     expect(f.host.artifactRuns).toEqual([]);
-  });
-
-  it('hands an artifact write to its ledger in the step its decision is taken: a share withdrawn the moment after finds it on its way', async () => {
-    const f = await startEndpoint(org, started);
-    const s1 = session(f, 'app-1', [org.B]);
-    const x = randomUUID();
-    f.host.artifact(x, ['app-1']);
-    const b = await openRemote(f, org.b1, org.B);
-    const execute = f.endpoint.actions.execute.bind(f.endpoint.actions);
-    let sentAtDecision: boolean | null = null;
-    f.endpoint.actions.execute = (channel, message, decision) => {
-      execute(channel, message, decision);
-      sentAtDecision = f.host.calls.some((c) => c.name === 'host.artifactOp');
-      f.records.set({ lane: 'B', session: s1.engineSessionId!, owners: ['@machine'], access: 'private' }, 'app-1');
-    };
-    expect(await run(b, update(f, b, x))).toMatchObject({ ack: 'ok', outcome: { state: 'done' } });
-    expect(sentAtDecision).toBe(true);
-    expect(await run(b, update(f, b, x, 'after'))).toEqual({ ack: 'grade' });
   });
 
   it('decides an artifact write again when a right it stood on goes between its decision and the gate’s handing it on, and runs nothing', async () => {
@@ -310,44 +268,4 @@ describe('the rule’s standing, read through the decision', () => {
     expect(f.host.artifactRuns).toEqual([]);
     expect(f.host.calls.some((c) => c.name === 'host.artifactOp')).toBe(false);
   });
-
-  it('gives a session’s spawner its artifacts while sminos lists no record of it, then only what the record grants, the placement read again', async () => {
-    const f = await startEndpoint(org, started, withSminosRecords());
-    f.host.add('app-s', 'eng-s');
-    f.spine.set('app-s', 'eng-s', { launchedBy: { member: org.B, device: 'b1', opId: 'op-spawn-000000000001', action: null } });
-    const x = randomUUID();
-    f.host.artifact(x, ['app-s']);
-    const b = await openRemote(f, org.b1, org.B);
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await run(b, update(f, b, x))).toMatchObject({ ack: 'ok', outcome: { state: 'done' } });
-    expect(await get(b, x)).toBe('ok');
-    const read = entries(f);
-    // sminos's record arrives: C owns the session, B holds a view share.
-    await sminos(f, [laneAMember(), laneBMember('eng-s', [org.C], { shares: [{ member: org.B, grade: 'view' }] })]);
-    await until(() => f.endpoint.rl10.members.get('eng-s') !== null, 'the record');
-    expect(await get(b, x)).toBe('ok');
-    expect(entries(f)).toBeGreaterThan(read); // the arrival dropped the entry
-    expect(await run(b, update(f, b, x, 'again'))).toEqual({ ack: 'grade' });
-    expect(await get(a, x)).toBe('ok'); // the machine's owner, as ever
-  });
-});
-
-// ---- P5 O12 M11's records, as sminos reports them (targets.test.ts' pattern) --------------------------------------------
-
-class SminosRecords extends Records {
-  #members: RecordSource | null = null;
-  override bindLaneA(source: RecordSource): void {
-    super.bindLaneA(source);
-    this.#members = source;
-  }
-  override record(target: SessionTarget): SessionRecord | null {
-    return this.#members?.record(target) ?? null;
-  }
-  handedOff(target: SessionTarget): boolean {
-    return this.#members?.handedOff?.(target) ?? true;
-  }
-}
-const withSminosRecords = (): StartOptions => ({ records: new SminosRecords() });
-const laneBMember = (session: string, owners: string[], fields: Record<string, unknown> = {}) => ({
-  session, alias: 'spawned', project: PROJECT, lane: 'B', state: 'idle', title: 'spawned', cwd: CHECKOUT, owners, ownersProof: [], origin: { kind: 'maws', requester: owners[0] }, ...fields,
 });

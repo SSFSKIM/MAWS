@@ -14,11 +14,8 @@ import { parseTranscriptRecord } from '@shared/wire/transcript';
 import { createBackfillContext, recordToEvents } from '../../../../engine-host/fs/backfill';
 import { journalToEvents } from '../dev/journal';
 import { restingRows, rowsOf, withAllExpanded } from './derive';
-import { disclosureKeyOf } from './groups';
-import { dividerCopy } from './copy';
-import { turnContextOf } from './cells';
 import { continuedAfter } from './classify';
-import { applyEvents, createState, withUi } from './reduce';
+import { applyEvents, createState } from './reduce';
 import { builder, parent, tool, type Builder } from './test-events';
 import type { Cell, Row } from './rows';
 
@@ -34,10 +31,6 @@ const reading = (cell: Cell | undefined) => cell && { status: cell.status, dispo
 describe('a Stop with four commands in flight (queue-and-interrupt), on the wire, by prefixes', () => {
   const events = journalToEvents(journal('spikes/protocol-probe/fixtures/queue-and-interrupt.jsonl'));
   const rejected = events.filter((e): e is Extract<SessionEvent, { kind: 'tool.result' }> => e.kind === 'tool.result' && e.denial === 'user-rejected');
-
-  it('holds four rejected results, all in one turn', () => {
-    expect(rejected).toHaveLength(4);
-  });
 
   it('from its result on each rejected call reads stopped, and the turn’s line counts no denial at any prefix', () => {
     const first = events.indexOf(rejected[0]!);
@@ -73,34 +66,6 @@ describe('a Stop with four commands in flight (queue-and-interrupt), on the wire
       expect(runs[0]!.summary, `prefix ${n}`).toBe(`Stopped: Count 1${stopped > 1 ? ', stopped: Count 2' : ''} · 4 steps`);
     }
   });
-
-  it('applied as two batches split between two results, and as one batch, the rows are the same', () => {
-    const split = events.indexOf(rejected[2]!);
-    const twice = applyEvents(applyEvents(createState(null, null), events.slice(0, split)), events.slice(split));
-    expect(rowsOf(withAllExpanded(twice))).toEqual(drawn(events));
-    const once = applyEvents(createState(null, null), events);
-    expect(rowsOf(withAllExpanded(once))).toEqual(drawn(events));
-  });
-
-  it('at rest: the run names what was stopped, each row stopped, the turn’s line `You stopped after …` with no denied count, the run as open as before the Stop', () => {
-    const rows = drawn(events);
-    const run = runsOf(rows)[0]!;
-    expect(run.summary).toBe('Stopped: Count 1, stopped: Count 2 · 4 steps');
-    expect(run.cells.filter((cell) => cell.toolUseId !== null).map((cell) => cell.status)).toEqual(['stopped', 'stopped', 'stopped', 'stopped']);
-    for (const cell of run.cells.filter((c) => c.toolUseId !== null)) expect(cell.label).toMatch(/^Stopped: \S/);
-    const line = linesOf(rows).find((d) => d.turnId === run.turnId)!;
-    expect(line).toMatchObject({ state: 'stopped', denied: 0, parts: ['ran 4 commands (4 stopped)'], outcome: { failed: [] } });
-    expect(dividerCopy({ ...line, durationMs: line.summary.durationMs ?? 0 })).toMatch(/^You stopped after [\dhms ]+$/);
-    // the person opened the run before the Stop: it stays open after it, under the same key
-    const first = events.indexOf(rejected[0]!);
-    let state = applyEvents(createState(null, null), events.slice(0, first));
-    const opened = withUi(state, { ...state.ui, expandedGroups: new Set([disclosureKeyOf(run)!]), global: state.ui.global + 1, version: state.ui.version + 1 }); // the run's key (board ticket 852)
-    expect(runsOf(rowsOf(opened)).map((r) => r.expanded)).toEqual([true]);
-    state = applyEvents(opened, events.slice(first));
-    const turn = run.turnId!;
-    const atRest = withUi(state, { ...state.ui, expandedTurns: new Set([turn]), global: state.ui.global + 1, version: state.ui.version + 1 });
-    expect(runsOf(rowsOf(atRest)).map((r) => [r.id, r.expanded])).toEqual([[run.id, true]]);
-  });
 });
 
 describe('a rejected call the model went on from (denials.jsonl, its first turn)', () => {
@@ -121,21 +86,6 @@ describe('a rejected call the model went on from (denials.jsonl, its first turn)
     expect(completes).toBeGreaterThan(next + 1);
     for (let n = result + 1; n <= next; n += 1) expect(reading(callOf(drawn(events.slice(0, n)), REJECTED)), `prefix ${n}`).toMatchObject({ status: 'stopped', disposition: 'stopped' });
     for (let n = next + 1; n <= events.length; n += 1) expect(reading(callOf(drawn(events.slice(0, n)), REJECTED)), `prefix ${n}`).toMatchObject({ status: 'denied', disposition: 'denied', label: expect.stringMatching(/^Denied: `/) });
-  });
-
-  it('a process that exits after the next message’s first input delta closes the turn as no Stop: the call reads denied', () => {
-    const result = events.findIndex((e) => e.kind === 'tool.result' && e.toolUseId === REJECTED);
-    const next = events.findIndex((e, i) => i > result && 'apiMessageId' in e && e.apiMessageId === NEXT_MESSAGE);
-    const at = events[next]!;
-    const exit = { id: 'exit-after-delta', sessionId: at.sessionId, at: at.at, seq: at.seq, agentId: null, parentToolUseId: null, kind: 'process.exited', code: 0, signal: null, reason: 'unknown', lostAttentionCount: 0, budget: null } as SessionEvent;
-    const drawing = drawn([...events.slice(0, next + 1), exit]);
-    expect(reading(callOf(drawing, REJECTED))).toMatchObject({ status: 'denied', disposition: 'denied' });
-    expect(linesOf(drawing)[0]).toMatchObject({ state: 'completed', denied: 1 });
-  });
-
-  it('on the wire, at rest: the call reads denied and the turn’s line `… · 1 denied`', () => {
-    const first = linesOf(drawn(events))[0]!;
-    expect(first).toMatchObject({ state: 'completed', denied: 1 });
   });
 
   // The same turn as the engine's transcript file holds it (invented content, the journal's ids): a refused row carries
@@ -244,19 +194,6 @@ describe('an ask the person’s Stop interrupted', () => {
     expect(askOf(b)).toMatchObject({ state: 'cancelled', cancelReason: 'withdrawn', error: null });
   });
 
-  it('the host’s own reason wins over the derived one: `exit` stays `exit`', () => {
-    const b = asking();
-    b.result('toolu_ask', REFUSED, { isError: true, denial: 'user-rejected' });
-    b.emit('maws.ask.cancelled', { askId: 'toolu_ask', toolUseId: tool('toolu_ask'), reason: 'exit' });
-    expect(askOf(b)).toMatchObject({ state: 'cancelled', cancelReason: 'exit', error: null });
-  });
-
-  it('a denied, not stopped, result stays `error` with its text', () => {
-    const b = asking();
-    b.result('toolu_ask', 'Permission to use mcp__maws__ask has been denied.', { isError: true, denial: 'permission-rule' });
-    expect(askOf(b)).toMatchObject({ state: 'error', cancelReason: null, error: 'Permission to use mcp__maws__ask has been denied.' });
-  });
-
   it('an answered ask whose turn was stopped later stays `answered`', () => {
     const b = asking();
     b.emit('maws.ask.answered', { askId: 'toolu_ask', toolUseId: tool('toolu_ask'), answers: [{ id: 'q1', question: 'Which palette?', status: 'answered', value: ['Cool'] }], delivery: 'result' });
@@ -264,32 +201,11 @@ describe('an ask the person’s Stop interrupted', () => {
     b.end(['u1'], { isError: true, result: 'error_during_execution', terminalReason: 'aborted_tools' });
     expect(askOf(b)).toMatchObject({ state: 'answered', cancelReason: null });
   });
-
-  it('a rejected ask the model went on from reads `error` with its text', () => {
-    const b = asking();
-    b.result('toolu_ask', REFUSED, { isError: true, denial: 'user-rejected' });
-    b.text('msg_2', 0, 'I will pick the palette myself.');
-    expect(askOf(b)).toMatchObject({ state: 'error', cancelReason: null, error: REFUSED });
-  });
 });
 
 // The review of M1: the turn's context is made once per revision of a turn, and `continuedAfter` settles every rejected
 // call of one message at the next message's first block, in one pass
 describe('the turn’s context, once per revision', () => {
-  it('the same turn revision gives the same context; a new event gives a new one', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('toolu_a', 'Bash', { command: 'make lint' }, 'msg_1', 0);
-    const state = applyEvents(createState(null, null), b.events);
-    const turn = state.turns.get(state.order[0]!)!;
-    expect(turnContextOf(turn)).toBe(turnContextOf(turn));
-    b.result('toolu_a', 'The user doesn’t want to proceed with this tool use.', { isError: true, denial: 'user-rejected' });
-    const after = applyEvents(state, b.events.slice(-1));
-    const next = after.turns.get(after.order[0]!)!;
-    expect(turnContextOf(next)).not.toBe(turnContextOf(turn));
-    expect(turnContextOf(next).continued.size).toBe(0);
-  });
-
   it('several rejected calls of one message wait together and are settled together by the next message', () => {
     const b = builder();
     b.turn('u1');

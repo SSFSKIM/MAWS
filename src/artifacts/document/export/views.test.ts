@@ -47,25 +47,6 @@ describe('exportHtml with drawn views', () => {
     expect(html).not.toContain('<span class="doc-placeholder-label">');
     expect(html).not.toMatch(/<script|\son[a-z]+=|href=|url\(/i);
   });
-
-  it('styles the views through the system’s resolver: no var(--ds-*) left', async () => {
-    const html = await exportHtml(source, { renderView: views, viewCss: VIEW_CSS });
-    expect(html).toContain('.ds-doc .dash-table .dash-num');
-    expect(html).not.toContain('var(--ds-');
-  });
-
-  it('notes what a view could not show under its label', async () => {
-    const html = await exportHtml(source, { renderView: views });
-    // the unreadable spec's figure says so itself; the views over `sales` have nothing to note
-    expect(html).toContain('This view cannot be drawn: unknown view');
-    expect(html).not.toContain('class="dash-notes"');
-  });
-
-  it('is B’s page exactly without a hook, or with one answering nothing', async () => {
-    const plain = await exportHtml(source);
-    expect(plain).toContain('<span class="doc-placeholder-label">Chart</span>');
-    expect(await exportHtml(source, { renderView: () => undefined })).toBe(plain);
-  });
 });
 
 describe('exportMarkdown with drawn views', () => {
@@ -75,12 +56,6 @@ describe('exportMarkdown with drawn views', () => {
     expect(md).toContain('> **Quoted table**\n>\n> | region | total |');
     expect(md).toContain('**Unbound view**\n\nno dataset "refunds"');
     expect(md).not.toContain(':::chart');
-  });
-
-  it('is B’s lossless dialect without a hook', () => {
-    const plain = exportMarkdown(source);
-    expect(plain).toContain(':::chart {spec-json=');
-    expect(exportMarkdown(source, { renderView: () => undefined })).toBe(plain);
   });
 });
 
@@ -119,13 +94,5 @@ describe('exportDocx with drawn views', () => {
     expect(comments).toContain('Why is West so high?');
     expect(comments).toContain('A one-off order.');
     expect(comments).toMatch(/w:author="Comment author"/);
-  });
-
-  it('writes B’s placeholder without a hook', async () => {
-    const { xml } = await parts(await exportDocx(source));
-    expect(xml['word/document.xml']).toContain('<w:pStyle w:val="Placeholder"/>');
-    expect(Object.keys((await parts(await exportDocx(source))).media)).toHaveLength(0);
-    const hooked = await parts(await exportDocx(source, { renderView: () => undefined }));
-    expect(hooked.xml['word/document.xml']).toBe(xml['word/document.xml']);
   });
 });

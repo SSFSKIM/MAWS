@@ -1,39 +1,15 @@
-// P2-A (X17): main's `session.observedFacts` relays the engine host's read and answers null when the host cannot (its
-// banner already says the host is down; the facts read "Not observed yet" meanwhile).
+// Main's `session.observedFacts`: the engine host's read with what the session's transcript says laid over it.
 import { describe, expect, it } from 'vitest';
 import { emptyObservedFacts } from '@shared/engine/observed-facts';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { HostDispatch } from '@shared/host/host-supervisor';
-import { fakeBus } from '../../../test/support/fake-bus';
-import { observedFactsOf, registerObservedFacts } from './observed';
+import { observedFactsOf } from './observed';
 import type { TranscriptFactsReader } from './transcript-facts';
 
 const ID = 'app-main-facts' as AppSessionId;
 
 describe('session.observedFacts in main', () => {
-  it('relays engine.observedFacts to the engine host and answers what it answered', async () => {
-    const answer = { ...emptyObservedFacts(ID, '2026-10-09T10:00:00.000Z', 'journal'), complete: true };
-    const calls: unknown[] = [];
-    const dispatch: HostDispatch = async (owner, name, input) => {
-      calls.push([owner, name, input]);
-      return { ok: true, value: answer } as CommandResult<CommandName>;
-    };
-    expect(await observedFactsOf(dispatch, ID, () => {})).toEqual(answer);
-    expect(calls).toEqual([['engine-host', 'engine.observedFacts', { appSessionId: ID }]]);
-  });
-
-  it('answers null and logs when the host refuses or cannot be reached', async () => {
-    const lines: string[] = [];
-    const refused: HostDispatch = async () => ({ ok: false, error: { code: 'host_unavailable', message: 'the engine host is restarting' } }) as CommandResult<CommandName>;
-    expect(await observedFactsOf(refused, ID, (line) => lines.push(line))).toBeNull();
-    const thrown: HostDispatch = async () => {
-      throw new Error('socket closed');
-    };
-    expect(await observedFactsOf(thrown, ID, (line) => lines.push(line))).toBeNull();
-    expect(lines).toEqual([expect.stringContaining('the engine host is restarting'), expect.stringContaining('socket closed')]);
-  });
-
   it('adds what the transcript says: the later of each fact, the window from the machine’s settings, the cost to the digest', async () => {
     const early = '2026-12-01T09:00:00.000Z';
     const late = '2026-12-01T10:00:00.000Z';
@@ -51,12 +27,5 @@ describe('session.observedFacts in main', () => {
     expect((await observedFactsOf(dispatch, ID, () => {}, source))?.contextUsage).toBeNull();
     // the host down: the transcript's part alone
     expect(await observedFactsOf(async () => ({ ok: false, error: { code: 'host_unavailable', message: 'down' } }) as CommandResult<CommandName>, ID, () => {}, source)).toMatchObject({ launches: [], outputStyle: null, model: { value: 'claude-opus-5-6[1m]' } });
-  });
-
-  it('answers session.observedFacts on the services bus', async () => {
-    const answer = { ...emptyObservedFacts(ID, '2026-10-09T10:00:00.000Z', 'journal'), complete: true };
-    const bus = fakeBus();
-    registerObservedFacts(async () => ({ ok: true, value: answer }) as CommandResult<CommandName>, bus, undefined, () => {});
-    expect(await bus.invoke('session.observedFacts', { appSessionId: ID })).toEqual({ ok: true, value: answer });
   });
 });

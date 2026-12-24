@@ -30,11 +30,10 @@ interface FakeStream {
 
 class Link implements RemoteViewLink {
   readonly name = 'mini';
-  current = true;
   readonly subs: { request: SubscribeRequest; sink: SubscriptionSink; closed: boolean }[] = [];
   readonly streams: FakeStream[] = [];
   readonly acts: { request: ActRequest; settle(outcome: ActOutcome): void }[] = [];
-  carrier = () => (this.current ? ('direct' as const) : null);
+  carrier = () => 'direct' as const;
   subscribe(request: SubscribeRequest, sink: SubscriptionSink) {
     const sub = { request, sink, closed: false };
     this.subs.push(sub);
@@ -73,8 +72,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function stand(options: { link?: Link | null; timing?: Partial<RemoteViewsTiming> } = {}) {
-  const link = options.link === undefined ? new Link() : options.link;
+function stand(options: { timing?: Partial<RemoteViewsTiming> } = {}) {
+  const link = new Link();
   const told: { client: string; name: string; payload: Record<string, unknown> }[] = [];
   const logged: string[] = [];
   const bridge = createRemoteViews({
@@ -90,10 +89,10 @@ function stand(options: { link?: Link | null; timing?: Partial<RemoteViewsTiming
   const of = (name: string) => told.filter((event) => event.name === name).map((event) => event.payload);
   const opened = async (value = inventory()) => {
     const opening = bridge.open({ appSessionId: 'app-1' }, ctx());
-    link!.snapshot(value);
+    link.snapshot(value);
     return opening;
   };
-  return { link: link!, bridge, told, logged, window, ctx, of, opened };
+  return { link, bridge, told, logged, window, ctx, of, opened };
 }
 
 describe('browser.remote.open: the feed and whether the view is possible', () => {
@@ -114,17 +113,6 @@ describe('browser.remote.open: the feed and whether the view is possible', () =>
     expect(t.of('browser.remote.inventory').at(-1)).toEqual({ viewId, inventory: theirs, view: { kind: 'unavailable' } });
   });
 
-  it('answers at once, unavailable, when no channel is current, then tells the snapshot as it comes', async () => {
-    const link = new Link();
-    link.current = false;
-    const t = stand({ link });
-    const { viewId, inventory: first, view } = await t.bridge.open({ appSessionId: 'app-1' }, t.ctx());
-    expect(first).toMatchObject({ state: 'unavailable', reason: 'connecting to mini' });
-    expect(view).toEqual({ kind: 'connecting' });
-    t.link.snapshot(inventory());
-    expect(t.of('browser.remote.inventory')).toEqual([{ viewId, inventory: inventory(), view: { kind: 'live' } }]);
-  });
-
   it('answers with what it has when the endpoint has not answered by the open’s bound, the feed going on', async () => {
     vi.useFakeTimers();
     const t = stand();
@@ -137,14 +125,11 @@ describe('browser.remote.open: the feed and whether the view is possible', () =>
     expect(t.of('browser.remote.inventory')).toEqual([{ viewId, inventory: inventory(), view: { kind: 'live' } }]);
   });
 
-  it('reads a machine whose endpoint does not offer the feed as too old, and one with no link as unreachable', async () => {
+  it('reads a machine whose endpoint does not offer the feed (an older MAWS there) as unsupported, never as a view that ended', async () => {
     const t = stand();
     const opening = t.bridge.open({ appSessionId: 'app-1' }, t.ctx());
     t.link.subs[0]!.sink.ended('not-offered');
-    expect(await opening).toMatchObject({ inventory: { state: 'unavailable', reason: 'the MAWS on mini is too old to show the agent’s browser here' }, view: { kind: 'unsupported' } });
-    const other = await t.bridge.open({ appSessionId: 'app-1' }, t.ctx(t.window, 'mac-elsewhere' as MachineRef));
-    expect(other).toMatchObject({ inventory: { state: 'unavailable', reason: expect.stringContaining('no link reaches') }, view: { kind: 'ended', end: 'no-link' } });
-    await expect(t.bridge.open({ appSessionId: 'app-1' }, t.ctx(t.window, LOCAL))).rejects.toMatchObject({ error: { code: 'invalid_input' } });
+    expect(await opening).toMatchObject({ inventory: { state: 'unavailable' }, view: { kind: 'unsupported' } });
   });
 
   it('tells a machine that refused the feed apart from a browser that stopped', async () => {

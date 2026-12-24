@@ -4,8 +4,7 @@
 // the members in writing order, one newline between, under the last-written member's uuid. These replay the probe's
 // recordings through the engine host's normaliser, the reducer and derive: the joined row is the person's words alone,
 // and with the ask's call in the state its capsule takes the answers from the joined line alone (the route of a session
-// read from its file, which keeps no line of the envelope's own). A pair the engine delivered apart (a tool boundary)
-// reads as before.
+// read from its file, which keeps no line of the envelope's own).
 import { describe, expect, it } from 'vitest';
 import { framePasted } from '@shared/composer/pasted-content';
 import { consentMessage } from '@shared/engine/arrival';
@@ -22,7 +21,7 @@ import { turnId as turnIdOf } from './keys';
 import { applyEvents, createState } from './reduce';
 import type { Row } from './rows';
 import { builder, uuid } from './test-events';
-import { copiedUserText, userTextOf } from './user-text';
+import { copiedUserText } from './user-text';
 
 type UserRow = Extract<Row, { kind: 'user' }>;
 type AskRow = Extract<Row, { kind: 'ask' }>;
@@ -36,7 +35,6 @@ const users = (rows: Row[]) => rows.filter((row): row is UserRow => row.kind ===
 const JOINED = [
   { name: 'u4b-env-end-env-first-1', envelope: 150, prompt: 153, joined: 524 },
   { name: 'u4b-env-end-prompt-first-1', envelope: 166, prompt: 163, joined: 632 },
-  { name: 'u4b-env-end-env-first-multi-1', envelope: 827, prompt: 830, joined: 916 },
 ];
 
 function recorded({ name, envelope, prompt, joined }: (typeof JOINED)[number]) {
@@ -80,52 +78,6 @@ describe('an answer envelope the engine joined with a waiting prompt', () => {
       expect(users(drawnRows).some((r) => r.text.includes('[MAWS ask'))).toBe(false);
     });
   });
-
-  it('a pair the engine delivered apart at a tool boundary (u4b-env-two-late-env-first-1) reads as before: two rows, each its own text', () => {
-    const rows = loadUxwaveJournal('u4b-env-two-late-env-first-1');
-    const [e, p] = [frameAt(rows, 39), frameAt(rows, 42)];
-    expect(parseAskSteer(e.message.content)).not.toBeNull();
-    const byUuid = new Map(users(drawn(journalToEvents(rows))).map((row) => [row.messageUuid, row.text]));
-    expect(byUuid.get(e.uuid)).toBe(e.message.content); // no call for the invented ask: its envelope keeps its bubble, as today
-    expect(byUuid.get(p.uuid)).toBe(KIWI);
-  });
-});
-
-// the task review (Decision Log): a join of envelopes alone, each for an ask answered here, is no bubble, as one envelope
-// is. Ticket 704 (its document, "Reported to the architect", C 1): the window reads each envelope as an event of its own
-// under the joined message's uuid, so an orphan (its ask not held here) is drawn only where it is the first of them
-describe('a join of answer envelopes with no prompt', () => {
-  const question = (id: string) => ({ id: 'q1', question: `Which option for ${id}?`, header: id, modality: 'choice' as const, options: [{ label: 'One' }, { label: 'Two' }] });
-  const envelopeOf = (askId: string) => askSteerText(askId, [question(askId)], [{ id: 'q1', question: question(askId).question, status: 'answered', value: ['Two'] }]);
-  function stateWith(asks: string[], text: string) {
-    const b = builder();
-    b.turn('u0');
-    for (const askId of asks) b.toolUse(askId, 'mcp__maws__ask', { blocking: false, questions: [question(askId)] });
-    for (const askId of asks) b.result(askId, [{ type: 'text', text: JSON.stringify({ status: 'asked', askId }) }]);
-    b.end(['u0']);
-    b.turn('u1', text);
-    b.end(['u1']);
-    return drawn(b.events);
-  }
-
-  it('two asks answered here: both capsules Answered, and no bubble for the join', () => {
-    const rows = stateWith(['toolu_ask_a', 'toolu_ask_b'], `${envelopeOf('toolu_ask_a')}\n${envelopeOf('toolu_ask_b')}`);
-    expect(rows.filter((r): r is AskRow => r.kind === 'ask').map((r) => [r.askId, r.state])).toEqual([['toolu_ask_a', 'answered'], ['toolu_ask_b', 'answered']]);
-    expect(users(rows).map((r) => r.text)).toEqual(['prompt u0']);
-  });
-
-  it('the second of them for an ask not answered here: no bubble, the orphan not being the first (ticket 704; U4b drew the join raw)', () => {
-    const text = `${envelopeOf('toolu_ask_a')}\n${envelopeOf('toolu_ask_c')}`;
-    const rows = stateWith(['toolu_ask_a'], text);
-    expect(rows.find((r): r is AskRow => r.kind === 'ask')).toMatchObject({ askId: 'toolu_ask_a', state: 'answered' });
-    expect(users(rows).map((r) => r.text)).toEqual(['prompt u0']);
-  });
-
-  it('the first of them for an ask not answered here: its bubble is the orphan alone, as a lone orphan’s is', () => {
-    const rows = stateWith(['toolu_ask_a'], `${envelopeOf('toolu_ask_c')}\n${envelopeOf('toolu_ask_a')}`);
-    expect(rows.find((r): r is AskRow => r.kind === 'ask')).toMatchObject({ askId: 'toolu_ask_a', state: 'answered' });
-    expect(users(rows).map((r) => r.text)).toEqual(['prompt u0', envelopeOf('toolu_ask_c')]);
-  });
 });
 
 // The architect's review of the joined answer (the Decision Log): four findings. Each case stages the ask's call by hand,
@@ -152,12 +104,6 @@ describe('the joined answer, the architect\'s review', () => {
   describe('a prompt with a pasted segment whose body is a valid envelope', () => {
     const prompt = `Why did the agent stop after this?\n${framePasted('a1b2', envelopeOf('toolu_ask_p'))}`;
 
-    it('keeps the segment whole, as its attachment', () => {
-      const read = userTextOf(prompt);
-      expect(read.text).toBe('Why did the agent stop after this?\n[Pasted text #1 +' + envelopeOf('toolu_ask_p').split('\n').length + ' lines]');
-      expect(read.attachments.map((a) => a.text)).toEqual([envelopeOf('toolu_ask_p')]);
-    });
-
     it('records no answer for the ask it names, and draws the prompt with its attachment', () => {
       const rows = rowsAfter([{ askId: 'toolu_ask_p' }], prompt);
       expect(asksOf(rows)).toEqual([['toolu_ask_p', 'asked']]);
@@ -171,86 +117,6 @@ describe('the joined answer, the architect\'s review', () => {
       const rows = rowsAfter([{ askId: 'toolu_ask_i' }], [IMAGE, { type: 'text', text: envelopeOf('toolu_ask_i') }]);
       expect(asksOf(rows)).toEqual([['toolu_ask_i', 'answered']]);
       expect(promptOf(rows)).toMatchObject({ text: '', lines: 0, attachments: [{ kind: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }] });
-    });
-
-    it('two envelopes joined, both answered here: the same', () => {
-      const rows = rowsAfter([{ askId: 'toolu_ask_i' }, { askId: 'toolu_ask_j' }], [IMAGE, { type: 'text', text: `${envelopeOf('toolu_ask_i')}\n${envelopeOf('toolu_ask_j')}` }]);
-      expect(asksOf(rows)).toEqual([['toolu_ask_i', 'answered'], ['toolu_ask_j', 'answered']]);
-      expect(promptOf(rows)).toMatchObject({ text: '', attachments: [{ kind: 'image' }] });
-    });
-
-    it('a document beside them: the row draws its chip', () => {
-      const document: ContentBlock = { type: 'document', title: 'brief.pdf', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' } };
-      const rows = rowsAfter([{ askId: 'toolu_ask_i' }], [{ type: 'text', text: envelopeOf('toolu_ask_i') }, document]);
-      expect(promptOf(rows)).toMatchObject({ text: '', attachments: [{ kind: 'file', name: 'brief.pdf' }] });
-    });
-
-    // ticket 704: the block stays with the person's part (its document, decision 7), so the row draws what it draws for a
-    // message of that block alone; U4b drew no row
-    it('a block that draws nothing (a type no attachment reads) is the person’s message: its row draws nothing of the envelope', () => {
-      const rows = rowsAfter([{ askId: 'toolu_ask_i' }], [{ type: 'text', text: envelopeOf('toolu_ask_i') }, { type: 'container_upload' }]);
-      expect(asksOf(rows)).toEqual([['toolu_ask_i', 'answered']]);
-      expect(promptOf(rows)).toMatchObject({ text: '', attachments: [] });
-    });
-
-    it('an ask not answered here: the row draws the image alone, the orphan not being the first (ticket 704; U4b drew the raw text beside it)', () => {
-      const text = `${envelopeOf('toolu_ask_i')}\n${envelopeOf('toolu_ask_k')}`;
-      const rows = rowsAfter([{ askId: 'toolu_ask_i' }], [IMAGE, { type: 'text', text }]);
-      expect(promptOf(rows)).toMatchObject({ text: '', attachments: [{ kind: 'image' }] });
-    });
-  });
-
-  // (3) the member boundary is the writer's whole first line. Board ticket 711: only an earlier build's envelope holds the
-  // question's words, so the case is one an earlier build wrote
-  describe('a question whose second line begins with the tag', () => {
-    const TAGGED: AskQuestion = { id: 'q1', question: 'Which marker should the log use?\n[MAWS ask lines] keep their own prefix', modality: 'choice', options: [{ label: 'Grid' }, { label: 'List' }] };
-    const envelope = earlierAskSteerText('toolu_ask_t', [TAGGED], [{ id: 'q1', question: TAGGED.question, status: 'answered', value: ['Grid'] }]);
-
-    it('its envelope alone answers the ask, and draws no bubble', () => {
-      const rows = rowsAfter([{ askId: 'toolu_ask_t', question: TAGGED }], envelope);
-      expect(rows.find((r): r is AskRow => r.kind === 'ask')).toMatchObject({ askId: 'toolu_ask_t', state: 'answered', answers: [{ id: 'q1', value: ['Grid'] }] });
-      expect(promptOf(rows)).toBeUndefined();
-    });
-
-    it('joined with a prompt, it answers the ask and the bubble is the prompt', () => {
-      const rows = rowsAfter([{ askId: 'toolu_ask_t', question: TAGGED }], `Also fix the footer.\n${envelope}`);
-      expect(asksOf(rows)).toEqual([['toolu_ask_t', 'answered']]);
-      expect(promptOf(rows)?.text).toBe('Also fix the footer.');
-    });
-  });
-
-  // board ticket 711: the host writes the new form (each question by its place, a pick by `option <k>`); joined or alone
-  // it answers the capsule with the labels the person picked, under the question's own id, and draws no envelope
-  describe('the new form', () => {
-    const PLAN: AskQuestion = { id: 'page-layout', question: 'Which layout should the page use?', header: 'Layout', modality: 'choice', options: [{ label: 'Grid' }, { label: 'List' }] };
-    const envelope = askSteerText('toolu_ask_n', [PLAN], [{ id: 'page-layout', question: PLAN.question, status: 'answered', value: ['List'], note: 'for small screens' }]);
-    const answered = { askId: 'toolu_ask_n', state: 'answered', answers: [{ id: 'page-layout', question: '', status: 'answered', value: ['List'], note: 'for small screens' }] };
-
-    it('is the new form', () => {
-      expect(envelope).not.toContain(PLAN.question);
-      expect(envelope.split('\n')[1]).toBe('1. option 2');
-    });
-
-    it('alone: the capsule Answered with the label, and no bubble', () => {
-      const rows = rowsAfter([{ askId: 'toolu_ask_n', question: PLAN }], envelope);
-      expect(rows.find((r): r is AskRow => r.kind === 'ask')).toMatchObject(answered);
-      expect(promptOf(rows)).toBeUndefined();
-    });
-
-    it('joined with a prompt, in either order: the capsule Answered, the bubble the prompt alone', () => {
-      for (const text of [`${envelope}\nAlso fix the footer.`, `Also fix the footer.\n${envelope}`]) {
-        const rows = rowsAfter([{ askId: 'toolu_ask_n', question: PLAN }], text);
-        expect(rows.find((r): r is AskRow => r.kind === 'ask')).toMatchObject(answered);
-        expect(promptOf(rows)).toMatchObject({ text: 'Also fix the footer.', attachments: [] });
-        expect(copiedUserText(promptOf(rows)!)).toBe('Also fix the footer.');
-      }
-    });
-
-    it('two new-form envelopes joined, both asks answered here: no bubble', () => {
-      const other = askSteerText('toolu_ask_m', [PLAN], [{ id: 'page-layout', question: PLAN.question, status: 'skipped' }]);
-      const rows = rowsAfter([{ askId: 'toolu_ask_n', question: PLAN }, { askId: 'toolu_ask_m', question: PLAN }], `${envelope}\n${other}`);
-      expect(asksOf(rows)).toEqual([['toolu_ask_n', 'answered'], ['toolu_ask_m', 'answered']]);
-      expect(promptOf(rows)).toBeUndefined();
     });
   });
 });

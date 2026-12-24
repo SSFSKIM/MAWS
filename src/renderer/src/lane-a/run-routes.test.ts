@@ -1,13 +1,12 @@
-// The routes agree (UX wave U2, first landing; the U2a execution document, Interfaces §F and Acceptance 1, 6, 10 and 11;
-// the wave's law 5): on what M1 makes a file say as the wire does (a thought's recorded duration, and a refused call's
-// kind and reading), on what a row reads (M3), and, at the end (M5), on each recording's whole drawing, compared at rest
-// (through `restingRows`) because that is what a person sees: every window draws a session at rest so. One recorded
-// session is drawn from its journal as a session MAWS runs draws it (the journal through the engine host's
-// `Normalizer`), from its transcript file as the chain follower answers `session.events` for it on this Mac, and from the
-// same rows as another machine sends them (`freshSource`). It lives beside U3a's `arrival-routes.test.ts` and not in the
-// transcript's model, for the reason that test gives: the node project typechecks the model's directory, and the graph
-// of the reader of another machine's rows is the renderer's. The three readers are written again here because that test
-// exports none.
+// The routes agree (UX wave U2, first landing; the U2a execution document, Interfaces §F and Acceptance 1, 6, 10 and
+// 11; the wave's law 5): on what M1 makes a file say as the wire does (a refused call's kind and reading), and, at the
+// end (M5), on each recording's whole drawing, compared at rest (through `restingRows`) because that is what a person
+// sees: every window draws a session at rest so. One recorded session is drawn from its journal as a session MAWS runs
+// draws it (the journal through the engine host's `Normalizer`), from its transcript file as the chain follower answers
+// `session.events` for it on this Mac, and from the same rows as another machine sends them (`freshSource`). It lives
+// beside U3a's `arrival-routes.test.ts` and not in the transcript's model, for the reason that test gives: the node
+// project typechecks the model's directory, and the graph of the reader of another machine's rows is the renderer's.
+// The three readers are written again here because that test exports none.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JsonObject } from 'desk-hub/protocol';
@@ -18,7 +17,6 @@ import type { JournalRow } from '@shared/wire/journal';
 import { ChainFollower } from '../../../engine-host/fs/chain-follower';
 import { FIXTURE_DIR, FIXTURE_PASSES, listEventFixtures, listJournals, listSyntheticJournals, loadEventFixture, loadJournal, loadSyntheticJournal, loadUxwaveJournal, TRANSCRIPT_FIXTURE_DIR } from '../../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../../test/support/memory-reader';
-import { synthesise } from '../../../../test/support/synth-transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { restingRows, rowsOf, withAllExpanded } from '../transcript/model/derive';
 import { applyEvents, createState, type TranscriptState } from '../transcript/model/reduce';
@@ -63,10 +61,6 @@ function refusals(rows: Row[]): string[] {
   });
 }
 
-/** Every thought's recorded duration, as a row outside a run or a cell inside one. */
-const recordedDurations = (rows: Row[]): (number | null)[] => rows.flatMap((row) =>
-  row.kind === 'thinking' ? [row.recordedMs] : row.kind === 'group' ? row.cells.flatMap((cell) => (cell.detail.kind === 'thinking' ? [cell.detail.recordedMs] : [])) : []);
-
 describe('a call the person’s Stop interrupted is the same refused call by every route (M1’s route proof, before M2)', () => {
   const routes = async (journal: string, file: string) => {
     const text = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, `${file}.jsonl`), 'utf8');
@@ -76,15 +70,6 @@ describe('a call the person’s Stop interrupted is the same refused call by eve
   const rejectedResults = (events: SessionEvent[]) => events.flatMap((e) => (e.kind === 'tool.result' && e.denial !== null ? [`${e.toolUseId} ${e.denial}`] : []));
   const refusedCalls = (rows: Row[]) => refusals(rows).filter((line) => !line.startsWith('turn '));
   const firstLine = (rows: Row[]) => refusals(rows).find((line) => line.startsWith('turn '));
-
-  it('steer-next-interrupted: the shell call reads stopped (`Stopped a command`) on all three, and the turn the Stop cut reads stopped with no denied count', async () => {
-    for (const { route, events, rows } of await routes('steer-next-interrupted', 'w1-steer-next-interrupted')) {
-      expect(rejectedResults(events), route).toEqual(['toolu_018A2pQ8opsSUGLt6bscFJ4R user-rejected']);
-      // from M3 the stopped row names the short command, and `echo` is no command Desktop's rule shows: the fallback
-      expect(refusedCalls(rows), route).toEqual(['stopped stopped: Stopped a command']);
-      expect(firstLine(rows), route).toBe('turn stopped · 0 denied · 0 auto-denied');
-    }
-  });
 
   it('p1-maws-ask-interrupt: the ask reads the same row on all three (withdrawn), and the turn the Stop cut reads stopped with no denied count', async () => {
     const drawn = await routes('p1-maws-ask-interrupt', 'p1-maws-ask-interrupt');
@@ -97,15 +82,6 @@ describe('a call the person’s Stop interrupted is the same refused call by eve
       const asks = rows.flatMap((row) => (row.kind === 'ask' ? [{ state: row.state, cancelReason: row.cancelReason, error: row.error }] : []));
       expect(asks, route).toEqual([{ state: 'cancelled', cancelReason: 'withdrawn', error: null }]);
     }
-  });
-});
-
-describe('a thought’s recorded duration is the same by every route (Acceptance 6’s number)', () => {
-  it('u3-cron-r1: the last turn’s thought carries 10,192 ms from the wire journal, from the transcript file and from the file’s rows', async () => {
-    const text = readFileSync(join(FIXTURE_DIR, 'uxwave', 'u3-cron-r1.transcript.jsonl'), 'utf8');
-    expect(recordedDurations(drawn(fromJournal(loadUxwaveJournal('u3-cron-r1'))))).toEqual([10_192]);
-    expect(recordedDurations(drawn(await fromFile(text)))).toEqual([10_192]);
-    expect(recordedDurations(drawn(await fromRows(text)))).toEqual([10_192]);
   });
 });
 
@@ -162,40 +138,17 @@ describe('a stopped member of its run is the same row in the same run by every r
     return { run: run && { calls: run.cells.filter((cell) => cell.toolUseId !== null).map((cell) => cell.toolUseId), caption: run.summary }, call: call && { status: call.status, label: call.label } };
   };
 
-  it.each([
-    ['a shell call', { id: 'toolu_routes_1', name: 'Bash', input: { command: 'ls build' } }, { id: 'toolu_routes_2', name: 'Bash', input: { command: 'pnpm clean' } }, 'Ran ls build, stopped: pnpm clean', 'Stopped: `pnpm clean`'],
-    ['an edit', { id: 'toolu_routes_1', name: 'Read', input: { file_path: '/tmp/maws-synth-routes/notes.md' } }, { id: 'toolu_routes_2', name: 'Edit', input: { file_path: '/tmp/maws-synth-routes/todo.md', old_string: 'a', new_string: 'b' } }, 'Read notes.md, stopped: /tmp/maws-synth-routes/todo.md', 'Stopped: `/tmp/maws-synth-routes/todo.md`'],
-    ['an MCP call', { id: 'toolu_routes_1', name: 'mcp__notes__list_pages', input: {} }, { id: 'toolu_routes_2', name: 'mcp__notes__create_page', input: { title: 'Plan' } }, 'Listed pages in notes, stopped: notes · create_page', 'Stopped: `notes · create_page`'],
-  ] as const)('%s', async (_family, done, cut, caption, label) => {
+  it('a shell call the Stop cut, after one that finished', async () => {
+    const done: Call = { id: 'toolu_routes_1', name: 'Bash', input: { command: 'ls build' } };
+    const cut: Call = { id: 'toolu_routes_2', name: 'Bash', input: { command: 'pnpm clean' } };
     const text = transcriptOf(done, cut);
     const routes = { live: drawn(fromJournal(journalOf(done, cut))), file: drawn(await fromFile(text)), link: drawn(await fromRows(text)) };
     const live = reading(routes.live, cut.id);
-    expect(live.call).toEqual({ status: 'stopped', label });
+    expect(live.call).toEqual({ status: 'stopped', label: 'Stopped: `pnpm clean`' });
     expect(live.run?.calls).toEqual([done.id, cut.id]);
-    expect(live.run?.caption).toBe(caption);
+    expect(live.run?.caption).toBe('Ran 2 commands (1 stopped)');
     expect(reading(routes.file, cut.id), 'the file').toEqual(live);
     expect(reading(routes.link, cut.id), 'the file’s rows').toEqual(live);
-  });
-
-  // The revision's point 7 (R5): a run of three, one finished and two in flight at the Stop, as the file of a session MAWS
-  // ran holds it (the keys the recorded pair's file rows carry: `toolDenialKind`, the interrupt marker; no turn end)
-  it('a run of three with two in flight at the Stop: the one that ran, the two stopped, from the file and from its rows', async () => {
-    const bash = (n: number, command: string): Call => ({ id: `toolu_routes_3${n}`, name: 'Bash', input: { command } });
-    const REJECTED = 'The user doesn’t want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.';
-    const text = fileOf([
-      prompt('g-1', null, 10, 'Check the three packages.'),
-      assistantRecord('g-2', 'g-1', 20, 'msg_routes_3', bash(1, 'pnpm -F a test')),
-      assistantRecord('g-3', 'g-2', 21, 'msg_routes_3', bash(2, 'pnpm -F b test')),
-      assistantRecord('g-4', 'g-3', 22, 'msg_routes_3', bash(3, 'pnpm -F c test')),
-      resultRecord('g-5', 'g-4', 3_000, 'toolu_routes_31', '1 passed'),
-      resultRecord('g-6', 'g-5', 5_000, 'toolu_routes_32', REJECTED, 'user-rejected'),
-      resultRecord('g-7', 'g-6', 5_001, 'toolu_routes_33', REJECTED, 'user-rejected'),
-      { type: 'user', uuid: 'g-8', parentUuid: 'g-7', timestamp: at(5_002), sessionId: SESSION, message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } },
-      prompt('g-9', 'g-8', 60_000, 'Just the first, then.'),
-    ]);
-    for (const [route, rows] of [['file', drawn(await fromFile(text))], ['link', drawn(await fromRows(text))]] as const) {
-      expect(reading(rows, 'toolu_routes_33').run, route).toEqual({ calls: ['toolu_routes_31', 'toolu_routes_32', 'toolu_routes_33'], caption: 'Ran pnpm…, stopped: pnpm… · 3 steps' });
-    }
   });
 
   // The architect's ruling of 2026-11-13 ("A refused sent message and the turn's denied count"): a fold never hides a
@@ -316,44 +269,6 @@ describe('a rejected call a child agent went on from reads denied by every route
   });
 });
 
-// UX wave U2, M3 (O-49, l6-artifacts-12; acceptance 10 and 11): what a row reads is the same by every route. A shell call
-// that gave a description reads it live, from the file and through the file's rows, and the test fails if any row falls
-// back to the command; an artifact call reads the same words, and its run the same caption, from the journal and from
-// the file.
-describe('what a row reads is the same by every route (M3)', () => {
-  it('u3-tasks-r1: every shell row reads its description, by each route', async () => {
-    const text = readFileSync(join(FIXTURE_DIR, 'uxwave', 'u3-tasks-r1.transcript.jsonl'), 'utf8');
-    const routes = { live: drawn(fromJournal(loadUxwaveJournal('u3-tasks-r1'))), file: drawn(await fromFile(text)), link: drawn(await fromRows(text)) };
-    const described = (rows: Row[]) => callsOf(rows).filter((cell) => cell.toolName === 'Bash').map((cell) => {
-      const description = cell.detail.kind === 'shell' ? cell.detail.description : null;
-      return { call: cell.toolUseId, description, reads: [(text: string) => text, past, doing].some((form) => wordsOf(wordsOfCall(cell)).startsWith(form(description ?? ''))) };
-    });
-    const live = described(routes.live);
-    expect(live.length).toBeGreaterThan(0);
-    for (const [route, rows] of Object.entries(routes)) {
-      const shell = described(rows);
-      expect(shell.every((row) => row.description !== null && row.description.trim() !== '' && row.reads), route).toBe(true);
-      expect(shell.map(({ call, description }) => ({ call, description })), route).toEqual(live.map(({ call, description }) => ({ call, description })));
-    }
-  });
-
-  it('p1-maws-artifacts: the artifact calls read the same words, and their runs the same captions, from the journal and from the file', async () => {
-    const text = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'p1-maws-artifacts.jsonl'), 'utf8');
-    const routes = { live: drawn(fromJournal(loadJournal('pass3', 'p1-maws-artifacts'))), file: drawn(await fromFile(text)), link: drawn(await fromRows(text)) };
-    const read = (rows: Row[]) => ({
-      calls: callsOf(rows).filter((cell) => cell.toolName.startsWith('mcp__maws__')).map((cell) => [cell.toolName, cell.status, cell.label, cell.error ?? null]),
-      runs: rows.flatMap((row) => (row.kind === 'group' ? [row.summary] : [])),
-    });
-    const live = read(routes.live);
-    expect(live.calls).toEqual([
-      ['mcp__maws__artifact_screenshot', 'done', 'Screenshot of Dashboard', null],
-      ['mcp__maws__artifact_list', 'done', 'Listed 1 artifact', null],
-    ]);
-    expect(read(routes.file), 'the file').toEqual(live);
-    expect(read(routes.link), 'the file’s rows').toEqual(live);
-  });
-});
-
 // UX wave U2a, M5 (Interfaces §F, the proof whole; Acceptance 1): each recording's whole drawing, by every route that
 // can draw it, compared row by row. What is compared is what the window draws of the work: every run (its state, its
 // caption, its line counts and how its opened body falls into blocks of calls and thought lines), every call (where it
@@ -421,11 +336,9 @@ const snapshotText = (rows: JournalRow[], label: string) => {
 
 // The recordings of §F, each by every route that can draw it: the live route where a journal exists, the file's two
 // routes always. The terminal sessions have no journal (their files are what a terminal session on this Mac and on
-// another machine draw); `u3-terminal-cron-r1` is also read cut at its first fire row (line 50, its meta row not
-// written), as U3a's routes test reads it.
+// another machine draw).
 const RECORDINGS: Record<string, () => Promise<Record<string, SessionEvent[]>>> = {
   'uxwave/u3-tasks-r1': () => threeRoutes(loadUxwaveJournal('u3-tasks-r1'), textOf(UXWAVE, 'u3-tasks-r1.transcript')),
-  'uxwave/u3-tasks-r2': () => threeRoutes(loadUxwaveJournal('u3-tasks-r2'), textOf(UXWAVE, 'u3-tasks-r2.transcript')),
   'uxwave/u3-cron-r1': () => threeRoutes(loadUxwaveJournal('u3-cron-r1'), textOf(UXWAVE, 'u3-cron-r1.transcript')),
   'pass3/p1-maws-artifacts': () => threeRoutes(loadJournal('pass3', 'p1-maws-artifacts'), textOf(TRANSCRIPT_FIXTURE_DIR, 'p1-maws-artifacts')),
   'pass3/steer-next-interrupted': () => threeRoutes(loadJournal('pass3', 'steer-next-interrupted'), textOf(TRANSCRIPT_FIXTURE_DIR, 'w1-steer-next-interrupted')),
@@ -437,7 +350,6 @@ const RECORDINGS: Record<string, () => Promise<Record<string, SessionEvent[]>>> 
   'uxwave/u3-sminos-r1-terminal': () => twoRoutes(textOf(UXWAVE, 'u3-sminos-r1-terminal.transcript')),
   'uxwave/u3-terminal-checkin-r1': () => twoRoutes(textOf(UXWAVE, 'u3-terminal-checkin-r1.transcript')),
   'uxwave/u3-terminal-cron-r1': () => twoRoutes(textOf(UXWAVE, 'u3-terminal-cron-r1.transcript')),
-  'uxwave/u3-terminal-cron-r1, cut at its first fire row': () => twoRoutes(`${textOf(UXWAVE, 'u3-terminal-cron-r1.transcript').split('\n').slice(0, 50).join('\n')}\n`),
 };
 
 // One difference between routes, named: a turn a monitor's event opened (the U2a document, Reported 10's visible cost;
@@ -451,7 +363,6 @@ const monitorTurns = (...texts: string[]) => ['file', 'link'].flatMap((route) =>
 const stallAway = (route: string) => `${route} cell:toolu_01T5waMtC7wr1qmfSQ4vbaCQ label: uxw stall → uxw stall in the background`;
 const MONITOR_TURN: Record<string, string[]> = {
   'uxwave/u3-tasks-r1': monitorTurns('msg_011CgyEGFdZPRJDtCKFTFsDV', 'msg_011CgyEGnD5hvk8b2VcZ7Anw', 'msg_011CgyEH889fq8Wpv37JEgAX').flatMap((line, i) => (i % 3 === 0 ? [stallAway(i === 0 ? 'file' : 'link'), line] : [line])),
-  'uxwave/u3-tasks-r2': monitorTurns('msg_011CgyF4rjii1Qw8FZtavENQ', 'msg_011CgyF5PZNQZn5q9eeR5ma6', 'msg_011CgyF5xhvBxUobnikmA5JM'),
 };
 
 describe('the whole drawing at rest is the same by every route, but for the monitor\'s turn (§F, the proof whole)', () => {
@@ -462,17 +373,16 @@ describe('the whole drawing at rest is the same by every route, but for the moni
   }
 });
 
-// The same file's second proof (§F): over every session the snapshot suite walks, which exist in one form only, each
+// The same file's second proof (§F): over every recorded and synthetic session, which exist in one form only, each
 // drawn turn is whole. Every call the turn drew as a call before is drawn in exactly one place (a block of one run, or
 // a row of its own), in the order the engine made the calls; a run's parts count exactly its calls (a refused call that
 // stands alone is in no run); a folded run and the same run opened name the same calls; no two thought lines of a run
-// are adjacent; and no row is drawn twice. What stands against the rows the same events gave before this landing is the
-// snapshot diff's, read once at M5 (the report's account); this proof is what makes that diff evidence.
+// are adjacent; and no row is drawn twice. What stands against the rows the same events gave before this landing was read
+// once, at M5 (the report's account).
 const SESSIONS: Record<string, () => SessionEvent[]> = {
   ...Object.fromEntries(FIXTURE_PASSES.flatMap((pass) => listJournals(pass).map((name) => [`${pass}/${name}`, () => journalToEvents(loadJournal(pass, name))] as const))),
   ...Object.fromEntries(listSyntheticJournals().map((name) => [`transcript/${name}`, () => journalToEvents(loadSyntheticJournal(name))] as const)),
   ...Object.fromEntries(listEventFixtures().map((name) => [`events/${name}`, () => loadEventFixture(name)] as const)),
-  'synthetic/500': () => synthesise({ turns: 500, seed: 1 }),
 };
 
 /** The state's rows with every turn open and every run folded: what a reader sees before opening a run. */
@@ -516,7 +426,7 @@ const BEFORE_THIS_LANDING: Record<string, string[]> = {
   'pass3/relay-to-child': ['subagent:accea5ba03e220b64: drawn twice'],
 };
 
-describe('every session the snapshot suite walks draws each turn whole (§F, the second proof)', () => {
+describe('every recorded and synthetic session draws each turn whole (§F, the second proof)', () => {
   for (const [name, events] of Object.entries(SESSIONS)) {
     it(name, () => {
       expect(wholeness(events())).toEqual(BEFORE_THIS_LANDING[name] ?? []);

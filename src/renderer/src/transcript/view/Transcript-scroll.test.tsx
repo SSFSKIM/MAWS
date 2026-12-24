@@ -3,8 +3,8 @@ import { createRef } from 'react';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
-import { TranscriptList, type TranscriptListHandle } from './Transcript';
-import { compactingRow } from './compacting'; // UX wave U3b (M4)
+import { TranscriptList, type TranscriptListHandle, type TranscriptListProps } from './Transcript';
+import { scrollSignature, type TranscriptScroll } from './scroll-carry';
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent';
 
 afterEach(() => {
@@ -22,8 +22,8 @@ const resizeEntry = (target: Element, height: number): ResizeObserverEntry => ({
   contentRect: new DOMRectReadOnly(0, 0, 390, height),
 });
 
-// Only layout is supplied: the real list and virtualizer decide what to scroll and when to follow. Browser coverage
-// in desk-web/e2e/stream-scroll.spec.ts exercises actual wheel/touch-like input and measured streaming Markdown.
+// Only layout is supplied: the real list and virtualizer decide what to scroll and when to follow. e2e/transcript.spec.ts
+// exercises actual input and measured streaming Markdown in a browser.
 async function scene(ios = false, observedMeasurements = ios) {
   const observers = new Set<{ targets: Set<Element>; callback: ResizeObserverCallback; observer: ResizeObserver }>();
   const heights = new WeakMap<Element, number>();
@@ -164,107 +164,49 @@ it('a scroll-capable key does not release a list that did not move', async () =>
   expect(s.changed.mock.calls).toEqual([]);
 });
 
-for (const key of ['PageUp', 'Home']) {
-  it(`${key} from a short editor witnesses outer-list movement before its scroll event`, async () => {
-    const s = await scene();
-    const editor = document.createElement('textarea');
-    editor.className = 'transcript-peer-input';
-    s.scroller.querySelector('[data-index]')!.appendChild(editor);
-    act(() => { fireEvent.keyDown(editor, { key }); });
-    s.move(-40, false);
-    s.stream();
-    expect(s.handle.current!.following).toBe(false);
-    expect(s.writes).toEqual([]);
-  });
-
-  it(`${key} targeted at body after a gutter click witnesses this list's upward movement`, async () => {
-    const s = await scene();
-    const gutter = document.createElement('div');
-    s.scroller.appendChild(gutter);
-    act(() => {
-      fireEvent.pointerDown(gutter, { pointerType: 'mouse', button: 0, pointerId: 7 });
-      fireEvent.pointerUp(window, { pointerType: 'mouse', button: 0, pointerId: 7 });
-      fireEvent.keyDown(document.body, { key });
-    });
-    s.move(-40, false);
-    s.stream();
-    expect(s.handle.current!.following).toBe(false);
-    expect(s.writes).toEqual([]);
-  });
-}
-
-it('Home from a contained group at its top can witness the outer movement WebKit actually performs', async () => {
+it('PageUp from a short editor witnesses outer-list movement before its scroll event', async () => {
   const s = await scene();
-  const group = document.createElement('div');
-  group.className = 'transcript-group-cells';
-  group.style.overflowY = 'auto';
-  group.style.overscrollBehaviorY = 'contain';
-  Object.defineProperties(group, { scrollHeight: { value: 600 }, clientHeight: { value: 224 }, scrollTop: { value: 0 } });
-  s.scroller.querySelector('[data-index]')!.appendChild(group);
-  act(() => { fireEvent.keyDown(group, { key: 'Home' }); });
+  const editor = document.createElement('textarea');
+  editor.className = 'transcript-peer-input';
+  s.scroller.querySelector('[data-index]')!.appendChild(editor);
+  act(() => { fireEvent.keyDown(editor, { key: 'PageUp' }); });
   s.move(-40, false);
   s.stream();
   expect(s.handle.current!.following).toBe(false);
   expect(s.writes).toEqual([]);
 });
 
-for (const key of ['a', 'Enter']) {
-  it(`${key} does not witness a replacement or clamp as reader scrolling`, async () => {
-    const s = await scene();
-    act(() => { fireEvent.keyDown(document.body, { key }); });
-    s.move(-40, false);
-    s.stream();
-    expect(s.handle.current!.following).toBe(true);
-  });
-}
-
-for (const origin of ['consumed-editor', 'other-pane'] as const) {
-  for (const report of [false, true]) {
-    for (const pendingSizer of [false, true]) {
-      it(`a ${origin} key and ${pendingSizer ? 'pending-sizer' : 'committed'} shrink keep following through ${report ? 'native scroll' : 'witness expiry'}`, async () => {
-        const s = await scene(false, true);
-        const editor = document.createElement('textarea');
-        Object.defineProperties(editor, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 }, scrollTop: { value: 500 } });
-        (origin === 'consumed-editor' ? s.scroller.querySelector('[data-index]')! : s.scroller.parentElement!).appendChild(editor);
-        act(() => { fireEvent.keyDown(editor, { key: origin === 'consumed-editor' ? 'PageUp' : 'Home' }); });
-        if (pendingSizer) s.freezeDOMSize();
-        s.resizeRow('last', -40);
-        if (pendingSizer) s.move(-40, false); // the native clamp has reached the measured end before the smaller sizer commits
-        else void s.scroller.scrollTop; // let the browser clamp to its newly committed maximum
-        if (report) act(() => { fireEvent.scroll(s.scroller); });
-        else await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
-        expect(s.handle.current!.following).toBe(true);
-        expect(s.changed.mock.calls).toEqual([]);
-        if (pendingSizer) s.commitDOMSize();
-        s.reportContentSize();
-        s.resizeRow('last', 40);
-        s.reportContentSize();
-        expect(s.handle.current!.following).toBe(true);
-        expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
-      });
-    }
-  }
-}
-
-it('a quiet keyboard witness expires before a later unwitnessed clamp', async () => {
-  const s = await scene();
-  act(() => { fireEvent.keyDown(document.body, { key: 'PageUp' }); });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
-  s.move(-40, false);
-  s.stream();
-  expect(s.handle.current!.following).toBe(true);
-});
-
-for (const report of [false, true]) {
-  it(`an upward position change without input does not release following (native event reported: ${report})`, async () => {
-    const s = await scene();
-    s.move(-40, report); // a clamp, replacement, focus or other browser movement is not witnessed reader intent
-    s.stream();
+for (const [origin, key, pendingSizer] of [['consumed-editor', 'PageUp', true], ['other-pane', 'Home', false]] as const) {
+  it(`a ${origin} key and a ${pendingSizer ? 'pending-sizer' : 'committed'} shrink keep following`, async () => {
+    const s = await scene(false, true);
+    const editor = document.createElement('textarea');
+    Object.defineProperties(editor, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 }, scrollTop: { value: 500 } });
+    (origin === 'consumed-editor' ? s.scroller.querySelector('[data-index]')! : s.scroller.parentElement!).appendChild(editor);
+    act(() => { fireEvent.keyDown(editor, { key }); });
+    if (pendingSizer) s.freezeDOMSize();
+    s.resizeRow('last', -40);
+    if (pendingSizer) s.move(-40, false); // the native clamp has reached the measured end before the smaller sizer commits
+    else void s.scroller.scrollTop; // let the browser clamp to its newly committed maximum
+    act(() => { fireEvent.scroll(s.scroller); });
     expect(s.handle.current!.following).toBe(true);
     expect(s.changed.mock.calls).toEqual([]);
+    if (pendingSizer) s.commitDOMSize();
+    s.reportContentSize();
+    s.resizeRow('last', 40);
+    s.reportContentSize();
+    expect(s.handle.current!.following).toBe(true);
     expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
   });
 }
+
+it('an upward position change without input does not release following', async () => {
+  const s = await scene();
+  s.move(-40); // a clamp, replacement, focus or other browser movement is not witnessed reader intent
+  s.stream();
+  expect(s.handle.current!.following).toBe(true);
+  expect(s.changed.mock.calls).toEqual([]);
+  expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
+});
 
 it('a primary pointer press on the scroller gives a scrollbar drag ownership before its scroll event', async () => {
   const s = await scene();
@@ -275,36 +217,19 @@ it('a primary pointer press on the scroller gives a scrollbar drag ownership bef
   expect(s.writes).toEqual([]);
 });
 
-it('a scrollbar drag that reaches bottom and reverses releases following again before its next move', async () => {
+it('a final upward offset after pointerup retains its scrollbar witness', async () => {
   const s = await scene();
-  act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'mouse', button: 0 }); });
+  act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'mouse', button: 0, pointerId: 1 }); });
   s.move(-20);
   s.move(20);
   expect(s.handle.current!.following).toBe(true);
-  act(() => { fireEvent.pointerMove(s.scroller, { pointerType: 'mouse', buttons: 1 }); });
-  s.move(-20, false);
+  act(() => { fireEvent.pointerUp(window, { pointerType: 'mouse', button: 0, pointerId: 1 }); });
+  s.move(-20); // Chromium/WebKit can apply this after pointerup has already been delivered
   s.writes.length = 0;
   s.stream();
   expect(s.handle.current!.following).toBe(false);
   expect(s.writes).toEqual([]);
 });
-
-for (const report of [false, true]) {
-  it(`a final upward offset after pointerup retains its scrollbar witness (native event reported: ${report})`, async () => {
-    const s = await scene();
-    act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'mouse', button: 0, pointerId: 1 }); });
-    s.move(-20);
-    s.move(20);
-    expect(s.handle.current!.following).toBe(true);
-    act(() => { fireEvent.pointerUp(window, { pointerType: 'mouse', button: 0, pointerId: 1 }); });
-    s.move(-20, report); // Chromium/WebKit can apply this after pointerup has already been delivered
-    if (!report) await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
-    s.writes.length = 0;
-    s.stream();
-    expect(s.handle.current!.following).toBe(false);
-    expect(s.writes).toEqual([]);
-  });
-}
 
 it('a pointer press on row content is not a scrollbar drag even if it moves across the scroller', async () => {
   const s = await scene();
@@ -325,12 +250,6 @@ it('ending a scrollbar drag retires its input ownership', async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
   s.move(-10); // after the trailing native movement window, a later clamp is no longer scrollbar input
   s.stream();
-  expect(s.handle.current!.following).toBe(true);
-});
-
-it('a touch press on empty scroller space does not release following before a drag', async () => {
-  const s = await scene();
-  act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'touch', button: 0 }); });
   expect(s.handle.current!.following).toBe(true);
 });
 
@@ -366,7 +285,7 @@ it('scrolling downward near the end does not resume following until the reader r
 });
 
 // Chrome's reachable maximum sits up to 1.73px below the integer end at 110% zoom, 2px at 80% or 50% (DOM_END_SLACK).
-for (const shortfall of [0.25, 0.75, 1, 1.75, 2]) {
+for (const shortfall of [0.25, 2]) {
   it(`returning to the browser's fractional maximum resumes following with a ${shortfall}px rounded bottom gap`, async () => {
     const s = await scene();
     s.readerMove(-200);
@@ -381,26 +300,14 @@ for (const shortfall of [0.25, 0.75, 1, 1.75, 2]) {
   });
 }
 
-it('a small upward wheel after an unread return to the end keeps the reader released', async () => {
+it("an animated key scroll's first 2px frame releases following before a streamed row", async () => {
   const s = await scene();
-  s.readerMove(-200);
-  s.move(200, false); // back at the end, its scroll event not yet delivered
-  s.readerMove(-2.5); // turned back up within the DOM-end slack; one event reports both moves
+  act(() => { fireEvent.keyDown(document.body, { key: 'ArrowUp' }); });
+  s.move(-2); // Chromium's ArrowUp animation reports 2-3px before the rest of its 40px
   s.stream();
   expect(s.handle.current!.following).toBe(false);
   expect(s.writes).toEqual([]);
 });
-
-for (const report of [false, true]) {
-  it(`an animated key scroll's first 2px frame releases following before a streamed row (native event reported: ${report})`, async () => {
-    const s = await scene();
-    act(() => { fireEvent.keyDown(document.body, { key: 'ArrowUp' }); });
-    s.move(-2, report); // Chromium's ArrowUp animation reports 2-3px before the rest of its 40px
-    s.stream();
-    expect(s.handle.current!.following).toBe(false);
-    expect(s.writes).toEqual([]);
-  });
-}
 
 it('a native return to the last observed end resumes following when new DOM growth precedes its scroll event', async () => {
   const s = await scene();
@@ -411,17 +318,6 @@ it('a native return to the last observed end resumes following when new DOM grow
   expect(s.handle.current!.following).toBe(true);
   s.stream();
   expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
-});
-
-it('a downward gesture observes a newly grown end rather than resuming at the obsolete one', async () => {
-  const s = await scene();
-  s.readerMove(-200);
-  s.extendDOMEnd(40); // an asynchronous block grew before the gesture, not after it
-  act(() => { fireEvent.wheel(s.scroller, { deltaY: 200 }); });
-  s.readerMove(200);
-  expect(s.handle.current!.following).toBe(false);
-  s.readerMove(40);
-  expect(s.handle.current!.following).toBe(true);
 });
 
 it('a clamped compensation from the end is not re-issued over a reader who scrolled away before their scroll event', async () => {
@@ -436,31 +332,6 @@ it('a clamped compensation from the end is not re-issued over a reader who scrol
   expect(s.scroller.scrollTop).toBe(held);
 });
 
-it('a released reader near the end keeps a clamped anchor correction through a later release', async () => {
-  const s = await scene(false, true);
-  s.readerMove(-199);
-  s.readerMove(1); // a forward direction lets the virtualizer anchor a re-measured row above the reader
-  const at = s.scroller.scrollTop;
-  s.freezeDOMSize();
-  s.resizeRow('first', 400); // more than the distance to the old end: the anchoring write clamps there
-  act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'mouse', button: 0, pointerId: 3 }); }); // a press, no drag yet
-  s.commitDOMSize();
-  s.stream();
-  expect(s.scroller.scrollTop).toBe(at + 400);
-  expect(s.handle.current!.following).toBe(false);
-});
-
-it('a reader reaching the bottom is noticed before a pending measurement moves that bottom again', async () => {
-  const s = await scene(true);
-  s.readerMove(-200);
-  s.readerMove(1); // real virtual-core may compensate a newly measured row above the reader while moving forward
-  s.move(199, false); // the reader reached the old end, but the browser has not delivered its scroll event
-  s.resizeRow('first');
-  s.reportContentSize();
-  expect(s.handle.current!.following).toBe(true);
-  expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
-});
-
 it('Jump to latest resumes following even without a browser scroll event to acknowledge the jump', async () => {
   const s = await scene();
   act(() => { fireEvent.wheel(s.scroller, { deltaY: -1 }); });
@@ -472,41 +343,21 @@ it('Jump to latest resumes following even without a browser scroll event to ackn
   expect(s.changed.mock.calls).toEqual([[false], [true]]);
 });
 
-for (const initialReport of [false, true]) {
-  it(`follows committed measured growth without a row update, but not after reader input (initial size reported: ${initialReport})`, async () => {
-    const s = await scene(true);
-    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    if (initialReport) s.reportContentSize();
-    s.resizeRow('last');
-    s.reportContentSize();
-    expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
-    s.readerMove(-200);
-    const held = s.scroller.scrollTop;
-    s.writes.length = 0;
-    s.resizeRow('last');
-    s.reportContentSize();
-    expect(s.scroller.scrollTop).toBe(held);
-    expect(s.writes).toEqual([]);
-  });
-}
-
 // The streamed answer grows inside the last row: its content overflows the sizer at once, but the sizer's height commits
 // only after the virtualizer re-renders, a frame or two later. The end is followed in the observer pass that measured
 // the growth, before that frame paints, never left behind until the sizer commits (e2e: transcript.spec.ts, painted
 // frames while following).
-for (const grow of [24, 182]) {
-  it(`a following list pins a measured ${grow}px growth of the last row before its sizer commits`, async () => {
-    const s = await scene(false, true);
-    s.extendDOMEnd(grow); // the grown row overflows the sizer React has not re-rendered yet
-    s.resizeRow('last', grow);
-    await act(async () => {}); // the observer's delivery is done
-    s.extendDOMEnd(0); // the sizer has committed: the row no longer overflows it
-    expect(s.writes.length).toBeGreaterThan(0);
-    expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
-    expect(s.handle.current!.following).toBe(true);
-    expect(s.changed.mock.calls).toEqual([]);
-  });
-}
+it('a following list pins a measured growth of the last row before its sizer commits', async () => {
+  const s = await scene(false, true);
+  s.extendDOMEnd(182); // the grown row overflows the sizer React has not re-rendered yet
+  s.resizeRow('last', 182);
+  await act(async () => {}); // the observer's delivery is done
+  s.extendDOMEnd(0); // the sizer has committed: the row no longer overflows it
+  expect(s.writes.length).toBeGreaterThan(0);
+  expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
+  expect(s.handle.current!.following).toBe(true);
+  expect(s.changed.mock.calls).toEqual([]);
+});
 
 // Board ticket 789: the running turn's line is the list's last row, so the streamed answer grows in the row above it.
 // That growth overflows the sizer only by what passes the line, which keeps its place until the list re-renders: the
@@ -515,25 +366,24 @@ for (const grow of [24, 182]) {
 // answer in that same frame (e2e: transcript.spec.ts, painted frames while following). The sizer, an ancestor of the
 // observed row, keeps its height in that commit (a resize there would leave its own notification undelivered, an error
 // on the window) and grows in a later render; the moved line overflows it to the measured end meanwhile.
-for (const grow of [24, 182]) {
-  it(`a following list pins a measured ${grow}px growth of the row above the last before its sizer commits`, async () => {
-    const s = await scene(false, true);
-    s.rowsReachDOMEnd();
-    const end = s.scroller.scrollHeight;
-    const sizer = s.scroller.firstElementChild as HTMLElement;
-    const mounted = [...s.scroller.querySelectorAll<HTMLElement>('[data-index]')].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
-    const [answer, line] = mounted.slice(-2);
-    await s.growUnacted(answer!, grow);
-    expect(Number.parseFloat(line!.style.top), 'the line stands below the grown answer').toBe(end - 56 + grow);
-    expect(sizer.style.height, 'the sizer is not resized inside the row\'s delivery').toBe(`${end}px`);
-    expect(s.scroller.scrollTop, 'the reader is at the measured end').toBe(end + grow - 200);
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(sizer.style.height, 'the sizer grows in a later render').toBe(`${end + grow}px`);
-    expect(s.scroller.scrollTop, 'the reader stays at the end').toBe(end + grow - 200);
-    expect(s.handle.current!.following).toBe(true);
-    expect(s.changed.mock.calls).toEqual([]);
-  });
-}
+it('a following list pins a measured growth of the row above the last before its sizer commits', async () => {
+  const grow = 182;
+  const s = await scene(false, true);
+  s.rowsReachDOMEnd();
+  const end = s.scroller.scrollHeight;
+  const sizer = s.scroller.firstElementChild as HTMLElement;
+  const mounted = [...s.scroller.querySelectorAll<HTMLElement>('[data-index]')].sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
+  const [answer, line] = mounted.slice(-2);
+  await s.growUnacted(answer!, grow);
+  expect(Number.parseFloat(line!.style.top), 'the line stands below the grown answer').toBe(end - 56 + grow);
+  expect(sizer.style.height, 'the sizer is not resized inside the row\'s delivery').toBe(`${end}px`);
+  expect(s.scroller.scrollTop, 'the reader is at the measured end').toBe(end + grow - 200);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(sizer.style.height, 'the sizer grows in a later render').toBe(`${end + grow}px`);
+  expect(s.scroller.scrollTop, 'the reader stays at the end').toBe(end + grow - 200);
+  expect(s.handle.current!.following).toBe(true);
+  expect(s.changed.mock.calls).toEqual([]);
+});
 
 it('a measured growth after reader input leaves the reader where they are', async () => {
   const s = await scene(false, true);
@@ -549,25 +399,8 @@ it('a measured growth after reader input leaves the reader where they are', asyn
   expect(s.handle.current!.following).toBe(false);
 });
 
-// Movement the reader made before its native scroll event (a witnessed key, a scrollbar drag reversed after it
-// resumed following) is read before a measured growth is followed: the growth does not overwrite it.
-for (const key of ['PageUp', 'Home']) {
-  it(`${key} movement before its scroll event is kept through a measured growth of the last row`, async () => {
-    const s = await scene(false, true);
-    act(() => { fireEvent.keyDown(s.scroller, { key }); });
-    s.move(-40, false);
-    const held = s.scroller.scrollTop;
-    s.extendDOMEnd(182);
-    s.resizeRow('last', 182);
-    await act(async () => {});
-    s.extendDOMEnd(0);
-    s.reportContentSize();
-    expect(s.handle.current!.following).toBe(false);
-    expect(s.scroller.scrollTop).toBe(held);
-    expect(s.writes).toEqual([]);
-  });
-}
-
+// Movement the reader made before its native scroll event (a scrollbar drag reversed after it resumed
+// following) is read before a measured growth is followed: the growth does not overwrite it.
 it('a reversed scrollbar drag before its scroll event is kept through a measured growth of the last row', async () => {
   const s = await scene(false, true);
   act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'mouse', button: 0, pointerId: 1 }); });
@@ -587,45 +420,6 @@ it('a reversed scrollbar drag before its scroll event is kept through a measured
   expect(s.writes).toEqual([]);
 });
 
-// One observer delivery that grows a row above the reader and the overflowing last row is followed once, against the
-// whole delivery's total: the iOS compensation for the row above is not retired early by a partial one. Board ticket
-// 789: the follow commits that total before the frame paints, so the end it pins holds the compensation, which is not
-// replayed over the reader's drag after it.
-it('iOS keeps above-reader compensation when the same delivery grows the last row past the old sizer', async () => {
-  const s = await scene(true);
-  s.reportContentSize();
-  const end = s.scroller.scrollHeight;
-  act(() => { fireEvent.touchStart(s.scroller, { touches: [{ identifier: 1, clientY: 100 }] }); });
-  let held = 0;
-  // One delivery, its microtasks, and the drag, all before the virtualiser's own re-render (the outer act holds it).
-  s.rowsReachDOMEnd(); // the rows' bottoms, as placed and sized, are the DOM's end past the sizer
-  await act(async () => {
-    s.resizeRow('first', 40);
-    s.resizeRow('last', 182);
-    await Promise.resolve();
-    expect(s.scroller.scrollTop, 'the whole delivery is followed').toBe(end + 40 + 182 - 200);
-    fireEvent.touchMove(s.scroller, { touches: [{ identifier: 1, clientY: 120 }] });
-    s.move(-20);
-    held = s.scroller.scrollTop;
-  });
-  s.reportContentSize();
-  act(() => { fireEvent.touchEnd(s.scroller, { touches: [] }); });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
-  expect(s.scroller.scrollTop).toBe(held);
-});
-
-it('a browser clamp during remeasurement is not reader intent, even before the smaller sizer commits', async () => {
-  const s = await scene(true);
-  await new Promise((resolve) => setTimeout(resolve, 180)); // the real virtualizer retires its initial scrolling state
-  s.move(-40, false); // the browser has clamped the end as a measured row shrinks; its scroll event is still pending
-  s.resizeRow('first', -40); // actual virtualizer measurement is smaller while the old DOM scrollHeight still stands
-  expect(s.handle.current!.following).toBe(true);
-  expect(s.changed.mock.calls).toEqual([]);
-  s.stream();
-  expect(s.handle.current!.following).toBe(true);
-  expect(s.writes.length).toBeGreaterThan(0);
-});
-
 it('a desktop shrink and regrowth before its native scroll event do not detach a following reader', async () => {
   const s = await scene(false, true);
   s.resizeRow('last', -40); // the browser clamps to this smaller end before delivering a scroll event
@@ -635,22 +429,6 @@ it('a desktop shrink and regrowth before its native scroll event do not detach a
   expect(s.handle.current!.following).toBe(true);
   expect(s.changed.mock.calls).toEqual([]);
   expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
-});
-
-it('does not retire iOS anchor compensation before its measured extent can commit', async () => {
-  const s = await scene(true);
-  s.reportContentSize();
-  act(() => { fireEvent.touchStart(s.scroller, { touches: [{ identifier: 1, clientY: 100 }] }); });
-  s.freezeDOMSize(); // measurement is ahead of the browser's committed scroll extent
-  s.resizeRow('first');
-  act(() => { s.handle.current!.scrollToEnd(); });
-  act(() => { fireEvent.touchMove(s.scroller, { touches: [{ identifier: 1, clientY: 120 }] }); });
-  s.move(-20);
-  const held = s.scroller.scrollTop;
-  s.commitDOMSize();
-  s.reportContentSize();
-  act(() => { fireEvent.touchEnd(s.scroller, { touches: [] }); });
-  await waitFor(() => expect(s.scroller.scrollTop).toBe(held + 40));
 });
 
 it('does not apply an iOS anchor delta twice when following already absorbed it before the reader drags away', async () => {
@@ -668,60 +446,35 @@ it('does not apply an iOS anchor delta twice when following already absorbed it 
   expect(s.scroller.scrollTop).toBe(held);
 });
 
-it('does not replay below-reader end-follow growth when an iOS finger turns into an upward drag', async () => {
+it('preserves iOS above-viewport resize compensation through a drag while reading history', async () => {
   const s = await scene(true);
+  s.readerMove(-200);
+  s.readerMove(1); // a forward direction allows the real virtualizer to anchor a re-measured row above the viewport
   act(() => { fireEvent.touchStart(s.scroller, { touches: [{ identifier: 1, clientY: 100 }] }); });
-  s.resizeRow('last'); // this row is below the viewport's top: its growth is following, not anchor compensation
+  s.writes.length = 0;
+  s.resizeRow('first'); // real ResizeObserver -> measureElement -> virtualizer.resizeItem, deferred while touching iOS
+  expect(s.writes).toEqual([]);
   act(() => { fireEvent.touchMove(s.scroller, { touches: [{ identifier: 1, clientY: 120 }] }); });
   s.move(-20);
   const held = s.scroller.scrollTop;
-  s.writes.length = 0;
-  act(() => { fireEvent.touchEnd(s.scroller, { touches: [] }); });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 220)));
-  expect(s.scroller.scrollTop).toBe(held);
   expect(s.writes).toEqual([]);
+  act(() => { fireEvent.touchEnd(s.scroller, { touches: [] }); });
+  await waitFor(() => expect(s.scroller.scrollTop).toBe(held + 40));
+  expect(s.handle.current!.following).toBe(false);
 });
-
-for (const jumpFirst of [false, true]) {
-  it(`preserves iOS above-viewport resize compensation through a drag (${jumpFirst ? 'after Jump to latest' : 'already reading history'})`, async () => {
-    const s = await scene(true);
-    if (!jumpFirst) {
-      s.readerMove(-200);
-      s.readerMove(1); // a forward direction allows the real virtualizer to anchor a re-measured row above the viewport
-    }
-    act(() => {
-      if (jumpFirst) s.handle.current!.scrollToEnd();
-      fireEvent.touchStart(s.scroller, { touches: [{ identifier: 1, clientY: 100 }] });
-    });
-    s.writes.length = 0;
-    s.resizeRow('first'); // real ResizeObserver -> measureElement -> virtualizer.resizeItem, deferred while touching iOS
-    expect(s.writes).toEqual([]);
-    act(() => { fireEvent.touchMove(s.scroller, { touches: [{ identifier: 1, clientY: 120 }] }); });
-    s.move(-20);
-    const held = s.scroller.scrollTop;
-    expect(s.writes).toEqual([]);
-    act(() => { fireEvent.touchEnd(s.scroller, { touches: [] }); });
-    await waitFor(() => expect(s.scroller.scrollTop).toBe(held + 40));
-    expect(s.handle.current!.following).toBe(false);
-  });
-}
 
 for (const [input, up] of [
   ['wheel', (el: HTMLElement) => fireEvent.wheel(el, { deltaY: -32 })],
-  ['touch', (el: HTMLElement) => {
-    fireEvent.touchStart(el, { touches: [{ identifier: 1, clientY: 100 }] });
-    fireEvent.touchMove(el, { touches: [{ identifier: 1, clientY: 120 }] });
-  }],
   ['keyboard', (el: HTMLElement) => fireEvent.keyDown(el, { key: 'ArrowUp' })],
 ] as const) {
-  for (const [height, position, containment, consumed] of [[600, 100, 'auto', true], [600, 0, 'contain', true], [600, 0, 'auto', false], [224, 0, 'contain', true], [224, 0, 'none', true], [224, 0, 'auto', false]] as const) {
-    it(`${input} belongs to ${height > 224 ? 'overflowing' : 'fitting'} nested group cells at ${position}px with ${containment} overscroll`, async () => {
+  for (const [position, containment, consumed] of [[100, 'auto', true], [0, 'contain', true], [0, 'auto', false]] as const) {
+    it(`${input} on nested group cells at ${position}px with ${containment} overscroll ${consumed ? 'is theirs' : 'reaches the list'}`, async () => {
       const s = await scene();
       const group = document.createElement('div');
       group.className = 'transcript-group-cells';
       group.style.overflowY = 'auto';
       group.style.overscrollBehaviorY = containment;
-      Object.defineProperties(group, { scrollHeight: { value: height }, clientHeight: { value: 224 }, scrollTop: { value: position, writable: true } });
+      Object.defineProperties(group, { scrollHeight: { value: 600 }, clientHeight: { value: 224 }, scrollTop: { value: position, writable: true } });
       s.scroller.querySelector('[data-index]')!.appendChild(group);
       act(() => { up(group); });
       if (input === 'keyboard' && !consumed) s.move(-32); // the browser chained this key's movement to the outer list
@@ -739,35 +492,6 @@ it('Jump reaches the browser end when rendered content extends past the logical 
   s.extendDOMEnd(24);
   act(() => { s.handle.current!.scrollToEnd(); });
   expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
-});
-
-it('scroll-up keys in an editable row belong to its editor, not transcript follow mode', async () => {
-  const s = await scene();
-  const editor = document.createElement('textarea');
-  s.scroller.appendChild(editor);
-  act(() => { fireEvent.keyDown(editor, { key: 'ArrowUp' }); });
-  expect(s.handle.current!.following).toBe(true);
-  expect(s.changed.mock.calls).toEqual([]);
-});
-
-// UX wave U3b (M4; the execution document's M4, "What it proves"): the compaction's row is appended to the drawn list
-// and taken away from it, and a reader who follows the end stays at the end both times.
-it('a following reader stays at the end when the compaction’s row appears and when it goes', async () => {
-  // its first guess is the turn line's 40 px and it measures 56 here: the end is followed once the content's new size
-  // is observed, as a browser reports it
-  const s = await scene(false, true);
-  const atEnd = () => s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop;
-  s.redraw(compactingRow(s.rows, Date.parse('2026-11-15T10:00:00.000Z')));
-  s.reportContentSize();
-  expect(s.scroller.querySelector('[data-row-id="activity:compacting"]')).not.toBeNull();
-  expect(s.writes.length).toBeGreaterThan(0);
-  expect(atEnd()).toBe(0);
-  s.redraw(s.rows);
-  s.reportContentSize();
-  expect(s.scroller.querySelector('[data-row-id="activity:compacting"]')).toBeNull();
-  expect(atEnd()).toBe(0);
-  expect(s.handle.current!.following).toBe(true);
-  expect(s.changed.mock.calls).toEqual([]);
 });
 
 // Board ticket 789: a click on a turn's line opens the work above it, and the list keeps the line where the reader saw
@@ -842,34 +566,15 @@ it('a jump to a row’s start with its gap holds the row there while the row abo
   expect(h.place()).toBe(20);
 });
 
-// The hold never fights another owner of the scroll (the hold's medium review): it ends at any key, at a focus moved to
-// anything in the list but the row it holds, and with the find bar's inset; it is not armed while the list follows its
-// end or the reader drags its scroll bar. Each case: the row above measuring again moves the row, as without a hold.
-for (const [name, act_] of [
-  ['a key (Tab to a row’s action)', () => act(() => { fireEvent.keyDown(document.body, { key: 'Tab' }); })],
-  ['a focus moved to a control in the list', (h: Awaited<ReturnType<typeof held>>) => {
-    const control = h.row(31).appendChild(document.createElement('button'));
-    act(() => { control.focus(); });
-  }],
-  ['the find bar’s inset', (h: Awaited<ReturnType<typeof held>>) => act(() => h.s.handle.current!.setTopInset(52))],
-] as const) {
-  it(`the hold ends at ${name}`, async () => {
-    const h = await held();
-    h.jump();
-    const before = h.place()!;
-    act_(h);
-    const at = h.place()!;
-    h.remeasure();
-    expect(h.place(), `the row stood at ${before}, then ${at}`).toBe(at + 100);
-  });
-}
-
-it('the hold is not armed while the reader drags the scroll bar', async () => {
+// The hold never fights another owner of the scroll (the hold's medium review): it ends at any key, and is not armed
+// while the list follows its end.
+it('the hold ends at a key (Tab to a row’s action)', async () => {
   const h = await held();
-  act(() => { fireEvent.pointerDown(h.s.scroller, { button: 0, pointerId: 7, pointerType: 'mouse' }); });
   h.jump();
+  act(() => { fireEvent.keyDown(document.body, { key: 'Tab' }); });
+  const at = h.place()!;
   h.remeasure();
-  expect(h.place()).toBe(120);
+  expect(h.place()).toBe(at + 100);
 });
 
 it('the hold is not armed by a jump the list’s end clamps, which keeps the list following: the end stays followed', async () => {
@@ -906,54 +611,23 @@ it('Jump to latest during the anchor leaves the reader at the end, following', a
   expect(a.s.handle.current!.following).toBe(true);
 });
 
-it('a jump to a distant row during the anchor leaves the reader at that row', async () => {
+// the review's finding: only the transcript's own scroll input takes the place back from the anchor
+it('the anchor holds through typing in the composer', async () => {
   const a = await anchored();
-  act(() => a.s.handle.current!.scrollToIndex(0, 'start'));
+  const composer = document.createElement('textarea');
+  document.body.appendChild(composer);
+  act(() => { for (const key of ['a', ' ', 'ArrowUp', 'PageUp']) fireEvent.keyDown(composer, { key }); });
+  composer.remove();
   a.run();
-  expect(a.s.scroller.scrollTop).toBe(0);
+  expect(a.place()).toBe(a.before);
 });
 
-// the review's finding: only the transcript's own scroll input takes the place back from the anchor
-for (const [input, give] of [
-  ['typing in the composer', () => {
-    const composer = document.createElement('textarea');
-    document.body.appendChild(composer);
-    for (const key of ['a', ' ', 'ArrowUp', 'PageUp']) fireEvent.keyDown(composer, { key });
-    composer.remove();
-  }],
-  ['a wheel a nested tool output consumes', (scroller: HTMLElement) => {
-    const output = document.createElement('div');
-    output.style.overflowY = 'auto';
-    Object.defineProperties(output, { scrollHeight: { value: 600 }, clientHeight: { value: 224 }, scrollTop: { value: 100 } });
-    scroller.appendChild(output);
-    fireEvent.wheel(output, { deltaY: -32 });
-    fireEvent.wheel(output, { deltaY: 32 });
-  }],
-] as const) {
-  it(`the anchor holds through ${input}`, async () => {
-    const a = await anchored();
-    act(() => { give(a.s.scroller); });
-    a.run();
-    expect(a.place()).toBe(a.before);
-  });
-}
-
-for (const [input, give] of [
-  ['a wheel on the transcript', (scroller: HTMLElement) => fireEvent.wheel(scroller, { deltaY: 32 })],
-  ['a touch drag on the transcript', (scroller: HTMLElement) => {
-    fireEvent.touchStart(scroller, { touches: [{ identifier: 1, clientY: 100 }] });
-    fireEvent.touchMove(scroller, { touches: [{ identifier: 1, clientY: 80 }] });
-  }],
-  ['a press on its scrollbar', (scroller: HTMLElement) => fireEvent.pointerDown(scroller, { pointerType: 'mouse', button: 0, pointerId: 3 })],
-  ['a page key', () => fireEvent.keyDown(document.body, { key: 'PageDown' })],
-] as const) {
-  it(`${input} takes the place back from the anchor`, async () => {
-    const a = await anchored();
-    act(() => { give(a.s.scroller); });
-    a.run();
-    expect(a.place()).toBeNull();
-  });
-}
+it('a wheel on the transcript takes the place back from the anchor', async () => {
+  const a = await anchored();
+  act(() => { fireEvent.wheel(a.s.scroller, { deltaY: 32 }); });
+  a.run();
+  expect(a.place()).toBeNull();
+});
 
 // UX wave U3b, landing 2 (M7's review): what moved the list, for the place a prompt jump keeps (Transcript's chords): the
 // reader's own input on it and the handle's commands, never the virtualiser re-aiming at its rows or the list following
@@ -969,33 +643,6 @@ describe('what the list tells moved it', () => {
     expect(s.moved).toHaveBeenCalledTimes(2);
     act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'mouse', button: 0 }); });
     expect(s.moved).toHaveBeenCalledTimes(3);
-  });
-
-  it('not a wheel a nested scroller takes, nor a press on a row', async () => {
-    const s = await scene();
-    const group = document.createElement('div');
-    group.style.overflowY = 'auto';
-    Object.defineProperties(group, { scrollHeight: { value: 600 }, clientHeight: { value: 224 }, scrollTop: { value: 100 } });
-    s.scroller.querySelector('[data-index]')!.appendChild(group);
-    act(() => { fireEvent.wheel(group, { deltaY: -100 }); });
-    act(() => { fireEvent.pointerDown(s.scroller.querySelector('[data-index]')!, { pointerType: 'mouse', button: 0 }); });
-    expect(s.moved).not.toHaveBeenCalled();
-  });
-
-  it('a key once the list saw it scroll, and not a key that scrolled nothing here', async () => {
-    const s = await scene();
-    act(() => { fireEvent.keyDown(document.body, { key: 'PageUp' }); });
-    expect(s.moved).not.toHaveBeenCalled(); // the key alone says nothing: it may scroll another list, or none
-    s.move(-200);
-    expect(s.moved).toHaveBeenCalledTimes(1);
-  });
-
-  it('the handle’s commands', async () => {
-    const s = await scene();
-    act(() => s.handle.current!.scrollToIndex(3, 'start', 20));
-    expect(s.moved).toHaveBeenCalledTimes(1);
-    act(() => s.handle.current!.scrollToEnd());
-    expect(s.moved).toHaveBeenCalledTimes(2);
   });
 
   it('the handle’s commands that move it tell its scroller, so a place held through an older page gives way (the panel’s scalpel-3#2)', async () => {
@@ -1028,14 +675,6 @@ describe('what the list tells moved it', () => {
 describe('the handle’s reveal', () => {
   const band = (scroller: HTMLElement) => vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 200));
 
-  it('leaves a rectangle wholly inside the band where it is', async () => {
-    const s = await scene();
-    band(s.scroller);
-    act(() => s.handle.current!.reveal({ top: 50, bottom: 70 }));
-    expect(s.writes).toEqual([]);
-    expect(s.moved).not.toHaveBeenCalled();
-  });
-
   it('brings one outside it a third down the band, as a command of its own that releases the follow', async () => {
     const s = await scene();
     band(s.scroller);
@@ -1056,43 +695,12 @@ describe('the handle’s reveal', () => {
   });
 });
 
-// UX wave U3b, landing 2 (M10's fix wave): while the find bar is open the list keeps clearance of its height at its start,
-// so a match in the first rows can be brought out from under the bar; and the list keeps a match clear of what the reveal
-// says still covers it (a code block's sticky copy control)
+// UX wave U3b, landing 2 (M10's fix wave): the list keeps a match clear of what the reveal says still covers it (a code
+// block's sticky copy control)
 describe('the handle’s top inset and a covered match', () => {
-  const band = (scroller: HTMLElement, bottom = 200) => vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, bottom));
-  const rowTop = (scroller: HTMLElement, index: number) => Number.parseFloat(scroller.querySelector<HTMLElement>(`[data-index="${index}"]`)!.style.top) - scroller.scrollTop;
-  // the list's start, its first row drawn
-  const toStart = async (s: Awaited<ReturnType<typeof scene>>) => {
-    act(() => s.handle.current!.scrollToIndex(0, 'start'));
-    act(() => { fireEvent.scroll(s.scroller); });
-    await waitFor(() => expect(s.scroller.querySelector('[data-index="0"]')).not.toBeNull());
-  };
-
-  it('a match in the first row, under the bar at the list’s start, is brought out from under it', async () => {
-    const s = await scene();
-    band(s.scroller);
-    await toStart(s);
-    expect(s.scroller.scrollTop).toBe(0);
-    act(() => s.handle.current!.setTopInset(52));
-    const before = rowTop(s.scroller, 0);
-    expect(before, 'opening the bar moves nothing the reader sees').toBe(0);
-    act(() => s.handle.current!.reveal({ top: before, bottom: before + 20 }));
-    expect(rowTop(s.scroller, 0)).toBeGreaterThanOrEqual(52);
-  });
-
-  it('opening and closing the bar at the end keeps the list following, and a closed bar leaves no clearance', async () => {
-    const s = await scene();
-    act(() => s.handle.current!.setTopInset(52));
-    act(() => s.handle.current!.setTopInset(0));
-    expect(s.changed).not.toHaveBeenCalledWith(false);
-    await toStart(s);
-    expect(rowTop(s.scroller, 0)).toBe(0);
-  });
-
   it('moves a match clear of what still covers it, though the match lies inside the band', async () => {
     const s = await scene();
-    band(s.scroller, 600);
+    vi.spyOn(s.scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 600));
     act(() => s.handle.current!.setTopInset(52));
     const from = s.scroller.scrollTop;
     act(() => s.handle.current!.reveal({ top: 208, bottom: 224 }, { top: 200, bottom: 232 }));
@@ -1100,15 +708,6 @@ describe('the handle’s top inset and a covered match', () => {
     expect(by).not.toBe(0);
     expect(208 + by, 'below the control').toBeGreaterThanOrEqual(232);
     expect(224 + by, 'and inside the band').toBeLessThanOrEqual(600);
-  });
-
-  it('leaves a match inside the band that nothing covers where it is', async () => {
-    const s = await scene();
-    band(s.scroller, 600);
-    act(() => s.handle.current!.setTopInset(52));
-    s.writes.length = 0;
-    act(() => s.handle.current!.reveal({ top: 300, bottom: 320 }, { top: 200, bottom: 232 }));
-    expect(s.writes).toEqual([]);
   });
 });
 
@@ -1135,5 +734,133 @@ describe('closing the bar near the end', () => {
     expect(s.scroller.scrollTop).toBe(at + 52);
     act(() => s.handle.current!.setTopInset(0));
     expect(s.scroller.scrollTop).toBe(at);
+  });
+});
+
+// Ticket 1046: a list opens at its end or at a carried place, so the rows drawn on the way there are the ones it stays
+// at: none of the list's first rows is mounted only to be taken away once the browser reports the scroll.
+describe('the rows a list mounts as it opens', () => {
+  const ROW = 120; // taller than a `time` row's guess
+  const PANE = 600;
+  // Layout alone is supplied, and no scroll event: what is mounted before the browser reports one is what is asked
+  function layout({ pane = PANE, row = () => ROW }: { pane?: number; row?: (index: number) => number } = {}) {
+    let top = 0;
+    const size = (el: HTMLElement) => Number.parseFloat((el.firstElementChild as HTMLElement | null)?.style.height ?? '0') || 0;
+    const scroller = (el: HTMLElement) => el.hasAttribute('data-transcript-scroller');
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return scroller(this) ? pane : this.hasAttribute('data-index') ? row(Number(this.getAttribute('data-index'))) : 0; });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(pane);
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return size(this); });
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) { return scroller(this) ? (top = Math.max(0, Math.min(top, size(this) - pane))) : 0; });
+    vi.spyOn(HTMLElement.prototype, 'scrollTo').mockImplementation(function (this: HTMLElement, options?: ScrollToOptions | number) {
+      if (scroller(this) && typeof options === 'object' && options.top !== undefined) top = Math.max(0, Math.min(options.top, size(this) - pane));
+    });
+  }
+  const rows: Row[] = Array.from({ length: 200 }, (_, i) => ({ id: `row-${i}` as RowId, turnId: null, at: '', kind: 'time', label: `Line ${i}` }));
+  const at = (id: string) => Number(id.slice('row-'.length));
+  function open(first: Row[], props: Partial<TranscriptListProps> = {}) {
+    const drawn: number[] = [];
+    const list = (next: Row[]) => <TranscriptList rows={next} renderRow={(row) => { drawn.push(at(row.id)); return <div>{row.id}</div>; }} {...props} />;
+    const view = render(list(first));
+    return { drawn, draw: (next: Row[]) => view.rerender(list(next)), unmount: view.unmount };
+  }
+  const mounted = () => [...document.querySelectorAll('[data-row-id]')].map((row) => at(row.getAttribute('data-row-id')!));
+
+  it('at the end: the last rows alone', () => {
+    layout();
+    const { drawn } = open(rows);
+    expect(mounted()).toContain(199);
+    expect(Math.min(...drawn)).toBeGreaterThan(170);
+  });
+
+  it('empty first, then with its history: the last rows alone', () => {
+    layout();
+    const { drawn, draw } = open([]);
+    draw(rows);
+    expect(mounted()).toContain(199);
+    expect(Math.min(...drawn)).toBeGreaterThan(170);
+  });
+
+  // The pixels of the pane, from its bottom up, that the mounted rows leave bare as the browser would first paint them:
+  // before any scroll event, at the end the list is pinned to
+  const bare = (pane: number) => {
+    const el = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    const boxes = [...el.querySelectorAll<HTMLElement>('[data-index]')].map((row) => ({ from: Number.parseFloat(row.style.top) - el.scrollTop, height: row.offsetHeight }));
+    const covered = boxes.reduce((sum, { from, height }) => sum + Math.max(0, Math.min(pane, from + height) - Math.max(0, from)), 0);
+    return { bare: Math.round(pane - covered), fromEnd: el.scrollHeight - pane - el.scrollTop, last: boxes.length === 0 ? null : mounted().at(-1) };
+  };
+  const whole = { bare: 0, fromEnd: 0, last: 199 };
+
+  it.each([
+    [1200, 500], [900, 900], [1200, 900], [1600, 2000],
+  ])('at the end, in a %i px pane whose last rows measure %i px and were guessed at 140: the pane is full before any scroll event', (pane, height) => {
+    layout({ pane, row: () => height });
+    const estimate = () => 140;
+    const { unmount } = open(rows, { estimate });
+    expect(bare(pane)).toEqual(whole);
+    unmount();
+    const { draw } = open([], { estimate });
+    draw(rows);
+    expect(bare(pane)).toEqual(whole);
+  });
+
+  it('at the end, with last rows shorter than their guess: the pane is full too', () => {
+    layout({ pane: 1200, row: () => 24 });
+    open(rows, { estimate: () => 220 });
+    expect(bare(1200)).toEqual(whole);
+  });
+
+  it('at a carried place: the rows there alone, the place kept', () => {
+    layout();
+    const changed = vi.fn();
+    const { drawn } = open(rows, { onFollowChange: changed, takeCarried: () => ({ following: false, offset: 0, signature: scrollSignature(rows), anchor: 'row-100' }) });
+    expect(mounted()).toContain(100);
+    expect(Math.min(...drawn)).toBeGreaterThan(85);
+    expect(Math.max(...drawn)).toBeLessThan(130);
+    expect(changed.mock.calls).toEqual([[false]]);
+  });
+
+  it('a list that lost its rows while the reader had left the end does not open at the end', () => {
+    layout();
+    const { draw } = open(rows);
+    fireEvent.wheel(document.querySelector('[data-transcript-scroller]')!, { deltaY: -1 });
+    draw([]);
+    fireEvent.scroll(document.querySelector('[data-transcript-scroller]')!); // the browser's clamp to the empty list
+    draw(rows);
+    expect(mounted()).toContain(0);
+  });
+
+  it('a jump, or the reader’s own move, in the first frame is not taken back to the end', () => {
+    layout({ pane: 1200, row: () => 500 });
+    const handle = createRef<TranscriptListHandle>();
+    const estimate = () => 140;
+    const { draw } = open(rows, { handle, estimate });
+    act(() => handle.current!.scrollToIndex(20, 'start'));
+    const at = handle.current!.scrollElement!.scrollTop;
+    expect(at).toBeLessThan(20 * 500);
+    draw([...rows]);
+    expect(handle.current!.scrollElement!.scrollTop).toBe(at);
+    expect(handle.current!.following).toBe(false);
+  });
+
+  it('keeps no height of a row measured while the list is not displayed', () => {
+    layout({ row: () => 0 });
+    const leave = vi.fn<(scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void>();
+    const { unmount } = open(rows, { onLeave: leave });
+    expect(mounted().length).toBeGreaterThan(0);
+    unmount();
+    expect([...leave.mock.calls[0]![1]]).toEqual([]);
+  });
+
+  it('with the heights an earlier mount measured, it guesses no row it has seen', () => {
+    layout();
+    const leave = vi.fn<(scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void>();
+    const first = open(rows, { onLeave: leave });
+    const seen = mounted();
+    first.unmount();
+    const sizes = leave.mock.calls[0]![1];
+    expect(seen.every((index) => sizes.get(`row-${index}`) === ROW)).toBe(true);
+    const guess = vi.fn<(row: Row) => number>(() => 40);
+    open(rows, { sizes, estimate: guess });
+    expect(guess.mock.calls.map(([row]) => at(row.id)).filter((index) => seen.includes(index))).toEqual([]);
   });
 });

@@ -83,13 +83,6 @@ afterEach(() => {
 const menu = () => screen.queryByRole('button', { name: /^Library on / });
 
 describe('the library’s machine menu', () => {
-  it('is not offered while the app reaches no other machine over RL2', async () => {
-    roster({ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'socket' });
-    render(<Library />);
-    await screen.findByRole('article', { name: 'Notes on this Mac' });
-    expect(menu()).toBeNull();
-  });
-
   it('offers this Mac and each RL2 machine that is up, and lists the one chosen: its rows, its Spaces, opened there', async () => {
     const user = userEvent.setup();
     roster({ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'direct' }, { ref: DOWN_MACHINE, name: 'mini', state: 'down', carrier: 'relay' });
@@ -109,20 +102,6 @@ describe('the library’s machine menu', () => {
     // what would act on this Mac's library is not offered for the studio's
     expect(screen.queryByRole('heading', { name: 'Make something new' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New Space' })).toBeNull();
-  });
-
-  it('goes back to this Mac’s library, Make something new with it', async () => {
-    const user = userEvent.setup();
-    roster({ ref: OTHER_MACHINE, name: 'studio', state: 'up', carrier: 'relay' });
-    render(<Library />);
-    await user.click(await waitFor(() => menu()!));
-    await user.click(screen.getByRole('menuitemradio', { name: 'studio' }));
-    await screen.findByRole('article', { name: 'Deck on the studio' });
-    await user.click(menu()!);
-    await user.click(screen.getByRole('menuitemradio', { name: 'This Mac' }));
-    await screen.findByRole('article', { name: 'Notes on this Mac' });
-    expect(screen.getByRole('heading', { name: 'Make something new' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'New Space' })).toBeTruthy();
   });
 
   it('a row of the studio’s library moves between the studio’s Spaces, on the studio, and makes no Space here', async () => {

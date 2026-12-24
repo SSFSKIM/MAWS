@@ -72,12 +72,6 @@ export class SessionHarness {
   set hangPut(match: CrashGate['hangPut']) {
     this.gate.hangPut = match;
   }
-  get hangRemove(): boolean {
-    return this.gate.hangRemove;
-  }
-  set hangRemove(hang: boolean) {
-    this.gate.hangRemove = hang;
-  }
   get gateReached(): boolean {
     return this.gate.reached;
   }
@@ -225,21 +219,18 @@ export class SessionHarness {
 
 export const idOf = (s: string) => s as AppSessionId;
 
-// One boot's crash point: a matching `put`, or any `remove`, never completes; `reached` once one was held there.
+// One boot's crash point: a matching `put` never completes; `reached` once one was held there.
 class CrashGate {
   hangPut: ((intent: SetupIntent) => boolean) | null = null;
-  hangRemove = false;
   reached = false;
 }
 
 function gatedIntents(store: FileIntentStore, gate: CrashGate): FileIntentStore {
   const put = store.put.bind(store);
-  const remove = store.remove.bind(store);
   const hold = () => {
     gate.reached = true;
     return new Promise<never>(() => {});
   };
   store.put = (intent) => (gate.hangPut?.(intent) ? hold() : put(intent));
-  store.remove = (id) => (gate.hangRemove ? hold() : remove(id));
   return store;
 }

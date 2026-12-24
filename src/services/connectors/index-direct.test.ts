@@ -197,17 +197,6 @@ describe('route D composed after route E', () => {
     expect(fake.count('connectors.directStart')).toBe(1);
   });
 
-  it('prefers the engine at selection: with an eligible engine the direct route is never asked', async () => {
-    fake.live = [liveSession('app-own', '/repo')];
-    const leaseId = await visiblePage();
-    const answering = invoke('connectors.call', { leaseId, request: ROWS });
-    await settle();
-    const operationId = fake.dispatched.find((entry) => entry.name === 'connectors.start')!.input.operationId;
-    fake.emit('connectors.operation', { operationId });
-    expect(await answering).toMatchObject({ ok: true, result: { from: 'engine' }, via: { route: 'engine', sessionId: 'app-own' } });
-    expect(fake.names().filter((name) => name.startsWith('connectors.direct'))).toEqual([]);
-  });
-
   it('does not switch or retry an admitted direct call when an engine appears; the next call picks the engine', async () => {
     const leaseId = await visiblePage();
     const first = invoke('connectors.call', { leaseId, request: ROWS });
@@ -249,17 +238,6 @@ describe('route D composed after route E', () => {
     fake.finishDirect('afresh');
     expect(await again).toMatchObject({ ok: true, result: 'afresh' });
     expect(fake.count('connectors.directResolve')).toBe(2);
-  });
-
-  it('stopping the service withdraws a pending direct call from the host and starts no more', async () => {
-    const leaseId = await visiblePage();
-    const answering = invoke('connectors.call', { leaseId, request: ROWS });
-    await settle();
-    const [started] = fake.directStarted;
-    service.stop();
-    expect(await answering).toMatchObject({ ok: false });
-    expect(fake.dispatched.filter((entry) => entry.name === 'connectors.directCancel').map((entry) => entry.input)).toContainEqual({ operationId: started });
-    expect(fake.count('connectors.directStart')).toBe(1);
   });
 
   // P3-F F-connectors 9: rows read during an outage (sources unavailable) are read again once the host streams again

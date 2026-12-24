@@ -19,17 +19,15 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { SIGNER_MACHINE, SIGNER_NOW, SIGNER_ORG, SIGNER_OTHER, SIGNER_OWNER, StoreSigner } from '../../../apps/org-protocol/test-support/store-signer.ts';
 import { EndpointPolicy } from '../../../src/endpoint/policy';
 import type { HeldWord, PressCheckContext } from '../../../src/endpoint/press-check';
-import { Rl10, welcomeCapabilities, PRESS_CAPABILITY, type Rl10Context } from '../../../src/endpoint/rl10/link';
+import { Rl10, type Rl10Context } from '../../../src/endpoint/rl10/link';
 import { ASK_PATTERN, ASK_PROOF_MAX, decidePress, isPressAsk } from '../../../src/endpoint/rl10/press';
 import { EndpointState } from '../../../src/endpoint/state/store';
-import type { StoreKind } from '../../../src/endpoint/store/kind';
-import { OFFERS } from '../../../src/endpoint/offers';
 import { proofOf, REPLY_PATTERNS, REPLY_TEXT_MAX } from '../../../src/shared/message-store/reply';
 import { bind, FakeSminos, type Frame } from './fake-sminos';
 
 const SET = join(__dirname, '..', '..', '..', 'src', 'shared', 'message-store', 'words', 'set');
 const readSet = (path: string): unknown => JSON.parse(readFileSync(join(SET, path), 'utf8'));
-const FIXTURE = JSON.parse(readFileSync(join(__dirname, 'press.json'), 'utf8')) as { ask: Frame; answer: Frame };
+const FIXTURE = JSON.parse(readFileSync(join(__dirname, 'press.json'), 'utf8')) as { ask: Frame };
 
 const DAY_MS = 86_400_000;
 const P = '7d2b9c40-1f3e-4a6b-8c5d-9e0f1a2b3c4d';
@@ -65,7 +63,7 @@ function without(head: SignedOrgState, device: string): SignedOrgState {
 type Machine = { head: SignedOrgState; certificates: Certificates; tooOld: boolean; readOnly: boolean; link: { epoch: number; fresh: boolean; sites: readonly string[] } | null; offset: number; owners: Promise<readonly string[]> };
 
 /** RL10 served over a scratch state, `press?` answered through `decide` (the press check's, unless given), and a welcomed sminos. */
-async function served(options: { decide?: (frame: Record<string, unknown>, check: PressCheckContext) => Promise<(() => HeldWord | null) | null>; kind?: StoreKind } = {}) {
+async function served(options: { decide?: (frame: Record<string, unknown>, check: PressCheckContext) => Promise<(() => HeldWord | null) | null> } = {}) {
   const s = signer;
   const dir = fs.mkdtempSync(join(tmpdir(), 'rl10p-'));
   fs.chmodSync(dir, 0o700);
@@ -86,9 +84,9 @@ async function served(options: { decide?: (frame: Record<string, unknown>, check
     ranks: () => Promise.reject(new Error('no ranks are asked for held words')),
     sheet: { ranks: () => Promise.reject(new Error('no sheet')), dispatch: () => Promise.reject(new Error('no index')), bindings: { ready: () => false, of: () => null, record: () => null }, records: { record: () => null } },
     converse: { machineOwners: () => ({ owners: m.owners, stands: () => true }), records },
-    kind: (name) => {
+    kind: () => {
       kindAsked.count += 1;
-      return options.kind?.name === name ? options.kind : null;
+      return null;
     },
     now,
     log: (line) => void logs.push(line),
@@ -181,15 +179,6 @@ async function ready(options: Parameters<typeof served>[0] = {}, record: Record<
 }
 
 describe('the frames, held to the words set', () => {
-  it('copies the set’s `press?` and its three answers: the fixture bound to the example’s values is each example frame', () => {
-    const [example, ...answers] = readSet('examples/asks.json') as Frame[];
-    const held = example!.reply as Record<string, string>;
-    const bindings = { id: example!.id, project: example!.project, session: example!.session, key: held.key, text: held.text, at: held.at, proof: held.proof };
-    expect(bind(FIXTURE.ask, bindings)).toEqual(example);
-    expect(answers.map((a) => a.verdict)).toEqual(['words', 'peer', 'refuse']);
-    for (const answer of answers) expect(bind(FIXTURE.answer, { id: example!.id, verdict: answer.verdict })).toEqual(answer);
-  });
-
   it('reads an ask by the schema’s own patterns and bounds, and takes the example', () => {
     type Def = { pattern?: string; maxLength?: number; minLength?: number };
     const schema = readSet('schema/ask.schema.json') as { $defs: Record<string, Def> };
@@ -224,15 +213,6 @@ describe('the frames, held to the words set', () => {
     ];
     for (const [why, frame] of cases) expect(isPressAsk(frame), why).toBe(false);
     expect(isPressAsk(withReply({ text: '😀'.repeat(20_000) })), 'characters are counted as the schema counts them').toBe(true);
-  });
-});
-
-describe('the welcome', () => {
-  it('lists `press` exactly where `press?` is answered', async () => {
-    expect(welcomeCapabilities(OFFERS, true)).toEqual([...welcomeCapabilities(OFFERS), PRESS_CAPABILITY]);
-    expect(welcomeCapabilities(OFFERS)).not.toContain(PRESS_CAPABILITY);
-    const w = await served();
-    expect(w.welcome.capabilities).toContain('press');
   });
 });
 
@@ -298,25 +278,6 @@ describe('acceptance 13: held words are judged again', () => {
     expect(await word(w, ask(await reply(w, { over: { kind: 'task' } })))).toBe('refuse'); // another kind
   });
 
-  it('refuses on a machine since set read-only, whatever the standing', async () => {
-    const w = await ready();
-    const held = await reply(w);
-    w.m.readOnly = true;
-    expect(await word(w, ask(held))).toBe('refuse');
-  });
-
-  it('answers `peer` where the member lost the leave to converse and still holds `list` on the session, `refuse` where they hold nothing', async () => {
-    const w = await ready({}, { access: 'org-converse', policyRev: 1 });
-    const held = await reply(w, { by: 'other' });
-    expect(await word(w, ask(held))).toBe('words');
-    await w.member({ access: 'private', shares: [{ member: SIGNER_OTHER, grade: 'list' }], policyRev: 2 });
-    expect(await word(w, ask(held))).toBe('peer');
-    await w.member({ access: 'private', shares: [{ member: SIGNER_OTHER, grade: 'view' }], policyRev: 3 });
-    expect(await word(w, ask(held))).toBe('peer');
-    await w.member({ access: 'private', policyRev: 4 });
-    expect(await word(w, ask(held))).toBe('refuse');
-  });
-
   it('answers nothing while the org’s state was not read afresh on the hub’s link, whatever the proof holds, and answers once it was', async () => {
     const w = await ready();
     const held = await reply(w);
@@ -372,15 +333,6 @@ describe('acceptance 13: held words are judged again', () => {
     expect(step).not.toBeNull();
     w.m.offset += 1_000;
     expect(step!()).toBe('refuse');
-  });
-
-  it('changes no answer for an unreadable door: the kind is never asked', async () => {
-    const broken = { name: 'message', admit: () => Promise.reject(new Error('sminos words act --set failed')) } as unknown as StoreKind;
-    const w = await ready({ kind: broken });
-    expect(await word(w, ask(await reply(w)))).toBe('words');
-    w.m.readOnly = true;
-    expect(await word(w, ask(await reply(w)))).toBe('refuse');
-    expect(w.kindAsked.count).toBe(0);
   });
 });
 

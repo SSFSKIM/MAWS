@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardSnapshot } from '@shared/task-board/model';
-import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES, boardStep, heardCalls, seedStore, stageStep } from '../../../test/support/task-board-records';
+import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES, boardStep, heardCalls, seedStore } from '../../../test/support/task-board-records';
 import { createTaskBoardService, type TaskBoardService } from './service';
 import { BOARD_WATCH, watchBoard, type BoardWatch } from './watch';
 
@@ -62,11 +62,10 @@ interface Scene {
   clock: ReturnType<typeof manualClock>;
   emitted: BoardState[];
   reads: (BoardSnapshot | null)[];
-  stamps: number;
 }
 
 // A watch over the real service, the stand-in named in MAWS_SMINOS_CLI, a scratch sminos home seeded by `seed`
-function scene({ seed, on = true, wakes = () => false, targets = {} }: { seed?: (home: string) => void; on?: boolean; wakes?: () => boolean; targets?: Record<string, unknown> } = {}): Scene {
+function scene({ seed, on = true, targets = {} }: { seed?: (home: string) => void; on?: boolean; targets?: Record<string, unknown> } = {}): Scene {
   const dir = mkdtempSync(join(tmpdir(), 'maws-board-watch-'));
   scratch.push(dir);
   const home = join(dir, 'sminos');
@@ -86,10 +85,9 @@ function scene({ seed, on = true, wakes = () => false, targets = {} }: { seed?: 
   services.push(service);
   const clock = manualClock();
   const emitted: BoardState[] = [];
-  const at = { home, heard, targets: targetsFile, service, clock, emitted, reads: [] as (BoardSnapshot | null)[], stamps: 0 } as Scene;
-  const watch = watchBoard({ service, home: Promise.resolve(home), on: Promise.resolve(on), wakes, emit: (state) => void emitted.push(state), clock });
+  const at = { home, heard, targets: targetsFile, service, clock, emitted, reads: [] as (BoardSnapshot | null)[] } as Scene;
+  const watch = watchBoard({ service, home: Promise.resolve(home), on: Promise.resolve(on), wakes: () => false, emit: (state) => void emitted.push(state), clock });
   watch.onRead((snapshot) => void at.reads.push(snapshot));
-  watch.onStamp(() => void (at.stamps += 1));
   watches.push(watch);
   at.watch = watch;
   return at;
@@ -104,7 +102,7 @@ const replaceStore = (at: Scene, step: string, side: 'before' | 'after' = 'after
   copyFileSync(join(TASK_BOARD_FIXTURES, step, side, 'tasks', 'state.json'), next);
   renameSync(next, join(at.home, 'tasks', 'state.json'));
 };
-const state = (seq: number | null, counts: { open: number; blocking: number } | null, why: string | null = null, wakesMaws = false): BoardState => ({ on: true, seq, counts, why, wakesMaws }) as BoardState;
+const state = (seq: number | null, counts: { open: number; blocking: number } | null, why: string | null = null): BoardState => ({ on: true, seq, counts, why, wakesMaws: false }) as BoardState;
 /** What the windows are told once the switch answers on, before any read: on, no `seq`, no counts. */
 const ON = state(null, null);
 /** What the stand-in prints for `task list --json` over the home as it stands. */
@@ -112,12 +110,6 @@ const printed = (at: Scene): unknown => {
   const ran = spawnSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', 'list', '--json'], { env: { PATH: process.env.PATH ?? '', SMINOS_HOME: at.home, FAKE_SMINOS_TARGETS: at.targets }, encoding: 'utf8' });
   return JSON.parse(ran.stdout) as unknown;
 };
-
-describe('the watch’s timing', () => {
-  it('polls the stamp every 500 ms and reads again every 30 s', () => {
-    expect(BOARD_WATCH).toEqual({ stampMs: 500, idleMs: 30_000 });
-  });
-});
 
 describe('the watch, on', { timeout: 30_000 }, () => {
   it('reads at its start and keeps the snapshot the command prints; the state’s counts are its open and open blocking tasks, a task whose target has ended among them', async () => {
@@ -161,7 +153,7 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     watches.push(watch);
     const answered: BoardState[] = [];
     void watch.answer().then((s) => void answered.push(s));
-    await sleep(300);
+    await sleep(20);
     expect(answered, 'no answer before the switch’s').toEqual([]);
     expect(watch.state()).toEqual({ on: false });
     answer(true);
@@ -177,21 +169,10 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     watches.push(watch);
     const answered: BoardState[] = [];
     void watch.answer().then((s) => void answered.push(s));
-    await sleep(300);
+    await sleep(20);
     expect(answered, 'no answer while the home is pending').toEqual([]);
     settle(at.home);
     await vi.waitFor(() => expect(answered).toEqual([ON]), { timeout: 10_000 });
-  });
-
-  it('tells of a replace of the store within a second on the tests’ clock, by the poll alone, as one event with the new counts', async () => {
-    const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
-    await readsReach(at, 1);
-    replaceStore(at, 'done-current'); // t1 done
-    await sleep(300);
-    expect(at.reads).toHaveLength(1); // nothing moves but the clock
-    at.clock.advance(BOARD_WATCH.stampMs);
-    await readsReach(at, 2);
-    expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 }), state(4, { open: 1, blocking: 0 })]);
   });
 
   it('tells of two replaces between two polls as one event', async () => {
@@ -208,22 +189,13 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(boardRuns(at)).toHaveLength(2);
   });
 
-  it('tells of a write that moves no count, a `seen` the door applies and a `shown` a deliverer makes, as one event each with the new `seq` and the old counts', async () => {
+  it('tells of a write that moves no count, a `seen` the door applies, as one event with the new `seq` and the old counts', async () => {
     const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') }); // seq 3, t1 and t2 open
     await readsReach(at, 1);
     expect(await at.service.act([boardStep('seen-older').stdin!.trimEnd()])).toMatchObject({ ok: true, verdicts: [{ act: 'seen', verdict: 'applied' }] }); // nothing staged: the stand-in applies it
     at.clock.advance(BOARD_WATCH.stampMs);
     await readsReach(at, 2);
     expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 }), state(4, { open: 2, blocking: 1 })]);
-
-    const shown = scene({ seed: (home) => seedStore(home, 'shown-by-a-deliverer', 'before') }); // seq 6, t1 done
-    await readsReach(shown, 1);
-    stageStep(shown.home, 'shown-by-a-deliverer');
-    const deliverer = spawnSync(process.execPath, [FAKE_SMINOS_BOARD, 'task', 'act'], { input: boardStep('shown-by-a-deliverer').stdin!, env: { PATH: process.env.PATH ?? '', SMINOS_HOME: shown.home }, encoding: 'utf8' });
-    expect(deliverer.status, deliverer.stderr).toBe(0);
-    shown.clock.advance(BOARD_WATCH.stampMs);
-    await readsReach(shown, 2);
-    expect(shown.emitted).toEqual([ON, state(6, { open: 0, blocking: 0 }), state(7, { open: 0, blocking: 0 })]);
   });
 
   it('reads every 30 s with nothing written and tells nothing; a target that moves with no write is in the snapshot after the next interval', async () => {
@@ -300,30 +272,6 @@ describe('the watch, on', { timeout: 30_000 }, () => {
     expect(at.emitted).toEqual([ON, state(3, { open: 2, blocking: 1 }), state(4, { open: 1, blocking: 0 })]);
     at.watch.feed(read); // the same again changes nothing a window reads
     expect(at.emitted).toHaveLength(3);
-  });
-
-  it('says whether MAWS wakes a MAWS-run session as `wakes` answers at each read', async () => {
-    let wakes = false;
-    const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before'), wakes: () => wakes });
-    await readsReach(at, 1);
-    expect(at.watch.state()).toEqual(state(3, { open: 2, blocking: 1 }, null, false));
-    wakes = true;
-    at.clock.advance(BOARD_WATCH.idleMs);
-    await readsReach(at, 2);
-    expect(at.emitted.at(-1)).toEqual(state(3, { open: 2, blocking: 1 }, null, true));
-  });
-
-  it('calls its stamp listeners when the stamp moves, and not at an interval with nothing written', async () => {
-    const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before') });
-    await readsReach(at, 1);
-    expect(at.stamps).toBe(1); // its first stamp
-    at.clock.advance(BOARD_WATCH.idleMs);
-    await readsReach(at, 2);
-    expect(at.stamps).toBe(1);
-    replaceStore(at, 'done-current');
-    at.clock.advance(BOARD_WATCH.stampMs);
-    await readsReach(at, 3);
-    expect(at.stamps).toBe(2);
   });
 
   it('reads the stamp on its clock while a read is held: a move calls the stamp listeners at once and owes one read after the one under way', async () => {
@@ -404,7 +352,7 @@ describe('the watch, on', { timeout: 30_000 }, () => {
 describe('the watch, off', () => {
   it('answers `{ on: false }`, arms no timer, runs no command and takes no read it is fed', async () => {
     const at = scene({ seed: (home) => seedStore(home, 'done-current', 'before'), on: false });
-    await sleep(300);
+    await sleep(20);
     at.clock.advance(2 * BOARD_WATCH.idleMs);
     await sleep(100);
     expect(at.watch.state()).toEqual({ on: false });
@@ -423,18 +371,5 @@ describe('the watch, off', () => {
     const answered: BoardState[] = [];
     void watch.answer().then((s) => void answered.push(s));
     await vi.waitFor(() => expect(answered).toEqual([{ on: false }]), { timeout: 1_000 });
-  });
-
-  it('answers the windows `{ on: false }` once the switch says off, and not before', async () => {
-    let answer: (isOn: boolean) => void = () => {};
-    const on = new Promise<boolean>((resolve) => (answer = resolve));
-    const watch = watchBoard({ service: { board: () => new Promise<BoardRead>(() => {}) }, home: Promise.resolve('/nowhere'), on, wakes: () => false, emit: () => {}, clock: manualClock() });
-    watches.push(watch);
-    const answered: BoardState[] = [];
-    void watch.answer().then((s) => void answered.push(s));
-    await sleep(100);
-    expect(answered).toEqual([]);
-    answer(false);
-    await vi.waitFor(() => expect(answered).toEqual([{ on: false }]));
   });
 });

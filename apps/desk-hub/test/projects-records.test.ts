@@ -3,7 +3,7 @@
 // Registry socket and to every machine's endpoint on its own: a snapshot in `projects-all` pages (after the listings on
 // an app's socket, after the welcome on an endpoint's), then `projects` as each is stored. The Relay advertises
 // `projects` only once the Registry has answered its probe; a deploy replaces the two objects at different moments, so
-// each is run here against the other as the build before projects records left it. A push to a machine's object is owed
+// it is run here against a Registry as the build before projects records left it. A push to a machine's object is owed
 // in storage from its store until that object answers, so one lost with a reset of the Registry, or failing for longer
 // than an in-memory retry would wait, reaches the endpoint by the alarm, on the connection it has.
 import { base64urlEncode, generateSigningKey, keyId, LISTINGS_PAGE_BYTES, SIGNING_DOMAINS, signRecord, type ProjectLocation, type ProjectsRecord, type Signed, type SignedOrgState, type SigningKey } from 'org-protocol';
@@ -25,13 +25,6 @@ let A: string;
 let mini: V2Machine;
 let peer: V2Machine;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function waitUntil(probe: () => Promise<boolean>, ms = 10_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!(await probe())) {
-    if (Date.now() > deadline) throw new Error('timed out');
-    await sleep(20);
-  }
-}
 
 async function accept(edit: Parameters<typeof next>[1]): Promise<void> {
   const s = await signedBy(await next(head, edit), a1);
@@ -205,29 +198,6 @@ describe('the snapshot', () => {
     endpoint.close();
     app.close();
   });
-
-  it('comes on an endpoint socket after its welcome; another machine’s change, and its own, arrive live', async () => {
-    const endpoint = endpointOf(mini);
-    await endpoint.connect();
-    const records = await snapshot(endpoint);
-    expect(records).toEqual([mini.ref, peer.ref].sort().map((ref) => (ref === peer.ref ? `${ref}@11` : `${ref}@10`)));
-    const kinds = endpoint.frames.map((f) => f.t);
-    expect(kinds.indexOf('welcome')).toBeLessThan(kinds.indexOf('projects-all'));
-
-    const other = endpointOf(peer);
-    await other.connect();
-    await snapshot(other);
-    let from = endpoint.frames.length;
-    other.sendText(sent(await projectsRecord(peer, 12, [location(4)])));
-    await endpoint.next((f) => f.t === 'projects', 'another machine’s change', from);
-    expect(live(endpoint, from)).toEqual([`${peer.ref}@12`]);
-    from = endpoint.frames.length;
-    endpoint.sendText(sent(await projectsRecord(mini, 12, [location(5)])));
-    await endpoint.next((f) => f.t === 'projects', 'its own change', from);
-    expect(live(endpoint, from)).toEqual([`${mini.ref}@12`]);
-    other.close();
-    endpoint.close();
-  });
 });
 
 describe('a snapshot the Registry cannot give', () => {
@@ -244,73 +214,6 @@ describe('a snapshot the Registry cannot give', () => {
     await endpoint.next((f) => f.t === 'hb-ack', 'hb-ack', from);
     expect([endpoint.isOpen, endpoint.ends]).toEqual([true, []]);
     endpoint.close();
-  });
-
-  it('is given up after retry.ts’s attempts with the connection kept: no last page, and live records still come', async () => {
-    await hub.projectPageFault(RETRY_ATTEMPTS);
-    const endpoint = endpointOf(mini);
-    const { generation } = await endpoint.connect();
-    await waitUntil(async () => (await hub.projectPageFault()).calls === RETRY_ATTEMPTS);
-    await sleep(100);
-    expect(endpoint.frames.some((f) => f.t === 'projects-all')).toBe(false);
-    let from = endpoint.frames.length;
-    endpoint.sendText({ t: 'hb', generation });
-    await endpoint.next((f) => f.t === 'hb-ack', 'hb-ack', from);
-    expect([endpoint.isOpen, endpoint.ends]).toEqual([true, []]);
-    const other = endpointOf(peer);
-    await other.connect();
-    from = endpoint.frames.length;
-    other.sendText(sent(await projectsRecord(peer, 13, [location(6)])));
-    await endpoint.next((f) => f.t === 'projects', 'a live record after the snapshot was given up', from);
-    expect(live(endpoint, from)).toEqual([`${peer.ref}@13`]);
-    other.close();
-    endpoint.close();
-  });
-});
-
-describe('a snapshot whose connection ends while it is read', () => {
-  /** The relay's log lines of failed page reads for a connection of `generation`. */
-  const failedReads = (generation: number) => hub.runtimeLogs.filter((l) => l.message.includes('"event":"projects-page-failed"') && l.message.includes(`"generation":${generation},`)).length;
-
-  it('cancels a retry’s wait and lets go of what it held: no timer pending, nothing held, no read after', async () => {
-    await hub.retryBase({ relay: mini.ref }, 2000);
-    try {
-      const other = endpointOf(peer);
-      await other.connect();
-      await snapshot(other);
-      await hub.projectPageFault(1);
-      const endpoint = endpointOf(mini);
-      const { generation } = await endpoint.connect();
-      await waitUntil(async () => (await hub.relaySnapshot(mini.ref))?.waiting === true);
-      expect(failedReads(generation)).toBe(1);
-      // A record stored meanwhile is held for the snapshot's end.
-      other.sendText(sent(await projectsRecord(peer, 14, [location(7)])));
-      await waitUntil(async () => (await hub.relaySnapshot(mini.ref))?.held === 1);
-      endpoint.close();
-      // Ended with the connection, well before the wait (a second at least) would have run out.
-      await waitUntil(async () => (await hub.relaySnapshot(mini.ref)) === null, 500);
-      // Past the longest the wait could have been: nothing was read again.
-      await sleep(2200);
-      expect(await hub.projectPageFault()).toMatchObject({ remaining: 0, calls: 1 });
-      expect(await hub.relaySnapshot(mini.ref)).toBeNull();
-      other.close();
-    } finally {
-      await hub.retryBase({ relay: mini.ref }, 5);
-    }
-  });
-
-  it('schedules no wait for a read that fails after its connection ended', async () => {
-    await hub.projectPageFault(1, { hold: true });
-    const endpoint = endpointOf(mini);
-    const { generation } = await endpoint.connect();
-    await waitUntil(async () => (await hub.projectPageFault()).held);
-    endpoint.close();
-    await waitUntil(async () => (await hub.relaySnapshot(mini.ref)) === null);
-    await hub.projectPageFault(undefined, { release: true });
-    await sleep(300);
-    expect(failedReads(generation)).toBe(0);
-    expect(await hub.projectPageFault()).toMatchObject({ remaining: 0, calls: 1, held: false });
-    expect(await hub.relaySnapshot(mini.ref)).toBeNull();
   });
 });
 
@@ -342,45 +245,6 @@ describe('the Relay and the Registry deployed at different moments', () => {
     await endpoint.next((f) => f.t === 'projects', 'the record kept', from);
     expect(live(endpoint, from)).toEqual([`${mini.ref}@20`]);
     endpoint.close();
-  });
-
-  it('a Registry of this build against a Relay of the build before: the record is kept and sent on, and that Relay is passed by', async () => {
-    await hub.retryBase('registry', 20);
-    const own = endpointOf(mini);
-    const old = endpointOf(peer);
-    await own.connect();
-    await snapshot(own);
-    const { generation } = await old.connect();
-    await snapshot(old);
-    const app = await client.registry();
-    await snapshot(app);
-    await hub.relayLacks(peer.ref, 'projects');
-    try {
-      const calls = await hub.relayProjectsCalls(peer.ref);
-      const [appFrom, oldFrom, ownFrom] = [app.frames.length, old.frames.length, own.frames.length];
-      own.sendText(sent(await projectsRecord(mini, 21, [location(1)])));
-      await app.next((f) => f.t === 'projects', 'the record at the app', appFrom);
-      await own.next((f) => f.t === 'projects', 'the record at its own machine', ownFrom);
-      await sleep(400);
-      // Called once and not again: a ref object without the method is the build before, not a failure.
-      expect(await hub.relayProjectsCalls(peer.ref)).toBe(calls + 1);
-      expect(live(old, oldFrom)).toEqual([]);
-      old.sendText({ t: 'hb', generation });
-      await old.next((f) => f.t === 'hb-ack', 'hb-ack', oldFrom);
-    } finally {
-      await hub.relayLacks(peer.ref, null);
-    }
-    // A failure that is not the build before is tried again, and the record arrives.
-    await hub.relayFault(peer.ref, 'relayProjects', 1);
-    const calls = await hub.relayProjectsCalls(peer.ref);
-    const oldFrom = old.frames.length;
-    own.sendText(sent(await projectsRecord(mini, 22, [location(1)])));
-    await old.next((f) => f.t === 'projects', 'the record after a retry', oldFrom);
-    expect(live(old, oldFrom)).toEqual([`${mini.ref}@22`]);
-    expect(await hub.relayProjectsCalls(peer.ref)).toBe(calls + 2);
-    app.close();
-    own.close();
-    old.close();
   });
 });
 

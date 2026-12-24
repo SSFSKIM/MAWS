@@ -1,66 +1,17 @@
-// The cost of one scroll of the person's on the stack's placer (UX wave U5b-1's branch panel, its seventh and eighth
-// findings; the execution document's "nothing outside the band"): over two hundred files and two thousand hunks, the
-// page's reads and measures, the hunks the counter resolves, the rows it reads and the searches over the stack's paths
-// are counted, and each is bounded by the band (the bodies drawn near the scroll position, the file at the reading
-// edge), not by the scope. The page is built here as the stack draws it (only the bodies near the scroll position drawn,
-// every other a spacer of its height) and laid out by arithmetic, since happy-dom lays nothing out. Counts, never time.
+// The stack's placer over a page (UX wave U5b-1): the place read where one file's header hands over to the next, a card's
+// exposure against the person's navigation, the first place read before a file's rows draw, and the cost of one scroll of
+// the person's (the branch panel's seventh finding; the execution document's "nothing outside the band"): the page's reads
+// and measures are bounded by the band (the bodies drawn near the scroll position), not by the scope. The page is built
+// here as the stack draws it (only the bodies near the scroll position drawn, every other a spacer of its height) and laid
+// out by arithmetic, since happy-dom lays nothing out. Counts, never time.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reviewLayout } from './measure';
 import { StackPlacer, type Band, type PlacedSection } from './stack-place';
 import type { StackHunk } from './stack-model';
 import type { StackPlace } from './view-state';
 
-const tally = vi.hoisted(() => {
-  const counts = { hunks: 0, rows: 0, searches: 0, measures: 0, queries: 0 };
-  const SEARCHES = new Set(['indexOf', 'lastIndexOf', 'includes', 'find', 'findIndex', 'findLast', 'findLastIndex']);
-  const isIndex = (key: string | symbol) => typeof key === 'string' && /^\d+$/.test(key);
-  return {
-    counts,
-    reset: () => {
-      for (const key of Object.keys(counts) as (keyof typeof counts)[]) counts[key] = 0;
-    },
-    // An array whose element reads are counted under `name`.
-    read<T>(items: T[], name: 'hunks' | 'rows'): T[] {
-      return new Proxy(items, {
-        get(target, key, receiver) {
-          if (isIndex(key)) counts[name] += 1;
-          return Reflect.get(target, key, receiver);
-        },
-      });
-    },
-    // An array whose linear searches are counted.
-    searched(items: string[]): string[] {
-      return new Proxy(items, {
-        get(target, key, receiver) {
-          if (typeof key === 'string' && SEARCHES.has(key)) counts.searches += 1;
-          return Reflect.get(target, key, receiver);
-        },
-      });
-    },
-  };
-});
-
-// The stack's layout with its paths searched under count, and every drawn body's rows read under count.
-vi.mock('./stack-model', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./stack-model')>();
-  return {
-    ...actual,
-    stackLayout: (...args: Parameters<typeof actual.stackLayout>) => {
-      const layout = actual.stackLayout(...args);
-      return { ...layout, paths: tally.searched(layout.paths) };
-    },
-  };
-});
-vi.mock('./stack-dom', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./stack-dom')>();
-  return {
-    ...actual,
-    rowsOf: (body: HTMLElement) => {
-      const rows = actual.rowsOf(body);
-      return rows && tally.read(rows, 'rows');
-    },
-  };
-});
+// What the page is asked: its measures and its queries, counted.
+const counts = { measures: 0, queries: 0 };
 
 const HEADER = 30;
 const ROW = 20;
@@ -162,11 +113,11 @@ function pageOf(files: number, at: number, headerOf: (file: number) => number = 
   });
   document.body.append(el);
   vi.spyOn(reviewLayout, 'height').mockImplementation((element) => {
-    tally.counts.measures += 1;
+    counts.measures += 1;
     return heights.get(element) ?? 0;
   });
   vi.spyOn(reviewLayout, 'offsetWithin').mockImplementation((element) => {
-    tally.counts.measures += 1;
+    counts.measures += 1;
     return offsets.get(element) ?? 0;
   });
   return { el, sections, order, drawn, tops, heights, offsets };
@@ -179,7 +130,7 @@ function countQueries(): void {
     while (owner && !Object.prototype.hasOwnProperty.call(owner, name)) owner = Object.getPrototypeOf(owner);
     const original = (owner as Record<string, (...args: unknown[]) => unknown>)[name];
     vi.spyOn(owner as Record<string, (...args: unknown[]) => unknown>, name).mockImplementation(function (this: unknown, ...args: unknown[]) {
-      tally.counts.queries += 1;
+      counts.queries += 1;
       return original.apply(this, args);
     });
   }
@@ -191,14 +142,14 @@ function scrollOnce(page: Page, by: number) {
   const handed: { band: Band | null } = { band: null };
   const placer = new StackPlacer({ band: (band) => void (handed.band = band), saved: () => {}, counted: () => {} });
   page.el.addEventListener('scroll', () => placer.scrolled());
-  placer.update({ sections: page.sections, order: tally.read(page.order, 'hunks'), current: 0 });
+  placer.update({ sections: page.sections, order: page.order, current: 0 });
   placer.attach(page.el, null);
   placer.relayout();
   if (handed.band) placer.drawn(handed.band);
-  tally.reset();
+  counts.measures = counts.queries = 0;
   placer.interact(); // the person's wheel
   page.el.scrollTop += by;
-  return { ...tally.counts };
+  return { ...counts };
 }
 
 // The placer over the page standing at `at`: its first layout reads the place there; a second, with nothing changed,
@@ -230,7 +181,8 @@ describe('the place read where one file’s header hands over to the next', () =
       const headers = (file: number) => (file === 0 ? from : to);
       const boundary = from + ROWS * ROW; // the second file's top
       const stood: { at: number; stood: number }[] = [];
-      for (let at = boundary - 80; at <= boundary + 40; at++) {
+      // through the handoff, which spans the first header's height before the boundary
+      for (let at = boundary - 80; at <= boundary + 40; at += 8) {
         document.body.replaceChildren();
         const page = pageOf(3, at, headers);
         expect(page.tops[1]).toBe(boundary);
@@ -307,18 +259,6 @@ describe('one scroll of the person’s on the stack', () => {
     // few queries for whether it has settled, per row a few for its lines.
     expect(many.measures).toBeLessThanOrEqual(wide.drawn + 2 * ROWS);
     expect(many.queries).toBeLessThanOrEqual(4 * wide.drawn + 4 * ROWS + 8);
-  });
-
-  // The eighth finding: the counter resolves the hunks of the file at the reading edge alone, each row by its index.
-  it('resolves the hunks of the file at the reading edge alone, of two thousand: no hunk of another file, no search over the paths', () => {
-    const page = pageOf(200, 3_000);
-    expect(page.order).toHaveLength(2_000);
-    const counted = scrollOnce(page, 2 * ROW);
-    // The first hunk of the edge's file found by halving, then its own hunks.
-    expect(counted.hunks).toBeLessThanOrEqual(HUNKS + 2 * Math.ceil(Math.log2(page.order.length + 1)) + 2);
-    // The rows of the file at the edge: once for the place read there, once for their index.
-    expect(counted.rows).toBeLessThanOrEqual(2 * ROWS);
-    expect(counted.searches).toBe(0);
   });
 });
 

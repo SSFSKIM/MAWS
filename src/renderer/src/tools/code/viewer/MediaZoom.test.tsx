@@ -1,5 +1,5 @@
 // The owner, 2026-12-01: a trackpad pinch over a picture zooms it continuously, as a ⌘ or Ctrl scroll wheel does, around the
-// point under the pointer; the page takes no such wheel, and every other wheel is left alone. `useMediaZoom` serves the
+// point under the pointer. Which wheels it takes is Media.test.tsx's, and the arithmetic's edges zoom.test.ts's. `useMediaZoom` serves the
 // file viewer's image and the video frame alike; a picture stands in for both here, its natural size 100 × 50 in a
 // 400 × 200 stage, so fit is 4.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -58,25 +58,6 @@ function wheel(init: WheelEventInit): WheelEvent {
 }
 
 describe('a pinch over a picture', () => {
-  it('zooms continuously from fit and is taken from the page; the scale reads rounded, live', () => {
-    expect([level(), percent(), picture.style.width]).toEqual(['fit', '400%', '400px']);
-    const event = wheel({ ctrlKey: true, deltaY: -10 });
-    expect(event.defaultPrevented).toBe(true);
-    expect(Number(level())).toBeCloseTo(4 * Math.exp(0.1), 10);
-    expect(percent()).toBe('442%');
-    expect(picture.style.width).toBe('442px');
-    wheel({ ctrlKey: true, deltaY: 25 });
-    expect(percent()).toBe('344%');
-  });
-
-  it('takes only a ⌘ or Ctrl wheel: a plain scroll, which pans the stage, and a Shift one are left alone', () => {
-    expect(wheel({ deltaY: 30 }).defaultPrevented).toBe(false);
-    expect(wheel({ deltaX: 30, shiftKey: true }).defaultPrevented).toBe(false);
-    expect([level(), percent()]).toEqual(['fit', '400%']);
-    expect(wheel({ ctrlKey: true, deltaY: 30 }).defaultPrevented).toBe(true);
-    expect(level()).not.toBe('fit');
-  });
-
   it('zooms with ⌘ and a scroll wheel too, a notch moving it by at most e^0.5', () => {
     const event = wheel({ metaKey: true, deltaY: 100 });
     expect(event.defaultPrevented).toBe(true);

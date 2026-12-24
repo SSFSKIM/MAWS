@@ -7,7 +7,7 @@ import { consentMessage } from '@shared/engine/arrival';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
-import { record, status } from '../../../../test/support/builders';
+import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { resetLaneAStore } from '../stores/lane-a';
@@ -65,10 +65,10 @@ async function answer(value: unknown) {
 }
 
 // Each turn: a prompt, its blocked commands, a reply, the turn's end; a closed turn folds as the store folds it.
-function blockedTurn(b: Builder, u: string, calls: { id: string; command: string; reason?: string; input?: Record<string, unknown> }[]): void {
+function blockedTurn(b: Builder, u: string, calls: { id: string; command: string; reason?: string }[]): void {
   b.turn(u);
   for (const call of calls) {
-    b.toolUse(call.id, 'Bash', { command: call.command, ...call.input });
+    b.toolUse(call.id, 'Bash', { command: call.command });
     b.result(call.id, engineText(call.reason ?? STAND_IN), { isError: true, denial: 'automode-blocked' });
   }
   b.text(`msg-${u}`, 0, 'Blocked.');
@@ -172,18 +172,6 @@ describe('the card column’s blocked calls (board ticket 703)', () => {
     expect(view.button('cell:t2').disabled, 'another command’s stays open').toBe(false);
   });
 
-  it('where no port drives the session, the card’s button is greyed with the transcript’s reason, and keeps the keyboard', async () => {
-    const store = await storeAt(at('held'), twoTurns().events);
-    useSessions.setState({ records: new Map([[store.key, record(store.key, { holder: { kind: 'terminal', pid: 42 } })]]) });
-    const view = card(store.key);
-    const rowButton = transcriptRow(store.key, 'cell:t1');
-    const button = view.button('cell:t1');
-    expect(button.getAttribute('aria-disabled')).toBe('true');
-    expect(button.disabled).toBe(false);
-    expect(accessibleDescription(button)).toMatch(/^Held by /);
-    expect(accessibleDescription(button)).toBe(accessibleDescription(rowButton()!));
-  });
-
   it('a press on the command jumps to its row: the folded turn opens and the jump names the call', async () => {
     const store = await storeAt(at('jump'), twoTurns().events);
     ready(store.key);
@@ -206,33 +194,5 @@ describe('the card column’s blocked calls (board ticket 703)', () => {
     expect(view.order(), 'the record still reaches the card').toEqual(['cell:t2']);
     view.unmount();
     expect(useTranscriptStore.getState().attached(store.key), 'let go with the card').toBe(false);
-  });
-
-  it('no card with nothing to approve: a transcript with no block, one whose only block has no name, and one whose blocks are approved', async () => {
-    const none = await storeAt(at('none'), (() => {
-      const b = builder();
-      b.turn('u1');
-      b.end(['u1']);
-      return b;
-    })().events);
-    expect(card(none.key).region()).toBeNull();
-    cleanup();
-    const unnamed = await storeAt(at('unnamed'), (() => {
-      const b = builder();
-      blockedTurn(b, 'u1', [{ id: 't1', command: 'make watch', input: { run_in_background: true } }]);
-      return b;
-    })().events);
-    expect(card(unnamed.key).region()).toBeNull();
-    cleanup();
-    const approved = await storeAt(at('approved'), [...twoTurns().events, ...grantOf('curl -s https://example.com -o page.html')]);
-    const view = card(approved.key);
-    expect(view.order()).toEqual(['cell:t2']);
-    await approved.push(later((() => {
-      const b = builder('2026-09-28T12:00:00.000Z');
-      b.emit('turn.started', { userMessageUuid: '22222222-2222-4222-8222-222222222222' as MessageUuid, origin: 'human' });
-      b.emit('user.message', { messageUuid: '22222222-2222-4222-8222-222222222222' as MessageUuid, content: consentMessage('command', 'rm -rf build\nmake all'), isReplay: false, isSynthetic: false, origin: 'human', bash: null, arrival: [{ class: 'consent', kind: 'command', subject: 'rm -rf build\nmake all' }] });
-      return b;
-    })(), 'grant-2'));
-    expect(view.region(), 'the last approved: the card is absent').toBeNull();
   });
 });

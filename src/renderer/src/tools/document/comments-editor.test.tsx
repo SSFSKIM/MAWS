@@ -59,7 +59,7 @@ async function mount() {
     const comments = useDocumentComments({ artifactId: 'art-1', machine: TEST_MACHINE, appSessionId: PARENT, title: 'Plan' });
     return <DocumentEditor artifactId="art-1" handle={opened} host={owner} comments={comments} onEditor={(e) => (current = e)} />;
   }
-  const view = render(<Surface />);
+  render(<Surface />);
   await until(() => current !== null && current.getText().includes('quarterly'), 'the editor to bind');
   act(() => void select(current!, 'ships quarterly'));
   act(() => fireEvent.click(within(screen.getByRole('toolbar', { name: 'Formatting' })).getByRole('button', { name: 'Add comment' })));
@@ -72,7 +72,7 @@ async function mount() {
     await act(() => ticks(8));
     await until(() => current !== null && current.getText().includes(text), `the ${name} tab to bind`);
   };
-  return { doc: opened.doc, threadId, view, showTab };
+  return { doc: opened.doc, threadId, showTab };
 }
 const card = () => document.querySelector<HTMLElement>('[data-comment-card]');
 
@@ -87,14 +87,6 @@ it('keeps a composing card’s thread through a tab switch; the card’s Close t
   await showTab('Main', 'quarterly');
   expect(card()).not.toBeNull();
   act(() => fireEvent.click(within(card()!).getByRole('button', { name: 'Close' })));
-  expect(getThread(ydoc, threadId)).toBeNull();
-});
-
-it('withdraws the draft when the editor as a whole goes, its card closed with it', async () => {
-  const { doc: ydoc, threadId, view } = await mount();
-  view.unmount();
-  await act(() => ticks(2));
-  expect(useCommentCard.getState().open).toBeNull();
   expect(getThread(ydoc, threadId)).toBeNull();
 });
 

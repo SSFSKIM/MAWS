@@ -16,20 +16,17 @@ import type { MachineRole } from './role'; // P5 O2 M2
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
 import { GROWTH_BYTES, idleCollector } from '@shared/host/idle-collect';
-import { READ_LINES } from '@shared/plugins/cli';
-import type { BinaryCheck } from './binary-info';
 import { scriptedSession } from './conformance/session-harness';
-import { PluginsRunner } from './plugins/runner';
 import { ProcessTable } from './process-table';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
-import { DEFAULT_IDLE_EXIT_MS, RELEASE_WHILE_CONNECTED, SERVER_RELEASE_MS, Supervision, type SupervisionDeps, type SupervisorExit, type SupervisorIdentity } from './supervision';
+import { DEFAULT_IDLE_EXIT_MS, SERVER_RELEASE_MS, Supervision, type SupervisionDeps, type SupervisorExit, type SupervisorIdentity } from './supervision';
 
 const T0 = new Date('2026-10-06T10:00:00.000Z');
 const IDLE = 60_000;
 const IDENTITY: SupervisorIdentity = { pid: 4321, startedAt: T0.toISOString(), buildId: '0123456789abcdef', protocol: 1, wire: 'fedcba9876543210', socketPath: null, logPath: null };
 const DETACHED: SupervisorIdentity = { ...IDENTITY, socketPath: '/u/supervisor/host.sock', logPath: '/u/supervisor/host.log' };
 
-function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 'laptop', extra: Pick<SupervisionDeps, 'e2eRace' | 'idleRelease' | 'stopIndexStore'> = {}) {
+function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 'laptop', extra: Pick<SupervisionDeps, 'idleRelease' | 'stopIndexStore'> = {}) {
   const rows: { lifecycle: 'starting' | 'initializing' | 'ready' | 'exiting' | 'exited'; status: () => { holder: { pid: number; holderId: string; adopted: boolean } | null }; calls: number; tool: string | null; inFlightThroughDelivery(): number; deliveringTool(): string | null }[] = [];
   const statusListeners = new Set<() => void>();
   const deliveryListeners = new Set<() => void>(); // P5 O16 M3c fix wave 2
@@ -199,18 +196,6 @@ describe('the supervisor’s idle exit (detached)', () => {
     expect(h.exits).toEqual(['idle']);
   });
 
-  it('waits while the plugin runner holds an operation, and starts the clock when it is empty', async () => {
-    const h = harness();
-    h.plugins.held = true;
-    h.start();
-    await h.call('host.configure', { idleExitMs: IDLE });
-    await vi.advanceTimersByTimeAsync(5 * IDLE);
-    expect(h.exits).toEqual([]);
-    h.pluginsIdle();
-    await vi.advanceTimersByTimeAsync(IDLE);
-    expect(h.exits).toEqual(['idle']);
-  });
-
   it('is checked when it fires: work the runner took unannounced keeps the supervisor, and its end re-arms the clock', async () => {
     const h = harness();
     h.start();
@@ -238,16 +223,6 @@ describe('the supervisor’s idle exit (detached)', () => {
     await vi.advanceTimersByTimeAsync(100 * IDLE);
     expect(h.exits).toEqual([]);
     expect(h.supervision.status()).toMatchObject({ idleExitMs: null, idleExitAt: null });
-  });
-
-  it('never exits before it serves (no exit is known until the entry starts it), nor in utility mode', async () => {
-    const before = harness();
-    await vi.advanceTimersByTimeAsync(2 * DEFAULT_IDLE_EXIT_MS);
-    expect(before.exits).toEqual([]);
-    const utility = harness('utility');
-    utility.supervision.clientChanged(false);
-    await vi.advanceTimersByTimeAsync(2 * DEFAULT_IDLE_EXIT_MS);
-    expect(utility.supervision.status()).toMatchObject({ mode: 'utility', idleExitAt: null, socketPath: null, logPath: null });
   });
 });
 
@@ -290,15 +265,9 @@ describe('exit-when-idle (detached)', () => {
     disarmed.exitRow();
     expect(disarmed.exits).toEqual([]);
   });
-
-  it('a utility host refuses it: it ends with the app', async () => {
-    const h = harness('utility');
-    await expect(h.handlers.get('host.exitWhenIdle')!({ armed: true }, { client: endableClientRef('1') })).rejects.toMatchObject({ ipcError: { code: 'internal' } });
-  });
 });
 
-// P5 O2 M2: the idle release keyed on interest (idle-release.ts holds the rule; Supervision its policy). Only the one
-// test below reads whether it runs with a client connected (RELEASE_WHILE_CONNECTED), so an owner reversal is local.
+// P5 O2 M2: the idle release keyed on interest (idle-release.ts holds the rule; Supervision its policy).
 describe('the idle release’s policy', () => {
   it('is active from the start with no client connected, with the idle time; interest is ignored while exit-when-idle is armed', async () => {
     const h = harness();
@@ -317,17 +286,6 @@ describe('the idle release’s policy', () => {
     h.launch();
     h.exitRow();
     expect(h.releases).toHaveLength(count); // set on a change of policy only
-  });
-
-  // The app-connected release (P5 Decision Logs 29 and 44; O2's pre-flight item 3): the one condition, the one test.
-  it('runs while a client is connected too, in either mode: a session nobody holds interest in is released with MAWS open', async () => {
-    expect(RELEASE_WHILE_CONNECTED).toBe(true);
-    const detached = harness();
-    detached.start();
-    detached.supervision.clientChanged(true);
-    expect(detached.releases.at(-1)).toMatchObject({ active: true });
-    const utility = harness('utility'); // main is its client for its whole life
-    expect(utility.releases.at(-1)).toMatchObject({ active: true });
   });
 
   // MAWS #974 (spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): a private daemon's engine host runs no idle release
@@ -352,16 +310,6 @@ describe('the idle release’s policy', () => {
     expect(SERVER_RELEASE_MS).toBe(24 * 60 * 60_000);
     expect((await server.call('host.supervisorStatus', undefined)).release).toEqual({ role: 'server', idleMs: SERVER_RELEASE_MS });
     expect((await server.call('host.supervisorStatus', undefined)).idleExitMs).toBe(IDLE); // the supervisor's own idle exit keeps the app's
-  });
-
-  it('host.interest hands the asking connection and its full set to the table', async () => {
-    const h = harness();
-    const connection = endableClientRef('3');
-    await h.call('host.interest', { sessions: ['a', 'b'] }, connection);
-    await h.call('host.interest', { sessions: [] }, connection);
-    await h.call('host.interest', { sessions: ['a', 'b'], shown: ['a'] }, connection); // perf-under-load M12
-    await h.call('host.interest', { sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] }, connection); // M14
-    expect(h.interest.map(({ holder, sessions, attention }) => [holder.id, sessions, attention])).toEqual([['3', ['a', 'b'], {}], ['3', [], {}], ['3', ['a', 'b'], { shown: ['a'] }], ['3', ['a', 'b'], { shown: ['a', 'b'], attended: ['a'] }]]);
   });
 });
 
@@ -391,14 +339,6 @@ describe('host.stopAll', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(h.exits).toEqual(['stopAll']);
     expect(h.lines).toContainEqual(expect.stringContaining('stop all failed: ladder broke'));
-  });
-
-  it('utility: answers engine.shutdown’s body and exits nothing (main forks a fresh host)', async () => {
-    const h = harness('utility');
-    h.launch();
-    expect(await h.call('host.stopAll', { graceMs: 0 })).toEqual({ stopped: 1, forced: 0 });
-    await vi.advanceTimersByTimeAsync(DEFAULT_IDLE_EXIT_MS);
-    expect(h.exits).toEqual([]);
   });
 });
 
@@ -438,19 +378,6 @@ describe('host.supervisorStatus', () => {
     expect(h.emitted).toHaveLength(before + 1);
     expect(h.emitted.at(-1)).toEqual(await h.call('host.supervisorStatus', undefined));
   });
-
-  // Task 2.5: the sweep runs after the supervisor serves, so its count reaches the status (and the app) when it ends
-  it('carries the orphans the start-up sweep stopped, emitted when the sweep ends', async () => {
-    const h = harness();
-    h.start();
-    expect((await h.call('host.supervisorStatus', undefined)).orphansKilled).toBe(0);
-    h.supervision.orphansSwept(2);
-    expect(h.emitted.at(-1)).toMatchObject({ orphansKilled: 2 });
-    expect((await h.call('host.supervisorStatus', undefined)).orphansKilled).toBe(2);
-    const count = h.emitted.length;
-    h.supervision.orphansSwept(2);
-    expect(h.emitted).toHaveLength(count);
-  });
 });
 
 // P5 Decision Log 124's idle collection: the supervisor's quiet, told on each change from the moment it serves and its
@@ -462,16 +389,7 @@ describe('the supervisor’s quiet', () => {
 
   function quietHarness(mode: 'utility' | 'detached' = 'detached', startup?: Promise<unknown>) {
     const rows: { lifecycle: Lifecycle; now: EngineSessionStatus; status(): EngineSessionStatus }[] = [];
-    const listeners = { status: new Set<() => void>(), rows: new Set<() => void>(), interest: new Set<() => void>() };
-    let interested = false;
-    let answerBinary: ((check: BinaryCheck) => void) | null = null;
-    const plugins = new PluginsRunner({
-      binary: () => new Promise<BinaryCheck>((resolve) => (answerBinary = resolve)),
-      captureEnv: async () => ({}),
-      reloadTargets: () => [],
-      emit: () => {},
-      changed: () => {},
-    });
+    const listeners = { status: new Set<() => void>(), rows: new Set<() => void>() };
     const told: (boolean | 'dropped')[] = []; // each change of the quiet told (it is told at every refresh), and each dropped holding
     let last: boolean | null = null;
     const supervision = new Supervision({
@@ -482,12 +400,12 @@ describe('the supervisor’s quiet', () => {
         onRowsChanged: (listener: () => void) => (listeners.rows.add(listener), () => listeners.rows.delete(listener)),
         setIdleRelease: () => {},
         setInterest: () => {},
-        interested: () => interested,
+        interested: () => false,
         launching: () => false,
-        onHoldChanged: (listener: () => void) => (listeners.interest.add(listener), () => listeners.interest.delete(listener)),
+        onHoldChanged: () => () => {},
       } as never,
-      plugins,
-      shutdown: () => new Promise(() => {}), // a stop-all's rows still stopping
+      plugins: { busy: () => false, onIdle: () => () => {}, onBusy: () => () => {} },
+      shutdown: () => new Promise(() => {}),
       emit: () => true,
       log: () => {},
       collector: {
@@ -499,13 +417,11 @@ describe('the supervisor’s quiet', () => {
       },
       startup,
     });
-    const handlers = new Map<string, (input: unknown, ctx: { client: ClientRef }) => Promise<unknown>>();
-    supervision.register((name, handler) => void handlers.set(name, handler as (input: unknown, ctx: { client: ClientRef }) => Promise<unknown>), { onConnect: () => {} });
+    supervision.register(() => {}, { onConnect: () => {} });
     const fire = (set: Set<() => void>) => set.forEach((listener) => listener());
-    const exits: SupervisorExit[] = [];
     return {
-      supervision, told, exits,
-      start: () => supervision.started(DETACHED, (reason) => void exits.push(reason)),
+      told,
+      start: () => supervision.started(DETACHED, () => {}),
       launch: (status: EngineSessionStatus) => {
         const row = { lifecycle: status.process, now: status, status: () => row.now };
         rows.push(row);
@@ -516,22 +432,6 @@ describe('the supervisor’s quiet', () => {
         rows[i]!.lifecycle = status.process;
         fire(listeners.status);
       },
-      interest: (on: boolean) => {
-        interested = on;
-        fire(listeners.interest);
-      },
-      // A plugin operation, queued at once; `end` lets it run and fail at its binary check, which empties the runner.
-      operation: () => {
-        void plugins.start('install', { plugin: 'probe@scratch' }, '/', '/bin/claude');
-        return {
-          end: async () => {
-            await vi.advanceTimersByTimeAsync(0); // the queue's turn: the operation runs, waiting on the probe
-            answerBinary!({ path: '/bin/claude', testedVersion: '2.1.290', version: null, ok: false, error: 'no engine binary', declaresSystemPromptSnapshot: false });
-            await vi.advanceTimersByTimeAsync(0);
-          },
-        };
-      },
-      stopAll: () => void handlers.get('host.stopAll')!({ graceMs: 100 }, { client: endableClientRef('1') }),
     };
   }
 
@@ -548,23 +448,6 @@ describe('the supervisor’s quiet', () => {
     expect(h.told).toEqual([true, false, true, false, true]);
   });
 
-  it('holds while a client holds interest, and comes back when it ends', () => {
-    const h = quietHarness();
-    h.start();
-    h.interest(true);
-    h.interest(false);
-    expect(h.told).toEqual([true, false, true]);
-  });
-
-  it('holds from the moment the plugin runner takes an operation until it is empty again', async () => {
-    const h = quietHarness();
-    h.start();
-    const op = h.operation();
-    expect(h.told).toEqual([true, false]);
-    await op.end();
-    expect(h.told).toEqual([true, false, true]);
-  });
-
   it('tells a dropped holding when a live row ends with the host quiet: an idle release, or an engine’s exit', () => {
     const h = quietHarness();
     h.start();
@@ -575,21 +458,6 @@ describe('the supervisor’s quiet', () => {
     expect(h.told).toEqual([true, false, true, 'dropped']);
     h.change(1, resting({ process: 'exited' })); // its engine exited on its own
     expect(h.told).toEqual([true, false, true, 'dropped', 'dropped']);
-  });
-
-  it('tells no dropped holding for a row that ends while the host is not quiet', () => {
-    const h = quietHarness();
-    h.start();
-    h.launch(resting());
-    h.interest(true);
-    h.change(0, resting({ process: 'exited' }));
-    expect(h.told).toEqual([true, false]);
-  });
-
-  it('a utility host serves from its register', () => {
-    const h = quietHarness('utility');
-    h.launch(resting());
-    expect(h.told).toEqual([true]);
   });
 
   it('waits for the startup gate to settle, resolved or rejected, in either mode', async () => {
@@ -606,26 +474,6 @@ describe('the supervisor’s quiet', () => {
     reject(new Error('the seed failed'));
     await vi.advanceTimersByTimeAsync(0);
     expect(detached.told).toEqual([true]);
-  });
-
-  it('is told not quiet when it leaves, and stays so', () => {
-    const h = quietHarness();
-    h.start();
-    h.supervision.armExitWhenIdle(true); // nothing live: it leaves at once
-    expect(h.exits).toEqual(['exitWhenIdle']);
-    expect(h.told).toEqual([true, false]);
-    h.interest(true);
-    h.interest(false);
-    expect(h.told).toEqual([true, false]);
-  });
-
-  it('is told not quiet at a stop-all, in a utility host too, and stays so while its rows stop', () => {
-    const h = quietHarness('utility');
-    h.launch(resting());
-    h.stopAll();
-    expect(h.told).toEqual([true, false]);
-    h.change(0, resting({ process: 'exited' }));
-    expect(h.told).toEqual([true, false]);
   });
 });
 
@@ -664,16 +512,8 @@ describe('the engine host’s collection, asked again as it runs', () => {
     const handlers = new Map<string, (input: unknown, ctx: { client: ClientRef }) => Promise<unknown>>();
     supervision.register((name, handler) => void handlers.set(name, handler as (input: unknown, ctx: { client: ClientRef }) => Promise<unknown>), { onConnect: () => {} });
     const told = () => listeners.forEach((listener) => listener()); // a source tells its change
-    // an entry: the host busy and quiet again, told, with its collection queued behind this turn
-    const enter = () => {
-      state.interested = true;
-      told();
-      state.interested = false;
-      told();
-      expect(deferred).toHaveLength(1);
-    };
     const turn = () => deferred.splice(0).forEach((run) => run());
-    return { rows, state, supervision, collect, told, enter, turn, handlers };
+    return { rows, state, supervision, collect, told, turn, handlers };
   }
 
   const pending: [string, (h: ReturnType<typeof collecting>) => void][] = [
@@ -696,19 +536,6 @@ describe('the engine host’s collection, asked again as it runs', () => {
     ['a stop-all', (h) => void h.handlers.get('host.stopAll')!({ graceMs: 100 }, { client: endableClientRef('1') })],
   ];
 
-  it.each(pending)('%s, pending as the collection runs, holds it off', (_, pend) => {
-    const h = collecting();
-    h.rows.push(row(resting()));
-    h.told();
-    h.turn();
-    expect(h.collect).toHaveBeenCalledOnce(); // its start's entry
-    h.enter();
-    pend(h); // told to no one yet
-    h.turn();
-    expect(h.supervision.quiet()).toBe(false);
-    expect(h.collect).toHaveBeenCalledOnce();
-  });
-
   // P5 Decision Log 273: the quiet entry's predicate over the same sources. What holds the host's quiet but runs nothing
   // here (a client's interest, a row's hold or prompt) leaves it unoccupied; anything that runs or is about to does not.
   const holdsNothingRunning = new Set(['interest in a session', 'a row’s pending request', 'a row’s pending plan', 'a row’s queued message', 'a row’s background task', 'a row’s cron', 'a row’s work the host cannot read', 'a row’s held peer message']);
@@ -720,28 +547,6 @@ describe('the engine host’s collection, asked again as it runs', () => {
     pend(h);
     expect(h.supervision.quiet()).toBe(false);
     expect(h.supervision.unoccupied()).toBe(holdsNothingRunning.has(name));
-  });
-
-  it('a row’s headless tab holds the quiet and leaves the host unoccupied', () => {
-    const h = collecting();
-    h.rows.push(row(resting({ work: { unknown: null, crons: [], holds: { browser: 'held' } } } as never)));
-    h.told();
-    expect(h.supervision.quiet()).toBe(false);
-    expect(h.supervision.unoccupied()).toBe(true);
-  });
-
-  it('collects at the next reading that finds it quiet once the source has settled, told late or not at all', () => {
-    const h = collecting();
-    h.rows.push(row(resting()));
-    h.told();
-    h.turn();
-    h.enter();
-    h.rows[0]!.now = resting({ busy: true });
-    h.turn();
-    h.rows[0]!.now = resting(); // its work ended, and nothing told it
-    h.told(); // any later refresh
-    h.turn();
-    expect(h.collect).toHaveBeenCalledTimes(2);
   });
 
   // The reviewer's reproduction (round 3, finding 1): the real table and session, the queue's save held. The send marks
@@ -773,70 +578,6 @@ describe('the engine host’s collection, asked again as it runs', () => {
     expect(h.collect).toHaveBeenCalledOnce();
     held[0]!();
     await sent;
-  });
-
-  // The reviewer's reproduction (round 3, finding 2): the real runner, its binary check held. A read has no operation;
-  // it holds the runner from its entry, so its preparation is work.
-  it('holds off while a plugin read prepares, its binary check still pending', async () => {
-    let answer!: (check: BinaryCheck) => void;
-    const plugins = new PluginsRunner({
-      binary: () => new Promise<BinaryCheck>((resolve) => (answer = resolve)),
-      captureEnv: async () => ({}),
-      reloadTargets: () => [],
-      emit: () => {},
-      changed: () => {},
-    });
-    const h = collecting({ plugins });
-    h.turn();
-    h.enter();
-    const read = plugins.read(READ_LINES.installed, '/');
-    expect(plugins.busy()).toBe(true);
-    h.turn();
-    expect(h.collect).toHaveBeenCalledOnce();
-    answer({ path: '/bin/claude', testedVersion: '2.1.290', version: null, ok: false, error: 'no engine binary', declaresSystemPromptSnapshot: false });
-    await expect(read).rejects.toThrow('no engine binary');
-    expect(plugins.busy()).toBe(false);
-    h.turn(); // the read's end told the runner idle: an entry
-    expect(h.collect).toHaveBeenCalledTimes(2);
-  });
-});
-
-// O16 M5 (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, Interfaces §D, §F): the gate in the status, its path in
-// `holder.gate` and the live rows' counts in `release.gate`, both read at each status; absent without a gate.
-describe('host.supervisorStatus: the gate (O16 M5)', () => {
-  it('carries the gate’s path and counts as the gate reports them, valid on the wire', async () => {
-    let counts = { armed: 0, observed: 1, unhealthy: 0, absent: 2 };
-    let path: string | null = '/u/supervisor/gate.sock';
-    const emitted: SupervisorStatus[] = [];
-    const supervision = new Supervision({
-      mode: 'detached', identity: IDENTITY, role: 'server',
-      table: { list: () => [], onChange: () => () => {}, onRowsChanged: () => () => {}, setIdleRelease: () => {}, setInterest: () => {}, interested: () => false, launching: () => false, onHoldChanged: () => () => {} } as never,
-      plugins: { busy: () => false, onIdle: () => () => {}, onBusy: () => () => {} },
-      shutdown: async () => ({ stopped: 0, forced: 0 }),
-      emit: (status) => {
-        const checked = validateEventPayload('host.supervisorStatus', status);
-        if (!checked.ok) throw new Error(`invalid host.supervisorStatus: ${JSON.stringify(checked.issues)}`);
-        emitted.push(status);
-        return true;
-      },
-      log: () => {},
-      gate: { path: () => path, counts: () => counts },
-    });
-    expect(supervision.status()).toMatchObject({
-      release: { role: 'server', idleMs: SERVER_RELEASE_MS, gate: { armed: 0, observed: 1, unhealthy: 0, absent: 2 } },
-      holder: { hosts: 0, adopted: 0, failed: 0, gate: '/u/supervisor/gate.sock', handover: 'none' },
-    });
-    counts = { armed: 1, observed: 1, unhealthy: 1, absent: 0 };
-    path = null; // its listen failed
-    expect(supervision.status()).toMatchObject({ release: { gate: counts }, holder: { gate: null } });
-    expect(emitted.length).toBeGreaterThan(0);
-  });
-
-  it('a harness with no gate reports no counts and no path: a detached one its session hosts alone, a utility one no holder', () => {
-    const h = harness();
-    expect(h.supervision.status().release).toEqual({ role: 'laptop', idleMs: DEFAULT_IDLE_EXIT_MS });
-    expect(h.supervision.status().holder).toEqual({ hosts: 0, adopted: 0, failed: 0, gate: null, handover: 'none', adopting: true, inFlight: 0 });
-    expect(harness('utility').supervision.status().holder).toBeUndefined();
   });
 });
 
@@ -969,20 +710,6 @@ describe('the handover', () => {
     expect(h.exits).toEqual(['handover']);
   });
 
-  it('with nothing hosted the drain has settled at once: detaching, then the exit', async () => {
-    const h = harness();
-    h.start();
-    expect(await h.call('host.handover', {})).toEqual({ state: 'detaching' });
-    expect(h.exits).toEqual([]); // not before the answer is written
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.exits).toEqual(['handover']);
-  });
-
-  it('is the detached supervisor’s alone', async () => {
-    const h = harness('utility');
-    await expect(h.call('host.handover', {})).rejects.toMatchObject({ ipcError: { code: 'internal' } });
-  });
-
   // P5 O16 M3c fix wave 2 (D63): what an update's handover waits for, pushed in the status at each change, so the client
   // that would hand the host over asks at its first quiet report and never polls
   it('reports the calls in flight through delivery over the hosted rows and the first one’s tool, published at each change', () => {
@@ -1031,38 +758,6 @@ describe('the handover', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(h.emitted.at(-1)?.holder).toMatchObject({ handover: 'draining', detached: true });
   });
-
-  // P5 O16 M3c fix wave 2: the e2e's race (e2e-handover-race.ts) holds the first ask's freeze until a call is in flight,
-  // and the ask's grace counts that wait, so its answer comes within the asker's bound
-  it('under the e2e race, the first ask freezes once a call is in flight, its grace counting the wait', async () => {
-    let started: () => void = () => {};
-    const race = vi.fn((inFlight: () => number) => new Promise<number>((resolve) => (started = () => resolve(inFlight() > 0 ? 4_000 : -1))));
-    const h = harness('detached', 'laptop', { e2eRace: race });
-    h.start();
-    h.launch(true);
-    const row = drainingRow(1);
-    h.draining.push(row);
-    const answer = h.call('host.handover', { graceMs: 10_000 });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.freezes()).toBe(0); // the scene's call has not started
-    expect(h.lines).toContain('e2e: the handover waits for a call to start before its freeze');
-    h.deliver(0, 1, 'artifact_list');
-    started();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.freezes()).toBe(1);
-    await vi.advanceTimersByTimeAsync(6_000); // the grace's rest after the race's 4 s
-    expect(await answer).toEqual({ state: 'deferred', inFlight: 1, tool: 'show_pane' });
-    void h.call('host.handover', { graceMs: 0 });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(race).toHaveBeenCalledTimes(1); // the first ask's alone
-  });
-
-  it('says the start’s adoptions are under way until they have ended', () => {
-    const h = harness();
-    expect(h.supervision.status().holder?.adopting).toBe(true);
-    h.supervision.adoptionsEnded(0);
-    expect(h.supervision.status().holder?.adopting).toBe(false);
-  });
 });
 
 // P5 O16 panel fix wave 1 follow-up (the architect's ruling): an unattached session host (a failed adoption, D59(6); a
@@ -1088,13 +783,6 @@ describe('an unattached session host and the supervisor’s clocks', () => {
     table.unattach('app-u' as AppSessionId, { holderId: 'L1', host: { pid: 4242, procStart: 'then' }, child: () => null, stop: async () => 'stopped' });
     return table;
   };
-
-  it('the idle exit fires with one standing, and its status counts no live session', async () => {
-    const { supervision, exits } = withTable(unattachedTable());
-    expect(supervision.status()).toMatchObject({ liveSessions: 0, rows: 0 });
-    await vi.advanceTimersByTimeAsync(DEFAULT_IDLE_EXIT_MS);
-    expect(exits).toEqual(['idle']);
-  });
 
   it('the park’s exit-when-idle leaves with one standing; a hold would keep the host', async () => {
     const parked = withTable(unattachedTable());

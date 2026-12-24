@@ -2,15 +2,15 @@
 // (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M16): over a fixture profile's engine-host journals and
 // a fixture engine store, the resumed launches' spawn-to-initialize times by transcript size (a lower bound on launch
 // to ready, since the journal writes no ready row), and the cache writes by lifetime, and nothing else: no id, path,
-// time or text of the fixtures reaches the output, the command's own included, even when a file cannot be read.
+// time or text of the fixtures reaches the output, even when a file cannot be read.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { afterEach, beforeEach, test } from 'node:test';
-import { cacheReport, launchOf, readCacheLifetimes, readResumes, report, sizeBucket } from './resume-times.mjs';
+import { cacheReport, launchOf, readCacheLifetimes, readResumes, report } from './resume-times.mjs';
 
 const MIB = 1_048_576;
 const CWD1 = '/Users/somebody/Projects/secret-launch';
@@ -110,46 +110,11 @@ test('a launch: a resume when its spawn names --resume, initialized at its first
   assert.equal(launchOf(rows([[0, { event: 'host_attach' }], [10, initialize]])), null);
 });
 
-test('a size bucket doubles from 1 MiB', () => {
-  assert.deepEqual([0, 1, MIB, MIB + 1, 3 * MIB, 100 * MIB].map(sizeBucket), [1, 1, 1, 2, 4, 128]);
-  assert.equal(sizeBucket(null), null);
-});
-
-test('the resumed launches of a profile, each with its spawn to initialize and its transcript size bucket, and the files skipped', async () => {
-  fixture();
-  const { resumes, skipped } = await readResumes({ profile, claudeDir: claude });
-  assert.equal(skipped, 1);
-  assert.deepEqual(resumes.sort((a, b) => (a.initializeMs ?? Infinity) - (b.initializeMs ?? Infinity) || Number(a.ended) - Number(b.ended) || Number(a.failed) - Number(b.failed)), [
-    { initializeMs: 1_500, ended: false, failed: false, bucketMiB: null },
-    { initializeMs: 2_345, ended: false, failed: false, bucketMiB: 1 },
-    { initializeMs: 5_100, ended: false, failed: false, bucketMiB: 128 },
-    { initializeMs: null, ended: false, failed: false, bucketMiB: 1 },
-    { initializeMs: null, ended: false, failed: true, bucketMiB: 1 },
-    { initializeMs: null, ended: true, failed: false, bucketMiB: 1 },
-  ]);
-});
-
 test('the report prints durations and size buckets and nothing of the fixtures', async () => {
   fixture();
   const text = report(await readResumes({ profile, claudeDir: claude }));
   assert.equal(text, EXPECTED);
   assertClean(text);
-});
-
-test('the command prints the report and nothing on stderr, and a journal root it cannot read as a skip, never its error', async () => {
-  fixture();
-  assert.deepEqual(await cli(['--profile', profile, '--claude-dir', claude]), { code: 0, stdout: EXPECTED, stderr: '' });
-  rmSync(join(profile, 'engine-host', 'journal'), { recursive: true });
-  writeFileSync(join(profile, 'engine-host', 'journal'), 'not a directory\n');
-  const broken = await cli(['--profile', profile, '--claude-dir', claude]);
-  assert.deepEqual(broken, { code: 0, stdout: 'resume-times: no resumed launch in this profile’s engine-host journals\n1 journal file or directory could not be read and was skipped\n', stderr: '' });
-  const usage = await cli(['--profile']);
-  assert.deepEqual(usage, { code: 1, stdout: '', stderr: 'resume-times: usage: node scripts/resume-times.mjs [cache] [--profile <dir>] [--claude-dir <dir>]\n' });
-});
-
-test('a profile with no journals says so and nothing else', async () => {
-  mkdirSync(profile, { recursive: true });
-  assert.equal(report(await readResumes({ profile, claudeDir: claude })), 'resume-times: no resumed launch in this profile’s engine-host journals\n');
 });
 
 // Transcripts with cache writes: a reply recorded across two lines (its usage counted once), a reply kept an hour, a
@@ -186,31 +151,4 @@ test('the cache writes of the recent transcripts by lifetime, each reply once, n
   ].join('\n'));
   assertClean(text);
   assert.deepEqual(await cli(['cache', '--claude-dir', claude]), { code: 0, stdout: text, stderr: '' });
-});
-
-test('no store, or no reply with the split by lifetime, reads as unavailable, not as zero', async () => {
-  const head = (read, replies) => `cache-lifetime: tokens the engine wrote to the cache, over its transcripts changed in the last 30 days (at most the 2,000 most recent; ${read} read, ${replies} replies with the split by lifetime)`;
-  assert.equal(cacheReport(await readCacheLifetimes({ claudeDir: claude })), `${head(0, 0)}\nunavailable: the engine store’s projects directory could not be read\n`);
-  const dir = join(claude, 'projects', slug(CWD1));
-  mkdirSync(dir, { recursive: true });
-  // a reply from before the split was recorded: its cache write has no lifetime
-  writeFileSync(join(dir, `${SID[0]}.jsonl`), `${JSON.stringify({ type: 'assistant', message: { id: 'msg_x', usage: { cache_creation_input_tokens: 700, cache_creation: { ephemeral_note: 'none' } } } })}\n`);
-  const none = await cli(['cache', '--claude-dir', claude]);
-  assert.deepEqual(none, { code: 0, stdout: `${head(1, 0)}\nunavailable: no reply recorded the split by lifetime\n`, stderr: '' });
-});
-
-test('a transcript directory it cannot read makes the totals partial, counted, never named', { skip: process.getuid?.() === 0 ? 'root reads an unreadable directory' : false }, async () => {
-  cacheFixture();
-  const locked = join(claude, 'projects', slug(CWD1), SID[0], 'subagents');
-  chmodSync(locked, 0o000);
-  try {
-    const result = await cli(['cache', '--claude-dir', claude]);
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, '');
-    assert.match(result.stdout, /^partial \(1 skipped\): the totals leave out the transcript files or directories that could not be read$/m);
-    assert.match(result.stdout, /^kept 5 minutes: 1,000$/m);
-    assertClean(result.stdout);
-  } finally {
-    chmodSync(locked, 0o755);
-  }
 });

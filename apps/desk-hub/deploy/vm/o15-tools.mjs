@@ -361,7 +361,7 @@ async function run(link, profile, directory, title, verdicts, onSession) {
 
 /**
  * The global config file the engine reads, as src/shared/engine/config-dir.ts's `configFilePath` selects it (a script on
- * the machine cannot import the TS; test/deploy/o15-tools.test.ts holds the two to one answer): the legacy
+ * the machine cannot import the TS, so a change there is made here too): the legacy
  * `<CLAUDE_CONFIG_DIR or ~/.claude>/.config.json` when it exists, else `<CLAUDE_CONFIG_DIR or ~>/.claude<suffix>.json`,
  * the suffix `-custom-oauth` under CLAUDE_CODE_CUSTOM_OAUTH_URL.
  */

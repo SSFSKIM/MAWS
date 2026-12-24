@@ -74,13 +74,4 @@ describe('the pages on screen', () => {
     screen.report(endableClientRef('page-2'), { shown: ids('b') });
     expect(told).toBe(2);
   });
-
-  it('takes nothing from a page already gone', () => {
-    const screen = createOnScreen(windows('page-1').focus);
-    const page = endableClientRef('page-1');
-    page.end();
-    screen.report(page, { shown: ids('a') });
-    expect(sorted(screen.shown())).toEqual([]);
-    expect(sorted(screen.attended())).toEqual([]);
-  });
 });

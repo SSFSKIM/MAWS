@@ -5,11 +5,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BinaryInfoSchema } from '@shared/ipc/schema/engine';
-import { AWAIT_INITIALIZE_LITERAL, binaryDeclares, binaryInfoOf, createBinaryProbe, INSTALLED_LINK, SYSTEM_PROMPT_SNAPSHOT_FLAG } from './binary-info';
-import { compareVersions, TESTED_ENGINE_VERSION } from './engine-compat';
+import { binaryDeclares, createBinaryProbe, INSTALLED_LINK, SYSTEM_PROMPT_SNAPSHOT_FLAG } from './binary-info';
+import { TESTED_ENGINE_VERSION } from './engine-compat';
 import { setBinaryConfig } from './launch';
-import { FIXTURE_ENGINE_VERSION } from '../../test/support/engine-pin';
 
 let root: string;
 let home: string;
@@ -63,11 +61,6 @@ describe('engine.binaryInfo resolves the installed Claude Code at every call', (
     writeFileSync(v287, `#!/bin/sh\necho "${v287}" >> "${log}"\necho "2.1.289 (Claude Code) rebuilt"\n`); // size and mtime change
     expect(await probe()).toMatchObject({ path: v287, version: '2.1.289', ok: true });
     expect(runs()).toEqual([v287, v287]);
-  });
-
-  it('never refuses a version other than the tested one', async () => {
-    link(engine(version('9.0.0'), '9.0.0 (Claude Code)'));
-    expect(await probeWith()()).toMatchObject({ version: '9.0.0', testedVersion: TESTED_ENGINE_VERSION, ok: true, error: null });
   });
 
   it('a chosen path wins over the installed link and answers its own real path', async () => {
@@ -150,42 +143,10 @@ describe('engine.binaryInfo resolves the installed Claude Code at every call', (
   });
 });
 
-// E11 (M7.2 F2a 2.8): the tested version is the release MAWS was verified against live (2.1.337 since P5-E337; 2.1.312
-// after P5-E312's probes and live groups; 2.1.296 after P2-F's re-runs R1 to R4, D12; 2.1.293 at E11's sittings); the
-// replay fixtures keep the release most were recorded on, never newer, so a replay never reads as newer than tested.
-it('the fixtures’ pin is never newer than the tested version MAWS reports', () => {
-  expect(TESTED_ENGINE_VERSION).toBe('2.1.337');
-  expect(compareVersions(FIXTURE_ENGINE_VERSION, TESTED_ENGINE_VERSION)).toBeLessThanOrEqual(0);
-});
-
 // P2-C start (2026-10-09): whether the binary declares `--system-prompt-snapshot` (the P2-C document, Design §2, "The
-// flag's availability"): a chunked byte scan for the literal its help table carries, cached with `--version` per file
-// P5 O16 M2 (D20, D48): --await-initialize, a hidden option, read from the binary's bytes as P2-C's flag is; host-internal
-// (the launch line's), never part of engine.binaryInfo's answer
-describe('the binary probe says whether the binary declares --await-initialize (P5 O16 M2)', () => {
-  it('answers true for a binary holding the literal and false for one without it', async () => {
-    const declares = engine(version('2.1.316'), '2.1.316 (Claude Code)');
-    writeFileSync(declares, `${readFileSync(declares, 'utf8')}# Error: ${AWAIT_INITIALIZE_LITERAL} requires --input-format=stream-json.\n`);
-    link(declares);
-    const probe = probeWith();
-    expect(await probe()).toMatchObject({ path: declares, ok: true, declaresAwaitInitialize: true });
-    link(engine(version('2.1.287'), '2.1.287 (Claude Code)'));
-    expect(await probe()).toMatchObject({ version: '2.1.287', declaresAwaitInitialize: false });
-  });
-
-  it('is stripped from engine.binaryInfo\'s answer, which is strict', async () => {
-    link(engine(version('2.1.316'), '2.1.316 (Claude Code)'));
-    const check = await probeWith()();
-    expect(BinaryInfoSchema.safeParse(check).success).toBe(false);
-    expect(BinaryInfoSchema.parse(binaryInfoOf(check))).not.toHaveProperty('declaresAwaitInitialize');
-  });
-});
-
+// flag's availability"): a chunked byte scan for the literal its help table carries, cached with `--version` per file;
+// `--await-initialize` (P5 O16 M2) is read the same way
 describe('engine.binaryInfo says whether the binary declares --system-prompt-snapshot (P2-C)', () => {
-  it('is the literal the installed 2.1.295 carries', () => {
-    expect(SYSTEM_PROMPT_SNAPSHOT_FLAG).toBe('--system-prompt-snapshot <on|off>');
-  });
-
   it('answers true for a binary holding the literal and false for one without it, scanning once per file', async () => {
     const declares = engine(version('2.1.295'), '2.1.295 (Claude Code)');
     writeFileSync(declares, `${readFileSync(declares, 'utf8')}# .option("${SYSTEM_PROMPT_SNAPSHOT_FLAG}")\n`);

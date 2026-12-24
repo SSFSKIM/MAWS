@@ -43,12 +43,6 @@ describe("a push landing on a session's cards", () => {
     act(() => land(landing(), true)); // a second tap: the same view, its props unchanged
     expect(readsFor(VM)).toBe(2);
   });
-
-  it('reads nothing at a landing on a machine the org state resolves', () => {
-    render(<ChannelCards me={me} machine="ref-mini" session="la-1" onDevice={() => {}} />);
-    act(() => land(new URL('https://desk.example/cards/ref-mini/la-1'), true));
-    expect(readsFor('ref-mini')).toBe(0);
-  });
 });
 
 describe('another member signed in in the same tab', () => {

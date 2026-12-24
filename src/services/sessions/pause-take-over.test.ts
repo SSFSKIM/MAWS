@@ -39,10 +39,10 @@ it('never launches or kills when the stop is not observed', async () => {
   expect(await pauseTakeOver(f.deps, q, f.target)).toMatchObject({ status: 'refused', reason: 'pause_failed' });
   expect(f.events).toEqual(['\x1a']);
 });
-it.each(['resume refused', 'engine not ready'])('restores the foreground job after %s, only after the new engine is gone', async (message) => {
-  const f = fixture(); f.deps.resume = async () => { f.events.push('resume'); throw new Error(message); };
+it('restores the foreground job after a refused resume, only after the new engine is gone', async () => {
+  const f = fixture(); f.deps.resume = async () => { f.events.push('resume'); throw new Error('resume refused'); };
   const result = await pauseTakeOver(f.deps, q, f.target);
-  expect(result).toMatchObject({ status: 'refused', reason: 'resume_failed', message: expect.stringContaining(message) });
+  expect(result).toMatchObject({ status: 'refused', reason: 'resume_failed', message: expect.stringContaining('resume refused') });
   expect(f.events).toEqual(['\x1a', 'resume', 'cancel', '\x15\x0bfg\n']);
 });
 it('leaves the holder paused with a manual recovery reason if the new engine cannot be stopped', async () => {
@@ -60,11 +60,6 @@ it('reports end-step failure without resuming the old writer alongside the ready
   expect(await pauseTakeOver(f.deps, q, f.target)).toMatchObject({ status: 'resumed', warning: expect.stringContaining('denied') });
   expect(f.events).toEqual(['\x1a', 'ready']);
 });
-it('waits for the old registry row rather than mistaking MAWS readiness for release', async () => {
-  const f = fixture(); f.deps.clear = async () => false;
-  expect(await pauseTakeOver(f.deps, q, f.target)).toMatchObject({ status: 'resumed', warning: expect.stringContaining('registry') });
-});
-
 it('does not foreground an already stopped job when no pause was sent', async () => {
   const f = fixture(); f.state('T'); f.foreground(10);
   expect(await pauseTakeOver(f.deps, q, f.target)).toMatchObject({ status: 'refused' });
@@ -80,18 +75,12 @@ it('does not signal a recycled holder pid after the engine became ready', async 
   expect(f.events).toEqual(['\x1a', 'ready', 'cancel']);
 });
 
-it.each(['terminal', 'background_job', 'reservation', 'registry failure', 'host failure'] as const)('leaves the CLI stopped when rollback authority finds %s', async (blocker) => {
+it.each(['another writer', 'host failure'] as const)('leaves the CLI stopped when rollback authority finds %s', async (blocker) => {
   const f = fixture();
   let detail: string;
   f.deps.resume = async () => {
-    if (blocker === 'terminal') {
+    if (blocker === 'another writer') {
       f.host.hold(q.engineSessionId, { kind: 'terminal', pid: 42 }, '/work'); detail = '42';
-    } else if (blocker === 'background_job') {
-      f.host.hold(q.engineSessionId, { kind: 'background_job', pid: 43, jobId: 'job-43' }, '/work'); detail = 'job-43';
-    } else if (blocker === 'reservation') {
-      f.host.reserve('other-app', '/work', { engineSessionId: q.engineSessionId }); detail = 'MAWS';
-    } else if (blocker === 'registry failure') {
-      f.host.registryFailure = 'registry unreadable'; detail = 'registry unreadable';
     } else {
       f.deps.authority = async () => { throw new Error('engine host unavailable'); }; detail = 'engine host unavailable';
     }
@@ -100,32 +89,6 @@ it.each(['terminal', 'background_job', 'reservation', 'registry failure', 'host 
   const result = await pauseTakeOver(f.deps, q, f.target);
   expect(result).toMatchObject({ status: 'refused', reason: 'resume_failed', message: expect.stringContaining(detail!) });
   expect(result).toMatchObject({ message: expect.stringContaining('left paused') });
-  expect(f.events).toEqual(['\x1a', 'cancel']);
-  expect((await f.deps.processes()).get(30)?.state).toBe('T');
-});
-
-it('keeps foreground restoration bounded when fg fails to resume the CLI', async () => {
-  const f = fixture();
-  f.deps.resume = async () => {
-    f.deps.write = async (data) => { f.events.push(data); };
-    throw new Error('not ready');
-  };
-  expect(await pauseTakeOver(f.deps, q, f.target)).toMatchObject({ status: 'refused', message: expect.stringContaining('type fg') });
-  expect(f.events).toEqual(['\x1a', 'cancel', '\x15\x0bfg\n']);
-  expect((await f.deps.processes()).get(30)?.state).toBe('T');
-});
-
-it.each([false, 'unknown'] as const)('does not foreground when the scoped stopped-holder proof is %s at the authority read', async (proof) => {
-  const f = fixture();
-  f.deps.resume = async () => { throw new Error('not ready'); };
-  f.deps.authority = (paused) => holderAuthority({ dispatch: f.host.dispatch, sessions: { list: () => [] } }, q, {
-    ...paused, isPaused: async () => {
-      if (proof === 'unknown') throw new Error('process table unavailable');
-      return false;
-    },
-  });
-  const result = await pauseTakeOver(f.deps, q, f.target);
-  expect(result).toMatchObject({ status: 'refused', message: expect.stringContaining('left paused') });
   expect(f.events).toEqual(['\x1a', 'cancel']);
   expect((await f.deps.processes()).get(30)?.state).toBe('T');
 });

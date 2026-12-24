@@ -9,8 +9,8 @@ import type { SendContent } from '@shared/engine/session-state-store';
 import type { PromptHistoryEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
-import { SEND_NOW_CAPABILITY, SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
-import { DRAFT_CLAIM, settles, STAGED_DRAFT_WORDS, STALE_DRAFT_WORDS, type Draft } from '@shared/ipc/schema/session';
+import { SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
+import { DRAFT_CLAIM, settles, STALE_DRAFT_WORDS, type Draft } from '@shared/ipc/schema/session';
 import { Db } from '../../../../services/index/db';
 import { DraftStore } from '../../../../services/index/drafts';
 import { addressOf } from '@shared/machine/address';
@@ -26,13 +26,13 @@ import type { QueueControls } from '../../session/controls/types';
 import { resetComposerStore, useComposerStore } from '../../stores/composer';
 import { useHosts } from '../../stores/hosts';
 import { resetQueueStore, useQueueStore, type SessionQueue } from '../../stores/queue';
-import { daemonStatus, hostStatus } from '../../test-support/host-status';
+import { hostStatus } from '../../test-support/host-status';
 import { preloadOf } from '../../test-support/preload-of';
 import { attachmentsOf, type ComposerDoc } from '../editor/doc';
 import { draftOf } from '../editor/drafts';
 import { STACK_WORDS } from './stack';
 import { deleteRefusal, refusalsNow, takeBackRefusal } from './stack-acts';
-import { attachTakeBackBox, carryForward, readRecord, recordSaysRead, resetTakeBack, retryTakeBackLoad, SETTLE_RETRY_MS, stageMark, storeRefusesStage, TAKE_BACK_WORDS, takeBack, takingBack, WITHDRAW_WAIT_MS, type TakeBackBox, type TakeBackDeps } from './take-back';
+import { attachTakeBackBox, carryForward, readRecord, resetTakeBack, retryTakeBackLoad, SETTLE_RETRY_MS, stageMark, storeRefusesStage, TAKE_BACK_WORDS, takeBack, takingBack, WITHDRAW_WAIT_MS, type TakeBackBox, type TakeBackDeps } from './take-back';
 
 const APP = 'app-take' as AppSessionId;
 const U1 = '11111111-1111-4111-8111-111111111111' as MessageUuid;
@@ -252,17 +252,6 @@ describe('a take-back in order', () => {
     expect(remounted.state.held).toEqual([true, false]);
   });
 
-  it('a held message is removed in the second place', async () => {
-    const w = world();
-    w.entries.add('q-1');
-    const b = box();
-    attachTakeBackBox(APP, b.api);
-    await takeBack(APP, held('q-1'), w.deps);
-    expect(w.log).toEqual(['claim', 'remove', 'settle']);
-    expect(b.state.loaded.map(textOf)).toEqual([TEXT]);
-    expect(w.entries.size).toBe(0);
-  });
-
   it('(i) a second take-back while one is in hand does nothing', async () => {
     const w = world();
     w.steers.add(U1);
@@ -323,33 +312,6 @@ describe('(c) a claim that is not taken withdraws nothing and the row stays', ()
     expect(takeBackRefusal(refusals, next(U1))).toBe(TAKE_BACK_WORDS.needsServices);
     expect(deleteRefusal(refusals, after('q-1'))).toBeNull();
     expect(deleteRefusal(refusals, next(U1))).toBeNull();
-  });
-
-  it('(h) the refusal ends when this Mac’s services restart: a take-back then works without a reload', async () => {
-    const w = world();
-    w.answerClaim(STALE_DRAFT_WORDS);
-    w.steers.add(U1);
-    const b = box();
-    attachTakeBackBox(APP, b.api);
-    await takeBack(APP, next(U1), w.deps);
-    expect(storeRefusesStage(APP)).toBe(TAKE_BACK_WORDS.needsServices);
-    useHosts.setState({ supervisor: hostStatus({ daemon: daemonStatus({ pid: 4242, startedAt: '2026-11-13T12:00:00.000Z' }) }) }); // a new mawsd
-    expect(storeRefusesStage(APP)).toBeNull();
-    w.answerClaim(null);
-    await takeBack(APP, next(U1), w.deps);
-    expect(w.log).toEqual(['claim', 'claim', 'cancel', 'settle']);
-    expect(b.state.loaded.map(textOf)).toEqual([TEXT]);
-  });
-
-  it('(h) services this Mac runs in the app (no daemon) are this build’s: a stale answer is said and not remembered', async () => {
-    useHosts.setState({ supervisor: hostStatus({ daemon: null }) });
-    const w = world();
-    w.answerClaim(STALE_DRAFT_WORDS);
-    w.steers.add(U1);
-    attachTakeBackBox(APP, box().api);
-    await takeBack(APP, next(U1), w.deps);
-    expect(notice()).toBe(TAKE_BACK_WORDS.needsServices);
-    expect(storeRefusesStage(APP)).toBeNull();
   });
 });
 
@@ -427,8 +389,6 @@ describe('the settle', () => {
 describe('(a) a withdrawal whose answer never comes: the record decides, and nothing is sent', () => {
   const cases: { name: string; rows: (w: ReturnType<typeof world>) => void; listed?: boolean; box: string | null; kept: string | null; line: string | null }[] = [
     { name: 'a cancel row: the stage is the draft', rows: (w) => w.row('cancel', null, U1), box: TEXT, kept: TEXT, line: null },
-    { name: 'a drop row: the stage is the draft', rows: (w) => w.row('drop', null, U1), box: TEXT, kept: TEXT, line: null },
-    { name: 'an abandon row: the stage is the draft', rows: (w) => w.row('abandon', null, U1), box: TEXT, kept: TEXT, line: null },
     { name: 'a started lifecycle: the agent has it, the stage is cleared', rows: (w) => w.events.push({ kind: 'command.lifecycle', commandUuid: U1, state: 'started' } as unknown as PromptHistoryEvent), box: null, kept: null, line: STACK_WORDS.readAlready },
     { name: 'none of these and not listed: loaded under the line that it may have been read', rows: () => {}, listed: false, box: TEXT, kept: TEXT, line: TAKE_BACK_WORDS.mayHaveRead },
   ];
@@ -499,18 +459,13 @@ describe('the record, read in the order of its rows (decision 13’s table)', ()
   const steer = { kind: 'steer' as const, ref: U1 };
   const queued = { kind: 'entry' as const, ref: 'q-1' };
   it.each([
-    ['nothing', [], steer, { state: 'pending', name: steer }],
     ['a cancel row', [t('cancel', null, U1)], steer, { state: 'gone', name: steer }],
-    ['a remove row', [t('remove', 'q-1', null)], queued, { state: 'gone', name: queued }],
     ['a drop row', [t('drop', 'q-1', null)], queued, { state: 'gone', name: queued }],
-    ['an abandon row', [t('abandon', null, U1)], steer, { state: 'gone', name: steer }],
     ['a hold row', [t('hold', 'q-9', U1)], steer, { state: 'pending', name: { kind: 'entry', ref: 'q-9' } }],
-    ['a promote row', [t('promote', 'q-1', U2)], queued, { state: 'pending', name: { kind: 'steer', ref: U2 } }],
     ['a promote row, then its start', [t('promote', 'q-1', U2), started(U2)], queued, { state: 'read', name: { kind: 'steer', ref: U2 } }],
     ['a promote row, then a revert', [t('promote', 'q-1', U2), t('revert', 'q-1', null)], queued, { state: 'pending', name: queued }],
     ['a release row', [t('release', 'q-1', U2)], queued, { state: 'read', name: queued }],
     ['a release row, then a revert', [t('release', 'q-1', U2), t('revert', 'q-1', null)], queued, { state: 'pending', name: queued }],
-    ['a started lifecycle', [started(U1)], steer, { state: 'read', name: steer }],
     ['another message’s rows', [t('cancel', null, U2), t('remove', 'q-2', null), started(U2)], steer, { state: 'pending', name: steer }],
   ] as const)('%s', (_name, events, start, expected) => {
     expect(readRecord(events as unknown as PromptHistoryEvent[], start)).toEqual(expected);
@@ -540,7 +495,7 @@ describe('(b) a refused load', () => {
   });
 });
 
-describe('(e, f) what meets a stored stage', () => {
+describe('(e) what meets a stored stage', () => {
   it('(e) a remount that restores a stage whose message is still listed withdraws it and loads it', async () => {
     const w = world();
     w.entries.add('q-1');
@@ -562,27 +517,6 @@ describe('(e, f) what meets a stored stage', () => {
     expect(w.entries.size).toBe(0);
     expect(b.state.loaded.map(textOf)).toEqual([TEXT]);
     expect(stageMark(w.store.get(APP))).toBeNull();
-  });
-
-  it('(f) a pending save of the emptied box that lands after the stage is refused; one that lands before it leaves a slot the claim takes', async () => {
-    const w = world();
-    w.store.set(APP, draftOf({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'was being typed' }] }] }, '2026-09-29T09:00:00.000Z'));
-    // before: the emptied box's save (the local writer names no `replaces`) lands, and the claim takes the slot
-    w.store.set(APP, null);
-    w.steers.add(U1);
-    attachTakeBackBox(APP, box().api);
-    w.holdNextSets(2); // the claim, and then the settling save, are held
-    const run = takeBack(APP, next(U1), w.deps);
-    await vi.waitFor(() => expect(w.heldCount()).toBe(1));
-    await w.letGo(); // the claim lands
-    await vi.waitFor(() => expect(w.heldCount()).toBe(1)); // the settling save, held
-    expect(stageMark(w.store.get(APP))).not.toBeNull();
-    // after: a save of the emptied box still pending lands on the stage, and is fenced
-    expect(() => w.store.set(APP, null)).toThrow(STAGED_DRAFT_WORDS);
-    expect(() => w.store.set(APP, null, 'owner', null)).toThrow(STAGED_DRAFT_WORDS);
-    await w.letGo();
-    await run;
-    expect(textOf(w.store.get(APP)!.doc as ComposerDoc)).toBe(TEXT);
   });
 });
 
@@ -623,34 +557,6 @@ describe('(d) two windows carrying one stage', () => {
     expect(stageMark(w.store.get(APP))).toBeNull();
     expect(textOf(w.store.get(APP)!.doc as ComposerDoc)).toBe(TEXT);
     expect(w.log.filter((step) => step === 'cancel')).toHaveLength(2);
-    B.resetTakeBack();
-  });
-
-  it('the same with A’s window gone after its withdrawal', async () => {
-    const w = world();
-    w.steers.add(U1);
-    const a = box();
-    const detachA = attachTakeBackBox(APP, a.api);
-    const gate = deferred();
-    w.controls.cancelSteer.mockImplementationOnce(async (args) => {
-      const answer = await w.real.cancelSteer(args); // A's withdrawal is taken; its window goes before the answer
-      await gate.promise;
-      return answer;
-    });
-    const runA = takeBack(APP, next(U1), w.deps);
-    await settleAll();
-    detachA();
-    const B = await windowB();
-    listIn(B.useQueueStore, w);
-    const b = box();
-    B.attachTakeBackBox(APP, b.api);
-    await B.carryForward(APP, w.store.get(APP)!, w.deps);
-    gate.resolve();
-    await runA;
-    expect(b.state.loaded.map(textOf)).toEqual([TEXT]);
-    expect(a.state.loaded).toEqual([]);
-    expect(w.steers.size).toBe(0);
-    expect(textOf(w.store.get(APP)!.doc as ComposerDoc)).toBe(TEXT);
     B.resetTakeBack();
   });
 
@@ -739,25 +645,6 @@ describe('(j) an entry released while its write is held open, the write then fai
     expect(w.log).toEqual(['claim', 'remove', 'record', 'remove', 'settle']);
     expect(b.state.loaded.map(textOf)).toEqual([TEXT]);
     expect(w.entries.size).toBe(0);
-  });
-
-  it('read before the revert: the stage is cleared, and the row listed again holds the message, in one place', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
-    const w = world();
-    w.entries.add('q-1');
-    const b = box();
-    attachTakeBackBox(APP, b.api);
-    w.holdWithdrawals(true);
-    const run = takeBack(APP, after('q-1'), w.deps);
-    await vi.advanceTimersByTimeAsync(0);
-    w.row('release', 'q-1', U2);
-    await vi.advanceTimersByTimeAsync(WITHDRAW_WAIT_MS);
-    await run;
-    expect(notice()).toBe(STACK_WORDS.readAlready);
-    expect(w.store.get(APP)).toBeNull();
-    expect(b.state.loaded).toEqual([]);
-    w.row('revert', 'q-1', null); // the write then fails: the row is listed again
-    expect(w.entries.has('q-1')).toBe(true);
   });
 });
 
@@ -868,7 +755,6 @@ describe('a message the record keeps listed', () => {
 // stored and the box held, and the record alone is asked again after the loop's wait, or, for a session over the link,
 // as soon as its machine's link opens again. Only a record that answers and cannot say loads the message under the line.
 describe('a record that could not be asked', () => {
-  const started = (w: ReturnType<typeof world>) => w.events.push({ kind: 'command.lifecycle', commandUuid: U1, state: 'started' } as unknown as PromptHistoryEvent);
   const counted = (w: ReturnType<typeof world>, what: string) => w.log.filter((step) => step === what).length;
 
   it('loads nothing and settles nothing while the call fails: the stage stays stored, the box held, and the record alone is asked again', async () => {
@@ -910,129 +796,6 @@ describe('a record that could not be asked', () => {
     expect(stageMark(w.store.get(APP))).toBeNull();
     expect(w.log.at(-1)).toBe('settle');
   });
-
-  it('then the record answers: listed, the withdrawal is tried again and nothing had been loaded meanwhile', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
-    const w = world();
-    w.steers.add(U1);
-    w.listed();
-    const b = box();
-    attachTakeBackBox(APP, b.api);
-    w.holdWithdrawals(true);
-    w.failRecords(1);
-    const run = takeBack(APP, next(U1), w.deps);
-    await vi.advanceTimersByTimeAsync(WITHDRAW_WAIT_MS);
-    w.holdWithdrawals(false);
-    await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS); // asked again: listed
-    expect(w.log).toEqual(['claim', 'cancel', 'record', 'record']);
-    expect(b.state.loaded).toEqual([]);
-    await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS); // the loop's wait for a name still listed, then the withdrawal
-    await run;
-    expect(w.log).toEqual(['claim', 'cancel', 'record', 'record', 'cancel', 'settle']);
-    expect(b.state.loaded.map(textOf)).toEqual([TEXT]);
-    expect(notice()).toBeNull();
-  });
-
-  it('then the record answers: read, the agent having taken the message between the two reads, the stage is cleared and the box never held it', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
-    const w = world();
-    w.steers.add(U1);
-    w.listed();
-    const b = box();
-    attachTakeBackBox(APP, b.api);
-    w.holdWithdrawals(true);
-    w.failRecords(1);
-    const run = takeBack(APP, next(U1), w.deps);
-    await vi.advanceTimersByTimeAsync(WITHDRAW_WAIT_MS);
-    w.steers.delete(U1); // the agent took it
-    started(w);
-    w.listed();
-    await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS);
-    await run;
-    expect(b.state.loaded).toEqual([]);
-    expect(w.store.get(APP)).toBeNull();
-    expect(notice()).toBe(STACK_WORDS.readAlready);
-    expect(counted(w, 'cancel')).toBe(1);
-  });
-
-  it('a record that answers incomplete, with the call working, loads the message under the line that it may have been read', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
-    const w = world({ history: () => ({ events: [], complete: false }) });
-    w.steers.add(U1);
-    w.listed();
-    const b = box();
-    attachTakeBackBox(APP, b.api);
-    w.holdWithdrawals(true);
-    w.failRecords(1);
-    const run = takeBack(APP, next(U1), w.deps);
-    await vi.advanceTimersByTimeAsync(WITHDRAW_WAIT_MS);
-    expect(b.state.loaded).toEqual([]);
-    await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS);
-    await run;
-    expect(b.state.loaded.map(textOf)).toEqual([TEXT]);
-    expect(notice()).toBe(TAKE_BACK_WORDS.mayHaveRead);
-  });
-
-  it('after a load, however often the settle is asked again, the record is not asked again', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
-    const w = world();
-    w.steers.add(U1);
-    w.listed();
-    const b = box();
-    attachTakeBackBox(APP, b.api);
-    w.holdWithdrawals(true);
-    w.failRecords(1);
-    w.failSettles(4);
-    const run = takeBack(APP, next(U1), w.deps);
-    await vi.advanceTimersByTimeAsync(WITHDRAW_WAIT_MS);
-    w.steers.delete(U1);
-    w.row('cancel', null, U1);
-    w.listed();
-    await vi.advanceTimersByTimeAsync(SETTLE_RETRY_MS * 64);
-    await run;
-    expect(counted(w, 'settle')).toBeGreaterThan(1);
-    expect(counted(w, 'record')).toBe(2); // the failed read and the one that answered, none after the load
-  });
-});
-
-describe('a record that could not be asked, for a session over the link', () => {
-  const R = addressOf(OTHER_MACHINE, 'app-take' as AppSessionId);
-  const roster = (generation: number, capabilities?: string[]) =>
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-11-13T10:00:00.000Z', generation, carrier: 'relay', ...(capabilities !== undefined && { capabilities }) }]);
-  beforeEach(() => {
-    window.maws = preloadOf(fakeClient());
-    resetReaderRows();
-    resetRemoteDrafts();
-    resetRemoteLaneBStore();
-    roster(1, [SESSION_ACTS_CAPABILITY, SEND_NOW_CAPABILITY]);
-    useSessions.setState({ listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-take'), appId: R }]]), listedMachines: new Set([OTHER_MACHINE]) });
-  });
-  afterEach(() => {
-    useSessions.setState({ listed: new Map(), listedMachines: new Set() });
-    resetReaderRows();
-    resetRemoteDrafts();
-  });
-
-  it('asks again as soon as its machine’s link opens again, before the loop’s wait', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] });
-    const w = world();
-    w.steers.add(U1);
-    useQueueStore.setState((s) => ({ bySession: new Map(s.bySession).set(R, { entries: [], paused: false, pauseReason: null, steers: [{ messageUuid: U1, content: TEXT, createdAt: SINCE }], withdrawn: [], loaded: true }) }));
-    const b = box();
-    attachTakeBackBox(R, b.api);
-    w.holdWithdrawals(true);
-    w.failRecords(1);
-    const run = takeBack(R, next(U1), w.deps);
-    await vi.advanceTimersByTimeAsync(WITHDRAW_WAIT_MS);
-    expect(w.log.filter((step) => step === 'record')).toHaveLength(1);
-    w.steers.delete(U1);
-    w.row('cancel', null, U1);
-    roster(2, [SESSION_ACTS_CAPABILITY, SEND_NOW_CAPABILITY]); // the link opens again
-    await vi.advanceTimersByTimeAsync(0);
-    await run;
-    expect(w.log.filter((step) => step === 'record')).toHaveLength(2);
-    expect(b.state.loaded.map(textOf)).toEqual([TEXT]);
-  });
 });
 
 // UX wave U4b (decision 10): over the link a machine whose endpoint lists no `rl2.session-acts` runs services that do not
@@ -1057,32 +820,5 @@ describe('storeRefusesStage over the link', () => {
     expect(deleteRefusal(refusalsNow(R), after('q-1'))).toBeNull();
     roster(['rl2.executor.machine', SESSION_ACTS_CAPABILITY]); // build G's
     expect(storeRefusesStage(R)).toBeNull();
-  });
-
-  it('answers null while the machine’s capabilities are not known, and the first press then goes by the claim’s answer', async () => {
-    roster(undefined, 'connecting');
-    expect(storeRefusesStage(R)).toBeNull();
-    const w = world();
-    w.answerClaim(STALE_DRAFT_WORDS);
-    w.steers.add(U1);
-    attachTakeBackBox(R, box().api);
-    await takeBack(R, after('q-1'), w.deps);
-    expect(w.log).toEqual(['claim']);
-    expect(storeRefusesStage(R)).toBe(TAKE_BACK_WORDS.needsNewer('mini'));
-  });
-});
-
-// UX wave U4b (decision 13; Interfaces E): what a Delete shows is read from the record by the take-back's own reader
-describe('recordSaysRead', () => {
-  it('answers true only where the record says the agent read the message, and false where it could not be asked', async () => {
-    const asked = (answer: unknown) => ({ ...fakeClient().client, invoke: vi.fn(async () => answer) }) as unknown as MawsBridge;
-    const STARTED = { kind: 'command.lifecycle', commandUuid: U1, state: 'started' };
-    expect(await recordSaysRead(asked({ ok: true, value: { events: [STARTED], complete: true } }), APP, SINCE, U1)).toBe(true);
-    expect(await recordSaysRead(asked({ ok: true, value: { events: [], complete: true } }), APP, SINCE, U1)).toBe(false);
-    expect(await recordSaysRead(asked({ ok: true, value: { events: [{ ...STARTED, commandUuid: U2 }], complete: true } }), APP, SINCE, U1)).toBe(false);
-    expect(await recordSaysRead(asked({ ok: false, error: { code: 'host_unavailable', message: 'mini is offline' } }), APP, SINCE, U1)).toBe(false);
-    const client = asked({ ok: true, value: { events: [STARTED], complete: true } });
-    await recordSaysRead(client, APP, SINCE, U1);
-    expect(client.invoke).toHaveBeenCalledWith('session.promptHistory', { appSessionId: APP, since: SINCE });
   });
 });

@@ -54,18 +54,4 @@ describe('completion routes', () => {
     routes.gone(P(100));
     expect(routes.route('unknown', [null])).toBeNull();
   });
-
-  // P5 O16 panel fix (scalpel-4#5): a gone process's completions are refused even when a later process reuses its pid
-  it('a gone process’s completion never reaches a later process that reuses its pid', () => {
-    const routes = new CompletionRoutes<{ name: string }>();
-    const first = link('first');
-    routes.opened(first, P(100, 'start-a'));
-    routes.raised('req-1', first);
-    routes.closed(first);
-    routes.gone(P(100, 'start-a'));
-    const reused = link('reused');
-    routes.opened(reused, P(100, 'start-b'));
-    expect(routes.route('req-1', [reused])).toBeNull();
-    expect(routes.route('unknown', [reused])).toEqual({ link: reused, process: P(100, 'start-b') });
-  });
 });

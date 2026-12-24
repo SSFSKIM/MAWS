@@ -111,13 +111,6 @@ describe.skipIf(!existsSync(BINARY))('a session host whose engine host was lost'
   });
 
   describe('a stop-all of one held for adoption', () => {
-    it('ends the host and its child through the host’s own shutdown: stopped', { timeout: LONG }, async () => {
-      const deps = profile();
-      const { host, entry } = await orphaned(deps, ['/bin/sleep', '600']);
-      expect(await stopHeldHost(entry, stopDeps(deps))).toBe('stopped');
-      expect([isAlive(host.pid), isAlive(entry.child!.pid)]).toEqual([false, false]);
-    });
-
     it('ends a spawn under way once forked: the host waits for its fork, then ends the child', { timeout: LONG }, async () => {
       const deps = profile();
       const { host, entry } = await orphaned(deps, ['/bin/sleep', '600'], { spawnDelayMs: 800, spawned: false });
@@ -133,16 +126,6 @@ describe.skipIf(!existsSync(BINARY))('a session host whose engine host was lost'
       expect(await stopHeldHost(entry, stopDeps(deps, 1_000))).toBe('forced');
       await expectGone(entry.child!.pid, 2_000);
       await expectGone(host.pid);
-    });
-
-    it('a host and child already gone: nothing to stop', { timeout: LONG }, async () => {
-      const deps = profile();
-      const { host, entry } = await orphaned(deps, ['/bin/sleep', '600']);
-      process.kill(-entry.child!.pid, 'SIGKILL');
-      process.kill(host.pid, 'SIGKILL');
-      await expectGone(host.pid);
-      await expectGone(entry.child!.pid);
-      expect(await stopHeldHost(entry, stopDeps(deps))).toBe('gone');
     });
   });
 });

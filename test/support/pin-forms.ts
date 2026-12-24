@@ -54,11 +54,8 @@ export function pinWrapPasted(id: string, body: string): string {
   return `\n\n${framePasted(id, neutral.endsWith('\n') ? neutral.slice(0, -1) : neutral)}\n`;
 }
 
-// M3: the host's two forms at the pin (`src/shared/engine/host-prompts.ts` `bashEcho`, `src/shared/maws/linked-read.ts`
-// `linkedReadBlock`), copied: an echo and an attached read written before this landing.
-
-/** `bashEcho` at the pin: the command, then the engine's output frame verbatim. */
-export const pinBashEcho = (command: string, output: string): string => `<bash-input>${command}</bash-input>\n${output}`;
+// M3: the host's form at the pin (`src/shared/maws/linked-read.ts` `linkedReadBlock`), copied: an attached read written
+// before this landing.
 
 /** `linkedReadBlock` at the pin: the lead, then the read tool's text whole, between the reminder's tags. */
 export function pinLinkedReadBlock(read: string): string {

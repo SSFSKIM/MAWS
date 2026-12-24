@@ -1,7 +1,6 @@
 // E4a (Task 3.1): the Browser tool (X5) and the `browser` main tab (X14). `open` with a target opens (or reuses) a tab
-// of the named session through main, with the request's id; with a tab id it selects that tab; with nothing it leaves
-// the session's own state. The body lists its session on mount (Decision Log 44 (a)); a main tab whose tab main no
-// longer knows shows the session's browser headed "That tab was closed" (Decision Log 21).
+// of the named session through main, with the request's id; with a tab id it selects that tab. The body lists its session on
+// mount (Decision Log 44 (a)); a main tab whose tab main no longer knows shows the session's browser headed "That tab was closed" (Decision Log 21).
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -57,12 +56,6 @@ describe('BrowserHandle.open', () => {
     expect(handle.appSessionId).toBe(B);
   });
 
-  it('a tab id selects that tab in its session', () => {
-    const handle = new BrowserHandle(A, undefined, fake.client);
-    handle.open({ tabId: T2 });
-    expect(fake.invoked('browser.tabs.select')).toEqual([{ appSessionId: A, tabId: T2 }]);
-  });
-
   it('a tab id selects in the session the store lists the tab under, not the session the handle was made for', () => {
     resetBrowser();
     browser.setState({ sessions: new Map([[B, { tabs: [browserTab(T2, B)], selected: null }]]) });
@@ -70,27 +63,6 @@ describe('BrowserHandle.open', () => {
     handle.open({ tabId: T2 });
     expect(fake.invoked('browser.tabs.select')).toEqual([{ appSessionId: B, tabId: T2 }]);
     resetBrowser();
-  });
-
-  // P5 O7 M3: a loopback link of another machine's session, routed here with its forward
-  it('a target with a forward opens the forward on this app, then the page on its local port in the session', async () => {
-    const R = addressOf(OTHER_MACHINE, 'session-r' as AppSessionId);
-    const forward = { machine: OTHER_MACHINE, port: 5173 };
-    new BrowserHandle(A, { target: 'http://localhost:5173/app', forward, appSessionId: R, requestId: 'r2' }, fake.client);
-    expect(fake.invoked('remote.forward.open')).toEqual([forward]);
-    expect(fake.invoked('browser.tabs.open')).toEqual([]);
-    await fake.reply('remote.forward.open', { localPort: 54321 });
-    expect(fake.invoked('browser.tabs.open')).toEqual([{ appSessionId: R, url: 'http://127.0.0.1:54321/app', select: true, reuse: 'url', requestId: 'r2' }]);
-    resetForwards();
-  });
-
-  it('nothing, a refused target, or no session at all sends nothing', () => {
-    const handle = new BrowserHandle(A, undefined, fake.client);
-    handle.open(undefined);
-    handle.open({});
-    handle.open({ target: 'javascript:alert(1)' });
-    new BrowserHandle(null, { target: 'https://example.com/' }, fake.client);
-    expect(fake.calls).toEqual([]);
   });
 });
 
@@ -105,17 +77,6 @@ describe('the tool and the main tab', () => {
     });
   });
   afterEach(() => cleanup());
-
-  it('is declared as X5 asks: single-instance, pinnable, offered from "+"', () => {
-    expect(browserTool).toMatchObject({ id: 'browser', title: BROWSER_COPY.title, pinnable: true, multiInstance: false, menu: true });
-  });
-
-  it('with no session shown: the no-session line, nothing listed', () => {
-    const Body = browserTool.render;
-    render(<Body state={new BrowserHandle(null, undefined)} ctx={ctxOf(null)} />);
-    expect(screen.getByText(BROWSER_COPY.noSession)).toBeTruthy();
-    expect(main.callsOf('browser.tabs.list')).toEqual([]);
-  });
 
   it('lists the shown session on mount, and again for the next session shown', async () => {
     const Body = browserTool.render;

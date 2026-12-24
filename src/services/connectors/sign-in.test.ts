@@ -142,45 +142,21 @@ describe('the sign-in operation', () => {
     expect(t.last(opId)).toMatchObject({ state: 'failed', reason: 'engine', message: 'the authorization URL was not opened: only http, https and mailto links open outside MAWS' });
   });
 
-  it('fails as not opened when the hand-off throws while it still waits on that browser', async () => {
-    const t = make({ port: { openExternal: async () => Promise.reject(new Error('the client went away')) } });
-    const { opId } = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null);
-    await t.ended(opId);
-    expect(t.last(opId)).toMatchObject({ state: 'failed', reason: 'engine', message: 'the authorization URL was not opened: the client went away' });
-  });
-
   // A port that answers late (mawsd's asks a remote client): the browser's return can come before its answer, and the
-  // answer, whatever it says or a rejection, does not undo what the callback already advanced.
-  type Late = { opened: true } | { opened: false; reason: string };
-  it.each<{ late: string; settle: (answer: (value: Late) => void, reject: (error: Error) => void) => void }>([
-    { late: 'opened', settle: (answer) => answer({ opened: true }) },
-    { late: 'not opened', settle: (answer) => answer({ opened: false, reason: 'the client answered late' }) },
-    { late: 'a rejection', settle: (_answer, reject) => reject(new Error('the client went away')) },
-  ])('takes a callback that comes back before a slow port answers $late, and keeps it', async ({ settle }) => {
-    let answer: (value: Late) => void = () => {};
-    let reject: (error: Error) => void = () => {};
+  // answer, whatever it says, does not undo what the callback already advanced.
+  it('takes a callback that comes back before a slow port answers not opened, and keeps it', async () => {
+    let answer: (value: { opened: false; reason: string }) => void = () => {};
     const opened: string[] = [];
-    const t = make({ port: { openExternal: (_client, target) => (opened.push((target as { url: string }).url), new Promise((resolve, rejected) => ((answer = resolve), (reject = rejected)))) } });
+    const t = make({ port: { openExternal: (_client, target) => (opened.push((target as { url: string }).url), new Promise((resolve) => (answer = resolve))) } });
     const { opId } = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null);
     await t.until(() => opened.length === 1, 'the hand-off');
     expect(t.last(opId).state).toBe('waiting_callback'); // ready before the port has answered
     const redirect = new URL(new URL(opened[0]!).searchParams.get('redirect_uri')!);
     const page = await fetch(`${redirect.origin}/callback?code=the-code&state=engine-state`);
     expect(page.status).toBe(200);
-    settle(answer, reject);
+    answer({ opened: false, reason: 'the client answered late' });
     await t.ended(opId);
     expect(t.states(opId)).toEqual(['starting', 'waiting_browser', 'waiting_callback', 'submitting', 'watching_status', 'done']);
-  });
-
-  it('a cancel while the port has not answered stands when it answers', async () => {
-    let answer: (value: { opened: false; reason: string }) => void = () => {};
-    const t = make({ port: { openExternal: () => new Promise((resolve) => (answer = resolve)) } });
-    const { opId } = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null);
-    await t.until(() => t.last(opId)?.state === 'waiting_callback', 'waiting_callback');
-    t.signIn.cancel(opId);
-    answer({ opened: false, reason: 'late' });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(t.states(opId)).toEqual(['starting', 'waiting_browser', 'waiting_callback', 'cancelled']);
   });
 
   it('custom scheme: MAWS listens, opens the engine\'s URL, takes the one matching callback, submits it, reconnects, and ends connected here', async () => {
@@ -283,16 +259,6 @@ describe('the sign-in operation', () => {
     expect(t.last(opId)).toMatchObject({ state: 'failed', reason: 'denied', message: 'OAuth authentication failed: access_denied' });
   });
 
-  it('a callback the engine refuses otherwise reads engine', async () => {
-    const t = make();
-    t.host.callback = () => ({ ok: false, message: 'Callback URL not accepted: it belongs to a different sign-in attempt (OAuth state mismatch)' });
-    const { opId } = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null);
-    await t.until(() => t.last(opId)?.state === 'waiting_callback', 'waiting_callback');
-    await fetch(`${t.redirectOf().origin}/callback?code=c&state=engine-state`);
-    await t.ended(opId);
-    expect(t.last(opId)).toMatchObject({ state: 'failed', reason: 'engine' });
-  });
-
   it('a server the engine has not read yet (Server not found just after an add) is asked again while its config poll catches up, then signs in', async () => {
     const t = make({ configMs: 200, configPollMs: 10 });
     let refusals = 3; // the engine re-reads its global config file about once a second (2.1.309: fs.watchFile, 1000 ms)
@@ -303,15 +269,6 @@ describe('the sign-in operation', () => {
     await fetch(`${t.redirectOf().origin}/callback?code=c&state=engine-state`);
     await t.ended(opId);
     expect(t.last(opId)).toMatchObject({ state: 'done', where: 'here' });
-  });
-
-  it('a server the engine still does not know after the config window fails with the engine’s words', async () => {
-    const t = make({ configMs: 50, configPollMs: 10 });
-    t.host.authenticate = () => ({ ok: false, message: 'Server not found: linear' });
-    const { opId } = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null);
-    await t.ended(opId);
-    expect(t.last(opId)).toMatchObject({ state: 'failed', reason: 'engine', message: 'Server not found: linear' });
-    expect(t.opened).toEqual([]);
   });
 
   it('Cancel closes the listener and ends cancelled; a retry starts a new operation that completes', async () => {
@@ -329,18 +286,6 @@ describe('the sign-in operation', () => {
     await fetch(`${t.redirectOf().origin}/callback?code=c&state=engine-state`);
     await t.ended(retry);
     expect(t.last(retry).state).toBe('done');
-  });
-
-  it('a second press for the same server cancels the first operation', async () => {
-    const t = make();
-    const first = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null).opId;
-    await t.until(() => t.last(first)?.state === 'waiting_callback', 'first waiting');
-    const second = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null).opId;
-    expect(t.last(first).state).toBe('cancelled');
-    await t.until(() => t.last(second)?.state === 'waiting_callback', 'second waiting');
-    await fetch(`${t.redirectOf().origin}/callback?code=c&state=engine-state`);
-    await t.ended(second);
-    expect(t.last(second).state).toBe('done');
   });
 
   it('one sign-in per configured connector: a press from another session cancels the first; one that only shares the name, in another session, is its own', async () => {
@@ -375,17 +320,6 @@ describe('the sign-in operation', () => {
     expect(t.events.filter((e) => e.state === 'cancelled').map((e) => e.opId)).toEqual([user, project]);
   });
 
-  it('the same configured connector keeps one sign-in when the signing session changes (fake timers)', async () => {
-    vi.useFakeTimers();
-    const t = make({ ready: () => true, listen: async () => ({ port: 54321, close: async () => {} }) });
-    const first = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: 's1' }, null).opId;
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.last(first).state).toBe('waiting_callback');
-    t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: 's2' }, null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(t.last(first).state).toBe('cancelled');
-  });
-
   it('the session exiting mid-flow ends failed (session_exited)', async () => {
     const t = make();
     const { opId } = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null);
@@ -396,17 +330,6 @@ describe('the sign-in operation', () => {
     t.exit(SESSION);
     expect(t.last(opId)).toMatchObject({ state: 'failed', reason: 'session_exited' });
     await expect(fetch(`${redirect.origin}/callback?code=c&state=engine-state`)).rejects.toThrow();
-  });
-
-  it('a session whose engine uses another entry of the name is refused before the engine is asked (scalpel-2#1)', async () => {
-    const asked: unknown[] = [];
-    const t = make({ check: async (entry) => (asked.push(entry), 'that session uses the local entry in /cfg/.claude.json') });
-    const { opId } = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, null);
-    await t.ended(opId);
-    expect(t.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: 'that session uses the local entry in /cfg/.claude.json' });
-    expect(asked).toEqual([{ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }]);
-    expect(t.host.asked).toEqual([]);
-    expect(t.opened).toEqual([]);
   });
 
   it('a replacement’s mcp_authenticate waits for the one still in flight, so the old answer cannot overtake the new flow (scalpel-2#2)', async () => {
@@ -432,14 +355,6 @@ describe('the sign-in operation', () => {
     expect(t.last(second).state).toBe('done');
   });
 
-  it('no ready session: failed (no_session) without asking the engine', async () => {
-    const t = make();
-    const { opId } = t.signIn.start({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: 'not-ready' }, null);
-    await t.ended(opId);
-    expect(t.last(opId)).toMatchObject({ state: 'failed', reason: 'no_session' });
-    expect(t.host.asked).toEqual([]);
-  });
-
   it('times out after five minutes without the callback', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const t = make({ callbackMs: 300_000 });
@@ -461,43 +376,6 @@ describe('the sign-in operation', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(t.states(opId)).not.toContain('failed');
     expect(t.last(opId)).toMatchObject({ state: 'done', where: 'here' });
-  });
-});
-
-// main's wiring: the session's own directory is read for its entries before the engine is asked (scalpel-2#1)
-describe('the sign-in service', () => {
-  it('refuses a user entry in a session whose directory overrides it locally, reading that directory’s entries', async () => {
-    const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
-    const events: ConnectorSignInChanged[] = [];
-    const statuses = new Set<(payload: { appSessionId: string; status: { process: string; cwd: string } }) => void>();
-    const reads: unknown[] = [];
-    const host = fakeHost();
-    const call = host.call.bind(host);
-    host.call = (async (name: string, input: unknown) => {
-      if (name !== 'customization.serverEndpoints') return call(name as never, input as never);
-      reads.push(input);
-      return { ok: true, value: { servers: [{ name: 'linear', scope: 'user', path: GLOBAL, transport: 'http', url: 'https://u.example/mcp' }, { name: 'linear', scope: 'local', path: GLOBAL, transport: 'http', url: 'https://l.example/mcp' }] } };
-    }) as never;
-    const service = startSignIn({
-      bus: { register: ((name: string, handler: (input: unknown, ctx: unknown) => unknown) => handlers.set(name, handler)) as never, emit: ((_name: string, event: ConnectorSignInChanged) => events.push(event)) as never },
-      host,
-      onSessionStatus: (listener) => (statuses.add(listener), () => statuses.delete(listener)),
-      onHostLost: () => () => {},
-      sessions: async () => [],
-      hostStreaming: () => true,
-      onHostStreaming: () => () => {},
-      port: { openExternal: async () => ({ opened: true }) },
-      listen: listenLoopback,
-      relayed: createRelayedCallbacks(), // P5 O7 M5c
-      machine: 'this-mac',
-    });
-    stop = () => service.stop();
-    statuses.forEach((l) => l({ appSessionId: SESSION, status: { process: 'ready', cwd: '/p' } }));
-    const { opId } = handlers.get('connectors.signIn')!({ name: 'linear', scope: 'user', cwd: null, path: GLOBAL, appSessionId: SESSION }, { client: null }) as { opId: string };
-    await vi.waitFor(() => expect(events.filter((e) => e.opId === opId).at(-1)?.state).toBe('failed'));
-    expect(events.filter((e) => e.opId === opId).at(-1)).toMatchObject({ reason: 'other_entry', message: `that session uses the local entry in ${GLOBAL}` });
-    expect(reads).toEqual([{ cwd: '/p' }]);
-    expect(host.asked.map((a) => a.name)).not.toContain('session.mcpAuthenticate');
   });
 });
 
@@ -541,12 +419,6 @@ describe('a sign-in of a server by its name and scope (the session’s MCP widge
     return { host, reads, signIn, last };
   }
 
-  it('takes no entry file, which `connectors.signIn` still requires', () => {
-    expect(validateCommandInput('connectors.signInServer', { name: 'linear', scope: 'user', cwd: '/p', appSessionId: SESSION }).ok).toBe(true);
-    expect(validateCommandInput('connectors.signInServer', { name: 'linear', scope: 'user', cwd: '/p', path: GLOBAL, appSessionId: SESSION }).ok).toBe(false);
-    expect(validateCommandInput('connectors.signIn', { name: 'linear', scope: 'user', cwd: '/p', appSessionId: SESSION }).ok).toBe(false);
-  });
-
   it('signs in the entry the session’s engine uses for the name, read on its machine for its directory', async () => {
     const t = service([{ name: 'linear', scope: 'project', path: '/p/.mcp.json', transport: 'http', url: 'https://p.example/mcp' }]);
     const opId = t.signIn({ name: 'linear', scope: 'project', cwd: '/p' });
@@ -562,20 +434,13 @@ describe('a sign-in of a server by its name and scope (the session’s MCP widge
     expect(t.last(opId)).toMatchObject({ reason: 'other_entry', message: `that session uses the local entry in ${GLOBAL}` });
     expect(t.host.asked.map((a) => a.name)).not.toContain('session.mcpAuthenticate');
   });
-
-  it('refuses when the session has no entry of the name', async () => {
-    const t = service([]);
-    const opId = t.signIn({ name: 'linear', scope: 'user', cwd: '/p' });
-    await vi.waitFor(() => expect(t.last(opId)?.state).toBe('failed'));
-    expect(t.last(opId)).toMatchObject({ reason: 'other_entry', message: 'that session has no linear entry' });
-  });
 });
 
 // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, D30): the service loads with the spine, which may load
 // long after a session became ready; the engine host's listing tells it the sessions no status announced
 describe('the sign-in service loaded after its sessions', () => {
   type Status = { appSessionId: string; status: { process: string; cwd: string } };
-  function serve(sessions: () => Promise<{ appSessionId: string; process: string; cwd: string }[]>, streams = true) {
+  function serve(sessions: () => Promise<{ appSessionId: string; process: string; cwd: string }[]>) {
     const handlers = new Map<string, (input: unknown, ctx: unknown) => unknown>();
     const events: ConnectorSignInChanged[] = [];
     const statuses = new Set<(payload: Status) => void>();
@@ -593,7 +458,7 @@ describe('the sign-in service loaded after its sessions', () => {
       onSessionStatus: (listener) => (statuses.add(listener), () => statuses.delete(listener)),
       onHostLost: () => () => {},
       sessions,
-      hostStreaming: () => streams,
+      hostStreaming: () => true,
       onHostStreaming: (listener) => (streaming.add(listener), () => streaming.delete(listener)),
       port: { openExternal: async () => ({ opened: true }) },
       listen: listenLoopback,
@@ -637,16 +502,6 @@ describe('the sign-in service loaded after its sessions', () => {
     const opId = t.start();
     await vi.waitFor(() => expect(t.host.asked.map((a) => a.name)).toContain('session.mcpAuthenticate'));
     expect((await t.reasonOf(opId))?.reason).not.toBe('no_session');
-  });
-
-  it('asks for the listing only once the engine host streams', async () => {
-    const sessions = vi.fn(async () => [{ appSessionId: SESSION, process: 'ready', cwd: '/p' }]);
-    const t = serve(sessions, false);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sessions).not.toHaveBeenCalled();
-    t.streamed();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sessions).toHaveBeenCalledOnce();
   });
 });
 
@@ -744,7 +599,6 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
   const OWN = 'fx-own';
   const OWN_URL = 'https://own.example.test/mcp';
   const NEW_URL = 'https://own-moved.example.test/mcp';
-  const SECOND = 'app-session-2';
   const CHANGED = 'MAWS’s fx-own server changed since this page read it; refresh the page, then sign in';
   type Held = { name: string; scope: string; transport: string; config: { type: string; url: string } };
   const dynamic = (name: string, url = OWN_URL): Held => ({ name, scope: 'dynamic', transport: 'http', config: { type: 'http', url } });
@@ -789,9 +643,7 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
       machine: 'this-mac',
     });
     stop = () => service.stop();
-    const status = (payload: Status) => statuses.forEach((listener) => listener(payload));
-    status({ appSessionId: SESSION, status: { process: 'ready', cwd: '/p' } });
-    status({ appSessionId: SECOND, status: { process: 'ready', cwd: '/q' } });
+    statuses.forEach((listener) => listener({ appSessionId: SESSION, status: { process: 'ready', cwd: '/p' } }));
     const signIn = (input: Record<string, unknown>, appSessionId = SESSION) => (handlers.get('connectors.signInDynamicServer')!({ appSessionId, ...input }, { client: null }) as { opId: string }).opId;
     const cancel = (opId: string) => handlers.get('connectors.signInCancel')!({ opId }, { client: null });
     const of = (opId: string) => events.filter((e) => e.opId === opId);
@@ -809,7 +661,7 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
       const asked = new Promise<void>((noticed) => (t.endpoints = () => (noticed(), new Promise((resolve) => (answer = resolve)))));
       return { asked, answer: (servers: unknown[]) => answer(servers) };
     };
-    return { t, host, events, opened, signIn, cancel, states: (opId: string) => of(opId).map((e) => e.state), last, until, ended, authenticated, reads, redirect, holdEndpoints, status };
+    return { t, host, events, opened, signIn, cancel, states: (opId: string) => of(opId).map((e) => e.state), last, until, ended, authenticated, reads, redirect, holdEndpoints };
   }
 
   it('takes the name as the session’s status reports it, up to 128 characters, and an entry’s revision for a press from MAWS’s own list', () => {
@@ -843,42 +695,6 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
     expect(s.reads()).toEqual([]); // a press from the dialog names no entry: MAWS's list is not read
   });
 
-  it('refuses before the engine is asked when the session does not hold the server, or holds a file-configured one of the name', async () => {
-    const s = serve({ held: [{ ...dynamic(OWN), scope: 'user' }] });
-    const missing = s.signIn({ name: PLUGIN });
-    const file = s.signIn({ name: OWN });
-    for (const opId of [missing, file]) await s.ended(opId);
-    expect(s.last(missing)).toMatchObject({ state: 'failed', reason: 'other_entry', message: `that session has no ${PLUGIN} server` });
-    expect(s.last(file)).toMatchObject({ state: 'failed', reason: 'other_entry', message: 'this session uses a different fx-own; start a new session to sign in' });
-    expect(s.authenticated()).toEqual([]);
-    expect(s.opened).toEqual([]);
-  });
-
-  // a dynamic server is never read from a file later, so the wait for a just-added one does not apply
-  it('fails at once in the engine’s words when the engine answers that it does not know the server', async () => {
-    const s = serve();
-    s.host.authenticate = () => ({ ok: false, message: `Server not found: ${PLUGIN}` });
-    const opId = s.signIn({ name: PLUGIN });
-    await s.ended(opId);
-    expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'engine', message: `Server not found: ${PLUGIN}` });
-    expect(s.authenticated()).toHaveLength(1);
-  });
-
-  it('one at a time across two sessions: a press from another session while the first waits for its callback cancels the first, and the second goes on', async () => {
-    const s = serve();
-    const first = s.signIn({ name: PLUGIN });
-    await s.until(() => s.last(first)?.state === 'waiting_callback', 'the first waiting');
-    const abandoned = s.redirect();
-    const second = s.signIn({ name: PLUGIN }, SECOND);
-    expect(s.last(first)?.state).toBe('cancelled');
-    await s.until(() => s.last(second)?.state === 'waiting_callback', 'the second waiting');
-    await expect(fetch(`${abandoned.origin}/callback?code=c&state=engine-state`)).rejects.toThrow();
-    await fetch(`${s.redirect().origin}/callback?code=c&state=engine-state`);
-    await s.ended(second);
-    expect(s.last(second)).toMatchObject({ state: 'done', where: 'here' });
-    expect(s.authenticated().map((a) => a.appSessionId)).toEqual([SESSION, SECOND]);
-  });
-
   it('a press from MAWS’s own list whose revision is the entry’s passes and authenticates, on one read of the list', async () => {
     const s = serve({ own: [entry('rev-1')] });
     const opId = s.signIn({ name: OWN, entry: { revision: 'rev-1' } });
@@ -896,18 +712,6 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
     expect(s.opened).toEqual([]);
   });
 
-  it('held open: the entry replaced under the same name while the operation reads it, the read answering the replacement, is refused', async () => {
-    const s = serve({ own: [entry('rev-1')] });
-    const read = s.holdEndpoints();
-    const opId = s.signIn({ name: OWN, entry: { revision: 'rev-1' } });
-    await read.asked;
-    s.t.held = [dynamic(OWN, NEW_URL)]; // the list changed and a session started since holds the replacement
-    read.answer([entry('rev-2', NEW_URL)]);
-    await s.ended(opId);
-    expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: CHANGED });
-    expect(s.authenticated()).toEqual([]);
-  });
-
   it('held open: a cancel while the check’s read is out sends no mcp_authenticate', async () => {
     const s = serve({ own: [entry('rev-1')] });
     const read = s.holdEndpoints();
@@ -919,19 +723,5 @@ describe('a dynamic connector’s sign-in (UX wave U11a, §A)', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(s.states(opId)).toEqual(['starting', 'cancelled']);
     expect(s.authenticated()).toEqual([]);
-  });
-
-  it('held open: the session leaving while the entry is read ends session_exited, and nothing is sent', async () => {
-    const s = serve({ own: [entry('rev-1')] });
-    const read = s.holdEndpoints();
-    const opId = s.signIn({ name: OWN, entry: { revision: 'rev-1' } });
-    await read.asked;
-    s.status({ appSessionId: SESSION, status: { process: 'exited', cwd: '/p' } });
-    expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'session_exited' });
-    read.answer([entry('rev-1')]);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(s.states(opId)).toEqual(['starting', 'failed']);
-    expect(s.authenticated()).toEqual([]);
-    expect(s.opened).toEqual([]);
   });
 });

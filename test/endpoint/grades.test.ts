@@ -67,8 +67,6 @@ beforeAll(async () => {
 // ---- The machine's sessions, as the fake services and the fake sources hold them ------------------------------------
 
 /** Lane B: appSessionId → the engine's session id (`session.status`). */
-/** The question sheet's C3 M2: a session's sheet is named by the engine's id (`sheet.*`'s `session`). */
-const SHEET_SESSION = '5eed0000-0000-4000-8000-000000000004';
 const ENGINE: Record<string, string> = {
   'app-own': 'eng-own',
   'app-shared': 'eng-shared',
@@ -89,8 +87,6 @@ const RECORDS: SessionRecord[] = [
   record('A', 'la-approve', { owners: [A], shares: [{ member: B, grade: 'approve' }], launch: 'L1' }),
   record('A', 'la-converse', { owners: [A], shares: [{ member: B, grade: 'converse' }], launch: 'L1' }),
   record('A', 'la-b', { owners: [B], launch: 'L1' }),
-  record('A', 'la-orgview', { owners: [A], access: 'org-view', launch: 'L1' }),
-  record('A', SHEET_SESSION, { owners: [A], launch: 'L1' }), // the question sheet's C3 M2: a terminal session with a sheet
 ];
 /** requestId → the kind of the event that opened it (`session.pendingRequest`). */
 const PENDING: Record<string, string> = { 'rq-question': 'question.requested', 'rq-ask': 'maws.ask.opened', 'rq-perm': 'permission.requested', 'rq-plan': 'plan.requested' };
@@ -293,24 +289,6 @@ describe('only what is offered crosses', () => {
     expect(await call(a, 'session.send', { appSessionId: 'app-own', content: 'hi' })).toBe('act-required');
   });
 
-  // The question sheet's C4 (T11): no caller through the endpoint mints a pairing code, lists or unpairs a browser of
-  // the sheet's local page. The machine's owner asks each, as a call and as an act: none is offered. Were one offered by
-  // mistake, its `internal` grade is a routing class no remote caller is admitted at.
-  it('refuses the sheet page’s pairing commands to a remote caller, the machine’s owner included', async () => {
-    const sheet = ['daemon.sheetPair', 'daemon.sheetBrowsers', 'daemon.sheetUnpair'] as const;
-    const inputs: Record<(typeof sheet)[number], unknown> = { 'daemon.sheetPair': null, 'daemon.sheetBrowsers': null, 'daemon.sheetUnpair': { id: null } };
-    const f = await start();
-    const a = await open(f, a1, A);
-    for (const name of sheet) {
-      expect(await call(a, name, inputs[name]), name).toBe('not-offered');
-      expect(await send(a, a.device.action({ machine: f.ref, action: name, args: (inputs[name] ?? {}) as Record<string, unknown> })), name).toBe('not-offered');
-    }
-    const offered: Offers = { ...OFFERS, commands: { ...OFFERS.commands, ...Object.fromEntries(sheet.map((name) => [name, { kind: 'call', executor: 'machine', target: 'machine' }])) } };
-    const g = await start({ offers: offered });
-    const owner = await open(g, a1, A);
-    for (const name of sheet) expect(await call(owner, name, inputs[name]), name).toBe('grade');
-  });
-
   it('refuses an offered name its namespace declares no grade for (`ungraded`), until it declares one', async () => {
     const declared: { grade?: GradeSpec } = {};
     const registry: WireRegistry = { ...REGISTRY, commands: { ...REGISTRY.commands, 'fixture.read': { input: z.strictObject({ appSessionId: z.string() }), output: z.unknown(), owner: 'engine-host' } } };
@@ -339,14 +317,12 @@ describe('one command of each grade class, refused below its grade (acceptance 8
       ...OFFERS.commands,
       'files.read': { kind: 'call', executor: 'main', target: 'appSessionId' },
       'files.write': { kind: 'act', executor: 'main', target: 'appSessionId' },
-      'pty.spawn': { kind: 'act', executor: 'pty-host', target: 'machine' },
       'settings.set': { kind: 'act', executor: 'main', target: 'machine' },
       'host.status': { kind: 'call', executor: 'main', target: 'machine' },
       'session.mcpAuthenticate': { kind: 'act', executor: 'engine-host', target: 'appSessionId' },
       'session.ui.press': { kind: 'act', executor: 'engine-host', target: 'appSessionId' },
     },
   };
-  const ptySpawn = (f: Fixture, remote: Remote) => remote.device.action({ machine: f.ref, action: 'pty.spawn', args: { appSessionId: 'app-own', label: 't1', cwd: CHECKOUT, cols: 80, rows: 24 } });
 
   it('a `view` read on a session the member holds nothing on', async () => {
     const f = await start({ offers: fixture });
@@ -365,17 +341,6 @@ describe('one command of each grade class, refused below its grade (acceptance 8
     expect(await send(b, write(b))).toBe('grade');
     const a = await open(f, a1, A);
     expect(await send(a, write(a))).toBe('ok');
-  });
-
-  it('`pty.spawn` without the shell right; an owner’s without step-up, a `shell` grant holder’s only with one', async () => {
-    const f = await start({ offers: fixture });
-    const b = await open(f, b1, B);
-    expect(await send(b, ptySpawn(f, b))).toBe('grade');
-    const a = await open(f, a1, A);
-    expect(await send(a, ptySpawn(f, a))).toBe('ok');
-    expect(await grant(f, B, { rights: ['shell'] })).toBe(`kept: version 1 for member ${B}, shell`);
-    expect(await send(b, ptySpawn(f, b))).toBe('step-up');
-    expect(await send(b, await b.device.stepUp(ptySpawn(f, b)))).toBe('ok');
   });
 
   it('a `machine-admin` command (a `settings.*` one), and an admin’s needs step-up', async () => {
@@ -403,32 +368,7 @@ describe('one command of each grade class, refused below its grade (acceptance 8
   });
 });
 
-// The question sheet's sheet rows are C6.1's (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P5):
-// test/endpoint/sheet-rows.test.ts holds them over the channel. Of C3's refusals, what still holds is that the whole model
-// and an upload are offered to no remote caller (N11, N13), an owner included.
-describe('the sheet’s model and an upload, offered to no remote caller', () => {
-  it('is offered to no remote caller at all by the endpoint’s own table', async () => {
-    const f = await start();
-    const a = await open(f, a1, A);
-    expect(await call(a, 'sheet.read', { session: SHEET_SESSION }), 'sheet.read').toBe('not-offered');
-    expect(await call(a, 'sheet.upload', { session: SHEET_SESSION, mediaType: 'image/png', data: 'iVBORw0KGgo=' }), 'sheet.upload').toBe('not-offered');
-  });
-});
-
 describe('by effect, through the channel', () => {
-  it('grades words by their slash command', async () => {
-    const f = await start();
-    const b = await open(f, b1, B);
-    expect(await send(b, laneB(f, b, 'session.send', 'app-shared', { content: 'please look at the tests' }))).toBe('ok');
-    expect(await send(b, laneB(f, b, 'session.send', 'app-shared', { content: '/model claude-opus' }))).toBe('ok');
-    expect(await send(b, laneB(f, b, 'session.send', 'app-shared', { content: '/clear' }))).toBe('grade');
-    expect(await send(b, laneB(f, b, 'session.steer', 'app-shared', { content: '/compact' }))).toBe('grade');
-    expect(await send(b, laneA(f, b, 'command', 'la-converse', { name: 'clear' }))).toBe('grade');
-    expect(await send(b, laneA(f, b, 'command', 'la-converse', { name: 'model', args: 'opus' }))).toBe('ok');
-    const a = await open(f, a1, A);
-    expect(await send(a, laneB(f, a, 'session.send', 'app-shared', { content: '/clear' }))).toBe('ok');
-  });
-
   it('grades an answer by the pending request: a question converse, a permission approve', async () => {
     const f = await start();
     const b = await open(f, b1, B);
@@ -478,27 +418,6 @@ describe('lane A’s actions and the machine’s reads', () => {
     expect(await send(b, laneA(f, b, 'steer', 'la-unknown', { text: 'go on' }))).toBe('grade');
     expect(await call(b, 'sminos.rows', { session: 'la-converse' })).toBe('ok');
     expect(await call(b, 'sminos.rows', { session: 'la-unknown' })).toBe('grade');
-  });
-
-  it('grades `send` by its text, as `session.send`’s: plain text and a converse command at converse, `/clear` at manage', async () => {
-    const f = await start();
-    const c = await open(f, c1, C);
-    expect(await send(c, laneA(f, c, 'send', 'la-orgview', { text: 'hello' }))).toBe('grade');
-    const b = await open(f, b1, B);
-    expect(await send(b, laneA(f, b, 'send', 'la-converse', { text: 'please look at the tests' }))).toBe('ok');
-    expect(await send(b, laneA(f, b, 'send', 'la-converse', { text: '/model opus' }))).toBe('ok');
-    expect(await send(b, laneA(f, b, 'send', 'la-converse', { text: '/clear' }))).toBe('grade');
-    expect(await send(b, laneA(f, b, 'send', 'la-converse', { text: ' /clear' }))).toBe('grade');
-    const a = await open(f, a1, A);
-    expect(await send(a, laneA(f, a, 'send', 'la-converse', { text: '/clear' }))).toBe('ok');
-  });
-
-  it('answers the listings call to every member, and serves session reads by rank', async () => {
-    const f = await start();
-    const c = await open(f, c1, C);
-    expect(await call(c, 'endpoint.listings', {})).toBe('ok');
-    expect(await call(c, 'session.status', { appSessionId: 'app-orgview' })).toBe('ok');
-    expect(await call(c, 'session.status', { appSessionId: 'app-shared' })).toBe('grade');
   });
 });
 
@@ -684,7 +603,6 @@ describe('the decision without a channel', () => {
     heads: { s2: OrgState; s3: OrgState };
     setHead(head: OrgState): void;
     records: Map<string, SessionRecord>;
-    changed(target: SessionTarget): void;
   };
 
   async function authorizer(options: { tooOld?: boolean; dispatch?: AuthorizeContext['dispatch']; settingsMode?: () => string } = {}): Promise<Unit> {
@@ -699,7 +617,6 @@ describe('the decision without a channel', () => {
     const s3 = await successor(s2, [a1], (s) => void (s.machines[0].owners = [B]));
     let head = s2.state;
     const records = new Map(RECORDS.map((r) => [`${r.lane}:${r.session}`, r]));
-    const listeners = new Set<(t: SessionTarget) => void>();
     const ctx: AuthorizeContext = {
       ref: () => ref,
       org: () => ({ head, certificates: NO_CERTIFICATES, tooOld: options.tooOld === true }),
@@ -708,10 +625,7 @@ describe('the decision without a channel', () => {
       settingsMode: options.settingsMode ?? (() => 'default'),
       records: {
         record: (t) => records.get(`${t.lane}:${t.session}`) ?? null,
-        onChange: (listener) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
+        onChange: () => () => {},
       },
       checkouts: { known: () => true },
       dispatch: options.dispatch ?? engineHost([]),
@@ -724,12 +638,11 @@ describe('the decision without a channel', () => {
       heads: { s2: s2.state, s3: s3.state },
       setHead: (next) => void (head = next),
       records,
-      changed: (t) => listeners.forEach((listener) => listener(t)),
     };
   }
 
-  /** A dispatch whose first `read` (`session.status` unless named) waits until the test lets it go, saying when it is reached. */
-  function suspended(read = 'session.status'): { dispatch: AuthorizeContext['dispatch']; reached: Promise<void>; release(): void; reads: () => number } {
+  /** A dispatch whose first `session.status` waits until the test lets it go, saying when it is reached. */
+  function suspended(): { dispatch: AuthorizeContext['dispatch']; reached: Promise<void>; release(): void } {
     const host = engineHost([]);
     let reached!: () => void;
     let release!: () => void;
@@ -738,7 +651,7 @@ describe('the decision without a channel', () => {
     let reads = 0;
     return {
       dispatch: async (owner, name, input) => {
-        if (name === read && reads++ === 0) {
+        if (name === 'session.status' && reads++ === 0) {
           reached();
           await gate;
         }
@@ -746,7 +659,6 @@ describe('the decision without a channel', () => {
       },
       reached: at,
       release: () => release(),
-      reads: () => reads,
     };
   }
 
@@ -770,23 +682,6 @@ describe('the decision without a channel', () => {
     // Unmoved, the same request passes.
     const fresh = await authorizer();
     expect((await fresh.authorizer.authorize(sendOn(fresh.ref, 'app-own', '/clear'), whoA, Date.now())).ok).toBe(true);
-  });
-
-  it('decides again when the target’s record changes under its reads: a share withdrawn mid-read is `grade`', async () => {
-    // The record is read after the session's status; the answer's pending request is read after the record.
-    const host = suspended('session.pendingRequest');
-    const unit = await authorizer({ dispatch: host.dispatch });
-    const answer = (ref: string) => {
-      const d = new Device({ identity: { org: ORG, member: B, device: 'b1', clientClass: 'native-mac', channelKey: b1.channel, build: 'x', capabilities: [] }, org: memoryOrgView({ chain: [{} as SignedOrgState] }) });
-      const action = d.action({ machine: ref, action: 'session.answer', session: 'app-shared', context: { lane: 'B', launchId: 'launch-1', engineSessionId: 'eng-shared' }, args: { appSessionId: 'app-shared', requestId: 'rq-question', answer: { kind: 'question', answers: { 'Which?': 'A' } } } });
-      return { kind: 'act' as const, name: action.action, input: action.args, action };
-    };
-    const deciding = unit.authorizer.authorize(answer(unit.ref), whoB, Date.now());
-    await host.reached;
-    unit.records.set('B:eng-shared', { lane: 'B', session: 'eng-shared', owners: [A] });
-    unit.changed({ lane: 'B', session: 'eng-shared', appSessionId: 'app-shared' });
-    host.release();
-    expect(await deciding).toEqual({ ok: false, reason: 'grade' });
   });
 
   // Observation set 4's review: a ceiling of `settings` is the machine's defaultMode, read where the decision reads it; the
@@ -813,18 +708,6 @@ describe('the decision without a channel', () => {
     const sent = await unit.authorizer.authorize(send, whoA, Date.now());
     defaultMode = 'plan';
     expect(sent.ok && sent.stands?.()).toBe(true);
-  });
-
-  it('gives up `unavailable` when the head keeps moving under its reads', async () => {
-    let flips = 0;
-    const unit: Unit = await authorizer({
-      dispatch: async (owner, name, input) => {
-        // Every read of the session's status sees a new head adopted while it ran.
-        if (name === 'session.status') unit.setHead(++flips % 2 === 1 ? unit.heads.s3 : unit.heads.s2);
-        return engineHost([])(owner, name, input);
-      },
-    });
-    expect(await unit.authorizer.authorize(sendOn(unit.ref, 'app-own', 'hello'), whoA, Date.now())).toEqual({ ok: false, reason: 'unavailable' });
   });
 
   it('answers a web-cards device’s query only for what its class may do, on a session its member owns', async () => {

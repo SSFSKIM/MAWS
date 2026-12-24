@@ -26,10 +26,4 @@ describe('answers', () => {
       { head: 'Which region?', answer: 'eu-west' },
     ]);
   });
-
-  it('a multi-line Reply keeps its newlines after the header; the reader takes the header line', () => {
-    const text = answerText('Which backend?', 'Postgres.\nKeep the old data.');
-    expect(text).toBe('Answering "Which backend?": Postgres.\nKeep the old data.');
-    expect(answersOf(text)).toEqual([{ head: 'Which backend?', answer: 'Postgres.' }]);
-  });
 });

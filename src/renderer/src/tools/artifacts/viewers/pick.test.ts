@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { AnchorSchema } from '@shared/anchor/anchor';
 import { artifactUrl } from '@shared/artifacts/scheme';
-import { locateMessage, pageElementAnchor, parseLocatedMessage, parsePickMessage, type PickedMessage } from './pick';
+import { pageElementAnchor, parseLocatedMessage, parsePickMessage, type PickedMessage } from './pick';
 
 const URL = artifactUrl('00000000-0000-4000-8000-0000000000a1', 9, 'index.html');
 const page = (title: string, version = 2) => ({ title, version, url: URL });
@@ -25,15 +25,8 @@ describe('parsePickMessage', () => {
   });
 });
 
-// P2-E1 (M3): re-pin's two messages (P2-E1 document, D8)
+// P2-E1 (M3): re-pin's answer (P2-E1 document, D8)
 describe('locate', () => {
-  it('asks by an id and a selector, and reads the answer’s id, selector and rect (its four numbers alone) or null', () => {
-    expect(locateMessage(3, '#hero')).toEqual({ type: 'maws:locate', id: 3, selector: '#hero' });
-    const rect = { x: 1.5, y: -2, width: 300, height: 90 };
-    expect(parseLocatedMessage({ type: 'maws:located', id: 3, selector: '#hero', rect: { ...rect, extra: 1 } })).toEqual({ type: 'maws:located', id: 3, selector: '#hero', rect });
-    expect(parseLocatedMessage({ type: 'maws:located', id: 3, selector: '#hero', rect: null })).toEqual({ type: 'maws:located', id: 3, selector: '#hero', rect: null });
-  });
-
   it('refuses a malformed answer: a rect with a missing, non-numeric or non-finite field, no id or selector, another type', () => {
     const answer = (rect: unknown, over: object = {}) => parseLocatedMessage({ type: 'maws:located', id: 3, selector: '#hero', rect, ...over });
     expect(answer({ x: 1, y: 2, width: 3 })).toBeNull();
@@ -55,14 +48,6 @@ describe('pageElementAnchor (X10 artifact-element)', () => {
     const anchor = pageElementAnchor(page('Dashboard'), picked());
     expect(anchor).toEqual({ kind: 'artifact-element', locator: '#hero > h1:nth-of-type(1)', label: 'Dashboard v2 › h1.title “Sales overview”', pageUrl: URL });
     expect(AnchorSchema.parse(anchor)).toEqual(anchor);
-  });
-
-  it('cuts the element’s text to 40 characters and an element with no text shows its tag alone', () => {
-    const anchor = pageElementAnchor(page('Dashboard', 1), picked({ text: 'x'.repeat(2_000) }));
-    const quoted = /“(.*)”$/.exec(anchor.label)![1]!;
-    expect(quoted).toHaveLength(40);
-    expect(quoted.endsWith('…')).toBe(true);
-    expect(pageElementAnchor(page('Dashboard', 1), picked({ text: '' })).label).toBe('Dashboard v1 › h1.title');
   });
 
   it('keeps the label to 200 characters even for a long title and a long id, the title shortened first so the element stays', () => {

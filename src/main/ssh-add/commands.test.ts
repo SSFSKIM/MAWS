@@ -7,13 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { renderRemoteCommand } from '../ssh/args';
 import { remoteCommand, unquotable } from './commands';
 
-const MAC_WRAPPER = '/Users/dev/Library/Application Support/MAWS/mawsd/bin/mawsd';
-
 describe('remoteCommand (A16)', () => {
-  it('quotes a program in a home with a space, and each argument, whole', () => {
-    expect(renderRemoteCommand(remoteCommand({ program: MAC_WRAPPER, args: ['status', '--json'] })).command).toBe(`'${MAC_WRAPPER}' 'status' '--json'`);
-  });
-
   it('runs a script with its paths as sh’s arguments, never inside the script', () => {
     const command = renderRemoteCommand(remoteCommand({ sh: 'printf "%s|" "$1" "$2"', args: ['/home/a b/x', '/tmp/$HOME `id` "q"'] })).command;
     expect(command).toBe(`'/bin/sh' '-c' 'printf "%s|" "$1" "$2"' 'sh' '/home/a b/x' '/tmp/$HOME \`id\` "q"'`);

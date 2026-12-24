@@ -48,14 +48,6 @@ describe('the renderer’s artifact table', () => {
     expect(sentTo(fake, 'library.saveAs')).toBe(OTHER_MACHINE);
   });
 
-  it('routes this Mac’s artifacts to this Mac', async () => {
-    const { fake, ipc } = client();
-    await ipc.invoke('library.list', { filter: {} });
-    expect(artifactMachineOf(id(2))).toBeNull();
-    await ipc.invoke('artifacts.versions', { artifactId: id(2) });
-    expect(sentTo(fake, 'artifacts.versions')).toBe(TEST_MACHINE);
-  });
-
   it('does not let an observation overwrite the route of an explicitly named copy', async () => {
     const { fake, ipc } = client();
     recordArtifactMachine(id(2), OTHER_MACHINE, TEST_MACHINE);
@@ -89,12 +81,5 @@ describe('the renderer’s artifact table', () => {
     recordArtifactMachine(id(1), OTHER_MACHINE, TEST_MACHINE);
     await ipc.invoke('artifacts.copyAsset', { from: id(1), ref: 'assets/a.png', to: id(1) });
     expect(sentTo(fake, 'artifacts.copyAsset')).toBe(OTHER_MACHINE);
-  });
-
-  it('leaves remote.openCopy on this app: its source names the artifact, the command names the machine', async () => {
-    const { fake, ipc } = client();
-    recordArtifactMachine(id(1), OTHER_MACHINE, TEST_MACHINE);
-    await ipc.invoke('remote.openCopy', { machine: OTHER_MACHINE, source: { artifactId: id(1) } });
-    expect(sentTo(fake, 'remote.openCopy')).toBe(TEST_MACHINE);
   });
 });

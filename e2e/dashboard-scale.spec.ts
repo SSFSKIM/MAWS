@@ -23,16 +23,14 @@
 //               sampled on the 10 s marks 0 through 60 inclusive (each sample and its completion overhead recorded):
 //               any sample started at load 10 or more blocks the row; the later sample of the first consecutive pair
 //               both started at or after 30 s and within 5 %, else the sample of the 60 s mark, ≤ 500 MB; a sample
-//               started more than 1 s after its mark is kept and named but decides no pair (P3-F L249); a forced
-//               collection's figures, taken after the binding samples, are a diagnostic only
+//               started more than 1 s after its mark is kept and named but decides no pair (P3-F L249)
 // Admission (parent Decision Log 42): the first trial follows the measured specs' shared quiet admission (support/quiet.ts:
 // the 1-minute load under 5 on two reads 30 s apart, at most five minutes here, recorded as the results' `quiet`; on its
 // expiry the trials run as below), and every trial a bounded settle toward a 1-minute load below 10; a timing row
 // (1 to 4) needs three admitted trials (started below 10), every one within its bound, at most five attempts; a trial at
 // 10 or more is excluded, and fewer than three admitted is `hardware-blocked`, never met; the median and the best are
-// description. Recorded beside them, with no bound: a bind at the parser's 200,000-row limit, a warm reopen, the sheet's
-// read of every raw row. The run fails on a failed row, and separately on a hardware-blocked or unsettled one, naming
-// them; everything is in `test-results/dashboard-scale.json` with the run's environment.
+// description. The run fails on a failed row, and separately on a hardware-blocked or unsettled one, naming them;
+// everything is in `test-results/dashboard-scale.json` with the run's environment.
 // Run on purpose only (the script sets the flag):
 //   pnpm e2e:dashboard-scale        (scripts/e2e-build.sh plain && MAWS_DASHBOARD_SCALE=1 playwright test e2e/dashboard-scale.spec.ts)
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -41,7 +39,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { BENCH_DATASET, BENCH_ROWS, BENCH_SCATTER_POINTS, BENCH_VIEWS, benchCsv, benchMarkdown } from '../src/artifacts/dashboard/fixtures/bench';
 import { LOAD_BELOW, MEMORY_FLOOR_MS, MEMORY_LAST_MARK_MS, MEMORY_LATE_MS, MEMORY_SPACING_MS, memoryVerdict, percentile, privateMB, replacementInterval, REQUIRED_TRIALS, scrollVerdict, timingVerdict, type Verdict } from './support/dashboard-scale';
-import { collectGarbage, jsHeapMB, load1, processMemory } from './support/document-scale';
+import { load1 } from './support/document-scale';
 import { REPO_ROOT } from './support/launch';
 import { quietWait } from './support/quiet';
 import { startApp, type AgentCall, type DashboardApp } from './support/dashboards';
@@ -125,8 +123,8 @@ class Rows {
     return entry;
   }
 
-  /** A timing row (parent Decision Log 42): every admitted trial within the bound, three of them; or recorded. */
-  timing(row: string, measure: string, unit: string, limit: number | null, bound: string, trials: Trial[], note?: string): Row {
+  /** A timing row (parent Decision Log 42): every admitted trial within the bound, three of them. */
+  timing(row: string, measure: string, unit: string, limit: number, bound: string, trials: Trial[], note?: string): Row {
     const judged = timingVerdict(trials, limit);
     const admittedValues = trials.filter((t) => t.load < LOAD_BELOW).map((t) => t.value);
     const values = trials.map((t) => t.value);
@@ -267,17 +265,9 @@ test('the dashboard scale gate on the 50,000-row bench: bind, cold open, a 10,00
         }),
       );
       rows.timing('1 bind', `artifact_dataset on the host: read the ${BENCH_ROWS}-row CSV under the session's directory, parse and validate it, register its asset, write its descriptor in one commit (the call's wall time)`, 'ms', 2000, 'every admitted trial ≤ 2,000 ms', trials);
-      const limit = await trial(async () => {
-        const name = await agent.write(AGENT, 'limit.csv', benchCsv(200_000, 9));
-        const answer = await agent.call<{ rows: number }>(AGENT, 'artifact_dataset', { artifact: id, baseRevision: 'last', id: 'limit', path: name }, { timeoutMs: 120_000 });
-        if (answer.isError) throw new Error(`the limit bind was refused: ${answer.text}`);
-        expect(answer.result!.rows).toBe(200_000);
-        return { value: answer.wallMs, note: `host loop busy ${answer.busyMs.toFixed(1)} ms, longest stretch ${answer.loop.max.toFixed(1)} ms` };
-      });
-      rows.timing('1b bind at the row limit', 'artifact_dataset of a 200,000-row CSV (the parser’s row limit candidate), bound to no view', 'ms', null, 'recorded', [limit]);
     });
 
-    await test.step('2 and 3: open cold (a snapshot never read, the holder released, the host’s copy proved unloaded); the 10,000-point view’s render in each; warm once', async () => {
+    await test.step('2 and 3: open cold (a snapshot never read, the holder released, the host’s copy proved unloaded); the 10,000-point view’s render in each', async () => {
       const render: Trial[] = [];
       const cold = await admittedTrials(async (k) => {
         await closeTab(page);
@@ -302,12 +292,6 @@ test('the dashboard scale gate on the 50,000-row bench: bind, cold open, a 10,00
       });
       rows.timing('2 open cold', `cold open: the click on the library row to the frame after the last of ${VIEWS} views is in the page; first the tab closed, a snapshot the host has never read bound, the agent's holder released and the host's copy proved unloaded (the seam's loaded, ≤ ${UNLOAD_MS / 1000} s)`, 'ms', 1000, 'every admitted trial ≤ 1,000 ms', cold);
       rows.timing('3 render 10,000 points', `one view of ${BENCH_SCATTER_POINTS} points (the scatter): the chart view's dash:view entry, the renderer's view and its insertion into the page, from the rows in hand, in each cold open (the largest of an open's entries)`, 'ms', 200, 'every admitted trial ≤ 200 ms', render);
-      await closeTab(page);
-      const warm = await trial(async () => {
-        const open = await openTimed(page, id, '__dashWarm');
-        return { value: open.ms };
-      });
-      rows.timing('2b open warm', 'warm reopen: the same, the host’s copy and parse cache loaded', 'ms', null, 'recorded', [warm]);
       await page.locator(`[data-artifact-tab="${id}"]`).screenshot({ path: `${PROOF}/scale-open.png` });
     });
 
@@ -359,13 +343,8 @@ test('the dashboard scale gate on the 50,000-row bench: bind, cold open, a 10,00
       await tab.locator('.ds-doc figure.dash-view').nth(RAW_TABLE).locator('button.dash-source-label').click();
       const sheet = page.getByRole('dialog', { name: /^Source of / });
       await expect(sheet).toBeVisible();
-      const readAll = await trial(async () => {
-        const started = Date.now();
-        await sheet.getByRole('button', { name: `All rows (${BENCH_ROWS.toLocaleString('en-US')})` }).click(); // the word cut (G612)
-        await expect(sheet.getByRole('table', { name: 'Rows' })).toHaveAttribute('aria-rowcount', String(BENCH_ROWS + 1), { timeout: 60_000 });
-        return { value: Date.now() - started };
-      });
-      rows.timing('5b sheet reads every raw row', `the sheet's bounded pages of the ${BENCH_ROWS}-row snapshot read and shown (the click to its row count; the tab's reader may hold them from the raw table view)`, 'ms', null, 'recorded', [readAll]);
+      await sheet.getByRole('button', { name: `All rows (${BENCH_ROWS.toLocaleString('en-US')})` }).click(); // the word cut (G612)
+      await expect(sheet.getByRole('table', { name: 'Rows' })).toHaveAttribute('aria-rowcount', String(BENCH_ROWS + 1), { timeout: 60_000 });
       const table = sheet.getByRole('table', { name: 'Rows' });
       const box = (await table.boundingBox())!;
       const seenTrials: { work: number[]; load: number; longTasks: number[] }[] = [];
@@ -457,7 +436,7 @@ test('the dashboard scale gate on the 50,000-row bench: bind, cold open, a 10,00
       await page.keyboard.press('Escape');
     });
 
-    await test.step('6: the renderer’s private memory after the workload and no input, sampled for a minute; a forced collection’s figures after it', async () => {
+    await test.step('6: the renderer’s private memory after the workload and no input, sampled for a minute', async () => {
       // the target renderer's own process.getProcessMemoryInfo() through the e2e-only preload getter; absent, the row
       // fails by name (no fallback, no wider gate)
       const privateNow = async (): Promise<number> => {
@@ -481,11 +460,7 @@ test('the dashboard scale gate on the 50,000-row bench: bind, cold open, a 10,00
         samples.push({ startedAt, completedAt: Date.now() - t0, load, mb }); // raw: memoryVerdict rounds only what it reports (P4 L189)
       }
       const judged = memoryVerdict(samples, 500);
-      // the diagnostic, after the binding samples: the same renderer after a forced collection (never the gate)
-      await collectGarbage(page);
-      await sleep(500);
-      const collected = { privateMB: +(await privateNow()).toFixed(1), workingSetMB: (await processMemory(launch.app)).renderers[0]?.workingSetMB ?? Number.NaN, jsHeapMB: await jsHeapMB(page) };
-      rows.write({ memory: { samples, judged, afterForcedCollection: collected } });
+      rows.write({ memory: { samples, judged } });
       rows.add({
         row: '6 renderer',
         measure: `the renderer process's own private memory (process.getProcessMemoryInfo().private, Electron's documented renderer API) with the ${VIEWS}-view dashboard open after the scrolls and replacements, no input, sampled on the ${MEMORY_SPACING_MS / 1000} s marks 0 through ${MEMORY_LAST_MARK_MS / 1000} s: the later sample of the first consecutive pair both started at or after ${MEMORY_FLOOR_MS / 1000} s and within 5 % (a sample started more than ${MEMORY_LATE_MS / 1000} s after its mark kept and named, in no pair), else the sample of the ${MEMORY_LAST_MARK_MS / 1000} s mark; every sample started below load ${LOAD_BELOW}`,
@@ -499,7 +474,6 @@ test('the dashboard scale gate on the 50,000-row bench: bind, cold open, a 10,00
         admitted: samples.filter((sample) => sample.load < LOAD_BELOW).length,
         trials: samples.map((sample, k) => ({ value: +sample.mb.toFixed(1), load: sample.load, loadAfter: sample.load, settle: [], note: `the ${(k * MEMORY_SPACING_MS) / 1000} s mark: started ${(sample.startedAt / 1000).toFixed(1)} s, completed ${(sample.completedAt / 1000).toFixed(1)} s (overhead ${sample.completedAt - sample.startedAt} ms)${judged.excluded.some((e) => e.mark === k * MEMORY_SPACING_MS) ? `; started more than ${MEMORY_LATE_MS / 1000} s late, in no deciding pair` : ''}` })),
         ...(judged.reason && { reason: judged.reason }),
-        note: `after a forced collection (diagnostic only): private ${collected.privateMB} MB, working set ${collected.workingSetMB} MB, JS heap ${collected.jsHeapMB} MB`,
       });
     });
 

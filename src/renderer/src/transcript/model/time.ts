@@ -1,5 +1,5 @@
 // Durations and time separators (C6 execution document, Copy and *Time separators* under Derivation). Separator labels
-// depend on "now" and the time zone, so both are configurable: the app leaves the defaults, the snapshot suite pins
+// depend on "now" and the time zone, so both are configurable: the app leaves the defaults, a snapshot test pins
 // them so a snapshot never depends on the machine that took it. The words are the display locale's, as every date MAWS
 // shows (`@shared/app/date-format`; English throughout, P4 Decision Log 4).
 import { dateFormats, dateTimeFormat } from '@shared/app/date-format';

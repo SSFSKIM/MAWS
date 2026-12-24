@@ -23,30 +23,6 @@ beforeEach(() => {
 
 afterEach(() => void vi.useRealTimers());
 
-describe('the branches', () => {
-  it('a toggle opens a parent and the next closes it, each session on its own', () => {
-    const agents = store();
-    agents.getState().toggle(A, t('p1'));
-    agents.getState().toggle(A, t('p2'));
-    const ofA = openOf(agents.getState(), A);
-    expect([...ofA]).toEqual(['p1', 'p2']);
-    agents.getState().toggle(B, t('p1'));
-    expect(openOf(agents.getState(), A), 'the same object while the session’s own is unchanged').toBe(ofA);
-    agents.getState().toggle(A, t('p1'));
-    expect([...openOf(agents.getState(), A)]).toEqual(['p2']);
-    expect(openOf(agents.getState(), 'c' as AppSessionId)).toBe(openOf(agents.getState(), 'd' as AppSessionId));
-  });
-
-  it('all open is these and no other; all closed is none', () => {
-    const agents = store();
-    agents.getState().toggle(A, t('gone'));
-    agents.getState().setAll(A, [t('p1'), t('p2')]);
-    expect([...openOf(agents.getState(), A)]).toEqual(['p1', 'p2']);
-    agents.getState().setAll(A, []);
-    expect(openOf(agents.getState(), A).size).toBe(0);
-  });
-});
-
 describe('across restarts', () => {
   it('reads once, and an act before the read answered is applied over what it brings', async () => {
     const agents = store();

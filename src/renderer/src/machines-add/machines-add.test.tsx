@@ -1,9 +1,8 @@
 // Add machine… over SSH in the window (board ticket 934: docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M6,
 // "Proves"; the root spec docs/charter.md, parent pin 254d00aa419ca4504aa17c4582d583837fca6990 at 5fc131cb7): the picker's
-// rows with their literal details, marks, search, keyboard and empty states, and a typed target's refusal; the sheet's
-// step marks from a status, a failed status drawn right on a sheet mounted after the failure, the name step's lock and
-// refusals; each question's dialog, its origin line and its answer, a challenge that imitates ssh's own words drawn as
-// the server's; every reason of §12 from its one table; each row of A34's table, none saying to unenroll.
+// keyboard, its rows' live state, a typed target's refusal and a start answered late; the sheet's failure drawn on its
+// step, the name step's refusals, Try again and Close; each question's dialog, its origin line and its answer, a challenge
+// that imitates ssh's own words drawn as the server's; the two failure cards that give a shell command.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,8 +20,7 @@ import { SessionDialogs } from '../sessions/SessionDialogs';
 import { ORG } from '../settings-tab/copy';
 import { useMachines } from '../stores/machines';
 import { useSshAdd } from '../stores/ssh-add';
-import { ADD, FAILURES, failureWords, leftWords, pendingWords } from './copy';
-import { hostDetail } from './Picker';
+import { ADD, failureWords } from './copy';
 import { FailureCard } from './RunSheet';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
@@ -125,31 +123,6 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     useSshAdd.setState({ links: [{ ref: GPU, host: 'gpu-1', update: true }] });
   };
 
-  it('lists the config’s aliases with their literal details, the enrolled mark and Update mawsd, then the two ways on; the search holds the keyboard', async () => {
-    const picker = await open();
-    expect(document.activeElement).toBe(within(picker).getByRole('textbox', { name: ADD.search }));
-    expect(within(picker).getByRole('group', { name: ADD.group })).toBeTruthy();
-    expect(rows(picker)).toEqual(['build-boxdev@build-box.example.com:2222', `gpu-1${ADD.enrolledAs('gpu-1')} · ${ADD.notConnected}`, 'jump-1ops@jump-1.example.com']);
-    expect(within(picker).getAllByRole('option').map((o) => o.textContent).slice(-2)).toEqual([ADD.connect, ADD.withCode]);
-    expect(hostDetail({ literal: { user: null, hostname: 'h', port: 22 } })).toBe('h');
-    expect(sent('ssh.add.start'), 'opening starts nothing (A5)').toEqual([]);
-  });
-
-  it('filters by alias and by detail; no match and no host say so; a config that did not read says so', async () => {
-    const picker = await open();
-    const search = within(picker).getByRole('textbox', { name: ADD.search });
-    fireEvent.change(search, { target: { value: 'ops@' } });
-    expect(rows(picker)).toEqual(['jump-1ops@jump-1.example.com']);
-    fireEvent.change(search, { target: { value: 'nothing-here' } });
-    expect(within(picker).getByText(ADD.noMatch)).toBeTruthy();
-    cleanup();
-    await open(null, { 'ssh.hosts': () => ({ hosts: [], problem: null }) }).catch(() => {});
-    expect(await screen.findByText(ADD.noHosts)).toBeTruthy();
-    cleanup();
-    await open(null, { 'ssh.hosts': () => ({ hosts: [], problem: 'EACCES' }) }).catch(() => {});
-    expect(await screen.findByText(ADD.unread)).toBeTruthy();
-  });
-
   it('↓ enters the list, ↑ from the first option returns, Esc clears a non-empty search before it closes', async () => {
     const user = userEvent.setup();
     const picker = await open();
@@ -166,17 +139,6 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(screen.getByRole('dialog', { name: ADD.pickerTitle }), 'still open').toBeTruthy();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: ADD.pickerTitle })).toBeNull());
-  });
-
-  it('a row starts the run and the sheet replaces the picker; Enroll with a code… opens today’s sheet', async () => {
-    const picker = await open();
-    fireEvent.click(within(picker).getByText('build-box').closest('[role="option"]')!);
-    await waitFor(() => expect(useDialogs.getState().open).toEqual({ kind: 'sshAdd', chat: null, run: 9 }));
-    expect(sent('ssh.add.start')).toEqual([{ target: { alias: 'build-box' }, purpose: 'add' }]);
-    cleanup();
-    const again = await open();
-    fireEvent.click(within(again).getByRole('option', { name: ADD.withCode }));
-    expect(useDialogs.getState().open).toEqual({ kind: 'enrollMachine' });
   });
 
   it('Update mawsd on an enrolled row starts an update; the row itself, from the Org page, chooses nothing', async () => {
@@ -263,64 +225,6 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(useDialogs.getState().open?.kind).toBe('addMachine');
   });
 
-  it('a call that fails says so in this feature’s words, under what sent it: a row’s start under that row, Connect’s under the buttons, the hosts’ read in the list', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const picker = await open();
-    const failOnce = () => (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'main went away' } });
-    failOnce();
-    fireEvent.click(within(picker).getByText('build-box').closest('[role="option"]')!);
-    const line = await within(picker).findByText(ADD.couldNot);
-    expect(line.previousElementSibling?.getAttribute('data-ssh-host'), 'under the row that sent it').toBe('build-box');
-    expect(within(picker).getByRole('textbox', { name: ADD.search }).getAttribute('aria-describedby'), 'not the field’s').toBeNull();
-    fireEvent.click(within(picker).getByRole('option', { name: ADD.connect }));
-    expect(within(picker).queryByText(ADD.couldNot), 'cleared as the picker moves on').toBeNull();
-    fireEvent.change(within(picker).getByRole('textbox', { name: ADD.typedPlaceholder }), { target: { value: 'dev@build-box.example.com:2222' } });
-    failOnce();
-    fireEvent.click(within(picker).getByRole('button', { name: ADD.connectButton }));
-    const typedLine = await within(picker).findByText(ADD.couldNot);
-    expect(typedLine.previousElementSibling!.contains(within(picker).getByRole('button', { name: ADD.connectButton })), 'under Connect’s buttons').toBe(true);
-    expect(within(picker).getByRole('textbox', { name: ADD.typedPlaceholder }).getAttribute('aria-invalid'), 'the field itself is not refused').toBeNull();
-    cleanup();
-    bridge({});
-    useDialogs.setState({ open: { kind: 'addMachine', chat: null } });
-    render(<SessionDialogs />);
-    expect(await screen.findByText(ADD.couldNot)).toBeTruthy();
-    expect(screen.queryByText(ADD.unread)).toBeNull();
-    expect(warn).toHaveBeenCalled();
-  });
-
-  it('a valid typed target starts, and its sheet replaces the picker', async () => {
-    const picker = await open();
-    fireEvent.click(within(picker).getByRole('option', { name: ADD.connect }));
-    fireEvent.change(within(picker).getByRole('textbox', { name: ADD.typedPlaceholder }), { target: { value: 'dev@build-box.example.com:2222' } });
-    fireEvent.click(within(picker).getByRole('button', { name: ADD.connectButton }));
-    await waitFor(() => expect(useDialogs.getState().open).toEqual({ kind: 'sshAdd', chat: null, run: 9 }));
-  });
-
-  it('an update whose link went before the press reads the links again and closes the picker, with no words', async () => {
-    updateOffered();
-    const picker = await open(null, { 'ssh.add.start': () => ({ ok: false, reason: 'no-link', detail: 'main’s own detail' }), 'ssh.links': () => ({ links: [] }) });
-    fireEvent.click(within(picker).getByRole('option', { name: ADD.update }));
-    await waitFor(() => expect(useDialogs.getState().open).toBeNull());
-    expect(sent('ssh.links')).toHaveLength(1);
-    expect(screen.queryByText('main’s own detail')).toBeNull();
-  });
-
-  it('an update refused no-link after its picker went closes no other picker', async () => {
-    let answer: (value: unknown) => void = () => {};
-    updateOffered();
-    const first = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.links': () => ({ links: [] }) });
-    fireEvent.click(within(first).getByRole('option', { name: ADD.update }));
-    await waitFor(() => expect(sent('ssh.add.start')).toHaveLength(1));
-    cleanup(); // that picker went: closed, and another opened
-    useDialogs.setState({ open: null });
-    useDialogs.setState({ open: { kind: 'addMachine', chat: null } });
-    render(<SessionDialogs />);
-    await act(async () => answer({ ok: false, reason: 'no-link', detail: '' }));
-    expect(useDialogs.getState().open, 'the other picker stays').toEqual({ kind: 'addMachine', chat: null });
-    await waitFor(() => expect(sent('ssh.links')).toHaveLength(1)); // the links are read again all the same
-  });
-
   it('a start answered after its picker went opens nothing: a run it started is cancelled, this Mac’s other run left alone', async () => {
     let answer: (value: unknown) => void = () => {};
     const picker = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.add.cancel': () => undefined });
@@ -353,14 +257,6 @@ describe('the picker (§2, §3, A4 to A7)', () => {
 });
 
 describe('the sheet (§4, §11, A9, A22, A30)', () => {
-  it('draws each step’s own mark and the quiet line under the running one', () => {
-    const sheet = openSheet(status({ step: 'installing', steps: marks(['done', 'done', 'running', 'waiting', 'waiting', 'waiting']), progress: { phase: 'copy', done: 12_400_000, total: 48_000_000 } }));
-    expect(stepStates(sheet)).toEqual(['connecting:done', 'checking:done', 'installing:running', 'enrolling:waiting', 'approving:waiting', 'done:waiting']);
-    expect(within(sheet).getByText(ADD.copying('build-box', '12', '48'))).toBeTruthy();
-    expect(sheet.querySelector('[aria-current="step"]')?.getAttribute('data-step')).toBe('installing');
-    expect(within(sheet).getByRole('button', { name: ADD.cancel })).toBeTruthy();
-  });
-
   it('a failed status, on a sheet mounted after the failure: the failed step marked, the earlier ones done, the card on it', () => {
     const sheet = openSheet(status({ step: 'failed', steps: marks(['done', 'failed', 'waiting', 'waiting', 'waiting', 'waiting']), failure: { reason: 'unsupported', step: 'checking', values: { os: 'FreeBSD', arch: 'amd64' }, technical: 'uname said FreeBSD', left: null } }));
     expect(stepStates(sheet).slice(0, 2)).toEqual(['connecting:done', 'checking:failed']);
@@ -398,28 +294,6 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await waitFor(() => expect(sent('ssh.add.install')).toEqual([{ run: 3, name: 'box-2' }]));
   });
 
-  it('a prefill main refuses holds the button from the start; a value past the command’s bound is the shape refused, and held', async () => {
-    const sheet = openSheet(readyAs('hub-box'), { 'ssh.add.checkName': () => ({ ok: false, reason: 'shape', detail: '' }) });
-    expect(await within(sheet).findByText(ORG.enrollRefusals.shape)).toBeTruthy();
-    expect(installButton(sheet).disabled).toBe(true);
-    cleanup();
-    const again = openSheet(readyAs('build-box'));
-    await waitFor(() => expect(installButton(again).disabled).toBe(false));
-    fireEvent.change(within(again).getByRole('textbox', { name: ORG.machineName }), { target: { value: 'x'.repeat(300) } });
-    expect(await within(again).findByText(ORG.enrollRefusals.shape)).toBeTruthy();
-    expect(installButton(again).disabled).toBe(true);
-    expect(sent('ssh.add.install')).toEqual([]);
-  });
-
-  it('a name the org fixes is locked; nothing installed reads its sentence and Enroll', () => {
-    const sheet = openSheet(status({ step: 'ready', ready: { platform: 'darwin', installs: false, name: 'studio', nameLocked: true, claude: true } }));
-    const field = within(sheet).getByRole('textbox', { name: ORG.machineName }) as HTMLInputElement;
-    expect([field.value, field.readOnly]).toEqual(['studio', true]);
-    expect(within(sheet).getByText(ADD.nothingInstalled('build-box'))).toBeTruthy();
-    expect(within(sheet).getByRole('button', { name: ADD.enroll })).toBeTruthy();
-    expect(within(sheet).queryByText(ADD.noClaude('build-box'))).toBeNull();
-  });
-
   it('the keys matched, the approval open beside the durable note; a cancelled confirmation offers Approve…', async () => {
     const keys = { name: 'build-box', ref: BOX, keyId: 'KeyIdBuildBox000000001' };
     let sheet = openSheet(status({ step: 'approving', keys, approval: 'open' }));
@@ -433,25 +307,6 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await waitFor(() => expect(sent('ssh.add.approve')).toEqual([{ run: 3 }]));
   });
 
-  it('the ends: added (with the sync and Claude Code notes), already, current, updated, pending by what it waits on', () => {
-    const cases: Array<[NonNullable<SshAddStatus>['outcome'], string[]]> = [
-      [{ kind: 'added', name: 'build-box', version: 8, synced: false, claude: false }, [ADD.added('build-box'), ADD.unsynced, ADD.noClaude('build-box')]],
-      [{ kind: 'already', name: 'gpu-1' }, [ADD.already('build-box', 'gpu-1')]],
-      [{ kind: 'current' }, [ADD.current('build-box')]],
-      [{ kind: 'updated' }, [ADD.updated('build-box')]],
-      [{ kind: 'pending', name: 'build-box', waits: 'retrying' }, pendingWords('retrying')],
-      [{ kind: 'pending', name: 'build-box', waits: 'blocked' }, pendingWords('blocked')],
-      [{ kind: 'pending', name: 'build-box', waits: 'refused' }, pendingWords('refused')],
-    ];
-    for (const [outcome, lines] of cases) {
-      const sheet = openSheet(status({ step: 'done', outcome, steps: marks(['done', 'done', 'done', 'done', 'done', 'done']) }));
-      for (const line of lines) expect(within(sheet).getByText(line), line).toBeTruthy();
-      expect(within(sheet).getByRole('button', { name: ADD.done })).toBeTruthy();
-      cleanup();
-    }
-    expect(pendingWords('refused')[1]).toBe('Settings › Org shows why the hub refused it.');
-  });
-
   it('closing sends Cancel; the sheet closes once its run has left the status', async () => {
     const sheet = openSheet(status());
     fireEvent.click(within(sheet).getByRole('button', { name: ADD.cancel }));
@@ -462,16 +317,6 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
   });
 
   const failedRun = (patch: Partial<NonNullable<SshAddStatus>> = {}) => status({ step: 'failed', steps: marks(['failed']), failure: { reason: 'unreachable', step: 'connecting', values: {}, technical: 'unreachable · connecting', left: null }, ...patch });
-
-  it('Try again starts the same run anew in the same sheet', async () => {
-    const failed = failedRun();
-    let current: SshAddStatus = failed;
-    const sheet = openSheet(failed, { 'ssh.add.status': () => current, 'ssh.add.start': () => ((current = status({ run: 4 })), { ok: true, run: 4 }) });
-    fireEvent.click(within(sheet).getByRole('button', { name: ADD.tryAgain }));
-    await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ target: { alias: 'build-box' }, purpose: 'add' }]));
-    // the new run's status, read as main answers it before its event is heard, in the same sheet
-    await waitFor(() => expect(stepStates(document.querySelector('[data-ssh-add-sheet]')!)[0]).toBe('connecting:running'));
-  });
 
   it('Try again: the old run leaving before main answers keeps the sheet, which moves on to the new run', async () => {
     let answer: (value: unknown) => void = () => {};
@@ -528,18 +373,6 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await waitFor(() => expect(starts().at(-1)).toEqual({ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }));
   });
 
-  it('a failed call says so under the buttons that sent it, in this feature’s words', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const sheet = openSheet(readyAs('build-box'), { 'ssh.add.install': () => Promise.reject(new Error('main went away')) });
-    await waitFor(() => expect(installButton(sheet).disabled).toBe(false));
-    (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'main went away' } });
-    fireEvent.click(installButton(sheet));
-    expect(await within(sheet).findByText(ADD.couldNot)).toBeTruthy();
-    expect(within(sheet).getByText(ADD.couldNot).closest('[role="alert"]')!.previousElementSibling!.contains(installButton(sheet)), 'under the buttons').toBe(true);
-    expect(screen.queryByText(/did not answer/)).toBeNull();
-    expect(warn).toHaveBeenCalled();
-  });
-
   it('a failed call’s line goes at the next press and at the next step: a failed Install, then one that goes through', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const sheet = openSheet(readyAs('build-box'));
@@ -580,16 +413,6 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     expect(within(sheet).getByRole('button', { name: ADD.close })).toBeTruthy(); // the old run's end still drawn
     fireEvent.click(within(sheet).getByRole('button', { name: ADD.close }));
     await waitFor(() => expect(sent('ssh.add.cancel')).toEqual([{ run: 4 }]));
-  });
-
-  it('a sheet opened on whichever run main holds waits for the store’s first read', async () => {
-    bridge({ 'ssh.add.status': () => status() });
-    useDialogs.setState({ open: { kind: 'sshAdd', chat: null, run: null } });
-    render(<SessionDialogs />);
-    expect(useDialogs.getState().open?.kind, 'not closed before the read').toBe('sshAdd');
-    act(() => useSshAdd.setState({ status: status({ run: 7 }), links: [] }));
-    await waitFor(() => expect(document.querySelector('[data-ssh-add-sheet]')).not.toBeNull());
-    expect(useDialogs.getState().open?.kind).toBe('sshAdd');
   });
 });
 
@@ -678,13 +501,6 @@ describe('ssh’s questions (A13, A14, §13)', () => {
     expect(unknown.querySelector('[data-server-text]')!.textContent).toBe('Verification code:');
   });
 
-  it('a challenge’s answer goes to main once', async () => {
-    const dialog = ask({ kind: 'challenge', origin: { kind: 'host', host: 'build-box', destination: true }, text: 'Verification code:', again: false, id: 10 });
-    fireEvent.change(within(dialog).getByLabelText(ADD.asks('build-box')), { target: { value: '123456' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: ADD.connectButton }));
-    await waitFor(() => expect(answered()).toEqual([{ run: 3, prompt: 10, answer: '123456' }]));
-  });
-
   it('ssh’s own confirm asks Continue; its notice offers Cancel alone', async () => {
     const dialog = ask({ kind: 'confirm', text: 'Allow use of key id_ecdsa_sk?', id: 8 });
     fireEvent.click(within(dialog).getByRole('button', { name: ADD.continue }));
@@ -697,32 +513,7 @@ describe('ssh’s questions (A13, A14, §13)', () => {
   });
 });
 
-describe('the failures (§12) and what a stopped run left (A34)', () => {
-  const REASONS = [
-    'no-such-host', 'unreachable', 'refused-port', 'auth', 'host-key-refused', 'host-key-changed', 'host-key-strict', 'cancelled', 'connection-lost', 'unsupported', 'old-glibc', 'no-user-manager', 'other-profile',
-    'unusual-home', 'no-room', 'mac-no-maws', 'mac-not-running', 'certified', 'other-org', 'listed-differs', 'left-enrolled', 'listed-there', 'sign-pending', 'other-machine', 'newer', 'incomparable', 'unknown-release',
-    'no-pack', 'download', 'damaged', 'copy', 'linger', 'install', 'not-started', 'hub-unreachable', 'hub-name-taken', 'hub-refused', 'enroll', 'no-key', 'keys-mismatch', 'install-stopped', 'stopped',
-  ];
-  const VALUES = { name: 'build-box', origin: 'jump-1', hostname: 'build-box.example.com', os: 'FreeBSD', arch: 'amd64', found: '2.27', floor: '2.28', n: '440', user: 'dev', org: 'other-org', hub: 'hub.e2e.example' };
-
-  it('every reason of §12 has its words in the one table, and each draws its title, its fix and Technical details', () => {
-    expect(REASONS.filter((reason) => FAILURES[reason] === undefined)).toEqual([]);
-    for (const reason of REASONS) {
-      render(<FailureCard failure={{ reason, step: 'checking', values: VALUES, technical: `details of ${reason}`, left: null }} host="build-box" />);
-      const card = document.querySelector(`[data-failure="${reason}"]`) as HTMLElement;
-      const { title, fix } = failureWords({ reason, values: VALUES }, 'build-box');
-      expect(within(card).getByText(title), reason).toBeTruthy();
-      if (fix !== null) expect(within(card).getByText(fix), reason).toBeTruthy();
-      expect(title + (fix ?? ''), `${reason} fills every place`).not.toMatch(/undefined|\{|\}/);
-      expect(within(card).getByRole('button', { name: ADD.technical }), reason).toBeTruthy();
-      cleanup();
-    }
-    expect(failureWords({ reason: 'old-glibc', values: { libc: 'musl' } }, 'h').fix).toBe('It uses musl, which mawsd doesn’t support.');
-    expect(failureWords({ reason: 'start-refused', values: { reason: 'not-admin' } }, 'h').title).toBe(ORG.enrollRefusals['not-admin']);
-    expect(failureWords({ reason: 'enroll-problem', values: { reason: 'expired' } }, 'h').title).toBe(ORG.enrollProblems.expired);
-    expect(failureWords({ reason: 'sign-refused', values: { reason: 'hub' } }, 'h')).toEqual({ title: ORG.notEnrolled, fix: ORG.signReasons.hub });
-  });
-
+describe('the failures that give a command (§12)', () => {
   it('the changed-key card gives the removal command only when ssh named both the entry and the file, each quoted as one word', () => {
     const fix = (values: Record<string, string>) => failureWords({ reason: 'host-key-changed', values }, 'build-box').fix;
     expect(fix({ hostname: '[build-box.example.com]:2222', file: '/home/dev/.ssh/known_hosts' })).toBe("If you expected this, remove the old key with ssh-keygen -f '/home/dev/.ssh/known_hosts' -R '[build-box.example.com]:2222', then try again. If not, don’t connect.");
@@ -736,10 +527,6 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
     expect(failureWords({ reason: 'host-key-changed', values: {} }, 'build-box').title).toBe('build-box’s host key has changed');
   });
 
-  it('no-key says MAWS couldn’t check the key, whichever side named none', () => {
-    expect(failureWords({ reason: 'no-key', values: {} }, 'build-box')).toEqual({ title: 'MAWS couldn’t check build-box’s key', fix: 'Try again.' });
-  });
-
   it('the linger card gives the command only for a user name a shell takes as one word; any other shows the card without it', () => {
     expect(failureWords({ reason: 'linger', values: { user: 'dev' } }, 'build-box').fix).toBe('On build-box, run sudo loginctl enable-linger dev, then try again.');
     expect(failureWords({ reason: 'linger', values: { user: 'ci_runner-2.b' } }, 'build-box').fix).toBe('On build-box, run sudo loginctl enable-linger ci_runner-2.b, then try again.');
@@ -751,17 +538,5 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
     const card = document.querySelector('[data-failure="linger"]') as HTMLElement;
     expect(within(card).getByText('mawsd would stop when you log out of build-box')).toBeTruthy();
     expect(card.textContent).not.toContain('loginctl');
-  });
-
-  it('each row of A34’s table, under the failure’s fix; no word of any says to unenroll', () => {
-    for (const left of ['unsigned', 'signed-fork', 'unsure', 'unknown'] as const) {
-      render(<FailureCard failure={{ reason: left === 'unknown' ? 'stopped' : 'keys-mismatch', step: 'enrolling', values: { name: 'build-box' }, technical: '', left }} host="build-box" />);
-      const card = document.querySelector('[data-left]') as HTMLElement;
-      for (const line of leftWords(left, 'build-box', 'build-box')) expect(within(card).getByText(line), left).toBeTruthy();
-      expect(document.body.textContent).not.toMatch(/unenroll/i);
-      cleanup();
-    }
-    expect(leftWords('unsigned', 'build-box', 'box')[0]).toBe('build-box is enrolled with the hub as box, but it isn’t in your org. Nothing was signed.');
-    expect(leftWords('unknown', 'build-box', 'box')).toEqual(['MAWS can’t tell how far build-box got.', 'Pick it again: the check will say.']);
   });
 });

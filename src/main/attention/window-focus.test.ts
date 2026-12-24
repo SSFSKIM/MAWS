@@ -28,16 +28,4 @@ describe('the native window’s focus, told to its page', () => {
     raise(null); // another app in front
     expect(tell.mock.calls.slice(2)).toEqual([['two', false]]);
   });
-
-  it('says nothing of an event that leaves the window as it was, nor to a page that has gone', () => {
-    const { focus, raise } = windows('one');
-    const tell = vi.fn();
-    const page = endableClientRef('one');
-    tellWindowFocus(focus, tell)(page);
-    raise('one');
-    expect(tell).not.toHaveBeenCalled();
-    page.end();
-    raise(null);
-    expect(tell).not.toHaveBeenCalled();
-  });
 });

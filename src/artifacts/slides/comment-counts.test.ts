@@ -3,11 +3,9 @@
 // opens; the count no longer rises before a word is sent, and falls back when that card closes unsent.
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '@shared/artifacts/actor';
-import { design } from '../design/fixtures/support';
 import { newDoc, type Doc } from '../yjs';
 import { deckCommentCounts } from './comment-counts';
 import { DECK_PATH, slidePath } from './deck';
-import { ROOT } from './model';
 import { publishDeck } from './publish';
 import { addThread, discardThread, reply } from './threads';
 
@@ -27,14 +25,11 @@ function deck(): Doc {
   return doc;
 }
 
-describe.each([
-  { kind: 'a deck’s element', make: deck, slideId: 's1', elementId: 'body' },
-  { kind: 'a design’s board', make: () => design(), slideId: 'b1', elementId: ROOT },
-])('the count of open comments on $kind (A3)', ({ make, slideId, elementId }) => {
-  const openCard = (doc: Doc, threadId: string, body?: string) => addThread(doc, { threadId, slideId, elementId, quote: '', by: human, at: 1, ...(body !== undefined && { body }) });
+describe('the count of open comments on a deck’s element (A3)', () => {
+  const openCard = (doc: Doc, threadId: string, body?: string) => addThread(doc, { threadId, slideId: 's1', elementId: 'body', quote: '', by: human, at: 1, ...(body !== undefined && { body }) });
 
   it('ignores a card opened and closed unsent, and rises by one when the comment is sent', () => {
-    const doc = make();
+    const doc = deck();
     openCard(doc, 'sent-before', 'Shorter?');
     const total = counted(doc);
     expect(total(), 'before').toBe(1);
@@ -48,6 +43,6 @@ describe.each([
     expect(total(), 'with the card open again').toBe(1);
     reply(doc, 'posted', { id: 'posted:m1', by: human, at: 2, body: 'Use the brand colour.' });
     expect(total(), 'after the send').toBe(2);
-    expect([...deckCommentCounts(doc).getSnapshot().targets], 'the badge of its slide or board').toEqual([[slideId, 2]]);
+    expect([...deckCommentCounts(doc).getSnapshot().targets], 'the badge of its slide').toEqual([['s1', 2]]);
   });
 });

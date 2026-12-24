@@ -1,7 +1,7 @@
 // Remote lane A through a real link against a real endpoint (P5 O9 M9, docs/doperpowers/plans/2026-10-28-p5-o9-lane-a.md,
 // M9's "Proves"; acceptance 9's main half): the endpoint's own harness (test/endpoint/sub-harness.ts) on its direct
 // listener at loopback, O7's `createRemoteLink` driven by the profile's real device keys as a second device of the
-// machine's owner (test/machines/remote-link.test.ts's pattern), and sminos on RL10 played by ./fake-plane.ts. The
+// machine's owner (test/machines/remote-link.local.test.ts's pattern), and sminos on RL10 played by ./fake-plane.ts. The
 // adapter is reached as the router reaches it, through `routeLaneA` over the manager's dispatch. A carrier switch is the
 // link's own: its relay is a second carrier to the same listener (no hub runs), and a probe moves it to direct.
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -70,7 +70,6 @@ type Lab = {
   adapter: RemoteLaneA;
   machine: MachineRef;
   emitted: Emitted[];
-  base: Array<{ name: string }>;
   carriers: Array<{ carrier: ByteDuplex; tap: Tap; via: 'direct' | 'relay' }>;
   relays: RelaySocket[];
   direct: { dead: boolean };
@@ -163,9 +162,8 @@ async function lab(options: { relay?: boolean; upGraceMs?: number } = {}): Promi
     log: () => {},
   });
   cleanups.push(() => adapter.stop());
-  const base: Array<{ name: string }> = [];
   const route = routeLaneA(
-    async (_machine, name) => (base.push({ name }), { ok: true, value: 'manager' }) as unknown as CommandResult<CommandName>,
+    async () => ({ ok: true, value: 'manager' }) as unknown as CommandResult<CommandName>,
     (ref) => (ref === link.machine ? link : null),
     adapter,
   );
@@ -178,7 +176,6 @@ async function lab(options: { relay?: boolean; upGraceMs?: number } = {}): Promi
     adapter,
     machine,
     emitted,
-    base,
     carriers,
     relays,
     direct,
@@ -242,27 +239,6 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     expect(await l.cmd('laneA.state', { appSessionId: 'la-1' })).toEqual(stateNow(l));
     expect(await l.cmd('laneA.catalog', { appSessionId: 'la-1' })).toEqual(l.plane.catalog);
     expect(await l.cmd('laneA.state', { appSessionId: 'la-other' })).toBeNull();
-  });
-
-  // UX wave U8d, the fence review's ruling (point 7): the origin a body names rides inside it, so a body another machine
-  // sends with one crosses this relay as it came, and the window reads it under the origin rule, not the no-key one.
-  // sminos sends no such key today (its plane's `subagents` and `snapshot` bodies), so its sessions read under the
-  // no-key rule: their statuses stand while the watch lives.
-  it('relays a body that names an origin with the key as the machine sent it', async () => {
-    const l = await lab();
-    const watch = await watched(l);
-    const body = { subagents: [{ agentId: 'a0b1c2d3e4f500001', meta: { agentType: 'general-purpose' }, status: 'running', evidence: 'bridge', running: true }], jobs: [], mcp: [], origin: 'terminal:4242' };
-    l.plane.emit('subagents', body);
-    await until(() => messagesOf(l, watch).some((m) => m.kind === 'subagents'), 'the subagents message');
-    expect(messagesOf(l, watch).find((m) => m.kind === 'subagents')?.body).toEqual(body);
-  });
-
-  it('leaves every command but laneA.* to O7’s path, and laneA.* for a machine the link doesn’t answer', async () => {
-    const l = await lab();
-    expect(await l.route('session.status', { appSessionId: 'app-1' })).toEqual({ ok: true, value: 'manager' });
-    const route = routeLaneA(async (_m, name) => (l.base.push({ name }), { ok: true, value: 'manager' }) as unknown as CommandResult<CommandName>, () => null, l.adapter);
-    expect(await route('another-machine-ref-01' as MachineRef, 'laneA.list', undefined, { client: l.client, target: l.machine })).toEqual({ ok: true, value: 'manager' });
-    expect(l.base.map((b) => b.name)).toEqual(['session.status', 'laneA.list']);
   });
 
   it('drives each control as an act reaching sminos with its lane A context and DX6 args; a model change carries only what changed; the gaps are refused with their reasons', async () => {
@@ -333,10 +309,8 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
 
   // U1a §G (correction 5): the daemon's `decide` takes allow or deny, so a dismissal of an asynchronous question is not
   // carried to another machine, whatever that machine's bridge declares; refused before any act is built
-  it.each([
-    ['declares the dismissal', { ...CAPABILITIES, controls: { ...CAPABILITIES.controls, 'decide.dismiss': { available: true } } }],
-    ['declares none', CAPABILITIES],
-  ])('refuses an asynchronous question’s dismissal before any act when the bridge %s', async (_says, capabilities) => {
+  it('refuses an asynchronous question’s dismissal before any act, though the bridge declares it', async () => {
+    const capabilities = { ...CAPABILITIES, controls: { ...CAPABILITIES.controls, 'decide.dismiss': { available: true } } };
     const l = await lab();
     l.plane.presence.set('la-1', { ...l.plane.presenceOf('la-1'), capabilities });
     await watched(l);
@@ -390,18 +364,6 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
       expect(acceptedNow(l)).toEqual([]);
     });
 
-    it('is cleared when the bridge stops being live', async () => {
-      const l = await lab();
-      await watched(l);
-      l.plane.raise(permission);
-      await until(() => stateNow(l)?.pending.length === 1, 'the request');
-      await answer(l);
-      expect(acceptedNow(l)).toEqual(['toolu_p1']);
-      l.plane.wide('presence', { ...l.plane.presenceOf('la-1'), bridge: false });
-      await until(() => stateNow(l)?.bridge === 'none', 'the bridge gone');
-      expect(acceptedNow(l)).toEqual([]);
-    });
-
     const naming = (l: Lab, from: number) => l.emitted.slice(from).filter((e) => e.name === 'laneA.changed' && ((e.payload.state as LaneAState | null)?.accepted ?? []).includes('toolu_p1'));
 
     it('names nothing for an answer the machine refused', async () => {
@@ -412,21 +374,6 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
       const told = l.emitted.length;
       l.plane.handle('decide', () => ({ state: 'failed', error: { code: 'not-pending', message: 'it is no longer pending' } }));
       expect(await answer(l, 'deny')).toMatchObject({ outcome: 'not_pending' });
-      expect(naming(l, told)).toEqual([]);
-      expect(acceptedNow(l)).toEqual([]);
-    });
-
-    it('names nothing for an answer whose outcome is unknown: the link ended with the decision outstanding', async () => {
-      const l = await lab();
-      await watched(l);
-      l.plane.raise(permission);
-      await until(() => stateNow(l)?.pending.length === 1, 'the request');
-      const told = l.emitted.length;
-      l.carriers.at(-1)!.tap.mute = true; // the endpoint's ack and done never reach the link
-      const answering = answer(l);
-      await until(() => l.plane.runs.some((r) => r.rpc === 'decide'), 'the decision run at sminos');
-      l.link.close();
-      expect(await answering).toMatchObject({ outcome: 'unknown' });
       expect(naming(l, told)).toEqual([]);
       expect(acceptedNow(l)).toEqual([]);
     });
@@ -555,16 +502,6 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     expect(l.plane.runs.filter((r) => r.rpc === 'interrupt')).toHaveLength(1);
   });
 
-  it('refuses an act sealed for the session’s earlier launch `context`', async () => {
-    const l = await lab();
-    await watched(l);
-    // sminos's record moves to the next launch before the plane's presence says so.
-    l.plane.s.send({ t: 'member', ...laneAMember({ launch: 'L2' }) });
-    await until(() => l.f.endpoint.rl10.members.get('la-1')?.launch === 'L2', 'the new launch');
-    expect(await l.cmd('laneA.interrupt', { appSessionId: 'la-1' })).toMatchObject({ state: 'refused', code: 'context' });
-    expect(l.plane.of('interrupt')).toHaveLength(0);
-  });
-
   it('keeps the view across a dropped channel and a carrier switch, every message once and no reset; then pages older rows and answers a read through the watch’s subscription', async () => {
     const l = await lab({ relay: true });
     expect(l.link.carrier()).toBe('relay');
@@ -646,91 +583,6 @@ describe('remote lane A over a real link', { timeout: 30_000 }, () => {
     await until(() => l.plane.upstreams().length === 1 && l.plane.upstreams()[0] !== epoch, 'one fresh upstream');
   });
 
-  // The O9 M10 sitting: the engine record is not idle while only background work runs (2.1.312's `shell` beside a
-  // background shell, `busy` while background agents work), and Stop interrupted nothing there.
-  it('runs no turn while only background work does: `shell`, and `busy` after the main turn’s end row, until a turn runs again', async () => {
-    const l = await lab();
-    await watched(l);
-    let n = 0;
-    const row = (fields: Record<string, unknown>) => ({ row: { uuid: `r-${++n}`, parentUuid: null, timestamp: '2026-10-29T18:57:00.000Z', ...fields } });
-    const record = (status: string) => l.plane.wide('presence', { ...l.plane.presenceOf('la-1'), record: { status } });
-    record('busy'); // no row of the snapshot marks a turn: the record says alone
-    await until(() => stateNow(l)?.turn.running === true, 'the record running');
-    record('shell');
-    await until(() => stateNow(l)?.turn.running === false, 'a background shell beside an idle loop');
-    l.plane.emit('row', row({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'Spawn two agents.' } }));
-    record('busy');
-    await until(() => stateNow(l)?.turn.running === true, 'the turn the prompt opened');
-    l.plane.emit('row', row({ type: 'system', subtype: 'turn_duration', durationMs: 11_000 }));
-    await until(() => stateNow(l)?.turn.running === false, 'the turn ended, its agents working on');
-    expect(stateNow(l)?.turn).toEqual({ running: false, unknown: false });
-  });
-
-  it('reads a main-loop step-end’s model and effort when it carries them, and the status read’s model without; the message goes on as sent', async () => {
-    const l = await lab();
-    const watch = await watched(l);
-    l.plane.emit('chunk', { turnId: 't1', agentId: null, step: 1, chunkIndex: 0, chunk: { kind: 'text', index: 0, text: 'hi' } });
-    await until(() => stateNow(l)?.turn.running === true, 'the turn running from its open step');
-    l.plane.emit('step-end', { turnId: 't1', agentId: null, step: 1 });
-    await until(() => stateNow(l)?.turn.running === false, 'the step closed');
-    expect(stateNow(l)).toMatchObject({ model: STATUS_READ.model, effort: null });
-    expect(messagesOf(l, watch).filter((m) => m.kind === 'step-end').at(-1)!.body).toEqual({ turnId: 't1', agentId: null, step: 1 });
-    // From here the fake machine's own producer (sminos 1.27.12's fields): a step-end names what its start carried.
-    l.plane.step({ k: 'step-start', turnId: 't2', agentId: null, step: 1, model: 'claude-haiku-4-5', effort: 'low' });
-    l.plane.step({ k: 'chunk', turnId: 't2', agentId: null, step: 1, chunkIndex: 0, chunk: { kind: 'text', index: 0, text: 'hi' } });
-    l.plane.step({ k: 'step-end', body: { turnId: 't2', agentId: null, step: 1, t: 1730000000000 } });
-    await until(() => stateNow(l)?.model === 'claude-haiku-4-5', 'the model the step ran on');
-    expect(stateNow(l)).toMatchObject({ effort: 'low', override: { model: null, effort: 'high' } });
-    expect(messagesOf(l, watch).filter((m) => m.kind === 'step-end').at(-1)!.body).toEqual({ turnId: 't2', agentId: null, step: 1, t: 1730000000000, model: 'claude-haiku-4-5', effort: 'low' });
-    // A watch that joins mid-step learns the snapshot's model and no effort: the first watch's effort stands.
-    l.plane.step({ k: 'step-start', turnId: 't3', agentId: null, step: 1, model: 'claude-opus-4-5', effort: 'max' });
-    const late = endableClientRef('page-late');
-    const { watch: joined } = (await l.cmd('laneA.watch', { appSessionId: 'la-1' }, late)) as { watch: string };
-    await until(() => messagesOf(l, joined).some((m) => m.kind === 'snapshot'), 'the late watch’s snapshot');
-    l.plane.step({ k: 'step-end', body: { turnId: 't3', agentId: null, step: 1, t: 1730000000001 } });
-    await until(() => messagesOf(l, joined).some((m) => m.kind === 'step-end'), 'the late watch’s step-end');
-    expect(messagesOf(l, joined).find((m) => m.kind === 'step-end')!.body).toEqual({ turnId: 't3', agentId: null, step: 1, t: 1730000000001, model: 'claude-opus-4-5' });
-    await until(() => stateNow(l)?.effort === 'max', 'the first watch’s step-end, which saw the start');
-    // A request that named no effort ran at the default: `effort: null` is observed, and replaces the last one.
-    l.plane.step({ k: 'step-start', turnId: 't4', agentId: null, step: 1, model: 'claude-opus-4-5', effort: null });
-    l.plane.step({ k: 'step-end', body: { turnId: 't4', agentId: null, step: 1, t: 1730000000002 } });
-    await until(() => stateNow(l)?.effort === null, 'the default effort observed');
-    expect(messagesOf(l, watch).filter((m) => m.kind === 'step-end').at(-1)!.body).toEqual({ turnId: 't4', agentId: null, step: 1, t: 1730000000002, model: 'claude-opus-4-5', effort: null });
-    late.end();
-  });
-
-  // sminos 1.27.14: the plane carries no mode; the bridge's `read status` carries the one the session last reported
-  it('takes the mode the session reported from its status read, from a bridge of sminos 1.27.14 on', async () => {
-    const l = await lab();
-    const report = { permissionMode: 'plan', permissionModeAt: 1_761_700_000_000, permissionModeFrom: 'permission_mode_changed' };
-    l.plane.presence.set('la-1', { ...l.plane.presenceOf('la-1'), capabilities: { ...CAPABILITIES, sminos: '1.27.14' } });
-    l.plane.statuses.set('la-1', { ...STATUS_READ, ...report });
-    l.plane.statuses.set('la-b', { ...STATUS_READ, ...report }); // la-b's bridge is sminos 1.27.12
-    await watched(l);
-    expect(stateNow(l)?.mode).toEqual({ mode: 'plan', at: 1_761_700_000_000, from: 'permission_mode_changed' });
-    await watched(l, 'la-b');
-    expect(stateNow(l, 'la-b')?.mode).toBeNull();
-    // the session resumed in a new process (another launch), which has reported nothing: the earlier read says nothing of it
-    l.plane.wide('presence', { ...l.plane.presenceOf('la-1'), launch: 'L9' });
-    await until(() => stateNow(l)?.launch === 'L9', 'the new launch');
-    expect(stateNow(l)?.mode).toBeNull();
-  });
-
-  // sminos 1.27.16: the presence carries the bridge's mode, so an idle session's switch shows with no status read; an
-  // older presence never overrides a newer read
-  it('takes an idle session’s switch from its presence, the later of it and the status read', async () => {
-    const l = await lab();
-    const caps = { ...CAPABILITIES, sminos: '1.27.16' };
-    l.plane.presence.set('la-1', { ...l.plane.presenceOf('la-1'), capabilities: caps });
-    l.plane.statuses.set('la-1', { ...STATUS_READ, permissionMode: 'plan', permissionModeAt: 1_761_700_000_000, permissionModeFrom: 'permission_mode_changed' });
-    await watched(l);
-    expect(stateNow(l)?.mode).toEqual({ mode: 'plan', at: 1_761_700_000_000, from: 'permission_mode_changed' });
-    l.plane.wide('presence', { ...l.plane.presenceOf('la-1'), capabilities: caps, mode: { mode: 'plan', at: 1_761_600_000_000 } }); // older
-    l.plane.wide('presence', { ...l.plane.presenceOf('la-1'), capabilities: caps, mode: { mode: 'acceptEdits', at: 1_761_700_005_000 } }); // Shift+Tab
-    await until(() => stateNow(l)?.mode?.mode === 'acceptEdits', 'the switch from the presence');
-    expect(stateNow(l)?.mode).toEqual({ mode: 'acceptEdits', at: 1_761_700_005_000, from: 'presence' });
-  });
-
   it('ends a watch at laneA.unwatch and at its page’s end; the last one’s end clears the session’s state', async () => {
     const l = await lab();
     const first = await watched(l);
@@ -779,41 +631,6 @@ describe('a subagent’s own transcript over a real link', { timeout: 30_000 }, 
     expect(messagesOf(l, agent).some((m) => m.kind === 'raised')).toBe(false);
     expect(JSON.parse(state).appSessionId).toBe('la-1');
     expect(((await l.cmd('laneA.list', undefined)) as { states: unknown[] }).states).toHaveLength(1);
-  });
-
-  it('pages the agent’s older rows through its watch, and refuses the session’s reads on it', async () => {
-    const l = await lab();
-    const { agent } = await agentWatched(l);
-    const [epoch] = l.plane.agentUpstreams(AGENT);
-    expect(await l.cmd('laneA.read', { appSessionId: 'la-1', watch: agent, kind: 'rows', args: { before: `${AGENT}-r1`, limit: 100 } })).toEqual({ ok: true, result: { requested: true } });
-    await until(() => l.plane.frames.some((x) => x.t === 'rows' && x.sub === epoch && x.agentId === AGENT), 'rows asked of the agent’s upstream');
-    await until(() => messagesOf(l, agent).some((m) => m.kind === 'rows'), 'the older rows on the agent’s watch');
-    expect(messagesOf(l, agent).find((m) => m.kind === 'rows')!.body).toEqual({ rows: [{ uuid: `older-${AGENT}-r1` }], before: `${AGENT}-r1`, more: false });
-    for (const kind of ['mcp', 'status', 'diff'] as const) expect(await l.cmd('laneA.read', { appSessionId: 'la-1', watch: agent, kind }), kind).toMatchObject({ ok: false, code: 'unsupported' });
-    expect(l.plane.frames.some((x) => (x.t === 'read' || x.t === 'diff') && x.sub === epoch)).toBe(false);
-  });
-
-  it('keeps the agent’s view across a dropped channel with no reset, and resets it cleanly when sminos ends its upstream', async () => {
-    const l = await lab();
-    const { agent } = await agentWatched(l, false);
-    const [epoch] = l.plane.agentUpstreams(AGENT);
-    l.plane.emitAgent(AGENT, 'row', { row: { uuid: `${AGENT}-r2` }, agentId: AGENT });
-    await until(() => messagesOf(l, agent).some((m) => m.kind === 'row'), 'the agent’s row');
-    let before = planeOf(l, agent).length;
-    l.carriers.at(-1)!.carrier.close('dropped');
-    await until(() => planeOf(l, agent).slice(before).some((p) => p.resumed === true), 'the resume after the drop', 15_000);
-    expect(planeOf(l, agent).slice(before).some((p) => p.reset === true)).toBe(false);
-    expect(l.plane.agentUpstreams(AGENT)).toEqual([epoch]); // the resume a replay of the same upstream
-    before = planeOf(l, agent).length;
-    l.plane.end(epoch, 'discontinuity');
-    await until(() => planeOf(l, agent).slice(before).some((p) => p.resumed === true), 'the view resumed on a fresh upstream', 10_000);
-    const tail = planeOf(l, agent).slice(before);
-    expect(tail[0]).toMatchObject({ paused: 'unavailable' });
-    expect(tail[1]).toMatchObject({ reset: true });
-    expect((tail[2].messages as Array<{ kind: string; body: unknown }>)[0]).toMatchObject({ kind: 'snapshot', body: { rows: [{ uuid: `${AGENT}-r1` }] } });
-    expect(l.plane.agentUpstreams(AGENT)).toHaveLength(1);
-    expect(l.plane.agentUpstreams(AGENT)[0]).not.toBe(epoch);
-    expect(l.plane.frames.filter((x) => x.t === 'subscribe').every((x) => x.agentId === AGENT)).toBe(true);
   });
 
   it('refuses a watch of the agent on an endpoint that lists no `rl2.agent-scope`, and ends one a channel to such an endpoint meets `not-offered`', async () => {

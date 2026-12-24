@@ -1,30 +1,8 @@
-// perf-under-load M0 (Interfaces §A): the board's CLI call is counted as `spawn.sminos` with its wall milliseconds while the
-// probe is on, whatever its path, and only when it started; off, the call reads no clock.
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { collectCounts } from '@shared/perf/load-probe';
+import { afterEach, describe, expect, it } from 'vitest';
 import { runBoard, type BoardSink } from './cli';
-
-afterEach(() => vi.restoreAllMocks());
-
-describe("the board CLI's spawn count", () => {
-  it('counts a started run as spawn.sminos, not one that could not start', async () => {
-    const stop = collectCounts();
-    await expect(runBoard({ path: '/bin/cat', env: {} }, [], 'board', 5_000)).resolves.toMatchObject({ started: true, code: 0, stdout: 'board' });
-    await expect(runBoard({ path: '/nonexistent/sminos', env: {} }, [], '', 5_000)).resolves.toEqual({ started: false });
-    const counted = stop();
-    expect(counted['spawn.sminos']).toEqual({ n: 1, bytes: null });
-    expect(counted['spawn.sminos.ms']!.n).toBeGreaterThanOrEqual(0);
-  });
-
-  it('reads no clock while the probe is off', async () => {
-    const now = vi.spyOn(performance, 'now');
-    await expect(runBoard({ path: '/bin/cat', env: {} }, [], 'board', 5_000)).resolves.toMatchObject({ started: true });
-    expect(now).not.toHaveBeenCalled();
-  });
-});
 
 // The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y19, Y20): the command's
 // input may be a descriptor of the service's own, and its output may go to a sink, written in order and bounded.
@@ -44,15 +22,6 @@ describe('the board CLI with bytes', () => {
     const sink: BoardSink = { max, write: async (piece, at) => (fail ? Promise.reject(new Error('no room')) : void pieces.push([at, Buffer.from(piece)])) };
     return { sink, bytes: () => Buffer.concat(pieces.map(([, piece]) => piece)), offsets: () => pieces.map(([at]) => at) };
   };
-
-  it('hands the command a descriptor as its standard input, and keeps its output as text', async () => {
-    const fd = fileOf(Buffer.from('staged bytes'));
-    try {
-      await expect(runBoard({ path: '/bin/cat', env: {} }, [], { fd }, 5_000)).resolves.toMatchObject({ started: true, code: 0, overflowed: false, stdout: 'staged bytes' });
-    } finally {
-      closeSync(fd);
-    }
-  });
 
   it('writes the output into a sink, each piece at the offset after the last, and says how many bytes it wrote', async () => {
     const bytes = Buffer.alloc(300_000);

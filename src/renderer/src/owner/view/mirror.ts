@@ -183,7 +183,7 @@ export function holdsMessage(rows: readonly Row[], liveMarked?: string): boolean
  * is keyed by that text, as the mod keys a run by `runStart`. It is the key a press writes; which stretch it then opens
  * is `namesOf`'s.
  */
-export function stretchKey(row: Row): string {
+function stretchKey(row: Row): string {
   switch (row.kind) {
     case 'group': return row.cells.find((cell) => cell.toolUseId !== null)?.toolUseId ?? row.id;
     case 'cell': case 'agent_list': case 'browser_action': return row.toolUseId ?? row.id;

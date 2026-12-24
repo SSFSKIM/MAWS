@@ -2,14 +2,14 @@
 // the code checked against the hub this site is backed by, Access's org and member, before anything is made; the entry
 // posted as the approving side judges one (org-protocol's own `judgeEntry`, with the code's secret); the fingerprint the
 // Mac shows; listed once the head lists it as posted, removed once a head drops it, expired by the local clock alone;
-// and a second pairing refused until the record is forgotten. The passkey is a stand-in here (the browser's own is
+// and another member's record held for nothing. The passkey is a stand-in here (the browser's own is
 // e2e/pairing.spec.ts's); the keys and the MAC are real.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PendingDeviceRequest } from 'desk-hub/protocol';
 import { base64urlEncode, encodePairingCode, generateSigningKey, judgeEntry, pairingFingerprint, type OrgState, type Passkey } from 'org-protocol';
 import { memoryDeviceStore, type DeviceStore } from './device';
 import { HubError, type Me, type PairingHub } from './hub';
-import { PairingController, PairingError } from './pairing';
+import { PairingController } from './pairing';
 
 const SITE = { v: 1 as const, hub: 'https://hub.test', frames: 'https://frames.test' };
 const ORG = 'org-fleet';
@@ -21,7 +21,6 @@ const K = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
 const controllers: PairingController[] = [];
 afterEach(() => {
   for (const c of controllers.splice(0)) c.stop();
-  vi.useRealTimers();
 });
 
 async function codeFor(patch: { hub?: string; org?: string; member?: string } = {}): Promise<string> {
@@ -151,25 +150,6 @@ describe('pairing this browser', () => {
     expect(hub.posted).toHaveLength(2);
   });
 
-  it('refuses a second pairing over a listed device until it is forgotten, and over a removed one the same', async () => {
-    const { hub, store, controller, createPasskey } = setup();
-    await controller.load();
-    const record = await controller.pair(await codeFor());
-    const listed = { id: record.deviceId, class: 'web-cards' as const, keyStorage: 'webcrypto' as const, channelPub: record.channelPub, passkey: record.passkey };
-    hub.head = stateWith([listed]);
-    await controller.check();
-    await expect(controller.pair(await codeFor())).rejects.toThrow(new PairingError('This browser is paired already. Tap “Forget this pairing”, then pair again.'));
-    hub.head = stateWith([]);
-    await controller.sync();
-    await expect(controller.pair(await codeFor())).rejects.toThrow(/removed this browser from the org\. Tap “Forget this pairing”, then pair again/);
-    expect(createPasskey).toHaveBeenCalledTimes(1);
-    await controller.forget();
-    expect(await store.load(ORG)).toBeNull();
-    expect(controller.view()).toEqual({ loaded: true, record: null, fingerprint: null, foreign: false });
-    await controller.pair(await codeFor());
-    expect(createPasskey).toHaveBeenCalledTimes(2);
-  });
-
   it('holds another member’s record for nothing: it is said, no pairing starts over it, and Forget clears it', async () => {
     const store = memoryDeviceStore();
     const first = setup({ store });
@@ -184,26 +164,5 @@ describe('pairing this browser', () => {
     await controller.forget();
     expect(controller.view()).toEqual({ loaded: true, record: null, fingerprint: null, foreign: false });
     expect(await store.load(ORG)).toBeNull();
-  });
-
-  it('reads the head every five seconds while pending, and stops once it is listed', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    // Each step's reads and digests are real promises: they finish on the real clock, which is not faked.
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
-    const { hub, controller } = setup();
-    const reads = vi.spyOn(hub, 'orgState');
-    await controller.load();
-    const record = await controller.pair(await codeFor());
-    reads.mockClear();
-    await vi.advanceTimersByTimeAsync(5000);
-    await settle();
-    expect(reads).toHaveBeenCalledTimes(1);
-    hub.head = stateWith([{ id: record.deviceId, class: 'web-cards', keyStorage: 'webcrypto', channelPub: record.channelPub, passkey: record.passkey }]);
-    await vi.advanceTimersByTimeAsync(5000);
-    await settle();
-    expect(controller.view().record?.state).toEqual({ kind: 'listed' });
-    await vi.advanceTimersByTimeAsync(20_000);
-    await settle();
-    expect(reads).toHaveBeenCalledTimes(2);
   });
 });

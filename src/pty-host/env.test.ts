@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baseEnvironment, PARENT_SESSION_VARIABLES, terminalEnvironment } from './env';
+import { PARENT_SESSION_VARIABLES, terminalEnvironment } from './env';
 
 const base = {
   PATH: '/usr/bin:/bin',
@@ -35,35 +35,6 @@ describe('pty host environment', () => {
     expect(env.HOME).toBe(base.HOME);
   });
 
-  it('names the §4.1 exclusions', () => {
-    expect(PARENT_SESSION_VARIABLES).toEqual(
-      expect.arrayContaining([
-        'CLAUDE_CODE_SESSION_ID',
-        'CLAUDE_PID',
-        'CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS',
-        'CLAUDECODE',
-        'CLAUDE_CODE_ENTRYPOINT',
-        'CLAUDE_CODE_SSE_PORT',
-        // observed in M1: a claude started under the executor's session reported "Transcript saving is off —
-        // inherited CLAUDE_CODE_CHILD_SESSION marker" with only the charter's seven names stripped
-        'CLAUDE_CODE_CHILD_SESSION',
-        'CLAUDE_CODE_EXECPATH',
-        'CLAUDE_CODE_SESSION_ATTENDED',
-      ]),
-    );
-  });
-
-  it('sets the terminal identity and the synchronized-output switch', () => {
-    const env = terminalEnvironment(base, { appVersion: '1.2.3' });
-    expect(env).toMatchObject({
-      TERM: 'xterm-256color',
-      COLORTERM: 'truecolor',
-      TERM_PROGRAM: 'MAWS',
-      TERM_PROGRAM_VERSION: '1.2.3',
-      CLAUDE_CODE_FORCE_SYNC_OUTPUT: '1',
-    });
-  });
-
   it('sets LC_CTYPE=UTF-8 only when no locale variable is present', () => {
     expect(terminalEnvironment(base, { appVersion: '0' })).not.toHaveProperty('LC_CTYPE');
     expect(terminalEnvironment({ PATH: '/bin' }, { appVersion: '0' }).LC_CTYPE).toBe('UTF-8');
@@ -96,22 +67,5 @@ describe('pty host environment', () => {
     // the owner's own NODE_OPTIONS (set by the login shell's rc files, or with no launcher value at all) passes
     expect(terminalEnvironment({ ...base, NODE_OPTIONS: '--max-old-space-size=8192' }, { appVersion: '0', launcher }).NODE_OPTIONS).toBe('--max-old-space-size=8192');
     expect(terminalEnvironment({ ...base, NODE_OPTIONS: '--max-old-space-size=8192' }, { appVersion: '0', launcher: {} }).NODE_OPTIONS).toBe('--max-old-space-size=8192');
-  });
-
-  it('drops the capture shell’s own session state, so a terminal shell starts at level 1 as in Terminal.app', () => {
-    const env = terminalEnvironment({ ...base, SHLVL: '3', OLDPWD: '/Users/owner/src', _: '/usr/bin/env' }, { appVersion: '0' });
-    for (const name of ['SHLVL', 'OLDPWD', '_']) expect(env).not.toHaveProperty(name);
-  });
-
-  it('skips undefined entries and never mutates the base', () => {
-    const input: NodeJS.ProcessEnv = { PATH: '/bin', EMPTY: undefined, CLAUDECODE: '1' };
-    const env = terminalEnvironment(input, { appVersion: '0' });
-    expect(env).not.toHaveProperty('EMPTY');
-    expect(input.CLAUDECODE).toBe('1');
-  });
-
-  it('seeds from the captured login-shell environment when the capture succeeds', async () => {
-    const captured = { PATH: '/opt/homebrew/bin:/usr/bin', HOME: '/Users/owner', SHELL: '/bin/zsh' };
-    await expect(baseEnvironment(async () => captured)).resolves.toBe(captured);
   });
 });

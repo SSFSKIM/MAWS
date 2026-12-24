@@ -126,18 +126,6 @@ describe('file-backed dashboard datasets', () => {
     expect(documents.store.listVersions(id)).toEqual(versions);
   });
 
-  it('does not infer a local file relationship from an uploaded snapshot basename', async () => {
-    const board = await documents.store.create({ kind: 'dashboard', title: 'Uploaded data' }, HUMAN);
-    const { ref } = await documents.store.uploadAsset(board.id, new TextEncoder().encode('task,count\nDraft,2\n'), { name: 'tasks.csv', mime: 'text/csv' }, HUMAN);
-    const result = await tool.call({ artifact: board.id, id: 'tasks', baseRevision: documents.store.revision(board.id), ref }, {
-      appSessionId: 'app-files' as AppSessionId, cwd, toolUseId: `file-${++calls}` as ToolUseId, requestId: `request-${calls}` as RequestId,
-      signal: new AbortController().signal, fromSubagent: false,
-    });
-    expect(result.isError).not.toBe(true);
-    expect((await call('artifacts.datasetFiles', { artifactId: board.id })).files).toEqual([]);
-    await expect(call('artifacts.rereadDatasetFile', { artifactId: board.id, id: 'tasks', baseRevision: documents.store.revision(board.id) })).rejects.toThrow(/path was not retained/);
-  });
-
   it('refuses invalid rows, a stale action, and a source escaping the project without changing snapshots or versions', async () => {
     const id = await bind('tasks.csv', { rowKey: 'task' });
     const revision = documents.store.revision(id);

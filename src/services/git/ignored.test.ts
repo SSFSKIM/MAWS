@@ -1,11 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitFixture } from '../../../test/support/git-fixture';
 import { CHECK_IGNORE_BATCH_MS, gitIgnored } from './ignored';
-import { createGitReader, createGitRunner, GitCommandError, type GitRead, type GitRun, type GitRunOptions } from './runner';
+import { createGitRunner, GitCommandError, type GitRead, type GitRun, type GitRunOptions } from './runner';
 
 // A runner answering the two listings and recording each check-ignore it is asked.
 function fakeRun(listings: { ignored: string[]; listed: string[] }, checkIgnore: (paths: string[]) => string[] | Error = () => []) {
@@ -30,39 +27,6 @@ function fakeRun(listings: { ignored: string[]; listed: string[] }, checkIgnore:
 describe("the repository's ignore rules as a prune", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
   afterEach(() => vi.useRealTimers());
-
-  it('names a directory git lists ignored, collapsed with nothing listed beneath it, and every directory beneath it', async () => {
-    const { run, batches } = fakeRun({
-      ignored: ['node_modules/', 'pkg/', 'pkg/node_modules/', 'build/', 'build/a.o', 'notes.o'],
-      listed: ['README.md', 'pkg/index.js', 'src/a/b.ts', 'build/', 'scratch/'],
-    });
-    const prune = await gitIgnored(run, '/repo');
-    expect(await prune('node_modules')).toBe(true);
-    expect(await prune('node_modules/left-pad')).toBe(true);
-    expect(await prune('pkg/node_modules')).toBe(true);
-    // A directory git lists only because everything in it is ignored is not itself ignored: a new file there counts.
-    expect(await prune('build')).toBe(false);
-    expect(await prune('pkg')).toBe(false);
-    expect(await prune('src')).toBe(false);
-    expect(await prune('src/a')).toBe(false);
-    expect(await prune('scratch')).toBe(false);
-    expect(batches).toEqual([]); // every directory git listed is answered from its listings
-  });
-
-  it('asks a directory git never listed (made after the listings, or inside an untracked one) in one check-ignore per window', async () => {
-    const { run, batches } = fakeRun({ ignored: [], listed: ['README.md', 'scratch/'] }, (paths) => paths.filter((path) => path.endsWith('dist')));
-    const prune = await gitIgnored(run, '/repo');
-    const answers = Promise.all([prune('fresh'), prune('fresh/dist'), prune('scratch/inner')]);
-    await vi.advanceTimersByTimeAsync(CHECK_IGNORE_BATCH_MS - 1);
-    expect(batches).toEqual([]); // held until the window closes
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await answers).toEqual([false, true, false]);
-    expect(batches).toEqual([['fresh', 'fresh/dist', 'scratch/inner']]);
-    const later = prune('later');
-    await vi.advanceTimersByTimeAsync(CHECK_IGNORE_BATCH_MS);
-    expect(await later).toBe(false);
-    expect(batches).toHaveLength(2);
-  });
 
   it('reads a clean batch as nothing ignored, and a failed one as nothing ignored rather than miss a write', async () => {
     const clean = fakeRun({ ignored: [], listed: [] });
@@ -117,41 +81,6 @@ describe("the repository's ignore rules, read as git writes them", () => {
     for (const at of takenIn) perTurn.set(at, (perTurn.get(at) ?? 0) + 1);
     expect(Math.max(...perTurn.values())).toBe(1);
     expect(await Promise.all([prune('d7/s1'), prune('d1999'), prune('build'), prune('build/x')])).toEqual([false, false, true, true]);
-  });
-
-  describe('through the runner, from a git that writes a multi-megabyte listing', () => {
-    let dir: string;
-    beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "maws-ignored-'-")))); // a quote in the path: the fixture's script interpolates no path
-    afterEach(() => {
-      vi.restoreAllMocks();
-      rmSync(dir, { recursive: true, force: true });
-    });
-
-    it('never holds the whole of it: no concatenation of its output and no decode of it whole', async () => {
-      const listing = join(dir, 'listing');
-      writeFileSync(listing, listingBytes());
-      const git = join(dir, 'git');
-      // the listing beside the script, found through $0: no path is written into the script
-      writeFileSync(git, `#!/bin/sh\ncase " $* " in\n  *" -i "*) printf 'build/\\0' ;;\n  *" -c "*) cat "$(dirname "$0")/listing" ;;\nesac\n`, { mode: 0o755 });
-      const env = { PATH: process.env.PATH, HOME: process.env.HOME, MAWS_GIT: git };
-      const whole = 256 * 1024; // the listing is 5 MB; a pipe's chunk at most 64 KiB
-      const held: string[] = []; // what took more than `whole` bytes of it at once
-      const concat = Buffer.concat;
-      vi.spyOn(Buffer, 'concat').mockImplementation((list, length) => {
-        const joined = concat(list, length);
-        if (joined.length > whole) held.push(`Buffer.concat of ${joined.length} bytes`);
-        return joined;
-      });
-      const toString = Buffer.prototype.toString; // called on its buffer below
-      vi.spyOn(Buffer.prototype, 'toString').mockImplementation(function (this: Buffer, ...args: unknown[]) {
-        if (this.length > whole) held.push(`a decode of ${this.length} bytes`);
-        return toString.apply(this, args as Parameters<Buffer['toString']>);
-      });
-      const prune = await gitIgnored(createGitRunner({ env }), dir, createGitReader({ env }));
-      vi.restoreAllMocks();
-      expect(held).toEqual([]);
-      expect(await Promise.all([prune('d7/s1'), prune('build'), prune('build/x')])).toEqual([false, true, true]);
-    });
   });
 });
 

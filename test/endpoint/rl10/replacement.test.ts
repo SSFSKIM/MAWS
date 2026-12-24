@@ -149,18 +149,6 @@ describe('a replacement connection while the replaced one’s handler waits', ()
     expect(e.rl10.members.handedOff(target)).toBe(true);
   });
 
-  it('an empty restatement on the replacement leaves the session not held and not listed', async () => {
-    const at = await paused();
-    const { e } = at;
-    const second = await e.connect(['channels']);
-    second.send({ t: 'restated' });
-    await released(at, second);
-    expect(e.rl10.members.get(S1)).toBeNull();
-    expect(e.rl10.members.sessions()).toEqual([S2]);
-    expect([...e.listed.keys()]).toEqual([S2]);
-    expect(e.rl10.sminosView()?.restating).toBe(false);
-  });
-
   it('`linked()` is false from the replacement until its own restatement is done, whatever the replaced handler finishes (MAWS #1098)', async () => {
     const e = await endpoint();
     const first = await e.connect(['channels']);

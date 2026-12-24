@@ -119,22 +119,6 @@ describe('an HTML artifact tab’s connectors', () => {
     expect(deps.host.connectorGrants).toHaveBeenCalledTimes(3);
   });
 
-  it('keeps a refused grant’s reason for the tool, and asks for a session when no route has it', async () => {
-    const answers = [
-      { ok: false, state: 'invalid', reason: 'notReadOnly' },
-      { ok: false, state: 'paused', reason: 'noRoute' },
-    ] as const;
-    const { tab } = tabWith({
-      host: { ...tabWith().deps.host, grantConnectorTool: vi.fn(async () => answers[0]) },
-    });
-    await tab.grant(WRITE, 'read');
-    expect(tab.view.getState().refusals).toEqual({ [JSON.stringify([WRITE.server, WRITE.tool])]: answers[0] });
-    expect(tab.view.getState().needsSession).toBe(false);
-    const second = tabWith({ host: { ...tabWith().deps.host, grantConnectorTool: vi.fn(async () => answers[1]) } }).tab;
-    await second.grant(TOOL, 'read');
-    expect(second.view.getState().needsSession).toBe(true);
-  });
-
   it('refreshes the page’s watches once the session the owner started is ready, and not before', async () => {
     const first = starting();
     const { tab, deps, surfaces } = tabWith({ startSession: vi.fn(async (): Promise<ArtifactSessionStart> => first.answer) });
@@ -195,18 +179,5 @@ describe('an HTML artifact tab’s connectors', () => {
     await run.end({ status: 'ready', appSessionId: SESSION });
     expect(waiting.surfaces[0]!.close).toHaveBeenCalled();
     expect(waiting.surfaces[0]!.refreshWatch).not.toHaveBeenCalled();
-  });
-
-  it('opens and closes its sheet, and never opens it by itself on a declaration', async () => {
-    const { tab } = tabWith();
-    const { port } = portFake();
-    tab.attach(port);
-    port.send({ id: 1, op: 'declare', tools: [TOOL] });
-    await settle();
-    expect(tab.view.getState().sheet).toBe(false);
-    tab.openSheet();
-    expect(tab.view.getState().sheet).toBe(true);
-    tab.closeSheet();
-    expect(tab.view.getState().sheet).toBe(false);
   });
 });

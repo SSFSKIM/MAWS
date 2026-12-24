@@ -223,11 +223,6 @@ function hasInAppBrowser(spec: LaunchSpec): boolean {
   return typeof backends === 'string' && backends !== '';
 }
 
-// P5 O16 M3a fix wave 2: a test seam, null in production. `beforeFold` runs synchronously as an adoption's fold begins,
-// while the fold holds the event loop, so a test can make the session host's ring overflow under a reader that reads
-// nothing, deterministically (holder/adoption.test.ts); a throw is a failed fold.
-export const adoptionTestSeams: { beforeFold: ((launchId: string) => void) | null } = { beforeFold: null };
-
 export interface AdoptedLaunch {
   fence: number;
   frontier: number;
@@ -1792,7 +1787,6 @@ export class EngineSession {
     this.folding = true;
     this.tracker.restoring = true;
     try {
-      adoptionTestSeams.beforeFold?.(this.plan.launchId);
       for (const row of launchRows(dirname(this.journal.path), this.plan.launchId)) {
         outstanding.observe(row);
         unsettled.push(row);

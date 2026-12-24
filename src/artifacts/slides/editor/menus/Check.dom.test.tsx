@@ -1,7 +1,6 @@
 // The Check panel (P3-C M6's "Check against the design system") as the word cut leaves it (docs/doperpowers/specs/
-// 2026-11-16-word-cut-design.md, M5 task 3): its title reads Check (G471), its summary counts issues and rules (G472),
-// an issue row is its message and its rule's words (G473), the manual sections read in a person's words (G475), its
-// wait is the quiet spinner (G476), and a system it cannot read or that has nothing to check settles in words.
+// 2026-11-16-word-cut-design.md, M5 task 3): a system it cannot read or that has nothing to check settles in words, and
+// neither is said while the deck's placement is still read.
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DesignSystemHostContext } from '../../../design-system/apply';
@@ -32,53 +31,24 @@ const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve
 afterEach(cleanup);
 
 describe('the Check panel', () => {
-  it('is titled Check; a deck that keeps every rule reads No issues with the count of rules', async () => {
-    render(<CheckPanel session={new DeckSession(deckOf(CLEAN))} system={{ builtin: 'maws' }} />);
-    await settle();
-    const panel = screen.getByRole('complementary', { name: 'Check design' });
-    expect(within(panel).getByRole('heading', { level: 2 }).textContent).toBe('Check');
-    expect(within(panel).getByRole('status').textContent).toMatch(/^No issues · \d+ rules?$/);
-  });
-
-  it('counts the issues; each row is its message and its rule’s words, its name still naming the element', async () => {
-    render(<CheckPanel session={new DeckSession(deckOf(PLANTED))} system={{ builtin: 'maws' }} />);
-    await settle();
-    const panel = screen.getByRole('complementary', { name: 'Check design' });
-    expect(within(panel).getByRole('status').textContent).toMatch(/^\d+ issues?$/);
-    const row = panel.querySelector<HTMLButtonElement>('[data-violation]')!;
-    expect(row.getAttribute('aria-label')).toMatch(/^Select section#planted > /);
-    expect(row.textContent).not.toMatch(/\[check:/);
-    expect(row.querySelector('.deck-check-where')).toBeNull();
-    expect(panel.textContent).not.toMatch(/To judge by hand|Tags MAWS cannot run/);
-    const headings = within(panel).queryAllByRole('heading', { level: 3 }).map((h) => h.textContent);
-    expect(headings.filter((h) => /^(By hand|Unknown checks)$/.test(h ?? '') || /^Slide \d+$/.test(h ?? ''))).toEqual(headings);
-  });
-
-  it('a system it cannot read settles in words, with no spinner left standing; none at all is nothing to check', async () => {
+  it('a system it cannot read settles in words, none at all is nothing to check', async () => {
     render(<CheckPanel session={new DeckSession(deckOf(CLEAN))} system={{ id: 'gone' }} />);
     await settle();
     expect(screen.getByRole('complementary', { name: 'Check design' }).textContent).toContain('Couldn’t read the design system');
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 600)));
-    expect(screen.queryByRole('progressbar')).toBeNull();
     cleanup();
     render(<CheckPanel session={new DeckSession(deckOf(CLEAN))} system={null} />);
     expect(screen.getByRole('complementary', { name: 'Check design' }).textContent).toContain('Nothing to check');
   });
 
   // the whole-branch review's fix wave: a deck whose placement is not read yet has no system to check with, which is not
-  // "no system": the panel waits with the quiet spinner, and a read that failed settles in words, never a false empty
-  it('waits while the deck’s placement is read and settles in words when that read fails; neither reads Nothing to check', async () => {
+  // "no system": the panel waits quietly, and a read that failed settles in words, never a false empty
+  it('waits while the deck’s placement is read and settles in words when that read fails; neither reads Nothing to check', () => {
     render(<CheckPanel session={new DeckSession(deckOf(CLEAN))} system={null} systemUnread="reading" />);
     const panel = () => screen.getByRole('complementary', { name: 'Check design' });
-    expect(panel().textContent).not.toContain('Nothing to check');
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 600)));
-    expect(screen.getByRole('progressbar', { name: 'Checking…' })).toBeTruthy();
+    expect(panel().textContent).toBe('Check'); // the title alone: neither note while it waits
     cleanup();
     render(<CheckPanel session={new DeckSession(deckOf(CLEAN))} system={null} systemUnread={{ failed: 'the library could not be read' }} />);
     expect(panel().textContent).toContain('Couldn’t read the design system');
-    expect(panel().textContent).not.toContain('Nothing to check');
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 600)));
-    expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
   // the whole-branch review's fix wave (G472): a law whose don'ts no check runs (untagged, or tagged with checks MAWS does

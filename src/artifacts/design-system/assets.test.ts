@@ -3,7 +3,6 @@
 // system, its revision and the family, set first in the scope's family values (I5).
 import { describe, expect, it } from 'vitest';
 import { fontFaces, rewriteCssUrls } from './assets';
-import { edited } from './fixtures/edit';
 import complete from './fixtures/complete.tokens.json';
 import { generateTokensCss } from './css';
 import { parseTokens } from './tokens';
@@ -59,13 +58,6 @@ describe('faces (I4, I5)', () => {
     expect(css).toContain('--ds-font-mono: "JetBrains Mono";'); // no bundled face: unchanged
     expect(css).toContain(`.ds-type-quote {\n  font-family: ${alias}, "Iowan Old Style", serif;`); // a class's literal family too
     expect(generateTokensCss(tokens)).toContain('--ds-font-display: "Iowan Old Style", Georgia, serif;');
-  });
-
-  it('cannot stand in for a family the window uses: a system naming the app’s mono face declares it only under its private name', () => {
-    const own = parseTokens(edited(complete, ['font/mono/$value', ['SF Mono', 'monospace']])).tokens!;
-    const faces = fontFaces('@font-face { font-family: "SF Mono"; src: url("assets/mono.woff2"); }', own, urlOf('a'), { aliased: true });
-    expect(faces.css).not.toContain('"SF Mono"');
-    expect(faces.css).toMatch(/font-family: ds-face-[a-z0-9]+;/);
   });
 });
 

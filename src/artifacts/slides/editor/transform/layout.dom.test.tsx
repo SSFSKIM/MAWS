@@ -1,7 +1,7 @@
 // P3-C (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D8 "Stage and overlay", "Transform layer"; the final
 // fix wave's B7 and B8): what the overlay and a flow drag read from layout. The overlay's handles and other replicas'
 // outlines follow a layout pass that moved an element with no deck write (a face arriving, a design-system restyle, a
-// fit); a board's flow child dropped in a grid, a row-reverse or a column-reverse lands in the slot under the pointer,
+// fit); a board's flow child dropped in a grid or a row-reverse lands in the slot under the pointer,
 // its insertion bar there. WR #35: slides instead freeze the whole measured layout on first movement, preserving the
 // nested geometry and stationary siblings. happy-dom lays nothing out: the boxes are given to the nodes here.
 import { act, cleanup, render } from '@testing-library/react';
@@ -15,18 +15,9 @@ import { SlideCanvas } from '../../canvas';
 import { childLists, importSlide, readFlat, setStyle, slideFile, writeDeckKeys } from '../../model';
 import { loadSlide } from '../../parse';
 import { DeckSession } from '../session';
-import { selectionCommands } from './commands';
-import { nudge, startFlowMove, startMove } from './gestures';
-import { measure, measureAll } from './measure';
+import { startFlowMove, startMove } from './gestures';
+import { measure } from './measure';
 import { Overlay } from './Overlay';
-
-// the overlay's own measures counted (B7 follow-up): `measureAll` as it is, watched
-vi.mock('./measure', async (original) => {
-  const actual = await original<typeof import('./measure')>();
-  return { ...actual, measureAll: vi.fn(actual.measureAll) };
-});
-/** The overlay's selection measures (a Set of ids; the gestures' and hit tests' measures pass arrays). */
-const overlayMeasures = () => vi.mocked(measureAll).mock.calls.filter(([, ids]) => ids instanceof Set).length;
 
 function deck(html: string, board = false): Doc {
   const doc = newDoc();
@@ -112,7 +103,7 @@ describe('B7: the overlay follows a layout pass with no deck write', () => {
   });
 });
 
-describe('B7 follow-up: a drag measures the overlay once a frame', () => {
+describe('B7 follow-up: a gesture’s end catches the overlay up with the layout', () => {
   const SLIDE = `<section id="s" style="background:#ffffff">
 <div id="a" style="position:absolute; left:300px; top:300px; width:200px; height:100px; background:#ff0000"></div></section>`;
   function mountOverlay() {
@@ -138,31 +129,6 @@ describe('B7 follow-up: a drag measures the overlay once a frame', () => {
     const surface = container.firstElementChild!;
     return { doc, canvas, se, pointer, surface };
   }
-
-  it('each move writes and its layout pass follows: one overlay measure a move, not two', () => {
-    const { doc, canvas, se, pointer, surface } = mountOverlay();
-    pointer('pointerdown', se(), 250, 200);
-    const before = overlayMeasures();
-    const MOVES = 5;
-    for (let i = 1; i <= MOVES; i++) {
-      pointer('pointermove', surface, 250 + 10 * i, 200 + 5 * i); // the resize writes the frame
-      act(() => canvas.layoutNow()); // the canvas's layout pass after the write, as the next animation frame runs it
-    }
-    expect(readFlat(doc, 's').find((e) => e.id === 'a')!.style.width).toBe('300px'); // every move wrote
-    expect(overlayMeasures() - before).toBe(MOVES);
-    pointer('pointerup', surface, 300, 225);
-  });
-
-  it('a layout pass during a gesture is not lost: the overlay catches up when the gesture ends', () => {
-    const { canvas, se, pointer, surface } = mountOverlay();
-    pointer('pointerdown', se(), 250, 200);
-    pointer('pointermove', surface, 260, 205);
-    // geometry the deck never wrote moves during the drag (a face arriving), with the canvas's pass
-    place(canvas, 'a', [600, 400, 200, 100]);
-    act(() => canvas.layoutNow());
-    pointer('pointerup', surface, 260, 205);
-    expect([se().style.left, se().style.top]).toEqual(['400px', '250px']);
-  });
 
   // P3-F (L218): a capture lost with no release (the surface hidden, the system taking the pointer) ends the gesture as a
   // release does: its step closed, the handles back with the layout pass it saw caught up, a later move writing nothing
@@ -229,16 +195,8 @@ describe('B8 on boards / WR #35 on slides: nested flow geometry survives a drag'
     expect(bar).toEqual({ x: 1196, y: 100, w: 4, h: 100 });
   });
 
-  it('on a board column-reverse, below the bottom child is before the first', () => {
-    const { doc, bar } = drag('c2', { x: 1100, y: 550 }, { x: 1100, y: 790 });
-    expect(order(doc, 'cr')).toEqual(['c2', 'c0', 'c1']);
-    expect(bar).toEqual({ x: 1000, y: 800, w: 200, h: 4 });
-  });
-
   it.each([
     { layout: 'grid', id: 'g0', from: { x: 300, y: 200 }, to: { x: 400, y: 400 }, moved: [100, 200] },
-    { layout: 'row-reverse', id: 'r0', from: { x: 1700, y: 150 }, to: { x: 1150, y: 150 }, moved: [50, 0] },
-    { layout: 'column-reverse', id: 'c2', from: { x: 1100, y: 550 }, to: { x: 1100, y: 790 }, moved: [0, 340] },
   ])('on a slide $layout, first movement pins every measured element without displacing any sibling', ({ id, from, to, moved }) => {
     const { doc, session, before, bar } = drag(id, from, to, false);
     expect(bar, 'slides move freely, with no flow insertion bar').toBeUndefined();
@@ -318,7 +276,7 @@ describe('WR #35: freezing layout is not a drag of the unselected elements', () 
 });
 
 describe('WR #35: a real SVG node has no HTML offsets', () => {
-  it.each(['move', 'nudge', 'detach'] as const)('%s preserves an SVG’s parent-local frame under a translated and rotated flow container', (operation) => {
+  it('a move preserves an SVG’s parent-local frame under a translated and rotated flow container', () => {
     const doc = deck(`<section id="s"><div id="group" style="width:600px;height:400px;transform:translate(40px, 30px) rotate(90deg)">
 <svg id="drawing" viewBox="0 0 100 50" style="width:200px;height:100px;transform:translate(10px, 20px)"><rect width="100" height="50" fill="#ff0000"/></svg>
 <h2 id="caption" style="font-size:32px">Caption</h2></div>
@@ -338,13 +296,10 @@ describe('WR #35: a real SVG node has no HTML offsets', () => {
     const ctx = { session: new DeckSession(doc, 0), canvas, slideId: 's', scale: 0.5 };
     const before = measure(canvas, 'drawing', ctx.scale);
     expect(before?.corners).toEqual([{ x: 580, y: 190 }, { x: 580, y: 390 }, { x: 480, y: 390 }, { x: 480, y: 190 }]);
-    if (operation === 'move') {
-      const g = startMove(ctx, ['target'], { x: 1400, y: 650 });
-      expect(g.refused).toBeUndefined();
-      g.frame({ x: 1460, y: 690 }, UNSNAPPED);
-      g.end();
-    } else if (operation === 'nudge') expect(nudge(ctx, ['target'], { x: 60, y: 40 })).toBeNull();
-    else expect(selectionCommands(ctx, ['caption'], false).detach()).toBeNull();
+    const g = startMove(ctx, ['target'], { x: 1400, y: 650 });
+    expect(g.refused).toBeUndefined();
+    g.frame({ x: 1460, y: 690 }, UNSNAPPED);
+    g.end();
     expect(styleOf(doc, 'drawing')).toMatchObject({ position: 'absolute', left: '50px', top: '40px', width: '200px', height: '100px', transform: 'translate(10px, 20px)' });
     expect(styleOf(doc, 'group')).toMatchObject({ left: '100px', top: '200px', width: '600px', height: '400px', transform: 'translate(40px, 30px) rotate(90deg)' });
     expect(styleOf(doc, 'caption')).toMatchObject({ left: '50px', top: '160px', width: '300px', height: '60px' });

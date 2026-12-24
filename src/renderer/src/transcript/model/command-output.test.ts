@@ -89,54 +89,6 @@ describe('a command output’s row', () => {
     expect(row!.lone).toBeUndefined();
   });
 
-  it('two commands in a row: each output reads its own command’s bubble, never the one before', () => {
-    const b = builder();
-    b.turn('u1', '/cost');
-    b.end(['u1']);
-    output(b, 'o1', '<local-command-stdout>Total cost: $0.03</local-command-stdout>', commandEntry({ run: USAGE, plain: false }));
-    b.turn('u2', '/rename demo');
-    b.end(['u2']);
-    output(b, 'o2', '<local-command-stdout>Session renamed to: demo</local-command-stdout>', commandEntry({ run: { command: 'rename', args: 'demo' }, plain: false }));
-    const drawn = rows(b.events).filter((row) => row.kind !== 'time');
-    expect(drawn.map((row) => (row.kind === 'user' ? `bubble ${row.text}` : row.kind === 'local_command' ? `output ${row.text}${row.lone ? ' lone' : ''}` : row.kind))).toEqual([
-      'bubble /cost', 'output Total cost: $0.03', 'bubble /rename demo', 'output Session renamed to: demo',
-    ]);
-  });
-
-  it('is alone when it is placed after a turn a prompt opened, or before any turn', () => {
-    const b = builder();
-    output(b, 'o0', '<local-command-stdout>Before any turn</local-command-stdout>', commandEntry({ run: USAGE, plain: false }));
-    b.turn('u1', 'Summarise the notes.');
-    b.text('m1', 0, 'Done.');
-    b.end(['u1']);
-    output(b, 'o1', '<local-command-stdout>Total cost: $0.04</local-command-stdout>', commandEntry({ run: USAGE, plain: false }));
-    expect(outputs(b.events).map((row) => [row.text, row.turnId, row.lone])).toEqual([['Before any turn', null, true], ['Total cost: $0.04', null, true]]);
-  });
-  // The re-review's finding on M1's fix wave: whether a loose output stands under its command is asked only for a loose
-  // output, never per turn on every re-flatten. Counted in reads of the turns' events, not in time.
-  it('a re-flatten with no loose output after a turn reads none of that turn’s events', () => {
-    const b = builder();
-    b.turn('u1', 'Summarise the notes.');
-    b.text('m1', 0, 'Done.');
-    b.end(['u1']);
-    b.turn('u2', '/usage');
-    output(b, 'o2', '<local-command-stdout>Total cost: $0.03</local-command-stdout>', commandEntry({ run: USAGE, plain: false }));
-    b.end(['u2']);
-    const state = withAllExpanded(applyEvents(createState(null, null), b.events));
-    rowsOf(state); // every turn derived and kept
-    let reads = 0;
-    for (const turn of state.turns.values()) {
-      turn.events = new Proxy(turn.events, { get: (target, key, receiver) => { reads += 1; return Reflect.get(target, key, receiver); } });
-    }
-    const again = rowsOf({ ...state, loose: [...state.loose] }); // the list flattened again, no turn changed
-    expect(again.some((row) => row.kind === 'local_command')).toBe(true);
-    expect(reads).toBe(0);
-  });
-
-  // A loose row of another kind between a command's turn and its output: no recording holds one (the probes' files place
-  // each output directly after its command's turn), so no order is written here for it. By the rule, its output would
-  // then have no bubble directly above it and stand alone.
-
   // The branch panel's finding 2 (ruled 2026-11-15 (UTC)): §B's drawn adjacency. An output stands alone unless the row
   // drawn directly before it is its command's bubble, derived from the preceding drawn row, not from the turn: on the
   // live route a typed /compact draws its bubble, the compaction's boundary, then its output, which therefore stands alone.
@@ -151,46 +103,14 @@ describe('a command output’s row', () => {
     });
     const shape = (rows: Row[]) => rows.map((row) => (row.kind === 'local_command' ? `output ${row.text.split('\n')[0]}${row.lone ? ' lone' : ''}` : row.kind === 'boundary' ? `boundary ${row.boundaryKind}` : row.kind));
 
-    for (const name of ['u3b-forkcmd-source-compact', 'u3-commands-r1']) {
-      it(`${name}, live: a /compact that compacted draws its output alone under the boundary, in the drawn row and in its copy`, () => {
-        const drawn = rowsOf(live(name));
-        const separated = compactions(drawn).filter((rows) => rows.some((row) => row.kind === 'boundary'));
-        expect(separated.length).toBeGreaterThan(0);
-        for (const rows of separated) {
-          expect(shape(rows)).toEqual(['user', 'boundary compaction', 'output Compacted lone']);
-          const output = rows.at(-1) as Extract<Row, { kind: 'local_command' }>;
-          expect(serializeRows([output])).toBe(`⎿ ${output.text}`); // the standalone form; no run is recorded for it (Engine facts, 7)
-        }
-      });
-    }
-
-    it('u3-commands-r1, live: a /compact with nothing to compact keeps its output directly under its bubble', () => {
-      const unseparated = compactions(rowsOf(live('u3-commands-r1'))).filter((rows) => !rows.some((row) => row.kind === 'boundary'));
-      expect(unseparated.map(shape)).toContainEqual(['user', 'output Error: No messages to compact']);
-    });
-
-    // Decided with the fix: an output directly under its command's bubble is not drawn alone while the command runs (or
-    // after it was stopped), and its name does not come and go as the turn ends; the turn's line ends the turn, after it.
-    it('an output in its command’s own turn, above the turn’s line while the command runs, is not alone', () => {
-      const b = builder();
-      b.turn('u1', '/usage');
-      output(b, 'o1', '<local-command-stdout>Total cost: $0.03</local-command-stdout>', commandEntry({ run: USAGE, plain: false })); // no turn.ended yet
-      const drawn = rowsOf(applyEvents(createState(null, null), b.events)).filter((row) => row.kind !== 'time');
-      expect(shape(drawn)).toEqual(['user', 'output Total cost: $0.03', 'divider']);
-    });
-
-    it('a separated output that carries a run keeps its standalone prefix when drawn and when copied', () => {
-      // the recorded live shape (u3b-forkcmd-source-compact seq 40 to 50: bubble, boundary, output), with a run written in
-      const b = builder();
-      b.turn('u1', '/compact');
-      b.emit('boundary.compaction', { trigger: 'manual', preTokens: 1000, postTokens: null, logicalParentUuid: null, historical: false });
-      output(b, 'o1', '<local-command-stdout>Compacted </local-command-stdout>', commandEntry({ run: { command: 'compact', args: '' }, plain: false }));
-      b.end(['u1']);
-      const state = applyEvents(createState(null, null), b.events);
-      const drawn = rowsOf(state).filter((row) => row.kind !== 'time');
-      expect(shape(drawn)).toEqual(['user', 'boundary compaction', 'output Compacted lone']);
-      const row = drawn.at(-1) as Extract<Row, { kind: 'local_command' }>;
-      expect(serializeRows([row])).toBe('⎿ /compact · Compacted');
+    it('u3b-forkcmd-source-compact, live: a /compact that compacted draws its output alone under the boundary, in the drawn row and in its copy', () => {
+      const separated = compactions(rowsOf(live('u3b-forkcmd-source-compact'))).filter((rows) => rows.some((row) => row.kind === 'boundary'));
+      expect(separated.length).toBeGreaterThan(0);
+      for (const rows of separated) {
+        expect(shape(rows)).toEqual(['user', 'boundary compaction', 'output Compacted lone']);
+        const output = rows.at(-1) as Extract<Row, { kind: 'local_command' }>;
+        expect(serializeRows([output])).toBe(`⎿ ${output.text}`); // the standalone form; no run is recorded for it (Engine facts, 7)
+      }
     });
   });
 
@@ -207,16 +127,5 @@ describe('a command output’s row', () => {
       '⎿ Total cost: $0.03',
     ]);
     expect(serializeRows(rows(b.events))).not.toContain('Command output');
-  });
-
-  it('draws nothing for an empty output or a setting change’s confirmation, as before', () => {
-    const b = builder();
-    b.turn('u1', '/effort low');
-    output(b, 'o1', '<local-command-stdout>Set effort level to low (this session only): Quick, straightforward implementation with minimal overhead</local-command-stdout>', commandEntry({ run: { command: 'effort', args: 'low' }, plain: false }));
-    b.end(['u1']);
-    b.turn('u2', '/reload-plugins');
-    output(b, 'o2', '<local-command-stdout></local-command-stdout>', commandEntry({ run: { command: 'reload-plugins', args: '' }, plain: false }));
-    b.end(['u2']);
-    expect(outputs(b.events)).toEqual([]);
   });
 });

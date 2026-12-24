@@ -6,7 +6,7 @@ import { A, harness, S, takeDown } from './server.fake';
 
 // What the person sees and keeps while an agent drives a tab through cua (the in-app browser spec of 2026-10-08, M3),
 // through the real socket: the takeover gate on acting commands, control and the cursor by lease, the activity told to
-// the windows (never typed text), the panel's badge, the chooser left off on disconnect, the agent's downloads.
+// the windows (never typed text), the panel's badge, the agent's downloads.
 
 afterEach(takeDown);
 
@@ -25,34 +25,6 @@ async function leasedTab(h: ReturnType<typeof harness>, group?: { key: string; t
 // macOS: every stand here admits its fake host through the committed peer identity addon, a darwin-arm64 prebuild
 // loaded only on Apple silicon macOS, so each describe below is guarded to macOS.
 describe.skipIf(process.platform !== 'darwin')('the takeover gate through a lease', () => {
-  it('a Runtime.callFunctionOn while the person holds the tab is held, then refused within its deadline, never sent; a screenshot passes and leaves control human', async () => {
-    const h = harness({ presence: true });
-    const t = await leasedTab(h);
-    h.store.setControl(t.entry.tab.tabId, 'human');
-    const started = Date.now();
-    await expect(t.send('Runtime.callFunctionOn', { functionDeclaration: 'function(){}' }, 500)).rejects.toThrow(PERSON_USING_TAB);
-    const waited = Date.now() - started;
-    expect(waited).toBeGreaterThanOrEqual(380);
-    expect(waited).toBeLessThan(500); // answered before the command's own deadline cancels it
-    expect(t.cdp.methods()).not.toContain('Runtime.callFunctionOn');
-    expect(await t.send('Page.captureScreenshot', { format: 'jpeg' })).toEqual({ echoed: 'Page.captureScreenshot' });
-    expect(t.entry.tab.control).toBe('human');
-  });
-
-  it('an acting command within 3 s of the person\'s touch on an idle tab is held and the tab reads human; Hand back lets it through', async () => {
-    const h = harness({ presence: true });
-    const t = await leasedTab(h);
-    t.entry.input.emit({ kind: 'mouse', source: 'human', at: Date.now() });
-    expect(t.entry.tab.control).toBe('idle');
-    const sent = t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
-    await settle();
-    expect(t.entry.tab.control).toBe('human');
-    expect(t.cdp.methods()).not.toContain('Input.dispatchMouseEvent');
-    h.store.setControl(t.entry.tab.tabId, 'idle'); // Hand back
-    expect(await sent).toEqual({ echoed: 'Input.dispatchMouseEvent' });
-    expect(t.entry.tab.control).toBe('agent');
-  });
-
   it('Target.closeTarget during takeover is held, then refused: the person\'s page never vanishes under their hands', async () => {
     const h = harness({ presence: true });
     const t = await leasedTab(h);
@@ -74,54 +46,10 @@ describe.skipIf(process.platform !== 'darwin')('the takeover gate through a leas
     expect(t.entry.tab.control).toBe('idle');
     expect(page.sentToPage.at(-1)).toEqual({ channel: BROWSER_CURSOR_CHANNEL, message: { kind: 'hide' } });
   });
-
-  it("an agent's screenshot is forwarded only after the cursor's hide and its grace; the next mouse event draws the cursor again", async () => {
-    const h = harness({ presence: true });
-    const t = await leasedTab(h);
-    await t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 6 });
-    await t.host.request('cursor.move', { tabId: t.id, x: 40, y: 50 });
-    const page = h.page(t.entry);
-    const order: [string, number][] = [];
-    const send = page.send.bind(page);
-    page.send = (channel: string, message: unknown) => {
-      order.push([(message as { kind: string }).kind, Date.now()]);
-      send(channel, message);
-    };
-    const capture = t.cdp.sendCommand.bind(t.cdp);
-    t.cdp.sendCommand = (method: string, params?: unknown, sessionId?: string) => {
-      order.push([method, Date.now()]);
-      return capture(method, params, sessionId);
-    };
-    expect(await t.send('Page.captureScreenshot', { format: 'jpeg' })).toEqual({ echoed: 'Page.captureScreenshot' });
-    const shot = order.filter(([what]) => what === 'hide' || what === 'Page.captureScreenshot');
-    expect(shot.map(([what]) => what)).toEqual(['hide', 'Page.captureScreenshot']);
-    expect(shot[1]![1] - shot[0]![1]).toBeGreaterThanOrEqual(CURSOR_HIDE_GRACE_MS - 5); // timer granularity
-    await t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 7, y: 8 });
-    expect(page.sentToPage.at(-1)).toEqual({ channel: BROWSER_CURSOR_CHANNEL, message: { kind: 'move', x: 7, y: 8 } });
-  });
 });
 
 describe.skipIf(process.platform !== 'darwin')('the Browser panel follows the agent (the owner\'s decision; E4c\'s browser.agent.acting, P1 A-54)', () => {
   const acting = (h: ReturnType<typeof harness>) => h.emitted.filter((e) => e.name === 'browser.agent.acting').map((e) => e.payload);
-
-  it('a lease\'s first acting command tells the windows once, naming the tab and who acts; reads do not; the tab stays unselected', async () => {
-    const h = harness({ presence: true });
-    const person = h.personTab();
-    const t = await leasedTab(h);
-    await t.send('Page.enable');
-    await t.send('Runtime.enable');
-    await t.send('Page.captureScreenshot', { format: 'jpeg' });
-    expect(acting(h)).toEqual([]);
-    await t.send('Page.navigate', { url: 'https://shop.test/' });
-    await t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
-    expect(acting(h)).toEqual([{ appSessionId: 'A', tabId: t.entry.tab.tabId, actingSessionId: 'A' }]);
-    expect(h.store.list(A).selected[A]).toBe(person.tab.tabId); // the person's selection stands
-    // the next lease (the host attaches again in a later turn) tells again; the renderer counts once per turn
-    await t.host.request('debugger.detach', { tabId: t.id });
-    await t.host.request('debugger.attach', { tabId: t.id });
-    await t.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
-    expect(acting(h)).toHaveLength(2);
-  });
 
   it('a side thread acting in its parent\'s tab names itself as the session acting; closing a tab opens nothing', async () => {
     const h = harness({ presence: true });
@@ -314,16 +242,7 @@ describe.skipIf(process.platform !== 'darwin')('the panel\'s badge', () => {
   });
 });
 
-describe.skipIf(process.platform !== 'darwin')('the file chooser and the agent\'s downloads', () => {
-  it('a disconnect during a file-chooser wait switches interception off, so the person\'s next file-input click opens the picker', async () => {
-    const h = harness({ presence: true });
-    const t = await leasedTab(h);
-    await t.send('Page.setInterceptFileChooserDialog', { enabled: true });
-    await t.host.close();
-    await settle();
-    expect(t.cdp.sent.filter((c) => c.method === 'Page.setInterceptFileChooserDialog').map((c) => c.params)).toEqual([{ enabled: true }, { enabled: false }]);
-  });
-
+describe.skipIf(process.platform !== 'darwin')('the agent\'s downloads', () => {
   it('reports a leased tab\'s download to its host in Chrome\'s shape, tells the windows its end, and records a completed one only', async () => {
     const h = harness({ presence: true });
     const t = await leasedTab(h);

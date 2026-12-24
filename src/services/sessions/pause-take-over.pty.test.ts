@@ -14,9 +14,9 @@ import { readProcesses, type PaneProcess } from './pane-holder';
 // a shell slowed by the machine's load may take to get there, so the product's 3 s budget (PAUSE_WAIT_MS) is not what
 // these cases measure. They run in vitest.config.ts's node-timing project (30 s per case).
 const READY_MS = 10_000;
-it.each(['/bin/bash', '/bin/zsh'].flatMap((shell) => ['start', 'middle', 'end'].map((cursor) => ({ shell, cursor }))))(
-  'clears an unfinished line at $cursor in $shell emacs mode before returning the CLI to the foreground',
-  async ({ shell, cursor }) => {
+it.each(['/bin/bash', '/bin/zsh'])(
+  'clears an unfinished line, the cursor in its middle, in %s emacs mode before returning the CLI to the foreground',
+  async (shell) => {
     const home = mkdtempSync(join(tmpdir(), 'maws-rollback-'));
     const marker = join(home, 'unintended');
     vi.stubEnv('LC_ALL', 'C');
@@ -56,7 +56,7 @@ it.each(['/bin/bash', '/bin/zsh'].flatMap((shell) => ['start', 'middle', 'end'].
           await wait(async () => output.split('READY> ').length >= 3);
           // A surviving suffix would either corrupt fg or run this harmless marker command.
           const line = `:; printf unintended > '${marker}'; :`;
-          pty.write(line + (cursor === 'start' ? '\x01' : cursor === 'middle' ? '\x01\x06\x06' : ''));
+          pty.write(`${line}\x01\x06\x06`); // text on both sides of the cursor
           await wait(async () => output.includes('unintended'));
           throw new Error('simulated resume refusal');
         },

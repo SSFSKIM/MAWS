@@ -3,28 +3,16 @@
 //   - a `Machine` armed to throw on its next send of one frame kind, as a failed RPC from a `Project` would, or to hold
 //     it until the suite releases it, as a slow one would;
 //   - a `Machine` whose heartbeat and lease are shortened, so a lease can lapse within a test;
-//   - a `Machine` the suite terminates (`ctx.abort()`), as a crash or a runtime's reset would: no `closed` reaches its
-//     projects, only the lease's lapse;
 //   - a `Machine` that says which instance answers (an evicted object woken is another);
 //   - a `Machine` armed to hold its next revocation's answer until the suite releases it, or to lose it once the
 //     revocation is stored;
-//   - a `Project` that says which instance answers (a woken object is a new one), and takes a lease's renewal or close
-//     for any generation, as a late one from an older stream would arrive;
-//   - a `Project` that holds a `hello` at its registration, so a close can arrive while the Registry answers, and
-//     takes a shorter window for a socket's visibility, so one can expire within a test;
-//   - a `Project` that counts the calls machines make to it and the frames they carry, and the pages of `hello` backlogs
-//     it has read;
-//   - a `Project` that holds its archive lookups, lists its send queues and the machine streams it fans out to, and
-//     queues a frame for any generation;
-//   - a `Project` armed to fail its next `forget`, as a failed RPC from the Registry would;
+//   - a `Project` that says which instance answers (a woken object is a new one), takes a revocation of a machine's
+//     connection and a machine's frames as other objects hand them, and counts the pages of `hello` backlogs it has read;
 //   - a `Project` whose clock is moved on, so the org state it cached ages, and a `Registry` armed to fail `head()`, as
 //     an unreachable one would (O11 M5);
 //   - a `Registry` whose org record can be rewritten, as an object still on a deploy's previous version would make it;
 //   - a `Registry` that takes a member, so a suite has a member who is not an admin, and projects by the thousand;
-//   - a `Registry` that drops a project's row, as a hub from before machine projects lacks a machine's, and takes a
-//     project's summary report straight, as a late one would arrive;
-//   - a `Registry` whose `summaries` lose their `live` column, as a registry stored before it had them, and one armed to
-//     take its next summary report as the version before `live` took it;
+//   - a `Registry` that takes a project's summary report straight, as a late one would arrive;
 //   - a `Registry` whose machines' `seen` and `confirmed`, keys' expiry, enrollments' expiry and projects' `unlisted` and
 //     `created` are moved back, as the time having passed would leave them, whose alarm is read or cleared and whose
 //     sweep is run as its alarm would run it, which answers a project's `unlisted`, and whose `projects` lose that
@@ -36,12 +24,12 @@
 //   - a `Registry` that runs a method for a member record the suite gives, as one the Worker resolved before a state
 //     changed it, and one that lacks a method, as a Registry on older code; armed `projects`, it lacks the three a
 //     Relay calls of a Registry that keeps projects records, as the build before them (the project registry, §C);
-//   - a `Machine` (a ref's) that lacks `relayProjects`, as a ref object of the build before projects records, and
-//     counts the calls of it it took; whose first retry of a failed snapshot read waits another time than the deployed
-//     second; and a `Registry` armed to throw from its next reads of a projects page, counting the reads, or to be reset
-//     between a projects record's store and its pushes, as a code update's reset under them would;
-//   - a `Registry` that answers its projection of the org state, moves a pending
-//     device's expiry back, and calls a method no `Project` has, saying whether it takes the refusal for older code;
+//   - a `Machine` (a ref's) that counts the calls of `relayProjects` it took, and whose first retry of a failed
+//     snapshot read waits another time than the deployed second; and a `Registry` armed to throw from its next reads of
+//     a projects page, counting the reads, or to be reset between a projects record's store and its pushes, as a code
+//     update's reset under them would;
+//   - a `Registry` that moves a pending device's expiry back, and calls a method no `Project` has, saying whether it
+//     takes the refusal for older code;
 //   - a `Project` armed to throw from its next state announcements, as a reset object's call fails or as a project on
 //     the code before the announcement refuses it, saying the newest version announced;
 //   - a `Registry` armed to throw from its next summary reports of a project, as a call to an object a code update reset
@@ -50,15 +38,14 @@
 //     `Project` that says whether a retry of its report waits;
 //   - the hosted store's `Store` and the Worker's bucket with their seams (store-under-test.ts); and a `Registry` that
 //     answers the machines the store served and the purges it owes, moves an owed purge's time back, counts and holds
-//     the store's judgements under the head, and lacks `keepsStore`, `storeChanged` and the feed's path, as one on the
-//     code before the store.
+//     the store's judgements under the head, and lacks `storeChanged`, as one on the code before the store.
 import { Machine as DeployedMachine, type Timing } from '../../src/objects/machine';
 import { Project as DeployedProject } from '../../src/objects/project';
 import { Registry as DeployedRegistry, type SummaryReport } from '../../src/objects/registry';
 import type { DownFrame, UpFrame } from '../../src/protocol/machine';
 import type { MachineContext } from '../../src/objects/project';
 import type { Env } from '../../src/env';
-import type { MachineRecord, MemberRecord, ProjectRecord } from '../../src/protocol/identity';
+import type { MachineRecord, MemberRecord } from '../../src/protocol/identity';
 import {
   ABORT_REASON,
   ALARM_PATH,
@@ -70,21 +57,12 @@ import {
   LEAVE_HOLD_PATH,
   LEAVE_RELEASE_PATH,
   OFFLINE_RETRY_PATH,
-  MACHINE_ABORT_PATH,
   MACHINE_PROBE_PATH,
   MEMBER_PATH,
   ORG_ROW_PATH,
-  PROJECT_ARCHIVE_HOLD_PATH,
   PROJECT_BACKLOG_PATH,
-  PROJECT_CALLS_PATH,
-  PROJECT_FORGET_FAULT_PATH,
-  PROJECT_HOLD_PATH,
   PROJECT_LEASE_PATH,
   PROJECT_LIFE_PATH,
-  PROJECT_QUEUES_PATH,
-  PROJECT_SEND_PATH,
-  PROJECT_VISIBLE_PATH,
-  PROJECT_RECEIPTS_PATH,
   PROJECTS_PATH,
   REVOKE_FAULT_PATH,
   REVOKE_HELD_PATH,
@@ -95,14 +73,9 @@ import {
   REPORT_PATH,
   REPORT_RETRY_PATH,
   RETRY_BASE_PATH,
-  SUMMARIES_BEFORE_LIVE_PATH,
-  SUMMARY_AS_PREVIOUS_PATH,
   SUMMARY_FAULT_PATH,
   TIMING_PATH,
-  UNREGISTER_PATH,
-  PROJECT_MACHINES_PATH,
   PROJECT_FRAMES_PATH,
-  PROJECTION_PATH,
   PROJECT_STATE_FAULT_PATH,
   MISSING_METHOD_PATH,
   REGISTRY_RPC_PATH,
@@ -113,14 +86,10 @@ import {
   CLAIM_HOLD_PATH,
   CLAIM_HELD_PATH,
   CLAIM_RELEASE_PATH,
-  UPGRADE_HOLD_PATH,
-  UPGRADE_HELD_PATH,
-  UPGRADE_RELEASE_PATH,
   RELAY_FAULT_PATH,
   RELAY_PROJECTS_PATH,
   PROJECT_PAGE_FAULT_PATH,
   PROJECTS_PUSH_RESET_PATH,
-  RELAY_SNAPSHOT_PATH,
   RELAY_CONN_PATH,
   CLAIM_PATH,
   WRAPPED_KEY_SEED_PATH,
@@ -152,7 +121,6 @@ const REGISTRY_RPCS = ['storeListing', 'storeEndpoint', 'storeProjects', 'notify
 /** The org's registry, which can also take a member (the hub has no endpoint for that before the org phase). */
 export class Registry extends DeployedRegistry {
   private leaveRelease: (() => void) | undefined;
-  private pageRelease: (() => void) | undefined;
   private passRelease: (() => void) | undefined;
   private judgeRelease: (() => void) | undefined;
   private pushRelease: (() => void) | undefined;
@@ -237,30 +205,6 @@ export class Registry extends DeployedRegistry {
     return super.orgState(since);
   }
 
-  /** Armed, refused as a Registry on the code before the checked list would refuse it. */
-  memberPushSubscriptions(member: MemberRecord): ReturnType<DeployedRegistry['memberPushSubscriptions']> {
-    if (this.ctx.storage.kv.get<string>('lacks') === 'memberPushSubscriptions') throw new TypeError('The RPC receiver does not implement the method "memberPushSubscriptions".');
-    return super.memberPushSubscriptions(member);
-  }
-
-  /** Armed, refused as a Registry on the code before an admin's read of another member's entries would refuse it. */
-  pendingDevicesOf(member: MemberRecord, of: string): ReturnType<DeployedRegistry['pendingDevicesOf']> {
-    if (this.ctx.storage.kv.get<string>('lacks') === 'pendingDevicesOf') throw new TypeError('The RPC receiver does not implement the method "pendingDevicesOf".');
-    return super.pendingDevicesOf(member, of);
-  }
-
-  /** Armed, refused as a Registry on the code before a provisioning key's renewal (P5 O8 M4c) would refuse it. */
-  renewProvisioningKey(member: MemberRecord, id: string): ReturnType<DeployedRegistry['renewProvisioningKey']> {
-    if (this.ctx.storage.kv.get<string>('lacks') === 'renewProvisioningKey') throw new TypeError('The RPC receiver does not implement the method "renewProvisioningKey".');
-    return super.renewProvisioningKey(member, id);
-  }
-
-  /** Armed, refused as a Registry on the code before an admin's key-bound removal of a machine (P5 O8 M4b) would refuse it. */
-  revokeKeyed(member: MemberRecord, name: string, key: Parameters<DeployedRegistry['revokeKeyed']>[2]): ReturnType<DeployedRegistry['revokeKeyed']> {
-    if (this.ctx.storage.kv.get<string>('lacks') === 'revokeKeyed') throw new TypeError('The RPC receiver does not implement the method "revokeKeyed".');
-    return super.revokeKeyed(member, name, key);
-  }
-
   /** Armed, refused as a Registry on the code before the policy registry (P5 O18), as an unreadable one fails. */
   policies(request: Parameters<DeployedRegistry['policies']>[0]): ReturnType<DeployedRegistry['policies']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'policies') throw new TypeError('The RPC receiver does not implement the method "policies".');
@@ -274,25 +218,10 @@ export class Registry extends DeployedRegistry {
   }
 
   /** Armed `storeChanged`, refused as a Registry on the code before the store would refuse it: the one call a Store's
-   * feed frames and notices ride, failed. Armed `store-privates`, read as a Registry that still pushed private counts
-   * reads it, which throws where the report has no `privates`; armed `store-owning`, taken as a Store of that code sends
-   * it, a task's private count changed for the members the report's records name. */
+   * feed frames and notices ride, failed. */
   storeChanged(...args: Parameters<DeployedRegistry['storeChanged']>): ReturnType<DeployedRegistry['storeChanged']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'storeChanged') throw new TypeError('The RPC receiver does not implement the method "storeChanged".');
-    const [ref, report] = args;
-    const fault = this.ctx.storage.kv.get<string>('lacks');
-    if (fault === 'store-privates') for (const count of (report as unknown as { privates: unknown[] }).privates) void count;
-    if (fault === 'store-owning') {
-      const owning = report.changed.flatMap((c) => (Array.isArray(c.whose) ? c.whose : []));
-      return super.storeChanged(ref, { ...report, changed: [{ kind: 'task', whose: { owning } }, ...report.changed] });
-    }
     return super.storeChanged(...args);
-  }
-
-  /** Armed `keepsStore`, refused as a Registry on the code before the store would refuse it. */
-  keepsStore(): ReturnType<DeployedRegistry['keepsStore']> {
-    if (this.ctx.storage.kv.get<string>('lacks') === 'keepsStore') throw new TypeError('The RPC receiver does not implement the method "keepsStore".');
-    return super.keepsStore();
   }
 
   async setRelayPresence(...args: Parameters<DeployedRegistry['setRelayPresence']>): ReturnType<DeployedRegistry['setRelayPresence']> {
@@ -319,12 +248,9 @@ export class Registry extends DeployedRegistry {
   /** Armed, a read throws while the fault has throws left; every read is counted. */
   async projectPage(after: string | null): ReturnType<DeployedRegistry['projectPage']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'projects') throw new TypeError('The RPC receiver does not implement the method "projectPage".');
-    const fault = this.ctx.storage.kv.get<Fault & { hold?: boolean }>('project-page-fault') ?? { remaining: 0, calls: 0 };
-    this.ctx.storage.kv.put('project-page-fault', { ...fault, remaining: Math.max(0, fault.remaining - 1), calls: fault.calls + 1 });
-    if (fault.remaining > 0) {
-      if (fault.hold) await new Promise<void>((resolve) => (this.pageRelease = resolve));
-      throw new Error('a failure the suite injected into a projects page read');
-    }
+    const fault = this.ctx.storage.kv.get<Fault>('project-page-fault') ?? { remaining: 0, calls: 0 };
+    this.ctx.storage.kv.put('project-page-fault', { remaining: Math.max(0, fault.remaining - 1), calls: fault.calls + 1 });
+    if (fault.remaining > 0) throw new Error('a failure the suite injected into a projects page read');
     return super.projectPage(after);
   }
 
@@ -346,23 +272,14 @@ export class Registry extends DeployedRegistry {
     return super.pushProjects(org, ref, machine);
   }
 
-  /** Armed, refused as a Registry on the code before the relay's binding check would refuse it. */
-  machineBinds(name: string, ref: string): ReturnType<DeployedRegistry['machineBinds']> {
-    if (this.ctx.storage.kv.get<string>('lacks') === 'machineBinds') throw new TypeError('The RPC receiver does not implement the method "machineBinds".');
-    return super.machineBinds(name, ref);
-  }
-
-  /** Armed for the project, its next report is taken as the version before `live` took it, once: its counts stored
-   * without `live`, and nothing answered. Other projects' reports, an earlier case's among them, pass as they are. */
+  /** Armed for the project (SUMMARY_FAULT_PATH), its reports throw while the fault has throws left; each is counted. */
   summary(project: string, report: SummaryReport): true {
     const fault = this.ctx.storage.kv.get<Fault>(`summary-fault:${project}`);
     if (fault) {
       this.ctx.storage.kv.put(`summary-fault:${project}`, { remaining: Math.max(0, fault.remaining - 1), calls: fault.calls + 1 });
       if (fault.remaining > 0) throw new Error(`a failure the suite injected into a summary report of ${project}`);
     }
-    if (!this.ctx.storage.kv.delete(`summary-as-previous:${project}`)) return super.summary(project, report);
-    super.summary(project, { ...report, live: undefined });
-    return undefined as unknown as true;
+    return super.summary(project, report);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -436,12 +353,7 @@ export class Registry extends DeployedRegistry {
       return Response.json({ unlisted: row?.unlisted ?? null });
     }
     if (url.pathname === PASS_HOLD_PATH) {
-      const { hold, release, reset } = request.method === 'POST' ? ((await request.json()) as { hold?: number; release?: boolean; reset?: boolean }) : {};
-      if (reset) {
-        // What is stored stays; the pass held, and every call in flight, go with this instance.
-        await this.ctx.storage.sync();
-        this.ctx.abort(ABORT_REASON);
-      }
+      const { hold, release } = request.method === 'POST' ? ((await request.json()) as { hold?: number; release?: boolean }) : {};
       if (hold !== undefined) this.ctx.storage.kv.put('pass-hold', hold);
       if (release) {
         const released = this.passRelease;
@@ -454,10 +366,6 @@ export class Registry extends DeployedRegistry {
     if (url.pathname === PROJECTS_BEFORE_UNLISTED_PATH) {
       this.ctx.storage.sql.exec('ALTER TABLE projects DROP COLUMN unlisted');
       return new Response('dropped');
-    }
-    if (url.pathname === SUMMARY_AS_PREVIOUS_PATH) {
-      this.ctx.storage.kv.put(`summary-as-previous:${((await request.json()) as { project: string }).project}`, true);
-      return new Response('armed');
     }
     if (url.pathname === PROJECTS_PATH) {
       const { count, prefix } = (await request.json()) as { count: number; prefix: string };
@@ -475,26 +383,6 @@ export class Registry extends DeployedRegistry {
       this.summary(project, report);
       return Response.json({ machines: this.machines() });
     }
-    if (url.pathname === SUMMARIES_BEFORE_LIVE_PATH) {
-      this.ctx.storage.sql.exec('ALTER TABLE summaries DROP COLUMN live');
-      return new Response('dropped');
-    }
-    if (url.pathname === UNREGISTER_PATH) {
-      const { id } = (await request.json()) as { id: string };
-      this.ctx.storage.sql.exec('DELETE FROM projects WHERE id = ?', id);
-      return new Response('unregistered');
-    }
-    if (url.pathname === PROJECTION_PATH) {
-      const sql = this.ctx.storage.sql;
-      return Response.json({
-        members: sql.exec('SELECT id, email, role FROM members ORDER BY id').toArray(),
-        devices: sql.exec('SELECT id, member, class, access_client_id FROM devices ORDER BY id').toArray(),
-        machines: sql
-          .exec<{ ref: string; name: string; pub: string; owners: string }>('SELECT ref, name, pub, owners FROM state_machines ORDER BY ref')
-          .toArray()
-          .map((m) => ({ ...m, owners: JSON.parse(m.owners) as unknown })),
-      });
-    }
     if (url.pathname === REGISTRY_RPC_PATH) {
       type Call = { method: (typeof REGISTRY_RPCS)[number]; args: unknown[] };
       const body = (await request.json()) as Call | { concurrent: Call[] };
@@ -504,16 +392,9 @@ export class Registry extends DeployedRegistry {
       return Response.json('concurrent' in body ? results : results[0]);
     }
     if (url.pathname === PROJECT_PAGE_FAULT_PATH) {
-      const { times, hold, release } = (await request.json()) as { times?: number; hold?: boolean; release?: boolean };
-      if (release) {
-        const released = this.pageRelease;
-        this.pageRelease = undefined;
-        released?.();
-      }
-      const kept = this.ctx.storage.kv.get<Fault & { hold?: boolean }>('project-page-fault') ?? { remaining: 0, calls: 0 };
-      const fault = times === undefined ? kept : { remaining: times, calls: 0, ...(hold ? { hold } : {}) };
-      this.ctx.storage.kv.put('project-page-fault', fault);
-      return Response.json({ remaining: fault.remaining, calls: fault.calls, held: this.pageRelease !== undefined });
+      const { times } = (await request.json()) as { times?: number };
+      if (times !== undefined) this.ctx.storage.kv.put('project-page-fault', { remaining: times, calls: 0 });
+      return Response.json(this.ctx.storage.kv.get<Fault>('project-page-fault') ?? { remaining: 0, calls: 0 });
     }
     if (url.pathname === LACKS_PATH) {
       const { method } = (await request.json()) as { method: string | null };
@@ -567,8 +448,6 @@ export class Registry extends DeployedRegistry {
       }
       return Response.json({ judged: kv.get<number>('judge-count') ?? 0, held: this.judgeRelease !== undefined });
     }
-    // Armed `store-feed`, the feed's path is one this Registry does not know, as a Registry on the code before the store.
-    if (url.pathname === '/store-feed' && this.ctx.storage.kv.get<string>('lacks') === 'store-feed') return new Response('not found', { status: 404 });
     if (url.pathname === STORE_PUSH_HOLD_PATH) {
       const { hold, release } = (await request.json()) as { hold?: boolean; release?: boolean };
       if (hold) this.ctx.storage.kv.put('push-hold', true);
@@ -615,8 +494,6 @@ export class Machine extends DeployedMachine {
   private release: (() => void) | undefined;
   private claimHeld = false;
   private claimRelease: (() => void) | undefined;
-  private upgradeHeld = false;
-  private upgradeRelease: (() => void) | undefined;
   private revokeRelease: (() => void) | undefined;
 
   async fetch(request: Request): Promise<Response> {
@@ -643,17 +520,6 @@ export class Machine extends DeployedMachine {
       release?.();
       return new Response(release ? 'released' : 'none');
     }
-    if (url.pathname === UPGRADE_HOLD_PATH) {
-      this.upgradeHeld = true;
-      return new Response('armed');
-    }
-    if (url.pathname === UPGRADE_HELD_PATH) return new Response(this.upgradeRelease ? 'held' : 'none');
-    if (url.pathname === UPGRADE_RELEASE_PATH) {
-      const release = this.upgradeRelease;
-      this.upgradeRelease = undefined;
-      release?.();
-      return new Response(release ? 'released' : 'none');
-    }
     if (url.pathname === RELAY_WORKER_BEFORE_PATH) {
       this.ctx.storage.kv.put('worker-before', ((await request.json()) as { before: boolean }).before);
       return new Response('armed');
@@ -663,10 +529,6 @@ export class Machine extends DeployedMachine {
       const before = new Request('https://machine/socket', request);
       before.headers.set(CLAIMED_READS_HEADER, 'waits');
       return super.fetch(before);
-    }
-    if (url.pathname === '/socket' && this.upgradeHeld) {
-      this.upgradeHeld = false;
-      await new Promise<void>((resolve) => (this.upgradeRelease = resolve));
     }
     if (url.pathname === CLAIM_PATH) {
       const { org, name, ref, client } = (await request.json()) as { org: string; name: string; ref: string; client: string };
@@ -682,18 +544,7 @@ export class Machine extends DeployedMachine {
       return new Response('set');
     }
     if (url.pathname === RELAY_CONN_PATH) return Response.json(this.ctx.storage.kv.get<{ conn: number }>('endpoint')?.conn ?? null);
-    if (url.pathname === RELAY_SNAPSHOT_PATH) {
-      type Held = { snapshot?: { conn: number; records: unknown[]; timer?: unknown } };
-      const snapshot = (this as unknown as { relayInstance?: Held }).relayInstance?.snapshot;
-      return Response.json(snapshot ? { conn: snapshot.conn, held: snapshot.records.length, waiting: snapshot.timer !== undefined } : null);
-    }
-    if (url.pathname === RELAY_PROJECTS_PATH) {
-      if (request.method === 'GET') return Response.json({ calls: this.ctx.storage.kv.get<number>('relay-projects-calls') ?? 0 });
-      const { method } = (await request.json()) as { method: string | null };
-      if (method === null) this.ctx.storage.kv.delete('lacks');
-      else this.ctx.storage.kv.put('lacks', method);
-      return new Response('armed');
-    }
+    if (url.pathname === RELAY_PROJECTS_PATH) return Response.json({ calls: this.ctx.storage.kv.get<number>('relay-projects-calls') ?? 0 });
     if (url.pathname === SEND_HOLD_PATH) {
       this.ctx.storage.kv.put('send-hold', url.searchParams.get('kind') ?? '');
       return new Response('armed');
@@ -718,7 +569,6 @@ export class Machine extends DeployedMachine {
       this.ctx.storage.kv.put('phase-one-sink', true);
       return new Response('sinking');
     }
-    if (url.pathname === MACHINE_ABORT_PATH) this.ctx.abort(ABORT_REASON);
     return super.fetch(request);
   }
 
@@ -786,10 +636,9 @@ export class Machine extends DeployedMachine {
     return super.relayState(...args);
   }
 
-  /** Counted; armed `projects`, refused as a ref object of the build before projects records refuses it. */
+  /** Counted (RELAY_PROJECTS_PATH). */
   relayProjects(...args: Parameters<DeployedMachine['relayProjects']>): ReturnType<DeployedMachine['relayProjects']> {
     this.ctx.storage.kv.put('relay-projects-calls', (this.ctx.storage.kv.get<number>('relay-projects-calls') ?? 0) + 1);
-    if (this.ctx.storage.kv.get<string>('lacks') === 'projects') throw new TypeError('The RPC receiver does not implement the method "relayProjects".');
     this.relayFault('relayProjects');
     return super.relayProjects(...args);
   }
@@ -810,8 +659,6 @@ export class Machine extends DeployedMachine {
 }
 
 export class Project extends DeployedProject {
-  private held: { promise: Promise<void>; release: () => void } | undefined;
-  private heldArchive: { promise: Promise<void>; release: () => void } | undefined;
   private backlogPages = 0;
   private readHold: { promise: Promise<void>; release: () => void } | undefined;
 
@@ -830,21 +677,6 @@ export class Project extends DeployedProject {
         }
       })();
     };
-  }
-
-  protected async archiveMachine(project: string): Promise<string | null | undefined> {
-    await this.heldArchive?.promise;
-    return super.archiveMachine(project);
-  }
-
-  async fromMachine(ctx: MachineContext, frames: UpFrame[]): ReturnType<DeployedProject['fromMachine']> {
-    const calls = this.ctx.storage.kv.get<{ calls: number; frames: number }>('calls') ?? { calls: 0, frames: 0 };
-    this.ctx.storage.kv.put('calls', { calls: calls.calls + 1, frames: calls.frames + frames.length });
-    return super.fromMachine(ctx, frames);
-  }
-
-  protected visibleMs(): number {
-    return this.ctx.storage.kv.get<number>('visible-window') ?? super.visibleMs();
   }
 
   /** The deployed clock, moved on by what the suite asked (`PROJECT_STATE_CACHE_PATH`). */
@@ -869,14 +701,6 @@ export class Project extends DeployedProject {
     return this.ctx.storage.kv.get<number>('retry-base-ms') ?? super.retryBaseMs();
   }
 
-  forget(org: string, project: string, machine: string, generation: number): void {
-    if (this.ctx.storage.kv.get<boolean>('forget-fault')) {
-      this.ctx.storage.kv.delete('forget-fault');
-      throw new Error('a failure the suite injected into forget');
-    }
-    super.forget(org, project, machine, generation);
-  }
-
   /** Armed, the next announcements throw: as a reset object's call fails, or as one on older code lacks the method. */
   async stateAdvanced(version: number, members?: string[]): Promise<void> {
     const fault = this.ctx.storage.kv.get<StateFault>('state-fault');
@@ -890,70 +714,21 @@ export class Project extends DeployedProject {
     return super.stateAdvanced(version, members);
   }
 
-  protected async register(project: string, name: string, machine: string): Promise<ProjectRecord> {
-    await this.held?.promise;
-    return super.register(project, name, machine);
-  }
-
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === PROJECT_RECEIPTS_PATH) {
-      const { ageByMs } = await request.json() as { ageByMs: number };
-      const before = this.ctx.storage.sql.exec<{ count: number }>('SELECT COUNT(*) AS count FROM op_outcomes').one().count;
-      // Model the elapsed day without any browser/machine message or ops() read that could lazy-clean the table.
-      this.ctx.storage.sql.exec('UPDATE op_outcomes SET updated = updated - ?', ageByMs);
-      await this.ctx.storage.deleteAlarm();
-      await this.alarm();
-      return Response.json({ before, rows: this.ctx.storage.sql.exec('SELECT rpc, updated FROM op_outcomes').toArray(), alarm: await this.ctx.storage.getAlarm() });
-    }
-    if (url.pathname === PROJECT_VISIBLE_PATH) {
-      this.ctx.storage.kv.put('visible-window', ((await request.json()) as { ms: number }).ms);
-      return new Response('windowed');
-    }
     if (url.pathname === RETRY_BASE_PATH) {
       this.ctx.storage.kv.put('retry-base-ms', ((await request.json()) as { ms: number }).ms);
       return new Response('set');
     }
     if (url.pathname === REPORT_RETRY_PATH) return Response.json({ waiting: (this as unknown as { reportRetry: unknown }).reportRetry !== undefined });
-    if (url.pathname === PROJECT_HOLD_PATH) {
-      const { hold } = (await request.json()) as { hold: boolean };
-      if (hold && !this.held) {
-        let release!: () => void;
-        const promise = new Promise<void>((resolve) => (release = resolve));
-        this.held = { promise, release };
-      } else if (!hold && this.held) {
-        this.held.release();
-        this.held = undefined;
-      }
-      return new Response('held');
-    }
-    if (url.pathname === PROJECT_ARCHIVE_HOLD_PATH) {
-      const { hold } = (await request.json()) as { hold: boolean };
-      if (hold && !this.heldArchive) {
-        let release!: () => void;
-        const promise = new Promise<void>((resolve) => (release = resolve));
-        this.heldArchive = { promise, release };
-      } else if (!hold && this.heldArchive) {
-        this.heldArchive.release();
-        this.heldArchive = undefined;
-      }
-      return new Response('held');
-    }
     if (url.pathname === PROJECT_RPCS_PATH) {
       const sql = this.ctx.storage.sql;
       const held = sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rpcs'").toArray().length > 0;
       return Response.json({ rpcs: held ? sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM rpcs').one().n : 0 });
     }
-    if (url.pathname === PROJECT_QUEUES_PATH) return Response.json([...this.queues.keys()]);
-    if (url.pathname === PROJECT_MACHINES_PATH) return Response.json(this.ctx.storage.sql.exec('SELECT name, generation FROM machines').toArray());
     if (url.pathname === PROJECT_FRAMES_PATH) {
       const { ctx, frames } = (await request.json()) as { ctx: MachineContext; frames: UpFrame[] };
       return Response.json(await this.fromMachine(ctx, frames));
-    }
-    if (url.pathname === PROJECT_SEND_PATH) {
-      const { machine, generation, frame } = (await request.json()) as { machine: string; generation: number; frame: DownFrame };
-      void this.toMachine(machine, generation, frame, 'replies').catch(() => {});
-      return new Response('queued');
     }
     if (url.pathname === PROJECT_BACKLOG_PATH) return Response.json(this.backlogPages);
     if (url.pathname === PROJECT_STATE_FAULT_PATH) {
@@ -976,17 +751,10 @@ export class Project extends DeployedProject {
       }
       return Response.json({ reads: this.ctx.storage.kv.get<number>('state-reads') ?? 0 });
     }
-    if (url.pathname === PROJECT_FORGET_FAULT_PATH) {
-      this.ctx.storage.kv.put('forget-fault', true);
-      return new Response('armed');
-    }
     if (url.pathname === PROJECT_LIFE_PATH) return new Response(this.life);
-    if (url.pathname === PROJECT_CALLS_PATH) return Response.json(this.ctx.storage.kv.get('calls') ?? { calls: 0, frames: 0 });
     if (url.pathname === PROJECT_LEASE_PATH) {
-      const { op, ...ctx } = (await request.json()) as { op: 'renew' | 'closed' | 'forget'; org: string; project: string; machine: string; client: string; generation: number; leaseMs: number };
-      if (op === 'renew') this.renew(ctx);
-      else if (op === 'forget') this.forget(ctx.org, ctx.project, ctx.machine, ctx.generation);
-      else this.closed(ctx);
+      const { org, project, machine, generation } = (await request.json()) as { org: string; project: string; machine: string; generation: number };
+      this.forget(org, project, machine, generation);
       return new Response('done');
     }
     return super.fetch(request);

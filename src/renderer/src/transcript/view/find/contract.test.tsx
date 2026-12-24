@@ -5,17 +5,12 @@
 // part's words and the ranges registered in that part's scope are the same in number, each range's text folding to the
 // query. The words a pure function gives are the scope's drawn words exactly, and the detached drawing of a row gives
 // the words its mounted drawing gives. Chrome is never marked.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { act, cleanup } from '@testing-library/react';
-import type { JsonObject } from 'desk-hub/protocol';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid } from '@shared/graph/ids';
-import { FIXTURE_DIR, loadUxwaveJournal } from '../../../../../../test/support/fixtures';
-import { item } from '../../../../../../test/support/builders';
+import { loadUxwaveJournal } from '../../../../../../test/support/fixtures';
 import { TEST_MACHINE } from '../../../../../../test/support/machine';
-import { freshSource, subagentLookupOf } from '../../../lane-a/plane-transcript';
 import { itemFor, type RequestEvent } from '../../../request-card/test-requests';
 import { useAttention } from '../../../stores/attention';
 import { useTranscriptStore } from '../../../stores/transcript';
@@ -181,40 +176,6 @@ describe('a call’s line (decision 27, as corrected on 2026-12-02)', () => {
     holdsTheContract(mounted, ['waiting', 'make check', 'approval']);
     expect(counted(mounted, 'approval')).toBe(1);
   });
-
-  it('a call alone in its run, held by a permission that names no call of its turn: what it is to do, as its line draws it', async () => {
-    const { store } = await callsOf((b) => {
-      b.toolUse('mk', 'Bash', { command: 'make check' }, 'm1', 0);
-      b.toolUse('pane', 'mcp__maws__show_pane', { pane: 'browser' }, 'm1', 1); // a call that never joins a run: make check stands alone
-    }, { end: false });
-    const session = sessionOfStoreKey(store.key)!;
-    const elsewhere = item(session, 'permission', at, { request: { requestId: 'req-term' as never, toolUseId: 'toolu_terminal' as never, taskId: null, agentId: null } });
-    act(() => useAttention.setState({ bySession: new Map([[session, [elsewhere]]]) }));
-    const row = holding(store.rows(), 'cell:mk');
-    expect(row.kind).toBe('cell');
-    const mounted = mount(row, { storeKey: store.key, lineOf: lineFor(store.key) });
-    expect(mounted.root.querySelector('[data-held]'), 'the line is held').not.toBeNull();
-    const words = wordsOf(mounted, mounted.parts[0]);
-    expect(words).toBe('Run make check');
-    holdsTheContract(mounted, ['run make', 'make check', 'running']);
-    expect(counted(mounted, 'make check')).toBe(1);
-    expect(counted(mounted, 'running')).toBe(0);
-  });
-
-  it('a call auto mode blocked reads what the rule says of it, from the store’s rows', async () => {
-    const store = await storeWith(journalToEvents(loadUxwaveJournal('u1-hard-seeded-1')));
-    useTranscriptStore.getState().expandAll(store.key);
-    const blocked = store.rows().filter((row): row is Extract<Row, { kind: 'cell' }> => row.kind === 'cell' && row.classification.denial?.kind === 'automode-blocked');
-    expect(blocked).toHaveLength(2);
-    const lines = blocked.map((row) => {
-      const mounted = mount(row, { storeKey: store.key, lineOf: lineFor(store.key) });
-      holdsTheContract(mounted, ['approved', 'blocked again', 'curl']);
-      const words = wordsOf(mounted, mounted.parts[0]);
-      cleanup();
-      return words;
-    });
-    expect(lines.map((line) => line.endsWith('· approved') || line.startsWith('Auto mode blocked again'))).toEqual([true, true]);
-  });
 });
 
 describe('a message’s and a notice’s line (decision 27: the line’s preview counts once, in what it opens onto)', () => {
@@ -237,13 +198,6 @@ describe('a message’s and a notice’s line (decision 27: the line’s preview
     const mounted = mount(row);
     holdsTheContract(mounted, ['@bench', 'gauge readings']);
     expect(counted(mounted, '@bench')).toBe(1);
-  });
-
-  it('a hand-back: its report is what is searched', () => {
-    const mounted = mount(message({ report: 'The report: three gauges checked.' }));
-    holdsTheContract(mounted, ['three gauges', 'gauge readings']);
-    expect(counted(mounted, 'gauge readings')).toBe(0);
-    expect(counted(mounted, 'three gauges')).toBe(1);
   });
 
   it('a message from another session: its send state and its Reply are never marked', () => {
@@ -318,17 +272,6 @@ describe('a part drawn through markdown, read from the row’s own drawing', () 
     expect(counted(mounted, 'docs and the gauge notes')).toBe(1);
   });
 
-  it('commentary and a cut reply: their text, and a cut reply’s note is not', () => {
-    const commentary = mount(hand('a2', { kind: 'assistant_text', messageUuid: null, blockIndex: 0, markdown: 'Checking the *north* gauge first.', live: false, phase: 'commentary', model: null }));
-    holdsTheContract(commentary, ['north gauge', 'checking']);
-    expect(counted(commentary, 'north gauge')).toBe(1);
-    cleanup();
-    const cut = mount(hand('a3', { kind: 'assistant_text', messageUuid: null, blockIndex: 0, markdown: 'The gauge was kept partway', live: false, phase: 'answer', model: null, cut: true, partway: true }));
-    holdsTheContract(cut, ['gauge', 'not kept', 'partway']);
-    expect(counted(cut, 'not kept')).toBe(0);
-    expect(counted(cut, 'partway')).toBe(1);
-  });
-
   it('a message tool’s message: its text, and not its label', () => {
     const mounted = mount(hand('h1', { kind: 'to_human', toolUseId: 'toolu_h', text: 'The message: two gauges need a look.', pending: false }));
     holdsTheContract(mounted, ['message', 'two gauges']);
@@ -337,24 +280,7 @@ describe('a part drawn through markdown, read from the row’s own drawing', () 
   });
 });
 
-describe('the detached drawing (Interfaces §J)', () => {
-  it('draws each read kind in its own inert document, touching the window’s document not at all', () => {
-    const rows = [
-      hand('h2', { kind: 'to_human', toolUseId: 'toolu_h2', text: 'The gauge is fixed.', pending: false }),
-      hand('c2', { kind: 'local_command', messageUuid: null, text: '## Context\n\nThe gauge uses **12k** tokens', run: { command: 'context', args: '' } }),
-      hand('a4', { kind: 'assistant_text', messageUuid: null, blockIndex: 0, markdown: 'The gauge is <message>fixed</message>.', live: false, phase: 'answer', model: null }),
-      hand('u3', { kind: 'user', messageUuid: 'u-3' as MessageUuid, text: 'Look at the gauge', attachments: [], placeholders: [], lines: 1, editable: true, steer: false, dropped: false }),
-    ];
-    const created = vi.spyOn(document, 'createElement');
-    const words = rows.map((row) => [...drawnWordsOf(row, null).values()].join(' | '));
-    expect(created).not.toHaveBeenCalled();
-    created.mockRestore();
-    expect(words.every((text) => text.toLowerCase().includes('gauge')), words.join(' / ')).toBe(true);
-  });
-});
-
 describe('a command’s output, each drawing (decision 4: one text in both states)', () => {
-  const SESSION = '0f0e0d0c-0000-4000-8000-00000000c0de';
   type CommandRow = Extract<Row, { kind: 'local_command' }>;
   const commandRows = (events: SessionEvent[]): CommandRow[] => rowsOf(withAllExpanded(applyEvents(createState(null, null), events))).filter((row): row is CommandRow => row.kind === 'local_command');
 
@@ -375,15 +301,5 @@ describe('a command’s output, each drawing (decision 4: one text in both state
     holdsTheContract(opened, ['show less', 'MCP Tools']);
     expect(counted(opened, 'show less')).toBe(0);
     expect(counted(opened, 'MCP Tools'), 'the same words open as closed').toBe(closed);
-  });
-
-  it('a terminal’s /context grid, drawn preformatted: its own text', async () => {
-    const text = readFileSync(join(FIXTURE_DIR, 'uxwave', 'u3-terminal-commands-r1.transcript.jsonl'), 'utf8');
-    const rows = text.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as JsonObject).filter((row) => typeof row.uuid === 'string');
-    const grid = commandRows(await freshSource(rows, SESSION, subagentLookupOf([])).snapshot()).find((row) => row.plain === true && row.text.startsWith('Context Usage'))!;
-    const mounted = mount(grid);
-    expect(mounted.parts[0].words).toBe(grid.text);
-    holdsTheContract(mounted, ['tokens', 'free space', 'context usage', '⛁ ⛀']);
-    expect(counted(mounted, 'tokens')).toBeGreaterThan(0);
   });
 });

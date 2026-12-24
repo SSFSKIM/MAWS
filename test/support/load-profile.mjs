@@ -217,13 +217,3 @@ export function expectedFrames(profiles, name, seconds, { complete = true } = {}
   const { steps, closingFrom } = planDirective(profiles, name, seconds + 1);
   return tally(steps.slice(0, closingFrom).filter((step) => step.at <= playedMs));
 }
-
-// The frames a counts file's directives account for: each ended one whole, the one under way to its `playedSeconds`
-export function framesOfDirectives(profiles, directives) {
-  const out = {};
-  for (const d of directives) {
-    const counts = d.endedAt === null ? expectedFrames(profiles, d.profile, d.playedSeconds, { complete: false }) : expectedFrames(profiles, d.profile, d.seconds);
-    for (const [kind, n] of Object.entries(counts)) out[kind] = (out[kind] ?? 0) + n;
-  }
-  return out;
-}

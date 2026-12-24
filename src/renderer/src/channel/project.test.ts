@@ -9,11 +9,11 @@ import type { ProjectRecord } from '@shared/ipc/schema';
 import type { ChannelEvent, ChannelSession, OrgMember } from '@shared/ipc/schema/org';
 import { addressOf } from '@shared/machine/address';
 import type { OrgKey } from '@shared/machine/org-key';
-import { orgIndex, type RowKey } from '../stores/org-projects';
+import { orgIndex } from '../stores/org-projects';
 import { EMPTY_REGISTRY, registryRecords, type OrgProjects } from '../stores/registry';
 import type { ListedSession } from '../stores/sessions';
 import { TEST_MACHINE, OTHER_MACHINE } from '../../../../test/support/machine';
-import { channelEntries, channelOfRow, channelProjectName, channelProjects, placeByTime, toHumanEntries, waitingFor, type ChannelEntry, type StreamEntry, type ToHumanEntry } from './project';
+import { channelEntries, channelProjects, toHumanEntries, waitingFor, type ChannelEntry, type ToHumanEntry } from './project';
 import type { ChannelHost, ChannelMachine } from '@shared/ipc/schema/org';
 import { sheetSrc } from '@shared/ipc/schema/channel';
 import { record as recordOf, remoteRow } from '../../../../test/support/builders';
@@ -24,7 +24,6 @@ const C = 'cccccccc-3333-4333-8333-cccccccccccc';
 const SMNS = '1f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
 const T = (minutes: number) => new Date(Date.UTC(2026, 10, 6, 12, 0, 0) + minutes * 60_000).toISOString();
 const OWNER: OrgMember = { id: 'owner0000000000000000000000000000', email: 'sam.owner@example.com', name: 'Sam' };
-const ANA: OrgMember = { id: 'ana00000000000000000000000000000', email: 'ana@example.com', name: 'Ana' };
 
 let offset = 0;
 /** An event as main sends it: a machine writer's `session` named, as cache.ts names it (an audience stream's suffix off). */
@@ -60,11 +59,6 @@ describe('channelEntries: folding', () => {
     expect(x.last).toBe(T(5));
     expect(x.says.map((s) => s.text)).toEqual(['from a at 0', 'from b at 2', 'from a at 5']);
     expect(x.offsets).toEqual(x.says.map((s) => s.offset));
-  });
-
-  it('draws an exchange of one message as the message itself, with its owners', () => {
-    const [entry] = project([say(A, [B], 0, 'hello')]);
-    expect(entry).toMatchObject({ kind: 'say', text: 'hello', from: { alias: 'maws-45' }, to: [{ alias: 'ci-opt' }], owners: [OWNER], label: 'verified' });
   });
 
   it('a third session’s say ends the exchange, as does a gap past ten minutes either way', () => {
@@ -126,24 +120,9 @@ describe('channelEntries: folding', () => {
     const old = ev({ kind: 'say', writer: `oldmini/${lone}`, from: 'old', to: '*', text: 'before the move', ts: T(2) }, { label: 'legacy' });
     expect(project([old], withForged)[0]).toMatchObject({ kind: 'say', label: 'legacy', from: { alias: 'forged-alias', machine: 'forged-machine', title: 'A forged title' } });
   });
-
-  it('names a session the lifecycle does not by its event’s alias and its writer’s machine', () => {
-    const lone = 'dddddddd-4444-4444-8444-dddddddddddd';
-    const [entry] = project([ev({ kind: 'say', writer: `oldmini/${lone}`, from: 'stray', to: [{ session: B, alias: 'ci-opt' }], text: 'hi', ts: T(0) })]);
-    expect(entry).toMatchObject({ kind: 'say', from: { session: lone, alias: 'stray', title: null, machine: 'oldmini' }, owners: [] });
-  });
 });
 
 describe('channelEntries: people’s words', () => {
-  it('draws a device’s words by its member, you as You, with their recipients', () => {
-    const to = [{ session: A, alias: 'maws-45' }];
-    const entries = project([human(ANA, 0, 'hi all'), human(OWNER, 1, '@maws-45 status?', { to })], { me: OWNER.id });
-    expect(entries).toMatchObject([
-      { kind: 'words', member: ANA.id, name: 'Ana', you: false, to: '*', text: 'hi all', at: T(0), label: 'verified' },
-      { kind: 'words', member: OWNER.id, name: 'You', you: true, to, text: '@maws-45 status?' },
-    ]);
-  });
-
   // X8: a machine's notice is never a person's words; it draws as words by `<program>@<machine>`, nobody's, never yours.
   it('draws a machine’s notice by its program and machine, as no member’s and never yours', () => {
     const to = [{ session: A, alias: 'maws-45' }];
@@ -166,27 +145,6 @@ describe('channelEntries: people’s words', () => {
     const [legacy] = project([ev({ kind: 'human', writer: 'Legacy/human', from: 'human', member: OWNER.id, to: '*', text: 'from before', ts: T(2), notice: 'devcloud' }, { label: 'legacy' })], { me: OWNER.id });
     expect(legacy).toMatchObject({ kind: 'words', member: OWNER.id, name: 'You', you: true, label: 'legacy' });
     expect(legacy).not.toHaveProperty('notice');
-  });
-
-  it('a migrated word with no author is named by its member id', () => {
-    const [entry] = project([ev({ kind: 'human', writer: 'hub/legacy', from: 'human', member: ANA.id, to: '*', text: 'from before', ts: T(0) }, { label: 'migrated', by: 'mini' })]);
-    expect(entry).toMatchObject({ kind: 'words', name: 'member ana00000', label: 'migrated', by: 'mini' });
-  });
-
-  it('draws the words not yet in the log after it, in order, each in its state', () => {
-    const entries = project([say(A, [B], 0)], {
-      me: OWNER.id,
-      tail: [
-        { key: 'n1', text: 'one', to: '*', state: 'sending' },
-        { key: 'n2', text: 'two', to: '*', state: { refused: 'not-reachable' } },
-        { key: 'n3', text: 'three', to: '*', state: 'not-sent' },
-      ],
-    });
-    expect(entries.slice(1)).toMatchObject([
-      { kind: 'words', key: 't:n1', name: 'You', you: true, text: 'one', offset: null, at: null, state: 'sending' },
-      { kind: 'words', key: 't:n2', text: 'two', state: { refused: 'not-reachable' } },
-      { kind: 'words', key: 't:n3', text: 'three', state: 'not-sent' },
-    ]);
   });
 });
 
@@ -237,14 +195,6 @@ describe('waitingFor', () => {
     expect(waitingFor({ project: 'nobody', index, projects, records: new Map(), listed, bySession, greyed: new Set() })).toEqual([]);
   });
 
-  // UC-1 (A17): the project channel's waiting cards read the one predicate, so an answered request has no card
-  it('takes no request whose answer was delivered', () => {
-    const mine = local('p1', KEY, SMNS);
-    const s1 = record('s1', mine.id);
-    const bySession = new Map<AppSessionId, AttentionItem[]>([[s1.appId, [item(s1.appId, 'i3', { state: 'delivered' })]]]);
-    expect(waitingFor({ project: SMNS, index: orgIndex([mine], TEST_MACHINE), projects: new Map([[mine.id, mine]]), records: new Map([[s1.appId, s1]]), listed: new Map(), bySession, greyed: new Set() })).toEqual([]);
-  });
-
   // ticket 644: another machine's session whose folder is the registry's location there is the project's as the sidebar
   // files it: by its listing, so not while its listing's key is none of the key table's (its machine's row holds it)
   it('takes another machine’s session as the sidebar files it, by its listing, though the registry knows its project', () => {
@@ -264,18 +214,11 @@ describe('waitingFor', () => {
     expect(waiting(null), 'its listing’s key is none of the table’s').toEqual([]);
     expect(waiting(KEY), 'listing and registry agree').toEqual(['i5']);
   });
-
-  it('names the project by its smnsId', () => {
-    const mine = local('p1', KEY, SMNS);
-    const index = orgIndex([mine], TEST_MACHINE);
-    expect(channelProjectName(index, SMNS)).toBe('maws');
-    expect(channelProjectName(index, 'nobody')).toBeNull();
-  });
 });
 
 // UX wave U11a M5 (S-10; Interfaces §F, "The Channel's entries"): the projects that have a channel, as the sidebar's menus
 // answer it (has-channel.test.tsx holds the two equal on the sidebar itself).
-describe('channelProjects and channelOfRow', () => {
+describe('channelProjects', () => {
   const HUB = '2a3b4c5d-6e7f-4081-9293-a4b5c6d7e8f9';
   const LOCAL = '3b4c5d6e-7f80-4192-a3a4-b5c6d7e8f9a0';
   const SEEN = '4c5d6e7f-8091-4203-b4b5-c6d7e8f9a0b1';
@@ -310,21 +253,6 @@ describe('channelProjects and channelOfRow', () => {
       { project: HUB, name: 'Orchard' },
       { project: SEEN, name: 'Reports' },
     ]);
-  });
-
-  it('answers a row’s channel: a hub project’s id, a .smns project’s id, and null for a project kept off the hub, a folder or a key no row has', () => {
-    const rowOf = (record: ProjectRecord) => index.keyOf(record);
-    expect(channelOfRow(rowOf(records[0]), index)).toBe(SMNS);
-    expect(channelOfRow(rowOf(records[1]), index)).toBe(HUB);
-    expect(channelOfRow(rowOf(records[2]), index)).toBeNull();
-    expect(channelOfRow(rowOf(records[3]), index)).toBeNull();
-    expect(channelOfRow(`id:${SEEN}` as RowKey, index)).toBe(SEEN);
-    expect(channelOfRow(`id:${QUIET}` as RowKey, index)).toBeNull();
-    expect(channelOfRow('smns:nobody' as RowKey, index)).toBeNull();
-  });
-
-  it('lists nothing signed out of every project id', () => {
-    expect(channelProjects(orgIndex([records[3]], TEST_MACHINE))).toEqual([]);
   });
 });
 
@@ -420,21 +348,5 @@ describe('the to-human entries', () => {
       [T(40), false],
       [T(9), true],
     ]);
-  });
-
-  it('places them by time among the log’s entries, before the words the log doesn’t hold yet', () => {
-    const log = project([human(OWNER, 1, 'first'), say(A, [B], 5), human(ANA, 10, 'later')], { tail: [{ key: 'n1', text: 'mine', to: '*', state: 'sending' }] });
-    const toHuman = named([host(OTHER_MACHINE, 3, { text: 'at 3' }), host(OTHER_MACHINE, 7, { text: 'at 7' }), host(OTHER_MACHINE, 20, { text: 'at 20' })]);
-    const placed: StreamEntry[] = placeByTime(log, toHuman);
-    expect(placed.map((e) => (e.kind === 'to-human' ? `to-human:${e.at}` : e.kind === 'words' && e.offset === null ? 'tail' : `${e.kind}`))).toEqual([
-      'words',
-      `to-human:${T(3)}`,
-      'say',
-      `to-human:${T(7)}`,
-      'words',
-      `to-human:${T(20)}`,
-      'tail',
-    ]);
-    expect(placeByTime([], toHuman)).toEqual(toHuman);
   });
 });

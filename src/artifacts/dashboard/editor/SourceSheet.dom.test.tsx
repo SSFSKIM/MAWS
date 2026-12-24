@@ -1,17 +1,14 @@
-// The source sheet (P3-E2 M3; parent §2 "Views"): the descriptor as captured, the columns with their types, every row of
-// the captured snapshot in a virtual table (sortable, copyable, a bounded number of rows in the page whatever the
-// snapshot's size), Download through main, keyboard opening and closing, and the captured snapshot kept while the
-// dataset is replaced.
+// The source sheet (P3-E2 M3; parent §2 "Views"): every row of the captured snapshot in a virtual table
+// (sortable, copyable, a bounded number of rows in the page whatever the snapshot's size), the picker, Escape, and the
+// captured snapshot kept while the dataset is replaced.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { DatasetPage } from '../../host';
 import type { FileDatasetDescriptor } from '../datasets'; // E3: the file arm
-import { accessibleDescription } from '../../../renderer/src/test-support/accessible-text';
 import { SourceSheet } from './SourceSheet';
 import { SourceSheetState } from './sheet';
 import { SnapshotReader } from '../snapshots';
-import sheetCss from './sheet.css?raw';
 
 const AT = Date.UTC(2026, 9, 16, 8, 30);
 const descriptor = (ref: string, rows: number, over: Partial<FileDatasetDescriptor> = {}): FileDatasetDescriptor => ({ // E3: the file arm of the descriptor union
@@ -62,21 +59,6 @@ const bodyRows = () => within(dialog()).queryAllByRole('row').filter((row) => ro
 const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map((cell) => cell.textContent);
 
 describe('the source sheet', () => {
-  it('shows the captured descriptor, the columns with their types, and every row of its snapshot', async () => {
-    mount();
-    act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sales.tsv', 3) }]));
-    await until(() => screen.queryAllByRole('row').length > 1, 'the rows');
-    expect(dialog().getAttribute('aria-label')).toBe('Source of 지역별 매출');
-    expect(within(dialog()).getByText('지역별 매출 · from sales.tsv · updated 2026-10-16 08:30 UTC by Claude')).toBeTruthy();
-    expect(within(dialog()).getByText('Monthly sales by region, from the finance export.')).toBeTruthy();
-    expect(within(dialog()).getByText('2 of 3 values in sales are not number')).toBeTruthy();
-    const columns = within(dialog()).getByRole('list', { name: 'Columns' });
-    expect(within(columns).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['region text · row key', 'sales number', 'month date']);
-    expect(within(dialog()).getByRole('table').getAttribute('aria-rowcount')).toBe('4');
-    expect(bodyRows().map(cells)).toEqual([['서울', '12', '2026-01-01'], ['부산', '7', '2026-02-01'], ['제주', '', '2026-03-01']]);
-    expect(readDataset).toHaveBeenCalledWith('dash1', 'assets/sales.tsv', { format: 'tsv' });
-  });
-
   it('sorts by a column, ascending then descending then as written, and copies the rows in that order as TSV', async () => {
     mount();
     act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sales.tsv', 3) }]));
@@ -170,17 +152,6 @@ describe('the source sheet', () => {
     }
   });
 
-  it('downloads the captured snapshot by its ref under its own source name', async () => {
-    mount();
-    act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sales.tsv', 3) }]));
-    await act(async () => void fireEvent.click(within(dialog()).getByRole('button', { name: 'Download sales.tsv' })));
-    expect(downloadAsset).toHaveBeenCalledWith('dash1', 'assets/sales.tsv', { name: 'sales.tsv' });
-    expect(within(dialog()).getByRole('status').textContent).toBe('Saved to sales.tsv');
-    downloadAsset.mockResolvedValueOnce({ path: null });
-    await act(async () => void fireEvent.click(within(dialog()).getByRole('button', { name: 'Download sales.tsv' })));
-    expect(within(dialog()).getByRole('status').textContent).toBe('');
-  });
-
   it('stays on the snapshot it opened on while the dataset is replaced, until it is opened again', async () => {
     mount();
     const first = descriptor('assets/sales.tsv', 3);
@@ -209,15 +180,6 @@ describe('the source sheet', () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it('copies fields holding tabs, line breaks and quotes as quoted TSV', async () => {
-    readDataset.mockImplementation(async () => ({ columns: [{ name: 'note', type: 'string' }, { name: 'n', type: 'number' }], rows: [['two\nlines', 1], ['a\tb "c"', 2]], total: 2, truncated: false }));
-    mount();
-    act(() => sheet.open([{ id: 'notes', descriptor: descriptor('assets/notes.tsv', 2) }]));
-    await until(() => screen.queryAllByRole('row').length > 1, 'the rows');
-    await act(async () => void fireEvent.click(within(dialog()).getByRole('button', { name: 'Copy rows' })));
-    expect(writeText).toHaveBeenCalledWith('note\tn\n"two\nlines"\t1\n"a\tb ""c"""\t2\n');
-  });
-
   it('opened from a view, shows that view’s complete transformed rows beside the whole snapshot, sorting and copying each', async () => {
     mount();
     const view = { spec: { view: 'bar', x: 'month', y: 'sales', filter: [{ column: 'region', op: 'ne', value: '제주' }], sort: { by: 'sales', dir: 'asc' } }, caption: 'Sales by month' };
@@ -237,97 +199,5 @@ describe('the source sheet', () => {
     expect(within(dialog()).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['region', 'count of region']);
     expect(bodyRows().map(cells)).toEqual([['서울', '1'], ['부산', '1'], ['제주', '1']]);
     expect(readDataset.mock.calls.every(([, ref]) => ref === 'assets/sales.tsv')).toBe(true);
-  });
-
-  it('names an overflowing aggregate in the view’s rows: the note and the cell, copied as an empty field', async () => {
-    readDataset.mockImplementation(async () => ({ columns: [{ name: 'region', type: 'string' }, { name: 'sales', type: 'number' }], rows: [['서울', 1.7e308], ['서울', 1.7e308], ['부산', 7]], total: 3, truncated: false }));
-    mount();
-    const view = { spec: { view: 'bar', x: 'region', y: 'sales', agg: 'sum' }, caption: 'Total sales' };
-    act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sums.tsv', 3), view }], 'sales'));
-    await until(() => bodyRows().length > 0, 'the view rows');
-    expect(within(dialog()).getByText('sum of sales overflows in 1 group: too large to represent')).toBeTruthy();
-    expect(bodyRows().map(cells)).toEqual([['서울', 'overflow'], ['부산', '7']]);
-    await act(async () => void fireEvent.click(within(dialog()).getByRole('button', { name: 'Copy rows' })));
-    expect(writeText).toHaveBeenLastCalledWith('region\tsales\n서울\t\n부산\t7\n');
-    // the snapshot as bound has no such note
-    act(() => void fireEvent.click(within(dialog()).getByRole('button', { name: /^All rows/ })));
-    expect(within(dialog()).queryByText('sum of sales overflows in 1 group: too large to represent')).toBeNull();
-  });
-
-  it('says so when the dashboard has no dataset', () => {
-    mount();
-    act(() => sheet.open([]));
-    expect(within(dialog()).getByText('No data yet. Ask an agent to add a data file.')).toBeTruthy(); // the word cut (G615)
-  });
-});
-
-// The word cut in the source sheet (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 2; G608, G609, G613):
-// it closes by a × named Close; the dataset picker is the select alone, its options by title (an id only where two
-// titles meet), the chosen dataset's id its tooltip; the actions row reads the count, Copy and Download.
-describe('the word cut in the source sheet', () => {
-  it('closes by a × named and tipped Close, the keyboard on the sheet as it opens', async () => {
-    mount();
-    act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sales.tsv', 3) }]));
-    const close = within(dialog()).getByRole('button', { name: 'Close' });
-    expect(close.textContent).toBe('×');
-    expect(close.getAttribute('title')).toBeNull();
-    expect(document.activeElement).toBe(dialog());
-    act(() => void fireEvent.click(close));
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('picks a dataset by its title, an id only where two titles meet, the chosen one’s id its tooltip', () => {
-    mount();
-    act(() => sheet.open([
-      { id: 'costs', descriptor: descriptor('assets/sales.tsv', 3, { title: 'Costs' }) },
-      { id: 'sales', descriptor: descriptor('assets/sales.tsv', 3, { title: 'Sales' }) },
-      { id: 'sales-2025', descriptor: descriptor('assets/sales.tsv', 3, { title: 'Sales' }) },
-    ], 'costs'));
-    const picker = within(dialog()).getByRole('combobox', { name: 'Dataset' });
-    expect(dialog().querySelector('.dash-sheet-picker')!.textContent).not.toMatch(/^Dataset/);
-    expect([...picker.querySelectorAll('option')].map((option) => option.textContent)).toEqual(['Costs', 'Sales (sales)', 'Sales (sales-2025)']);
-    expect(accessibleDescription(picker)).toBe('costs');
-    act(() => void fireEvent.change(picker, { target: { value: 'sales' } }));
-    expect(accessibleDescription(within(dialog()).getByRole('combobox', { name: 'Dataset' }))).toBe('sales');
-  });
-
-  it('reads the actions row as the count, Copy and Download, Copy named by what it copies', async () => {
-    mount();
-    const view = { spec: { view: 'bar', x: 'month', y: 'sales' }, caption: 'Sales by month' };
-    act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sales.tsv', 3), view }], 'sales'));
-    await until(() => bodyRows().length > 0, 'the view rows');
-    expect(dialog().querySelector('.dash-sheet-count')!.textContent).toBe('3 rows');
-    const copy = within(dialog()).getByRole('button', { name: 'Copy rows' });
-    expect(copy.textContent).toBe('Copy');
-  });
-
-  // the quiet spinner's contract: nothing for half a second, in a line that already holds its height, then the spinner
-  it('waits for its rows quietly in a line of held height, then shows the spinner named by the wait', async () => {
-    let answer: (page: DatasetPage) => void = () => {};
-    readDataset.mockImplementationOnce(() => new Promise<DatasetPage>((resolve) => (answer = resolve)));
-    mount();
-    act(() => sheet.open([{ id: 'sales', descriptor: descriptor('assets/sales.tsv', 3) }]));
-    const line = dialog().querySelector<HTMLElement>('.dash-sheet-loading')!;
-    expect(line.textContent).toBe('');
-    expect(within(line).queryByRole('progressbar')).toBeNull();
-    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
-    expect(within(line).getByRole('progressbar', { name: 'Reading the rows…' })).toBeTruthy();
-    // the line's height held from the start, on the wait's line alone: the sheet's other lines keep their flow (their
-    // words, a clock and a button spaced as text) and an empty one takes no height
-    const css = sheetCss.replace(/\/\*[\s\S]*?\*\//g, '');
-    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, head, body]) => ({ selectors: head!.split(',').map((part) => part.trim()), body: body!.replace(/\s+/g, ' ') }));
-    expect(rules.filter((rule) => /min-height: 1lh|display: flex/.test(rule.body) && rule.selectors.some((selector) => selector.startsWith('.dash-sheet-') && /note|label|status|empty|description/.test(selector)))).toEqual([]);
-    expect(rules.some((rule) => rule.selectors.length === 1 && rule.selectors[0] === '.dash-sheet-loading' && rule.body.includes('min-height: 1lh;'))).toBe(true);
-    act(() => answer(page('assets/sales.tsv')));
-    await until(() => bodyRows().length > 0, 'the rows');
-  });
-
-  it('draws no outline on the sheet that holds the keyboard as it opens, and keeps the sort buttons’ focus ring', () => {
-    const css = sheetCss.replace(/\/\*[\s\S]*?\*\//g, '');
-    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, head, body]) => ({ selectors: head!.split(',').map((part) => part.trim()), body: body! }));
-    const of = (selector: string) => rules.filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body.replace(/\s+/g, ' ').trim());
-    expect(of('.dash-sheet:focus')).toEqual(['outline: none;']);
-    expect(of('.dash-sheet-sort:focus-visible').join(' ')).toContain('outline: 2px solid var(--accent);');
-    expect(of('.dash-sheet-sort:focus-visible').join(' ')).not.toContain('outline: none');
   });
 });

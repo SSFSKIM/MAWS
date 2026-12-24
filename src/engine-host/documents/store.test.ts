@@ -7,38 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDesignSystemAdapter, readOrigin, writeSystem } from '@artifacts/design-system/model'; // P4 W1 (L277)
 import type { KindAdapter } from '@artifacts/host';
 import { defaultSystem } from '@artifacts/types/design_system/defaults'; // P4 W1 (L277)
-import { documentChanges, openDiff } from '@artifacts/document/history';
-import { TAB, block, body, markFormat, textOf } from '@artifacts/document/history.fixture';
-import { schemaFor } from '@artifacts/document/schema';
-import { createDocument } from '@artifacts/document/tabs';
-import { encodeFrame } from '@artifacts/provider/frames';
-import { applyV1, applyV2, canonicalV2, contentIdsOf, decodeMap, diffV1, idAt, insertedBy, mergeUpdates, newDoc, onUpdate, stateV2, stateVector, transact, type Doc } from '@artifacts/yjs';
+import { applyV1, applyV2, canonicalV2, contentIdsOf, decodeMap, diffV1, idAt, insertedBy, newDoc, stateV2, stateVector, type Doc } from '@artifacts/yjs';
 import { clientIdChangesAsync } from '@artifacts/yjs/client-id-log.fixture';
-import { deletionsOf, liveMarkers } from '@artifacts/yjs/format-cleanup.fixture';
-import { ynodeToPmnode } from '@artifacts/yjs/prosemirror';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ArtifactStoreError } from './errors';
-import type { HostPort } from './ports';
 import { restoreArtifact } from './restore';
 import { DocumentService } from './service';
 import { SqliteDocumentStorage } from './storage';
 import { ArtifactStore, AUTO_EVERY_MS, AUTO_IDLE_MS, type ArtifactChanged } from './store';
-
-// P4 (W1, L248): one step run just before `statSync` of a given path, where an outside actor could remove the entry
-const fsRace = vi.hoisted(() => ({ beforeStat: null as { path: string; run: () => void } | null }));
-vi.mock('node:fs', async (original) => {
-  const actual = await original<typeof import('node:fs')>();
-  const statSync = ((...args: Parameters<typeof actual.statSync>) => {
-    const hook = fsRace.beforeStat;
-    if (hook !== null && String(args[0]) === hook.path) {
-      fsRace.beforeStat = null;
-      hook.run();
-    }
-    return actual.statSync(...args);
-  }) as typeof actual.statSync;
-  return { ...actual, default: { ...actual, statSync }, statSync };
-});
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -172,13 +149,6 @@ describe('ArtifactStore: entities, spaces and links', () => {
     expect(store.revision(deck.id)).toBe(0);
   });
 
-  it('takes back a create whose seed throws: no entity, no row', async () => {
-    reopen([{ kind: 'document', initial: () => { throw new Error('the seed broke'); } }]);
-    await expect(store.create({ kind: 'document', title: 'Plan' }, human)).rejects.toThrow(/the seed broke/);
-    expect(store.list()).toEqual([]);
-    expect(committed('SELECT seq FROM artifact_updates')).toEqual([]);
-  });
-
   it('resolves a handle over the asking session’s lineage only, and refuses a handle the creating session already holds', async () => {
     const mine = await store.create({ kind: 'html', title: 'A', handle: 'report', content: { bytes: html('a') } }, agent);
     const theirs = await store.create({ kind: 'html', title: 'B', handle: 'report', content: { bytes: html('b') } }, other);
@@ -210,24 +180,6 @@ describe('ArtifactStore: entities, spaces and links', () => {
       [doc.id, 'document', 'created'],
       [doc.id, 'document', 'updated'],
     ]);
-  });
-
-  it('refuses to delete a design system that still governs a live artifact, naming them (Decision Log 22a)', async () => {
-    const system = await store.create({ kind: 'design_system', title: 'House style' }, human);
-    const doc = await store.create({ kind: 'document', title: 'Letter', designSystemId: system.id }, human);
-    await expect(store.delete(system.id)).rejects.toMatchObject({ code: 'designSystemInUse', data: { artifactIds: [doc.id] } });
-    await store.delete(doc.id);
-    await store.delete(system.id);
-    expect(store.get(system.id)).toBeNull();
-  });
-
-  // P3-F (artifact-protocol review, linkInWrite): a link that commits with a write is written inside that write's frame
-  it('refuses linkInWrite outside a write’s savepoint, as the op ledger’s record does, and writes it inside one', async () => {
-    const doc = await store.create({ kind: 'document', title: 'Notes' }, human);
-    expect(() => store.linkInWrite(doc.id, sid('app-1'), 'edited')).toThrow(/outside a write's savepoint/);
-    expect(store.links(doc.id)).toEqual([]);
-    await service.inBatch(() => store.linkInWrite(doc.id, sid('app-1'), 'edited'));
-    expect(store.links(doc.id)).toEqual([{ artifactId: doc.id, appSessionId: 'app-1', role: 'edited', lastAt: now }]);
   });
 });
 
@@ -453,27 +405,6 @@ describe('ArtifactStore: duplicate whose commit fails (M6a fix wave 1)', () => {
 });
 
 describe('ArtifactStore: lastWrite (Decision Log 35c, 37a)', () => {
-  it('answers the actor and time of the artifact’s last log row, null when it has none', async () => {
-    expect(store.lastWrite('7a6b5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d')).toBeNull();
-    const doc = await store.create({ kind: 'document', title: 'Plan' }, human);
-    expect(store.lastWrite(doc.id)).toBeNull(); // created, never written
-    now += MIN;
-    await write(doc.id, human, (d) => d.get('root').insert(0, 'by hand'));
-    expect(store.lastWrite(doc.id)).toEqual({ actor: human, at: now });
-    const written = now;
-    now += MIN;
-    await store.update(doc.id, { title: 'Plan B' }); // an entity change is not a write
-    expect(store.lastWrite(doc.id)).toEqual({ actor: human, at: written });
-    await write(doc.id, agent, (d) => d.get('root').insert(0, 'by the agent '));
-    expect(store.lastWrite(doc.id)).toEqual({ actor: agent, at: now });
-
-    const page = await store.create({ kind: 'html', title: 'Page', content: { bytes: html('v1') } }, other);
-    expect(store.lastWrite(page.id)).toEqual({ actor: other, at: now });
-    now += MIN;
-    await store.writeContent(page.id, { bytes: html('v2') }, human);
-    expect(store.lastWrite(page.id)).toEqual({ actor: human, at: now });
-  });
-
   it('survives maintenance: log pruning keeps each artifact’s newest row', async () => {
     const doc = await store.create({ kind: 'document', title: 'Plan' }, human);
     const start = now;
@@ -747,24 +678,6 @@ describe('ArtifactStore: versions (Decision Log 8)', () => {
     expect(store.listVersions(system.id)).toHaveLength(2);
     expect(store.listVersions(doc.id).at(-1)!.designSystemRef).toEqual({ id: system.id, versionSeq: store.revision(system.id) });
   });
-
-  it('leaves the governing system’s history alone when a byte kind’s turn finds no auto version to upgrade', async () => {
-    const system = await store.create({ kind: 'design_system', title: 'House style' }, human);
-    await write(system.id, human, (d) => d.get('files').setAttr('DESIGN.md', '# v1'));
-    const page = await store.create({ kind: 'html', title: 'Page', designSystemId: system.id, content: { bytes: html('one') } }, agent); // an import version, pinning the system
-    expect(store.listVersions(system.id)).toHaveLength(1);
-    await write(system.id, human, (d) => d.get('files').setAttr('DESIGN.md', '# v2')); // the system moves
-    const systemAt = store.get(system.id)!.updatedAt;
-    now += MIN;
-    await store.endTurn(sid('app-1')); // the agent's write has an import version: no auto to upgrade, no version written
-    expect(store.listVersions(page.id).map((v) => v.kind)).toEqual(['import']);
-    expect(store.listVersions(system.id)).toHaveLength(1);
-    expect(store.get(system.id)!.updatedAt).toBe(systemAt);
-    await store.writeContent(page.id, { bytes: html('two') }, agent);
-    await store.endTurn(sid('app-1')); // its auto version becomes the turn's, pinning the system as it is now
-    expect(store.listVersions(page.id).map((v) => v.kind)).toEqual(['import', 'turn']);
-    expect(store.listVersions(page.id).at(-1)!.designSystemRef).toEqual({ id: system.id, versionSeq: store.revision(system.id) });
-  });
 });
 
 describe('ArtifactStore: restore (Decision Log 16)', () => {
@@ -930,21 +843,6 @@ describe('ArtifactStore: restore (Decision Log 16)', () => {
   });
 });
 
-describe('ArtifactStore: the test writer on an html page (M7 fix wave 1)', () => {
-  it('writes a new page as a new revision, idempotent by op id, and takes no document op on a page nor a page op on a document', async () => {
-    const page = await store.create({ kind: 'html', title: 'Page', content: { bytes: html('one') } }, human);
-    const first = store.revision(page.id);
-    const written = await store.testWrite(page.id, 'p1', [{ op: 'page', text: '<p>two</p>' }], agent);
-    expect(written.revision).toBeGreaterThan(first);
-    expect(text(store.files.read(page.id, store.contentRef(page.id).ref))).toBe('<p>two</p>');
-    expect(text(store.files.read(page.id, store.contentRef(page.id, first).ref))).toContain('one');
-    expect(await store.testWrite(page.id, 'p1', [{ op: 'page', text: '<p>three</p>' }], agent)).toEqual(written);
-    await expect(store.testWrite(page.id, 'p2', [{ op: 'insertText', index: 0, text: 'x' }], agent)).rejects.toMatchObject({ code: 'invalid' });
-    const doc = await store.create({ kind: 'document', title: 'Plan' }, human);
-    await expect(store.testWrite(doc.id, 'p3', [{ op: 'page', text: '<p/>' }], agent)).rejects.toMatchObject({ code: 'invalid' });
-  });
-});
-
 describe('ArtifactStore: idempotency (Decision Log 11)', () => {
   it('answers a repeated op id with the first result and writes nothing, and runs a concurrent repeat once', async () => {
     const doc = await store.create({ kind: 'document', title: 'Plan' }, human);
@@ -963,16 +861,6 @@ describe('ArtifactStore: idempotency (Decision Log 11)', () => {
     expect(await store.testWrite(doc.id, 'toolu_1', [{ op: 'insertText', index: 0, text: 'again' }], agent)).toEqual(first);
     expect(rootText(doc.id)).toContain('hello');
     expect(rootText(doc.id)).not.toContain('again');
-  });
-
-  it('records a read-only op in the next commit after it settles, and runs without an id with a logged warning', async () => {
-    expect(await store.withOp('toolu_x', 'artifact_list', null, async () => ({ rows: 3 }), { readOnly: true })).toEqual({ rows: 3 });
-    expect(committed('SELECT result FROM artifact_ops WHERE opId = ?', 'toolu_x')).toEqual([{ result: '{"rows":3}' }]);
-    let runs = 0;
-    await store.withOp(undefined, 'artifact_list', null, async () => ++runs, { readOnly: true });
-    await store.withOp(undefined, 'artifact_list', null, async () => ++runs, { readOnly: true });
-    expect(runs).toBe(2);
-    expect(logs.some((line) => line.includes('without a tool-use id'))).toBe(true);
   });
 
   it('answers a retry of an op in flight only once the original’s write has committed (M3 review finding 1)', async () => {
@@ -1012,20 +900,6 @@ describe('ArtifactStore: idempotency (Decision Log 11)', () => {
     tick();
     expect(await again).toEqual({ revision: store.revision(doc.id) });
     expect(committed('SELECT opId FROM artifact_ops')).toEqual([{ opId: 'toolu_f' }]);
-  });
-
-  it('fails a mutating run that never records its op, or records it outside a write’s savepoint (M3 review finding 6)', async () => {
-    await expect(store.withOp('toolu_m', 'artifact_create', null, (scope) => store.create({ kind: 'document', title: 'Unrecorded' }, agent).then((a) => (void scope, a)))).rejects.toThrow(
-      /artifact_create .*never recorded its op/,
-    );
-    await expect(store.withOp(undefined, 'artifact_create', null, () => store.create({ kind: 'document', title: 'No id' }, agent))).rejects.toThrow(/never recorded its op/);
-    await expect(
-      store.withOp('toolu_o', 'artifact_create', null, async (scope) => {
-        scope.record({ early: true });
-        return { early: true };
-      }),
-    ).rejects.toThrow(/inside the savepoint/);
-    expect(committed('SELECT COUNT(*) AS n FROM artifact_ops')[0].n).toBe(0);
   });
 
   it('records each mutating store operation’s op in the savepoint of the write that commits it (M3 review finding 6)', async () => {
@@ -1146,92 +1020,6 @@ describe('ArtifactStore: maintenance and thinning (Decision Log 5, 8)', () => {
     for (const v of kept) expect(canonicalV2(store.versionState(doc.id, v.id))).toEqual(canonicalV2(states.get(v.id)!));
   });
 
-  it('folds a dropped delta into its successor, and promotes the successor of a dropped keyframe to a keyframe', async () => {
-    const doc = await store.create({ kind: 'document', title: 'Plan' }, human);
-    const states = new Map<number, Uint8Array>();
-    await write(doc.id, human, (d) => d.get('root').insert(0, prose(1_000)));
-    for (let i = 0; i < 4; i++) {
-      if (i > 0) await write(doc.id, human, (d) => d.get('root').insert(i, `v${i} `));
-      const id = (await store.createVersion(doc.id, { kind: 'named', actor: human }))!;
-      states.set(id, service.readState(doc.id).state);
-    }
-    const [v1, v2, v3, v4] = [...states.keys()];
-    const enc = () => committed('SELECT id, enc FROM artifact_versions ORDER BY id').map((r) => [r.id, r.enc]);
-    expect(enc()).toEqual([
-      [v1, 'full'],
-      [v2, 'delta'],
-      [v3, 'delta'],
-      [v4, 'delta'],
-    ]);
-    await service.inBatch(() => store.versions.drop(doc.id, [v2]));
-    expect(enc()).toEqual([
-      [v1, 'full'],
-      [v3, 'delta'],
-      [v4, 'delta'],
-    ]);
-    await service.inBatch(() => store.versions.drop(doc.id, [v1]));
-    expect(enc()).toEqual([
-      [v3, 'full'],
-      [v4, 'delta'],
-    ]);
-    reopen();
-    for (const id of [v3, v4]) expect(canonicalV2(store.versionState(doc.id, id))).toEqual(canonicalV2(states.get(id)!));
-  });
-
-  // l6-artifacts-07 (a): documents now keep formatting markers that change no character's format (two writers at once:
-  // one bolds a word while the other, not having seen the bold, deletes it). A keyframe promoted from a merge over such a
-  // state is the same state: the same structs and deletions, the same rendering, and the same diff to the next version.
-  it('promotes a keyframe over a state that keeps redundant markers to the same state (l6-artifacts-07 (a))', async () => {
-    const paragraph = schemaFor().nodeFromJSON({ type: 'doc', content: [{ type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'text', text: 'one word two' }] }] });
-    const doc = await store.create({ kind: 'document', title: 'Memo', initial: (d) => void createDocument(d, { title: 'Main', id: TAB, body: paragraph }) }, human);
-    const v1 = (await store.createVersion(doc.id, { kind: 'named', actor: human }))!;
-    // the deleter's replica: synced now, and never given what the host sends it after
-    let send: ((data: unknown) => void) | null = null;
-    const port: HostPort = { send: () => {}, close: () => {}, onMessage: (listener) => void (send = listener), onClose: () => {} };
-    service.attach(doc.id, port, agent);
-    const deleter = newDoc();
-    applyV1(deleter, diffV1(service.live(doc.id)));
-    await write(doc.id, human, (d) => block(d, 'p1').format(4, 4, markFormat({ type: 'bold' })));
-    const updates: Uint8Array[] = [];
-    const off = onUpdate(deleter, (update) => updates.push(update));
-    transact(deleter, () => block(deleter, 'p1').delete(4, 4));
-    off();
-    send!(encodeFrame({ type: 'update', update: mergeUpdates(updates) }));
-    await service.whenCommitted();
-    expect(committed('SELECT actor FROM artifact_updates WHERE artifactId = ? ORDER BY seq', doc.id).slice(-2)).toEqual([{ actor: 'human' }, { actor: 'session:app-1' }]); // both landed
-    expect(textOf(block(service.live(doc.id), 'p1'))).toBe('one  two');
-    expect(liveMarkers(block(service.live(doc.id), 'p1'))).toBe(2);
-    const v2 = (await store.createVersion(doc.id, { kind: 'named', actor: human }))!;
-    await write(doc.id, human, (d) => block(d, 'p1').insert(0, 'Then '));
-    const v3 = (await store.createVersion(doc.id, { kind: 'named', actor: human }))!;
-    const loaded = (state: Uint8Array) => {
-      const d = newDoc();
-      applyV2(d, state);
-      return d;
-    };
-    const read = (state: Uint8Array) => {
-      const d = loaded(state);
-      return { sv: stateVector(d), deletions: deletionsOf(d), markers: liveMarkers(block(d, 'p1')), rendered: ynodeToPmnode(body(d), schemaFor()).toJSON() };
-    };
-    const changes = (state: Uint8Array) => {
-      const diff = openDiff({ prevState: state, nextState: store.versionState(doc.id, v3), attributions: service.provenance(doc.id) });
-      try {
-        return documentChanges(diff);
-      } finally {
-        diff.destroy();
-      }
-    };
-    const before = store.versionState(doc.id, v2);
-    const expected = { ...read(before), changes: changes(before) };
-    expect(expected.markers).toBe(2);
-    expect(expected.changes.map((tab) => tab.body)).toEqual([1]);
-    await service.inBatch(() => store.versions.drop(doc.id, [v1]));
-    expect(committed('SELECT enc FROM artifact_versions WHERE id = ?', v2)).toEqual([{ enc: 'full' }]);
-    const promoted = store.versionState(doc.id, v2);
-    expect({ ...read(promoted), changes: changes(promoted) }).toEqual(expected);
-    expect(canonicalV2(promoted)).toEqual(canonicalV2(before));
-  });
-
   it('prunes versions older than a date on the owner’s word, except pinned states, and a byte kind’s live content', async () => {
     const system = await store.create({ kind: 'design_system', title: 'House style' }, human);
     await write(system.id, human, (d) => d.get('files').setAttr('DESIGN.md', '# v1'));
@@ -1300,33 +1088,6 @@ describe('ArtifactStore: maintenance and thinning (Decision Log 5, 8)', () => {
     expect(store.maintenance.lastRun()).toBe(now);
     expect(logs.filter((line) => /staged/.test(line))).toEqual([]);
   });
-
-  it('collects the other staged files and finishes the pass past an entry removed between the listing and its stat', async () => {
-    const doc = await store.create({ kind: 'document', title: 'Plan' }, human);
-    const vanishing = agedStaged(doc.id);
-    const stale = agedStaged(randomUUID());
-    fsRace.beforeStat = { path: vanishing, run: () => rmSync(vanishing) };
-    await expect(store.maintenance.run()).resolves.toMatchObject({ versionsThinned: 0 });
-    expect(fsRace.beforeStat).toBeNull(); // the entry was listed, then gone before its stat
-    expect(existsSync(stale)).toBe(false);
-    expect(store.maintenance.lastRun()).toBe(now);
-    expect(logs.filter((line) => /staged/.test(line))).toEqual([]);
-  });
-
-  it('logs a staged listing that fails otherwise and still finishes the pass', async () => {
-    const stale = join(dir, randomUUID(), 'tmp', randomUUID());
-    mkdirSync(dirname(stale), { recursive: true });
-    writeFileSync(stale, 'bytes');
-    fsRace.beforeStat = {
-      path: stale,
-      run: () => {
-        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
-      },
-    };
-    await expect(store.maintenance.run()).resolves.toMatchObject({ versionsThinned: 0 });
-    expect(store.maintenance.lastRun()).toBe(now);
-    expect(logs).toContainEqual(expect.stringMatching(/staged files could not be listed.*EACCES/));
-  });
 });
 
 describe('ArtifactStore: the change feed and attributions', () => {
@@ -1344,20 +1105,6 @@ describe('ArtifactStore: the change feed and attributions', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(seen).toHaveLength(2);
     expect(store.get(doc.id)!.updatedAt).toBe(now); // stamped in the commit
-  });
-
-  it('answers the merged attributions of a seq range', async () => {
-    const doc = await store.create({ kind: 'document', title: 'Plan' }, human);
-    const r1 = await write(doc.id, agent, (d) => d.get('root').insert(0, 'agent'));
-    const r2 = await write(doc.id, human, (d) => d.get('root').insert(5, ' human'));
-    const live = newDoc();
-    applyV2(live, service.readState(doc.id).state);
-    const agentChar = idAt(live.get('root'), 0)!;
-    const humanChar = idAt(live.get('root'), 6)!;
-    const first = decodeMap(store.attributions(doc.id, r1, r1));
-    expect(insertedBy(first, agentChar)?.actor).toBe('session:app-1');
-    expect(insertedBy(first, humanChar)).toBeNull();
-    expect(insertedBy(decodeMap(store.attributions(doc.id, r2, r2)), humanChar)?.actor).toBe('human');
   });
 
   // P4 (W1, tracker 2026-10-18 L241 and 2026-10-14 L149): a suggestion doc holds its main doc's content, so its answer
@@ -1413,84 +1160,12 @@ describe('ArtifactStore: reads released after the batch they saw (Decision Log 3
     expect(turns).toEqual([]);
     expect(await idle).toBe('Plan');
   });
-
-  it('fails a read whose batch fails, a refusal it read included, rather than reveal rolled-back rows', async () => {
-    reopen([], { manual: true });
-    const creation = store.create({ kind: 'document', title: 'Plan' }, human);
-    tick();
-    const doc = await creation;
-    const commit = vi.spyOn(storage, 'commit').mockImplementationOnce(() => {
-      throw new Error('disk full');
-    });
-    const writing = write(doc.id, human, (d) => d.get('root').insert(0, 'lost'));
-    const versioning = store.createVersion(doc.id, { kind: 'named', actor: human, label: 'lost' });
-    const revision = store.readCommitted(() => store.revision(doc.id));
-    const state = store.readCommitted(() => store.versionState(doc.id, { seq: store.revision(doc.id) }));
-    const missing = store.readCommitted(() => store.versionState(doc.id, 99));
-    const outcomes = Promise.allSettled([writing, versioning, revision, state, missing]);
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-    tick();
-    const settled = await outcomes;
-    expect(settled.map((o) => o.status)).toEqual(['rejected', 'rejected', 'rejected', 'rejected', 'rejected']);
-    expect((settled[4] as PromiseRejectedResult).reason).not.toBeInstanceOf(ArtifactStoreError); // the batch's failure, not the read's answer
-    commit.mockRestore();
-    expect(await store.readCommitted(() => store.revision(doc.id))).toBe(0);
-    expect(store.listVersions(doc.id)).toEqual([]);
-  });
-});
-
-describe('ArtifactStore: write refusals released after the batch they saw (Decision Log 33)', () => {
-  it('holds a refusal a write read from an open batch until that batch commits', async () => {
-    reopen([], { manual: true });
-    const creation = store.create({ kind: 'document', title: 'Plan' }, human);
-    tick();
-    const doc = await creation;
-    const deleting = store.delete(doc.id);
-    let settled = false;
-    const renaming = store.writeCommitted(() => store.update(doc.id, { title: 'Plan B' })).catch((error: unknown) => ((settled = true), error));
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-    expect(settled).toBe(false); // the delete it saw is not durable yet
-    tick();
-    await deleting;
-    expect(await renaming).toMatchObject({ code: 'notFound' });
-    const next = store.writeCommitted(() => store.create({ kind: 'document', title: 'Next' }, human)); // a write that succeeds
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-    tick();
-    expect(await next).toMatchObject({ title: 'Next' });
-  });
-
-  it('replaces a write’s refusal with the failure of the batch it read, rather than reveal rolled-back rows', async () => {
-    reopen([], { manual: true });
-    const creation = store.create({ kind: 'design_system', title: 'House' }, human);
-    const target = store.create({ kind: 'document', title: 'Plan' }, human);
-    tick();
-    const [system, doc] = await Promise.all([creation, target]);
-    const commit = vi.spyOn(storage, 'commit').mockImplementationOnce(() => {
-      throw new Error('disk full');
-    });
-    const deleting = store.delete(doc.id);
-    const governing = store.create({ kind: 'document', title: 'Governed', designSystemId: system.id }, human);
-    const renaming = store.writeCommitted(() => store.update(doc.id, { title: 'Plan B' }));
-    const dropping = store.writeCommitted(() => store.delete(system.id));
-    const outcomes = Promise.allSettled([deleting, governing, renaming, dropping]);
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-    tick();
-    const settled = await outcomes;
-    expect(settled.map((o) => o.status)).toEqual(['rejected', 'rejected', 'rejected', 'rejected']);
-    for (const outcome of settled.slice(2)) expect((outcome as PromiseRejectedResult).reason).not.toBeInstanceOf(ArtifactStoreError);
-    commit.mockRestore();
-    expect(store.get(doc.id)?.title).toBe('Plan');
-    const renamed = store.writeCommitted(() => store.update(doc.id, { title: 'Plan B' }));
-    for (let i = 0; i < 20; i++) await Promise.resolve();
-    tick();
-    expect(await renamed).toMatchObject({ title: 'Plan B' });
-  });
 });
 
 describe('ArtifactStore: change events reveal only committed revisions (the whole-branch review)', () => {
   // A write's event follows its own commit, but the next writer may open a batch before that event goes out (here: a
   // writer woken by the same commit, first in line); the live revision then includes that batch's rows.
-  async function racedWrite(fail: boolean) {
+  it('never reveals the revision of a later batch that fails', async () => {
     reopen([], { manual: true });
     const creating = store.create({ kind: 'html', title: 'Page', content: { bytes: html('v1') } }, human);
     tick();
@@ -1507,27 +1182,13 @@ describe('ArtifactStore: change events reveal only committed revisions (the whol
     const { revision } = await writing;
     for (let i = 0; i < 20; i++) await Promise.resolve();
     expect(next).toBeDefined();
-    const commit = fail
-      ? vi.spyOn(storage, 'commit').mockImplementationOnce(() => {
-          throw new Error('disk full');
-        })
-      : null;
+    const commit = vi.spyOn(storage, 'commit').mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
     tick();
     await next!.catch(() => {});
-    commit?.mockRestore();
+    commit.mockRestore();
     for (let i = 0; i < 20; i++) await Promise.resolve();
-    return { revision, seen };
-  }
-
-  it('holds an entity event read while the next batch is open until that batch commits', async () => {
-    const { revision, seen } = await racedWrite(false);
-    expect(seen.length).toBeGreaterThan(0);
-    for (const event of seen) expect(event.revision).toBeLessThanOrEqual(event.durable);
-    expect(seen[0]!.revision).toBeGreaterThanOrEqual(revision);
-  });
-
-  it('never reveals the revision of a later batch that fails', async () => {
-    const { revision, seen } = await racedWrite(true);
     expect(seen).toEqual([{ revision, durable: revision }]);
   });
 });

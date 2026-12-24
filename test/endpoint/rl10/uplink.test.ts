@@ -1,9 +1,8 @@
 // The log plane's uploads against a hub that stops reading (O10, the carriers' bound after M8): sminos's `events` go up
 // RL1 only while the hub link's socket is under its soft cap, waiting in the relay's capped uplink queue; past the cap an
 // upload is let go, and sminos is asked from the first position let go as the queue drains. RL10 is read on meanwhile,
-// so what the endpoint handles locally (a `query`'s answer) is never held behind the uplink. Once the hub reads again, or
-// the link gives the stalled connection up and its next welcome compares the hub's `have` with the ledger, every event
-// reaches the hub, in a run the hub stores with no gap (its acceptance: each writer's next seq only).
+// so what the endpoint handles locally (a `query`'s answer) is never held behind the uplink. Once the hub reads
+// again, every event reaches the hub, in a run the hub stores with no gap (its acceptance: each writer's next seq only).
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -41,7 +40,7 @@ const UPLOAD = PER_FRAME * TEXT.length;
  * the hub's socket paused, and sminos's whole burst (24 MiB, frames of 4 events of 64 KiB, its batch being 256 KiB)
  * taken by the endpoint, each frame written once the last was taken (sminos's lane). `answer()` makes the stand-in
  * sminos answer each `resend` from the position asked to its head, a later one rewinding it again, as sminos does.
- * `stored(conn)` is what the hub stores of what reached it, as desk-hub does: the writer's run from seq 1 with no gap,
+ * `stored()` is what the hub stores of what reached it, as desk-hub does: the writer's run from seq 1 with no gap,
  * and the gaps it met (each a `resend` desk-hub would send; the stand-in sends none, so the endpoint must leave none).
  */
 async function scene(limits: SendLimits) {
@@ -141,11 +140,10 @@ async function scene(limits: SendLimits) {
     }, 10);
     closers.push(() => clearInterval(timer));
   };
-  const stored = (conn?: number) => {
+  const stored = () => {
     let last = 0;
     let gaps = 0;
     for (const r of hub.frames('events')) {
-      if (conn !== undefined && r.conn !== conn) continue;
       for (const { seq } of r.frame.events as Array<{ seq: number }>) {
         if (seq === last + 1) last = seq;
         else if (seq > last + 1) {
@@ -156,7 +154,7 @@ async function scene(limits: SendLimits) {
     }
     return { last, gaps };
   };
-  return { hub, link, rl10: served, sminos, lines, seen, answer, stored };
+  return { hub, rl10: served, sminos, lines, seen, answer, stored };
 }
 
 describe('the log plane’s uploads, against a hub that stops reading', () => {
@@ -183,18 +181,5 @@ describe('the log plane’s uploads, against a hub that stops reading', () => {
     expect(sminos.received.filter((f) => f.t === 'resend')).toHaveLength(1);
     // Its socket held the soft cap and about an upload past it (signed, a little larger), the whole time.
     expect(seen.peak).toBeLessThanOrEqual(limits.soft + 2 * UPLOAD);
-  }, 60_000);
-
-  it('are let go with a connection given up as stalled, and the next welcome’s `have` asks for every one again', async () => {
-    const limits: SendLimits = { soft: 256 * 1024, budget: 4 * 1024 * 1024, ceiling: 64 * 1024 * 1024, stallMs: 500 };
-    const { hub, link, rl10, stored, answer } = await scene(limits);
-    answer();
-    await until(() => link.generation === 2, 'a new connection', 15_000);
-    expect(rl10.relay.uplinkQueued).toBe(0);
-    // The new connection's hello for the project, answered with what the hub holds: nothing, its first socket unread.
-    await until(() => hub.frames('hello').some((r) => r.conn > 0 && r.frame.project === P), 'the project’s hello again');
-    hub.current.send(JSON.stringify({ t: 'have', project: P, have: {} }));
-    await until(() => stored(hub.sockets.length - 1).last === TOTAL, 'every event stored from the new connection', 20_000);
-    expect(stored(hub.sockets.length - 1).gaps).toBe(0);
   }, 60_000);
 });

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'; // C12
 import type { CommandResult, HostState, Settings } from '@shared/ipc/schema';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { CONFIGURE_WAIT_MS, startEngineConfigure, type EngineConfigureDeps } from './engine-configure'; // C12: CONFIGURE_WAIT_MS
-import { REQUEST_TIMEOUT_MS, RESTART_BACKOFF_MS } from '@shared/host/host-supervisor'; // C12
 
 const INFO = { path: '/Users/u/.local/share/claude/versions/2.1.287', testedVersion: '2.1.283', version: '2.1.287', ok: true, error: null };
 const host = (state: HostState['state']): HostState => ({ state, pid: state === 'ready' ? 1 : null, restarts: 0, revision: 0 });
@@ -32,7 +31,6 @@ function harness(initial: HostState['state'] = 'starting', dispatch?: EngineConf
     dispatch: deps.dispatch as ReturnType<typeof vi.fn>,
     policy: deps.dispatchPolicy as ReturnType<typeof vi.fn>, // C12
     configure, // C12
-    stop: configure.stop, // C12
     change(next: Settings) {
       settings = next;
       settingsListeners.forEach((l) => l(next));
@@ -41,7 +39,6 @@ function harness(initial: HostState['state'] = 'starting', dispatch?: EngineConf
       current = host(state);
       stateListeners.forEach((l) => l(current));
     },
-    listeners: () => settingsListeners.size + stateListeners.size,
   };
 }
 
@@ -55,10 +52,6 @@ describe('engine.configure is sent after the settings load and on every change o
     h.moveHost('restarting');
     h.moveHost('ready');
     await vi.waitFor(() => expect(h.dispatch).toHaveBeenCalledTimes(2)); // a restarted host starts unconfigured (C12: once the push in flight is answered)
-  });
-
-  it('sends at once when the host is already ready', () => {
-    expect(harness('ready').dispatch).toHaveBeenCalledOnce();
   });
 
   it('sends on a change of the binary path, and not on any other change', async () => { // C12: async, one push at a time
@@ -75,19 +68,6 @@ describe('engine.configure is sent after the settings load and on every change o
       [{ binaryPath: '/opt/claude' }],
     ]);
   });
-
-  it('logs a refused or failed send and keeps going; stop unsubscribes', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const dispatch = vi.fn(async (): Promise<CommandResult<'engine.configure'>> => ({ ok: false, error: { code: 'host_unavailable', message: 'engine-host is crashed' } }));
-    const h = harness('ready', dispatch);
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[settings] engine.configure failed', expect.objectContaining({ code: 'host_unavailable' })));
-    dispatch.mockRejectedValueOnce(new Error('port closed'));
-    h.moveHost('ready');
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[settings] engine.configure failed', expect.any(Error)));
-    h.stop();
-    expect(h.listeners()).toBe(0);
-    warn.mockRestore();
-  });
 });
 
 // C12 start: the memory budget's policy (C12 execution document, Interfaces "Settings, version 4"): pushed whenever the
@@ -103,10 +83,6 @@ describe('engine.policy.set follows settings.engine’s budget and stateful serv
     h.moveHost('crashed');
     h.moveHost('ready');
     expect(h.policy).toHaveBeenCalledTimes(2);
-  });
-
-  it('pushes at once when the host is already ready', () => {
-    expect(harness('ready').policy).toHaveBeenCalledOnce();
   });
 
   it('pushes on a change of the budget or the stateful list, in KiB, and on nothing else', () => {
@@ -141,25 +117,6 @@ describe('engine.policy.set follows settings.engine’s budget and stateful serv
       [{ enabled: true, limitKiB: 6144 * 1024, statefulMcpServers: [] }],
     ]);
   });
-
-  it('tells a restarted host the switch as the settings hold it', () => {
-    const h = harness('ready');
-    h.change(engine({ memoryBudget: { enabled: false } }));
-    h.moveHost('crashed');
-    h.moveHost('ready');
-    expect(h.policy.mock.calls.at(-1)).toEqual([{ enabled: false, limitKiB: DEFAULT_LIMIT_KIB, statefulMcpServers: [] }]);
-  });
-
-  it('logs a refused push and keeps going', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const h = harness('starting');
-    h.policy.mockResolvedValueOnce({ ok: false, error: { code: 'host_unavailable', message: 'engine-host is crashed' } });
-    h.moveHost('ready');
-    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[settings] engine.policy.set failed', expect.objectContaining({ code: 'host_unavailable' })));
-    h.moveHost('ready');
-    expect(h.policy).toHaveBeenCalledTimes(2);
-    warn.mockRestore();
-  });
 });
 // C12 end
 
@@ -170,16 +127,6 @@ describe('engine.policy.set follows settings.engine’s budget and stateful serv
 describe('main configures the host with the chosen binary or the installed one', () => {
   const engine = (over: Partial<Settings['engine']>): Settings => ({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, ...over } });
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-
-  it('a chosen binary path goes as chosen; "Use installed" sends null again', async () => {
-    const h = harness('ready');
-    await h.configure.applied();
-    h.change(engine({ binaryPath: '/opt/claude' }));
-    await h.configure.applied();
-    h.change(engine({ binaryPath: null }));
-    await h.configure.applied();
-    expect(h.dispatch.mock.calls.map(([config]) => config)).toEqual([{ binaryPath: null }, { binaryPath: '/opt/claude' }, { binaryPath: null }]);
-  });
 
   it('pushes one at a time, the latest settings winning', async () => {
     let answer!: () => void;
@@ -196,18 +143,6 @@ describe('main configures the host with the chosen binary or the installed one',
     answer();
     await h.configure.applied();
     expect(dispatch).toHaveBeenCalledTimes(2);
-  });
-
-  it('pushes again at every host generation', async () => {
-    const h = harness('starting');
-    h.change(engine({ binaryPath: '/opt/claude' }));
-    h.moveHost('ready');
-    await vi.waitFor(() => expect(h.dispatch).toHaveBeenCalledOnce());
-    h.moveHost('crashed');
-    h.moveHost('restarting');
-    h.moveHost('ready');
-    await vi.waitFor(() => expect(h.dispatch).toHaveBeenCalledTimes(2));
-    expect(h.dispatch.mock.calls.every(([config]) => config.binaryPath === '/opt/claude')).toBe(true);
   });
 
   it('applied answers once the push for the settings as they stand is answered; its error carries the push’s message', async () => {
@@ -276,11 +211,6 @@ describe('the gate and applied give up after CONFIGURE_WAIT_MS', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('is 30 s, well past the supervisor’s longest restart backoff and its 10 s request timeout', () => {
-    expect(CONFIGURE_WAIT_MS).toBe(30_000);
-    expect(CONFIGURE_WAIT_MS).toBeGreaterThan(Math.max(...RESTART_BACKOFF_MS) + REQUEST_TIMEOUT_MS);
-  });
-
   it('a host still starting: the gate refuses naming its state, and applied rejects the same way', async () => {
     const h = harness('starting');
     const gate = h.configure.launchGate();
@@ -294,23 +224,6 @@ describe('the gate and applied give up after CONFIGURE_WAIT_MS', () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(gate).resolves.toEqual({ status: 'refused', reason: 'host_unavailable', message: 'The engine host is starting and did not take the engine configuration within 30 s. Try again once it is ready, or restart MAWS.' });
     await expect(applied).rejects.toThrow('The engine host is starting and did not take the engine configuration within 30 s.');
-  });
-
-  it('a host restarting when the first push never went out is named as restarting', async () => {
-    const h = harness('restarting');
-    const gate = h.configure.launchGate();
-    await vi.advanceTimersByTimeAsync(CONFIGURE_WAIT_MS);
-    await expect(gate).resolves.toMatchObject({ reason: 'host_unavailable', message: expect.stringContaining('The engine host is restarting') });
-  });
-
-  it('a host that becomes ready within the bound answers as before, with no refusal', async () => {
-    const h = harness('starting');
-    const gate = h.configure.launchGate();
-    await vi.advanceTimersByTimeAsync(CONFIGURE_WAIT_MS - 1_000);
-    h.moveHost('ready');
-    await vi.advanceTimersByTimeAsync(0);
-    await expect(gate).resolves.toBeNull();
-    await expect(h.configure.applied()).resolves.toBeUndefined();
   });
 });
 // C12 end

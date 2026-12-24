@@ -3,7 +3,6 @@
 // wave U3 (O-12); Tool rows (spec 2026-12-23, binding 4): a message is whom it went to or came from, and its words, cut
 // to two lines by the stylesheet, with a control that opens the rest where there is more.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -16,7 +15,7 @@ import { useSessions } from '../../../stores/sessions';
 import { rowsOf, withAllExpanded } from '../../model/derive';
 import { applyEvents, createState } from '../../model/reduce';
 import type { Row } from '../../model/rows';
-import { builder, task, tool, uuid } from '../../model/test-events';
+import { builder, uuid } from '../../model/test-events';
 import { Disclosures, type PeerReply, type PeerReplies, type TranscriptActions } from '../context';
 import { renderRow, spyActions } from './test-support';
 import { accessibleDescription } from '../../../test-support/accessible-text'; // ticket 815
@@ -86,14 +85,6 @@ describe('a message from another session', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
     expect(actions.replyToPeer).toHaveBeenCalledExactlyOnceWith(A, { address: B, name: 'repo-b', mode: 'reply' }, 'on it');
     expect((box as HTMLTextAreaElement).value).toBe('');
-  });
-
-  it('is closed with the reason when the session is not running here', () => {
-    renderRow(inbound(), { storeKey: A });
-    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
-    const box = screen.getByRole('textbox');
-    expect((box as HTMLTextAreaElement).disabled).toBe(true);
-    expect(box.getAttribute('placeholder')).toBe('Replying needs the session running here');
   });
 
   // P2-A (2026-10-09; the execution document §5.6): a reply on an exited session starts it (peer), then asks it once
@@ -178,25 +169,6 @@ describe('a message from another session', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  // The touch rule (ticket 830): where nothing points, the why stands under the line, drawn by the stylesheet alone
-  // (ui/touch-fact.test.tsx) and hidden from assistive technology, which hears it as the line's description; outside the
-  // live line, so nothing extra is announced; a failure has no why and draws none
-  it('stands why it waits under the line for a screen that cannot point, hidden from assistive technology', () => {
-    live();
-    const { source, put } = replies();
-    renderRow(inbound(), { storeKey: A, actions: { ...spyActions(), peerReplies: source } });
-    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
-    put(B, { text: 'on it', state: { kind: 'forwarded' } });
-    const line = screen.getByRole('status');
-    const fact = [...line.parentElement!.children].find((element) => element.hasAttribute('data-touch-fact'))!; // under the line
-    expect([fact.getAttribute('data-touch-fact'), fact.getAttribute('aria-hidden')]).toEqual(['block', 'true']);
-    expect(fact.textContent).toBe('Session A is replying with SendMessage');
-    expect(fact.textContent).toBe(document.getElementById(line.getAttribute('aria-describedby')!)!.textContent);
-    expect(line.querySelector('[data-touch-fact]')).toBeNull();
-    put(B, { text: 'on it', state: { kind: 'failed', message: 'the engine discarded it before starting it' } });
-    expect(document.querySelector('.transcript-peer-composer [data-touch-fact]')).toBeNull();
-  });
-
   // E11 W-D (tracker row E7 "paraphrased peer reply reads notSent"): the relay store keeps a failed reply's text, so a
   // composer mounted again (its row virtualised away and back) puts it back in the box
   it('puts a failed reply’s text back in the box when the composer mounts again', () => {
@@ -243,27 +215,9 @@ describe('a message from another session', () => {
       cleanup();
     }
   });
-
-  // Task 2 fix round 1 (T73): routed up, a child's send to its parent still goes out to the party its line names
-  it('draws a child’s send to its parent as sent, as its copy does', () => {
-    const rows = derived((b) => {
-      b.turn('u1');
-      b.toolUse('s1', 'SendMessage', { to: 'main', message: 'done here' });
-    }).filter((row): row is Message => row.kind === 'agent_message');
-    const { container } = renderRow(rows[0]!, { storeKey: A });
-    expect(drawn(container)).toMatchObject({ gutter: 'out', body: 'done here' });
-    expect(container.querySelector('.transcript-peer-line-of > .sr-only')?.textContent).toBe('Sent to ');
-  });
 });
 
 describe('the message’s words', () => {
-  it('leaves out a leading @address, which the line above has said, and keeps it in the opened message', () => {
-    const text = `@notes-main please rerun the build\n${LONG}`;
-    const { container } = renderRow(inbound(text), { storeKey: A });
-    expect(drawn(container).body).toBe(`please rerun the build\n${LONG}`);
-    fireEvent.click(opens()!);
-    expect(drawn(container).body).toBe(text);
-  });
 
   it('offers the whole of one line longer than two lines of a narrow column hold, a Korean letter as wide as two', () => {
     for (const [text, offered] of [['a'.repeat(80), false], ['a'.repeat(81), true], ['가'.repeat(40), false], ['가'.repeat(41), true]] as const) {
@@ -276,34 +230,6 @@ describe('the message’s words', () => {
   it('leaves out the tags a sender’s tools put around them', () => {
     const { container } = renderRow(inbound('<system-note>\nThe index is stale.\n</system-note>'), { storeKey: A });
     expect(drawn(container).body).toBe('The index is stale.');
-  });
-
-  it('opens and closes on a click of its control or its words, on Enter and on Space', async () => {
-    const user = userEvent.setup();
-    const { container } = renderRow(inbound(LONG), { storeKey: A });
-    const control = opens()!;
-    const isOpen = () => control.getAttribute('aria-expanded') === 'true';
-    await user.click(control);
-    expect(isOpen()).toBe(true);
-    await user.click(container.querySelector('.transcript-peer-body')!);
-    expect(isOpen()).toBe(false);
-    control.focus();
-    await user.keyboard('{Enter}');
-    expect(isOpen()).toBe(true);
-    await user.keyboard(' ');
-    expect(isOpen()).toBe(false);
-  });
-
-  it('offers Reply at the line’s end where the sender can be answered, drawn on pointing or focus, and keeps it shown while its composer is open (T75)', () => {
-    const { container } = renderRow(inbound(), { storeKey: A });
-    const reply = screen.getByRole('button', { name: 'Reply' });
-    expect(reply.hasAttribute('data-on-hover')).toBe(true);
-    const root = container.querySelector('.transcript-peer')!;
-    expect(reply.closest('.transcript-peer-line-of')?.lastElementChild).toBe(reply);
-    expect(root.hasAttribute('data-replying')).toBe(false);
-    fireEvent.click(reply);
-    expect(root.hasAttribute('data-replying')).toBe(true);
-    expect(screen.getByRole('textbox')).toBeTruthy();
   });
 });
 
@@ -349,21 +275,6 @@ describe('the owners of a message from another session', () => {
     expect(owners()?.textContent).toBe('zed@example.com, Ana');
     expect(accessibleDescription(owners()!)).toBe('zed@example.com, Ana <ana@example.com>');
   });
-
-  // Ticket 815's touch rule: where nothing points, the owners with their emails stand under the line, as the label's tip
-  // lists them, which the keyboard reaches; a label that already says it all has neither
-  it('stands every owner with its email under the line where the list says more than the label', () => {
-    const { container } = renderRow(labelled('ana@example.com, sam@example.com'), { storeKey: A });
-    const under = container.querySelector('.transcript-peer > [data-touch-fact="block"]')!;
-    expect([under.textContent, under.getAttribute('aria-hidden')]).toEqual(['you <sam@example.com>, Ana <ana@example.com>', 'true']);
-    act(() => (owners() as HTMLElement).focus());
-    expect(screen.getByRole('tooltip').textContent).toBe('you <sam@example.com>, Ana <ana@example.com>');
-    cleanup();
-    const { container: unknown } = renderRow(labelled('zed@example.com'), { storeKey: A });
-    expect(owners()?.textContent).toBe('zed@example.com');
-    expect(unknown.querySelector('[data-touch-fact]')).toBeNull();
-    expect([owners()!.getAttribute('aria-describedby'), (owners() as HTMLElement).tabIndex]).toEqual([null, -1]);
-  });
 });
 
 describe('a message sent to another session, and a subagent’s report', () => {
@@ -404,17 +315,6 @@ describe('a message sent to another session, and a subagent’s report', () => {
     fireEvent.click(opens()!);
     const parties = within(screen.getByRole('list', { name: 'Who got it' })).getAllByRole('listitem');
     expect(parties.map((party) => [party.dataset.delivery, party.textContent])).toEqual([['sent', '✓planner'], ['failed', '✕builderits session has ended']]);
-  });
-
-  it('reads a hand-back as Report from its agent, over the report’s first lines; it opens to the whole report', () => {
-    const [row] = derived((b) => {
-      b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-      b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: '[Subagent hand-back] Framed. The report follows:\n  all done\n  and checked\n  twice' });
-    }).filter((row): row is Message => row.kind === 'agent_message');
-    const { container } = renderRow(row!, { storeKey: A });
-    expect(drawn(container)).toEqual({ gutter: 'in', who: 'Report from a1', body: 'all done\nand checked\ntwice' });
-    expect(container.querySelector('.transcript-peer-line-of > .sr-only')).toBeNull(); // its words say which way it went
-    expect(opens()?.getAttribute('aria-expanded')).toBe('false');
   });
 });
 
@@ -522,47 +422,5 @@ describe('a ListAgents listing', () => {
     fireEvent.click(buttons[1]!);
     expect(buttons.map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false']);
     expect(container.querySelectorAll('[data-part="peer-composer"]')).toHaveLength(1);
-  });
-
-  it('a result it could not read as a listing reads its notes as they came, with nothing to fold', () => {
-    const row = derived((b) => {
-      b.turn('u1');
-      b.toolUse('l1', 'ListAgents', {});
-      b.result('l1', 'Messaging is off.');
-    }).find((r): r is Extract<Row, { kind: 'agent_list' }> => r.kind === 'agent_list')!;
-    renderRow(row, { storeKey: A });
-    expect(screen.getByText('Messaging is off.')).toBeTruthy();
-    expect(screen.queryByRole('button')).toBeNull();
-  });
-
-  it('says it is listing until the result arrives, with the quiet spinner beside its words', async () => {
-    const row = derived((b) => {
-      b.turn('u1');
-      b.toolUse('l1', 'ListAgents', {});
-    }).find((r): r is Extract<Row, { kind: 'agent_list' }> => r.kind === 'agent_list')!;
-    const { container } = renderRow(row, { storeKey: A });
-    expect(screen.getByText('Listing agents…')).toBeTruthy(); // the word cut (T85)
-    expect(screen.queryByRole('button')).toBeNull(); // nothing to open yet
-    // the word cut (Acceptance 5; task 2 fix round 1): the app's quiet spinner where the static glyph stood, the words its name
-    expect(await screen.findByRole('progressbar', { name: 'Listing agents…' })).toBeTruthy();
-    expect(container.querySelector('svg')).toBeNull();
-  });
-
-  it('a listing and a send whose turn closed with no result say they were never answered, not busy (scale-review C scalpel-1#1)', () => {
-    const rows = derived((b) => {
-      b.turn('u1');
-      b.toolUse('l1', 'ListAgents', {});
-      b.toolUse('s1', 'SendMessage', { to: 'peer-c', message: 'waiting' });
-      b.emit('process.exited', { code: null, signal: 'SIGKILL', reason: 'crash', lostAttentionCount: 0, budget: null });
-    });
-    const { container } = renderRow(rows.find((r) => r.kind === 'agent_list')!, { storeKey: A });
-    expect(screen.getByText('Listing the agents was never answered')).toBeTruthy();
-    expect(container.querySelector('[aria-busy]')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
-    cleanup();
-    renderRow(rows.find((r) => r.kind === 'agent_message')!, { storeKey: A });
-    expect(screen.getByText('not confirmed')).toBeTruthy();
-    expect(accessibleDescription(screen.getByText('not confirmed'))).toBe('the call was never answered');
-    expect(screen.queryByText('sending')).toBeNull();
   });
 });

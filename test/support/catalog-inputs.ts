@@ -12,14 +12,14 @@ import { networkData, parseSource, type NetworkData, type ParsedSource } from '.
 
 export const REPO = resolve(__dirname, '../..');
 export const NETWORK_FIXTURES = join(REPO, 'e2e/fixtures/catalog');
-export const TEST_MARKETPLACE = join(NETWORK_FIXTURES, 'marketplace');
+const TEST_MARKETPLACE = join(NETWORK_FIXTURES, 'marketplace');
 const ENGINE_FIXTURES = join(REPO, 'test/fixtures/catalog');
 export const SCRATCH = '/scratch-root';
 export const PROJECT_A = `${SCRATCH}/project-a`;
 export const PROJECT_B = `${SCRATCH}/project-b`;
 
 /** The recorded network sources by key, parsed; `omit` leaves sources out, as a source that failed and was never fetched. */
-export function recordedSources(omit: readonly string[] = []): Map<string, ParsedSource> {
+function recordedSources(omit: readonly string[] = []): Map<string, ParsedSource> {
   const parsed = new Map<string, ParsedSource>();
   for (const file of readdirSync(NETWORK_FIXTURES).filter((name) => name.endsWith('.json'))) {
     const key = file.slice(0, -'.json'.length);

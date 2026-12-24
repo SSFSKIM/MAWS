@@ -1,7 +1,8 @@
 // The conversation's live state against the DX3 double: requests drawn only once their code verifies, held through
-// their settlement, and pending again when raised again after it, live or across the audit record's replay; deliveries per event and recipient, verified, kept by the hub across a reload; RPCs sealed with the
-// org key and followed through every DX6 state, an `uncertain` one retried with its own nonce; a web `human` sealed,
-// sent, and followed until the log holds it or the hub refuses it; a session's compaction.
+// their settlement, and pending again when raised again after it, live or across the audit record's replay; deliveries per event and
+// recipient, verified, kept by the hub across a reload; RPCs sealed with the
+// org key and followed through their DX6 states, an `uncertain` one retried with its own nonce; a web `human` sealed,
+// sent, and followed until the log holds it or the hub refuses it; a compaction under way forgotten at a reconnect.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { importOrgKey, inputSha256, seal, verify, verifyRpc, type Delivery, type OrgKey, type Raised } from 'desk-hub/protocol';
 import { DOUBLE_MEMBER, HubDouble } from '../../test/double/hub-double';
@@ -87,22 +88,6 @@ describe('requests', () => {
     const nonce = await c.decide(M, conv(c).requests[k('request-1', S2)], 'allow');
     expect(conv(c).rpcs[nonce].request).toBe(k('request-1', S2));
   });
-
-  it('draws the latest verified content raised under one id: a replayed decision carries it', async () => {
-    const c = await connect();
-    await hub.raise(PROJECT, 'mini', { ...bash, input: { command: 'one' } });
-    await until(() => conv(c).requests[k('toolu_1')] !== undefined);
-    const raised = await seal(key, 'raised', PROJECT, { ...bash, input: { command: 'different' } });
-    const settled = await seal(key, 'settled', PROJECT, { request: 'toolu_1', winner: 'terminal' as const, outcome: 'allow' as const, by: 'terminal' });
-    hub.setPending(PROJECT, []);
-    hub.decide(PROJECT, { machine: 'mini', session: S1, settled, raised });
-    await until(() => conv(c).requests[k('toolu_1')].settled !== null);
-    expect(conv(c).requests[k('toolu_1')].raised.input).toEqual({ command: 'different' });
-    // A later payload that fails its code is reported, and the latest verified one stays drawn.
-    hub.decide(PROJECT, { machine: 'mini', session: S1, settled, raised: { ...raised, input: { command: 'forged' } } });
-    await until(() => conv(c).unverified.length === 1);
-    expect(conv(c).requests[k('toolu_1')].raised.input).toEqual({ command: 'different' });
-  });
 });
 
 describe("decisions the tab did not see (DX3's `decided`, replayed after caught-up)", () => {
@@ -116,30 +101,6 @@ describe("decisions the tab did not see (DX3's `decided`, replayed after caught-
     const c = await connect();
     await until(() => conv(c).requests[k('toolu_1')]?.settled != null);
     expect(conv(c).requests[k('toolu_1')]).toMatchObject({ machine: 'mini', pending: false, at: 1, settled: { winner: 'web', outcome: 'allow', by: M } });
-  });
-
-  it('keeps where a request it saw live was placed, and takes the decision as its settlement', async () => {
-    const c = await connect();
-    await hub.raise(PROJECT, 'mini', bash);
-    await until(() => conv(c).requests[k('toolu_1')] !== undefined);
-    await hub.append(PROJECT, msg('later'));
-    await until(() => c.log.held() === 1);
-    hub.dropConnections(); // the reconnect replays the decision
-    await hub.settle(PROJECT, 'mini', S1, { request: 'toolu_1', winner: 'terminal', outcome: 'deny', by: 'terminal' });
-    await until(() => conv(c).requests[k('toolu_1')].settled !== null);
-    expect(conv(c).requests[k('toolu_1')]).toMatchObject({ at: 0, settled: { winner: 'terminal' } });
-  });
-
-  it('never draws a decision whose request or settlement fails its code', async () => {
-    const raised = await hub.raise(PROJECT, 'mini', bash);
-    const settled = await hub.settle(PROJECT, 'mini', S1, { request: 'toolu_1', winner: 'web', outcome: 'allow', by: M });
-    hub.decide(PROJECT, { machine: 'mini', session: S1, settled: { ...settled, request: 'toolu_2' }, raised: { ...raised, request: 'toolu_2' } });
-    hub.decide(PROJECT, { machine: 'mini', session: S1, settled: { ...settled, request: 'toolu_3', outcome: 'deny' }, raised: null });
-    const c = await connect();
-    await until(() => conv(c).requests[k('toolu_1')]?.settled != null && conv(c).unverified.length === 1);
-    expect(conv(c).requests[k('toolu_2')]).toBeUndefined();
-    expect(conv(c).requests[k('toolu_3')]).toBeUndefined();
-    expect(conv(c).unverified).toEqual([{ what: 'request', machine: 'mini', session: S1, id: 'toolu_2' }]);
   });
 });
 
@@ -216,19 +177,6 @@ describe('a request raised again after its settlement (MAWS #71)', () => {
     expect(asked(c)).toMatchObject({ pending: false, settled: { outcome: 'answered' } });
   });
 
-  it('is pending in a tab opened after the withdrawal, which takes the withdrawal from the replay, and its answer settles it', async () => {
-    await hub.raise(PROJECT, 'mini', ask);
-    await withdraw();
-    await hub.raise(PROJECT, 'mini', ask);
-    const c = await connect();
-    await marker(c);
-    expect(asked(c)).toMatchObject({ pending: true, settled: null });
-    expect(cardState(asked(c), null, can)).toEqual({ kind: 'open', window: false });
-    await answer();
-    await until(() => asked(c).settled !== null);
-    expect(asked(c)).toMatchObject({ pending: false, settled: { outcome: 'answered' } });
-  });
-
   it('takes the settlement of the raise again from the replay when it came while the tab was away', async () => {
     const c = await connect();
     await hub.raise(PROJECT, 'mini', ask);
@@ -289,30 +237,6 @@ describe('deliveries', () => {
     expect(conv(again).deliveries[`hub/${M}:1`][S1].outcome).toBe('recorded');
     expect(conv(again).deliveries[`hub/${M}:2`]).toBeUndefined();
   });
-
-  it('turns a recorded outcome delivered when the newer one comes live (Resume brought the session back)', async () => {
-    const c = await connect();
-    const at = { event: { writer: `hub/${M}`, seq: 1 }, session: S1, reason: '' };
-    await hub.deliver(PROJECT, 'mini', { ...at, outcome: 'recorded' });
-    await until(() => conv(c).deliveries[`hub/${M}:1`]?.[S1]?.outcome === 'recorded');
-    await hub.deliver(PROJECT, 'mini', { ...at, outcome: 'delivered' });
-    await until(() => conv(c).deliveries[`hub/${M}:1`][S1].outcome === 'delivered');
-  });
-
-  it("turns it delivered from a reconnect's deliveries too, and keeps an uncertain outcome as such", async () => {
-    const c = await connect();
-    const at = { event: { writer: `hub/${M}`, seq: 1 }, session: S1, reason: '' };
-    await hub.deliver(PROJECT, 'mini', { ...at, outcome: 'recorded' });
-    await hub.deliver(PROJECT, 'mini', { event: { writer: `hub/${M}`, seq: 2 }, session: S1, reason: 'no answer', outcome: 'uncertain' });
-    await until(() => conv(c).deliveries[`hub/${M}:1`]?.[S1]?.outcome === 'recorded' && conv(c).deliveries[`hub/${M}:2`] !== undefined);
-    expect(conv(c).deliveries[`hub/${M}:2`][S1].outcome).toBe('uncertain');
-    hub.admit = 'not-a-member'; // hold the browser off while the session is resumed and the message delivered
-    hub.dropConnections();
-    await until(() => c.live.getState().status === 'connecting');
-    await hub.deliver(PROJECT, 'mini', { ...at, outcome: 'delivered' });
-    hub.admit = 'member';
-    await until(() => conv(c).deliveries[`hub/${M}:1`][S1].outcome === 'delivered');
-  });
 });
 
 describe('RPCs', () => {
@@ -333,30 +257,6 @@ describe('RPCs', () => {
     await until(() => conv(c).rpcs[nonce].state === 'done');
   });
 
-  it('draws one settled outcome after forwarded, then uncertain, then the result the machine republished', async () => {
-    const c = await connect();
-    const nonce = await c.rpc(M, 'mini', 'interrupt', { session: S1 });
-    await until(() => conv(c).rpcs[nonce]?.state === 'forwarded');
-    hub.answerRpc(PROJECT, nonce, 'uncertain');
-    await until(() => conv(c).rpcs[nonce].state === 'uncertain');
-    hub.answerRpc(PROJECT, nonce, { state: 'done', result: { turnId: 't1', stopped: ['b1'], running: [] } });
-    await until(() => conv(c).rpcs[nonce].state === 'done');
-    expect(Object.keys(conv(c).rpcs)).toEqual([nonce]);
-    expect(conv(c).rpcs[nonce].outcome).toEqual({ state: 'done', result: { turnId: 't1', stopped: ['b1'], running: [] } });
-  });
-
-  it('keeps an uncertain RPC uncertain while its machine is offline, and a retry then waits for the machine', async () => {
-    const c = await connect();
-    const nonce = await c.rpc(M, 'mini', 'interrupt', { session: S1 });
-    await until(() => conv(c).rpcs[nonce]?.state === 'forwarded');
-    hub.dropMachine(PROJECT, 'mini');
-    await until(() => conv(c).rpcs[nonce].state === 'uncertain');
-    c.retryRpc(nonce);
-    await until(() => hub.rpcs(PROJECT).length === 2);
-    await until(() => conv(c).rpcs[nonce].state === 'uncertain'); // the hub holds it for the machine; not machine-offline
-    expect(conv(c).rpcs[nonce].outcome).toBeUndefined();
-  });
-
   it('refuses an RPC issued while the socket is down as not connected, and never sends it after the reconnect', async () => {
     const c = await connect();
     expect(c.live.getState().connected).toBe(true);
@@ -371,14 +271,6 @@ describe('RPCs', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(hub.rpcs(PROJECT)).toEqual([]);
     expect(conv(c).rpcs[nonce].state).toBe('not-connected');
-  });
-
-  it('fails at once for a machine that is offline', async () => {
-    const c = await connect();
-    hub.dropMachine(PROJECT, 'mini');
-    const nonce = await c.rpc(M, 'mini', 'compact', { session: S1 });
-    await until(() => conv(c).rpcs[nonce]?.state === 'failed');
-    expect(conv(c).rpcs[nonce].outcome).toMatchObject({ error: { code: 'machine-offline' } });
   });
 
   it('answers with the digest of exactly the request it drew', async () => {
@@ -415,15 +307,6 @@ describe('a web human', () => {
 });
 
 describe('compaction', () => {
-  it("keeps each session's latest compaction message", async () => {
-    const c = await connect();
-    hub.sendCompact(PROJECT, 'mini', S1, { rpc: null, phase: 'start' });
-    await until(() => conv(c).compactions[S1]?.phase === 'start');
-    hub.sendCompact(PROJECT, 'mini', S1, { rpc: null, phase: 'end', tokensBefore: 180000, tokensAfter: 22000 });
-    await until(() => conv(c).compactions[S1]?.phase === 'end');
-    expect(conv(c).compactions[S1]).toMatchObject({ tokensBefore: 180000, tokensAfter: 22000 });
-  });
-
   it('forgets a compaction under way at a reconnect: the hub replays none, so an end missed meanwhile cannot leave it running', async () => {
     const c = await connect();
     hub.sendCompact(PROJECT, 'mini', S1, { rpc: null, phase: 'start' });

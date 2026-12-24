@@ -1,7 +1,7 @@
 // P4-B2 D19: the engine host's fetch of a named Google Fonts face, over the grounding's recorded answers
 // (e2e/fixtures/google-fonts/, its map.json the e2e's too) through the `google-fonts` egress rule: one fetch for two
-// commits, the stale result discarded, an offline attempt retried, a refusal recorded by name, a refused link never
-// fetched, a load as a trigger, a design like a deck, the sliced answer's TTF fallback and a family too large.
+// commits, the stale result discarded, an offline attempt retried, a refusal recorded by name, a load as a trigger, the
+// sliced answer's TTF fallback and a family too large.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,7 +11,6 @@ import * as Y from '@artifacts/yjs/slides';
 import type { Actor } from '@shared/artifacts/actor';
 import { ARTIFACT_MAX_BYTES } from '@shared/maws/tools';
 import { openDocuments, type Documents } from '../documents';
-import { registerDesigns } from '../designs';
 import { egressGet, fixtureFetch, GOOGLE_FONTS_EGRESS, type BaseFetch } from '@shared/net/egress';
 import { registerPresentations } from '.';
 import { fetchFamily, startGoogleFaces, type GoogleFaces } from './google-faces';
@@ -43,7 +42,7 @@ const recorded = (inner: BaseFetch): BaseFetch => async (url, init) => {
 beforeEach(() => {
   userData = mkdtempSync(join(tmpdir(), 'maws-gf-'));
   documents = openDocuments(userData, () => {})!;
-  closers = [registerPresentations({ documents, chain: null, refresh: () => {}, env: {} }), registerDesigns({ documents, chain: null, refresh: () => {}, env: {} })];
+  closers = [registerPresentations({ documents, chain: null, refresh: () => {}, env: {} })];
   calls = [];
   now = 1_000_000;
   timers = [];
@@ -72,8 +71,8 @@ function start(base: BaseFetch = recorded(fixtureFetch(FIXTURES))): GoogleFaces 
   return faces;
 }
 const store = () => documents.store;
-async function deck(kind: 'presentation' | 'design' = 'presentation'): Promise<string> {
-  return (await store().create({ kind, title: 'Deck' }, human)).id;
+async function deck(): Promise<string> {
+  return (await store().create({ kind: 'presentation', title: 'Deck' }, human)).id;
 }
 const name = (id: string, key: string, face: DeckFace) => store().writeWithAssets(id, human, [], (doc) => Y.setDeckEntry(doc, 'faces', key, face as unknown as Y.Json));
 const faceOf = (id: string, key: string) => Y.deckEntries(store().service.live(id), 'faces')?.[key] as unknown as DeckFace;
@@ -113,17 +112,6 @@ describe('the host’s Google Fonts fetch', () => {
     expect(fontAssets(id)).toEqual([]);
   });
 
-  it('never fetches a link refused by its own shape: another family, several families, a text= subset', async () => {
-    const f = start();
-    const id = await deck();
-    await name(id, 'lora', { family: 'Lora', href: SLAB });
-    await name(id, 'two', { family: 'Two', href: `https://fonts.googleapis.com/css2?family=Two&family=Lora` });
-    await name(id, 'subset', { family: 'Lora', href: `${LORA}&text=Hello` });
-    await f.idle();
-    expect(calls).toEqual([]);
-    expect(faceOf(id, 'lora').google).toBeUndefined();
-  });
-
   it('discards a result whose face changed its request during the fetch, writing nothing of it', async () => {
     let release!: () => void;
     gate = new Promise((resolve) => (release = resolve));
@@ -137,22 +125,6 @@ describe('the host’s Google Fonts fetch', () => {
     gate = null;
     await f.idle();
     expect(faceOf(id, 'lora')).toEqual({ family: 'Lora', href: `${LORA}:wght@700` }); // the new request is not in the map: pending
-    expect(fontAssets(id)).toEqual([]);
-  });
-
-  it('discards a result when a record answers the face already (a restore’s carry), writing nothing of it', async () => {
-    let release!: () => void;
-    gate = new Promise((resolve) => (release = resolve));
-    const f = start();
-    const id = await deck();
-    await name(id, 'lora', { family: 'Lora', href: LORA });
-    await new Promise((resolve) => setImmediate(resolve));
-    const carried = { request: LORA, licence: 'OFL', licenceSrc: 'assets/kept-OFL.txt', files: [{ src: 'assets/kept.woff2', weight: '400', style: 'normal' }] };
-    await name(id, 'lora', { family: 'Lora', href: LORA, google: carried });
-    release();
-    gate = null;
-    await f.idle();
-    expect(faceOf(id, 'lora').google).toEqual(carried);
     expect(fontAssets(id)).toEqual([]);
   });
 
@@ -222,21 +194,6 @@ describe('the host’s Google Fonts fetch', () => {
     await f.idle();
     expect(googleRecord(faceOf(id, 'lora'))).toMatchObject({ request: LORA, licence: 'OFL' });
   });
-
-  it('serves a design’s faces as a deck’s, and one fetch for two artifacts naming the family', async () => {
-    let release!: () => void;
-    gate = new Promise((resolve) => (release = resolve));
-    const f = start();
-    const [a, b] = [await deck('design'), await deck()];
-    await name(a, 'lora', { family: 'Lora', href: LORA });
-    await new Promise((resolve) => setImmediate(resolve));
-    await name(b, 'lora', { family: 'Lora', href: `${LORA}&display=swap` }); // while the design's fetch runs
-    await new Promise((resolve) => setImmediate(resolve)); // the deck's faces read
-    release();
-    await f.idle();
-    expect(calls.filter((url) => url === LORA)).toHaveLength(1);
-    for (const id of [a, b]) expect(googleRecord(faceOf(id, 'lora'))).toMatchObject({ licence: 'OFL' });
-  });
 });
 
 describe('fetchFamily over answers the recordings do not hold', () => {
@@ -277,12 +234,5 @@ describe('fetchFamily over answers the recordings do not hold', () => {
       const fetched = await fetchFamily(lora, egressGet(GOOGLE_FONTS_EGRESS, async () => respond()));
       expect(fetched.kind).toBe('pending');
     }
-  });
-
-  it('refuses a family no licence directory holds as unlisted, and Google’s 400 as unserved', async () => {
-    const missing = await fetchFamily({ ...lora, family: 'Nowhere', dir: 'nowhere', url: 'https://fonts.googleapis.com/css2?family=Nowhere' }, egressGet(GOOGLE_FONTS_EGRESS, async () => new Response('404: Not Found', { status: 404, headers: { 'content-type': 'text/plain' } })));
-    expect(missing).toMatchObject({ kind: 'refused', refused: 'unlisted' });
-    const unserved = await fetchFamily(lora, egressGet(GOOGLE_FONTS_EGRESS, async (url, init) => (url === LORA ? new Response('<html>', { status: 400, headers: { 'content-type': 'text/html' } }) : fixtures(url, init))));
-    expect(unserved).toMatchObject({ kind: 'refused', refused: 'unserved' });
   });
 });

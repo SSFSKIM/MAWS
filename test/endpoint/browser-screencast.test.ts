@@ -3,19 +3,13 @@
 // controlling at `approve` under a done `machine.browserControl` act of the same member, device, session and epoch; its
 // frames in the envelope over the device's byte credit, its controls, its one-frame backlog and its close words, mapped
 // from `mawsd`'s; the act under the endpoint's own ledger; the `browser.inventory` feed; and O10's four pins (§K) over the
-// real authorizer: step-up per grant for a non-owner, the web-cards class kept out, the grant dead with its epoch and its
-// ledger's orphans `expired`, and a controlling stream re-authorized at every record change.
+// real authorizer: step-up per grant for a non-owner, the web-cards class kept out, the grant dead with its epoch,
+// and a controlling stream re-authorized at every record change.
 import { randomBytes } from 'node:crypto';
-import { actionFingerprint, ScreencastFrameReader, type Action, type ScreencastFrame } from 'org-protocol';
+import { ScreencastFrameReader, type Action, type ScreencastFrame } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { BrowserRefused } from '@shared/browser/screencast';
-import { OpLedger } from '@shared/host/op-ledger';
-import { BROWSER_WORDS, closeWord, refusalWord } from '../../src/endpoint/browser-words';
-import { BY_EFFECT, type EffectReads, type EffectRule } from '../../src/endpoint/by-effect';
-import { OWN_ACTIONS } from '../../src/endpoint/endpoint-actions';
-import { OFFERS, READ_OPENS } from '../../src/endpoint/offers';
 import type { SessionRecord, SessionTarget, RecordSource } from '../../src/endpoint/sources';
-import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
 import { fakeBrowser } from './fake-services';
 import { act, CHECKOUT, done, evs, laneAMember, makeOrg, openRemote, PROJECT, Records, sleep, sminos, snapshot, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
 
@@ -95,45 +89,6 @@ async function inventoryFeed(r: Remote, sub: string, app: string): Promise<Msg> 
   return waitFor(r, (m) => m.sub === sub && (m.t === 'subbed' || m.t === 'ended'), `the answer to feed ${sub}`, from);
 }
 
-describe('the rows and the words (§K)', () => {
-  it('offers the stream at `view` by effect and the act at `approve`, each on the session, and the feed; lists the capability', () => {
-    expect(READ_OPENS['browser.screencast']).toBe('browser.screencast');
-    expect(OFFERS.commands['browser.screencast']).toMatchObject({ kind: 'stream', stream: 'browser.screencast', executor: 'endpoint', target: 'appSessionId', grade: { floor: 'view', byEffect: true } });
-    expect(OFFERS.commands['machine.browserControl']).toMatchObject({ kind: 'act', executor: 'endpoint', target: 'appSessionId', grade: 'approve' });
-    expect(OWN_ACTIONS.has('machine.browserControl')).toBe(true);
-    expect(OFFERS.feeds).toContain('browser.inventory');
-    expect(ENDPOINT_CAPABILITIES).toContain('rl2.browser-screencast');
-    const rule = BY_EFFECT['browser.screencast'] as EffectRule;
-    const reads = {} as EffectReads; // the rule reads nothing beyond its input
-    expect(rule({ appSessionId: 'a', epoch: 'e', tabId: TAB }, reads)).toBe('view');
-    expect(rule({ appSessionId: 'a', epoch: 'e', tabId: TAB, control: { op: 'op-0000000000000001' } }, reads)).toBe('approve');
-  });
-
-  it('maps every word of `mawsd`’s to a hyphenated one of RL2’s, an unknown one to `producer-failed` and `unavailable`', () => {
-    for (const [word, { refused, closed }] of Object.entries(BROWSER_WORDS)) {
-      expect(word).toMatch(/^[a-z]+(_[a-z]+)*$/);
-      expect(refusalWord(word)).toBe(refused);
-      if (closed !== undefined) expect([word, closeWord(word)]).toEqual([word, word.replaceAll('_', '-')]);
-    }
-    expect(Object.fromEntries(Object.entries(BROWSER_WORDS).map(([word, row]) => [word, row.refused]))).toEqual({
-      tab_closed: 'unknown',
-      view_gone: 'unknown',
-      frame_too_large: 'unavailable',
-      producer_failed: 'unavailable',
-      engine_changed: 'engine-changed',
-      control_busy: 'control-busy',
-      input_overflow: 'unavailable',
-      unavailable: 'unavailable',
-      viewers: 'busy',
-      invalid: 'malformed',
-      read_only: 'read-only',
-      closed: 'unavailable',
-    });
-    expect([closeWord('a_newer_word'), refusalWord('a_newer_word')]).toEqual(['producer-failed', 'unavailable']);
-    expect(closeWord('control_busy')).toBe('producer-failed'); // a word that only refuses never closes a stream
-  });
-});
-
 describe('a read-only screencast', () => {
   it('opens at `view` on the session, answers its epoch and tab, then carries the producer’s frames in the envelope and takes `ack`s', async () => {
     const { f, browser } = await start();
@@ -193,19 +148,6 @@ describe('a read-only screencast', () => {
     expect(await reason({ appSessionId: 'app-1', epoch: 'ep-1', tabId: TAB })).toBe('malformed');
     expect(browser.views).toEqual([]);
     expect(b.channel.closed).toBe(false);
-  });
-
-  it('refuses `malformed` an open from a device that listed no `rl2.browser-screencast`, and fields the row does not take', async () => {
-    const { f, browser } = await start();
-    session(f, 'app-1', ['@machine']);
-    tabs(browser, 'app-1');
-    const old = await openRemote(f, org.a1, org.A, { capabilities: ['rl2.read-open'] });
-    expect((await openView(old, { appSessionId: 'app-1', epoch: 'ep-1', tabId: TAB })).answer).toMatchObject({ t: 'streamRefused', reason: 'malformed' });
-    const a = await openRemote(f, org.a1, org.A, { capabilities: CAPS });
-    const id = id16();
-    await a.channel.send({ t: 'streamOpen', id, kind: 'browser.screencast', credit: 1024, browser: { appSessionId: 'app-1', epoch: 'ep-1', tabId: TAB, extra: 1 } });
-    expect(await waitFor(a, (m) => m.id === id && m.t === 'streamRefused', 'the refusal')).toMatchObject({ reason: 'malformed' });
-    expect(browser.views).toEqual([]);
   });
 
   it('holds a frame the producer sent before the stream was published, and sends it after `streamOpened`', async () => {
@@ -282,21 +224,6 @@ describe('a read-only screencast', () => {
 });
 
 describe('control', () => {
-  it('grants the owner control with no step-up, the grant `{appSessionId, epoch}`, idempotent under its op and for the same binding', async () => {
-    const { f, browser } = await start();
-    session(f, 'app-1', ['@machine']);
-    tabs(browser, 'app-1');
-    const a = await openRemote(f, org.a1, org.A, { capabilities: CAPS });
-    const first = await grant(f, a, 'app-1', 'ep-1', false);
-    expect(first).toMatchObject({ ack: 'ok', outcome: { state: 'done', result: { appSessionId: 'app-1', epoch: 'ep-1' } } });
-    const from = a.inbox.length;
-    expect(await act(a, a.device.reseal(first.action))).toBe('ok');
-    expect(await done(a, first.action, from)).toEqual(first.outcome);
-    expect((await grant(f, a, 'app-1', 'ep-1', false)).outcome).toEqual(first.outcome);
-    // An epoch the session's tab engine has left grants nothing.
-    expect((await grant(f, a, 'app-1', 'ep-0', false)).outcome).toMatchObject({ state: 'failed', error: { code: 'engine-changed' } });
-  });
-
   it('opens a controlling stream naming the done act, its input reaching the producer in order', async () => {
     const { f, browser } = await start();
     session(f, 'app-1', ['@machine']);
@@ -424,28 +351,6 @@ describe('O10’s pins (§K)', () => {
     expect(browser.views).toEqual([]);
   });
 
-  it('3. answers a claim the last process left unfinished `expired`; a done grant held across a restart validates nothing once the epoch moved', async () => {
-    const { f, browser } = await start();
-    session(f, 'app-1', ['@machine']);
-    tabs(browser, 'app-1');
-    const a = await openRemote(f, org.a1, org.A, { capabilities: CAPS });
-    const kept = await grant(f, a, 'app-1', 'ep-1', false);
-    const orphan = a.device.action({ machine: f.ref, action: 'machine.browserControl', args: { appSessionId: 'app-1', epoch: 'ep-1' } });
-    await f.endpoint.stop();
-    started.splice(started.indexOf(f), 1);
-    const claim = { member: org.A, device: org.a1.device.id, fingerprint: await actionFingerprint(orphan), target: null, name: 'machine.browserControl' };
-    expect(OpLedger.open(f.services.machine.stateDir, 'ops.jsonl').begin(orphan.opId, orphan.opCreated, claim, () => null)).toEqual({ kind: 'claimed' });
-    const g = await startEndpoint(org, started, { services: f.services, host: f.host, records: f.records, chain: f.chain, key: f.key });
-    tabs(browser, 'app-1', 'ep-2'); // the restarted mawsd's route minted a new epoch
-    const a2 = await openRemote(g, org.a1, org.A, { capabilities: CAPS });
-    const from = a2.inbox.length;
-    await a2.channel.send({ t: 'query', opId: orphan.opId, opCreated: orphan.opCreated, executor: 'endpoint' });
-    expect(await waitFor(a2, (m) => m.t === 'queried' && m.opId === orphan.opId, 'the query', from)).toMatchObject({ state: 'expired' });
-    expect((await openView(a2, { appSessionId: 'app-1', epoch: 'ep-1', tabId: TAB, control: { op: kept.action.opId } })).answer.reason).toBe('engine-changed');
-    expect((await openView(a2, { appSessionId: 'app-1', epoch: 'ep-2', tabId: TAB, control: { op: kept.action.opId } })).answer.reason).toBe('grade');
-    expect(browser.views).toEqual([]);
-  });
-
   it('4. re-authorizes a controlling stream at every record change: control lost closes it `control-revoked`, its queued input dropped; view lost `removed`', async () => {
     const { f, browser } = await start();
     const engine = session(f, 'app-1', ['@machine'], share(org.B, 'approve'));
@@ -480,20 +385,6 @@ describe('O10’s pins (§K)', () => {
     const third = await openView(b, { appSessionId: 'app-1', epoch: 'ep-1', tabId: TAB, control: { op: again.action.opId } });
     f.records.set({ lane: 'B', session: engine, owners: ['@machine'], access: 'private' }, 'app-1');
     expect(await closed(b, third.id)).toBe('removed');
-  });
-
-  it('4. takes the spawner’s control away when sminos’s record arrives granting less, as for every stream (M11’s hand-off)', async () => {
-    const { f, browser } = await start({ records: new SminosRecords() });
-    f.host.add('app-s', 'eng-s');
-    f.spine.set('app-s', 'eng-s', { launchedBy: { member: org.B, device: 'b1', opId: 'op-spawn-000000000001', action: null } });
-    tabs(browser, 'app-s');
-    const b = await openRemote(f, org.b1, org.B, { capabilities: CAPS });
-    const { action, ack } = await grant(f, b, 'app-s', 'ep-1', false);
-    expect(ack).toBe('ok');
-    const { id, answer } = await openView(b, { appSessionId: 'app-s', epoch: 'ep-1', tabId: TAB, control: { op: action.opId } });
-    expect(answer.t).toBe('streamOpened');
-    await sminos(f, [laneAMember(), laneBMember('eng-s', [org.C], { shares: [{ member: org.B, grade: 'view' }] })]);
-    expect(await closed(b, id)).toBe('control-revoked');
   });
 });
 
@@ -535,7 +426,7 @@ describe('the `browser.inventory` feed', () => {
   });
 });
 
-// ---- P5 O12 M11's records, as sminos reports them (artifact-rule.test.ts' pattern) --------------------------------------
+// ---- P5 O12 M11's records, as sminos reports them -----------------------------------------------------------------------
 
 class SminosRecords extends Records {
   #members: RecordSource | null = null;

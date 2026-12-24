@@ -169,7 +169,7 @@ class YWriter {
   private patchInline(y: Node, base: PMNode, target: PMNode): void {
     const oldCells = pmCells(base);
     const newCells = pmCells(target);
-    const hunks = sentenceHunks(textOf(oldCells), textOf(newCells), diffCells(oldCells, newCells, { mergeWhitespace: this.plan.mergeWhitespace }));
+    const hunks = sentenceHunks(textOf(oldCells), textOf(newCells), diffCells(oldCells, newCells));
     const have = deltaCells(y.toDelta());
     const want = deltaCells(pmnodeToDelta(target));
     if (have.length !== oldCells.length || want.length !== newCells.length) throw new Error(`the patch writer's cells of ^${String(base.attrs.id)} disagree with Yjs (${have.length}/${oldCells.length}, ${want.length}/${newCells.length})`);
@@ -210,7 +210,7 @@ class YWriter {
     const oldCells = joinedCells(textblocksOf(base));
     const newCells = joinedCells(textblocksOf(target));
     if (oldSlots.length !== oldCells.length || newSlots.length !== newCells.length) throw new Error(`the patch writer's cells of ^${String(base.attrs.id)} disagree with Yjs on a type change`);
-    const hunks = sentenceHunks(textOf(oldCells), textOf(newCells), diffCells(oldCells, newCells, { mergeWhitespace: this.plan.mergeWhitespace }));
+    const hunks = sentenceHunks(textOf(oldCells), textOf(newCells), diffCells(oldCells, newCells));
     const carry: Carry = {
       kind: 'retype',
       blockId: String(target.attrs.id),

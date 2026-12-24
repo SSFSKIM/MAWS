@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { createTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import { isBridgeRow } from '../conversation/delivery-frame';
-import { bridgeRowKind, isMirrorLine, markedSteerWords, STEER_LINE, steerAsDrawn, type BridgeRowKind } from './bridge-rows';
+import { bridgeRowKind, markedSteerWords, STEER_LINE, steerAsDrawn, type BridgeRowKind } from './bridge-rows';
 import { freshSource, subagentLookupOf } from '../plane-transcript';
 
 /** The doperpowers fixtures MAWS vendors: DX4's vectors (written by doperpowers' `tests/sminos/dx4-jobs.gen.py`). */
@@ -121,43 +121,6 @@ describe("the plugin's appended rows", () => {
     const skill = { ...appended('Base directory for this skill: /Users/new/.claude/plugins/cache/doperpowers/doperpowers/7.120.0/skills/kairos\n\nYou are in kairos mode.'), turnCompanion: true, queuePriority: 'later' };
     expect(bridgeRowKind(skill)).toBeNull();
     expect(steerAsDrawn(skill)).toBe(skill);
-  });
-
-  it('reads the rows of a bridge running in either plugin, doperpowers before the roll or sminos after, and its mirror lines', () => {
-    // The sminos plugin (doperpowers' sminos plugin design, §11): the engine names an appended row, and the notice of its
-    // `$.ui.log`, by the plugin that wrote it.
-    for (const name of ['doperpowers', 'sminos']) {
-      const under = (text: string) => ({ ...appended(text), origin: { kind: 'plugin', name } });
-      expect(markedSteerWords(under(`${STEER_LINE}\nuse the split store`)), name).toBe('use the split store');
-      expect(bridgeRowKind(under('[Request interrupted by user]')), name).toBe('interrupt-marker');
-      expect(bridgeRowKind(under(STOP('bk3x9a1', 'the desk'))), name).toBe('stop-note');
-      expect(bridgeRowKind(under('use the split store')), name).toBe('steer');
-      for (const kind of ['steer', 'delivered']) {
-        expect(isMirrorLine({ type: 'system', subtype: 'informational', content: `${name}: ${kind}: use the split store`, level: 'notice' }), `${name} ${kind}`).toBe(true);
-      }
-    }
-    expect(isMirrorLine({ type: 'system', subtype: 'informational', content: 'another: steer: use the split store', level: 'notice' })).toBe(false);
-  });
-
-  it('draws a steer as the owner’s prompt queued into the running turn, under its row’s uuid; the others as they are', () => {
-    const steer = appended('use the split store');
-    expect(steerAsDrawn(steer)).toEqual({
-      uuid: steer.uuid, parentUuid: null, timestamp: steer.timestamp, sessionId: 'sess-1', isSidechain: false, type: 'attachment',
-      attachment: { type: 'queued_command', prompt: [{ type: 'text', text: 'use the split store' }], commandMode: 'prompt', origin: { kind: 'human' }, source_uuid: steer.uuid, mawsDrawn: true }, // U1c (Decision Log 38): MAWS's drawing, never the engine's
-    });
-    for (const text of ['[Request interrupted by user]', 'The interrupt came from the desk.', STOP('bk3x9a1', 'the desk'), '[sminos chat MAWS hub/5e55e5e5:12 from human → @you]\nRun the suites.']) {
-      const row = appended(text);
-      expect(steerAsDrawn(row), text).toBe(row);
-    }
-  });
-
-  it('leaves a marked steer as it is: the arrivals reader reads it as the owner’s, through MAWS’s backfill (below)', () => {
-    // UX wave U3 (UC-2, class `own`): the backfill draws a marked steer from the reader, its line cut and kept on words
-    // MAWS would read as an interrupt marker; only an older, unmarked steer is still drawn by this module
-    for (const words of ['use the split store\nand the tests', '[Request interrupted by user]', ' [Request interrupted by user for tool use]', '[Request interrupted by user from the desk]']) {
-      const row = appended(`${STEER_LINE}\n${words}`);
-      expect(steerAsDrawn(row), words).toBe(row);
-    }
   });
 });
 

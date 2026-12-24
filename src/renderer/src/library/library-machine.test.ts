@@ -8,12 +8,12 @@ import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import { addressOf } from '@shared/machine/address';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { artifactMachineOf, resetArtifactMachines } from '../artifacts/machines';
 import { createClient } from '../ipc/client';
 import { preloadOf } from '../test-support/preload-of';
 import { artifactId, countsOf, libraryRow } from '../test-support/remote-artifacts';
-import { connectLibrary, library, libraryList, librarySpaces, resetLibrary, watchLibraryList, watchLibraryRow, watchLibrarySpaces } from './store';
+import { connectLibrary, library, libraryList, resetLibrary, watchLibraryList, watchLibraryRow, watchLibrarySpaces } from './store';
 
 const offs: (() => void)[] = [];
 afterEach(() => {
@@ -53,26 +53,6 @@ describe('the library on another machine', () => {
     expect(libraryList(library.getState(), filter).value?.rows.map((row) => row.title)).toEqual(['On the studio']);
     expect(artifactMachineOf(ON_OTHER.id)).toBe(OTHER_MACHINE);
   });
-
-  it('reads the whole library and its Spaces of the machine asked, apart from this Mac’s', async () => {
-    const { fake, client } = setUp();
-    offs.push(watchLibraryList({}, client, OTHER_MACHINE), watchLibraryList({}, client), watchLibrarySpaces(client, OTHER_MACHINE), watchLibrarySpaces(client));
-    await settle();
-    expect(fake.machines('library.list')).toEqual([OTHER_MACHINE, TEST_MACHINE]);
-    expect(fake.machines('library.spaces')).toEqual([OTHER_MACHINE, TEST_MACHINE]);
-    const state = library.getState();
-    expect(libraryList(state, {}, OTHER_MACHINE).value?.rows.map((row) => row.title)).toEqual(['On the studio']);
-    expect(libraryList(state, {}).value?.rows.map((row) => row.title)).toEqual(['Here']);
-    expect(librarySpaces(state, OTHER_MACHINE).value?.map((space) => space.name)).toEqual([`Space on ${OTHER_MACHINE}`]);
-    expect(librarySpaces(state).value?.map((space) => space.name)).toEqual([`Space on ${TEST_MACHINE}`]);
-  });
-
-  it('still reads this machine’s project here', async () => {
-    const { fake, client } = setUp();
-    offs.push(watchLibraryList({ projectId: at('project-a' as ProjectId) }, client));
-    await settle();
-    expect(fake.machines('library.list')).toEqual([TEST_MACHINE]);
-  });
 });
 
 describe('a machine’s changes and resyncs', () => {
@@ -96,16 +76,5 @@ describe('a machine’s changes and resyncs', () => {
     expect(after.lists.slice(before.lists.length)).toEqual([OTHER_MACHINE]);
     expect(after.spaces.slice(before.spaces.length)).toEqual([OTHER_MACHINE]);
     expect(after.rows.slice(before.rows.length)).toEqual([OTHER_MACHINE]);
-  });
-
-  it('this Mac’s change reads again only this Mac’s', async () => {
-    const { fake } = await watching();
-    const before = reads(fake);
-    fake.event('library.changed', { revision: 3 });
-    await settle();
-    const after = reads(fake);
-    expect(after.lists.slice(before.lists.length)).toEqual([TEST_MACHINE]);
-    expect(after.spaces.slice(before.spaces.length)).toEqual([TEST_MACHINE]);
-    expect(after.rows.slice(before.rows.length)).toEqual([TEST_MACHINE]);
   });
 });

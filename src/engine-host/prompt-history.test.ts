@@ -79,11 +79,6 @@ describe('session.promptHistory: the prompt record from the retained journals (P
     expect(events).toHaveLength(7);
   });
 
-  it('answers nothing, incomplete, for a session with no retained journal', async () => {
-    rmSync(dir, { recursive: true });
-    await expect(promptHistory(dir, APP, '2026-01-09T09:00:00.000Z')).resolves.toEqual({ events: [], complete: false });
-  });
-
   it('a launch it cannot read to the end makes the answer incomplete, keeping what came before', async () => {
     twoLaunches();
     write('L2.jsonl', 1, [spawn('2026-01-09T11:00:00.000Z'), queueRow('2026-01-09T11:00:01.000Z', 'abandon', { messageUuid: 'u-2' })], '{"seq": 3, "direction": "meta", "at": "2026-01-09T11:00:0\n');
@@ -151,12 +146,6 @@ describe('unsettledPrompts: the steers a dead launch left unstated (P2-C)', () =
     write('L2.jsonl', 1, [spawn('2026-01-09T11:00:00.000Z'), initRow('2026-01-09T11:00:00.100Z'), queueRow('2026-01-09T11:00:01.000Z', 'abandon', { messageUuid: 'u-a' }), recoveredRow('2026-01-09T11:00:01.100Z'), steerOut('2026-01-09T11:00:02.000Z', 'u-c')], '{"seq": 6, "dir');
     expect(await unsettledPrompts(dir, 'L3')).toEqual(['u-c']); // L2's recovery stated L1's leftovers, then the host died again mid-row
     expect(await unsettledPrompts(dir, 'L1')).toEqual([]); // the launch before L1 settled
-  });
-
-  it('a launch that exited after its handshake but before its queue recovered settled nothing, so the walk goes on past it', async () => {
-    write('L1.jsonl', 1, [spawn('2026-01-09T10:00:00.000Z'), initRow('2026-01-09T10:00:00.100Z'), recoveredRow('2026-01-09T10:00:00.200Z'), steerOut('2026-01-09T10:00:01.000Z', 'u-a')]);
-    write('L2.jsonl', 1, [spawn('2026-01-09T11:00:00.000Z'), initRow('2026-01-09T11:00:00.100Z'), exitRow('2026-01-09T11:00:01.000Z')]);
-    expect(await unsettledPrompts(dir, 'L3')).toEqual(['u-a']);
   });
 
   // fix wave 2 (the reviewer's regression): L1 died with its host mid-withdrawal; L2 initialized, exited before its

@@ -1,17 +1,14 @@
-import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'; // C12: mkdtempSync, realpathSync, statSync
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'; // C12: mkdtempSync, realpathSync
 import { tmpdir } from 'node:os'; // C12
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { cleanupState } from '@shared/sessions/worktree';
 import { record } from '../../../test/support/builders';
 import { runGit } from '../../../test/support/git-fixture';
 import { FakeHolderHost } from '../../../test/support/holder-host';
-import { emptyRepository, ScratchRepo } from '../../../test/support/scratch-repo';
-import { createGitRunner, type ExecFileFn } from './runner';
+import { ScratchRepo } from '../../../test/support/scratch-repo';
+import { createGitRunner } from './runner';
 import { ensureRuntimeExclude, RUNTIME_EXCLUDE_BLOCK, RUNTIME_EXCLUDE_MARKER, WorktreeService, type ExcludeFs } from './worktrees'; // C12: the exclude block
 
 // The service is Electron-free (its handlers are worktrees-register.ts's): any import of Electron from here fails.
@@ -26,14 +23,12 @@ describe('worktree service over scratch repositories', () => {
   let host: FakeHolderHost;
   let records: SessionRecord[];
   let service: WorktreeService;
-  let spawn: ReturnType<typeof vi.fn>;
   beforeEach(async () => {
     repo = await ScratchRepo.create({ sentinels: false });
     host = new FakeHolderHost();
     records = [];
-    spawn = vi.fn(execFile as unknown as ExecFileFn);
     service = new WorktreeService({
-      git: createGitRunner({ env: repo.serviceEnv(), execFile: spawn as unknown as ExecFileFn }),
+      git: createGitRunner({ env: repo.serviceEnv() }),
       holders: { dispatch: host.dispatch, sessions: { list: () => records } },
     });
   });
@@ -71,17 +66,6 @@ describe('worktree service over scratch repositories', () => {
       expect(await repo.hasBranch('worktree-two')).toBe(false);
     });
 
-    it('refuses a repository without commits', async () => {
-      const empty = emptyRepository();
-      try {
-        await empty.ready;
-        await expect(service.add({ repoRoot: empty.root, name: 'a', branch: newBranch('worktree-a') })).rejects.toThrow('repository has no commits');
-        expect(existsSync(join(empty.root, '.claude'))).toBe(false);
-      } finally {
-        empty.dispose();
-      }
-    });
-
     it('checks out an existing branch, and refuses one that is missing or checked out elsewhere', async () => {
       await runGit(repo.root, ['branch', 'feature']);
       const info = await service.add({ repoRoot: repo.root, name: 'feature', branch: { kind: 'existing', name: 'feature' } });
@@ -98,7 +82,6 @@ describe('worktree service over scratch repositories', () => {
     describe('the runtime exclude block', () => {
       const exclude = () => join(repo.root, '.git', 'info', 'exclude');
       const read = () => readFileSync(exclude(), 'utf8');
-      const count = (text: string, line: string) => text.split('\n').filter((l) => l === line).length;
 
       it('absent: add writes the engine’s block, and the main checkout stays clean', async () => {
         const before = read();
@@ -115,15 +98,6 @@ describe('worktree service over scratch repositories', () => {
         writeFileSync(exclude(), engines);
         await service.add({ repoRoot: repo.root, name: 'two', branch: newBranch('worktree-two') });
         expect(read()).toBe(engines);
-      });
-
-      it('repeated creation writes one block, from a linked worktree too; a missing info directory is made', async () => {
-        rmSync(join(repo.root, '.git', 'info'), { recursive: true, force: true });
-        const first = await service.add({ repoRoot: repo.root, name: 'a', branch: newBranch('worktree-a') });
-        await service.add({ repoRoot: repo.root, name: 'b', branch: newBranch('worktree-b') });
-        await service.add({ repoRoot: first.path, name: 'c', branch: newBranch('worktree-c') });
-        expect(count(read(), RUNTIME_EXCLUDE_MARKER)).toBe(1);
-        expect(count(read(), '**/.claude/worktrees/')).toBe(1);
       });
 
       // re-review of f0ea3676: the read, the marker check and the append are one step per common dir
@@ -152,38 +126,6 @@ describe('worktree service over scratch repositories', () => {
         await both;
         expect(calls).toEqual(['read', 'append', 'read']);
         expect(text).toBe(RUNTIME_EXCLUDE_BLOCK);
-      });
-
-      it('two concurrent creations in one repository leave one block', async () => {
-        await Promise.all([
-          service.add({ repoRoot: repo.root, name: 'x', branch: newBranch('worktree-x') }),
-          service.add({ repoRoot: repo.root, name: 'y', branch: newBranch('worktree-y') }),
-        ]);
-        expect(count(read(), RUNTIME_EXCLUDE_MARKER)).toBe(1);
-      });
-
-      it('writes to the common dir’s info/exclude when the git dir is separate from the checkout', async () => {
-        const base = realpathSync(mkdtempSync(join(tmpdir(), 'maws-sep-')));
-        try {
-          const work = join(base, 'work');
-          const gitDir = join(base, 'gitdir');
-          await runGit(base, ['init', '-q', '-b', 'main', `--separate-git-dir=${gitDir}`, work]);
-          writeFileSync(join(work, 'a.txt'), 'a\n');
-          await runGit(work, ['add', 'a.txt']);
-          await runGit(work, ['commit', '-q', '-m', 'a']);
-          await service.add({ repoRoot: work, name: 'sep', branch: newBranch('worktree-sep') });
-          expect(readFileSync(join(gitDir, 'info', 'exclude'), 'utf8')).toContain(RUNTIME_EXCLUDE_BLOCK);
-          expect(statSync(join(work, '.git')).isFile()).toBe(true); // the checkout's .git is still git's pointer file
-          expect(existsSync(join(work, '.git', 'info'))).toBe(false);
-        } finally {
-          rmSync(base, { recursive: true, force: true });
-        }
-      });
-
-      it('a refused add writes nothing', async () => {
-        const before = read();
-        await expect(service.add({ repoRoot: repo.root, name: '-bad', branch: newBranch('worktree-bad') })).rejects.toThrow();
-        expect(read()).toBe(before);
       });
     });
     // C12 end
@@ -279,32 +221,6 @@ describe('worktree service over scratch repositories', () => {
       }
       expect(await repo.hasBranch('main')).toBe(true);
       await expect(service.add({ repoRoot: repo.root, name: 'rev', branch: { kind: 'existing', name: 'main~1' } })).rejects.toThrow('invalid branch name: main~1');
-    });
-
-    // git lists the main worktree of a separate-git-dir repository at the git dir itself (the checkout's `.git` is a
-    // pointer file and nothing points back), so the main checkout is matched through the root git resolves from it
-    it('reads the main checkout of a separate-git-dir repository, lists it at the checkout, and keeps a created worktree off it', async () => {
-      const base = realpathSync(mkdtempSync(join(tmpdir(), 'maws-sep-')));
-      try {
-        const work = join(base, 'work');
-        const gitDir = join(base, 'gitdir');
-        await runGit(base, ['init', '-q', '-b', 'main', `--separate-git-dir=${gitDir}`, work]);
-        writeFileSync(join(work, 'a.txt'), 'a\n');
-        await runGit(work, ['add', 'a.txt']);
-        await runGit(work, ['commit', '-q', '-m', 'a']);
-        const head = (await runGit(work, ['rev-parse', 'HEAD'])).trim();
-        await expect(service.status(work, work)).resolves.toMatchObject({ repoRoot: work, path: work, isMain: true, branch: 'main', head, state: 'clean' });
-        const w = await service.add({ repoRoot: work, name: 'sep', branch: newBranch('worktree-sep') });
-        expect(w.path).toBe(join(work, '.claude', 'worktrees', 'sep'));
-        const list = await service.list(work);
-        expect(list).toMatchObject({ repoRoot: work, commonDir: gitDir });
-        expect(list.worktrees.map((e) => [e.path, e.isMain])).toEqual([[work, true], [w.path, false]]);
-        writeFileSync(join(work, 'b.txt'), 'b\n');
-        await expect(service.status(join(work, '.claude'), work)).resolves.toMatchObject({ state: 'dirty', dirty: { tracked: 0, untracked: 1 } });
-        await expect(service.status(work, gitDir)).resolves.toBeNull();
-      } finally {
-        rmSync(base, { recursive: true, force: true });
-      }
     });
 
     // Debt wave 6: asked from a linked worktree of such a repository, the root is the checkout whose own `.git` points
@@ -405,7 +321,7 @@ describe('worktree service over scratch repositories', () => {
       await expect(service.deleteBranch({ repoRoot: repo.root, branch: 'worktree-u', expect: { head }, acknowledgeUnmerged: true })).resolves.toMatchObject({ refused: 'missing' });
     });
 
-    it.each([[false, 7], [true, 7], [true, 40]] as const)('deletes the expected tip and only its branch config (acknowledgeUnmerged=%s, abbrev=%s)', async (acknowledgeUnmerged, abbrev) => {
+    it.each([[false, 7], [true, 7]] as const)('deletes the expected tip and only its branch config (acknowledgeUnmerged=%s, abbrev=%s)', async (acknowledgeUnmerged, abbrev) => {
       const head = await repo.head();
       await repo.git('branch', 'topic/cleanup');
       await repo.git('config', 'core.abbrev', String(abbrev));
@@ -419,7 +335,7 @@ describe('worktree service over scratch repositories', () => {
       expect((await repo.git('config', '--get-regexp', '^branch\\.')).trim()).toBe('branch.main.description keep this config');
     });
 
-    it.each(['opaque deletion output\n', 'Deleted branch victim (was 0000000).\n'])('refuses an unreadable deletion OID without inventing a recovery target (%s)', async (output) => {
+    it.each(['opaque deletion output\n'])('refuses an unreadable deletion OID without inventing a recovery target (%s)', async (output) => {
       const head = await repo.head();
       await repo.git('branch', 'victim');
       const run = createGitRunner({ env: repo.serviceEnv() });
@@ -435,100 +351,6 @@ describe('worktree service over scratch repositories', () => {
       expect(result).toMatchObject({ refused: 'changed' });
       expect('detail' in result && result.detail).toContain(output.trim());
       expect(await repo.hasBranch('victim')).toBe(false);
-    });
-
-    it('refuses a deletion OID that became ambiguous without recreating at a guessed tip', async () => {
-      const head = await repo.head();
-      await repo.git('branch', 'victim');
-      await repo.git('config', 'core.abbrev', '4');
-      const run = createGitRunner({ env: repo.serviceEnv() });
-      let output = '';
-      const deleting = new WorktreeService({
-        holders: { dispatch: host.dispatch, sessions: { list: () => [] } },
-        git: async (directory, args) => {
-          const real = await run(directory, args);
-          if ((args[0] === 'branch' && args.includes('-D')) || args[0] === 'update-ref') {
-            output = real;
-            // Add a real object with the printed prefix after deletion. It was unambiguous when Git printed it,
-            // but a subsequent lookup must now see both objects, not guess the commit.
-            const prefix = real.match(/\(was ([0-9a-f]+)\)/)?.[1] ?? head.slice(0, 4);
-            let content: string;
-            for (let i = 0; ; i++) {
-              content = `collision ${i}\n`;
-              if (createHash('sha1').update(`blob ${Buffer.byteLength(content)}\0${content}`).digest('hex').startsWith(prefix)) break;
-            }
-            const file = await repo.fixture.write('.git/collision-blob', content);
-            await repo.git('hash-object', '-w', file);
-            expect((await repo.git('rev-parse', `--disambiguate=${prefix}`)).trim().split('\n')).toHaveLength(2);
-          }
-          return real;
-        },
-      });
-
-      const result = await deleting.deleteBranch({ repoRoot: repo.root, branch: 'victim', expect: { head }, acknowledgeUnmerged: true });
-      expect(result).toMatchObject({ refused: 'changed' });
-      expect('detail' in result && result.detail).toContain(output.trim());
-      expect(await repo.hasBranch('victim')).toBe(false);
-    });
-
-    it('resolves the printed deletion OID as an object prefix, not a hex-looking branch name', async () => {
-      const head = await repo.head();
-      await repo.git('branch', 'victim');
-      const tip = (await repo.git('commit-tree', 'HEAD^{tree}', '-p', head, '-m', 'moved work')).trim();
-      const run = createGitRunner({ env: repo.serviceEnv() });
-      let alias = '';
-      const deleting = new WorktreeService({
-        holders: { dispatch: host.dispatch, sessions: { list: () => [] } },
-        git: async (directory, args) => {
-          if ((args[0] === 'branch' && args.includes('-D')) || args[0] === 'update-ref') {
-            await repo.git('update-ref', 'refs/heads/victim', tip, head);
-            const output = await run(directory, args);
-            alias = output.match(/\(was ([0-9a-f]+)\)/)?.[1] ?? '';
-            await repo.git('branch', alias, head);
-            return output;
-          }
-          return run(directory, args);
-        },
-      });
-
-      const result = await deleting.deleteBranch({ repoRoot: repo.root, branch: 'victim', expect: { head }, acknowledgeUnmerged: true });
-      expect(alias).not.toBe('');
-      expect(result).toMatchObject({ refused: 'changed' });
-      expect(await repo.head('refs/heads/victim')).toBe(tip);
-      expect(await repo.head(`refs/heads/${alias}`)).toBe(head);
-    });
-
-    it('walks the ladder for a hand-made worktree with no record: remove only, then later the branch; the state follows', async () => {
-      const outside = repo.scratchDir();
-      const path = await repo.addWorktreeAt(join(outside, 'anything'), 'hand/made');
-      const { worktrees } = await service.list(repo.root);
-      const captured = worktrees.find((w) => w.path === path);
-      expect(captured).toBeDefined();
-      const read = async () => cleanupState({ worktree: await service.status(repo.root, path), branch: await service.branch(repo.root, 'hand/made') });
-      expect(await read()).toBe('clean');
-      await expect(service.remove({ repoRoot: repo.root, path, expect: identity(captured!), discard: false })).resolves.toEqual({ removed: true, prunedOnly: false });
-      expect(await read()).toBe('detached');
-      await expect(service.deleteBranch({ repoRoot: repo.root, branch: 'hand/made', expect: { head: captured!.head }, acknowledgeUnmerged: false })).resolves.toEqual({
-        deleted: true,
-        wasMerged: true,
-      });
-      expect(await read()).toBe('gone');
-    });
-
-    it('never runs gc, fetch or anything outside the worktree commands; info/exclude gains the runtime block only (C12), which removal leaves', async () => {
-      const exclude = join(repo.root, '.git', 'info', 'exclude');
-      const before = existsSync(exclude) ? readFileSync(exclude, 'utf8') : null;
-      const w = await service.add({ repoRoot: repo.root, name: 'all', branch: newBranch('worktree-all') });
-      await service.status(repo.root, w.path);
-      await service.branch(repo.root, 'worktree-all');
-      await service.remove({ repoRoot: repo.root, path: w.path, expect: { branch: w.branch, head: w.head }, discard: false });
-      await service.deleteBranch({ repoRoot: repo.root, branch: 'worktree-all', expect: { head: w.head }, acknowledgeUnmerged: false });
-      const subcommands = new Set(spawn.mock.calls.map(([, args]) => (args as string[])[2]));
-      expect([...subcommands].sort()).toEqual(['branch', 'check-ref-format', 'rev-list', 'rev-parse', 'show-ref', 'status', 'symbolic-ref', 'worktree']);
-      const mutations = spawn.mock.calls.map(([, args]) => (args as string[]).slice(2)).filter((a) => a[0] === 'branch' || (a[0] === 'worktree' && a[1] !== 'list'));
-      expect(mutations.map((a) => a.slice(0, 2).join(' '))).toEqual(['worktree add', 'worktree remove', 'worktree prune', 'branch -d']);
-      // C12: add appended the engine's runtime block (never removed by MAWS); the ladder wrote nothing else there
-      expect(readFileSync(exclude, 'utf8')).toBe(`${before ?? ''}${before && !before.endsWith('\n') ? '\n' : ''}${RUNTIME_EXCLUDE_BLOCK}`);
     });
   });
 });

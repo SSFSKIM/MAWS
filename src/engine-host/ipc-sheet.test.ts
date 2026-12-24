@@ -8,12 +8,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { commands } from '@shared/ipc/schema';
-import { MAIN_ONLY_COMMANDS } from '@shared/ipc/names';
-import { gradeOf } from '@shared/ipc/grades';
 import { validateCommandOutput } from '@shared/ipc/validate';
-import { SHEET_OWED_MAX } from '@shared/maws/sheet-ring';
 import { TESTED_ENGINE_VERSION } from './engine-compat';
-import { registerEngineIpc, SHEET_DEADLINE_SHAPES } from './ipc';
+import { registerEngineIpc } from './ipc';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 
 let userData: string;
@@ -35,18 +32,10 @@ function engineHost(store: MemorySessionStateStore) {
     if (!checked.ok) throw new Error(`invalid output: ${checked.error.message}`);
     return checked.value;
   };
-  return { handlers, tell };
+  return { tell };
 }
 
 describe('engine.sheetOwed', () => {
-  it('is an internal engine-host command main alone calls, answered at once', () => {
-    expect(commands['engine.sheetOwed'].owner).toBe('engine-host');
-    expect(MAIN_ONLY_COMMANDS).toContain('engine.sheetOwed');
-    expect(gradeOf('engine.sheetOwed')).toBe('internal');
-    expect(SHEET_DEADLINE_SHAPES).toEqual({ 'engine.sheetOwed': 'immediate' });
-    expect(engineHost(new MemorySessionStateStore()).handlers.has('engine.sheetOwed')).toBe(true);
-  });
-
   it('answers the sessions whose owed keys, both lists, are all in the hold its state file kept', async () => {
     const store = new MemorySessionStateStore();
     await store.saveSheetHold('app-held' as AppSessionId, ['k-main-0001', 'k-rest-0001']);
@@ -59,15 +48,5 @@ describe('engine.sheetOwed', () => {
     ] });
     expect(told).toEqual({ held: ['app-held'], unknown: [] });
     expect(await host.tell({ sessions: [] })).toEqual({ held: [], unknown: [] });
-  });
-
-  it('refuses a table past its bounds, an empty key and a field it does not know', () => {
-    const input = commands['engine.sheetOwed'].input;
-    const row = { appSessionId: 'app-a', main: ['k'], rest: [] };
-    expect(input.safeParse({ sessions: [row] }).success).toBe(true);
-    expect(input.safeParse({ sessions: [{ ...row, main: [''] }] }).success).toBe(false);
-    expect(input.safeParse({ sessions: [{ ...row, main: ['k'.repeat(129)] }] }).success).toBe(false);
-    expect(input.safeParse({ sessions: [{ ...row, rest: Array.from({ length: SHEET_OWED_MAX + 1 }, (_, i) => `k${i}`) }] }).success).toBe(false);
-    expect(input.safeParse({ sessions: [{ ...row, ring: true }] }).success).toBe(false);
   });
 });

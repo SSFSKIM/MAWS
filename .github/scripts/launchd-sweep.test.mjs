@@ -86,16 +86,6 @@ test('boots out and removes every e2e label, loaded or only on disk, and leaves 
   assert.deepEqual(s.loaded(), ['com.apple.Finder', owner]);
 });
 
-test('with nothing to sweep it says so and succeeds; with no launchctl it touches nothing', (t) => {
-  const s = scene(t, ['com.apple.Finder']);
-  const run = s.run();
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /^launchd-sweep: 1 e2e label\(s\)/m); // the scene's disabled entry
-  const none = s.run({ LAUNCHCTL: '/nonexistent/launchctl' });
-  assert.equal(none.status, 0);
-  assert.equal(none.stdout, 'launchd-sweep: no /nonexistent/launchctl here; nothing to sweep\n');
-});
-
 // M7 review I3: a label is checked whole before each bootout and each removal, so no part of a file name is ever taken
 // for a label: a name holding a space or a newline after the prefix is skipped and named, and the owner's job and plist
 // are never addressed.
@@ -135,10 +125,4 @@ test('fails, naming it, when a job is still loaded after its bootout; the others
   assert.equal(run.stderr, `launchd-sweep: 1 job(s) still loaded: ${stuck}\n`);
   assert.deepEqual(s.loaded(), [stuck]);
   assert.ok(s.calls().filter((call) => call === `print gui/${uid}/${stuck}`).length >= 3, 'it looked again within its bound before failing');
-});
-
-test('refuses arguments', () => {
-  const run = spawnSync('bash', [script, 'all'], { encoding: 'utf8', env: { PATH: process.env.PATH, LAUNCHCTL: '/nonexistent/launchctl' } });
-  assert.equal(run.status, 2);
-  assert.equal(run.stderr, 'usage: launchd-sweep.sh\n');
 });

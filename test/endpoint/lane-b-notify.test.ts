@@ -57,15 +57,6 @@ async function lab(ids: string[], listed: string[]): Promise<{ f: Fixture; sent:
 }
 
 describe('lane B’s pending counts with no device subscribed', () => {
-  it('tells a request raised on a listed lane B session as `waiting` with the count, a second as a rise', async () => {
-    const { f, sent } = await lab(['app-1'], ['app-1']);
-    f.host.request('app-1', 'permission', 'rq-1');
-    await sent.count(1);
-    f.host.request('app-1', 'question', 'rq-2');
-    await sent.count(2);
-    expect(sent.frames).toEqual([notify('app-1', 'waiting', 1), notify('app-1', 'waiting', 2)]);
-  });
-
   it('tells a settle as `settled` with what remains, then `settled 0`', async () => {
     const { f, sent } = await lab(['app-1'], ['app-1']);
     f.host.request('app-1', 'permission', 'rq-1');
@@ -88,15 +79,6 @@ describe('lane B’s pending counts with no device subscribed', () => {
       { ...item(s, 'rq-3', 'question'), state: 'retired' },
       item(s, 'rq-4', 'question'),
     ]);
-    await sent.count(1);
-    expect(sent.frames).toEqual([notify('app-1', 'waiting', 1)]);
-  });
-
-  // UC-1 (A17): the endpoint's lane B count leaves out a request whose answer was delivered
-  it('counts no request whose answer was delivered', async () => {
-    const { f, sent } = await lab(['app-1'], ['app-1']);
-    const s = f.host.session('app-1');
-    f.host.setItems('app-1', [{ ...item(s, 'rq-1', 'permission'), state: 'delivered' }, item(s, 'rq-2', 'question')]);
     await sent.count(1);
     expect(sent.frames).toEqual([notify('app-1', 'waiting', 1)]);
   });

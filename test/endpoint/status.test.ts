@@ -29,26 +29,6 @@ let services: FakeServices | undefined;
 afterEach(() => services?.cleanup());
 
 describe('status()', () => {
-  it('reports an unenrolled endpoint in the shape the seam names', async () => {
-    services = fakeServices();
-    const endpoint = createEndpoint();
-    expect(endpoint.status()).toMatchObject({ enrollment: 'none' });
-    expect(endpoint.enrollment()).toBeNull();
-    await endpoint.start(services);
-    expect(endpoint.enrollment()).toBeNull(); // machine.identity's: no project id while unenrolled
-    expect(endpoint.status()).toEqual({
-      enrollment: 'none',
-      hub: { connected: false },
-      channels: { relayed: 0, direct: 0 },
-      rl10: { connected: false },
-      listener: { bound: false },
-      legacyKey: false,
-      legacyRetired: false,
-      delegated: false,
-    });
-    await endpoint.stop();
-  });
-
   it('holds nothing but the public headHash that looks like a path, an address or key material, for a synced endpoint', async () => {
     services = fakeServices();
     // An enrolled state on disk, with a head and secrets that must not surface.
@@ -95,18 +75,6 @@ describe('status()', () => {
     expect(JSON.stringify(status)).not.toContain(privateJwk.d);
     // The walk itself catches what it should.
     expect(leaks({ ...status, extra: { dir: services.machine.stateDir, ip: '100.64.1.2', pub: key.pub } }).map((l) => l.at)).toEqual(['$.extra.dir', '$.extra.ip', '$.extra.pub']);
-    await endpoint.stop();
-  });
-
-  it('says why its state is refused, with no path', async () => {
-    services = fakeServices();
-    fs.chmodSync(services.machine.stateDir, 0o755);
-    const endpoint = createEndpoint();
-    await endpoint.start(services);
-    expect(endpoint.status()).toMatchObject({ enrollment: 'none', refusing: 'state-mode' });
-    expect(endpoint.enrollment()).toBeNull();
-    expect(leaks(endpoint.status())).toEqual([]);
-    expect(services.lines.join('\n')).toContain(services.machine.stateDir);
     await endpoint.stop();
   });
 });

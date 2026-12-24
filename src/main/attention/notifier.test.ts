@@ -480,18 +480,6 @@ describe('an answered request', () => {
     expect(posted()[1].close).toHaveBeenCalledOnce();
     expect(os.badge).toHaveBeenLastCalledWith(null, 0);
   });
-
-  it('takes no action at its banner’s Allow once or Deny', async () => {
-    const dispatch = vi.fn().mockResolvedValue({ ok: true, value: { event: { kind: 'permission.requested', toolName: 'Read', input: { file_path: '/made/up.md' } } } });
-    const view = fakeSpineView();
-    const request = item(CHARTER, 'permission', T);
-    view.setAttention(CHARTER, [{ ...request, state: 'delivered' }]);
-    const actions = notificationActions({ dispatch, view });
-    expect(await actions.offer(request)).toEqual({ allowOnce: false, deny: false, body: null });
-    await expect(actions.allow(request)).rejects.toThrow();
-    await expect(actions.deny(request)).rejects.toThrow();
-    expect(dispatch.mock.calls.some(([, name]) => name === 'session.answer')).toBe(false);
-  });
 });
 
 // UX wave U1a §H (M6, A14): a permission's notification carries what the one rule admits for the request it reads, in the

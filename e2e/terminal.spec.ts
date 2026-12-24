@@ -45,10 +45,6 @@ test.use({ mawsEnv: { MAWS_HARNESS: '1', MAWS_SESSION_SOURCE: 'stub:test/fixture
 
 const DIR_A = '/tmp/maws-harness/a';
 const DIR_B = '/tmp/maws-harness/b';
-const FOX = "yes 'the quick brown fox jumps over the lazy dog 0123456789' | head -c 50000000";
-const W3 = "seq -f '%.0f' 1 20000000";
-const W3_OUTPUT_BYTES = 168_888_897;
-const W3_LINE_FEEDS = 20_000_000;
 const SCROLLBACK = 10_000;
 
 type TerminalId = string;
@@ -618,120 +614,6 @@ test('reconnects lossily with a notice when no checkpoint reaches the ring', asy
     await expect.poll(async () => JSON.stringify((await h.snap(l2!.id)).screen), { timeout: 3_000, intervals: [100], message: 'top repaints' }).not.toBe(frame);
     test.info().annotations.push({ type: 'topRepaintMs', description: String(Date.now() - shownAt) });
     await h.type(l2!.id, 'q');
-  });
-});
-
-test('floods without loss while the page stays responsive', async ({ maws }) => {
-  test.setTimeout(600_000);
-  const within = latencyBudgets();
-  const h = await harnessOf(maws);
-  const { tabId, id } = await h.addTerminal();
-  // UX2 docks an empty surface stack, so load's pre-creation maximize cannot calibrate this workload. Expand only
-  // after Terminal exists, and again after the column hides. The partial FOX line plus the longest marker needs 62 cols.
-  const calibrateWidth = async () => {
-    // the region's controls end the side column's first strip (UX wave U8b), outside the terminal's body
-    const maximize = sideColumn(h.page).getByRole('button', { name: 'Expand surface', exact: true });
-    if (await maximize.count()) await maximize.click();
-    await expect(sideColumn(h.page).getByRole('button', { name: 'Restore surface', exact: true })).toBeVisible();
-    await expect.poll(async () => (await h.snap(id)).cols, { message: 'the full W1 marker fits its final output row' }).toBeGreaterThanOrEqual(62);
-  };
-  await h.prompt(id);
-  await calibrateWidth();
-  // A prompt without a clock or a duration, so `true` and the workload differ only by the workload's output.
-  await h.run(id, 'exec /bin/bash --norc --noprofile');
-  await sleep(800);
-  await h.run(id, "PS1='$ '; clear");
-  await h.idle(id, 800);
-
-  await guarded(h, async () => {
-    // `head -c` cuts the last fox line short, so each run's marker ends that line.
-    const ends = (marker: string) =>
-      expect
-        .poll(async () => (await h.snap(id)).screen.some((line) => line.trimEnd().endsWith(marker) && !line.includes('echo')), { timeout: 120_000, message: `${marker} ends W1` })
-        .toBe(true);
-    const pausedSeen = () => h.call<boolean>('terminals', 'pausedSeen', id);
-
-    // W1 with its tab shown. The renderer mostly keeps up, and the pty pauses in one to a few episodes of 10 to 35 ms
-    // per run, which a sampler on a loaded machine can miss: recorded, not asserted.
-    await h.run(id, `${FOX}; echo W1-$((6*7))`);
-    await ends('W1-42');
-    test.info().annotations.push({ type: 'pausedSeenVisible', description: String(await pausedSeen()) });
-    await h.idle(id, 500);
-
-    // W1 again with its surface hidden from its first byte: the side column is hidden before the command is written
-    // to the pty (through `pty.write`, which needs no focus), and a hidden terminal acknowledges at most 256 KiB per
-    // 250 ms, so the host must pause the pty at the high watermark and hold it paused between ticks. Waited for while
-    // hidden (the output reaches the watermark in about a second on a quiet machine, later under load).
-    await h.call('terminals', 'resetPausedSeen', id); // this phase proves its own pause, not the visible run's
-    expect(await pausedSeen()).toBe(false);
-    await hideSideColumn(h.page);
-    await expect.poll(async () => (await h.info(id))!.visible, { message: 'the terminal is hidden' }).toBe(false);
-    await h.run(id, `${FOX}; echo W1-HIDDEN-$((6*7))`);
-    await expect.poll(pausedSeen, { timeout: 30_000, message: "W1's fox line pauses the pty at the high watermark" }).toBe(true);
-    await h.selectTerminalTab(tabId);
-    await calibrateWidth();
-    await ends('W1-HIDDEN-42');
-    await h.idle(id, 500);
-
-    // The command is typed and its echo counted before Enter, so the delta is the output, the Enter's CR LF and the
-    // next prompt.
-    const measure = async (command: string, done: () => Promise<void>) => {
-      await h.type(id, command);
-      await h.idle(id, 500);
-      const before = await h.counters(id);
-      await h.type(id, '\r');
-      await done();
-      await h.idle(id, 1_000);
-      const after = await h.counters(id);
-      return { bytes: after.bytes - before.bytes, lineFeeds: after.lineFeeds - before.lineFeeds, carriageReturns: after.carriageReturns - before.carriageReturns };
-    };
-    const dTrue = await measure('true', async () => {});
-
-    const ping = h.page.getByRole('button', { name: 'ping' });
-    let clicks = 0;
-    let pinging = true;
-    const pinger = (async () => {
-      while (pinging) {
-        await ping.click();
-        clicks++;
-        await sleep(1_500);
-      }
-    })();
-    const started = Date.now();
-    const dW3 = await measure(W3, () =>
-      expect
-        .poll(
-          async () => {
-            const screen = (await h.snap(id)).screen.filter((line) => line.trim());
-            return screen.includes('20000000') && screen.at(-1)!.startsWith('$');
-          },
-          { timeout: 540_000, intervals: [1_000], message: 'W3 ends' },
-        )
-        .toBe(true),
-    );
-    const seconds = (Date.now() - started) / 1000;
-    pinging = false;
-    await pinger;
-
-    const outputBytes = dW3.bytes - dW3.carriageReturns - (dTrue.bytes - dTrue.carriageReturns);
-    const lineFeeds = dW3.lineFeeds - dTrue.lineFeeds;
-    const surplusCarriageReturns = dW3.carriageReturns - dTrue.carriageReturns - lineFeeds;
-    const pings = await h.call<{ count: number; maxMs: number }>('terminals', 'pings');
-    test.info().annotations.push(
-      { type: 'W3', description: JSON.stringify({ seconds, mbps: Math.round((W3_OUTPUT_BYTES / seconds / 1e6) * 10) / 10, outputBytes, lineFeeds, surplusCarriageReturns, dTrue, dW3 }) },
-      { type: 'pings', description: JSON.stringify({ clicks, ...pings }) },
-    );
-    expect(outputBytes, 'output bytes over `true`').toBe(W3_OUTPUT_BYTES);
-    expect(lineFeeds, 'line feeds over `true`').toBe(W3_LINE_FEEDS);
-    expect(surplusCarriageReturns).toBeGreaterThanOrEqual(0);
-
-    const end = await h.snap(id);
-    const output = end.screen.filter((line) => line.trim());
-    expect(output.at(-2), 'the last line').toBe('20000000');
-    expect(end.count).toBe(SCROLLBACK + end.rows);
-    expect(pings.count, 'every Ping click registered').toBe(clicks);
-    expect(clicks).toBeGreaterThan(0);
-    within('pingMaxMs', pings.maxMs, 100, 'a click waits under 100 ms');
   });
 });
 

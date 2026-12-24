@@ -212,7 +212,7 @@ export function assertNoAuthFixture(inputs: ProbeLaunchInputs): void {
 }
 
 // The PATH a probe launch hands its engine: the layout's bin first, then the runner's.
-export const launchPathOf = (layout: ProbeLayout) => `${layout.bin}:${process.env.PATH ?? '/usr/bin:/bin'}`;
+const launchPathOf = (layout: ProbeLayout) => `${layout.bin}:${process.env.PATH ?? '/usr/bin:/bin'}`;
 
 export interface ProbeEngine {
   client: ControlClient;

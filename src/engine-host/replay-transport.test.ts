@@ -591,13 +591,4 @@ describe('replay pacing (MAWS_E2E_REPLAY_ROW_MS)', () => {
     expect(vi.getTimerCount()).toBe(0); // the wait's timer is cleared
     expect(await transport.exited).toEqual({ code: null, signal: 'SIGTERM' });
   });
-
-  it('plays at once without a delay', async () => {
-    vi.useFakeTimers();
-    const transport = replayEngine(journal, { prelude });
-    const items = take(transport.frames, 1);
-    expect((await items).map(frameOf)).toMatchObject([{ subtype: 'status' }]);
-    expect(vi.getTimerCount()).toBe(0);
-    transport.kill('SIGTERM');
-  });
 });

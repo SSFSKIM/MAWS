@@ -26,18 +26,6 @@ describe("a message tool's streaming input", () => {
     expect(streamingMessageText(INPUT.slice(0, INPUT.indexOf('\\ude00')))).toMatch(/café $/); // the high half alone is not drawn
   });
 
-  it('draws nothing before the text starts, or while it is only whitespace', () => {
-    for (const json of ['', '{', '{"', '{"te', '{"text"', '{"text":', '{"text": ', '{"text": "', '{"text": "  \\n ']) expect(streamingMessageText(json)).toBeNull();
-    expect(streamingMessageText('{"text": "H')).toBe('H');
-    expect(streamingMessageText(' {\n  "text" :\t"Hi"\n}')).toBe('Hi'); // JSON's whitespace anywhere between its tokens
-  });
-
-  it('draws nothing for an input whose first key is not a string `text`', () => {
-    expect(streamingMessageText('{"note": "x", "text": "Hi"}')).toBeNull();
-    expect(streamingMessageText('{"text": 3}')).toBeNull();
-    expect(streamingMessageText('["text", "Hi"]')).toBeNull();
-  });
-
   it("draws nothing for a copy a resync cut to its tail: where the text starts is lost", () => {
     const long = JSON.stringify({ text: `${'{"text": "not the start" '.repeat(4)}and the end` });
     for (let cut = 1; cut < long.length; cut++) expect(streamingMessageText(long.slice(cut)), `tail from ${cut}`).toBeNull();

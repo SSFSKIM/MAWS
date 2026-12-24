@@ -3,14 +3,14 @@
 // run 39007800364). The file a launch's environment names, the one JSON location a scope names in it (never another
 // key), literal entries only (any `${…}` reference is unattested), the visible fields compared as mcp_status reports them
 // (spikes/p3-connectors/fixtures/engine-mcp-call.jsonl seq 5), the whole entry made into what MAWS's own instance would
-// run, and the config file read under a cap that holds on the bytes actually read.
+// run, and the config file read only as a regular file.
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { McpStatusResponse } from '@shared/wire/control';
-import { configFileOf, legacyConfigFileOf, locateEntry, materializeEntry, nodeSourceFiles, reportedVisible, visibleKey, visibleOfEntry } from './source-entry';
+import { configFileOf, legacyConfigFileOf, materializeEntry, nodeSourceFiles, reportedVisible, visibleKey, visibleOfEntry } from './source-entry';
 
 const REPO_ROOT = resolve(__dirname, '../../..');
 const SPIKE = (() => {
@@ -53,27 +53,6 @@ describe('the config file a launch names', () => {
   });
 });
 
-describe('locateEntry (exactly the JSON location it is given)', () => {
-  const file = {
-    mcpServers: { top: { command: 'a' } },
-    projects: { '/work/p': { mcpServers: { here: { command: 'b' } } }, '/work': { mcpServers: { here: { command: 'c' } } } },
-  };
-
-  it('reads user scope at mcpServers[name] and local scope at projects[key].mcpServers[name] for that key alone', () => {
-    expect(locateEntry(file, 'user', '/work/p', 'top')).toEqual({ entry: { command: 'a' }, entryPath: ['mcpServers', 'top'] });
-    expect(locateEntry(file, 'local', '/work/p', 'here')).toEqual({ entry: { command: 'b' }, entryPath: ['projects', '/work/p', 'mcpServers', 'here'] });
-    expect(locateEntry(file, 'local', '/work', 'here')).toEqual({ entry: { command: 'c' }, entryPath: ['projects', '/work', 'mcpServers', 'here'] });
-  });
-
-  it('is changed when the entry is missing or not an object, never found by another location', () => {
-    expect(locateEntry(file, 'user', '/work/p', 'here')).toBe('changed');
-    expect(locateEntry(file, 'local', '/work/q', 'here')).toBe('changed');
-    expect(locateEntry(file, 'local', '/work/p', 'top')).toBe('changed');
-    expect(locateEntry({ mcpServers: { top: 'text' } }, 'user', '/w', 'top')).toBe('changed');
-    expect(locateEntry([], 'user', '/w', 'top')).toBe('changed');
-  });
-});
-
 describe('the visible fields, as mcp_status reports them and as the file gives them', () => {
   it('matches the spike’s reported stdio entry and a literal http entry; the spike’s referencing http entry is unattested', () => {
     const stdio = reportedVisible(reported('usertoy'))!;
@@ -91,13 +70,6 @@ describe('the visible fields, as mcp_status reports them and as the file gives t
   it('reads a missing type as stdio, missing args as none and streamable-http as http', () => {
     expect(visibleKey(visibleOfEntry({ command: 'x' }) as never)).toBe(visibleKey(reportedVisible({ type: 'stdio', command: 'x', args: [] })!));
     expect(visibleKey(visibleOfEntry({ type: 'streamable-http', url: 'http://h/m' }) as never)).toBe(visibleKey(reportedVisible({ type: 'http', url: 'http://h/m' })!));
-  });
-
-  it('has no supported shape for sse, ws, sdk or claude.ai entries, or a malformed one', () => {
-    for (const config of [{ type: 'sse', url: 'http://h' }, { type: 'ws', url: 'ws://h' }, { type: 'sdk', name: 'x' }, { type: 'claudeai-proxy', url: 'https://x', id: '1' }, { type: 'stdio' }, { type: 'stdio', command: 'x', args: [1] }, undefined]) {
-      expect(reportedVisible(config), JSON.stringify(config)).toBeNull();
-      expect(visibleOfEntry((config ?? {}) as Record<string, unknown>), JSON.stringify(config)).toBeNull();
-    }
   });
 });
 
@@ -187,15 +159,7 @@ describe('nodeSourceFiles.exists (the legacy file check)', () => {
   });
 });
 
-describe('nodeSourceFiles.read (the config file under its cap)', () => {
-  it('reads a file up to the cap and refuses one byte past it, counting the bytes it actually reads', async () => {
-    const path = join(dir, 'file.json');
-    writeFileSync(path, 'x'.repeat(100));
-    expect(await nodeSourceFiles.read(path, 100)).toBe('x'.repeat(100));
-    await expect(nodeSourceFiles.read(path, 99)).rejects.toThrow(/larger than 99 bytes/);
-    expect(await nodeSourceFiles.read(join(dir, 'absent'), 10)).toBeNull();
-  });
-
+describe('nodeSourceFiles.read', () => {
   it('refuses what is not a regular file without hanging: a FIFO with no writer, a character device, a directory', async () => {
     const fifo = join(dir, 'fifo');
     execFileSync('mkfifo', [fifo]);

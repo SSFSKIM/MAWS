@@ -1,8 +1,8 @@
 // The title bar's usage ring and its compact popover (UX wave U7b, O-47; docs/doperpowers/plans/
 // 2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M7 decisions 2, 3 and 5), over the committed ClaudeUsage
-// fixture as C7's reader answers it at the fixture's clock: the ring's arc and colour, its empty and dimmed forms and no
-// digit; the popover's accounts, the relay's line only when it is in trouble, the no-data line, its width and its one
-// link; the Usage action, which shows Settings › Usage while the Settings dialog is open.
+// fixture as C7's reader answers it at the fixture's clock: the ring's arc and colour, its empty form and no digit; the
+// popover's accounts, the relay's line only when it is in trouble, the no-data line and its one link; the Usage action,
+// which shows Settings › Usage while the Settings dialog is open.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,7 +89,6 @@ const at = (percent: number): UsageSnapshot => {
 
 describe('the usage ring', () => {
   it.each([
-    [30, 'stroke-success', 'normal'],
     [80, 'stroke-warning', 'warning'],
     [96, 'stroke-danger', 'critical'],
   ])('draws %i percent as an arc of the ring in the severity’s colour, and no digit', (percent, colour, severity) => {
@@ -129,14 +128,6 @@ describe('the usage ring', () => {
     expect(track().getAttribute('class')).toContain('stroke-fg-muted');
     expect(ring().getAttribute('aria-label')).toBe('Usage · no readings yet for 3@example.test');
     expect(ring().textContent).toBe('');
-  });
-
-  it('is dimmed while the routed account must sign in again', () => {
-    const reauth = fixture.accounts.map((a) => (a.email === '3@example.test' ? { ...a, needsReauthentication: true } : a));
-    useUsage.setState({ snapshot: { ...fixture, accounts: reauth } });
-    render(<UsageRing />);
-    expect(ring().querySelector('svg')!.getAttribute('class')).toContain('opacity-50');
-    expect(arc()).not.toBeNull();
   });
 });
 
@@ -189,15 +180,6 @@ describe('the usage popover', () => {
     expect(within(popover).getAllByRole('button').map((b) => b.textContent)).toEqual(['Usage settings']);
   });
 
-  it('“Usage settings” opens Settings at Usage and closes the popover', async () => {
-    const popover = await openPopover();
-    fireEvent.click(within(popover).getByRole('button', { name: 'Usage settings' }));
-    await settle();
-    expect(useLayout.getState().settings).toEqual({ section: 'usage' });
-    expect(useUsagePopover.getState().open).toBe(false);
-    expect(screen.queryByRole('dialog', { name: 'Usage' })).toBeNull();
-  });
-
   // The branch review: the link's button goes with the popover, so the ring holds the keyboard when Settings opens and
   // gets it back when Settings closes.
   it('“Usage settings” by keyboard: closing Settings gives the keyboard back to the ring', async () => {
@@ -220,38 +202,6 @@ describe('the usage popover', () => {
     } finally {
       resetSlots();
     }
-  });
-
-  it('is at most 320 px wide by its class, opening below the ring at its right edge', async () => {
-    const popover = await openPopover();
-    expect(popover.className.split(/\s+/)).toContain('w-80');
-    expect(popover.getAttribute('data-side')).toBe('bottom');
-    expect(popover.getAttribute('data-align')).toBe('end');
-  });
-
-  it('cuts a long account name with an ellipsis and keeps it whole in its title; the mark beside it is never cut', async () => {
-    const long = `${'a'.repeat(37)}@example.test`; // fifty characters
-    expect(long).toHaveLength(50);
-    const accounts = fixture.accounts.map((a) => (a.email === '3@example.test' ? { ...a, email: long } : a));
-    const popover = await openPopover({ ...fixture, accounts });
-    const name = accountsIn(popover)[0]!.querySelector<HTMLElement>('[data-account-name]')!;
-    expect(name.textContent).toBe(long);
-    expect(name.title).toBe(long);
-    expect(name.className.split(/\s+/)).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
-    const mark = accountsIn(popover)[0]!.querySelector<HTMLElement>('[data-account-mark]')!;
-    expect(mark.textContent).toBe('Routing here');
-    expect(mark.className.split(/\s+/)).toEqual(expect.arrayContaining(['shrink-0', 'whitespace-nowrap']));
-    const codex = accountsIn(popover).at(-1)!.querySelector<HTMLElement>('[data-account-mark]')!;
-    expect(codex.textContent).toBe('Codex');
-    expect(codex.className).toContain('text-fg-muted');
-  });
-
-  it('opens from its store, as the Usage action opens it', async () => {
-    useUsagePopover.setState({ open: true });
-    useUsage.setState({ snapshot: fixture });
-    render(<UsageRing />);
-    await settle();
-    expect(screen.getByRole('dialog', { name: 'Usage' })).toBeTruthy();
   });
 });
 

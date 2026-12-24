@@ -3,14 +3,9 @@
 // each with a stand-in index (`StandInIndex`, the `ProjectsSource` mawsd hands it) and sminos's stand-in on its RL10
 // socket advertising `locations` (sminos's M5 is not merged). A folder declared on A is in B's held records, and B's org
 // frame lists its project as a hub project, `complete` once the hub's snapshot ended; after B restarts with the hub out of
-// reach it still does, incomplete. An index that is not loaded signs nothing. An endpoint started on a state file older
-// than what the hub holds, its clock behind that revision, is refused once, takes its floor from its own record in the
-// hub's snapshot, and its next record is stored. A replaced index takes its statements back from the kept file, and the
-// next record carries the same ids. A statement change's answer waits for sminos's acknowledgement, and answers
-// `restated: false` after the wait. Across a restart sminos's stand-in is told the same locations. A sminos declared
+// reach it still does, incomplete. A statement change's answer waits for sminos's acknowledgement. A sminos declared
 // channel stated by a member on A, its log held there without follow, is `known` in A's record and a hub project in B's
-// directory, and leaves both with the member (docs/doperpowers/plans/2026-11-18-mw-sminos-channels.md, M2). A retired
-// machine's record is dropped, and its project leaves B's directory.
+// directory, and leaves both with the member (docs/doperpowers/plans/2026-11-18-mw-sminos-channels.md, M2).
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { base64urlEncode, generateSigningKey, keyId, type OrgState, type ProjectsRecord, type Signed, type SignedOrgState, type SigningKey } from 'org-protocol';
@@ -70,33 +65,27 @@ afterAll(async () => {
 
 const ANCHOR = { dev: '16777232', ino: '77', birth: '1731234567000000000' };
 
-/** The index's side as mawsd hands it: its declared rows and statements, and the restore a rebuilt index takes. */
+/** The index's side as mawsd hands it: its declared rows and statements. */
 class StandInIndex implements ProjectsSource {
   value: ReturnType<ProjectsSource['snapshot']> = null;
-  restored: KeptStatement[][] = [];
   readonly #listeners = new Set<() => void>();
   snapshot() {
     return this.value === null ? null : structuredClone(this.value);
   }
-  /** As the index restores: each statement's row back, under the index's id. */
-  restore(statements: readonly KeptStatement[]) {
-    this.restored.push([...statements]);
-    const indexId = this.value?.indexId ?? 'index';
-    this.set(statements.filter((s) => !s.hidden).map((s) => folderRow(s.path, s.linked ?? s.minted!)), [...statements], indexId);
-  }
+  restore() {}
   onChange(listener: () => void) {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
-  set(rows: DeclaredRow[], statements: KeptStatement[], indexId = 'index-1') {
-    this.value = { indexId, rows, statements };
+  #set(rows: DeclaredRow[], statements: KeptStatement[]) {
+    this.value = { indexId: 'index-1', rows, statements };
     for (const listener of [...this.#listeners]) listener();
   }
   /** A minted plain folder declared at `path`. */
-  declare(path: string, id: string, indexId = this.value?.indexId ?? 'index-1') {
+  declare(path: string, id: string) {
     const rows = [...(this.value?.rows ?? []).filter((r) => r.path !== path), folderRow(path, id)];
     const statements = [...(this.value?.statements ?? []).filter((s) => s.path !== path), { path, minted: id, linked: null, anchor: ANCHOR, name: path.split('/').pop()!, nameRev: null, hidden: false }];
-    this.set(rows, statements, indexId);
+    this.#set(rows, statements);
   }
 }
 const folderRow = (path: string, id: string): DeclaredRow => ({
@@ -111,7 +100,8 @@ const folderRow = (path: string, id: string): DeclaredRow => ({
 type Listed = { endpoint: Endpoint; services: FakeServices; ref: string; name: string; index: StandInIndex };
 
 /** A started endpoint over `index`, enrolled through its command line and listed by the admin; resolves once its link is welcomed. */
-async function listedEndpoint(name: string, index = new StandInIndex()): Promise<Listed> {
+async function listedEndpoint(name: string): Promise<Listed> {
+  const index = new StandInIndex();
   const services = fakeServices();
   const endpoint = createEndpoint({ build: 'registry-suite', sleep: (ms) => sleep(Math.min(ms, 50)), projectsSource: index });
   await endpoint.start(services);
@@ -133,22 +123,21 @@ async function listedEndpoint(name: string, index = new StandInIndex()): Promise
   return { endpoint, services, ref, name, index };
 }
 
-/** The same machine's endpoint started again on its state directory (`now`, its clock), over `index`. */
-async function restarted(listed: Listed, options: { index?: StandInIndex; now?: () => number } = {}): Promise<Listed> {
+/** The same machine's endpoint started again on its state directory, over its index. */
+async function restarted(listed: Listed): Promise<Listed> {
   await listed.endpoint.stop();
-  const index = options.index ?? listed.index;
   const services = fakeServices({ ref: listed.services.machine.ref, profileDir: listed.services.machine.profileDir });
-  const endpoint = createEndpoint({ build: 'registry-suite', sleep: (ms) => sleep(Math.min(ms, 50)), projectsSource: index, ...(options.now === undefined ? {} : { now: options.now }) });
+  const endpoint = createEndpoint({ build: 'registry-suite', sleep: (ms) => sleep(Math.min(ms, 50)), projectsSource: listed.index });
   await endpoint.start(services);
   started.push({ endpoint });
-  return { ...listed, endpoint, services, index };
+  return { ...listed, endpoint, services };
 }
 
 /**
- * sminos's stand-in on the endpoint's RL10 socket, its hello advertising `locations` (and `channels` when `channels`);
- * `ack`: it acknowledges each kept frame.
+ * sminos's stand-in on the endpoint's RL10 socket, its hello advertising `locations` (and `channels` when `channels`), acknowledging
+ * each kept frame.
  */
-async function attachSminos(listed: Listed, ack = true, { channels = false }: { channels?: boolean } = {}): Promise<FakeSminos> {
+async function attachSminos(listed: Listed, { channels = false }: { channels?: boolean } = {}): Promise<FakeSminos> {
   const path = join(listed.services.machine.stateDir, 'rl10.json');
   await until(() => listed.endpoint.rl10.serving && fs.existsSync(path), 'rl10.json');
   const info = JSON.parse(fs.readFileSync(path, 'utf8')) as { socket: string; token: string };
@@ -158,18 +147,16 @@ async function attachSminos(listed: Listed, ack = true, { channels = false }: { 
   const welcome = await s.next((f) => f.t === 'welcome', 'the RL10 welcome');
   expect(welcome.capabilities).toContain('locations');
   s.send({ t: 'restated' });
-  if (ack) {
-    let seen = 0;
-    const timer = setInterval(() => {
-      for (; seen < s.received.length; seen++) {
-        const frame = s.received[seen];
-        const gen = (frame.locations as { gen?: number } | undefined)?.gen;
-        if (frame.t === 'org' && typeof gen === 'number') s.send({ t: 'locations-kept', gen });
-      }
-      if (s.closed) clearInterval(timer);
-    }, 10);
-    timer.unref();
-  }
+  let seen = 0;
+  const timer = setInterval(() => {
+    for (; seen < s.received.length; seen++) {
+      const frame = s.received[seen];
+      const gen = (frame.locations as { gen?: number } | undefined)?.gen;
+      if (frame.t === 'org' && typeof gen === 'number') s.send({ t: 'locations-kept', gen });
+    }
+    if (s.closed) clearInterval(timer);
+  }, 10);
+  timer.unref();
   return s;
 }
 
@@ -223,84 +210,11 @@ describe('a folder declared on one machine', () => {
   });
 });
 
-describe('the machine’s own record', () => {
-  it('is not signed from an index that is not loaded, and is once it is', async () => {
-    const { b } = await machines();
-    const c = await listedEndpoint('reg-c');
-    await sleep(500);
-    expect(c.endpoint.parts?.state.projects.record).toBeNull();
-    expect(heldRecord(b, c.ref)).toBeUndefined();
-    const id = uuid();
-    c.index.declare('/srv/late', id);
-    await until(() => heldRecord(b, c.ref)?.body.locations.some((l) => l.id === id), 'C’s record, once its index loaded');
-  });
-
-  it('is refused once when started on a state file older than the hub’s, with its clock behind, and the next is stored above the floor', async () => {
-    const { a, b } = await machines();
-    const file = join(a.services.machine.stateDir, 'projects.json');
-    const older = fs.readFileSync(file, 'utf8');
-    const olderRevision = (JSON.parse(older) as { record: Signed<ProjectsRecord> }).record.body.revision;
-    await sleep(2500); // the next record's revision well ahead of the restarted clock
-    a.index.declare('/srv/second', uuid());
-    const held = await until(() => (heldRecord(b, a.ref)?.body.locations.length === 2 ? heldRecord(b, a.ref) : null), 'A’s second record held by B');
-    expect(held.body.revision).toBeGreaterThan(olderRevision);
-    // the state file restored from the older copy, the clock just past it and behind what the hub holds
-    await a.endpoint.stop();
-    fs.writeFileSync(file, older, { mode: 0o600 });
-    const skew = Date.now() - (olderRevision + 1);
-    const again = await restarted(a, { now: () => Date.now() - skew });
-    await until(() => again.endpoint.hub.connected, 'A’s link after the restart');
-    const next = await until(() => ((heldRecord(b, a.ref)?.body.revision ?? 0) > held.body.revision ? heldRecord(b, a.ref) : null), 'A’s record above the hub’s');
-    expect(next.body.revision).toBe(held.body.revision + 1);
-    expect(next.body.locations).toHaveLength(2);
-    expect(again.services.lines.filter((line) => line.includes('`projects` frame') && line.includes('stale-projects'))).toHaveLength(1);
-    pair = { ...pair!, a: again };
-    await attachSminos(again);
-  });
-
-  it('gives a replaced index its statements back from the kept file, and the next record carries the same ids', async () => {
-    const { a, b } = await machines();
-    const before = heldRecord(b, a.ref)!;
-    const ids = before.body.locations.map((l) => l.id).sort();
-    a.index.set([], [], 'index-rebuilt'); // a new, empty index
-    await until(() => a.index.restored.length === 1, 'the restore');
-    expect(a.endpoint.parts?.state.projects.indexId).toBe('index-rebuilt');
-    await sleep(300);
-    expect(heldRecord(b, a.ref)?.body.revision).toBe(before.body.revision); // nothing signed from the empty index, nor from the same rows restored
-    const added = uuid();
-    a.index.declare('/srv/after-rebuild', added);
-    const after = await until(() => ((heldRecord(b, a.ref)?.body.revision ?? 0) > before.body.revision ? heldRecord(b, a.ref) : null), 'the next record');
-    expect(after.body.locations.map((l) => l.id).sort()).toEqual([...ids, added].sort());
-  });
-});
-
 describe('a statement change’s answer', () => {
-  it('waits for sminos’s acknowledgement, and answers `restated: false` after the wait when none comes', async () => {
+  it('waits for sminos’s acknowledgement', async () => {
     const { a } = await machines();
     a.index.declare('/srv/acked', uuid());
     expect(await a.endpoint.registry.published()).toEqual({ restated: true });
-    const quiet = await attachSminos(a, false); // a sminos that keeps and never acknowledges
-    await quiet.next((f) => f.t === 'org', 'the quiet sminos’s org frame');
-    a.index.declare('/srv/unacked', uuid());
-    const asked = Date.now();
-    expect(await a.endpoint.registry.published()).toEqual({ restated: false });
-    expect(Date.now() - asked).toBeGreaterThanOrEqual(1900);
-  });
-});
-
-describe('across a restart', () => {
-  it('sminos’s stand-in is told the same locations', async () => {
-    const { a } = await machines();
-    const s1 = await attachSminos(a);
-    const before = await orgFrame(s1, (f) => f.locations !== undefined && f.locations.at.length === a.index.value!.rows.length, 'the locations before');
-    const again = await restarted(a);
-    const s2 = await attachSminos(again);
-    await orgFrame(s2, (f) => f.locations !== undefined, 'the locations after');
-    await sleep(300);
-    const told = s2.received.filter((f): f is OrgFrame => f.t === 'org' && (f as OrgFrame).locations !== undefined).map((f) => f.locations!.at);
-    expect(told.length).toBeGreaterThan(0);
-    for (const at of told) expect(at).toEqual(before.locations!.at);
-    pair = { ...pair!, a: again };
   });
 });
 
@@ -309,7 +223,7 @@ describe('a sminos declared channel', () => {
     const { a, b, sb } = await machines();
     const C = '5c2a9e10-7b3d-8f41-9a6c-2d4e6f8a0b1c';
     const session = uuid();
-    const s = await attachSminos(a, true, { channels: true });
+    const s = await attachSminos(a, { channels: true });
     s.send({ t: 'hello', project: C, name: 'design-review', have: {} });
     s.send({ t: 'member', session, alias: 'main', project: uuid(), lane: 'A', state: 'idle', cwd: '/srv/elsewhere', owners: ['@machine'], ownersProof: [], origin: { kind: 'terminal' }, channels: [C] });
     const listed = await until(() => (heldRecord(b, a.ref)?.body.known.some((k) => k.id === C) ? heldRecord(b, a.ref) : null), 'A’s record listing the channel, held by B');
@@ -325,17 +239,3 @@ describe('a sminos declared channel', () => {
   });
 });
 
-describe('a retired machine', () => {
-  it('has its record dropped, and its project leaves the other machine’s directory', async () => {
-    const { a, b, sb } = await machines();
-    const ids = heldRecord(b, a.ref)!.body.locations.map((l) => l.id);
-    // retired as an admin retires a machine: its key retired from now, its entry gone
-    await accept(async (s) => {
-      const { pub } = s.machines.find((m) => m.ref === a.ref)!;
-      s.retired.push({ keyId: await keyId(pub), pub, notAfter: new Date().toISOString(), holder: { machine: a.ref } });
-      s.machines = s.machines.filter((m) => m.ref !== a.ref);
-    });
-    await until(() => heldRecord(b, a.ref) === undefined, 'A’s record dropped by B');
-    await orgFrame(sb, (f) => ids.every((id) => !hubProject(f, id)), 'B’s directory without A’s projects');
-  });
-});

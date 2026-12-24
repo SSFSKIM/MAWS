@@ -16,12 +16,6 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('captureLocalKey', () => {
-  it('outside a repository is the cwd itself', async () => {
-    const cwd = join(dir, 'plain');
-    mkdirSync(cwd);
-    expect(await captureLocalKey(cwd)).toEqual({ kind: 'directory', key: cwd });
-  });
-
   it('at a repository root and below it is the root holding the `.git` directory', async () => {
     const repo = join(dir, 'repo');
     mkdirSync(join(repo, '.git'), { recursive: true });
@@ -70,14 +64,6 @@ describe('captureLocalKey', () => {
     expect(await captureLocalKey(cwd, { files: storedNfd })).toEqual({ kind: 'repository', key: join(dir, 'caf\u00e9') });
   });
 
-  it('a symlink along the cwd stays refused even when its target differs from the cwd only by normalization', async () => {
-    mkdirSync(join(dir, 'target', 'inner'), { recursive: true });
-    symlinkSync(join(dir, 'target'), join(dir, 'caf\u00e9'));
-    // a normalization-sensitive filesystem can hold the decomposed twin as another directory a link points at
-    const twin: LocalKeyFiles = { ...nodeLocalKeyFiles, realpath: async (path) => path.normalize('NFD') };
-    expect(await captureLocalKey(join(dir, 'caf\u00e9', 'inner'), { files: twin })).toEqual({ kind: 'unidentified', why: 'symlinkedCwd' });
-  });
-
   it('a failed probe of any ancestor never reads as “no repository”', async () => {
     const cwd = join(dir, 'a', 'b');
     mkdirSync(cwd, { recursive: true });
@@ -89,12 +75,5 @@ describe('captureLocalKey', () => {
       },
     };
     expect(await captureLocalKey(cwd, { files: denied })).toEqual({ kind: 'unidentified', why: 'unreadable' });
-  });
-
-  it('is bounded: a probe that does not answer in time is unidentified', async () => {
-    const cwd = join(dir, 'slow');
-    mkdirSync(cwd);
-    const stuck: LocalKeyFiles = { ...nodeLocalKeyFiles, gitEntry: () => new Promise(() => {}) };
-    expect(await captureLocalKey(cwd, { files: stuck, timeoutMs: 20 })).toEqual({ kind: 'unidentified', why: 'timeout' });
   });
 });

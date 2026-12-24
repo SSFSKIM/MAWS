@@ -54,7 +54,6 @@ const AT = '2026-11-12T12:00:00.000Z';
 
 export class ComputerUseJournal {
   private readonly rows: Row[] = [];
-  private readonly inputs = new Map<string, Frame>();
   private minted = 0;
   private initialised = false;
 
@@ -96,19 +95,10 @@ export class ComputerUseJournal {
   js(prompt: string, code: string, timeoutMs: number): string {
     const toolUseId = `toolu_01U12aCu${this.sessionId.at(-1)}${String(this.minted + 1).padStart(6, '0')}`;
     const input = { code, timeout_ms: timeoutMs };
-    this.inputs.set(toolUseId, input);
     const call = swapped(frameOf(STEER_NEXT, 38), { [RECORDED.steer.session]: this.sessionId, [RECORDED.steer.prompt]: prompt }) as Frame & { message: Frame };
     const message = { ...call.message, id: `msg_e2e${this.uuid().replace(/-/g, '')}`, content: [{ type: 'tool_use', id: toolUseId, name: CUA_JS, input, caller: { type: 'direct' } }] };
     this.push('in', { ...call, uuid: this.uuid(), message, wire_tool_inputs: { [toolUseId]: input } });
     return toolUseId;
-  }
-
-  // The engine asks permission for the call (`can_use_tool` naming it), and the host's `allow` the replay holds at.
-  asked(toolUseId: string): void {
-    const requestId = this.uuid();
-    const input = this.inputs.get(toolUseId)!;
-    this.push('in', { type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: CUA_JS, display_name: 'js', input, permission_suggestions: [{ type: 'addRules', rules: [{ toolName: CUA_JS }], behavior: 'allow', destination: 'localSettings' }], tool_use_id: toolUseId } });
-    this.push('out', { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { behavior: 'allow' } } });
   }
 
   // The call's ordinary result: the cell's text, as an MCP tool's result is given.

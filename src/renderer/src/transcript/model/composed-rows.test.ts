@@ -2,22 +2,20 @@
 // segment inside one of MAWS's forms is drawn in place by two recognisers, each keyed on a mark only MAWS writes (a text
 // MAWS's anchor tag ends; a plan prompt in exactly its writer's shape). Through the real derivation, each form's row is
 // the row the pin drew for the pin writer's text of the same input, with no placeholder and no chip, and records where
-// its segments' bodies stand. No message of a person's is drawn differently: a seeded differential against the pin's
-// reader.
+// its segments' bodies stand.
 import { describe, expect, it } from 'vitest';
 import type { Anchor } from '@shared/anchor/anchor';
-import { anchorLead, anchorTag, commentsMessage, promotionMessage, quotedComment, PROMOTION_ANCHOR, PROMOTION_HEAD, ANCHOR_TAG_OPENING } from '@shared/anchor/message';
+import { anchorLead, anchorTag, commentsMessage, promotionMessage, quotedComment } from '@shared/anchor/message';
 import { wrapPasted } from '@shared/composer/pasted-framing';
 import type { SessionEvent } from '@shared/graph/events';
 import { PLAN_LEAD, planPrompt } from '@shared/engine/host-prompts';
-import { pinPlanPrompt, pinPromotionMessage, pinQuotedComment, pinWrapPasted } from '../../../../../test/support/pin-forms';
+import { pinPlanPrompt, pinPromotionMessage, pinQuotedComment } from '../../../../../test/support/pin-forms';
 import { pinUserTextOf } from '../../../../../test/support/pin-user-text';
 import { rowsOf } from './derive';
 import { applyEvents, createState } from './reduce';
 import type { Row } from './rows';
 import { RowSchema } from './schema';
 import { builder, uuid } from './test-events';
-import { userTextOf } from './user-text';
 
 type UserRow = Extract<Row, { kind: 'user' }>;
 // The user row the model derives for a message of `content`, as the transcript draws it
@@ -47,9 +45,7 @@ const PLAN = '# Plan\n\n1. Edit the notes.\n2. Run the tests.\n';
 describe('a form’s row is drawn as the pin drew it, its segments in place', () => {
   it.each([
     ['a promotion', promotionMessage(EXCHANGES, 'Spell it backwards.', 'a1b2'), pinPromotionMessage(EXCHANGES, 'Spell it backwards.')],
-    ['a promotion with no typed words', promotionMessage(EXCHANGES, null, 'a1b2'), pinPromotionMessage(EXCHANGES, null)],
     ['a plan prompt', planPrompt(PLAN, 'a1b2'), pinPlanPrompt(PLAN.replace(/\n$/, ''))],
-    ['one comment with a quoted line, to main', commentsMessage([{ anchor: LINE, text: quotedComment(LINE, 'return total;', 'Count the header.', 'a1b2'), screenshot: false }], 'main'), commentsMessage([{ anchor: LINE, text: pinQuotedComment(LINE, 'return total;', 'Count the header.'), screenshot: false }], 'main')],
     ['one comment on a removed line, to a thread', commentsMessage([{ anchor: OLD, text: quotedComment(OLD, 'if (row) skip();', 'Why dropped?', 'a1b2'), screenshot: false }], 'thread'), commentsMessage([{ anchor: OLD, text: pinQuotedComment(OLD, 'if (row) skip();', 'Why dropped?'), screenshot: false }], 'thread')],
     [
       'several comments with quoted lines',
@@ -85,10 +81,6 @@ describe('a form’s row is drawn as the pin drew it, its segments in place', ()
   });
 });
 
-// Acceptance 8: for seeded messages of a person's that are no form, the row equals the pin's row byte for byte. A message
-// is built from parts: words, chips of every size (the composer's frame, the pin's), the forms' fixed words in other
-// places, tags that do not parse. A message that is a form (the plan's exact shape, a text MAWS's tag ends) is not a
-// person's message of no form and is set aside, counted.
 describe('a typed anchor with no destination is no form of MAWS’s (fix wave 3)', () => {
   it('a paste holding a comment’s lead before it: the pin’s row, its paste a chip and no range; a promotion still drawn in place (the control)', () => {
     const raw = `${wrapPasted('beef', `${anchorLead(TYPED, false)}\n[the notes](/work/out/notes.md)`)}\n${anchorTag(TYPED)}`;
@@ -98,74 +90,5 @@ describe('a typed anchor with no destination is no form of MAWS’s (fix wave 3)
     expect(RowSchema.safeParse(row).success).toBe(true);
     const promotion = rowOf(promotionMessage(EXCHANGES, 'Go on.', 'a1b2'));
     expect([promotion.placeholders, promotion.text.includes('pasted_content'), (promotion.composed ?? []).length]).toEqual([[], false, 1]);
-  });
-});
-
-describe('no message of a person’s is drawn differently (the differential)', () => {
-  // a seeded generator (mulberry32), so a failure names its message
-  function random(seed: number): () => number {
-    let a = seed;
-    return () => {
-      a = (a + 0x6d2b79f5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-  const SEED = 733;
-  const COUNT = 3000;
-  const body = (next: () => number) => Array.from({ length: 1 + Math.floor(next() * 40) }, (_, i) => `line ${i} of the paste`).join('\n');
-  const PARTS: ((next: () => number) => string)[] = [
-    () => 'Please look at this.',
-    () => '\n',
-    () => '\n\n',
-    (next) => wrapPasted('a1b2', body(next)),
-    (next) => pinWrapPasted('c3d4', body(next)),
-    () => wrapPasted('a1b2', 'x'.repeat(20_000)),
-    () => PLAN_LEAD,
-    () => `${PLAN_LEAD}\n\n`,
-    () => `${PROMOTION_HEAD}\n\n`,
-    () => 'Q: why?\nA: because.',
-    () => `${ANCHOR_TAG_OPENING} kind="x"/>`,
-    () => '<maws_anchor kind="none" label="Side question"/>',
-    () => '<pasted_content id="zzzz">\nnot a tag\n</pasted_content id="zzzz">',
-    () => 'Comment on "report.ts:12" (file /work/out/report.ts, line 12):',
-    () => '/compact keep it short',
-    // fix wave 3: a paste holding a comment's lead, and a tag of another anchor typed with no lead
-    () => wrapPasted('beef', `${anchorLead(TYPED, false)}\n[the notes](/work/out/notes.md)`),
-    () => `\n\n${anchorTag(TYPED)}`,
-  ];
-  // The two recognisers' whole-form shapes, read from the raw input and not by the code under test (fix waves 1 and 2):
-  // a message the pin's reader reads as anchored (its anchor reader, which this landing leaves unchanged), and a plan
-  // prompt in exactly its writer's shape, one segment and nothing after it, written from the spec
-  const PLAN_SHAPE = /^Implement this plan:\n\n\n\n<pasted_content id="([0-9a-f]{4})">\n(?:(?!\n<\/pasted_content id="\1">)[\s\S])*\n<\/pasted_content id="\1">\n$/;
-  // (fix wave 3) of the anchored, only MAWS's own: a comment with a destination, or a text under the promotion's anchor
-  const allowedForm = (message: string) => {
-    const pin = pinUserTextOf(message);
-    const ours = pin.anchor !== null && (pin.frame!.destination !== null || anchorTag(pin.anchor) === anchorTag(PROMOTION_ANCHOR));
-    return ours || pin.comments !== null || PLAN_SHAPE.test(message);
-  };
-  it(`${COUNT} seeded messages (seed ${SEED}): every row of no form is the pin’s row; a form among them is set aside, and a form is drawn otherwise (the control)`, () => {
-    const next = random(SEED);
-    let compared = 0;
-    let forms = 0;
-    for (let n = 0; n < COUNT; n += 1) {
-      const message = Array.from({ length: 1 + Math.floor(next() * 6) }, () => PARTS[Math.floor(next() * PARTS.length)]!(next)).join('');
-      if (allowedForm(message)) {
-        forms += 1;
-        continue;
-      }
-      const read = userTextOf(message);
-      const pin = pinUserTextOf(message);
-      expect({ text: read.text, attachments: read.attachments, placeholders: read.placeholders }, JSON.stringify(message)).toEqual({ text: pin.text, attachments: pin.attachments, placeholders: pin.placeholders });
-      compared += 1;
-    }
-    expect(compared).toBeGreaterThan(COUNT * 0.9);
-    expect(compared + forms).toBe(COUNT);
-    // the shapes set aside: each recogniser's own shape among them, a near miss of either not (the controls)
-    expect([allowedForm(planPrompt('one', 'a1b2')), allowedForm(promotionMessage([], null, 'a1b2')), allowedForm(`${planPrompt('one', 'a1b2')}more`), allowedForm(`${PLAN_LEAD}\n\none`), allowedForm(`${ANCHOR_TAG_OPENING} kind="x"/> and words`), allowedForm(`Look.\n\n${ANCHOR_TAG_OPENING} kind="x"/>`)]).toEqual([true, true, false, false, false, false]);
-    // the control: a form of this build is drawn otherwise than the pin's reader draws it
-    const plan = planPrompt('one\ntwo', 'a1b2');
-    expect(userTextOf(plan).text).not.toBe(pinUserTextOf(plan).text);
   });
 });

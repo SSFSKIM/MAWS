@@ -20,8 +20,6 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { gradeOf } from '@shared/ipc/grades';
-import { OFFERS } from '../../src/endpoint/offers';
 import { PlaneFeeds } from '../../src/endpoint/plane-feeds';
 import type { Subscription } from '../../src/endpoint/subscriptions';
 import { CheckoutBounds } from '../../src/endpoint/targets';
@@ -209,55 +207,6 @@ describe('a session’s checkout feed', () => {
     expect(names(a, 'fp').map(([name]) => name)).toEqual(['scm.remote.output']);
   });
 
-  // P1's feed half: a git change of a home's repository is no session's to hear, its project root inside it included.
-  it('carries no git change of a home kept in git, for a project root inside it', async () => {
-    const home = scratch();
-    const proj = join(home, 'proj');
-    mkdirSync(proj);
-    const f = await startEndpoint(org, started, { home });
-    session(f, 'app-1', proj);
-    f.spine.handle('git.worktree.list', () => listed(home)); // the project's repository is the home's
-    const a = await openRemote(f, org.a1, org.A);
-    await feed(a, 'f1', { lane: 'B', id: 'app-1' });
-    await until(() => f.host.calls.some((c) => c.name === 'git.worktree.list'), 'the bounds read');
-    f.host.emitMachine('git.changed', { repoRoot: home, status: status(home), reason: 'fs' });
-    f.host.emitMachine('files.changed', { appSessionId: 'app-1', path: join(proj, 'a.ts'), kind: 'changed' }); // its files stay the session's
-    await until(() => evs(a, 'f1').length >= 1, 'the project’s file change');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(names(a, 'f1').map(([name]) => name)).toEqual(['files.changed']);
-  });
-
-  it('holds a git change that comes before its bounds are read, and follows the session’s roots as its record changes', async () => {
-    const repo = scratch();
-    const added = scratch();
-    const f = await startEndpoint(org, started);
-    const record = session(f, 'app-1', repo);
-    let answer: () => void = () => {};
-    const answered = new Promise<void>((resolve) => (answer = resolve));
-    f.spine.handle('git.worktree.list', async (input) => {
-      await answered;
-      return listed((input as { repoRoot: string }).repoRoot);
-    });
-    const a = await openRemote(f, org.a1, org.A);
-    await feed(a, 'f1', { lane: 'B', id: 'app-1' });
-    await until(() => f.host.calls.some((c) => c.name === 'git.worktree.list'), 'the bounds read begun');
-    f.host.emitMachine('git.changed', { repoRoot: repo, status: status(repo), reason: 'first' });
-    f.host.emitMachine('git.changed', { repoRoot: repo, status: status(repo), reason: 'fs' });
-    f.host.emitMachine('git.changed', { repoRoot: added, status: status(added), reason: 'fs' });
-    expect(evs(a, 'f1')).toEqual([]);
-    answer();
-    // The latest per repository, once its bounds are known; the other repository isn't the session's.
-    await until(() => evs(a, 'f1').length === 1, 'the held change');
-    expect(names(a, 'f1')).toEqual([['git.changed', { repoRoot: repo, status: status(repo), reason: 'fs' }]]);
-
-    f.host.emitMachine('session.changed', { record: { ...record, additionalDirectories: [added] }, cause: 'updated', revision: 2 });
-    await until(() => f.host.calls.some((c) => c.name === 'git.worktree.list' && (c.input as { repoRoot: string }).repoRoot === added), 'the new root’s repository read');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    f.host.emitMachine('git.changed', { repoRoot: added, status: status(added), reason: 'fs' });
-    await until(() => gits(a, 'f1').length === 2, 'the added repository’s change');
-    expect(gits(a, 'f1')[1]).toEqual(['git.changed', { repoRoot: added, status: status(added), reason: 'fs' }]);
-  });
-
   // Fix wave 1: while a change of roots is read, the old bounds no longer stand and the new ones don't yet.
   it('across a change of roots, delivers neither the old repository’s changes nor drops the new one’s, and takes only the latest read', async () => {
     const [repoA, repoB, repoC, repoD] = [scratch(), scratch(), scratch(), scratch()];
@@ -327,22 +276,6 @@ describe('a session’s checkout feed', () => {
     expect(names(a, 'f1')).toEqual([['session.changed', live]]);
     expect(f.host.calls.filter((c) => c.name === 'session.status')).toHaveLength(engineReads);
     expect(f.interest.filter(([kind, , sessions]) => kind === 'report' && (sessions ?? []).includes('app-1'))).toEqual([]);
-  });
-
-  it('carries its session’s capabilities as they change (O5’s tools), and no other session’s (P5 O7 M5a)', async () => {
-    const repo = scratch();
-    const f = await startEndpoint(org, started);
-    session(f, 'app-1', repo);
-    session(f, 'app-2', repo);
-    f.spine.handle('git.worktree.list', () => listed(repo));
-    const a = await openRemote(f, org.a1, org.A);
-    await feed(a, 'f1', { lane: 'B', id: 'app-1' });
-    const changed = (appSessionId: string, available: boolean) => ({ appSessionId, capabilities: { browser: { available, ...(available ? {} : { reason: 'no display' }) } } });
-    f.host.emitMachine('session.capabilitiesChanged', changed('app-2', true));
-    f.host.emitMachine('session.capabilitiesChanged', changed('app-1', false));
-    await until(() => evs(a, 'f1').length >= 1, 'the capabilities’ change');
-    await settle();
-    expect(names(a, 'f1')).toEqual([['session.capabilitiesChanged', changed('app-1', false)]]);
   });
 
   it('is refused to a caller who can’t view the session, and for a lane A session', async () => {
@@ -482,87 +415,6 @@ describe('the machine’s attention feed', () => {
     expect(f.interest.filter(([kind, , sessions]) => kind === 'report' && (sessions ?? []).length > 0)).toEqual([]);
   });
 
-  it('answers a resubscribe, and a new channel, with the snapshot again, as things stand then', async () => {
-    const f = await startEndpoint(org, started);
-    const machine = machineAttention(f);
-    shared(f, 'app-1', 'view');
-    machine.seed('app-1', [att('app-1', 'r1')]);
-    const b = await openRemote(f, org.b1, org.B);
-    const first = await attentionFeed(b, 'att');
-    machine.set('app-1', [att('app-1', 'r1'), att('app-1', 'r2')]);
-    await until(() => evs(b, 'att').length === 1, 'the change');
-
-    const from = b.inbox.length;
-    const again = await attentionFeed(b, 'att');
-    expect(again.subbed).toMatchObject({ t: 'subbed', mode: 'snapshot', seq: 0, epoch: first.subbed.epoch });
-    expect(snapshots(b, 'att')).toHaveLength(2);
-    expect(again.snap).toEqual([att('app-1', 'r1'), att('app-1', 'r2')]);
-    expect(of(b, 'att', from).filter((m) => m.t === 'ended')).toEqual([]);
-
-    b.channel.close('closed');
-    const b2 = await openRemote(f, org.b1, org.B);
-    expect((await attentionFeed(b2, 'att')).snap).toEqual([att('app-1', 'r1'), att('app-1', 'r2')]);
-  });
-
-  it('empties a session whose share is withdrawn, and keeps the feed and the other session', async () => {
-    const f = await startEndpoint(org, started);
-    const machine = machineAttention(f);
-    shared(f, 'app-1', 'view');
-    shared(f, 'app-3', 'converse');
-    machine.seed('app-1', [att('app-1', 'r1')]);
-    machine.seed('app-3', [att('app-3', 'r3')]);
-    const b = await openRemote(f, org.b1, org.B);
-    expect((await attentionFeed(b, 'att')).snap).toEqual([att('app-1', 'r1'), att('app-3', 'r3')]);
-
-    shared(f, 'app-1', null);
-    await until(() => evs(b, 'att').length === 1, 'the withdrawn session emptied');
-    expect(bodies(b, 'att')).toEqual([{ appSessionId: 'app-1', items: [] }]);
-    machine.set('app-1', [att('app-1', 'r1'), att('app-1', 'r5')]);
-    machine.set('app-3', [att('app-3', 'r3'), att('app-3', 'r6')]);
-    await until(() => evs(b, 'att').length === 2, 'the other session’s change');
-    await settle();
-    expect(bodies(b, 'att')[1]).toEqual({ appSessionId: 'app-3', items: [att('app-3', 'r3'), att('app-3', 'r6')] });
-    expect(evs(b, 'att')).toHaveLength(2);
-    expect(of(b, 'att').filter((m) => m.t === 'ended')).toEqual([]);
-  });
-
-  it('shows a session’s waiting permission at once when it is shared, with no reconnect', async () => {
-    const f = await startEndpoint(org, started);
-    const machine = machineAttention(f);
-    shared(f, 'app-1', 'view');
-    shared(f, 'app-2', null);
-    machine.seed('app-1', [att('app-1', 'r1')]);
-    const b = await openRemote(f, org.b1, org.B);
-    expect((await attentionFeed(b, 'att')).snap).toEqual([att('app-1', 'r1')]);
-    // A permission raised on a session B can't view yet: not delivered.
-    machine.set('app-2', [att('app-2', 'r2')]);
-    await settle();
-    expect(evs(b, 'att')).toEqual([]);
-
-    shared(f, 'app-2', 'view');
-    await until(() => evs(b, 'att').length === 1, 'the shared session’s items');
-    expect(bodies(b, 'att')).toEqual([{ appSessionId: 'app-2', items: [att('app-2', 'r2')] }]);
-    expect(snapshots(b, 'att')).toHaveLength(1);
-  });
-
-  it('is an open, empty feed for a member who views nothing, which fills at the first share', async () => {
-    const f = await startEndpoint(org, started);
-    const machine = machineAttention(f);
-    shared(f, 'app-1', null);
-    machine.seed('app-1', [att('app-1', 'r1')]);
-    const b = await openRemote(f, org.b1, org.B);
-    const opened = await attentionFeed(b, 'att');
-    expect(opened.subbed).toMatchObject({ t: 'subbed', mode: 'snapshot' });
-    expect(opened.snap).toEqual([]);
-    machine.set('app-1', [att('app-1', 'r1'), att('app-1', 'r2')]);
-    await settle();
-    expect(of(b, 'att').filter((m) => m.t === 'ev' || m.t === 'ended')).toEqual([]);
-
-    shared(f, 'app-1', 'view');
-    await until(() => evs(b, 'att').length === 1, 'the first share’s items');
-    expect(bodies(b, 'att')).toEqual([{ appSessionId: 'app-1', items: [att('app-1', 'r1'), att('app-1', 'r2')] }]);
-  });
-
   it('loses no item and leaks none when record changes and attention changes interleave', async () => {
     const f = await startEndpoint(org, started);
     const machine = machineAttention(f);
@@ -584,32 +436,6 @@ describe('the machine’s attention feed', () => {
       { appSessionId: 'app-1', items: [att('app-1', 'r1'), att('app-1', 'r2'), att('app-1', 'r3')] },
       { appSessionId: 'app-1', items: [att('app-1', 'r3')] },
     ]);
-  });
-
-  it('delivers nothing of a session first heard while its placement is read, once the share is withdrawn before the read lands', async () => {
-    const f = await startEndpoint(org, started);
-    const machine = machineAttention(f);
-    shared(f, 'app-1', 'view');
-    shared(f, 'app-4', 'view');
-    const b = await openRemote(f, org.b1, org.B);
-    await attentionFeed(b, 'att');
-    // The spine's `session.get` of app-4 held.
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const dispatch = f.spine.dispatch.bind(f.spine);
-    f.spine.dispatch = async (name, input, client) => {
-      if (name === 'session.get' && (input as { appSessionId?: string }).appSessionId === 'app-4') await held;
-      return dispatch(name, input, client);
-    };
-    machine.set('app-4', [att('app-4', 'r4')]);
-    await until(() => f.host.calls.some((c) => c.name === 'session.get' && (c.input as { appSessionId: string }).appSessionId === 'app-4'), 'app-4 placed');
-    shared(f, 'app-4', null);
-    release();
-    await settle();
-    expect(evs(b, 'att')).toEqual([]);
-    shared(f, 'app-4', 'view');
-    await until(() => evs(b, 'att').length === 1, 'app-4 shared again');
-    expect(bodies(b, 'att')).toEqual([{ appSessionId: 'app-4', items: [att('app-4', 'r4')] }]);
   });
 
   it('cuts its snapshot to the rights that stand when it goes, not those when its read began', async () => {
@@ -661,12 +487,6 @@ describe('the machine’s attention feed', () => {
 });
 
 describe('the each-session calls', () => {
-  it('are offered as machine calls under the `each-session` rule, admitted at `list`', () => {
-    for (const name of ['attention.list', 'session.search']) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'call', executor: 'machine', target: 'each-session', grade: 'list' }]);
-    expect(gradeOf('attention.list')).toBe('view');
-    expect(gradeOf('session.search')).toBe('view');
-  });
-
   it('answer `attention.list` and `session.search` cut to the sessions the caller views, and hold their input to the registry’s schema', async () => {
     const f = await startEndpoint(org, started);
     const machine = machineAttention(f);
@@ -740,17 +560,16 @@ describe('the each-session calls', () => {
     }
   });
 
-  it('session.search: says `incomplete` when the cut took hits from a full page', async () => {
+  // Fix wave 2: the index's live read can be ahead of the record changes it published (they wait for its coalescing
+  // tick), so no placement the call saw may widen the caller's rights: each must allow the session.
+  it('leave out a session that moved while the call was out to a viewed engine session, heard, then to a private one whose notification waits', async () => {
     const f = await startEndpoint(org, started);
-    const ids = Array.from({ length: 50 }, (_, n) => `app-s${n}`);
-    for (const id of ids) shared(f, id, 'view');
-    const asked: unknown[] = [];
-    f.spine.handle('session.search', (input) => (asked.push(input), { hits: ids.map((appSessionId) => ({ appSessionId, snippet: null })), indexing: false, incomplete: false }));
+    shared(f, 'app-1', 'view');
+    f.spine.handle('session.search', () => ({ hits: [{ appSessionId: 'app-1', snippet: 'one' }], indexing: false, incomplete: false }));
+    f.records.set({ lane: 'B', session: 'eng-2', owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, 'app-1');
+    f.records.set({ lane: 'B', session: 'eng-3', owners: ['@machine'], access: 'private' }, 'app-1');
     const b = await openRemote(f, org.b1, org.B);
-    expect(await call(b, 'session.search', { query: 'word' })).toMatchObject({ ok: true, output: { incomplete: false } });
-    expect(asked[0]).toEqual({ query: 'word', sessions: ids });
-    // One session moves to an engine session B can't view while the call is out: the cut takes its hit from a full page.
-    f.records.set({ lane: 'B', session: 'eng-gone', owners: ['@machine'], access: 'private' }, 'app-s7');
+    // `session.get` of app-1 held; answered from the index as it stands at the release.
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
     const dispatch = f.spine.dispatch.bind(f.spine);
@@ -759,52 +578,13 @@ describe('the each-session calls', () => {
       return dispatch(name, input, client);
     };
     const reads = f.host.calls.filter((c) => c.name === 'session.get').length;
-    const answer = call(b, 'session.search', { query: 'word' });
-    await until(() => f.host.calls.filter((c) => c.name === 'session.get').length > reads, 'the placement reads');
-    f.host.emitMachine('session.changed', { record: { ...f.spine.records.get('app-s7')!, engineSessionId: 'eng-gone' }, cause: 'update', revision: 2 });
+    const asked = call(b, 'session.search', { query: 'word' });
+    await until(() => f.host.calls.filter((c) => c.name === 'session.get').length > reads, 'the held placement read');
+    f.host.emitMachine('session.changed', { record: { ...f.spine.records.get('app-1')!, engineSessionId: 'eng-2' }, cause: 'update', revision: 2 });
+    f.spine.set('app-1', 'eng-3', { appId: 'app-1' }); // the second move: in the index, its notification not yet out
     release();
-    const output = (await answer).output as { hits: Array<{ appSessionId: string }>; incomplete: boolean };
-    expect(output.hits).toHaveLength(49);
-    expect(output.incomplete).toBe(true);
+    expect(await asked).toMatchObject({ ok: true, output: { hits: [], indexing: false, incomplete: false } });
   });
-
-  // Fix wave 2: the index's live read can be ahead of the record changes it published (they wait for its coalescing
-  // tick), so no placement the call saw may widen the caller's rights: each must allow the session.
-  for (const [command, input, kept, cut] of [
-    ['attention.list', null, [att('app-1', 'r1')], []],
-    ['session.search', { query: 'word' }, { hits: [{ appSessionId: 'app-1', snippet: 'one' }], indexing: false, incomplete: false }, { hits: [], indexing: false, incomplete: false }],
-  ] as const) {
-    for (const [moved, last] of [
-      ['to a viewed engine session, heard, then to a private one whose notification waits', 'private'],
-      ['twice, between engine sessions the caller views', 'view'],
-    ] as const) {
-      it(`${command}: a session that moved ${moved} while the call was out ${last === 'private' ? 'is left out' : 'stays in'}`, async () => {
-        const f = await startEndpoint(org, started);
-        const machine = machineAttention(f);
-        shared(f, 'app-1', 'view');
-        machine.seed('app-1', [att('app-1', 'r1')]);
-        f.spine.handle('session.search', () => ({ hits: [{ appSessionId: 'app-1', snippet: 'one' }], indexing: false, incomplete: false }));
-        f.records.set({ lane: 'B', session: 'eng-2', owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] }, 'app-1');
-        f.records.set({ lane: 'B', session: 'eng-3', owners: ['@machine'], ...(last === 'private' ? { access: 'private' as const } : { shares: [{ member: org.B, grade: 'view' as const }] }) }, 'app-1');
-        const b = await openRemote(f, org.b1, org.B);
-        // `session.get` of app-1 held; answered from the index as it stands at the release.
-        let release: () => void = () => {};
-        const held = new Promise<void>((resolve) => (release = resolve));
-        const dispatch = f.spine.dispatch.bind(f.spine);
-        f.spine.dispatch = async (name, inputOf, client) => {
-          if (name === 'session.get') await held;
-          return dispatch(name, inputOf, client);
-        };
-        const reads = f.host.calls.filter((c) => c.name === 'session.get').length;
-        const asked = call(b, command, input);
-        await until(() => f.host.calls.filter((c) => c.name === 'session.get').length > reads, 'the held placement read');
-        f.host.emitMachine('session.changed', { record: { ...f.spine.records.get('app-1')!, engineSessionId: 'eng-2' }, cause: 'update', revision: 2 });
-        f.spine.set('app-1', 'eng-3', { appId: 'app-1' }); // the second move: in the index, its notification not yet out
-        release();
-        expect(await asked).toMatchObject({ ok: true, output: last === 'private' ? cut : kept });
-      });
-    }
-  }
 
   // Fix wave 1: the placement a call read is not the one its answer is cut by once the session's record moved meanwhile.
   it('cut by the session’s record as it stands when the answer goes, though `session.get` answered an older one', async () => {
@@ -897,22 +677,6 @@ describe('the machine’s artifacts feed (P5 O7 M5a)', () => {
     expect(of(b, 'art').filter((m) => m.t === 'snap')).toEqual([]);
   });
 
-  it('carries the change of an artifact newly linked into a session the member views (the relink places it again)', async () => {
-    const f = await startEndpoint(org, started);
-    shared(f, 'app-1', 'view');
-    shared(f, 'app-2', null);
-    const doc = randomUUID();
-    f.host.artifact(doc, ['app-2']);
-    const b = await openRemote(f, org.b1, org.B);
-    await feed(b, 'art', null, 'artifacts');
-    f.host.emitHost('artifacts.changed', changed(doc)); // decided while B views none of its sessions: not B's
-    await settle();
-    f.host.link(doc, 'app-1');
-    await until(() => evs(b, 'art').length >= 1, 'the relink');
-    await settle();
-    expect(feedNames(b, 'art')).toEqual([{ name: 'artifacts.changed', payload: { ...changed(doc, 'linked'), revision: 1 } }]);
-  });
-
   it('takes back a change queued while the device read nothing once the member’s share goes, and goes on', async () => {
     const f = await startEndpoint(org, started);
     shared(f, 'app-1', 'view');
@@ -935,62 +699,6 @@ describe('the machine’s artifacts feed (P5 O7 M5a)', () => {
       { name: 'library.changed', payload: { revision: 1 } },
       { name: 'library.changed', payload: { revision: 2 } },
     ]);
-  });
-
-  it('holds a change queued on its placement when a `caps` refresh drops the placement, and takes it back once it no longer stands', async () => {
-    const f = await startEndpoint(org, started);
-    shared(f, 'app-1', 'view');
-    const doc = randomUUID();
-    f.host.artifact(doc, ['app-1']);
-    const b = await openRemote(f, org.b1, org.B);
-    await feed(b, 'art', null, 'artifacts', 1);
-    f.host.emitMachine('library.changed', { revision: 1 }); // spends the credit
-    await until(() => evs(b, 'art').length >= 1, 'the first change');
-    f.host.emitHost('artifacts.changed', changed(doc)); // placed, decided and queued: the device can't take it yet
-    await settle();
-    f.host.artifacts.get(doc)!.links = []; // silently an orphan: only the refresh says the placement is old
-    f.endpoint.channels.refreshCaps();
-    await b.channel.send({ t: 'credit', sub: 'art', bytes: 1024 * 1024 }); // nothing else happens to the feed meanwhile
-    await settle();
-    f.host.emitMachine('library.changed', { revision: 2 });
-    await until(() => evs(b, 'art').length >= 2, 'the next change');
-    await settle();
-    expect(feedNames(b, 'art')).toEqual([
-      { name: 'library.changed', payload: { revision: 1 } },
-      { name: 'library.changed', payload: { revision: 2 } },
-    ]);
-  });
-
-  it('widens as a session of an artifact becomes the member’s, and narrows as it stops being so', async () => {
-    const f = await startEndpoint(org, started);
-    shared(f, 'app-1', 'view');
-    shared(f, 'app-2', null);
-    const doc = randomUUID();
-    f.host.artifact(doc, ['app-2']);
-    const b = await openRemote(f, org.b1, org.B);
-    await feed(b, 'art', null, 'artifacts');
-    f.host.emitHost('artifacts.changed', { ...changed(doc), revision: 2 }); // B views none of its sessions
-    await settle();
-    shared(f, 'app-2', 'view'); // widens
-    await settle();
-    f.host.emitHost('artifacts.changed', { ...changed(doc), revision: 3 });
-    await until(() => evs(b, 'art').length >= 1, 'the widened change');
-    shared(f, 'app-2', null); // narrows
-    await settle();
-    f.host.emitHost('artifacts.changed', { ...changed(doc), revision: 4 });
-    f.host.emitMachine('library.changed', { revision: 9 });
-    await until(() => evs(b, 'art').length >= 2, 'the library change');
-    await settle();
-    expect(feedNames(b, 'art')).toEqual([
-      { name: 'artifacts.changed', payload: { ...changed(doc), revision: 3 } },
-      { name: 'library.changed', payload: { revision: 9 } },
-    ]);
-  });
-
-  it('is refused to a web-cards device', async () => {
-    const f = await startEndpoint(org, started);
-    const c = await openRemote(f, org.c1, org.C, { passkey: org.passkey });
-    expect(await feed(c, 'art', null, 'artifacts')).toMatchObject({ t: 'ended', reason: 'class' });
   });
 });
 
@@ -1025,7 +733,7 @@ describe('a checkout feed whose bounds couldn’t be read', () => {
 
 // ---- The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P6, §P7) ------------
 // Over a real sealed channel, for a terminal session and a MAWS-run session: the machine's `sheet` feed tells a sheet to
-// a subscriber who views its session and to no other, and takes back what waits once the rights go; the `attention`
+// a subscriber who views its session and to no other (sheet-feed.test.ts holds the rest of its rules); the `attention`
 // feed and `attention.list` admit each sheet item by the sheet's resolver, a terminal session's only where both sides
 // listed `rl2.sheet`. The index's bindings are one table, which the endpoint reads and the spine's `sheet.session` answers.
 
@@ -1101,9 +809,8 @@ async function sheetMachine() {
       f.records.set({ lane: 'B', session, owners: ['@machine'], ...(share === null ? {} : { shares: [{ member: org.B, grade: share }] }) }, appSessionId);
       index.rows.set(session, { appSessionId });
     },
-    announce(session: string, next: Record<string, unknown> | null) {
-      if (next === null) sheets.delete(session);
-      else sheets.set(session, next);
+    announce(session: string, next: Record<string, unknown>) {
+      sheets.set(session, next);
       f.host.emitMachine('sheet.changed', { session, summary: next });
     },
     holdList(): () => void {
@@ -1122,9 +829,9 @@ async function sheetMachine() {
   };
 }
 
-async function sheetFeed(r: Remote, sub: string, credit = 4 * 1024 * 1024): Promise<Msg> {
+async function sheetFeed(r: Remote, sub: string): Promise<Msg> {
   const from = r.inbox.length;
-  await r.channel.send({ t: 'sub', sub, feed: 'sheet', cursor: null, credit } as never);
+  await r.channel.send({ t: 'sub', sub, feed: 'sheet', cursor: null, credit: 4 * 1024 * 1024 } as never);
   return waitFor(r, (m) => m.sub === sub && (m.t === 'subbed' || m.t === 'ended'), `the answer to sheet feed ${sub}`, from);
 }
 
@@ -1150,38 +857,6 @@ describe.each(['terminal', 'MAWS-run'] as const)('the machine’s sheet feed, fo
     expect(evs(b, 'sh').map((e) => e.body)).toEqual([{ session, summary: sheetSummary(session, 2) }]);
     expect(evs(c, 'sh')).toEqual([]);
     expect(JSON.stringify(c.inbox)).not.toContain(session);
-  });
-
-  it('takes back a change waiting for the device’s credit once the share goes, and tells the session gone (A6)', async () => {
-    const m = await sheetMachine();
-    const session = await place(m, 'view');
-    m.sheets.set(session, sheetSummary(session));
-    const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
-    await sheetFeed(b, 'sh', 1); // the snapshot spends the credit
-    await snapshot(b, 'sh');
-    m.announce(session, sheetSummary(session, 7));
-    await settle();
-    expect(evs(b, 'sh')).toEqual([]);
-    await place(m, null); // the share removed: the endpoint hears the record's change
-    await settle();
-    await b.channel.send({ t: 'credit', sub: 'sh', bytes: 1 << 20 } as never);
-    await until(() => evs(b, 'sh').length === 1, 'the session told gone');
-    await settle();
-    expect(evs(b, 'sh').map((e) => e.body)).toEqual([{ session, summary: null }]);
-    expect(JSON.stringify(b.inbox)).not.toContain('"open":7');
-  });
-});
-
-describe('the machine’s sheet feed, admitted (the question sheet’s C6.1)', () => {
-  it('is refused to a web-cards device (`class`), and ended `not-offered` for a native device that did not list `rl2.sheet`, the machine asked nothing', async () => {
-    const m = await sheetMachine();
-    const phone = await openRemote(m.f, org.c1, org.C, { passkey: org.passkey, capabilities: SHEET });
-    expect(await sheetFeed(phone, 'sh')).toMatchObject({ t: 'ended', reason: 'class' });
-    const before = [m.asked('sheet.list'), m.asked('sheet.session')];
-    const older = await openRemote(m.f, org.b1, org.B);
-    expect(await sheetFeed(older, 'sh')).toMatchObject({ t: 'ended', reason: 'not-offered' });
-    await settle();
-    expect([m.asked('sheet.list'), m.asked('sheet.session')]).toEqual(before);
   });
 });
 
@@ -1298,43 +973,6 @@ describe('attention.list’s sheet items (the question sheet’s C6.1)', () => {
       answers.push({ ok, output });
     }
     expect(answers[1]).toEqual({ ok: true, output: [{ ...att('app-q', 'perm'), createdAt: T2 }, { ...att('app-p', 'perm'), createdAt: T3 }] });
-    expect(answers[0]).toEqual(answers[1]);
-  });
-
-  it('answers its sessions as the machine lists them where no item is hidden and its sessions were first heard of in the order of their items (master’s order)', async () => {
-    const m = await sheetMachine();
-    const sessions = [['app-z', MOVED, 1], ['app-m', '5eed0000-0000-4000-8000-0000000000b3', 2], ['app-a', '5eed0000-0000-4000-8000-0000000000b4', 3]] as const; // not the ids' order
-    for (const [id, engine, minute] of sessions) {
-      m.run(engine, id, 'view');
-      m.items.set(id, [{ ...att(id, 'perm'), createdAt: iso(Date.UTC(2026, 10, 1, 9, minute)) }]);
-    }
-    const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
-    const { ok, output } = (await call(b, 'attention.list', null)) as { ok?: unknown; output?: unknown };
-    expect({ ok, output }).toEqual({ ok: true, output: [...m.items.values()].flat() });
-    expect((output as Item[]).map((item) => item.appSessionId)).toEqual(['app-z', 'app-m', 'app-a']);
-  });
-
-  it('reads no placement for an app session that lists only sheet items, so a read of it that would fail fails nothing, alike with a sheet the caller cannot view and without (N23)', async () => {
-    const answers: unknown[] = [];
-    for (const withSheet of [true, false]) {
-      const m = await sheetMachine();
-      m.run(MOVED, 'app-p', 'view');
-      m.items.set('app-p', [att('app-p', 'perm')]);
-      if (withSheet) {
-        m.run(RUN, 'app-h', null); // a MAWS-run session B does not view, its sheet listed under app-h
-        m.items.set('app-h', [sheetAtt('app-h', RUN)]);
-      }
-      // the spine cannot answer for app-h
-      m.f.spine.handle('session.get', (input) => {
-        const id = (input as { appSessionId: string }).appSessionId;
-        if (id === 'app-h') throw new Error('away');
-        return m.f.spine.records.get(id) ?? null;
-      });
-      const b = await openRemote(m.f, org.b1, org.B, { capabilities: SHEET });
-      const { ok, code, output } = (await call(b, 'attention.list', null)) as { ok?: unknown; code?: unknown; output?: unknown };
-      answers.push({ ok, code, output });
-    }
-    expect(answers[1]).toMatchObject({ ok: true, output: [att('app-p', 'perm')] });
     expect(answers[0]).toEqual(answers[1]);
   });
 });

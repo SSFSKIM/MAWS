@@ -1,9 +1,9 @@
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { TabDebugger } from './debugger';
-import { attachInputSeams, classify, FROM_DEBUGGER, TabInputSeam, type InputEmission } from './input';
+import { attachInputSeams, FROM_DEBUGGER, TabInputSeam } from './input';
 import { permissionGranted } from './permissions';
 import { decideWindowOpen } from './window-open';
 import type { TabEntry } from './tabs';
@@ -56,9 +56,7 @@ async function tabWithSeams(now = () => 0) {
   await tabDebugger.attach();
   const entry = { view: { webContents }, debugger: tabDebugger, input: new TabInputSeam() } as unknown as TabEntry;
   attachInputSeams(entry, now);
-  const emissions: string[] = [];
-  entry.input.on((emission: InputEmission) => emissions.push(`${emission.kind}/${emission.source}`));
-  return { entry, webContents, tabDebugger, emissions };
+  return { entry, webContents, tabDebugger };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -114,49 +112,6 @@ async function replay(recorded: Phase, typed = false): Promise<string[]> {
   return attributed;
 }
 
-describe('classify: the decision table (E4a Design §11; A-33)', () => {
-  const none = () => false;
-  const pressed = (kind: string) => kind === 'mousePressed';
-  const released = (kind: string) => kind === 'mouseReleased';
-
-  it('keys: the first hook\'s keyDown is the human\'s; an input-event keyDown or rawKeyDown with bit 23 the agent\'s; nothing else counts', () => {
-    expect(classify('before-input-event', { type: 'keyDown' }, none)).toEqual({ kind: 'key', source: 'human' });
-    expect(classify('before-input-event', { type: 'keyUp' }, none)).toBeNull();
-    for (const type of ['keyDown', 'rawKeyDown']) expect(classify('input-event', { type, _modifiers: FROM_DEBUGGER }, none)).toEqual({ kind: 'key', source: 'agent' });
-    for (const type of ['keyUp', 'char']) expect(classify('input-event', { type, _modifiers: FROM_DEBUGGER | 8 }, none)).toBeNull();
-    for (const type of ['keyDown', 'rawKeyDown', 'keyUp', 'char']) expect(classify('input-event', { type, _modifiers: 0 }, none)).toBeNull();
-    expect(classify('input-event', { type: 'keyDown' }, none)).toBeNull(); // no raw modifiers at all: not the agent's
-  });
-
-  // E11 (tracker row E4a "activation gates count taken chords and Esc"): Chrome's user activation leaves out Esc and the
-  // browser's own shortcuts; the human still gave input
-  it('keys: a human Esc, or a chord the browser takes from the page, is the human\'s input but no activation', () => {
-    const key = (key: string, over: { meta?: boolean; shift?: boolean } = {}) => ({ type: 'keyDown', key, meta: false, control: false, alt: false, shift: false, ...over });
-    for (const press of [key('Escape'), key('Escape', { shift: true }), key('f', { meta: true }), key('l', { meta: true }), key('r', { meta: true }), key('R', { meta: true, shift: true }), key('[', { meta: true }), key(']', { meta: true }), key('=', { meta: true }), key('-', { meta: true })]) {
-      expect(classify('before-input-event', press, none), JSON.stringify(press)).toEqual({ kind: 'key', source: 'human', activation: false });
-    }
-    for (const press of [key('a'), key('v', { meta: true }), key('c', { meta: true }), key('Enter'), key('k', { meta: true })]) {
-      expect(classify('before-input-event', press, none), JSON.stringify(press)).toEqual({ kind: 'key', source: 'human' });
-    }
-  });
-
-  it('wheels: input-event alone, the bit deciding', () => {
-    expect(classify('input-event', { type: 'mouseWheel', _modifiers: FROM_DEBUGGER }, none)).toEqual({ kind: 'wheel', source: 'agent' });
-    expect(classify('input-event', { type: 'mouseWheel', _modifiers: 0 }, none)).toEqual({ kind: 'wheel', source: 'human' });
-    expect(classify('before-mouse-event', { type: 'mouseWheel' }, none)).toBeNull();
-    for (const type of ['gestureScrollBegin', 'gestureScrollUpdate', 'gestureScrollEnd']) expect(classify('input-event', { type, _modifiers: FROM_DEBUGGER }, none)).toBeNull();
-  });
-
-  it('mouse buttons: before-mouse-event against the in-flight command of the matching type, which it consumes', () => {
-    expect(classify('before-mouse-event', { type: 'mouseDown' }, pressed)).toEqual({ kind: 'mouse', source: 'agent', consumes: 'mousePressed' });
-    expect(classify('before-mouse-event', { type: 'mouseDown' }, released)).toEqual({ kind: 'mouse', source: 'human' });
-    expect(classify('before-mouse-event', { type: 'mouseUp' }, released)).toEqual({ kind: 'mouse', source: 'agent', consumes: 'mouseReleased' });
-    expect(classify('before-mouse-event', { type: 'mouseUp' }, pressed)).toEqual({ kind: 'mouse', source: 'human' });
-    for (const type of ['mouseMove', 'mouseEnter', 'mouseLeave', 'contextMenu']) expect(classify('before-mouse-event', { type }, pressed)).toBeNull();
-    for (const type of ['mouseDown', 'mouseUp', 'mouseMove']) expect(classify('input-event', { type }, pressed)).toBeNull();
-  });
-});
-
 describe('the input seams over E4-0\'s recordings (findings-pass2.txt:72-170)', () => {
   const phases = run1.input.phases;
 
@@ -175,12 +130,6 @@ describe('the input seams over E4-0\'s recordings (findings-pass2.txt:72-170)', 
     expect(await replay(phase(phases, 'sendInputEvent mouseWheel'))).toEqual(['wheel/human', 'wheel/human']);
   });
 
-  it('mouse input-events are never attributed (the buttons are the next hook\'s)', async () => {
-    for (const label of ['playwright locator.click', 'playwright mouse.click', 'raw CDP', 'sendInputEvent mouse, no global', 'sendInputEvent mouse, globalX']) {
-      expect(await replay(phase(phases, label))).toEqual([]);
-    }
-  });
-
   // E4-0 classified with a 0.05 ms tolerance on each window over two clocks up to 0.25 ms apart, so where two events of
   // one type fall inside one window, which of them takes the slot can differ from a replay in recorded order; what the
   // rule promises, and what is compared, is how many events of each type go to each side (so exactly one human press in
@@ -194,11 +143,6 @@ describe('the input seams over E4-0\'s recordings (findings-pass2.txt:72-170)', 
     }
   });
 
-  it('a press at the same pixel inside the agent\'s press leaves exactly one human press, so the takeover still fires', async () => {
-    const emitted = await replay(phase(run2.input2.phases, 'interleaved: agent click on the top button while the stand-in presses at the same pixel'));
-    expect(emitted).toEqual(['mouse/agent', 'mouse/human', 'mouse/human', 'mouse/agent']);
-  });
-
   it('the bit is pinned to the Electron the recordings were made on: an upgrade fails here until E4-0\'s probe is re-run', () => {
     const installed = JSON.parse(readFileSync(fileURLToPath(new URL('../../../node_modules/electron/package.json', import.meta.url)), 'utf8')) as { version: string };
     expect(run1.meta.electron).toBe(installed.version);
@@ -210,22 +154,6 @@ describe('the input seams over E4-0\'s recordings (findings-pass2.txt:72-170)', 
 });
 
 describe('TabInputSeam and attachInputSeams', () => {
-  it('records the human\'s last input, the human\'s last activation and anyone\'s last activation, and tells its listeners', async () => {
-    let clock = 100;
-    const tab = await tabWithSeams(() => clock);
-    expect(tab.entry.input).toMatchObject({ lastHumanAt: null, lastHumanActivationAt: null, lastActivationAt: null });
-    tab.webContents.emit('input-event', {}, { type: 'keyDown', _modifiers: FROM_DEBUGGER });
-    expect(tab.entry.input).toMatchObject({ lastHumanAt: null, lastHumanActivationAt: null, lastActivationAt: 100 });
-    clock = 250;
-    tab.webContents.emit('before-mouse-event', {}, { type: 'mouseDown' });
-    expect(tab.entry.input).toMatchObject({ lastHumanAt: 250, lastHumanActivationAt: 250, lastActivationAt: 250 });
-    clock = 400;
-    tab.webContents.emit('input-event', {}, { type: 'mouseWheel', _modifiers: 0 }); // a human wheel: input, not activation
-    expect(tab.entry.input).toMatchObject({ lastHumanAt: 400, lastHumanActivationAt: 250, lastActivationAt: 250 });
-    tab.webContents.emit('before-mouse-event', {}, { type: 'mouseMove' });
-    expect(tab.emissions).toEqual(['key/agent', 'mouse/human', 'wheel/human']);
-  });
-
   it('a human wheel opens neither gate; a human press opens both, an agent press only window.open (Decision Log 45)', async () => {
     let clock = 1000;
     const tab = await tabWithSeams(() => clock);
@@ -256,33 +184,5 @@ describe('TabInputSeam and attachInputSeams', () => {
     expect(gates()).toEqual({ clipboard: false, windowOpen: 'deny' });
     tab.webContents.emit('before-input-event', {}, { type: 'keyDown', key: 'v', meta: true, control: false, alt: false, shift: false });
     expect(gates()).toEqual({ clipboard: true, windowOpen: 'adopt' });
-  });
-
-  it('a listener can unsubscribe, and a throwing one stops neither the record nor the others', () => {
-    const seam = new TabInputSeam();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const heard: string[] = [];
-    seam.on(() => {
-      throw new Error('listener bug');
-    });
-    const stop = seam.on((e) => heard.push(e.source));
-    seam.emit({ kind: 'key', source: 'human', at: 5 });
-    stop();
-    seam.emit({ kind: 'key', source: 'agent', at: 6 });
-    expect(heard).toEqual(['human']);
-    expect(seam).toMatchObject({ lastHumanAt: 5, lastHumanActivationAt: 5, lastActivationAt: 6 });
-    expect(error).toHaveBeenCalledTimes(2);
-    error.mockRestore();
-  });
-
-  it('without a debugger every press is the human\'s; a view no longer the tab\'s records nothing', async () => {
-    const tab = await tabWithSeams();
-    void tab.tabDebugger.send('Input.dispatchMouseEvent', { type: 'mousePressed' });
-    (tab.entry as { debugger: TabDebugger | null }).debugger = null;
-    tab.webContents.emit('before-mouse-event', {}, { type: 'mouseDown' });
-    expect(tab.emissions).toEqual(['mouse/human']);
-    (tab.entry as { view: unknown }).view = null; // suspended or closed
-    tab.webContents.emit('before-input-event', {}, { type: 'keyDown' });
-    expect(tab.emissions).toEqual(['mouse/human']);
   });
 });

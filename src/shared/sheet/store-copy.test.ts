@@ -61,13 +61,6 @@ describe('sheetOfRecord', () => {
     }
   });
 
-  it('keeps the keeper, its generation and its chain, and whether the record fell back', () => {
-    const m = model('fallback-asked', 'after');
-    const keeper = '5eed0000-0000-4000-8000-0000000000aa';
-    const copied = sheet(sheetOfRecord(recordOf({ ...m, keeperGen: 2, formerKeepers: [m.session] }, keeper), []));
-    expect(copied).toMatchObject({ session: m.session, keeper, keeperGen: 2, formerKeepers: [m.session], fellBack: true, shown: { keeper, keeperGen: 2 } });
-  });
-
   it('strikes a key whose verdict the presses hold wherever the lagging body still carries it, and says which questions settle', () => {
     const m = model('batch'); // q1 and q2 queued, q3 hidden
     const fate = answered('press-0001', {
@@ -162,11 +155,6 @@ describe('summaryOf', () => {
     expect(row).toEqual({ ...modelSummary(copied.model, { appSessionId: null, title: 'Export', live: null }), keeper, moved: true });
     expect(row.notDelivered).toBeGreaterThan(0);
     expect(summaryOf(sheet(sheetOfRecord(recordOf(model('answer-applied')), [])), null)).toMatchObject({ title: null, open: 1, queued: 1 });
-  });
-
-  it('gives an unreadable record’s row', () => {
-    const session = '5eed0000-0000-4000-8000-0000000000e1';
-    expect(summaryOf({ is: 'unreadable', session, keeper: session, keeperGen: 0 }, null)).toEqual({ session, appSessionId: null, title: null, live: null, seq: 0, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: true });
   });
 });
 

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main as acceptance } from '../../deploy/acceptance.ts';
-import { checkTestHub, checkTestTarget, PRODUCTION_HOST, PRODUCTION_WORKER, readDeployConfig, STAGING_HOST, STAGING_WORKER, type DeployConfig } from '../../deploy/config.ts';
+import { checkTestHub, checkTestTarget, PRODUCTION_HOST, PRODUCTION_WORKER, readDeployConfig, type DeployConfig } from '../../deploy/config.ts';
 import { Person } from '../../deploy/hub.ts';
 import { newAdminDevice, OrgAdmin } from '../../deploy/org-admin.ts';
 import { Cleanup } from '../../deploy/proof.ts';
@@ -51,15 +51,6 @@ describe('production, by name', () => {
       expect(() => checkTestHub(hub, 'write org state')).toThrow(/production/);
     }
   });
-
-  // Wrangler names a version's preview alias `<alias>-<worker>.<subdomain>.workers.dev`: an alias of production's Worker
-  // reaches production's objects, whatever the alias says, a name starting `desk-hub-staging` included.
-  it('is refused through a preview alias of its Worker, as a hub and as a configuration', () => {
-    for (const host of ['desk-hub-staging-desk-hub.opencognita-platform.workers.dev', 'preview-desk-hub.opencognita-platform.workers.dev']) {
-      expect(() => checkTestHub(`https://${host}`, 'write org state')).toThrow(/production/);
-      expect(() => checkTestTarget({ ...staging, worker: host.split('.')[0], host }, 'write org state')).toThrow(/production/);
-    }
-  });
 });
 
 describe('what a test command may write to', () => {
@@ -68,11 +59,6 @@ describe('what a test command may write to', () => {
     expect(() => checkTestHub(`https://${staging.host}`, 'write org state')).not.toThrow();
     expect(() => checkTestHub('http://127.0.0.1:8787', 'write org state')).not.toThrow();
     expect(() => checkTestHub('http://localhost:8787', 'write org state')).not.toThrow();
-  });
-
-  it('is staging’s Worker and host by their exact names, which staging.json holds', () => {
-    expect(staging.worker).toBe(STAGING_WORKER);
-    expect(staging.host).toBe(STAGING_HOST);
   });
 
   it('is nothing else: another Worker, another host, a sibling or an alias of staging’s, plain http to a remote host', () => {

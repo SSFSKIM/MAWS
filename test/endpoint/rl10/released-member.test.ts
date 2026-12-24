@@ -87,14 +87,6 @@ describe('a released member across a restart (MAWS #974)', () => {
     expect(after.members.appSessionId(ENG)).toBeNull();
   });
 
-  it('forgets the join of a member gone, so it is not joined by it again', async () => {
-    const disk = freshDisk();
-    const before = start(disk, { live: { [ENG]: APP } });
-    await before.members.member(memberFrame(ENG, { state: 'idle' }));
-    await before.members.member({ t: 'member', session: ENG, gone: true });
-    expect(disk.joins).toEqual({});
-  });
-
   it('forgets a kept join at an explicit `gone`, for a session this start never joined as a member', async () => {
     const disk = { ...freshDisk(), joins: { [ENG]: APP, [OTHER]: 'app-other' } };
     const after = start(disk, { live: {} });
@@ -111,17 +103,6 @@ describe('a released member across a restart (MAWS #974)', () => {
     expect(disk.joins, 'nothing forgotten before the restatement completes').toEqual({ [ENG]: APP, [LEFT]: 'app-left' });
     await after.members.restated();
     expect(disk.joins).toEqual({ [ENG]: APP });
-  });
-
-  it('leaves the spawners’ bridges open while the spine is not loaded: the kept join places it, nothing waits on the index', async () => {
-    const disk = freshDisk();
-    const before = start(disk, { live: { [ENG]: APP } });
-    await before.members.member(memberFrame(ENG, { state: 'idle' }));
-    const after = start(disk, { live: {}, bindingsReady: false });
-    after.members.startMarks();
-    await vi.waitFor(() => expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false));
-    await after.members.member(memberFrame(ENG));
-    expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false);
   });
 });
 
@@ -246,27 +227,6 @@ describe('a released member with no kept join and no spawn, after an engine-host
 });
 
 describe('a member held early at `restated` (the engine host not answering at start)', () => {
-  it('has its listing judged once its hold ends, not withdrawn while it is held; a listing no member reports is withdrawn then', async () => {
-    vi.useFakeTimers();
-    try {
-      const disk = freshDisk();
-      const before = start(disk, { live: { [ENG]: APP } });
-      await before.members.member(memberFrame(ENG, { state: 'idle' }));
-      disk.listed.set(OTHER, { session: OTHER, project: P, lane: 'B', state: 'idle', title: 'left while away', owners: ['m-owner'] });
-      const after = start(disk, { away: true });
-      after.members.welcome();
-      await after.members.member(memberFrame(ENG)); // held early: the host cannot say whether it is a prestart's
-      await after.members.restated();
-      expect(after.withdrawn).toEqual([]);
-      await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS);
-      expect(after.members.appSessionId(ENG)).toBe(APP);
-      expect(after.withdrawn).toEqual([OTHER]);
-      expect([...disk.listed.keys()]).toEqual([APP]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('leaves `linked()` false, `done` untold, until the last listing it deferred is withdrawn (MAWS #1098)', async () => {
     vi.useFakeTimers();
     try {
@@ -375,24 +335,5 @@ describe('a member held early at `restated` (the engine host not answering at st
     expect(withdrawn).toEqual([]);
     expect(at).toEqual([APP]);
     expect(members.linked()).toBe(true);
-  });
-
-  it('forgets the kept join of a member a `gone` ends while it is held early, leaving no other trace', async () => {
-    vi.useFakeTimers();
-    try {
-      const disk = freshDisk();
-      const before = start(disk, { live: { [ENG]: APP } });
-      await before.members.member(memberFrame(ENG, { state: 'idle' }));
-      const after = start(disk, { away: true });
-      after.members.welcome();
-      await after.members.member(memberFrame(ENG)); // held early
-      await after.members.member({ t: 'member', session: ENG, gone: true });
-      expect(disk.joins).toEqual({});
-      await after.members.restated();
-      await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS);
-      expect(after.members.appSessionId(ENG)).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

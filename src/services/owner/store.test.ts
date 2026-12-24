@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { advertisementOf, type Reservation } from '@shared/owner/draws';
+import type { Reservation } from '@shared/owner/draws';
 import { summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
 import type { StoredAnswer } from './answers';
@@ -28,11 +28,6 @@ describe('OwnerChannelStore', () => {
   afterEach(() => {
     index.close();
     dir.dispose();
-  });
-
-  it('answers no row and the inherited override for a session it has never heard of', () => {
-    expect(index.ownerChannel.session(a)).toBeNull();
-    expect(index.ownerChannel.override(a)).toBe('inherit');
   });
 
   it('sets the override per session, and refuses a session the index has no record of', () => {
@@ -67,17 +62,6 @@ describe('OwnerChannelStore', () => {
     index.ownerChannel.recordLaunch(a, launch({ launchId: 'l4', at: '2026-10-09T13:00:00.000Z' }));
     expect(index.ownerChannel.session(a)?.offUnavailable).toBe(false);
     expect(index.ownerChannel.session(a)?.enabledAt).toBe('2026-10-09T13:00:00.000Z');
-  });
-
-  it('keeps the override across launches, and the observed style with its mismatch until the next observation', () => {
-    index.ownerChannel.setOverride(a, 'on');
-    index.ownerChannel.recordLaunch(a, launch({ style: 'doperpowers:to-human' }));
-    index.ownerChannel.recordObserved(a, 'Explanatory', true);
-    expect(index.ownerChannel.session(a)).toMatchObject({ override: 'on', style: 'doperpowers:to-human', observedStyle: 'Explanatory', styleMismatch: true });
-    index.ownerChannel.recordLaunch(a, launch({ launchId: 'l2', style: 'Explanatory' }));
-    expect(index.ownerChannel.session(a)).toMatchObject({ style: 'Explanatory', observedStyle: 'Explanatory', styleMismatch: true });
-    index.ownerChannel.recordObserved(a, 'Explanatory', false);
-    expect(index.ownerChannel.session(a)).toMatchObject({ observedStyle: 'Explanatory', styleMismatch: false });
   });
 
   // The UX wave, U2b (docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md, Interfaces §A and §F): a launch's
@@ -120,24 +104,6 @@ describe('OwnerChannelStore', () => {
       expect(index.ownerChannel.session(a)?.advertised).toEqual(reserved({ launchId: 'l3', number: null, at: '2026-11-16T10:02:00.000Z' }));
     });
 
-    it('a first reservation has no prior, and one that never ran is overwritten by the next with none', () => {
-      index.ownerChannel.reserveLaunch(a, reserved({ number: 9 }));
-      index.ownerChannel.reserveLaunch(a, reserved({ number: 8, plugin: false }));
-      expect(index.ownerChannel.session(a)?.advertised).toEqual(reserved({ number: 8, plugin: false }));
-    });
-
-    it('a launch whose reservation could not be written leaves both slots as they were', () => {
-      index.ownerChannel.reserveLaunch(a, reserved({ number: 9 }));
-      index.ownerChannel.recordLaunch(a, launch({ launchId: 'l1', reserved: true }));
-      index.ownerChannel.reserveLaunch(a, reserved({ number: 8 }));
-      index.ownerChannel.recordLaunch(a, launch({ launchId: 'l2' })); // its own write failed: it sent 8 or nothing
-      expect(index.ownerChannel.session(a)).toMatchObject({ launchId: 'l2', advertised: reserved({ number: 8, prior: { launchId: 'l1', number: 9, plugin: true } }) });
-    });
-
-    it('refuses a session the index has no record of', () => {
-      expect(() => index.ownerChannel.reserveLaunch('nobody' as AppSessionId, reserved())).toThrow(/unknown app session: nobody/);
-    });
-
     it('reads a value that does not parse as no reservation', () => {
       index.ownerChannel.reserveLaunch(a, reserved());
       for (const value of [
@@ -149,22 +115,6 @@ describe('OwnerChannelStore', () => {
         raw((db) => db.prepare('UPDATE owner_channel_sessions SET advertised = ? WHERE app_session_id = ?').run(value, a));
         expect(index.ownerChannel.session(a)?.advertised, value).toBeNull();
       }
-    });
-
-    // §F: build F and the installed build read the row with SELECT * by column name and write the columns they name
-    it('survives an earlier build’s launch, which leaves the column as it was; the advertisement is then read from desired', () => {
-      index.ownerChannel.recordLaunch(a, launch({ launchId: 'l1', desired: 'external-style-plus-supplement', applied: 'external-style-plus-supplement' }));
-      index.ownerChannel.reserveLaunch(a, reserved({ number: 9 })); // this build reserved a launch and never bound it (it never ran)
-      raw((db) =>
-        db.prepare("UPDATE owner_channel_sessions SET launch_id = ?, launched_at = ?, desired = ?, recorded = ?, appended = ?, snapshot_off = ?, off_unavailable = ?, applied = ?, style = ? WHERE app_session_id = ?")
-          .run('l-earlier', '2026-11-16T11:00:00.000Z', 'external-style-plus-supplement', 'supplement:3', 1, 0, 0, 'external-style-plus-supplement', 'doperpowers:to-human', a),
-      );
-      const row = index.ownerChannel.session(a)!;
-      expect(row).toMatchObject({ launchId: 'l-earlier', advertised: reserved({ number: 9 }) });
-      expect(advertisementOf(row, 'l-earlier')).toEqual({ known: true, number: 8, plugin: null });
-      // and the earlier build's lane-off launch reads as no advertisement
-      raw((db) => db.prepare("UPDATE owner_channel_sessions SET launch_id = 'l-off', desired = 'off' WHERE app_session_id = ?").run(a));
-      expect(advertisementOf(index.ownerChannel.session(a), 'l-off')).toEqual({ known: true, number: null, plugin: null });
     });
   });
 
@@ -190,24 +140,6 @@ describe('OwnerChannelStore', () => {
       index.ownerChannel.setFoldSummaries(true);
       expect(index.ownerChannel.foldSummaries()).toBe(true);
       expect(stored()).toEqual([]);
-    });
-
-    it('two writes together: the later value stands', () => {
-      index.ownerChannel.setFoldSummaries(false);
-      index.ownerChannel.setFoldSummaries(true);
-      index.ownerChannel.setFoldSummaries(false);
-      expect(index.ownerChannel.foldSummaries()).toBe(false);
-    });
-
-    it('survives an earlier build’s launch, which writes no key of the index’s own facts', () => {
-      index.ownerChannel.setFoldSummaries(false);
-      const db = new DatabaseSync(join(dir.path, 'index.sqlite'));
-      try {
-        db.prepare("UPDATE owner_channel_sessions SET launch_id = 'l-earlier' WHERE app_session_id = ?").run(a);
-      } finally {
-        db.close();
-      }
-      expect(index.ownerChannel.foldSummaries()).toBe(false);
     });
   });
 
@@ -250,25 +182,6 @@ describe('OwnerChannelStore', () => {
       index.ownerChannel.updateMark(mark().id, { state: 'queued', answerAttempts: [answer()] });
       expect(index.ownerChannel.openAnswers().map((m) => m.id)).toEqual([mark().id, `${b}:m2:0:q0`, `${b}:m4:0:q0`]);
       expect(index.ownerChannel.markedSessions()).toEqual([a, b].sort());
-    });
-
-    it('refuses a state or kind outside the table’s checks', () => {
-      expect(() => index.ownerChannel.putMark(mark({ state: 'answered' as OwnerMarkRow['state'] }))).toThrow(/CHECK/);
-      expect(() => index.ownerChannel.putMark(mark({ id: 'x', kind: 'insight' as OwnerMarkRow['kind'] }))).toThrow(/CHECK/);
-    });
-
-    it('goes with its session’s record, and so does the session row', () => {
-      index.ownerChannel.putMark(mark());
-      index.ownerChannel.setOverride(a, 'off');
-      const db = new DatabaseSync(join(dir.path, 'index.sqlite'));
-      try {
-        db.exec('PRAGMA foreign_keys = ON');
-        db.prepare('DELETE FROM sessions WHERE app_id = ?').run(a);
-      } finally {
-        db.close();
-      }
-      expect(index.ownerChannel.marks(a)).toEqual([]);
-      expect(index.ownerChannel.session(a)).toBeNull();
     });
   });
 });

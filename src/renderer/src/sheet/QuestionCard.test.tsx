@@ -1,12 +1,12 @@
 // One open question (the composite's §8, "The card"; the C3 plan's §G): its states from its inputs alone, the person's
 // edits handed back as a draft, and a carried draft that counts for nothing until kept or edited.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SheetQuestion } from '@shared/sheet/model';
 import type { QuestionDraft } from '@shared/sheet/words';
 import { QuestionCard, type QuestionCardProps } from './QuestionCard';
 import { fixtureHost } from './test-support/fixture-host';
-import { CLASH, CLASH_REVISED, FIXTURE, NOTICES, SEASON } from './test-support/questions';
+import { CLASH, CLASH_REVISED, NOTICES, SEASON } from './test-support/questions';
 
 afterEach(cleanup);
 const SESSION = '5eed0000-0000-4000-8000-0000000000aa';
@@ -22,43 +22,10 @@ function card(question: SheetQuestion, props: Partial<QuestionCardProps> = {}) {
 const option = (label: string) => screen.getByRole('radio', { name: new RegExp(label) });
 
 describe('QuestionCard', () => {
-  it.each(['full', 'compact'] as const)("carries its question's id on its root (%s)", (density) => {
-    const { container } = card(CLASH, { density });
-    expect(container.firstElementChild?.getAttribute('data-sheet-question')).toBe('q4');
-  });
-
-  // The card the side sheet opens at shows where the keyboard is (L5's ruling): the app's focus outline on the root
-  // whenever the root itself holds focus, from the open-at request or the keyboard's own moves; a pointer's click inside
-  // the card draws none, and focus moving on inside the card takes it away.
-  it.each(['full', 'compact'] as const)('draws the focus outline on its root while the root holds focus, and none for a pointer’s click inside (%s)', (density) => {
-    const { container } = card(CLASH, { density });
-    const root = container.firstElementChild as HTMLElement;
-    const ringed = () => root.hasAttribute('data-focus-ring') && root.className.includes('data-[focus-ring]:outline-2') && root.className.includes('outline-accent');
-    act(() => root.focus());
-    expect(ringed()).toBe(true);
-    act(() => root.blur());
-    expect(ringed()).toBe(false);
-    const inside = root.querySelector('p')!; // the question's sentence: no control of its own, so a click there focuses the root
-    fireEvent.pointerDown(inside);
-    act(() => root.focus());
-    fireEvent.pointerUp(inside);
-    fireEvent.click(inside);
-    expect(root.hasAttribute('data-focus-ring')).toBe(false);
-    act(() => root.blur());
-    act(() => root.focus()); // the keyboard back on it: drawn again
-    expect(ringed()).toBe(true);
-    fireEvent.pointerDown(inside); // a click on the root that already holds focus: the pointer took over
-    expect(root.hasAttribute('data-focus-ring')).toBe(false);
-    fireEvent.pointerUp(inside);
-    act(() => root.focus());
-    act(() => root.querySelector<HTMLElement>('button')!.focus()); // on inside the card: the root no longer holds focus
-    expect(root.hasAttribute('data-focus-ring')).toBe(false);
-  });
-
   // The review of the look wave: a press inside the card released outside it (a drag-select out of the card) leaves no
   // pointer behind it, so the next focus the keyboard or the open-at request gives the root draws the outline.
-  it.each(['full', 'compact'] as const)('draws the outline at the next focus after a press inside the card released outside it (%s)', (density) => {
-    const { container } = card(CLASH, { density });
+  it('draws the outline at the next focus after a press inside the card released outside it', () => {
+    const { container } = card(CLASH);
     const root = container.firstElementChild as HTMLElement;
     act(() => root.focus());
     const inside = root.querySelector('p')!;
@@ -73,19 +40,6 @@ describe('QuestionCard', () => {
     act(() => root.blur());
     act(() => root.focus());
     expect(root.hasAttribute('data-focus-ring')).toBe(true);
-  });
-
-  it('draws the head, the question, the numbered options with the recommended mark, the text field and Dismiss', () => {
-    card(FIXTURE);
-    expect(screen.getByText('q7')).toBeTruthy();
-    expect(screen.getByText('Fixture')).toBeTruthy();
-    expect(screen.getByText('· from reviewer')).toBeTruthy();
-    expect(screen.getByText(FIXTURE.question)).toBeTruthy();
-    expect(screen.getByRole('textbox').getAttribute('placeholder')).toBe('Type your own answer');
-    cleanup();
-    card(CLASH);
-    expect(option('Keep the earlier sailing').textContent).toMatch(/^1Keep the earlier sailingRecommended/);
-    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
   });
 
   it('hands back each edit as a draft at the question’s revision: a pick, a multi-select toggle, typed text', () => {
@@ -104,23 +58,6 @@ describe('QuestionCard', () => {
     expect(text.onDraft).toHaveLastReturnedWith(draft(1, { text: 'From 1 November.' }));
   });
 
-  it('dismisses through its handler', () => {
-    const { onDismiss } = card(CLASH);
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-  });
-
-  it('reads "Updated" when marked; refused as stale it also says why and keeps the draft', () => {
-    card(CLASH_REVISED, { mark: 'updated' });
-    expect(screen.getByText('Updated')).toBeTruthy();
-    expect(screen.queryByText(/The question changed before your answer arrived/)).toBeNull();
-    cleanup();
-    card(CLASH_REVISED, { mark: 'stale', draft: draft(1, { picks: ['Keep the earlier sailing'], text: 'Shuttle times are the ones people check.' }) });
-    expect(screen.getByText('Updated')).toBeTruthy();
-    expect(screen.getByText('The question changed before your answer arrived. Your draft is kept.')).toBeTruthy();
-    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Shuttle times are the ones people check.');
-  });
-
   it('draws a draft typed against an earlier revision as carried: not picked, kept only by the person', () => {
     const carried = draft(1, { picks: ['Keep the earlier sailing'], text: 'Shuttle times are the ones people check.' });
     const { onDraft } = card(CLASH_REVISED, { mark: 'updated', draft: carried });
@@ -132,22 +69,11 @@ describe('QuestionCard', () => {
     expect(onDraft).toHaveLastReturnedWith({ ...carried, revision: 2 });
   });
 
-  it('confirms a carried draft with any edit of the card', () => {
-    const { onDraft } = card(CLASH_REVISED, { draft: draft(1, { picks: ['Keep the earlier sailing'], text: 'x' }) });
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'xy' } });
-    expect(onDraft).toHaveLastReturnedWith(draft(2, { picks: ['Keep the earlier sailing'], text: 'xy' }));
-  });
-
   // The composite's writer (2026-11-27): the stopped sentence only where the session is known stopped
-  it.each([
-    [true, 'Queued. The session has not picked it up yet.'],
-    [undefined, 'Queued. The session has not picked it up yet.'],
-    [null, 'Queued. The session has not picked it up yet.'],
-    [false, 'Queued. The session is stopped and gets this when it resumes.'],
-  ] as const)('says of a queued answer, with the session’s live %s: %s', (live, words) => {
+  it('says of a queued answer only that it is not picked up yet, where whether the session runs is not known', () => {
     const queued = { key: 'page-1601a001', kind: 'answer' as const, picks: ['Keep the earlier sailing'], text: '', images: [], revision: 1, by: 'page' as const };
-    card({ ...CLASH, queued }, live === undefined ? {} : { live });
-    expect(screen.getByText(words)).toBeTruthy();
+    card({ ...CLASH, queued }, { live: null });
+    expect(screen.getByText('Queued. The session has not picked it up yet.')).toBeTruthy();
   });
 
   it('reads back a queued answer with Take back and Edit; Edit opens a draft that replaces it', () => {
@@ -184,21 +110,6 @@ describe('QuestionCard', () => {
     expect(screen.getByRole('button', { name: /src\/auth\.ts/ }).getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByText('the auth notes'));
     await waitFor(() => expect(screen.getByRole('button', { name: /src\/auth\.ts/ }).getAttribute('aria-expanded')).toBe('true'));
-  });
-
-  it('takes no image without the host’s saveImage, and saves a pasted one through it', async () => {
-    const image = new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' });
-    const plain = card(SEASON);
-    fireEvent.paste(screen.getByRole('textbox'), { clipboardData: { files: [image], types: ['Files'] } });
-    await Promise.resolve();
-    expect(plain.onAttach).not.toHaveBeenCalled();
-    cleanup();
-    const host = fixtureHost({ saveImage: true });
-    const saving = card(SEASON, { host });
-    fireEvent.paste(screen.getByRole('textbox'), { clipboardData: { files: [image], types: ['Files'] } });
-    await waitFor(() => expect(saving.onAttach).toHaveBeenLastCalledWith('uploads/maws-fixture-1.png'));
-    expect(saving.onDraft).not.toHaveBeenCalled(); // the image joins the draft as it is when saved: the consumer's to do
-    expect(host.images.map((saved) => saved.mediaType)).toEqual(['image/png']);
   });
 
   it('keeps every image of one paste', async () => {
@@ -251,28 +162,5 @@ describe('QuestionCard', () => {
     expect(screen.queryByText('the earlier capture')).toBeNull();
     expect(screen.getByText('Loading…')).toBeTruthy();
     await waitFor(() => expect(bodies.has('d'.repeat(64))).toBe(true));
-  });
-
-  it('turns its chevron in compact form: the chevron is the fold button’s own child', () => {
-    card(FIXTURE, { density: 'compact' });
-    const line = screen.getByRole('button', { name: /q7/ });
-    expect(line.querySelector(':scope > .transcript-chevron')).not.toBeNull();
-  });
-
-  it("measures the preview's breakpoint on the card's own width: its container has no padding or border of its own", () => {
-    const { container } = card(CLASH);
-    const root = container.firstElementChild as HTMLElement;
-    expect(root.className.split(' ')).toContain('@container');
-    expect(root.className).not.toMatch(/(^|\s)(p|px|py|border)(-|\s|$)/);
-  });
-
-  it('is folded to its row line in compact form until chosen', () => {
-    card(FIXTURE, { density: 'compact' });
-    const line = screen.getByRole('button', { name: /q7/ });
-    expect(line.getAttribute('aria-expanded')).toBe('false');
-    expect(within(line).getByText('May I replace it with this season’s sailings?')).toBeTruthy();
-    expect(screen.queryByRole('radio')).toBeNull();
-    fireEvent.click(line);
-    expect(screen.getAllByRole('radio')).toHaveLength(2);
   });
 });

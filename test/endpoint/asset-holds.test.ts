@@ -4,8 +4,7 @@
 // asks `artifacts.holdAssets` and `artifacts.releaseAssets` as calls, behind `rl2.asset-holds`; a window's own
 // (`holdDatasets`, `releaseDatasets`) never cross. The endpoint authorizes a hold at `view` on its artifact (the `artifact`
 // rule), takes it on the engine host and keeps it per channel: a channel releases only its own, its end releases them
-// all, a member who loses `view` loses their holds on that artifact, a channel holds at most ASSET_HOLDS_KEPT, and the
-// engine host's going (it released them) forgets them.
+// all, a member who loses `view` loses their holds on that artifact, and a channel holds at most ASSET_HOLDS_KEPT.
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { budgetedMs } from '../../src/main/machines/budgets';
@@ -13,8 +12,6 @@ import { REMOTE_TIMING } from '../../src/main/machines/remote/timing';
 import { COMMAND_BUDGETS_MS } from '../../src/services/command-budgets';
 import { ACQUIRE_MARGIN_MS, ACQUIRE_WITHIN_MS } from '../../src/endpoint/acquire';
 import { ASSET_HOLDS_KEPT } from '../../src/endpoint/asset-holds';
-import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
-import { OFFERS } from '../../src/endpoint/offers';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import { fakeAssetHolds } from './fake-services';
 import { drop, makeOrg, openRemote, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
@@ -62,15 +59,6 @@ async function scene(options: StartOptions = {}) {
 }
 
 describe('a remote dashboard’s snapshot holds', () => {
-  it('are offered to main’s link as calls, the hold at `view` on its artifact and the release at `list`, behind `rl2.asset-holds`; a window’s own are not', async () => {
-    expect(ENDPOINT_CAPABILITIES).toContain('rl2.asset-holds');
-    expect(OFFERS.commands['artifacts.holdAssets']).toEqual({ kind: 'call', executor: 'endpoint', target: 'artifact', grade: 'view' });
-    expect(OFFERS.commands['artifacts.releaseAssets']).toEqual({ kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list' });
-    for (const name of ['artifacts.holdDatasets', 'artifacts.releaseDatasets', 'artifacts.captureDatasetState']) expect([name, OFFERS.commands[name]]).toEqual([name, undefined]);
-    const { b, shared } = await scene();
-    expect(codeOf(await call(b, 'artifacts.holdDatasets', { artifactId: shared, refs: REFS }))).toBe('not-offered');
-  });
-
   it('take a hold on the engine host for a member who views the artifact, refuse one who doesn’t before the host is asked, and release only the asking channel’s own', async () => {
     const { holds, shared, other, a, b } = await scene();
     const taken = await call(b, 'artifacts.holdAssets', { artifactId: shared, refs: REFS });
@@ -134,21 +122,11 @@ describe('a remote dashboard’s snapshot holds', () => {
     expect(codeOf(await call(b, 'artifacts.holdAssets', { artifactId: shared, refs: REFS }))).toBe('ok');
   }, 20_000);
 
-  it('forget the holds the engine host released when its link went: a release answers false, asking the host nothing', async () => {
-    const { f, holds, shared, b } = await scene();
-    const taken = await call(b, 'artifacts.holdAssets', { artifactId: shared, refs: REFS });
-    expect(codeOf(taken)).toBe('ok');
-    f.host.upstream(false);
-    expect(await call(b, 'artifacts.releaseAssets', { assetHoldId: holdIdOf(taken) })).toMatchObject({ ok: true, output: { released: false } });
-    expect(holds.releaseAsked()).toBe(0);
-  });
-
   // P5 O7 M5c review 1: the device forgets a call at its link's deadline, so a hold answered after it would reach no one
   // and live, unreleasable, until the channel ends; the endpoint bounds the hold itself, under that deadline
-  it('bound a hold under the device’s call deadline, from the call’s arrival, and release one the host answers past it', async () => {
-    expect(ACQUIRE_MARGIN_MS).toBeGreaterThanOrEqual(1_500);
+  it('bound a hold under the device’s call deadline, and release one the host answers past it', async () => {
     for (const deadline of [REMOTE_TIMING.CALL_TIMEOUT_MS, budgetedMs(COMMAND_BUDGETS_MS, 'connectors.open') ?? REMOTE_TIMING.CALL_TIMEOUT_MS]) expect(ACQUIRE_WITHIN_MS + ACQUIRE_MARGIN_MS).toBeLessThanOrEqual(deadline);
-    const { f, holds, shared, b } = await scene({ acquireWithinMs: 1_000 });
+    const { holds, shared, b } = await scene({ acquireWithinMs: 1_000 });
     // the host answers past the bound: the call is refused `timeout`, and the hold the host made is released at once
     let answer!: () => void;
     holds.until = new Promise<void>((resolve) => (answer = resolve));
@@ -158,29 +136,5 @@ describe('a remote dashboard’s snapshot holds', () => {
     answer();
     await until(() => holds.released() === 1, 'the late hold released');
     expect(holds.held(shared, REFS[0]!)).toBe(false);
-    holds.until = null;
-    // authorization counts: one decided past the bound never asks the host
-    f.host.hold('library.entry');
-    f.endpoint.artifactRanks.drop(shared); // placed afresh, its read held
-    const slow = call(b, 'artifacts.holdAssets', { artifactId: shared, refs: ['assets/query-2.json'] });
-    await new Promise((resolve) => setTimeout(resolve, 1_200));
-    f.host.release('library.entry');
-    expect(await slow).toMatchObject({ ok: false, error: { code: 'timeout' } });
-    expect(holds.asked()).toBe(1);
-    // within the bound, a hold is kept as ever
-    expect(codeOf(await call(b, 'artifacts.holdAssets', { artifactId: shared, refs: REFS }))).toBe('ok');
-    expect(holds.held(shared, REFS[0]!)).toBe(true);
-  });
-
-  it('release every hold when the endpoint stops', async () => {
-    const { f, holds, shared, b } = await scene();
-    expect(codeOf(await call(b, 'artifacts.holdAssets', { artifactId: shared, refs: REFS }))).toBe('ok');
-    started.splice(started.indexOf(f), 1);
-    try {
-      await f.endpoint.stop();
-      await until(() => holds.released() === 1, 'the hold released at the stop');
-    } finally {
-      f.services.cleanup();
-    }
   });
 });

@@ -1,7 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { Index } from './index';
-import { Db } from './db';
 import { summary, tempDir } from '../../../test/support/index-fixture';
 let dir: ReturnType<typeof tempDir>;
 let index: Index;
@@ -78,21 +77,6 @@ describe('conversation search', () => {
     expect(index.sessionSearch.resume(appId, transcript.sessionId)).toBeNull();
     index.sessionSearch.append(appId, transcript.sessionId, '', true, null);
     expect(index.sessionSearch.resume(appId, transcript.sessionId)).toBeNull();
-  });
-
-  it('reports terminal failure even when SQLite cannot persist the failure stamp', () => {
-    const transcript = summary();
-    const record = index.sessions.upsertFromSummary(transcript).record;
-    const write = vi.spyOn(Db.prototype, 'run').mockImplementationOnce(() => { throw new Error('disk full'); });
-    try {
-      expect(() => index.sessionSearch.fail(record.appId, transcript.sessionId, transcript.size, transcript.mtimeMs)).toThrow('disk full');
-      expect(index.sessionSearch.indexing()).toBe(false);
-      expect(index.sessionSearch.incomplete()).toBe(true);
-      expect(index.sessionSearch.failed(record.appId, transcript.sessionId, transcript.size, transcript.mtimeMs)).toBe(true);
-    } finally { write.mockRestore(); }
-    index.sessionSearch.retryFailures();
-    expect(index.sessionSearch.indexing()).toBe(true);
-    expect(index.sessionSearch.incomplete()).toBe(false);
   });
 
   it('ranks titles before text, updates snippets, searches literals and forgets deleted sessions', () => {

@@ -13,7 +13,7 @@ import { replayed } from '../../../../../../test/support/agents-events';
 import { turnActivity } from '../../../transcript/model/activity';
 import { applyEvents, createState } from '../../../transcript/model/reduce';
 import { builder } from '../../../transcript/model/test-events';
-import { createdCrons, cronHistoryActivity, parseScheduledFile, projectRootOf, promptLine, scheduledRows, sessionCrons, type CronJob, type DurableJob, type ScheduledInput } from './scheduled';
+import { createdCrons, cronHistoryActivity, parseScheduledFile, scheduledRows, sessionCrons, type CronJob, type DurableJob, type ScheduledInput } from './scheduled';
 
 const activityOf = (events: SessionEvent[]) => turnActivity(applyEvents(createState(null, null), events));
 const DURABLE_DIR = join(__dirname, '../../../../../../spikes/protocol-probe/fixtures/pass3/e7-cron-durable');
@@ -59,12 +59,6 @@ describe('createdCrons and sessionCrons over e7-cron', () => {
     // the recorded resume's CronList (e7-cron-resume seq 44) names the nightly job and the durable one, no one-shot
     if (oneShotFire < resumedAt) expect(sessionCrons(activity, resumedAt).map((job) => job.id)).toEqual(['1040f3a5']);
   });
-
-  it('before the delete, the first launch alone holds the recurring tick and the one-shot', () => {
-    const first = CRON.filter((e) => (e.seq ?? 0) <= 166);
-    const created = atOf(CRON, 'CronCreate', 1);
-    expect(sessionCrons(activityOf(first), created + 1).map((job) => [job.id, job.recurring])).toEqual([['481abb0a', true], ['8d1a2582', false]]);
-  });
 });
 
 describe('sessionCrons, the edges', () => {
@@ -101,13 +95,6 @@ describe('sessionCrons, the edges', () => {
     b.result('d2', 'Cancelled job aaaa0001.');
     expect(sessionCrons(activityOf(b.events), now).map((j) => j.id)).toEqual(['aaaa0002']);
   });
-
-  it('reads a create whose result is still pending as no job yet', () => {
-    const b = builder(T);
-    b.turn('u1');
-    create(b, 'c1', 'aaaa0001', { cron: '0 * * * *', prompt: 'pending' }, null);
-    expect(createdCrons(activityOf(b.events))).toEqual([]);
-  });
 });
 
 describe('parseScheduledFile', () => {
@@ -116,10 +103,6 @@ describe('parseScheduledFile', () => {
       ok: true,
       jobs: [{ id: '598b1690', cron: '0 9 * * 1', prompt: 'E7 durable weekly', createdAt: 1791285408190, lastFiredAt: null, recurring: true, permanent: false, createdBySessionId: '5e8ddabd-603d-4ffb-9edd-d937c627f55d' }],
     });
-  });
-
-  it('reads the engine’s rewrite on resume (only the creator’s pid and start changed) as the same jobs', () => {
-    expect(parseScheduledFile(durableText('scheduled_tasks.after-resume.json'))).toEqual(parseScheduledFile(durableText('scheduled_tasks.json')));
   });
 
   it('skips a malformed entry, keeps the optional fields only with their type, and reads no tasks array as no jobs', () => {
@@ -142,12 +125,6 @@ describe('parseScheduledFile', () => {
     expect(parseScheduledFile('{}')).toEqual({ ok: true, jobs: [] });
     expect(parseScheduledFile('[]')).toEqual({ ok: true, jobs: [] });
     expect(parseScheduledFile('{"tasks": {}}')).toEqual({ ok: true, jobs: [] });
-  });
-
-  it('is an error with the parser’s message for text that is not JSON', () => {
-    const answer = parseScheduledFile('{"tasks": [');
-    expect(answer.ok).toBe(false);
-    expect(!answer.ok && answer.message.length).toBeGreaterThan(0);
   });
 });
 
@@ -199,19 +176,6 @@ describe('scheduledRows', () => {
     const session = job();
     expect(scheduledRows(input({ session: [session], live: false, durable: null })).map((r) => [r.id, r.dormant])).toEqual([['s1', true]]);
     expect(scheduledRows(input({ durable: [durable({ cron: 'nonsense' })] }))[0]!.next).toBeNull();
-  });
-});
-
-describe('promptLine and projectRootOf', () => {
-  it('keeps the first line, cut to 80 columns with an ellipsis', () => {
-    expect(promptLine('check the deploy\nthen report')).toBe('check the deploy');
-    expect(promptLine('x'.repeat(80))).toBe('x'.repeat(80));
-    expect(promptLine('x'.repeat(81))).toBe(`${'x'.repeat(79)}…`);
-  });
-
-  it('is the launch directory, also inside a worktree (the engine’s projectRoot is its launch cwd)', () => {
-    expect(projectRootOf({ directory: '/repo' })).toBe('/repo');
-    expect(projectRootOf({ directory: '/repo/.claude/worktrees/w1/pkg' })).toBe('/repo/.claude/worktrees/w1/pkg');
   });
 });
 

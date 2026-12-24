@@ -141,8 +141,7 @@ function fileRows(sessionId: string, cwd: string, after: string, at: string) {
 }
 const RECORDED_FIELDS = new Set(['type', 'message', 'isMeta', 'origin', 'subtype', 'content', 'level', 'toolUseResult']);
 
-// UX wave U1b, probe 9b: what the two Stop scenes stage is read from the records by `stopRecord` (e2e/support/stop-record.ts,
-// checked on both records by test/support/stop-record.test.ts).
+// UX wave U1b, probe 9b: what the two Stop scenes stage is read from the records by `stopRecord` (e2e/support/stop-record.ts).
 
 // The ask mod's asynchronous call (sminos 1.47.0): its tool, what it returns at once, and its delivery's sentences.
 const ASK_TOOL = 'mcp__sminos__AskUserQuestion';

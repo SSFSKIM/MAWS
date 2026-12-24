@@ -27,8 +27,3 @@ export function browserDataIn(dir: string, sessions: Iterable<string> | null = [
   data.reattach(sessions);
   return data;
 }
-
-// The browser's data waiting on an index below the handoff (a pre-O3-A build's, version 13): inert.
-export function waitingBrowserDataIn(dir: string): BrowserData {
-  return new BrowserData({ file: browserDataFile(dir), index: indexAt(dir, BROWSER_HANDOFF_INDEX_VERSION - 1) });
-}

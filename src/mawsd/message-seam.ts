@@ -28,8 +28,8 @@ export const MESSAGE_STORE_DEFAULT_ON = false;
 /** MS2: the empty file, in the daemon's own profile directory, that says the message kind was on here once. */
 export const MESSAGE_STORE_MARKER = 'store-messages-was-on';
 
-/** What the seam is given of the daemon. `defaultOn`: the suites' seam for `MESSAGE_STORE_DEFAULT_ON`. */
-export type MessageSeamOwn = { profile: string; spine: Pick<LazySpine, 'ensure'>; defaultOn?: boolean };
+/** What the seam is given of the daemon. */
+export type MessageSeamOwn = { profile: string; spine: Pick<LazySpine, 'ensure'> };
 
 /** MS12: `sminos words act` and its `--set`, through the spine's words service (SpineRoot.words). */
 export function wordsDoor(spine: Pick<LazySpine, 'ensure'>): WordsDoor {
@@ -59,7 +59,7 @@ export function messageExtras(own: MessageSeamOwn, env: Readonly<Record<string, 
   const marker = join(own.profile, MESSAGE_STORE_MARKER);
   let on: boolean;
   if (said) on = value === '1';
-  else if (own.defaultOn ?? MESSAGE_STORE_DEFAULT_ON) on = true;
+  else if (MESSAGE_STORE_DEFAULT_ON) on = true;
   else if (existsSync(marker)) on = false;
   else return {};
   if (on) {

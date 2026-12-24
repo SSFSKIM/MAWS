@@ -2,10 +2,9 @@
 // seams, each reached through its own fetch at a `/__test/…` path (STORE_*_PATH), and the Worker's bucket with one.
 //   - The `Store`'s clock is moved on, and its alarm is run by the suite (the runtime's then does nothing, so only what
 //     the suite does acts on the moved times). It answers what it holds and shows, and purges on the suite's word.
-//   - It holds a call at a gate until released (`StoreHold`): its next relay check's answer (`link`), its next `holds`
-//     answer (`holds`), its next upload leave once given (`admit`), its next `bytesHeld` or member's `uploadHeld` before
-//     it is judged (`confirm`), its next bucket deletion (`delete`), its next purge before it begins (`purge`), and its
-//     next `waiting` before it answers (`waiting`). A gate armed and not yet reached can be disarmed.
+//   - It holds a call at a gate until released (`StoreHold`): its next relay check's answer (`link`), its next upload
+//     leave once given (`admit`), its next `bytesHeld` or member's `uploadHeld` before it is judged (`confirm`), and its
+//     next bucket deletion (`delete`).
 //   - It fails its next `bytesHeld`, bucket deletion, `waiting` or `reads`, and lacks `reads` or `waiting` as a Store of
 //     before H5.
 //   - The Worker's bucket write fails, retryable, with its stream unread, for a request that carries
@@ -49,12 +48,6 @@ export class Store extends DeployedStore {
     return link;
   }
 
-  async holds(): ReturnType<DeployedStore['holds']> {
-    const holds = await super.holds();
-    await this.gate('holds');
-    return holds;
-  }
-
   async admitBytes(...args: Parameters<DeployedStore['admitBytes']>): ReturnType<DeployedStore['admitBytes']> {
     const admitted = await super.admitBytes(...args);
     if (admitted.ok) await this.gate('admit');
@@ -72,11 +65,6 @@ export class Store extends DeployedStore {
     return super.uploadHeld(...args);
   }
 
-  async purge(): Promise<void> {
-    await this.gate('purge');
-    return super.purge();
-  }
-
   /** A refusal as workerd gives one for a method the callee lacks, where the suite armed `method` (store-lacks). */
   private lacks(method: 'reads' | 'waiting'): void {
     if (this.ctx.storage.kv.get<string>('lacks') === method) throw new TypeError(`The RPC receiver does not implement the method "${method}".`);
@@ -89,7 +77,6 @@ export class Store extends DeployedStore {
   }
 
   async waiting(...args: Parameters<DeployedStore['waiting']>): ReturnType<DeployedStore['waiting']> {
-    await this.gate('waiting');
     this.lacks('waiting');
     if (this.ctx.storage.kv.delete('fault-waiting')) throw new Error('a failure the suite injected into waiting');
     return super.waiting(...args);
@@ -138,10 +125,6 @@ export class Store extends DeployedStore {
       if (typeof body.hold === 'string') {
         this.holds_.set(body.hold as StoreHold, { armed: true });
         return new Response('armed');
-      }
-      if (typeof body.disarm === 'string') {
-        this.holds_.delete(body.disarm as StoreHold);
-        return new Response('disarmed');
       }
       const name = (body.release ?? body.held) as StoreHold;
       const hold = this.holds_.get(name);

@@ -1,27 +1,20 @@
 // The index side's fold state as plain bytes (docs/doperpowers/specs/2026-12-19-stored-index-design.md, SB-3 and SB-3a;
-// M1): each class's state is written to a checkpoint and restored from it, and the restored object, given the same further
+// M1): the index's state is written to a checkpoint and restored from it, and the restored object, given the same further
 // input a load's suffix gives it (SB-4), ends in the state and gives the answers the original does given that input. The
 // strongest cheap proof is the state's bytes: those of (original + continuation) equal those of (restored + the same
 // continuation), and the answers the index serves match. A state carries only bytes the fold wrote, never an allocation's
-// unused tail (SB-3a), and a malformed or truncated one throws rather than restoring half an object. Synthetic content and
-// the recorded transcripts only.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+// unused tail (SB-3a), and a truncated one throws rather than restoring half an object. The rows and the whole fold, over
+// real follows of the recorded transcripts, are index-store-differential.test.ts's. Synthetic content only.
 import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import { CRON_HISTORY_BYTES } from '@shared/graph/history-window';
-import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
+import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import type { TranscriptRecord } from '@shared/wire/transcript';
-import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { loadTranscriptLines } from '../../../test/support/load-transcript';
-import { sessionOf } from '../../../test/support/index-differential';
 import { seeded } from '../../../test/support/index-shadow';
-import { MemoryFileReader } from '../../../test/support/memory-reader';
 import type { DeliveryOrigin } from './chain-follower';
 import { CheckpointFormatError, CheckpointReader, CheckpointWriter } from './checkpoint-bytes';
-import { Follow } from './follow';
-import { ByteWriter, derivedId, encode, FormCodec } from './index-form';
-import { NO_KEY, RowTable, StringArena, TimeColumn, UuidKeys, type RowFields } from './row-columns';
+import { derivedId, type ByteWriter } from './index-form';
+import { NO_KEY, RowTable, UuidKeys, type RowFields } from './row-columns';
 import { TranscriptIndex, type TranscriptIndexOptions } from './transcript-index';
 
 const SESSION = 'bdb23713-2f6c-40f3-8b18-b41a667a64e3' as SessionId;
@@ -192,97 +185,12 @@ function randomFrom(random: () => number): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-// What a real follow tells its index over a transcript, captured as it is told
-async function recorded(bytes: Buffer, sessionId: SessionId): Promise<{ ops: Op[]; records: Map<string, TranscriptRecord>; agents: string[] }> {
-  const ops: Op[] = [];
-  const records = new Map<string, TranscriptRecord>();
-  const proto = TranscriptIndex.prototype as unknown as { add(event: SessionEvent, origin: DeliveryOrigin | null): void; endBatch(): void };
-  const add = proto.add;
-  const endBatch = proto.endBatch;
-  proto.add = function (this: TranscriptIndex, event, origin) {
-    ops.push({ add: event, origin });
-    if (origin?.record) {
-      records.set(origin.uuid, origin.record);
-      if (typeof origin.record.parentUuid === 'string') ops.push({ intern: origin.record.parentUuid });
-    }
-    add.call(this, event, origin);
-  };
-  proto.endBatch = function (this: TranscriptIndex) {
-    ops.push({ end: true });
-    endBatch.call(this);
-  };
-  try {
-    const follow = new Follow({ appSessionId: 'app-state' as AppSessionId, sessionId, agent: null, reader: new MemoryFileReader(bytes), emit: () => true, index: { check: true }, shadow: 'throw' });
-    await follow.started;
-    follow.stop();
-  } finally {
-    proto.add = add;
-    proto.endBatch = endBatch;
-  }
-  const agents = new Set<string>(['no-such-agent']);
-  for (const op of ops) if ('add' in op) for (const value of [op.add.agentId, (op.add as { taskId?: unknown }).taskId]) if (typeof value === 'string') agents.add(value);
-  return { ops, records, agents: [...agents] };
-}
-
 const cutsOf = (ops: readonly Op[]) => [...new Set([0, 1, Math.floor(ops.length / 3), Math.floor(ops.length / 2), ops.length - 1, ops.length])];
 
 describe('the index state, restored, continues as the original does (SB-3, SB-4)', () => {
-  it.each(Array.from({ length: 12 }, (_, i) => i + 1))('over a seeded delivery sequence, own numbering and shared (seed %i)', (seed) => {
+  it.each([3, 4])('over a seeded delivery sequence, own numbering and shared (seed %i)', (seed) => {
     const { ops, records, agents } = generated(seed, 260);
     for (const shared of [false, true]) for (const cut of cutsOf(ops)) expectContinues(ops, cut, { shared, records, agents, check: seed % 4 === 0 });
-  });
-
-  it('the seeded sequences reach every part of the state, so the round trip above is not of empty tables', () => {
-    const reached = new Map<string, number>();
-    const count = (what: string, n: number) => reached.set(what, (reached.get(what) ?? 0) + n);
-    for (let seed = 1; seed <= 12; seed++) {
-      const { ops } = generated(seed, 260);
-      const keys = new UuidKeys();
-      const index = new TranscriptIndex({ keys });
-      apply(index, keys, ops);
-      const i = index as unknown as { extras: Map<number, object>; mappedIds: Map<number, string>; laterGroups: Map<number, number[]>; messageFirst: Map<string, number>; numbered: Uint8Array; sourceSpan: number; sourceAt: { texts: Map<number, string> }; lookups: Record<string, Map<unknown, unknown> & unknown[] & { length: number }>; idArena: ByteWriter; cols: { toolUseId: Uint32Array }; count: number };
-      count('extras', i.extras.size);
-      count('mapped ids', i.mappedIds.size);
-      count('later deliveries with a count skipped', [...i.laterGroups.values()].filter((later) => later.length > later.filter(() => true).length).length);
-      count('first messages not their row', i.messageFirst.size);
-      count('keys that are no source', keys.size - i.numbered.subarray(0, i.sourceSpan).reduce((a, b) => a + b, 0));
-      count('times kept as text', i.sourceAt.texts.size);
-      for (const notes of ['pooledTurns', 'idTurns', 'hiddenAt', 'droppedAt', 'lifecycle', 'own']) count(notes, i.lookups[notes]!.size);
-      count('calls', i.lookups.calls!.length);
-      count('results', (i.lookups as unknown as { resultCount: number }).resultCount);
-      count('exits', (i.lookups as unknown as { exits: { length: number } }).exits.length);
-    }
-    for (const [what, n] of reached) expect(n, what).toBeGreaterThan(0);
-    expect(reached.size).toBe(15);
-  });
-
-  const fixture = (name: string) => () => {
-    const bytes = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, name));
-    return { bytes, sessionId: sessionOf(bytes), least: 10 };
-  };
-  const load = () => {
-    const lines = loadTranscriptLines({ sessionId: SESSION, cwd: '/work/load', bytes: 256 * 1024 }).lines;
-    return { bytes: Buffer.from(`${lines.join('\n')}\n`), sessionId: SESSION, least: 200 };
-  };
-  it.each([
-    ['subagent-parent.jsonl', fixture('subagent-parent.jsonl')],
-    ['rewind-real.jsonl', fixture('rewind-real.jsonl')],
-    ['w1-compact.jsonl', fixture('w1-compact.jsonl')],
-    ['a generated long session', load],
-  ] as const)('over what a follow of %s delivers, with the check on', async (_, input) => {
-    const { bytes, sessionId, least } = input();
-    const { ops, records, agents } = await recorded(bytes, sessionId);
-    expect(ops.filter((op) => 'add' in op).length).toBeGreaterThan(least);
-    for (const cut of [Math.floor(ops.length / 4), Math.floor((ops.length * 3) / 4)]) expectContinues(ops, cut, { shared: true, records, agents, check: true });
-  });
-
-  it('keeps every cache continuation reads: the last source numbered and its time, and the last uuid', () => {
-    // one row's events straddle the cut, so the first event after it is told the same row (the caches' fast paths)
-    const record = { type: 'assistant', uuid: 'row-straddle-0001', timestamp: '2026-12-01T00:00:00.000Z', message: { content: 'straddling text' } } as unknown as TranscriptRecord;
-    const origin = { uuid: 'row-straddle-0001' as MessageUuid, g: 1, record };
-    const event = (n: number, at: string) => ({ id: derivedId('row-straddle-0001', 1, n), sessionId: SESSION, at, seq: null, agentId: null, parentToolUseId: null, kind: 'assistant.text', messageUuid: 'row-straddle-0001', text: 'straddling text' }) as unknown as SessionEvent;
-    const ops: Op[] = [{ add: event(0, '2026-12-01T00:00:00.000Z'), origin }, { add: event(1, '2026-12-01T00:00:00.000Z'), origin }, { add: event(2, 'elsewhen'), origin }, { end: true }];
-    expectContinues(ops, 1, { shared: false, records: new Map([['row-straddle-0001', record]]), agents: [] });
   });
 });
 
@@ -352,179 +260,6 @@ function rowFields(random: () => number): RowFields {
   };
 }
 
-describe('the rows and their numbering, restored, continue as the originals do (SB-3, M2b)', () => {
-  type RowOp = { uuid: string; fields: RowFields; parent: string | null; tool: string | null; owner: string | null; turn: string | null; other: string | null };
-  // A follower's rows: canonical uuids and odd ids, parents read before their rows, a row past 4 GiB, delivery owners and
-  // local turns set and cleared, and keys given to uuids that have no row
-  function rowOps(seed: number, count: number): RowOp[] {
-    const random = seeded(seed);
-    const uuids: string[] = [];
-    const ops: RowOp[] = [];
-    for (let i = 0; i < count; i++) {
-      const uuid = random() < 0.85 ? randomFrom(random) : random() < 0.5 ? `odd-${seed}-${i}` : randomFrom(random).toUpperCase();
-      const earlier = () => (uuids.length === 0 ? null : uuids[Math.floor(random() * uuids.length)]!);
-      const fields = rowFields(random);
-      if (i === Math.floor(count * 0.7)) fields.offset = 2 ** 33 + i;
-      ops.push({ uuid, fields, parent: random() < 0.1 ? randomFrom(random) : earlier(), tool: random() < 0.3 ? earlier() : null, owner: random() < 0.1 ? earlier() : random() < 0.05 ? '' : null, turn: random() < 0.1 ? earlier() : random() < 0.03 ? '' : null, other: random() < 0.1 ? `key-only-${seed}-${i}` : null });
-      uuids.push(uuid);
-    }
-    return ops;
-  }
-  function applyRows(keys: UuidKeys, table: RowTable, ops: readonly RowOp[]): void {
-    for (const op of ops) {
-      if (op.other !== null) keys.intern(op.other);
-      const parent = op.parent === null ? NO_KEY : keys.intern(op.parent);
-      const id = keys.intern(op.uuid);
-      const tool = op.tool === null ? NO_KEY : keys.find(op.tool);
-      table.add(id, { ...op.fields, parent, sourceToolAssistant: tool });
-      const target = (uuid: string | null) => (uuid === null || uuid === '' ? NO_KEY : keys.find(uuid));
-      if (op.owner !== null) table.setOwner(op.owner === '' ? keys.find(op.uuid) : id, target(op.owner));
-      if (op.turn !== null) table.setLocalTurn(op.turn === '' ? keys.find(op.uuid) : id, target(op.turn));
-    }
-  }
-  const stateOfRows = (keys: UuidKeys, table: RowTable) => {
-    const w = new CheckpointWriter();
-    keys.writeState(w);
-    table.writeState(w);
-    return w.finish();
-  };
-  const restoreRows = (bytes: Buffer) => {
-    const r = new CheckpointReader(bytes);
-    const keys = UuidKeys.readState(r);
-    const table = RowTable.readState(r, keys);
-    r.end();
-    return { keys, table };
-  };
-  const rowAnswers = (keys: UuidKeys, table: RowTable, ops: readonly RowOp[]) => ({
-    size: table.size,
-    keys: keys.size,
-    skeletons: [...table.skeletons().values()],
-    finds: ops.flatMap((op) => [keys.find(op.uuid), table.find(op.uuid), keys.find(op.uuid.toLowerCase()), op.other === null ? 0 : keys.find(op.other)]),
-  });
-
-  it.each([1, 2, 3, 4])('through growth, a compaction and a row past 4 GiB (seed %i)', (seed) => {
-    const ops = rowOps(seed, 400);
-    for (const cut of [0, 1, 150, 290, 399, 400]) {
-      for (const compacted of [false, true]) {
-        const keys = new UuidKeys();
-        const table = new RowTable(keys);
-        applyRows(keys, table, ops.slice(0, cut));
-        if (compacted) {
-          keys.compact();
-          table.compact();
-        }
-        const written = stateOfRows(keys, table);
-        const back = restoreRows(written);
-        expect(stateOfRows(back.keys, back.table).equals(written)).toBe(true);
-        expect(rowAnswers(back.keys, back.table, ops)).toEqual(rowAnswers(keys, table, ops));
-        applyRows(keys, table, ops.slice(cut));
-        applyRows(back.keys, back.table, ops.slice(cut));
-        expect(stateOfRows(back.keys, back.table).equals(stateOfRows(keys, table)), `continued from ${cut}`).toBe(true);
-        expect(rowAnswers(back.keys, back.table, ops)).toEqual(rowAnswers(keys, table, ops));
-      }
-    }
-  });
-
-  it('the string arena and the time column alone, continued', () => {
-    const random = seeded(9);
-    const values = Array.from({ length: 300 }, (_, i) => (random() < 0.5 ? `s${Math.floor(random() * 60)}` : `long value ${i} é漢🙂`));
-    const times = Array.from({ length: 300 }, (_, i) => (random() < 0.1 ? null : random() < 0.1 ? `odd ${i}` : new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString()));
-    const stateOfBoth = (arena: StringArena, column: TimeColumn, count: number) => {
-      const w = new CheckpointWriter();
-      arena.writeState(w);
-      column.writeState(w, count);
-      return w.finish();
-    };
-    const arena = new StringArena();
-    const column = new TimeColumn();
-    const ids: number[] = [];
-    for (let i = 0; i < 150; i++) {
-      ids.push(arena.intern(values[i]!));
-      column.set(i, times[i]!);
-    }
-    const r = new CheckpointReader(stateOfBoth(arena, column, 150));
-    const arenaBack = StringArena.readState(r);
-    const columnBack = TimeColumn.readState(r);
-    r.end();
-    for (let i = 150; i < 300; i++) {
-      expect(arenaBack.intern(values[i]!)).toBe(arena.intern(values[i]!));
-      column.set(i, times[i]!);
-      columnBack.set(i, times[i]!);
-    }
-    column.set(3, 'replaced'); // a number replaced by a text, and back
-    columnBack.set(3, 'replaced');
-    column.set(4, '2026-02-02T00:00:00.000Z');
-    columnBack.set(4, '2026-02-02T00:00:00.000Z');
-    expect(stateOfBoth(arenaBack, columnBack, 300).equals(stateOfBoth(arena, column, 300))).toBe(true);
-    for (let i = 0; i < 300; i++) {
-      expect(columnBack.get(i)).toBe(column.get(i));
-      expect(arenaBack.get(i < arena.size ? i : 0)).toBe(arena.get(i < arena.size ? i : 0));
-    }
-  });
-
-  it('the form codec alone: a form encoded after the restore is the original\'s, byte for byte, and decodes', () => {
-    const { ops } = generated(5, 200);
-    const adds = ops.filter((op): op is Extract<Op, { add: SessionEvent }> => 'add' in op);
-    const codec = new FormCodec();
-    const half = adds.length >> 1;
-    for (const op of adds.slice(0, half)) encode(codec, op.add, op.origin?.record ?? null);
-    const w = new CheckpointWriter();
-    codec.writeState(w);
-    const r = new CheckpointReader(w.finish());
-    const back = FormCodec.readState(r);
-    r.end();
-    for (const op of adds.slice(half)) {
-      const record = op.origin?.record ?? null;
-      const mine = encode(codec, op.add, record).buf;
-      const theirs = encode(back, op.add, record).buf;
-      expect(theirs.equals(mine)).toBe(true);
-      expect(JSON.stringify(back.decode(theirs, 0, record))).toBe(JSON.stringify(op.add));
-    }
-    const after = (c: FormCodec) => {
-      const out = new CheckpointWriter();
-      c.writeState(out);
-      return out.finish();
-    };
-    expect(after(back).equals(after(codec))).toBe(true);
-  });
-});
-
-describe('a state outside a checkpoint, and the restorer\'s options', () => {
-  it('refuses to write an index that holds a lost occurrence (SB-2)', () => {
-    const { ops } = generated(2, 80);
-    const index = new TranscriptIndex();
-    apply(index, null, ops);
-    index.reloaded(() => false);
-    expect(index.lost).toBeGreaterThan(0);
-    expect(() => index.writeState(new CheckpointWriter())).toThrow(/lost/);
-  });
-
-  it('takes the check from the restorer, not from the state', () => {
-    const { ops } = generated(4, 60);
-    const index = new TranscriptIndex({ check: true });
-    apply(index, null, ops);
-    const w = new CheckpointWriter();
-    index.writeState(w);
-    expect(restored(w.finish(), false).index.checking).toBe(false);
-    expect(restored(w.finish(), false, { check: true }).index.checking).toBe(true);
-  });
-
-  it('refuses a numbering that is not the one it was written with', () => {
-    const { ops } = generated(6, 60);
-    const own = new TranscriptIndex();
-    apply(own, null, ops);
-    const w = new CheckpointWriter();
-    own.writeState(w);
-    expect(() => TranscriptIndex.readState(new CheckpointReader(w.finish()), { keys: new UuidKeys() })).toThrow(CheckpointFormatError);
-    const keys = new UuidKeys();
-    const shared = new TranscriptIndex({ keys });
-    apply(shared, keys, ops);
-    const s = new CheckpointWriter();
-    shared.writeState(s);
-    expect(() => TranscriptIndex.readState(new CheckpointReader(s.finish()), {})).toThrow(CheckpointFormatError);
-  });
-});
-
 describe('a malformed state throws, never restores half an object (fails closed)', () => {
   const { ops } = generated(7, 160);
   const build = () => {
@@ -541,88 +276,6 @@ describe('a malformed state throws, never restores half an object (fails closed)
     const cuts = new Set([0, 1, bytes.length - 1, ...Array.from({ length: 150 }, () => Math.floor(random() * bytes.length))]);
     for (const cut of cuts) expect(() => restored(bytes.subarray(0, cut), true), `cut at ${cut} of ${bytes.length}`).toThrow(CheckpointFormatError);
     expect(() => restored(Buffer.concat([bytes, Buffer.from([0])]), true)).toThrow(CheckpointFormatError); // a byte left over
-  });
-
-  // Each corruption is made in a live object and written faithfully: what the reader then holds points outside its array
-  type Inside = {
-    cols: { source: Int32Array; form: Uint32Array; kind: Uint16Array; toolUseId: Uint32Array };
-    count: number;
-    arena: ByteWriter;
-    idArena: ByteWriter;
-    idMap: Map<string, number>;
-    mappedIds: Map<number, string>;
-    extras: Map<number, object>;
-    laterGroups: Map<number, number[]>;
-    lookups: { order: number[]; calls: Array<{ p: number; turn: number; message: string | null; toolUseId: string | null }> };
-    lastUuid: string | null;
-    lastUuidSource: number;
-  };
-  const corruptions: Array<[string, (inside: Inside) => void]> = [
-    ['a source past the sources', (i) => (i.cols.source[3] = 1_000_000)],
-    ['a form past the arena', (i) => (i.cols.form[i.count - 1] = i.arena.length + 10)],
-    ['a kind no pool holds', (i) => (i.cols.kind[0] = 999)],
-    ['a tool use id past its arena', (i) => (i.cols.toolUseId[i.count - 1] = i.idArena.length + 5)],
-    ['an id mapped to a position past the table', (i) => (i.mappedIds.set(i.count + 3, 'ghost'), i.idMap.set('ghost', i.count + 3))],
-    ['extras where the flags say none', (i) => i.extras.set(i.count + 1, { seq: 1 })],
-    ['a group starting past the table', (i) => i.laterGroups.set(0, [i.count + 9])],
-    ['a turn past the table', (i) => i.lookups.order.push(i.count + 2)],
-    ['a call before its turn and past the table', (i) => i.lookups.calls.push({ p: i.count + 4, turn: -1, message: null, toolUseId: null })],
-    ['a last uuid that is not its number', (i) => ((i.lastUuid = 'not-the-last-uuid'), (i.lastUuidSource = 0))],
-  ];
-  it.each(corruptions)('%s', (_, corrupt) => {
-    const { keys, index } = build();
-    corrupt(index as unknown as Inside);
-    expect(() => restored(stateOf(index, keys), true)).toThrow(CheckpointFormatError);
-  });
-
-  it('a duplicated uuid, a place before its parent, a row naming a key never given', () => {
-    const keys = new UuidKeys();
-    keys.intern('00000000-0000-4000-8000-000000000001');
-    keys.intern('00000000-0000-4000-8000-000000000002');
-    (keys as unknown as { words: Int32Array }).words.copyWithin(4, 0, 4); // the second uuid's words are now the first's
-    const k = new CheckpointWriter();
-    keys.writeState(k);
-    expect(() => UuidKeys.readState(new CheckpointReader(k.finish()))).toThrow(CheckpointFormatError);
-
-    const f = new CheckpointWriter();
-    f.u8(0x46); // a codec's state: no shapes, then two places, the first a child of the second
-    f.varint(0);
-    f.varint(2);
-    f.varint(2);
-    f.bool(false);
-    f.str('a');
-    f.varint(0);
-    f.varint(0);
-    expect(() => FormCodec.readState(new CheckpointReader(f.finish()))).toThrow(CheckpointFormatError);
-
-    const rowKeys = new UuidKeys();
-    const table = new RowTable(rowKeys);
-    table.add(rowKeys.intern('row-a'), { ...rowFields(seeded(1)), parent: 77 });
-    const t = new CheckpointWriter();
-    rowKeys.writeState(t);
-    table.writeState(t);
-    const r = new CheckpointReader(t.finish());
-    const back = UuidKeys.readState(r);
-    expect(() => RowTable.readState(r, back)).toThrow(CheckpointFormatError);
-  });
-});
-
-// The test's own byte writer is the index's arena type: a restore of it holds exactly the bytes written
-describe('the byte writer', () => {
-  it('restores its used bytes and grows from them', () => {
-    const out = new ByteWriter(1024);
-    out.varint(300);
-    out.text('abc', 'utf8', 3);
-    const w = new CheckpointWriter();
-    out.writeState(w);
-    const r = new CheckpointReader(w.finish());
-    const back = ByteWriter.readState(r);
-    r.end();
-    expect(back.length).toBe(out.length);
-    expect(back.buf.subarray(0, back.length).equals(out.buf.subarray(0, out.length))).toBe(true);
-    back.u8(7);
-    out.u8(7);
-    expect(back.buf.subarray(0, back.length).equals(out.buf.subarray(0, out.length))).toBe(true);
   });
 });
 

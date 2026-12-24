@@ -1,13 +1,9 @@
-// The deck's agent through the host's scale seam (P3-C M10's row 2, moved here by P4-B2 M0 so the drag spec shares it;
+// The deck's agent through the host's scale seam (P3-C M10's row 2, moved here by P4-B2 M0;
 // docs/doperpowers/plans/2026-10-21-p4-b2-slides-boards.md D17, the tracker's seam row of 2026-10-18): an agent session
 // whose `artifact_read` and `artifact_publish` are A's real tools run in the engine host by
 // `src/engine-host/presentations/scale-seam.ts` (started under MAWS_E2E=1 and MAWS_PRESENTATIONS_SCALE=1), so every
 // publish is A's `publishDoc` over the deck's three-way publish, reaching the editor's replica through the host as an
 // agent's does. The workload: one slide at a time, its first font size stepped (64 → 65 → 64 …), every `everyMs`.
-// `fidelityProblems` is the drag's fidelity regression: the publishes were the host's (each answered with a rising
-// revision), reached the tab's replica as remote applies (P4-B2 M6: every publish's row integrated, since the gesture
-// hold applies those it held merged into one update at the drop), and are what the deck reads back.
-// Free of Playwright, so test/support/deck-agent.test.ts runs it against a fake seam.
 
 /** The agent's session name in the host's seam. */
 export const DECK_AGENT = 'deck-agent';
@@ -39,12 +35,6 @@ export interface DeckChannel {
 
 // The font size the agent steps: a file's first whole px size, as the kind writes a style (`name:value`, no space).
 const STEPPED = /font-size:(\d+)px/;
-
-/** The font size the agent steps in a file (its first whole px size), or null when it has none. */
-export function firstFontSize(file: string): number | null {
-  const size = STEPPED.exec(file);
-  return size ? Number(size[1]) : null;
-}
 
 /** The agent's view of the deck: its last read's files, updated by what it publishes, and the last revision it saw. */
 export class DeckAgent {
@@ -112,44 +102,4 @@ export async function republishing(agent: DeckAgent, until: Promise<unknown>, ev
     answers.push(await agent.publish([slides[k % slides.length]!]));
   }
   return answers;
-}
-
-export interface FidelityInput {
-  /** The revision the agent last saw before the drag. */
-  revisionBefore: number;
-  /** The drag's publishes, in order. */
-  published: DeckCall<PublishResult>[];
-  /**
-   * The updates of other origins the tab's replica applied over the drag and after its drop (the drag probe's). P4-B2
-   * M6: the gesture hold applies the publishes it held at the drop merged into one, so this counts no publish.
-   */
-  remoteApplies: number;
-  /** M6: the highest row the tab's replica integrated, read after the drop (the seam's `frames`). */
-  integrated: number;
-  /** What the agent last published of each file. */
-  agentFiles: Record<string, string>;
-  /** The deck's files read back after the drop. */
-  readBack: Record<string, string>;
-}
-
-/** What makes a drag's agent not the product's (none when faithful): its publishes, the tab's applies, the read-back. */
-export function fidelityProblems({ revisionBefore, published, remoteApplies, integrated, agentFiles, readBack }: FidelityInput): string[] {
-  if (published.length === 0) return ['the agent published nothing during the drag'];
-  const problems: string[] = [];
-  let last = revisionBefore;
-  published.forEach((answer, i) => {
-    const revision = answer.result!.revision;
-    if (!(revision > last)) problems.push(`publish ${i + 1} answered revision ${revision}, not above ${last}`);
-    last = Math.max(last, revision);
-  });
-  // M6: every publish's row integrated (rows arrive in order: reaching the last one's is reaching them all), as remote
-  if (integrated < last) problems.push(`the tab’s replica integrated rows through ${integrated}, not the last publish’s ${last}`);
-  if (remoteApplies === 0) problems.push('the tab’s replica applied no remote update');
-  const paths = [...new Set(published.flatMap((answer) => answer.result!.changed))].sort();
-  for (const path of paths) {
-    const want = firstFontSize(agentFiles[path] ?? '');
-    const got = firstFontSize(readBack[path] ?? '');
-    if (got !== want) problems.push(`${path} reads back font size ${got ?? 'none'}, the agent last published ${want ?? 'none'}`);
-  }
-  return problems;
 }

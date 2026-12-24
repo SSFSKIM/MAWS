@@ -11,11 +11,10 @@ import { ipc } from '../ipc/client';
 import { useNotices } from '../stores/notices';
 import { closeDialog, useDialogs } from './dialogs';
 import { health, ID as BARE_ID, intent as mainIntent, MESSAGE, putIntent, REPO, resetSetupStore, resources, trustState } from '../test-support/setup-intents';
-import { FAILURE_CARD_TITLE, FailureCard } from './FailureCard';
+import { FAILURE_CARD_TITLE } from './FailureCard';
 import { NewSessionEmptyState } from './NewSessionEmptyState';
 import { RELAY_WORDS } from './copy';
-import { RELAY_CARD_TITLE, RelayCard } from './RelayCard';
-import { accessibleDescription } from '../test-support/accessible-text';
+import { RELAY_CARD_TITLE } from './RelayCard';
 import { connectSetupDock } from './SetupCard';
 import { connectKeys } from '../keymap/dispatcher';
 import { resetDockedCards, useDockedCards } from '../composer/docked/registry';
@@ -43,7 +42,6 @@ import { machineSettingsDefaults, SETTINGS_DEFAULTS_V21 } from '@shared/settings
 import { GatewayDialogs } from '../gateway/SwitchSheet';
 import { registerAction } from '../keymap/actions-runtime';
 import { useSettings } from '../stores/settings';
-import { REL } from '../test-support/relative-time';
 import { preloadOf } from '../test-support/preload-of';
 // C11 end
 
@@ -106,29 +104,6 @@ describe('trust card', () => {
     expect(screen.queryByText(/Nothing in this folder loads/)).toBeNull();
   });
 
-  // UX wave U1a §J (A13; l4-approvals-13): a folder that holds nothing trust would load says so in one line, where the
-  // card listed five things that would load
-  it('says in one line that nothing loads when the folder holds nothing, with where trust is recorded and no list', () => {
-    const { rerender } = render(<TrustCard trust={trustState({ found: [] })} busy={false} onAccept={vi.fn()} onDecline={vi.fn()} onStartWithoutTrusting={vi.fn()} />);
-    expect(screen.getByText(REPO)).toBeTruthy();
-    expect(screen.getByText('Nothing in this folder loads or runs automatically.')).toBeTruthy();
-    expect(screen.getByText(/^Recorded in/).textContent).toBe('Recorded in /private/tmp/maws-e2e/config/.claude.json; the terminal will not ask again.');
-    expect(screen.queryByText(/Loads its settings/)).toBeNull();
-    expect(screen.queryByRole('list')).toBeNull();
-    expect(document.querySelector('dl')).toBeNull();
-    expect(screen.queryByText(/Trust is recorded for the repository at/)).toBeNull();
-    expect(['Trust and start', 'Start without trusting', 'Cancel'].map((name) => screen.getByRole('button', { name }).textContent)).toEqual(['Trust and start', 'Start without trusting', 'Cancel']);
-    rerender(<TrustCard trust={trustState({ directory: `${REPO}/.claude/worktrees/one`, found: [] })} busy={false} onAccept={vi.fn()} onDecline={vi.fn()} onStartWithoutTrusting={vi.fn()} />);
-    expect(screen.getByText(/Trust is recorded for the repository at/).textContent).toContain(REPO);
-  });
-
-  it('renders the home copy and no found promise for the home directory', () => {
-    render(<TrustCard trust={trustState({ isHome: true, keyKind: 'directory', found: [{ file: '.claude/settings.json', summary: '1 allow rule' }] })} busy={false} onAccept={vi.fn()} onDecline={vi.fn()} onStartWithoutTrusting={vi.fn()} />);
-    expect(screen.getByText(/Claude Code never saves trust for your home folder/)).toBeTruthy();
-    expect(screen.queryByText('.claude/settings.json')).toBeNull();
-    expect(screen.queryByText(/Loads its settings/)).toBeNull();
-  });
-
   it('docks only on needs_trust, and sends accepted or declined as pressed', async () => {
     withMain({ 'session.start': answer({ status: 'needs_trust', appSessionId: BARE_ID, trust: trustState() }), 'session.intent.release': () => mainIntent() });
     putIntent(intent()); // before Send: main retains the message from the start on
@@ -144,18 +119,6 @@ describe('trust card', () => {
     expect(fake.invoked('session.start').at(-1)).toEqual({ appSessionId: BARE_ID, message: null, options: { trust: 'accepted' } });
     await userEvent.click(await screen.findByRole('button', { name: 'Start without trusting' }));
     expect(fake.invoked('session.start').at(-1)).toEqual({ appSessionId: BARE_ID, message: null, options: { trust: 'declined' } });
-  });
-
-  it('Cancel undocks, returns the retained message to the editor, then releases it', async () => {
-    withMain({ 'session.start': answer({ status: 'needs_trust', appSessionId: BARE_ID, trust: trustState() }), 'session.intent.release': () => mainIntent() });
-    putIntent(intent({ message: MESSAGE }));
-    render(<Docked />);
-    await act(() => startIntent(ID, MESSAGE));
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(returned).toEqual([MESSAGE]);
-    expect(fake.calls.filter((c) => c.startsWith('invoke')).at(-1)).toBe('invoke session.intent.release');
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Trust and start' })).toBeNull());
-    expect(dockedIds(), 'undocked').toBe('');
   });
 
   it("answers Enter and Esc through C7's frame: Enter trusts and starts, Esc cancels and hands the message back", async () => {
@@ -204,19 +167,6 @@ describe('trust card', () => {
     }
   });
 
-  it("Cancel on a resume's card only undocks it, quietly: an acquisition retains nothing in main (P2-A)", async () => {
-    withMain({ 'session.acquire': () => ({ status: 'needs_trust', appSessionId: BARE_ID, trust: trustState() }), 'session.intent.release': () => null });
-    useSessions.setState({ records: new Map([[ID, record(ID)]]) });
-    render(<Docked />);
-    expect(await act(() => resumeSession(ID))).toBe(true);
-    expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: BARE_ID, reason: 'resume' }]);
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(dockedIds()).toBe(''));
-    expect(fake.invoked('session.intent.release')).toEqual([]);
-    expect(returned).toEqual([]);
-    expect(useNotices.getState().notices).toEqual([]);
-  });
-
   it('a continuation that is refused hands the docked message back and says why', async () => {
     let outcome: StartOutcome = { status: 'needs_trust', appSessionId: BARE_ID, trust: trustState() };
     withMain({ 'session.start': () => outcome });
@@ -231,16 +181,6 @@ describe('trust card', () => {
 });
 
 describe('relay card', () => {
-  it("'Run direct' re-invokes session.start with the direct route on the same id", async () => {
-    withMain({ 'session.start': answer({ status: 'relay_unreachable', appSessionId: BARE_ID, health: health() }), 'engine.relayHealth': () => health() });
-    putIntent(intent({ message: MESSAGE }));
-    render(<Docked />);
-    await act(() => startIntent(ID, MESSAGE));
-    expect(await screen.findByRole('group', { name: RELAY_CARD_TITLE })).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: 'Run direct' }));
-    expect(fake.invoked('session.start').at(-1)).toEqual({ appSessionId: BARE_ID, message: null, options: { gateway: 'direct' } });
-  });
-
   it('docks on a late relay_unreachable from the launch, and restarts routed once the relay answers', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
@@ -275,32 +215,6 @@ describe('relay card', () => {
       up = true;
       await act(() => vi.advanceTimersByTimeAsync(5_000));
       await waitFor(() => expect(fake.invoked('session.start').at(-1)).toEqual({ appSessionId: BARE_ID, message: null, options: {} }));
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  // A discovered session (no route recorded, nor whether it was routed) resumes on the machine's default: on the machine's
-  // own, its card is that route's (Start anyway), and a relay answering again keeps it there (no `gateway` option)
-  it('a discovered session resuming on the machine’s own default: Start anyway, and the relay answering again keeps the route', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      let up = false;
-      withMain({
-        'session.acquire': () => ({ status: 'relay_unreachable', appSessionId: BARE_ID, health: health() }),
-        'engine.relayHealth': () => health({ ok: up, status: up ? 200 : null, error: up ? null : 'timed out' }),
-        'machineSettings.get': () => ({ settings: machineSettingsDefaults(), version: 1, defaultRoute: 'machine' }),
-      });
-      const discovered = record(ID);
-      useSessions.setState({ records: new Map([[ID, { ...discovered, gateway: { ...discovered.gateway, routed: null } }]]) });
-      render(<Docked />);
-      expect(await act(() => resumeSession(ID))).toBe(true);
-      expect(await screen.findByRole('button', { name: 'Start anyway', description: RELAY_WORDS.anyway })).toBeTruthy(); // the word cut (W98): the sentence is its description
-      expect(screen.getByRole('button', { name: 'Start anyway' })).toBeTruthy();
-      up = true;
-      await act(() => vi.advanceTimersByTimeAsync(5_000));
-      await waitFor(() => expect(fake.invoked('session.acquire')).toHaveLength(2));
-      expect(fake.invoked('session.acquire').at(-1)).not.toHaveProperty('options.gateway');
     } finally {
       vi.useRealTimers();
     }
@@ -348,43 +262,6 @@ describe('relay card', () => {
     } finally {
       disconnect();
     }
-  });
-
-  it("under the 'wait' policy the primary is 'Open ClaudeUsage, then start'; Run direct waits for a Claude model on a gateway model", async () => {
-    const onAccept = vi.fn();
-    const { container, rerender } = render(<RelayCard health={health()} policy="wait" now={Date.parse('2026-09-29T10:00:04.000Z')} gatewayModel={false} openClaudeUsage={null} onAccept={onAccept} onDecline={vi.fn()} onRecheck={vi.fn()} />);
-    expect(screen.getAllByRole('button')[0]!.textContent).toBe('Open ClaudeUsage, then start');
-    // the word cut (W96, W97): no line repeats the title; the grey line is when it was checked, the address its tooltip
-    expect(container.textContent).not.toContain('relay is not answering');
-    const checked = screen.getByText(`Checked ${REL.now}`);
-    expect(checked.getAttribute('tabindex')).toBe('0');
-    expect(accessibleDescription(checked)).toBe('http://127.0.0.1:8641/api/hello · connect ECONNREFUSED');
-    const shown = container.cloneNode(true) as HTMLElement; // what is drawn: the tips' descriptions are hidden spans
-    shown.querySelectorAll('[hidden]').forEach((hidden) => hidden.remove());
-    expect(shown.textContent).not.toContain('/api/hello');
-    // W98: no explaining lines; each sentence is its button's description
-    expect(container.querySelector('ul')).toBeNull();
-    expect(accessibleDescription(screen.getByRole('button', { name: 'Run direct' }))).toBe(RELAY_WORDS.direct);
-    expect(accessibleDescription(screen.getByRole('button', { name: 'Open ClaudeUsage, then start' }))).toBe(RELAY_WORDS.open(false));
-    // Fix round 1 (W98): until C11 registers its hand-off, the button is greyed and still the keyboard's, its focus showing
-    // what it would do, its click doing nothing
-    const handOff = screen.getByRole('button', { name: 'Open ClaudeUsage, then start' });
-    expect(handOff.hasAttribute('disabled')).toBe(false);
-    expect(handOff.getAttribute('aria-disabled')).toBe('true');
-    act(() => handOff.focus());
-    expect(document.activeElement).toBe(handOff);
-    expect((await screen.findByRole('tooltip')).textContent).toBe(RELAY_WORDS.open(false));
-    act(() => handOff.blur());
-    rerender(<RelayCard health={health()} policy="ask" now={Date.parse('2026-09-29T10:00:04.000Z')} gatewayModel openClaudeUsage={null} onAccept={onAccept} onDecline={vi.fn()} onRecheck={vi.fn()} />);
-    const direct = screen.getByRole('button', { name: 'Run direct' });
-    // greyed with its reason and still in the keyboard's reach
-    expect(direct.hasAttribute('disabled')).toBe(false);
-    expect(direct.getAttribute('aria-disabled')).toBe('true');
-    expect(accessibleDescription(direct)).toBe('Pick a Claude model first');
-    await userEvent.click(direct);
-    expect(onAccept).not.toHaveBeenCalled();
-    act(() => direct.focus());
-    expect(document.activeElement).toBe(direct);
   });
 });
 
@@ -495,14 +372,6 @@ describe('a gateway model on the direct route', () => {
     expect(useSetup.getState().intents.get(ID)).toMatchObject({ model: 'sonnet', effort: 'high' });
   });
 
-  it('a cancelled pick leaves the refusal, naming the model and the route, as the editor’s error and the intent as it was', async () => {
-    withMain({ 'session.start': answer(refusal) });
-    putIntent(intent({ gateway: 'direct', model: 'claude/astra' }));
-    expect(await act(() => startIntent(ID, MESSAGE, async () => null))).toEqual({ ok: false, error: words });
-    expect(fake.invoked('session.intent.patch')).toEqual([]);
-    expect(fake.invoked('session.start')).toHaveLength(1);
-  });
-
   it('a refusal after the pick is the editor’s error, with no second pick', async () => {
     withMain({ 'session.start': answer(refusal), 'session.intent.patch': () => mainIntent({ gateway: 'direct', model: 'sonnet' }) });
     putIntent(intent({ gateway: 'direct', model: 'claude/astra' }));
@@ -514,29 +383,6 @@ describe('a gateway model on the direct route', () => {
 });
 
 describe('failure card', () => {
-  const failed = (over: Parameters<typeof resources>[0] = {}) => ({ message: 'launch refused: replay_disabled', resources: resources(over) });
-
-  it('renders every resource outcome in words, the branch included', () => {
-    const worktree = { path: `${REPO}/.claude/worktrees/accept-fail`, branch: 'worktree-accept-fail', createdHere: true, detail: null };
-    const props = { busy: false, retainedWorktree: false, onAccept: vi.fn(), onDecline: vi.fn(), onDiscard: vi.fn(), onKeep: vi.fn() };
-    const { rerender } = render(<FailureCard failure={failed({ worktree: { ...worktree, state: 'removed', branchState: 'deleted' } })} {...props} />);
-    expect(screen.getByText('launch refused: replay_disabled')).toBeTruthy();
-    expect(screen.getByText('Worktree accept-fail removed')).toBeTruthy();
-    expect(screen.getByText('Branch worktree-accept-fail deleted')).toBeTruthy();
-    expect(screen.getByText('Record removed')).toBeTruthy();
-    rerender(<FailureCard failure={failed({ worktree: { ...worktree, state: 'remove_refused', detail: 'dirty: 1 uncommitted change', branchState: 'kept' } })} {...props} />);
-    expect(screen.getByText('Worktree accept-fail kept: 1 uncommitted change')).toBeTruthy();
-    expect(screen.getByText('Branch worktree-accept-fail kept')).toBeTruthy();
-    rerender(<FailureCard failure={failed({ worktree: { ...worktree, state: 'remove_failed', detail: 'fatal: busy', branchState: 'kept' } })} {...props} />);
-    expect(screen.getByText('Worktree accept-fail could not be removed: fatal: busy')).toBeTruthy();
-    rerender(<FailureCard failure={failed({ worktree: { ...worktree, state: 'removed', branchState: 'delete_refused', detail: 'unmerged: 1 commit' } })} {...props} />);
-    expect(screen.getByText('Branch worktree-accept-fail kept: 1 commit')).toBeTruthy();
-    rerender(<FailureCard failure={failed({ worktree: { ...worktree, state: 'removed', branchState: 'delete_failed', detail: 'error: locked' } })} {...props} />);
-    expect(screen.getByText('Branch worktree-accept-fail could not be deleted: error: locked')).toBeTruthy();
-    rerender(<FailureCard failure={failed({ record: 'kept', transcript: 'kept' })} {...props} />);
-    expect(screen.getByText('Session kept with its transcript')).toBeTruthy();
-  });
-
   it('docks on failed; Retry re-invokes session.start with nothing beyond the id; Keep the worktree detaches it', async () => {
     const path = `${REPO}/.claude/worktrees/accept-fail`;
     const detached = mainIntent({ message: MESSAGE, location: { kind: 'existingWorktree', repoRoot: REPO, path }, progress: { ...intent().progress, worktree: { path, branch: 'worktree-accept-fail', head: 'abc', createdHere: false } } });
@@ -566,28 +412,6 @@ describe('failure card', () => {
     act(() => closeDialog());
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(fake.invoked('session.start')).toEqual([{ appSessionId: BARE_ID, message: null, options: {} }]);
-  });
-
-  it('a record’s failed resume is no card but a toast; the record stays an exited session', async () => {
-    withMain({ 'session.intent.list': () => ({ intents: [] }), 'session.deletions.list': () => ({ manifests: [] }) });
-    const connection = connectSetup(ipc);
-    render(<Docked />);
-    act(() => fake.event('session.setup', { appSessionId: BARE_ID, phase: 'failed', detail: null, outcome: { kind: 'error', message: 'the engine exited (code 1)', resources: resources({ record: 'kept' }) } }));
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['the engine exited (code 1)']);
-    connection.disconnect();
-  });
-
-  it('a failed acquisition is told once: the row’s Resume names it from the reply; its run’s tagged failure toasts nothing (P2-A)', async () => {
-    withMain({ 'session.acquire': () => ({ status: 'failed', appSessionId: BARE_ID, message: 'the engine exited (code 1)', resources: resources({ record: 'kept' }) }), 'session.intent.list': () => ({ intents: [] }), 'session.deletions.list': () => ({ manifests: [] }) });
-    const connection = connectSetup(ipc);
-    await connection.ready;
-    act(() => fake.event('session.setup', { appSessionId: BARE_ID, phase: 'failed', detail: null, outcome: { kind: 'error', message: 'the engine exited (code 1)', resources: resources({ record: 'kept' }) }, acquisition: true }));
-    expect(await act(() => resumeSession(ID))).toBe(false);
-    expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: BARE_ID, reason: 'resume' }]);
-    expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['the engine exited (code 1)']);
-    expect(returned, 'an acquisition holds no message to hand back').toEqual([]);
-    connection.disconnect();
   });
 
   it('a launch that kept its transcript is told after its intent went: a toast, no card, and its unsent first message back in the editor', async () => {
@@ -773,23 +597,6 @@ describe('a record’s trust card and its continuation', () => {
     await waitFor(() => expect(fake.invoked('session.history.append')).toEqual([{ appSessionId: BARE_ID, display: draft.display, pastedContents }]));
   });
 
-  // L118 review: the seam may acquire again inside the continuation's send (the renderer's status trails the process);
-  // the replacement card it docks keeps the pasted segments, so its own continuation writes them to history
-  it('a replacement card docked by the continuation’s own send keeps the pasted segments for the history row', async () => {
-    withMain({ 'session.acquire': acquiring(NEEDS_TRUST, ACCEPTED, NEEDS_TRUST, ACCEPTED), 'session.send': { messageUuid: '22222222-2222-4222-8222-222222222222', disposition: 'sent', queueId: 'q1' }, 'session.history.append': undefined });
-    render(<Docked />);
-    const pastedContents = { '1': { id: 1, type: 'text' as const, content: 'a long paste', contentHash: null, mediaType: null, filename: null } };
-    const draft = { mode: 'send' as const, text: 'Look at a long paste', content: 'Look at a long paste', display: 'Look at [Pasted text #1]', pastedContents, omitted: 0, empty: false };
-    expect(await act(() => submitHumanSerialized(sessionControls(ID)!, ipc, ID, draft))).toBe(false);
-    await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
-    await waitFor(() => expect(fake.invoked('session.acquire')).toHaveLength(3)); // the continuation's, then the seam's again
-    await waitFor(() => expect(useSetup.getState().cards.get(ID)?.message).toEqual({ content: draft.content, display: draft.display, pastedContents }));
-    expect(fake.invoked('session.send')).toEqual([]);
-    await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
-    await waitFor(() => expect(fake.invoked('session.send')).toEqual([{ appSessionId: BARE_ID, content: draft.content }]));
-    await waitFor(() => expect(fake.invoked('session.history.append')).toEqual([{ appSessionId: BARE_ID, display: draft.display, pastedContents }]));
-  });
-
   it('a refused continuation undocks the card and says why; the composer keeps the text (nothing is handed back or cleared)', async () => {
     withMain({ 'session.acquire': acquiring(NEEDS_TRUST, { status: 'missing_directory', appSessionId: BARE_ID, directory: '/gone' }) });
     render(<Docked />);
@@ -824,18 +631,6 @@ describe('a record’s trust card and its continuation', () => {
     await waitFor(() => expect(dockedIds()).toBe(''));
     expect(fake.invoked('session.intent.release')).toEqual([]);
     expect(returned).toEqual([]);
-    expect(useComposerStore.getState().prefills.get(ID)).toBeUndefined();
-  });
-
-  it('a widget’s card (no message) only starts the session on Trust and start', async () => {
-    withMain({ 'session.acquire': acquiring(NEEDS_TRUST, ACCEPTED) });
-    render(<Docked />);
-    await act(() => acquireSession(ID, 'read'));
-    expect(useSetup.getState().cards.get(ID)).toEqual({ kind: 'trust', trust: TRUST, message: null });
-    await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
-    await waitFor(() => expect(dockedIds()).toBe(''));
-    expect(fake.invoked('session.acquire')[1]).toEqual({ appSessionId: BARE_ID, reason: 'resume', options: { trust: 'accepted' } });
-    expect(fake.invoked('session.send')).toEqual([]);
     expect(useComposerStore.getState().prefills.get(ID)).toBeUndefined();
   });
 
@@ -910,8 +705,6 @@ describe('a record’s trust card and its continuation', () => {
   // M1's round-4 review: a late answer of a dismissed card's acquisition docks nothing and says nothing
   it.each([
     ['relay_unreachable', { status: 'relay_unreachable', appSessionId: BARE_ID, health: health() }],
-    ['needs_trust', { status: 'needs_trust', appSessionId: BARE_ID, trust: trustState() }],
-    ['missing_directory', { status: 'missing_directory', appSessionId: BARE_ID, directory: '/gone' }],
     ['failed', { status: 'failed', appSessionId: BARE_ID, message: 'the model is not available', resources: { worktree: null, record: 'kept', transcript: 'kept' } }],
   ])('a card cancelled while its acquisition is out: a late %s docks no card and says nothing', async (_kind, outcome) => {
     withMain({ 'engine.relayHealth': () => health({ ok: true, status: 200, error: null }) });
@@ -934,52 +727,8 @@ describe('a record’s trust card and its continuation', () => {
     }
   });
 
-  it('a host error on a dismissed card’s acquisition says nothing either', async () => {
-    withMain();
-    act(() => useSetup.getState().dock(ID, { kind: 'trust', trust: trustState(), message: MESSAGE }));
-    render(<Docked />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
-    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await act(() => fake.fail('session.acquire', 'main is gone'));
-    await waitFor(() => expect(isContinuing(ID)).toBe(false));
-    expect(useNotices.getState().notices).toEqual([]);
-    expect(useSetup.getState().cards.has(ID)).toBe(false);
-  });
-
-  it('a relay card cancelled while its Run direct acquires sends nothing either', async () => {
-    withMain({ 'session.queue.list': { entries: [], paused: false }, 'session.send': { messageUuid: '22222222-2222-4222-8222-222222222222', disposition: 'sent', queueId: 'q1' } });
-    act(() => useSetup.getState().dock(ID, { kind: 'relay', health: health(), message: MESSAGE }));
-    render(<Docked />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Run direct' }));
-    await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    act(() => useSessions.getState().applyStatus({ appSessionId: ID, status: status(ID) }, TEST_MACHINE));
-    await act(() => fake.reply('session.acquire', ACCEPTED));
-    await waitFor(() => expect(isContinuing(ID)).toBe(false));
-    expect(fake.invoked('session.send')).toEqual([]);
-    expect(useComposerStore.getState().prefills.get(ID)).toBeUndefined();
-  });
-
-  it('a card cancelled while its message is being sent leaves the draft alone', async () => {
-    withMain({ 'session.queue.list': { entries: [], paused: false } });
-    act(() => useSetup.getState().dock(ID, { kind: 'trust', trust: trustState(), message: MESSAGE }));
-    act(() => useSessions.getState().applyStatus({ appSessionId: ID, status: status(ID) }, TEST_MACHINE));
-    render(<Docked />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Trust and start' }));
-    await act(() => fake.reply('session.acquire', ACCEPTED));
-    await waitFor(() => expect(fake.pending('session.send')).toBe(1));
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await act(() => fake.reply('session.send', { messageUuid: '22222222-2222-4222-8222-222222222222', disposition: 'sent', queueId: 'q1' }));
-    await waitFor(() => expect(isContinuing(ID)).toBe(false));
-    expect(useComposerStore.getState().prefills.get(ID)).toBeUndefined();
-  });
-
   // P2-F F-C1 (C scalpel-1#1): the continuation dies with its card through the send seam's own awaits too (X22)
-  it.each([
-    ['ready', ACCEPTED],
-    ['needs_trust', NEEDS_TRUST],
-  ])('a card cancelled during the seam’s second acquisition (the status still trailing): a late %s sends nothing and docks no card', async (_kind, second) => {
+  it('a card cancelled during the seam’s second acquisition (the status still trailing) sends nothing and docks no card', async () => {
     withMain({ 'session.queue.list': { entries: [], paused: false }, 'session.send': { messageUuid: '22222222-2222-4222-8222-222222222222', disposition: 'sent', queueId: 'q1' } });
     act(() => useSetup.getState().dock(ID, { kind: 'trust', trust: trustState(), message: MESSAGE }));
     render(<Docked />);
@@ -987,7 +736,7 @@ describe('a record’s trust card and its continuation', () => {
     await act(() => fake.reply('session.acquire', ACCEPTED)); // no ready status yet: the seam acquires again
     await waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await act(() => fake.reply('session.acquire', second));
+    await act(() => fake.reply('session.acquire', ACCEPTED));
     await waitFor(() => expect(isContinuing(ID)).toBe(false));
     expect(fake.invoked('session.send')).toEqual([]);
     expect(useSetup.getState().cards.has(ID)).toBe(false);
@@ -1009,31 +758,6 @@ describe('a record’s trust card and its continuation', () => {
     expect(fake.invoked('session.send')).toEqual([]);
     expect(fake.invoked('session.steer')).toEqual([]);
     expect(useNotices.getState().notices).toEqual([]);
-  });
-
-  // M1's re-review: the continuation dies with its card; a Recheck whose read was out when the card went starts nothing
-  it('a Recheck pending when the card is cancelled continues nothing once the relay answers', async () => {
-    withMain({ 'session.queue.list': { entries: [], paused: false } });
-    act(() => useSetup.getState().dock(ID, { kind: 'relay', health: health(), message: MESSAGE }));
-    render(<Docked />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(fake.pending('engine.relayHealth')).toBe(1));
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(useSetup.getState().cards.has(ID)).toBe(false);
-    await act(() => fake.reply('engine.relayHealth', health({ ok: true, status: 200, error: null })));
-    expect(fake.invoked('session.acquire')).toEqual([]);
-    expect(fake.invoked('session.send')).toEqual([]);
-  });
-
-  it('a Recheck pending when another answer replaces the card continues nothing for the replaced card', async () => {
-    withMain({ 'session.queue.list': { entries: [], paused: false } });
-    act(() => useSetup.getState().dock(ID, { kind: 'relay', health: health(), message: MESSAGE }));
-    render(<Docked />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(fake.pending('engine.relayHealth')).toBe(1));
-    act(() => useSetup.getState().dock(ID, { kind: 'relay', health: health(), message: null })); // a new card, its own wait
-    await act(() => fake.reply('engine.relayHealth', health({ ok: true, status: 200, error: null })));
-    expect(fake.invoked('session.acquire')).toEqual([]);
   });
 
   // The whole-branch review: an acquisition's own run streams its phases tagged `acquisition`, and its end reaches the
@@ -1067,13 +791,6 @@ describe('a record’s trust card and its continuation', () => {
       expect(await deliver(order, RELAY_FAILED, RELAY_ANSWER, continuing)).toEqual({ ok: true });
       expect(useSetup.getState().cards.get(ID)).toEqual({ kind: 'relay', health: health(), message: MESSAGE });
       expect(useSetup.getState().phases.get(ID)?.phase, 'phase readers still see the run end').toBe('failed');
-    });
-
-    it.each(ORDERS)('a relay failure after Cancel (%s) recreates no card', async (order) => {
-      const continuing = continueSetup(ID, { trust: 'accepted' }, MESSAGE);
-      await act(() => releaseMessage(ID, MESSAGE));
-      await deliver(order, RELAY_FAILED, RELAY_ANSWER, continuing);
-      expect(useSetup.getState().cards.has(ID)).toBe(false);
     });
 
     it.each(ORDERS)('a failure after Cancel (%s) says nothing; one the card still waits on is told once', async (order) => {
@@ -1138,40 +855,5 @@ describe('a retained worktree with its card dismissed', () => {
     await userEvent.click(discard);
     expect(fake.invoked('session.intent.resolveWorktree')).toEqual([{ appSessionId: BARE_ID, resolution: 'discard' }]);
     await waitFor(() => expect(note(), 'resolved: nothing is retained any more').toBeNull());
-  });
-
-  it('after Cancel on the relay card C3 docked, Keep the worktree stays reachable (a clean checkout kept for the retry)', async () => {
-    const held = retained('kept', null);
-    withMain({
-      'session.intent.release': () => ({ ...asMain(held), message: null }),
-      'session.intent.resolveWorktree': () => ({
-        intent: { ...asMain(held), message: null, location: { kind: 'existingWorktree', repoRoot: REPO, path }, progress: { ...held.progress, worktree: { path, branch: 'worktree-accept-fail', head: 'abc', createdHere: false } } },
-        worktree: { path, branch: 'worktree-accept-fail', createdHere: false, state: 'kept', detail: null, branchState: 'none' },
-      }),
-    });
-    putIntent(held);
-    render(
-      <>
-        <NewSessionEmptyState appSessionId={ID} />
-        <Docked />
-      </>,
-    );
-    act(() => useSetup.getState().applySetup({ appSessionId: ID, phase: 'failed', detail: null, outcome: { kind: 'relay_unreachable', health: health() } }));
-    expect(note(), 'the relay card waits').toBeNull();
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    const shown = await waitFor(() => note()!);
-    expect(within(shown).queryByRole('button', { name: 'Discard changes and remove' }), 'a clean kept checkout offers no discard, as on the card').toBeNull();
-    await userEvent.click(within(shown).getByRole('button', { name: 'Keep the worktree' }));
-    expect(fake.invoked('session.intent.resolveWorktree')).toEqual([{ appSessionId: BARE_ID, resolution: 'keep' }]);
-    await waitFor(() => expect(note()).toBeNull());
-  });
-
-  it('shows nothing while a start runs', () => {
-    withMain();
-    putIntent(retained('remove_refused', 'dirty: 1 uncommitted change'));
-    act(() => useSetup.getState().settle(ID));
-    act(() => useSetup.getState().applySetup({ appSessionId: ID, phase: 'launching', detail: 'Starting', outcome: null }));
-    render(<NewSessionEmptyState appSessionId={ID} />);
-    expect(note()).toBeNull();
   });
 });

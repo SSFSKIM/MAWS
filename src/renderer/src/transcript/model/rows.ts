@@ -1,6 +1,6 @@
 // X3, the presentation model (charter §13 X3, owned by C6; C6 execution document, Interfaces "X3"). The tree of rows,
 // cells and cell detail that C7's cards and C8's drill-in render; derived from X1 events and never crossing a process,
-// so these are TypeScript types (the snapshot suite's zod schemas join in M2).
+// so these are TypeScript types (the zod schemas tests validate them with are in schema.ts).
 import type { Outcome, TestCount } from './outcome';
 import type * as z from 'zod';
 import type { DenialKind, PLAN_OUTCOMES, SafeguardVerdict } from '@shared/graph/enums';

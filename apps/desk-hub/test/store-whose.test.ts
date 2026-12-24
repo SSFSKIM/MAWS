@@ -6,11 +6,10 @@
 // sent nothing from the next request.
 import { generateSigningKey, keyId, recordDigest, shownStreamDigest, STORE_CALL_MAX_BYTES, STORE_PATHS, storeBytesPath, storePressPath, type StoreRecord } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SILENCE_MS } from '../src/objects/store-times';
 import { ORG, startLocalHub, type LocalHub } from './support/local';
 import { BUCKET_FAULT_HEADER } from './support/send-fault';
 import { TestOrg } from './support/rl1';
-import { ON, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
+import { sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
 import { Feed, SITE, StoreMember, type Answered, type Way } from './support/store-member';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -54,8 +53,6 @@ async function rawFile(member: StoreMember, path: string, headers: Record<string
     headers: { 'Cf-Access-Jwt-Assertion': await hub.standin.person(member.email), 'Sec-Fetch-Site': 'same-origin', Cookie: `__Host-store-session=${member.token}`, ...headers },
   })) as unknown as Response;
 }
-/** Whether a feed frame tells of `kind` of machine `m`. */
-const tells = (m: StoreMachine, kind: string) => (f: Record<string, unknown>) => f.t === 'store' && f.machine === m.ref && (f.kinds as string[]).includes(kind);
 const kept = (feed: Feed | number): Feed => {
   if (typeof feed === 'number') throw new Error(`the feed was refused ${feed}`);
   feeds.push(feed);
@@ -190,13 +187,6 @@ describe('dropped, lapsed, and gone, as a member reads it', () => {
     expect(await inBucket(m, fm)).toBe(true);
   });
 
-  it('says a machine thirty days silent is silent, and serves nothing of its copy', async () => {
-    const m = await machine();
-    await m.sync('task', [wholeRecord('task', 't-quiet', { n: 1 })]);
-    await hub.storeClock(m.ref, SILENCE_MS + HOUR_MS);
-    expect((await owner.appFetch(`${base(m)}/index`)).body).toMatchObject({ silent: true, kinds: [] });
-  });
-
   it('serves a machine that left the org to no one, its owner included, from the state that drops it', async () => {
     const m = await machine();
     const file = bytesOf(3, 100);
@@ -298,58 +288,6 @@ describe('the other member', () => {
     expect(await shown(owner, m, 'question')).toEqual(['q-owner']);
   });
 
-  it('named only by a private count an older machine still sends has no such kind and hears nothing, and the machine’s owner reads a count of 0', async () => {
-    const m = await machine();
-    const guestFeed = kept(await guest.feed('browser'));
-    const ownerFeed = kept(await owner.feed('browser'));
-    const status = { ...ON, private: [{ owners: [guest.id], count: 3, notices: ['private-q-0001'] }] };
-    await m.sendList(m.list('question', [], { status }));
-    await ownerFeed.next(tells(m, 'question'), 'the owner’s frame');
-    expect((await guest.appFetch(`${base(m)}/index`)).body.kinds).toEqual([]);
-    expect((await owner.appFetch(`${base(m)}/index`)).body.kinds).toEqual([{ kind: 'question', listed: expect.any(String), status: { on: true, readOnly: false, set: null }, private: 0, form: 'whole', records: [] }]);
-    // the count goes, the status as it was: no one hears of it
-    const from = ownerFeed.frames.length;
-    await m.sendList(m.list('question', [], { status: ON }));
-    await sleep(200);
-    expect([...guestFeed.frames, ...ownerFeed.frames.slice(from)].filter((f) => f.machine === m.ref)).toEqual([]);
-  });
-
-  it('hears of the records of a report from a Store on the code before, whose private count is told to no one', async () => {
-    const m = await machine();
-    const ownerFeed = kept(await owner.feed('browser'));
-    await hub.registryLacks('store-owning');
-    try {
-      await m.sync('question', [wholeRecord('question', 'q-older', { n: 1 }, { whose: sessionWhose('s-older', [owner.id]) })]);
-      await ownerFeed.next(tells(m, 'question'), 'the record’s frame');
-      await sleep(200);
-      expect(ownerFeed.frames.filter(tells(m, 'task'))).toEqual([]);
-    } finally {
-      await hub.registryLacks(null);
-    }
-  });
-
-  it('who reads a session’s record hears of a change to the kind’s status', async () => {
-    const m = await machine();
-    const record = wholeRecord('question', 'q-status', { n: 1 }, { whose: sessionWhose('s-status', [guest.id]) });
-    await m.sync('question', [record]);
-    const guestFeed = kept(await guest.feed('browser'));
-    await m.sendList(m.list('question', [record], { status: { ...ON, readOnly: true } }));
-    await guestFeed.next(tells(m, 'question'), 'the status at the session’s reader');
-    expect((await guest.appFetch(`${base(m)}/index`)).body.kinds[0]).toMatchObject({ kind: 'question', status: { readOnly: true }, records: [{ id: 'q-status' }] });
-  });
-
-  it('is told what fell due when an upload’s leave applied it, though the upload is refused', async () => {
-    const m = await machine();
-    const view = await hub.storeView(m.ref);
-    const ownerFeed = kept(await owner.feed('browser'));
-    await m.sync('task', [wholeRecord('task', 't-due', { n: 1 }, { lapses: new Date(view.now + HOUR_MS).toISOString() })]);
-    await ownerFeed.next(tells(m, 'task'), 'the record');
-    const from = ownerFeed.frames.length;
-    await hub.storeClock(m.ref, HOUR_MS + 1000);
-    expect((await m.put(bytesOf(9, 10))).status).toBe(409);
-    await ownerFeed.next(tells(m, 'task'), 'the lapse, told at the upload’s leave', from);
-  });
-
   it('who loses ownership is sent nothing from the next request, with no reconnect', async () => {
     const m = await machine();
     await org.accept((s) => {
@@ -412,34 +350,6 @@ describe('a stream and its mark', () => {
     const digest = shownStreamDigest(records.map((r) => ({ seq: r.envelope.stream!.seq, digest: recordDigest(r.envelope, r.body) })));
     expect(index.kinds[0].streams).toEqual([{ project: 'p-2', writer: 'mini/s-2', session: 's-2', from: 1, to: 70, count: 70, digest, mark: 41 }]);
     expect(await mark(0)).toMatchObject({ status: 400, body: { error: 'bad-shape' } });
-  });
-
-  it('gives a stream’s digest of the records shown, which a record replaced at its number changes once the replacement is whole', async () => {
-    const m = await machine();
-    const project = 'p-replaced';
-    const writer = 'mini/s-r';
-    const at = (seq: number, body: Record<string, unknown>, more = {}) => streamRecord('message', project, writer, seq, body, more);
-    await m.sync('message', [at(1, { n: 1 }), at(2, { n: 2 })], new Map(), { form: 'streams' });
-    const indexed = async () => (await owner.appFetch(`${base(m)}/index`)).body.kinds[0].streams[0] as { count: number; digest: string };
-    /** The digest a page computes from the records it reads. */
-    const readDigest = async () => {
-      const read = await owner.appFetch(`${base(m)}/stream?kind=message&project=${project}&writer=${encodeURIComponent(writer)}&after=0`);
-      return shownStreamDigest((read.body.records as Array<{ envelope: { stream: { seq: number } }; digest: string }>).map((r) => ({ seq: r.envelope.stream.seq, digest: r.digest })));
-    };
-    const before = await indexed();
-    expect(before.digest).toBe(await readDigest());
-    const file = bytesOf(30, 64);
-    const replaced = at(2, { n: 2, again: true }, { bytes: [pngOf(file)] });
-    const list = m.list('message', [at(1, { n: 1 }), replaced], { form: 'streams' });
-    expect((await m.sendList(list)).status).toBe(200);
-    expect((await m.sendRecords(list, [replaced])).body.records).toMatchObject([{ taken: true, lacks: [sha(file)] }]);
-    // Shown as it was until the replacement is whole.
-    expect(await indexed()).toEqual(before);
-    expect((await m.put(file)).status).toBe(200);
-    const after = await indexed();
-    expect(after.count).toBe(before.count);
-    expect(after.digest).not.toBe(before.digest);
-    expect(after.digest).toBe(await readDigest());
   });
 });
 

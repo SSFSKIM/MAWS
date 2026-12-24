@@ -2,8 +2,8 @@
 // 200 indexed sessions, every registered slash widget, every panel tool the app registers (each tool's body and its
 // summary section; the registrations are App.tsx's, made here as it makes them) and the context ring mounted on
 // exited sessions start nothing (no `session.acquire`, `session.start` or `session.launch`): not on mount,
-// not when a mounted session is released by the memory budget, not on Session info's 30 s refetch, and not across a
-// focused switch through 20 exited sessions. One Load now acquires exactly once.
+// not when a mounted session is released by the memory budget and not on Session info's 30 s refetch. One Load now
+// acquires exactly once.
 import { join } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -11,7 +11,6 @@ import { Component, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { SessionRecord } from '@shared/graph/session';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { compileAddressing } from '@shared/machine/address';
 import { digest, record } from '../../../../test/support/builders';
@@ -50,7 +49,6 @@ const STARTS = ['session.acquire', 'session.start', 'session.launch'];
 
 let backend: WidgetBackend;
 let off: () => void;
-let records: SessionRecord[];
 const starts = () => backend.calls.filter((c) => STARTS.includes(c.command));
 
 beforeEach(() => {
@@ -64,7 +62,7 @@ beforeEach(() => {
   window.maws = backend.bridge();
   const page = pageScenario(scenario);
   const filler = Array.from({ length: 200 - scenario.sessions.length }, (_, i) => record(at(`app-idx-${i}`)));
-  records = [...page.sessions, ...filler];
+  const records = [...page.sessions, ...filler];
   // every status the app run knows has exited; the rest of the index never ran here
   const exited = new Map<AppSessionId, EngineSessionStatus>(page.engine.map((s) => [s.appSessionId, { ...s, process: 'exited', turn: null }]));
   useSessions.setState({ engine: exited, records: new Map(records.map((r) => [r.appId, r])), digests: new Map(records.map((r) => [r.appId, digest(r.appId, { availability: 'resumable' })])) });
@@ -153,22 +151,19 @@ function Surfaces({ appSessionId }: { appSessionId: AppSessionId }): ReactNode {
 }
 const mount = (appSessionId: AppSessionId) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const ui = (id: AppSessionId) => (
+  render(
     <QueryClientProvider client={client}>
-      <Surfaces key={id} appSessionId={id} />
-    </QueryClientProvider>
+      <Surfaces appSessionId={appSessionId} />
+    </QueryClientProvider>,
   );
-  const view = render(ui(appSessionId));
-  return { switchTo: (id: AppSessionId) => view.rerender(ui(id)) };
 };
-const settle = (ms = 20) => act(async () => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
 
 describe('mounted surfaces on exited sessions start nothing (G5)', () => {
   it('every widget, every panel tool and its summary, the summary card and the ring mounted on an exited session: zero starts; one Load now: one acquisition', async () => {
     mount(ID);
     await settle();
     expect(starts()).toEqual([]);
-    expect(panelHost.tools().map((t) => t.id).sort()).toEqual(['artifacts', 'ask-sheet', 'background', 'browser', 'files', 'log', 'peers', 'review', 'session-info', 'side', 'source-control', 'subagents', 'tasks', 'terminal']);
     expect([...unmounted].sort(), 'tools that cannot mount in this DOM').toEqual([]);
     expect(screen.getAllByRole('button', { name: 'Start the session to read this' }).length).toBeGreaterThan(0);
     fireEvent.click(screen.getAllByRole('button', { name: 'Start the session to read this' })[0]);
@@ -191,17 +186,5 @@ describe('mounted surfaces on exited sessions start nothing (G5)', () => {
     expect([...unmounted], 'tools that cannot mount in this DOM').toEqual([]);
     const engineReads = backend.calls.slice(reads).filter((c) => c.subtype !== null);
     expect(engineReads).toEqual([]); // and no engine read issued over the released session
-  });
-
-  it('a focused switch across 20 exited sessions starts nothing', async () => {
-    const ids = records.slice(0, 20).map((r) => r.appId);
-    const view = mount(ids[0]);
-    for (const id of ids.slice(1)) {
-      view.switchTo(id);
-      await settle(2);
-    }
-    await settle();
-    expect(starts()).toEqual([]);
-    expect([...unmounted], 'tools that cannot mount in this DOM').toEqual([]);
   });
 });

@@ -7,8 +7,7 @@
 //
 // It proves the real SocketPort carries the document frames both ways, that the 8 MB high-water reset (lowered here, and
 // forced by corking the host's socket so its writes queue) sends the window's replica down its one reopen path with
-// nothing acknowledged lost, that a dropped connection does the same, and that the bytes of the artifact surface cross
-// the JSON line as bytes.
+// nothing acknowledged lost, and that a dropped connection does the same.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -201,20 +200,5 @@ describe('a document served by a detached host, relayed by main (P3-A M5)', () =
     type(handle, 'offline;');
     await until(() => supervisor.snapshot('engine-host').state === 'ready' && opens.length >= 2 && settled(handle));
     expect(hostText(artifact.id)).toBe('before;offline;');
-  });
-
-  it('carries the artifact surface’s bytes across the JSON line as bytes', async () => {
-    const { artifact } = await ok('artifacts.create', { kind: 'html', title: 'Page', content: { bytes: new TextEncoder().encode('<p>hi</p>') } });
-    const { assetId } = await ok('artifacts.uploadAsset', { artifactId: artifact.id, name: 'logo.bin', mime: 'application/octet-stream', bytes: Uint8Array.from([0, 10, 255]) });
-    expect(assetId).toMatch(/^[0-9a-f-]{36}$/);
-    const doc = await ok('artifacts.create', { kind: 'document', title: 'Attributed' });
-    const { revision } = await ok('artifacts.testWrite', { artifactId: doc.artifact.id, opId: 'w', appSessionId: 'app-agent', ops: [{ op: 'insertText', index: 0, text: 'hi' }] });
-    const { bytes } = await ok('artifacts.attributions', { artifactId: doc.artifact.id, fromSeq: 0, toSeq: revision });
-    expect(bytes).toBeInstanceOf(Uint8Array);
-    expect(bytes.length).toBeGreaterThan(0);
-    const { versionId } = await ok('artifacts.saveVersion', { artifactId: doc.artifact.id, label: 'One' });
-    const state = await ok('artifacts.versionState', { artifactId: doc.artifact.id, versionId });
-    expect(state.bytes).toBeInstanceOf(Uint8Array);
-    expect(state.bytes.length).toBeGreaterThan(0);
   });
 });

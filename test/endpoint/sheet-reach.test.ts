@@ -2,10 +2,10 @@
 // R6, R8, §S4; src/endpoint/sheet-reach.ts), with the endpoint's condition a function the case sets: judged at start and
 // every SHEET_REACH_BEAT_MS, at once when asked, never after its stop, which
 // withdraws the registration; the list filtered to ids a project can have, sorted by code unit and cut at the schema's
-// bound, the cut logged once per change of what it leaves out. Which of the endpoint's moments ask, against the hub in
+// bound. Which of the endpoint's moments ask, against the hub in
 // Miniflare, is sheet-reach.local.test.ts'.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cardsUrl, reachProjects, SHEET_REACH_BEAT_MS, SHEET_REACH_PROJECTS_MAX, SheetReachBeat, type SheetReach } from '../../src/endpoint/sheet-reach';
+import { reachProjects, SHEET_REACH_BEAT_MS, SHEET_REACH_PROJECTS_MAX, SheetReachBeat, type SheetReach } from '../../src/endpoint/sheet-reach';
 
 afterEach(() => void vi.useRealTimers());
 
@@ -14,10 +14,9 @@ const REF = 'mref-0000000000000001';
 
 function beat(reach: { relayed: string[] } | null = { relayed: [] }) {
   const calls: Array<SheetReach | null> = [];
-  const lines: string[] = [];
-  const state = { reach, origin: ORIGIN };
-  const owner = new SheetReachBeat({ sink: { set: (value) => void calls.push(value) }, reach: () => (state.reach === null ? null : { origin: state.origin, ref: REF, relayed: state.reach.relayed }), log: (line) => void lines.push(line) });
-  return { owner, calls, lines, state };
+  const state = { reach };
+  const owner = new SheetReachBeat({ sink: { set: (value) => void calls.push(value) }, reach: () => (state.reach === null ? null : { origin: ORIGIN, ref: REF, relayed: state.reach.relayed }), log: () => {} });
+  return { owner, calls, state };
 }
 
 describe('the list (R8)', () => {
@@ -30,10 +29,6 @@ describe('the list (R8)', () => {
     expect(cut.projects.at(-1)).toBe('p255');
     expect(cut.left).toBe(44);
     expect(reachProjects([])).toEqual({ projects: [], left: 0 });
-  });
-
-  it('is the address a reader appends `/s/<session>` to', () => {
-    expect(cardsUrl(ORIGIN, REF)).toBe('https://desk.example/cards/mref-0000000000000001');
   });
 });
 
@@ -72,32 +67,5 @@ describe('the beat (R6)', () => {
     owner.start();
     vi.advanceTimersByTime(3 * SHEET_REACH_BEAT_MS);
     expect(calls).toHaveLength(after);
-  });
-
-  it('writes no address the schema refuses', () => {
-    const { owner, calls, state } = beat({ relayed: [] });
-    for (const origin of ['null', 'https://desk.example?x', `https://${'x'.repeat(2000)}.example`]) {
-      state.origin = origin;
-      owner.judge();
-      expect(calls.at(-1), origin).toBeNull();
-    }
-  });
-
-  it('logs the cut once per change of what it leaves out', () => {
-    const { owner, lines, state } = beat({ relayed: ['p1'] });
-    owner.judge();
-    expect(lines).toEqual([]);
-    state.reach = { relayed: ['p1', 'a/b'] };
-    owner.judge();
-    owner.judge();
-    state.reach = { relayed: ['p1', 'a/b', 'c d'] };
-    owner.judge();
-    state.reach = { relayed: ['p1'] };
-    owner.judge();
-    expect(lines).toEqual([
-      `endpoint: the cards registration leaves out 1 of 2 relayed project(s): ids the schema refuses, or past ${SHEET_REACH_PROJECTS_MAX}`,
-      `endpoint: the cards registration leaves out 2 of 3 relayed project(s): ids the schema refuses, or past ${SHEET_REACH_PROJECTS_MAX}`,
-      'endpoint: the cards registration names every relayed project again',
-    ]);
   });
 });

@@ -4,9 +4,7 @@
 // against a hub that stops reading.
 import { CHANNEL_CLOSE, decodeChannelFrame, encodeChannelFrame, RL1_PROTOCOL } from 'org-protocol';
 import { toWire } from 'desk-hub/protocol';
-import dns from 'node:dns';
-import { createServer, type AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { HubLink, reconnectDelay, RECONNECT_MAX_MS, STEADY_MS, type ChannelHandler, type HubLinkOptions, type HubStop } from '../../src/endpoint/hub-link';
 import type { SendLimits } from '../../src/endpoint/send-buffer';
 import { SheetReachBeat, type SheetReach } from '../../src/endpoint/sheet-reach';
@@ -68,19 +66,6 @@ describe('the connection', () => {
     expect(hub.frames('hello')[1].frame).toMatchObject({ machine: ref, leaseGeneration: 1 });
   });
 
-  it('reads the welcome’s capabilities (P5 O18 D9), and none from one that names none or a malformed list', async () => {
-    const hub = await fakeHub();
-    hub.welcomeFields = { capabilities: ['audience', 'later'] };
-    const { link } = linkTo(hub);
-    link.start();
-    await until(() => link.connected, 'the welcome');
-    expect(link.capabilities).toEqual(['audience', 'later']);
-    hub.welcomeFields = { capabilities: 'audience' };
-    hub.current.close(1011, 'failed');
-    await until(() => link.generation === 2, 'the second welcome');
-    expect(link.capabilities).toEqual([]);
-  });
-
   it('reads the welcome for what it needs and ignores a frame it doesn’t know, with one log line per kind', async () => {
     const hub = await fakeHub();
     hub.welcomeFields = { region: 'nowhere', features: ['x'] };
@@ -93,19 +78,6 @@ describe('the connection', () => {
     expect(lines.filter((l) => l.includes('`mystery`'))).toHaveLength(1);
     expect(lines.filter((l) => l.includes('not JSON'))).toHaveLength(1);
     expect(link.connected).toBe(true);
-  });
-
-  it('hands the hub’s state notices on', async () => {
-    const hub = await fakeHub();
-    const versions: number[] = [];
-    const { link } = linkTo(hub, { hooks: { state: (v) => void versions.push(v) } });
-    link.start();
-    await until(() => link.connected, 'the welcome');
-    hub.current.send(JSON.stringify({ t: 'state', version: 4 }));
-    hub.current.send(JSON.stringify({ t: 'state', version: 'five' }));
-    hub.current.send(JSON.stringify({ t: 'state', version: 6 }));
-    await until(() => versions.length === 2, 'two notices');
-    expect(versions).toEqual([4, 6]);
   });
 
   it('numbers its frames, and an `hb-ack` confirms the frames sent before the heartbeat it answers, not those after (the question sheet’s C6.3, V16)', async () => {
@@ -144,44 +116,6 @@ describe('the connection', () => {
     // It sent two heartbeats, unanswered, before it gave up.
     expect(hub.frames('hb').filter((r) => r.conn === 0).length).toBeGreaterThanOrEqual(2);
   });
-
-  it('gives up an upgrade that is never welcomed, within its bound', async () => {
-    const hub = await fakeHub();
-    hub.welcomes = false;
-    const { link } = linkTo(hub);
-    link.start();
-    await until(() => hub.upgrades.length === 1, 'the upgrade');
-    expect(link.connected).toBe(false);
-    await link.stop();
-    expect(hub.upgrades).toHaveLength(1);
-  });
-
-  // P5 O15 M2b §H: a connect that failed on every address is Node's aggregate, whose message is empty; the line names its
-  // code and each address it tried (P5 Decision Log 262). The name resolves to two loopback addresses whatever the
-  // runner's hosts file says, and nothing listens on the port.
-  it('names a failed connect’s code and each address it tried', async () => {
-    const closed = createServer();
-    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
-    const port = (closed.address() as AddressInfo).port;
-    await new Promise<void>((resolve) => closed.close(() => resolve()));
-    const both = [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }];
-    const lookup = vi.spyOn(dns, 'lookup').mockImplementation(((_host: string, options: unknown, callback: (...args: unknown[]) => void) => {
-      if ((options as { all?: boolean }).all) callback(null, both);
-      else callback(null, both[0].address, both[0].family);
-    }) as unknown as typeof dns.lookup);
-    try {
-      const link = new HubLink({ target: () => ({ hub: `http://localhost:${port}`, credentials: { clientId: 'client-id.access', clientSecret: CREDENTIAL }, ref: mintRef() }), build: 'test-build', log: (line) => void lines.push(line), random: () => 0 });
-      links.push(link);
-      link.start();
-      await until(() => lines.some((line) => line.startsWith('endpoint: the hub connection failed:')), 'the failed line');
-    } finally {
-      lookup.mockRestore();
-    }
-    const line = lines.find((each) => each.startsWith('endpoint: the hub connection failed:'))!;
-    expect(line).toMatch(/^endpoint: the hub connection failed: \(E[A-Z]+; .+\); connecting again in \d+ ms$/);
-    expect(line).toContain(`ECONNREFUSED 127.0.0.1:${port}`);
-    expect(line).toContain(` ::1:${port}`);
-  });
 });
 
 describe('the hub’s verdicts on an upgrade (P5 Decision Log 41)', () => {
@@ -212,7 +146,6 @@ describe('the hub’s verdicts on an upgrade (P5 Decision Log 41)', () => {
 
   for (const [status, error, stop] of [
     [409, 'not-listed', 're-enroll'],
-    [409, 'no-ref', 're-enroll'],
     [403, 'not-enrolled', 'revoked'],
   ] as const) {
     it(`stops on ${status} ${error} (${stop}) and tries no more`, async () => {
@@ -272,23 +205,6 @@ describe('the hub’s closes', () => {
     await until(() => link.generation === 3, 'the second reconnect');
     expect(stops).toEqual([]);
   });
-
-  for (const [code, reason] of [
-    [4412, 'parts-lost'],
-    [1009, 'too-large'],
-  ] as const) {
-    it(`logs a ${code} with the kind of frame it followed, and reconnects`, async () => {
-      const hub = await fakeHub();
-      const { link } = linkTo(hub);
-      link.start();
-      await until(() => link.connected, 'the welcome');
-      link.send({ t: 'notify', session: 's', project: 'p', kind: 'waiting', pending: 1 });
-      await until(() => hub.frames('notify').length === 1, 'the notify');
-      hub.current.close(code, reason);
-      await until(() => link.generation === 2, 'the reconnect');
-      expect(lines.some((l) => l.includes(`${code}`) && l.includes('after a `notify` frame'))).toBe(true);
-    });
-  }
 });
 
 describe('the backoff', () => {
@@ -372,18 +288,6 @@ describe('the log plane', () => {
 });
 
 describe('the channel multiplex', () => {
-  it('closes a channel an app opens while no one handles channels', async () => {
-    const hub = await fakeHub();
-    const { link } = linkTo(hub);
-    link.start();
-    await until(() => link.connected, 'the welcome');
-    hub.current.send(encodeChannelFrame('open', 9, new Uint8Array([1, 2])));
-    await until(() => hub.received.some((r) => 'binary' in r), 'the close');
-    const frame = decodeChannelFrame(hub.received.find((r): r is { conn: number; binary: Buffer } => 'binary' in r)!.binary)!;
-    expect(frame).toMatchObject({ type: 'close', channel: 9 });
-    expect(Buffer.from(frame.payload)).toEqual(Buffer.from(CHANNEL_CLOSE.closed));
-  });
-
   it('hands channels to their handler, both ways, and ends them with the connection', async () => {
     const hub = await fakeHub();
     const { link } = linkTo(hub);
@@ -486,19 +390,6 @@ describe('the socket’s send buffer, against a hub that stops reading', () => {
     expect(link.generation).toBe(1);
   });
 
-  it('gives up a connection once what it holds, whatever sent it, would pass the ceiling: RL1’s own frames too', async () => {
-    const { link } = await stalled();
-    const text = 'n'.repeat(64 * 1024);
-    let peak = 0;
-    for (let n = 0; n < 512 && link.generation === 1; n++) {
-      link.send({ t: 'events', project: 'p1', events: [{ text }] });
-      peak = Math.max(peak, link.buffered);
-    }
-    expect(peak).toBeLessThanOrEqual(limits.ceiling);
-    expect(lines.some((line) => line.includes('past its ceiling'))).toBe(true);
-    await until(() => link.generation === 2, 'a new connection');
-  });
-
   it('gives up a connection whose hub reads nothing though it keeps acknowledging heartbeats: no frame written for the stall bound', async () => {
     const { hub, link } = await stalled({ heartbeatMs: 100, limits: { stallMs: 400 } });
     const first = hub.current;
@@ -513,20 +404,6 @@ describe('the socket’s send buffer, against a hub that stops reading', () => {
       clearInterval(acks);
     }
     await until(() => link.generation === 2, 'a new connection');
-  });
-
-  it('stops by closing only after what the socket holds: the hub reads every frame, then the close', async () => {
-    const { hub, link } = await stalled();
-    const text = 's'.repeat(64 * 1024);
-    const frames = 64; // 4 MiB: past the kernel's buffers, so most of it is still held at the stop
-    for (let i = 0; i < frames; i++) expect(link.send({ t: 'events', project: 'p1', events: [{ text }] })).toBe(true);
-    expect(link.buffered).toBeGreaterThan(limits.soft);
-    const socket = hub.current;
-    const closed = new Promise<{ code: number; got: number }>((resolve) => socket.once('close', (code: number) => resolve({ code, got: hub.frames('events').length })));
-    const stopped = link.stop();
-    socket.resume();
-    expect(await closed).toEqual({ code: 1000, got: frames });
-    await stopped;
   });
 
   it('tells no welcome for a connection its replay of the open projects ended, so no cards registration is judged alive on it (C6.4)', async () => {

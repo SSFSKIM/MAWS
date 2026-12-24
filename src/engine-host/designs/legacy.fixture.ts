@@ -45,14 +45,4 @@ export function logRows(userData: string, artifactId: string): { seq: number; ac
   }
 }
 
-/** Marks the store as a newer app's, so this build opens it read-only (A's Decision Log 12). */
-export function markNewer(userData: string): void {
-  const db = new DatabaseSync(join(userData, 'artifacts', 'store.sqlite'));
-  try {
-    db.exec('PRAGMA user_version = 99');
-  } finally {
-    db.close();
-  }
-}
-
 export type { Documents };

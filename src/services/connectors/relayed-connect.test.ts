@@ -7,8 +7,8 @@
 //
 // What it proves: the connect acknowledges before any callback and completes on a relayed request arriving later,
 // sealing the grant; a second Connect or Reconnect naming a port this client has armed is `busy`, and the first's late
-// callback reaches only the first, and after it ended never its successor on the same port; two channels arming one port
-// number each complete by their own callback alone, the other's answering 404 and settling nothing; an asker's end before its callback ends the flow, freeing the row.
+// callback reaches only the first, and after it ended never its successor on the same port; an asker's end before its
+// callback ends the flow, freeing the row. Two channels arming one port number are ./relayed-callback.test.ts's.
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -188,26 +188,6 @@ describe('a remote asker’s Connect through the relayed callback', () => {
     expect(relay(device, callbackFor(1))).toMatchObject({ status: 200 });
     await Promise.all(actions);
     expect((await rowsOf(device)).docs).toMatchObject({ connection: { state: 'connected' }, last: { action: 'connect', ok: true } });
-  });
-
-  it('keeps two channels that arm one port number apart: each completes by its own callback alone', async () => {
-    const a = endableClientRef('remote:a');
-    const b = endableClientRef('remote:b');
-    const rows = await rowsOf(a);
-    expect(owner.connect(ART, rows.notes.handle, a, { port: DEVICE_PORT })).toEqual({ accepted: true });
-    expect(owner.connect(ART, rows.docs.handle, b, { port: DEVICE_PORT })).toEqual({ accepted: true });
-    await until(() => opened.length === 2);
-    const at = (client: ClientRef) => opened.findIndex((entry) => entry.client === client);
-    // a guessed port from another channel reaches nothing: its own flow is a different one
-    const forA = callbackFor(at(a));
-    expect(relay(endableClientRef('remote:c'), forA)).toEqual({ status: 404, body: '' });
-    expect(relay(b, forA)).toEqual({ status: 404, body: '' }); // a's answer on b's channel: not b's flow's, which stays pending
-    expect(relay(a, forA)).toMatchObject({ status: 200 });
-    expect(relay(b, callbackFor(at(b)))).toMatchObject({ status: 200 });
-    await Promise.all(actions);
-    const after = await rowsOf(a);
-    expect(after.notes).toMatchObject({ connection: { state: 'connected' } });
-    expect(after.docs).toMatchObject({ connection: { state: 'connected' } });
   });
 
   it('ends a flow whose asker’s channel ended before its callback, freeing the row and its port', async () => {

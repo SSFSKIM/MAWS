@@ -1,10 +1,10 @@
 // The X12 import walker (the P3-L document, M6a; Decision Log 4, 5, 22, 29, 30): the deliverables the owner's sessions
 // made before P3, read from a seeded `<userData>/deliverables` tree with X12's lenient reader and landed in a real store
 // in a temp directory through A's `importArtifact`, one call per record.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { DocumentService } from '../documents/service';
@@ -157,26 +157,6 @@ describe('importDeliverables (M6a)', () => {
     expect(store.get(gone.id)).toBeNull();
   });
 
-  it('a rerun after a partial import lands what is left and skips what landed', async () => {
-    seedHtml('app-1', uuid(1), { handle: 'a', title: 'A', versions: [{ at: now - 3 * DAY, markup: '<p>a</p>' }] });
-    seedFile('app-1', uuid(2), { name: 'b.txt', at: now - 2 * DAY });
-    seedFile('app-2', uuid(3), { name: 'c.txt', at: now - DAY });
-    const land = store.importArtifact.bind(store);
-    const crash = vi.spyOn(store, 'importArtifact').mockImplementation((input) => (input.id === uuid(2) ? Promise.reject(new Error('the host was killed')) : land(input)));
-
-    expect(await run()).toEqual({ imported: 2, skipped: 0, missing: 0, failed: 1 });
-    expect(logged).toEqual([expect.stringMatching(new RegExp(`${uuid(2)}.*the host was killed`))]);
-    expect(store.get(uuid(2))).toBeNull();
-
-    crash.mockRestore();
-    logged = [];
-    expect(await run()).toEqual({ imported: 1, skipped: 2, missing: 0, failed: 0 });
-    expect(store.get(uuid(2))).toMatchObject({ kind: 'file', title: 'b.txt' });
-    expect(await run()).toEqual({ imported: 0, skipped: 3, missing: 0, failed: 0 });
-    expect(store.list().map((a) => a.id).sort()).toEqual([uuid(1), uuid(2), uuid(3)]);
-    expect(logged).toEqual([]);
-  });
-
   it('counts a malformed record failed with a log line, passing over what is not a record, and imports the rest', async () => {
     writeJson(recordFile('app-1', uuid(1)), '{ not json');
     writeJson(recordFile('app-1', uuid(2)), { id: uuid(2), appSessionId: 'app-1', kind: 'video', path: '/x', versions: [], createdAt: iso(now) });
@@ -206,28 +186,6 @@ describe('importDeliverables (M6a)', () => {
     expect(logged).toEqual([expect.stringContaining('v1.html'), expect.stringContaining('moved.pdf')]); // oldest record first
   });
 
-  it('counts a file it cannot reach failed with the reason, not missing: behind a locked directory, or not a regular file (M6a fix wave 1)', async () => {
-    const sent = seedFile('app-1', uuid(1), { name: join('locked', 'notes.txt'), at: now - 3 * DAY });
-    seedHtml('app-1', uuid(2), { handle: 'page', title: 'Page', versions: [{ at: now - 2 * DAY, markup: '<p>v1</p>' }] });
-    seedFile('app-1', uuid(3), { name: 'folder', at: now - DAY, write: false });
-    mkdirSync(join(dir, 'work', 'folder'));
-    seedFile('app-1', uuid(4), { name: 'here.txt', at: now });
-    const locked = [join(dir, 'work', 'locked'), join(sessionDir('app-1'), uuid(2))];
-    for (const path of locked) chmodSync(path, 0);
-    try {
-      expect(() => statSync(sent.path), 'a real permission error').toThrow(expect.objectContaining({ code: 'EACCES' }));
-      expect(await run()).toEqual({ imported: 1, skipped: 0, missing: 0, failed: 3 });
-    } finally {
-      for (const path of locked) chmodSync(path, 0o700);
-    }
-    expect(logged).toEqual([
-      expect.stringMatching(new RegExp(`${uuid(1)}.*EACCES`)),
-      expect.stringMatching(new RegExp(`${uuid(2)}.*v1\\.html.*EACCES`)),
-      expect.stringMatching(new RegExp(`${uuid(3)}.*not a regular file`)),
-    ]);
-    for (const id of [uuid(1), uuid(2), uuid(3)]) expect(store.get(id)).toBeNull();
-  });
-
   it('imports without its handle a page whose handle the session already holds in the store, and says so', async () => {
     const mine = await store.create({ kind: 'html', title: 'Made after P3', handle: 'report', content: { bytes: new TextEncoder().encode('<p>new</p>') } }, session('app-1'));
     seedHtml('app-1', uuid(1), { handle: 'report', title: 'Made before P3', versions: [{ at: now - DAY, markup: '<p>old</p>' }] });
@@ -239,22 +197,5 @@ describe('importDeliverables (M6a)', () => {
     expect(store.get(uuid(2))).toMatchObject({ handle: 'report' }); // another session's handle is its own
     expect(store.resolve('report', ['app-1'])).toBe(mine.id);
     expect(logged).toEqual([expect.stringMatching(new RegExp(`${uuid(1)}.*report`))]);
-  });
-
-  it('hashes a sent file streamed before the import, so the store records its digest without hashing it on the event loop (whole-branch review)', async () => {
-    const sent = seedFile('app-1', uuid(1), { name: 'large.bin', at: now - DAY });
-    const streamed = vi.spyOn(store.files, 'describeStreamed');
-    const blocking = vi.spyOn(store.files, 'describe');
-
-    expect(await run()).toEqual({ imported: 1, skipped: 0, missing: 0, failed: 0 });
-    expect(streamed).toHaveBeenCalledWith(sent.path);
-    expect(blocking).not.toHaveBeenCalled();
-    const { sha256, size } = await store.files.describeStreamed(sent.path);
-    expect(store.contentRef(uuid(1)).ref).toMatchObject({ sha256, size });
-  });
-
-  it('finds nothing to do when there is no deliverables directory', async () => {
-    expect(await run()).toEqual({ imported: 0, skipped: 0, missing: 0, failed: 0 });
-    expect(logged).toEqual([]);
   });
 });

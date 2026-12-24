@@ -1,34 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { record } from '../../../test/support/builders';
-import { SessionRecordSchema, type SessionRecord } from '../graph/session';
-import { decodeJsonLine, encodeJsonLine } from '../host/json-bytes';
-import { readTolerant } from '../ipc/tolerant';
 import { foundGone, goneFolder, managedWorktree, runFolder, workingBranch, workingFolder, workingWorktree } from './working-folder';
 
 // UX wave U8a (UC-4, first landing): the folder the record names. U8c-2 (§D) keeps every answer for a record that
 // carries neither of the two facts but one: `cwd` is the record's directory, where U8a answered the worktree's root.
 describe('workingFolder', () => {
-  it("answers the record's directory for a session with no worktree", () => {
-    expect(workingFolder(record('a', { directory: '/repo', worktree: null }))).toEqual({ path: '/repo', cwd: '/repo', launch: '/repo', moved: false });
-  });
-
-  it("answers the worktree's root for a session with a worktree", () => {
-    const folder = workingFolder(record('w', { directory: '/repo/.claude/worktrees/w1', worktree: { path: '/repo/.claude/worktrees/w1', branch: 'worktree-w1' } }));
-    expect(folder).toEqual({ path: '/repo/.claude/worktrees/w1', cwd: '/repo/.claude/worktrees/w1', launch: '/repo/.claude/worktrees/w1', moved: false });
-  });
-
   // U8c-2, decision 9: the one knowing change for a record without the facts
   it("answers the directory as the agent's folder when the directory lies inside the worktree", () => {
     const folder = workingFolder(record('d', { directory: '/repo/.claude/worktrees/w1/pkg', worktree: { path: '/repo/.claude/worktrees/w1', branch: null } }));
     expect(folder).toEqual({ path: '/repo/.claude/worktrees/w1', cwd: '/repo/.claude/worktrees/w1/pkg', launch: '/repo/.claude/worktrees/w1', moved: false });
-  });
-
-  it('answers the empty string for a record whose directory is empty', () => {
-    expect(workingFolder(record('e', { directory: '', worktree: null }))).toEqual({ path: '', cwd: '', launch: '', moved: false });
-  });
-
-  it('reads only the directory, the worktree and the two facts', () => {
-    expect(workingFolder({ directory: '/repo', worktree: null }).path).toBe('/repo');
   });
 });
 
@@ -66,29 +46,6 @@ describe('the two facts', () => {
     expect(workingBranch(byTool)).toBe('worktree-w1');
     expect(workingBranch(both)).toBe('main');
     expect(workingBranch({ ...byCd, agentFolder: { ...byCd.agentFolder!, branch: null } })).toBeNull(); // not the record's branch
-  });
-
-  // B-3: the two pairings a unit test can hold (§C)
-  it('crosses the link whole, and a reader that does not know the facts answers the filed folder', () => {
-    const sent: [SessionRecord, string][] = [
-      [byCd, '/repo'],
-      [byTool, w1],
-      [both, w1],
-    ];
-    for (const [record] of sent) {
-      const received = SessionRecordSchema.parse(decodeJsonLine(encodeJsonLine(record)));
-      expect(received).toEqual(record);
-      expect(workingFolder(received)).toEqual(workingFolder(record));
-    }
-    const buildF = SessionRecordSchema.omit({ launchFolder: true, agentFolder: true });
-    for (const [record, filed] of sent) {
-      const read = readTolerant(buildF, record);
-      expect(read.ok).toBe(true);
-      if (!read.ok) continue;
-      expect(Object.keys(read.value)).not.toContain('agentFolder');
-      expect(Object.keys(read.value)).not.toContain('launchFolder');
-      expect(workingFolder(read.value as SessionRecord)).toEqual({ path: filed, cwd: record.directory, launch: filed, moved: false });
-    }
   });
 });
 

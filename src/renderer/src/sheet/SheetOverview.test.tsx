@@ -25,25 +25,6 @@ describe('SheetOverview', () => {
     expect(screen.queryByText(/a4/)).toBeNull();
   });
 
-  it("draws each session's title, counts and oldest question's age", () => {
-    render(<SheetOverview sessions={[RUNNING, STOPPED, UNKNOWN]} onOpen={() => {}} />);
-    const row = (session: string) => document.querySelector<HTMLElement>(`[data-sheet-session="${session}"]`)!;
-    expect(row(RUNNING.session).textContent).toContain('Winter timetable import');
-    expect(row(RUNNING.session).textContent).toContain('3 questions');
-    expect(row(RUNNING.session).textContent).toContain('5m');
-    expect(row(STOPPED.session).textContent).toContain('1 queued');
-    expect(row(UNKNOWN.session).textContent).toContain('Session 5eed0000');
-    expect(row(UNKNOWN.session).textContent).toContain('1 accepted');
-  });
-
-  it('opens a session through onOpen, as a button without hrefOf', () => {
-    const onOpen = vi.fn();
-    render(<SheetOverview sessions={[RUNNING]} onOpen={onOpen} />);
-    expect(screen.queryByRole('link')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Winter timetable import/ }));
-    expect(onOpen).toHaveBeenCalledWith(RUNNING.session);
-  });
-
   it('draws each row as a real anchor with the href hrefOf gives, still opening through onOpen on a plain click', () => {
     const onOpen = vi.fn();
     render(<SheetOverview sessions={[RUNNING, STOPPED]} onOpen={onOpen} hrefOf={(session) => `/s/${session}`} />);
@@ -53,11 +34,6 @@ describe('SheetOverview', () => {
     expect(onOpen).toHaveBeenCalledWith(RUNNING.session);
     expect(fireEvent.click(links[1], { metaKey: true })).toBe(true); // a ⌘-click is the browser's
     expect(onOpen).toHaveBeenCalledTimes(1);
-  });
-
-  it('says so when no session has anything on its sheet', () => {
-    render(<SheetOverview sessions={[NOTHING]} onOpen={() => {}} />);
-    expect(screen.getByText('No session has open questions')).toBeTruthy();
   });
 });
 

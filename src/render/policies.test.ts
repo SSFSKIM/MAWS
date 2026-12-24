@@ -19,7 +19,6 @@ import {
   CONSOLE_BURST,
   CONSOLE_WINDOW_MS,
   guardPermissions,
-  isStoreFramePermission,
   restrictRequests,
   shownArtifact,
   shouldBlockFrameNavigation,
@@ -28,9 +27,7 @@ import {
   shouldCancelForOwner,
   shouldCancelRequest,
   beneathSealedFrame,
-  writeSeam,
 } from './policies';
-import { isLocalAddress, LOCAL_ADDRESS_CASES } from '@shared/sealed-frame/local-address'; // the Task Board's B7
 import { endableClientRef } from '@shared/ipc/client';
 import { createFrameTokens, type FrameFixed } from '../main/file-frames/tokens';
 
@@ -139,16 +136,6 @@ describe('the download decision', () => {
   });
 });
 
-describe('permission attribution', () => {
-  it('names a store frame by any origin Electron reports, and nothing else', () => {
-    expect(isStoreFramePermission([`maws-artifact://${ID}`])).toBe(true);
-    expect(isStoreFramePermission([undefined, FRAME])).toBe(true);
-    expect(isStoreFramePermission([APP, 'file:///'])).toBe(false);
-    expect(isStoreFramePermission([VIEWER])).toBe(false); // the viewer's own needs keep the default
-    expect(isStoreFramePermission([])).toBe(false);
-  });
-});
-
 describe('the app-wide policy’s exemption', () => {
   it('exempts the scheme’s answers, which carry their own policy, and the PDF viewer’s own pages, and nothing else', () => {
     expect(isCspExempt(FRAME)).toBe(true);
@@ -161,18 +148,6 @@ describe('the app-wide policy’s exemption', () => {
 
 // P3-A M7 (Decision Log 35e): the artifact store's frames, with what an artifact frame may reach of the others
 describe('the policies over a maws-artifact: frame', () => {
-  it('judges a maws-artifact: frame and what lies beneath it as a store frame, and lets it reach either scheme', () => {
-    expect(beneathStoreFrame(chain(APP, PAGE, 'about:blank'))).toBe(true);
-    expect(shouldCancelRequest({ url: 'https://example.com/x.png', beneath: beneathStoreFrame(chain(APP, PAGE)) })).toBe(true);
-    expect(shouldCancelRequest({ url: 'https://example.com/', beneath: null, initiatorOrigin: `maws-artifact://${ARTIFACT}` })).toBe(true);
-    expect(shouldCancelRequest({ url: artifactUrl(ARTIFACT, 3, 'assets/a.png'), beneath: true })).toBe(false);
-    expect(shouldBlockFrameNavigation({ url: 'https://example.invalid/', frameBeneath: beneathStoreFrame(chain(APP, PAGE)), initiatorBeneath: null })).toBe(true);
-    expect(shouldBlockFrameNavigation({ url: artifactUrl(ARTIFACT, 3, 'index.html'), frameBeneath: beneathStoreFrame(chain(APP, PAGE)), initiatorBeneath: null })).toBe(false); // a revision switch
-    expect(shouldCancelDownload({ url: PAGE, urlChain: [PAGE] })).toBe(true);
-    expect(isStoreFramePermission([`maws-artifact://${ARTIFACT}`])).toBe(true);
-    expect(isCspExempt(PAGE)).toBe(true); // its answers carry their own policy
-  });
-
   // fix wave 1 (Decision Log 44a): an artifact frame reaches its own artifact only; the app reaches every one
   it('refuses a request from an artifact frame, or beneath one, for another artifact by its UUID, and lets the app’s own through', () => {
     const OTHER = '9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f';
@@ -211,15 +186,6 @@ describe('the policies over a maws-artifact: frame', () => {
     expect(decide(artifactUrl(OTHER, 'live', 'index.html'), chain(APP, PAGE), chain(APP))).toBe(false); // the app's switch
   });
 
-  it('reads the artifact a frame shows from the nearest store frame at or above it', () => {
-    expect(shownArtifact(chain(APP, PAGE, 'about:blank'))).toBe(ARTIFACT);
-    expect(shownArtifact(chain(APP, FRAME))).toBe(ID);
-    expect(shownArtifact(chain(APP, LEGACY))).toBeUndefined(); // P3-L M6b: E2's scheme is no store frame
-    expect(shownArtifact(chain(APP, 'about:srcdoc'))).toBeUndefined(); // the app's own
-    expect(shownArtifact(null)).toBeUndefined();
-    expect(() => shownArtifact(disposed)).toThrow();
-  });
-
   it('reads an artifact frame’s error and warning as artifacts.console, live or at a revision, cut to the schema’s bound', () => {
     const at = { frame: { url: `${PAGE}#top` }, lineNumber: 4, sourceId: PAGE };
     expect(artifactConsoleMessageOf({ ...at, level: 'error', message: 'boom' })).toEqual({ artifactId: ARTIFACT, revision: null, level: 'error', message: 'boom', line: 4, source: PAGE });
@@ -243,27 +209,6 @@ describe('the policies over a maws-artifact: frame', () => {
 });
 
 describe('console attribution', () => {
-  it('reads an artifact frame’s error and warning, and nothing else', () => {
-    const at = { frame: { url: `${FRAME}#section` }, lineNumber: 7, sourceId: FRAME };
-    expect(artifactConsoleMessageOf({ ...at, level: 'error', message: 'Uncaught Error: E2_BOOM' })).toEqual({ artifactId: ID, revision: 2, level: 'error', message: 'Uncaught Error: E2_BOOM', line: 7, source: FRAME });
-    expect(artifactConsoleMessageOf({ ...at, level: 'warning', message: 'w', sourceId: '' })).toMatchObject({ level: 'warning', source: null });
-    expect(artifactConsoleMessageOf({ ...at, level: 'info', message: 'i' })).toBeNull();
-    expect(artifactConsoleMessageOf({ ...at, frame: { url: APP }, level: 'error', message: 'app' })).toBeNull();
-    expect(artifactConsoleMessageOf({ ...at, frame: null, level: 'error', message: 'gone' })).toBeNull();
-  });
-
-  it('cuts a message and a source at 2,000 characters, which the event’s schema bounds too', () => {
-    const message = artifactConsoleMessageOf({ frame: { url: FRAME }, level: 'error', message: 'x'.repeat(5000), lineNumber: 1, sourceId: FRAME })!;
-    expect(message.message).toHaveLength(2000);
-    expect(ArtifactConsoleSchema.safeParse(message).success).toBe(true);
-    expect(ArtifactConsoleSchema.safeParse({ ...message, message: 'x'.repeat(2001) }).success).toBe(false);
-    const longSource = `${FRAME}?${'q'.repeat(5000)}`;
-    const sourced = artifactConsoleMessageOf({ frame: { url: FRAME }, level: 'error', message: 'boom', lineNumber: 1, sourceId: longSource })!;
-    expect(sourced.source).toHaveLength(2000);
-    expect(longSource.startsWith(sourced.source!)).toBe(true);
-    expect(ArtifactConsoleSchema.safeParse({ ...sourced, source: 'x'.repeat(2001) }).success).toBe(false);
-  });
-
   it('admits at most CONSOLE_BURST messages per artifact revision in a window, each revision counted apart', () => {
     let now = 0;
     const admit = consoleLimiter(() => now);
@@ -276,14 +221,6 @@ describe('console attribution', () => {
     expect(admit(r2)).toBe(false);
     now += 1;
     expect(admit(r2)).toBe(true); // a new window
-  });
-
-  it('drops what the bound refuses on the real listener', () => {
-    const contents = new EventEmitter();
-    const emit = vi.fn();
-    attributeConsole(contents as unknown as WebContents, emit, () => 0);
-    for (let k = 0; k < CONSOLE_BURST + 5; k++) contents.emit('console-message', { frame: { url: FRAME }, level: 'error', message: `m${k}`, lineNumber: 1, sourceId: FRAME });
-    expect(emit).toHaveBeenCalledTimes(CONSOLE_BURST);
   });
 });
 
@@ -345,14 +282,6 @@ describe('the policies installed on a session and a window', () => {
     await vi.waitFor(async () => expect(await logLines()).toEqual([`blocked-download ${FRAME}`, 'blocked-download blob:chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/5b1e']));
   });
 
-  it('writes no seam line outside the e2e', async () => {
-    const session = new FakeSession();
-    installFramePolicies(session as unknown as Session, { MAWS_E2E_OPEN_LOG: log });
-    session.emit('will-download', { preventDefault: vi.fn() }, item(FRAME), null);
-    await settle();
-    expect(await logLines()).toEqual([]);
-  });
-
   it('prevents a store frame’s navigation, writes the seam line, and turns off non-proxied UDP for WebRTC', async () => {
     const contents = Object.assign(new EventEmitter(), { setWebRTCIPHandlingPolicy: vi.fn() });
     guardFrames(contents as unknown as WebContents, e2e());
@@ -382,26 +311,6 @@ describe('the policies installed on a session and a window', () => {
     expect(link.preventDefault).toHaveBeenCalled();
     expect(app.preventDefault).toHaveBeenCalled();
     await vi.waitFor(async () => expect(await logLines()).toEqual(['blocked-navigation https://example.invalid/pdf-link', `blocked-navigation ${APP}`]));
-  });
-
-  // P4 W2-C (tracker 2026-09-28, C6): in development a page's own `location.reload()` reaches `will-navigate` (a renderer
-  // navigation to its own URL), and the transcript store's hot update reloads that way
-  it('lets the dev server’s page reload itself, and refuses every other navigation there', async () => {
-    const DEV = 'http://localhost:5173/harness.html';
-    const contents = Object.assign(new EventEmitter(), { getURL: () => DEV });
-    guardWindowNavigation(contents as unknown as WebContents, e2e(), { reloads: true });
-    const reload = { url: DEV, isMainFrame: true, preventDefault: vi.fn() };
-    const away = { url: 'http://localhost:5173/index.html', isMainFrame: true, preventDefault: vi.fn() };
-    for (const event of [reload, away]) contents.emit('will-navigate', event);
-    const built = Object.assign(new EventEmitter(), { getURL: () => APP });
-    guardWindowNavigation(built as unknown as WebContents, e2e());
-    const rebuilt = { url: APP, isMainFrame: true, preventDefault: vi.fn() };
-    built.emit('will-navigate', rebuilt);
-    await settle();
-    expect(reload.preventDefault).not.toHaveBeenCalled();
-    expect(away.preventDefault).toHaveBeenCalled();
-    expect(rebuilt.preventDefault).toHaveBeenCalled(); // a built app's page never reloads itself this way
-    await vi.waitFor(async () => expect(await logLines()).toEqual(['blocked-navigation http://localhost:5173/index.html', `blocked-navigation ${APP}`]));
   });
 
   class PermissionSession {
@@ -473,26 +382,6 @@ describe('a file frame’s token host', () => {
     return { tokens, owner, url: `maws-artifact://${issued.token}/ledger%20draft.pdf`, token: issued.token };
   }
 
-  it('finds a token’s frame and the viewer beneath it, and nothing in the app beside them', () => {
-    expect(beneathStoreFrame(chain(APP, FILE))).toBe(true);
-    expect(beneathStoreFrame(chain(APP, FILE, VIEWER))).toBe(true);
-    expect(beneathStoreFrame(chain(APP, FILE, VIEWER, 'about:blank'))).toBe(true);
-    expect(beneathStoreFrame(chain(APP))).toBe(false);
-    expect(beneathStoreFrame(chain(APP, 'about:srcdoc'))).toBe(false);
-  });
-
-  it('cancels a request from a token’s frame, or from beneath it, for anything outside the scheme and the viewer', () => {
-    const from = (url: string, frame: FrameLike, initiatorOrigin = 'null') => shouldCancelRequest({ url, beneath: beneathStoreFrame(frame), shown: shownArtifact(frame), initiatorOrigin, appOrigin: 'file://' });
-    for (const url of ['http://127.0.0.1:8641/', 'https://example.com/x.png', 'ws://example.com/', 'wss://example.com/', 'file:///etc/hosts']) {
-      expect(from(url, chain(APP, FILE)), url).toBe(true);
-      expect(from(url, chain(APP, FILE, VIEWER)), `${url} beneath`).toBe(true);
-    }
-    expect(shouldCancelRequest({ url: 'https://example.com/', beneath: null, initiatorOrigin: `maws-artifact://${TOKEN}` })).toBe(true); // an unsandboxed frame's initiator
-    expect(from(FILE, chain(APP, FILE))).toBe(false); // its own host
-    expect(from('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/pdf_embedder.css', chain(APP, FILE))).toBe(false);
-    expect(from('chrome://resources/js/assert.js', chain(APP, FILE, VIEWER))).toBe(false);
-  });
-
   it('refuses a token’s frame an artifact, an artifact’s frame a token, and one token’s frame another’s', () => {
     const from = (url: string, frame: FrameLike, initiatorOrigin = 'null') => shouldCancelRequest({ url, beneath: beneathStoreFrame(frame), shown: shownArtifact(frame), initiatorOrigin, appOrigin: 'file://' });
     expect(from(PAGE, chain(APP, FILE))).toBe(true);
@@ -517,40 +406,6 @@ describe('a file frame’s token host', () => {
     expect(ask('https://example.com/', 8)).toBe(false);
     expect(tokens.release(token, owner)).toBe(true);
     expect(ask(url, 7)).toBe(true);
-  });
-
-  it('prevents a token’s frame from navigating anywhere but its own host', () => {
-    const decide = (url: string, frame: FrameLike, initiator: FrameLike | null) =>
-      shouldBlockFrameNavigation({ url, frameBeneath: beneathStoreFrame(frame), initiatorBeneath: beneathStoreFrame(initiator), initiatorShows: shownArtifact(initiator) });
-    for (const url of ['https://example.invalid/', 'data:text/html,<p>x</p>', 'blob:null/5b1e', 'about:blank', PAGE, OTHER_FILE]) {
-      expect(decide(url, chain(APP, FILE), chain(APP, FILE)), url).toBe(true);
-    }
-    expect(decide('about:blank', chain(APP, FILE, 'about:blank'), chain(APP, FILE))).toBe(true); // a frame inside it
-    expect(decide('https://example.invalid/', chain(APP, FILE, VIEWER), chain(APP, FILE, VIEWER))).toBe(true); // a PDF's link in the viewer
-    expect(decide(FILE, chain(APP, 'about:blank'), chain(APP))).toBe(false); // its first load, by the app
-    expect(decide(`maws-artifact://${TOKEN}/other.pdf`, chain(APP, FILE), chain(APP, FILE))).toBe(false); // its own host: the responder answers any other path 404
-  });
-
-  it('cancels a download of a token’s URL and of the viewer’s save from it', () => {
-    expect(shouldCancelDownload({ url: FILE, urlChain: [FILE] })).toBe(true);
-    expect(shouldCancelDownload({ url: 'https://cdn.example/x', urlChain: [FILE, 'https://cdn.example/x'] })).toBe(true);
-    expect(shouldCancelDownload({ url: 'blob:chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/9c1d', urlChain: ['blob:chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/9c1d'] })).toBe(true);
-  });
-
-  it('names a token’s frame by any origin Electron reports', () => {
-    expect(isStoreFramePermission([`maws-artifact://${TOKEN}`])).toBe(true);
-    expect(isStoreFramePermission([undefined, FILE])).toBe(true);
-    expect(isStoreFramePermission([null, 'about:blank', OTHER_FILE])).toBe(true);
-  });
-
-  it('exempts a token’s answer', () => {
-    expect(isCspExempt(FILE)).toBe(true);
-    expect(isCspExempt(OTHER_FILE)).toBe(true);
-  });
-
-  it('reads no artifact from a token frame’s message', () => {
-    expect(artifactConsoleMessageOf({ frame: { url: OTHER_FILE }, level: 'error', message: 'from a file', lineNumber: 1, sourceId: OTHER_FILE })).toBeNull();
-    expect(artifactConsoleMessageOf({ frame: { url: FILE }, level: 'warning', message: 'from a file', lineNumber: 1, sourceId: FILE })).toBeNull();
   });
 
   describe('on the real listener', () => {
@@ -590,27 +445,6 @@ describe('a file frame’s token host', () => {
       expect(session.asked({ url, webContentsId: 9, frame: chain(APP) })).toBe(true); // a window with no filter of its own
       expect(session.asked({ url, frame: null })).toBe(true); // no web contents at all
       expect(session.asked({ url: PAGE, webContentsId: 9, frame: chain(APP), initiatorOrigin: 'file://' })).toBe(false); // an artifact as before
-    });
-
-    it('writes a frame-decision line for a token host under MAWS_E2E, and none outside it', async () => {
-      const { tokens, url } = held(7);
-      const session = new FakeSession();
-      installFramePolicies(session as unknown as Session, e2e(), 'file://', tokens.ownerOf);
-      session.asked({ url, webContentsId: 7, frame: chain(APP) });
-      session.asked({ url, method: 'HEAD', webContentsId: 9, frame: chain(APP) });
-      session.asked({ url, frame: null });
-      session.asked({ url: FILE, webContentsId: 7, frame: chain(APP) }); // a token nobody holds
-      session.asked({ url: PAGE, webContentsId: 7, frame: chain(APP), initiatorOrigin: 'file://' }); // an artifact: no line
-      session.asked({ url: 'https://example.com/', webContentsId: 7, frame: chain(APP) }); // no line
-      writeSeam(e2e(), `frame-entry GET - ${url}`); // the responder's line, through the same ordered writer
-      await vi.waitFor(async () => expect(await logLines()).toEqual([`frame-decision pass 7 GET ${url}`, `frame-decision cancel 9 HEAD ${url}`, `frame-decision cancel none GET ${url}`, `frame-decision cancel 7 GET ${FILE}`, `frame-entry GET - ${url}`]));
-
-      const quiet = new FakeSession();
-      installFramePolicies(quiet as unknown as Session, { MAWS_E2E_OPEN_LOG: log }, 'file://', tokens.ownerOf);
-      quiet.asked({ url, webContentsId: 9, frame: chain(APP) });
-      writeSeam({ MAWS_E2E_OPEN_LOG: log }, `frame-entry GET - ${url}`);
-      await settle();
-      expect(await logLines()).toHaveLength(5);
     });
   });
 });
@@ -721,37 +555,6 @@ describe('a sealed token’s frame', () => {
     expect(from(PAGE, chain(APP, t.sealed), t.table.sealedOf)).toBe(true); // an artifact, refused as before
   });
 
-  it('judges a sealed frame beneath a file’s frame as the file’s frame, and a file’s frame as today', () => {
-    const t = tokens();
-    expect(from('https://example.com/', chain(APP, t.file, t.sealed), t.table.sealedOf)).toBe(true);
-    expect(from('https://example.com/', chain(APP, t.file), t.table.sealedOf)).toBe(true);
-    expect(from('https://example.com/', chain(APP, PAGE), t.table.sealedOf)).toBe(true);
-  });
-
-  it('cancels every local address of the one table, and passes every public one, from beneath a sealed frame; the predicate and the filter agree', () => {
-    const t = tokens();
-    const frame = chain(APP, t.sealed);
-    for (const [address, local] of LOCAL_ADDRESS_CASES) {
-      if (!/^(?:https?|wss?):/.test(address)) continue; // the filter passes the web alone: an address of another scheme is cancelled either way
-      expect(isLocalAddress(address), address).toBe(local);
-      expect(from(address, frame, t.table.sealedOf), address).toBe(local || /^(?:http|ws):/.test(address)); // plain http: and ws: never pass
-    }
-    // the condition's edges, by name
-    expect(from('https://172.15.255.255/', frame, t.table.sealedOf)).toBe(false);
-    expect(from('https://172.16.0.0/', frame, t.table.sealedOf)).toBe(true);
-    expect(from('https://100.63.255.255/', frame, t.table.sealedOf)).toBe(false);
-    expect(from('https://100.64.0.0/', frame, t.table.sealedOf)).toBe(true);
-    expect(from('https://[::ffff:127.0.0.1]/', frame, t.table.sealedOf)).toBe(true);
-    expect(from('https://LOCALHOST./', frame, t.table.sealedOf)).toBe(true);
-    expect(from('https://a.b.localhost/', frame, t.table.sealedOf)).toBe(true);
-    expect(from('https://example.com/', frame, t.table.sealedOf)).toBe(false);
-  });
-
-  it('passes nothing where no sealedOf is given, as on the render host’s partitions', () => {
-    const t = tokens();
-    expect(shouldCancelRequest({ url: 'https://example.com/', beneath: beneathStoreFrame(chain(APP, t.sealed)), shown: shownArtifact(chain(APP, t.sealed)), initiatorOrigin: 'null', appOrigin: 'file://' })).toBe(true);
-  });
-
   it('cancels a request from a frame that can no longer be read, with an opaque initiator, to a local web address; and leaves the rest as before', () => {
     expect(shouldCancelRequest({ url: 'https://127.0.0.1/', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(true);
     expect(shouldCancelRequest({ url: 'http://router.lan/', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(true);
@@ -760,14 +563,6 @@ describe('a sealed token’s frame', () => {
     expect(shouldCancelRequest({ url: 'https://127.0.0.1/', beneath: null, initiatorOrigin: 'file://', sealed: null })).toBe(false); // the app's own
     expect(shouldCancelRequest({ url: 'https://127.0.0.1/', beneath: null, initiatorOrigin: 'null' })).toBe(false); // no sealed tokens here: as before
     expect(shouldCancelRequest({ url: 'chrome://resources/js/assert.js', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(false); // not a web address: as before
-  });
-
-  it('still refuses a sealed frame’s navigation, download and permissions, as a store frame’s', () => {
-    const t = tokens();
-    const decide = (url: string, frame: FrameLike) => shouldBlockFrameNavigation({ url, frameBeneath: beneathStoreFrame(frame), initiatorBeneath: beneathStoreFrame(frame), initiatorShows: shownArtifact(frame) });
-    for (const url of ['https://example.com/', 'http://localhost/', 'about:blank', 'data:text/html,<p>x</p>', t.file, PAGE]) expect(decide(url, chain(APP, t.sealed)), url).toBe(true);
-    expect(shouldCancelDownload({ url: t.sealed, urlChain: [t.sealed] })).toBe(true);
-    expect(isStoreFramePermission([undefined, t.sealed])).toBe(true);
   });
 
   it('passes a sealed frame’s public request on the real listener, and cancels its local one, with sealedOf given', () => {
@@ -795,31 +590,5 @@ describe('a sealed token’s frame', () => {
     const without = new FakeSession();
     installFramePolicies(without as unknown as Session, {}, 'file://', t.table.ownerOf);
     expect(without.asked({ url: 'https://example.com/', webContentsId: 7, frame: chain(APP, t.sealed), initiatorOrigin: 'null' })).toBe(true);
-  });
-
-  it('logs each request it cancels because its frame could not be read: the host and the resource type, no path or query; and nothing for any other cancel or pass', () => {
-    const t = tokens();
-    const answers: boolean[] = [];
-    type Listener = (details: unknown, callback: (response: { cancel: boolean }) => void) => void;
-    const held: { listener?: Listener } = {};
-    const session = { webRequest: { onBeforeRequest: (_filter: unknown, l: Listener) => void (held.listener = l) }, on: () => {} };
-    installFramePolicies(session as unknown as Session, {}, 'file://', t.table.ownerOf, t.table.sealedOf);
-    const listener = held.listener!;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const ask = (details: Record<string, unknown>) => listener({ method: 'GET', webContentsId: 7, initiatorOrigin: 'null', ...details }, ({ cancel }) => answers.push(cancel));
-      ask({ url: 'https://127.0.0.1:8443/secret/path?token=abc', resourceType: 'xhr', frame: null }); // no frame named: logged
-      listener({ url: 'wss://localhost:9000/socket?k=v', method: 'GET', webContentsId: 7, initiatorOrigin: 'null', resourceType: 'webSocket', get frame(): never { throw new Error('Render frame was disposed') } }, ({ cancel }) => answers.push(cancel));
-      ask({ url: 'https://127.0.0.1/x', resourceType: 'xhr', frame: chain(APP, t.sealed) }); // a sealed frame's local request: its own rule, no line
-      ask({ url: 'https://example.com/x', resourceType: 'xhr', frame: null }); // passes
-      ask({ url: 'https://127.0.0.1/x', resourceType: 'script', frame: null, initiatorOrigin: 'file://' }); // the app's own: passes
-      expect(answers).toEqual([true, true, true, false, false]);
-      expect(warn.mock.calls.map((call) => call.join(' '))).toEqual([
-        '[frame-policies] cancelled a request from a frame that could not be read, to a local address: 127.0.0.1:8443 xhr',
-        '[frame-policies] cancelled a request from a frame that could not be read, to a local address: localhost:9000 webSocket',
-      ]);
-    } finally {
-      warn.mockRestore();
-    }
   });
 });

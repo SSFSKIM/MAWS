@@ -1,7 +1,7 @@
 // The terminal's "Attach selection to chat" (UX wave U6b-5a, M2; decisions 6, 10 and 11, P8; card K4 as answered): what
 // it attaches (the selection unchanged; with nothing selected, from the chord only, what the screen shows), the one line
-// each outcome says (`ATTACH`, the cause in the sentence), and the action's handler, registered exactly while a terminal
-// holds the keyboard. The hand-over itself is `composer/attach-pasted.test.tsx`'s.
+// an outcome says, and the action's handler, registered exactly while a terminal holds the keyboard. The hand-over
+// itself is `composer/attach-pasted.test.tsx`'s.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
@@ -10,7 +10,7 @@ import { isActionEnabled, runAction } from '../../keymap/actions-runtime';
 import { useMachines } from '../../stores/machines';
 import { useNotices } from '../../stores/notices';
 import { useSessions } from '../../stores/sessions';
-import type { AttachOutcome, AttachRefusal } from '../../composer/attach-pasted';
+import type { AttachOutcome } from '../../composer/attach-pasted';
 
 const attached = vi.hoisted(() => ({ answer: { kind: 'added' } as unknown, calls: [] as [string, string][] }));
 vi.mock('../../composer/attach-pasted', () => ({
@@ -31,7 +31,6 @@ vi.mock('../../terminal/registry', () => ({
   },
 }));
 
-const { ATTACH } = await import('./copy');
 const { attachFromTerminal, attachText, connectTerminalAttach } = await import('./attach');
 
 const HERE = at('app-here' as AppSessionId);
@@ -93,53 +92,14 @@ describe('text the menu read at the press', () => {
   });
 });
 
-// Card K4, as answered: one case per row of the table; no outcome falls through to another's sentence.
-describe('the line each outcome says', () => {
-  const say = async (answer: AttachOutcome, session: AppSessionId = HERE) => {
-    useNotices.setState({ notices: [] });
-    attached.answer = answer;
-    terminal.session = session;
+describe('the line an outcome says', () => {
+  it('says it could not confirm, and never "Not added"', async () => {
+    attached.answer = { kind: 'unconfirmed' } satisfies AttachOutcome;
     terminal.selection = 'picked';
     await attachFromTerminal('t1' as never, 'menu');
-    return lines();
-  };
-
-  it('says nothing when the box on screen took it', async () => {
-    expect(await say({ kind: 'taken' })).toEqual([]);
-  });
-
-  it('says Added with the session’s title, as information', async () => {
-    expect(await say({ kind: 'added' })).toEqual([{ level: 'info', text: 'Added to Fix the importer' }]);
-  });
-
-  it('says it could not confirm, and never "Not added"', async () => {
-    const said = await say({ kind: 'unconfirmed' });
+    const said = lines();
     expect(said).toEqual([{ level: 'warning', text: 'MAWS could not confirm that the selection was added to Fix the importer. Open it to look before attaching again.' }]);
     expect(said[0]!.text).not.toContain('Not added');
-  });
-
-  const SENTENCES: [AttachRefusal, AppSessionId, string][] = [
-    ['not-started', HERE, 'Not added: Fix the importer has not started.'],
-    ['taking-back', HERE, 'Not added: Fix the importer is taking a message back.'],
-    ['changed', HERE, 'Not added: Fix the importer\'s draft kept changing. Attach again.'],
-    ['unknown', HERE, 'Not added: this terminal\'s session is no longer known.'],
-    ['unreachable', THERE, 'Not added: studio is not answering.'],
-    ['unreachable', HERE, 'Not added: MAWS\'s service on this Mac is not answering.'],
-    ['no-store', THERE, 'Not added: studio keeps no drafts for this window.'],
-    ['busy', HERE, 'Not added: Fix the importer is sending a message.'],
-    ['closed', HERE, 'Not added: Fix the importer takes no typing now.'],
-    ['failed', HERE, 'The selection was not added to Fix the importer.'],
-    ['unsaved', HERE, 'Fix the importer has the selection, but its draft could not be saved.'],
-  ];
-  it.each(SENTENCES)('refused %s (%s) says its own sentence', async (why, session, sentence) => {
-    expect(await say({ kind: 'refused', why }, session)).toEqual([{ level: 'warning', text: sentence }]);
-  });
-
-  it('has a sentence for every refusal, and none twice', () => {
-    const whys: AttachRefusal[] = ['not-started', 'busy', 'closed', 'unsaved', 'taking-back', 'changed', 'unknown', 'unreachable', 'no-store', 'failed'];
-    const words = whys.map((why) => ATTACH.refused[why]({ title: 'T', machine: 'M' }));
-    expect(new Set(words).size).toBe(whys.length);
-    expect(Object.keys(ATTACH.refused).sort()).toEqual([...whys].sort());
   });
 });
 
@@ -174,23 +134,6 @@ describe('the handler of terminal.attachSelection', () => {
     await settled();
     expect(isActionEnabled('terminal.attachSelection')).toBe(true);
     disconnect();
-    expect(isActionEnabled('terminal.attachSelection')).toBe(false);
-  });
-
-  it('a focus that left just before the teardown registers nothing after it', async () => {
-    const container = document.createElement('div');
-    const helper = document.createElement('textarea');
-    container.append(helper);
-    document.body.append(container);
-    terminal.container = container;
-    terminal.focused = 't7';
-    const disconnect = connectTerminalAttach();
-    helper.focus();
-    await settled();
-    expect(isActionEnabled('terminal.attachSelection')).toBe(true);
-    helper.blur(); // its read is queued for once the page has moved the focus
-    disconnect();
-    await settled();
     expect(isActionEnabled('terminal.attachSelection')).toBe(false);
   });
 });

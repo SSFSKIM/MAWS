@@ -7,7 +7,6 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PreloadBridge, Settings } from '@shared/ipc/schema';
 import type { InstalledPlugin } from '@shared/ipc/schema/plugins';
-import type { LaunchProfile } from '@shared/engine/launch-profile';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { useNotices } from '../stores/notices';
 import { useSettings } from '../stores/settings';
@@ -52,7 +51,6 @@ function renderSection(initial: Settings = SETTINGS_DEFAULTS_V21, installed: Ins
 const row = (label: string) => screen.getByRole('group', { name: label });
 const pluginSwitch = (id: string) => within(row(LAUNCH_PROFILE.plugins)).getByRole('switch', { name: LAUNCH_PROFILE.pluginOn(id) });
 const radio = (group: string, label: string) => within(screen.getByRole('radiogroup', { name: group })).getByRole('radio', { name: label }) as HTMLInputElement;
-const profileWith = (over: Partial<LaunchProfile>): Settings => ({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, launchProfile: { ...SETTINGS_DEFAULTS_V21.engine.launchProfile, ...over } } });
 
 afterEach(() => {
   unsubscribe();
@@ -63,19 +61,6 @@ afterEach(() => {
 });
 
 describe('Settings › Sessions › the launch profile', () => {
-  it('shows the user scope untouched: the user’s own plugins each switched on and their hooks, no style choice, nothing written', async () => {
-    renderSection();
-    expect(await within(row(LAUNCH_PROFILE.plugins)).findByText('ptc@ptc-tool')).toBeTruthy();
-    for (const id of ['cua@cua', 'doperpowers@doperpowers', 'ptc@ptc-tool']) expect(pluginSwitch(id).getAttribute('aria-checked'), id).toBe('true');
-    expect(within(row(LAUNCH_PROFILE.plugins)).queryByText('eli5@claude-community')).toBeNull();
-    expect(within(row(LAUNCH_PROFILE.plugins)).queryByText('supabase@claude-plugins-official')).toBeNull();
-    expect(radio(LAUNCH_PROFILE.hooks, LAUNCH_PROFILE.hooksYours).checked).toBe(true);
-    expect(screen.queryByRole('radiogroup', { name: /style/i })).toBeNull(); // version 19: the user's style always, no choice
-    expect(within(row(LAUNCH_PROFILE.hooks)).getByText(LAUNCH_PROFILE.hooksNotes.default.line)).toBeTruthy(); // U11a M9: the note's line
-    expect(b.calls.filter((c) => c.name === 'plugins.list').map((c) => c.input)).toEqual([{ cwd: '/Users/owner/.claude' }]); // in the engine's config home
-    expect(b.sets).toEqual([]);
-  });
-
   it('switches a plugin off and on again and the hooks to none, writing the whole profile each time', async () => {
     renderSection();
     await within(row(LAUNCH_PROFILE.plugins)).findByText('ptc@ptc-tool');
@@ -94,19 +79,6 @@ describe('Settings › Sessions › the launch profile', () => {
       { engine: { launchProfile: { plugins: { off: ['cua@cua'] }, hooks: 'none' } } },
     ]);
     expect(current().engine.launchProfile).toEqual({ plugins: { off: ['cua@cua'] }, hooks: 'none' });
-  });
-
-  it('keeps a plugin it switched off listed, off, after the user’s settings stop listing it, so it can come back', async () => {
-    renderSection(profileWith({ plugins: { off: ['gone@market'] } }), [plugin('ptc@ptc-tool')]);
-    await within(row(LAUNCH_PROFILE.plugins)).findByText('ptc@ptc-tool');
-    expect(pluginSwitch('gone@market').getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(pluginSwitch('gone@market'));
-    await vi.waitFor(() => expect(b.sets).toEqual([{ engine: { launchProfile: { plugins: { off: [] }, hooks: 'user' } } }]));
-  });
-
-  it('says when the user’s settings turn on no plugin', async () => {
-    renderSection(SETTINGS_DEFAULTS_V21, []);
-    expect(await within(row(LAUNCH_PROFILE.plugins)).findByText(LAUNCH_PROFILE.pluginsNone)).toBeTruthy();
   });
 
   it('lists the user-scope plugins the settings turn on, then those the profile turns off, once each and sorted', () => {

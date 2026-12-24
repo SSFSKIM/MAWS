@@ -33,11 +33,6 @@ export function restoreMotionLayout(): void {
   Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
 }
 
-/** `prefers-reduced-motion: reduce` from now on. */
-export function reduceMotion(): void {
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)', addEventListener: () => {}, removeEventListener: () => {} }));
-}
-
 export const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
 /** Whether an element is mid-way through the opening (300 ms) or the closing (150 ms) motion. */

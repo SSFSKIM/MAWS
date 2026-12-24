@@ -119,7 +119,7 @@ export function compactionsCrossed(rows: readonly Row[], index: number): RowId[]
  * rewind no longer reaches (Engine facts, 20 and 23: it refuses any message from before a compaction). Asked by
  * `answerActionsOf` for Fork: `compactionsCrossed` is not empty, read in constant time once the list's boundaries are.
  */
-export function aboveLastCompaction(rows: readonly Row[], index: number): boolean {
+function aboveLastCompaction(rows: readonly Row[], index: number): boolean {
   const list = compactions(rows);
   const last = list.at.length - 1;
   if (last < 0 || list.at[last]! <= index) return false;

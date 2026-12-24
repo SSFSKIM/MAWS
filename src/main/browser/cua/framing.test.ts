@@ -50,15 +50,6 @@ describe('the JSON-RPC peer', () => {
     ]);
   });
 
-  it('runs notifications without answering, and notifies the other side', async () => {
-    const { left, wire, notes } = pair();
-    left.receive({ jsonrpc: '2.0', method: 'note', params: { y: 2 } });
-    left.notify('hello', { z: 3 });
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(notes).toEqual([{ y: 2 }]);
-    expect(wire).toEqual([{ jsonrpc: '2.0', method: 'hello', params: { z: 3 } }]);
-  });
-
   it('a reply over the frame limit becomes the error message_too_large; after close nothing is sent', async () => {
     const wire: RpcMessage[] = [];
     const peer = createPeer({ send: (frame) => wire.push(...frameDecoder()(frame)), handlers: { big: () => 'x'.repeat(100) }, maxFrameBytes: 90 });

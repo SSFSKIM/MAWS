@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,12 +5,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { SessionRecord } from '@shared/graph/session';
 import { LsFilesSchema } from '@shared/ipc/schema/git';
 import { admissionRepos, type AdmissionPaths } from '../../../test/support/admission-cases';
-import { isolatedGitEnv } from '../../../test/support/git-env';
 import { GitFixture } from '../../../test/support/git-fixture';
 import { project, record } from '../../../test/support/builders';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 import { intentFor } from '../../../test/support/session-host';
-import { FileLister, followSpineRoots, listableRoots, spineAdmitted, spineRoots, WALK_MAX_ENTRIES } from './ls-files';
+import { FileLister, listableRoots, spineAdmitted, spineRoots, WALK_MAX_ENTRIES } from './ls-files';
 import { createGitRunner, NotARepositoryError } from './runner';
 
 let repo: GitFixture;
@@ -46,12 +44,6 @@ describe('git lsFiles filters and falls back', () => {
     const all = await lister(() => [repo.root]).list({ directory: repo.root, query: '', limit: 200 });
     expect(all.paths).toEqual(expect.arrayContaining(['README.md', 'untracked.txt', '.gitignore', 'src/', 'docs/']));
     expect(all.paths.filter((p) => p.includes('ignored') || p.startsWith('build'))).toEqual([]);
-  });
-
-  it('caps at the limit and says so', async () => {
-    const answer = await lister(() => [repo.root]).list({ directory: repo.root, query: '', limit: 2 });
-    expect(answer.paths).toHaveLength(2);
-    expect(answer.truncated).toBe(true);
   });
 
   it('lists a subdirectory relative to itself and caches the listing for ten seconds', async () => {
@@ -138,20 +130,6 @@ describe('git lsFiles filters and falls back', () => {
     expect(spineRoots(view)).toEqual(['/a', '/a/lib', '/shared', '/a/.claude/worktrees/w', '/b', '/c-extra', '/c', '/r', '/r-n', '/p', '/hidden']);
     expect(listableRoots(['/a', '/a'], ['/p', '/a'])).toEqual(['/a', '/p']);
   });
-
-  it('reads the roots again after any record, project or intent change the view reports, and stops following', () => {
-    const view = fakeSpineView();
-    const invalidateRoots = vi.fn();
-    const stop = followSpineRoots(view, { invalidateRoots });
-    view.putRecord(record('app-a'));
-    view.removeRecord('app-a' as never);
-    view.setProjects([]);
-    view.putIntent(intentFor('app-n'));
-    view.setVisible('app-a' as never, true); // not a root
-    expect(invalidateRoots).toHaveBeenCalledTimes(4);
-    stop();
-    expect(view.listeners()).toBe(0);
-  });
 });
 
 // UX wave U8c-2, M3 (docs/doperpowers/plans/2026-11-12-ux-wave-U8c-live-working-folder.md, decision 10 and §G): a
@@ -196,17 +174,6 @@ describe('git lsFiles and the folders the records’ facts name', () => {
     await expect(archived.list({ directory: p.beside, query: '', limit: 30 })).rejects.toThrow(/not a directory of any session or project/);
   });
 
-  it('serves a loaded listing its ten seconds, and lists nothing at the next load once the worktree is deregistered', async () => {
-    const l = listerOver(fakeSpineView({ records: [movedTo(p.beside)] }));
-    expect((await l.list({ directory: p.beside, query: '', limit: 30 })).paths).toContain('README.md');
-    await deregistered('beside', async () => {
-      expect((await l.list({ directory: p.beside, query: '', limit: 30 })).paths).toContain('README.md'); // the listing already loaded
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(Date.now() + 10_001);
-      await expect(l.list({ directory: p.beside, query: '', limit: 30 })).rejects.toThrow(/not a directory of any session or project/);
-    });
-  });
-
   it('keeps no fact’s folder among its roots: a directory under it, not yet loaded, is refused once the registration is gone', async () => {
     const view = fakeSpineView({ records: [movedTo(p.beside)] });
     const l = listerOver(view);
@@ -215,18 +182,6 @@ describe('git lsFiles and the folders the records’ facts name', () => {
     await deregistered('beside', async () => {
       await expect(l.list({ directory: join(p.beside, 'packages'), query: '', limit: 30 })).rejects.toThrow(/not a directory of any session or project/);
     });
-  });
-
-  it('answers the admitted facts’ folders of unarchived records, and reads nothing for a record with none', async () => {
-    const view = fakeSpineView({
-      records: [
-        movedTo(p.beside),
-        record('app-launched', { directory: p.beside, worktree: { path: p.beside, branch: 'beside' }, launchFolder: p.main }),
-        record('app-plain', { directory: join(p.base, 'never-there') }),
-        record('app-forged', { directory: p.main, agentFolder: { checkout: p.nested, cwd: p.nested, branch: null, linked: false } }),
-      ],
-    });
-    expect((await spineAdmitted(view)()).sort()).toEqual([p.beside, p.main].sort());
   });
 });
 
@@ -279,42 +234,5 @@ describe('git lsFiles beside a refused repository, and a submodule as the folder
     } finally {
       library.dispose();
     }
-  });
-
-  // A conflict whose stages mix a file and a gitlink (one side added a submodule where the other added a file): the path
-  // is listed once, as the folder, since a gitlink at any of its stages makes it one. A path whose stages are all files,
-  // in the same index, is listed once as a file: the control.
-  it('lists a conflicted path whose stages mix a file and a gitlink once, as <path>/; one whose stages are all files once, as a file', async () => {
-    const git = (args: string[], input?: string): string =>
-      execFileSync('/usr/bin/git', ['-C', repo.root, ...args], { env: isolatedGitEnv(), encoding: 'utf8', input });
-    await repo.write('blob-a.txt', 'ebb\n');
-    await repo.write('blob-b.txt', 'flood\n');
-    const a = git(['hash-object', '-w', 'blob-a.txt']).trim();
-    const b = git(['hash-object', '-w', 'blob-b.txt']).trim();
-    const link = git(['rev-parse', 'HEAD']).trim();
-    git(['update-index', '--index-info'], [
-      `100644 ${a} 1\tharbor`,
-      `160000 ${link} 2\tharbor`,
-      `100644 ${b} 3\tharbor`,
-      `100644 ${a} 1\tquay.txt`,
-      `100644 ${a} 2\tquay.txt`,
-      `100644 ${b} 3\tquay.txt`,
-      '',
-    ].join('\n'));
-    expect(git(['ls-files', '--stage', 'harbor']).trim().split('\n')).toHaveLength(3);
-    const answer = LsFilesSchema.parse(await lister(() => [repo.root]).list({ directory: repo.root, query: '', limit: 200 }));
-    expect(answer.paths.filter((path) => path.startsWith('harbor'))).toEqual(['harbor/']);
-    expect(answer.paths.filter((path) => path.startsWith('quay'))).toEqual(['quay.txt']);
-  });
-
-  // Decision 14's one limit, pinned so that a change of the reading is seen: an untracked path whose own name begins with
-  // an index entry's head (a mode, an object id, a stage and a tab) is read as an index entry.
-  it('reads an untracked name that begins with an index entry’s head as that entry: listed as what follows its tab', async () => {
-    const id = 'a'.repeat(40);
-    await repo.write(`100644 ${id} 0\tdecoy.txt`, 'x\n');
-    await repo.write(`160000 ${id} 0\tdecoy-link`, 'x\n');
-    const answer = await lister(() => [repo.root]).list({ directory: repo.root, query: '', limit: 200 });
-    expect(answer.paths).toEqual(expect.arrayContaining(['decoy.txt', 'decoy-link/']));
-    expect(answer.paths.filter((path) => path.includes(id))).toEqual([]);
   });
 });

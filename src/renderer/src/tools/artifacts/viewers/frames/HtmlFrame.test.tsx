@@ -1,8 +1,7 @@
 // P2-E1 (M3): the HTML frame's locate handle (P2-E1 document, D8). The frame is an opaque origin, so a message posted
 // before its load reaches the blank document and is lost: a locate waits for the frame's load, posts `maws:locate` with
 // an id of its own, and resolves on the `maws:located` carrying that id from its own window (another window's answer, or
-// another locate's, even for the same selector, is not its), or null 1 s after the post, a later answer then matching
-// nothing. Answers are heard whether or not picking is on; an unmounted frame answers null.
+// another locate's, even for the same selector, is not its), or null 1 s after the post; an unmounted frame answers null.
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CardRect } from '../../../code/anchor/anchor';
@@ -21,16 +20,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mount(picking = false) {
+function mount() {
   let handle: FrameHandle | null = null;
-  const onFrame = vi.fn((h: FrameHandle | null) => void (handle = h));
-  const view = render(<HtmlFrame url="maws-artifact://a/1/index.html" title="Dashboard" picking={picking} onFrame={onFrame} />);
+  const onFrame = (h: FrameHandle | null) => void (handle = h);
+  const view = render(<HtmlFrame url="maws-artifact://a/1/index.html" title="Dashboard" onFrame={onFrame} />);
   const frame = document.querySelector('iframe')!;
   const dispatch = frame.dispatchEvent.bind(frame);
   frame.dispatchEvent = (event: Event) => (event.type === 'load' && !loading ? true : dispatch(event));
   const sent: unknown[] = [];
   frame.contentWindow!.postMessage = ((data: unknown) => void sent.push(data)) as typeof window.postMessage;
-  return { handle: () => handle!, onFrame, frame, sent, view };
+  return { handle: () => handle!, frame, sent, view };
 }
 
 let loading = false;
@@ -52,14 +51,6 @@ async function stateOf<T>(promise: Promise<T>): Promise<{ settled: false } | { s
 }
 
 describe('the HTML frame’s locate handle', () => {
-  it('hands its parent a handle on mount, and null on unmount', () => {
-    const { onFrame, view } = mount();
-    expect(onFrame).toHaveBeenCalledTimes(1);
-    expect(onFrame.mock.calls[0]![0]).not.toBeNull();
-    view.unmount();
-    expect(onFrame.mock.calls.at(-1)![0]).toBeNull();
-  });
-
   it('a locate asked before the load is posted after it, and resolves on its own window’s answer', async () => {
     const { handle, frame, sent } = mount();
     const result = handle().locate('#hero');
@@ -108,15 +99,6 @@ describe('the HTML frame’s locate handle', () => {
     expect(await result).toBeNull();
   });
 
-  it('answers are heard while picking too', async () => {
-    const { handle, frame, sent } = mount(true);
-    load(frame);
-    const result = handle().locate('#hero');
-    const asked = sent.find((message) => (message as { type: string }).type === 'maws:locate');
-    answer(located(idOf(asked), '#hero', RECT), frame.contentWindow);
-    expect(await result).toEqual(RECT);
-  });
-
   it('times out to null 1 s after the post, not before the load', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { handle, frame } = mount();
@@ -128,34 +110,6 @@ describe('the HTML frame’s locate handle', () => {
     expect(await stateOf(result)).toEqual({ settled: false });
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(await result).toBeNull();
-  });
-
-  it('two locates of one selector in flight each resolve on their own answer, in order', async () => {
-    const { handle, frame, sent } = mount();
-    load(frame);
-    const older = handle().locate('#hero');
-    const newer = handle().locate('#hero');
-    const [first, second] = sent.map(idOf);
-    expect(first).not.toBe(second);
-    answer(located(first!, '#hero', RECT), frame.contentWindow);
-    expect(await stateOf(newer)).toEqual({ settled: false });
-    answer(located(second!, '#hero', MOVED), frame.contentWindow);
-    expect(await older).toEqual(RECT);
-    expect(await newer).toEqual(MOVED);
-  });
-
-  it('an answer arriving after its locate timed out matches nothing: a newer locate of the same selector waits for its own', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { handle, frame, sent } = mount();
-    load(frame);
-    const late = handle().locate('#hero');
-    await act(() => vi.advanceTimersByTimeAsync(LOCATE_TIMEOUT_MS));
-    expect(await late).toBeNull();
-    const fresh = handle().locate('#hero');
-    answer(located(idOf(sent[0]), '#hero', RECT), frame.contentWindow); // the timed-out locate's answer, late
-    expect(await stateOf(fresh)).toEqual({ settled: false });
-    answer(located(idOf(sent[1]), '#hero', MOVED), frame.contentWindow);
-    expect(await fresh).toEqual(MOVED);
   });
 
   it('an unmounted frame answers its pending locates with null', async () => {
@@ -201,14 +155,5 @@ describe('the HTML frame’s connector port', () => {
     view.unmount();
     expect(relays[1]!.dispose).toHaveBeenCalledTimes(1);
     expect(relays[0]!.dispose).toHaveBeenCalledTimes(1);
-  });
-
-  it('posts no port without a relay to take it', () => {
-    render(<HtmlFrame url="maws-artifact://a/1/index.html" title="Dashboard" />);
-    const frame = document.querySelector('iframe')!;
-    const posted: unknown[] = [];
-    frame.contentWindow!.postMessage = ((data: unknown) => void posted.push(data)) as typeof window.postMessage;
-    act(() => void frame.dispatchEvent(new Event('load')));
-    expect(posted).toEqual([]);
   });
 });

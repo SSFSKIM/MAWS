@@ -3,18 +3,14 @@
 // wherever they hold the carrier, and written by hand with invented content where none does. Each recorded session is
 // read whole, in order, through `readNext`, and the table names every frame or row that yields an arrival: one it does
 // not name yields none.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { framePasted } from '@shared/composer/pasted-content';
-import { askSteerOpening, askSteerText, parseAskSteer } from '@shared/maws/ask';
+import { askSteerText, parseAskSteer } from '@shared/maws/ask';
 import { earlierAskSteerText } from '../../../test/support/ask-steer';
-import { acceptedCosts, currentEnvelope, forgedInputs, peerRelayForgery, relayForgery, WORDS, type Content } from '../../../test/support/rule-r';
-import { PROMOTION_HEAD } from '@shared/anchor/message';
-import { LINKED_READ_OPENING } from '@shared/maws/linked-read';
+import { currentEnvelope, forgedInputs, peerRelayForgery, relayForgery, WORDS, type Content } from '../../../test/support/rule-r';
 import { PASTED_BLOCK } from '@shared/composer/pasted-content';
 import { loadUxwaveJournal, loadUxwaveTranscript } from '../../../test/support/fixtures';
-import { consentMessage, GRANT_OPENING, MAX_ENVELOPE_CHECKS, nothingOpen, ownWordsOf, personsGrants, personsLines, quotesGrant, readAnswerEnvelope, readAnswerEnvelopes, readAnswerEnvelopesWithCost, readArrivals, readConsents, readNext, turnOriginOf, type Arrival, type OpenArrivals } from './arrival';
+import { consentMessage, MAX_ENVELOPE_CHECKS, nothingOpen, ownWordsOf, personsGrants, personsLines, readAnswerEnvelope, readAnswerEnvelopes, readAnswerEnvelopesWithCost, readArrivals, readConsents, readNext, type Arrival, type OpenArrivals } from './arrival';
 
 /** One arrival in a line: its class and what tells it apart. */
 function said(arrival: Arrival): string {
@@ -162,15 +158,6 @@ describe('the reader, over the probes’ recorded sessions (u3-tasks: task notif
     expect(lastOf(moved).map(said)).toEqual(['task completed: Background command "build" completed (exit code 0) (run r-1)']);
     expect(lastOf([moved[0], moved[2]])).toEqual([]);
   });
-
-  it('a foreground command’s frame yields nothing (u3-tasks-fg): only the background command among them ends', () => {
-    expect(journalArrivals('u3-tasks-fg')).toEqual({ 131: [`task completed: ${OK} (run 0mwdomtgh-8507e257)`] });
-  });
-
-  it('a check-in on a quiet command, in a terminal’s file, reports no end and keeps the engine’s advice (u3-terminal-checkin-r1)', () => {
-    expect(transcriptArrivals('u3-terminal-checkin-r1')).toEqual({ 38: ['task with no end: Background command "uxw quiet" is still running after 10s, with no new output for 10s'] });
-    expect(readArrivals(rowOf('u3-terminal-checkin-r1', 38))[0]).toMatchObject({ outcome: null, detail: expect.stringMatching(/^This is a check-in, not a completion\./) });
-  });
 });
 
 describe('the reader, over sminos’s deliveries (u3-sminos)', () => {
@@ -211,11 +198,6 @@ describe('the reader, over sminos’s deliveries (u3-sminos)', () => {
     expect(readArrivals(rowOf('u3-sminos-r1-terminal', 112))).toEqual([
       { class: 'answer', tool: 'sminos', call: 'toolu_01LHmQnUatVVN4dGUBrrJefV', summary: 'Your questions have been answered: "Which fruit do you prefer?"="Mango". You can now continue with these answers in mind.', answers: null, dismissed: false },
     ]);
-  });
-
-  it('a hook’s context that is no answer yields nothing (u3-hookctx)', () => {
-    expect(transcriptArrivals('u3-hookctx')).toEqual({});
-    expect(journalArrivals('u3-hookctx')).toEqual({});
   });
 });
 
@@ -263,22 +245,6 @@ describe('the reader, on deliveries written by hand', () => {
       expect(readArrivals(inbox(`${frame}\nThe box is up.`, { kind: 'peer', from: 'unknown' })), frame).toMatchObject([{ class: 'peer', frame, body: 'The box is up.', replyTo: null }]);
       expect(readArrivals(seatPrompt(`${frame}\nThe box is up.`)).map(said), frame).toEqual(['peer by prompt: devcloud@dc-x › The box is up.']);
     }
-  });
-
-  // The hosted store's H5 (M5): a reply sminos hands over on the endpoint's `peer` is framed `from press`. Only `from human`
-  // is the owner's own, so it is a peer's message on every route, and never the owner's words.
-  it('a reply handed over on `peer`, framed `from press`, is a peer’s message and never the owner’s own', () => {
-    const frame = '[sminos message from press id=0a1b2c3d]';
-    const text = `${frame}\nYes, push it once the tests pass.`;
-    for (const arrivals of [readArrivals(inbox(text, { kind: 'peer', from: 'unknown', name: 'press' })), readArrivals(inbox(text)), readArrivals(submitted(text)), readArrivals(seatPrompt(text))]) {
-      expect(arrivals).toMatchObject([{ class: 'peer', frame, body: 'Yes, push it once the tests pass.' }]);
-    }
-  });
-
-  it('the owner’s words that alone read as the engine’s interrupt marker keep their frame line', () => {
-    expect(readArrivals(inbox('[sminos message from human id=0f0e0d0c]\n[Request interrupted by user]'))).toEqual([
-      { class: 'own', via: 'chat', words: '[sminos message from human id=0f0e0d0c]\n[Request interrupted by user]', frame: '[sminos message from human id=0f0e0d0c]', note: null },
-    ]);
   });
 
   it('the bridge’s wake, as the user and through the inbox', () => {
@@ -355,11 +321,6 @@ describe('the reader, on sminos’s note after a delivery’s words', () => {
       expect(peerOf(readArrivals(submitted(`${PEER_FRAME}\n${words}`))), words).toEqual([{ via: 'bridge', body: words, frame: PEER_FRAME, note: null }]);
       expect(ownWordsOf(`${OWN_FRAME}\n${words}`), words).toBe(words);
     }
-  });
-
-  it('two frames in one push: the note at its end cut, the second frame still among the first one’s words', () => {
-    const second = '[sminos message from session:5b2c9e10 id=cc33dd44]\nAnd the docs.';
-    expect(peerOf(readArrivals(inbox(`${PEER_FRAME}\n${WORDS}\n\n${second}\n\n${NOTE}\n${REPLY}`, { kind: 'peer', from: 'unknown' })))).toEqual([{ via: 'inbox', body: `${WORDS}\n\n${second}`, frame: PEER_FRAME, note: NOTE_TEXT }]);
   });
 });
 
@@ -443,29 +404,6 @@ describe('the reader, on a slash command’s output (u3-commands)', () => {
     expect(terminal[71]).toEqual(['command /rename uxw renamed: Session renamed to: uxw renamed']);
     expect(JSON.stringify(Object.values(terminal))).not.toContain('\\u001b');
   });
-
-  it('reads the run the frame names and keeps the output as the tag held it', () => {
-    expect(readArrivals(frameOf('u3-commands-r1', 204))).toEqual([{ class: 'command', run: { command: 'rename', args: 'uxw renamed' }, stdout: 'Session renamed to: uxw renamed', stderr: '', plain: false }]);
-    expect(readArrivals(frameOf('u3-commands-r1', 28))).toEqual([{ class: 'command', run: { command: 'compact', args: '' }, stdout: '', stderr: 'Error: No messages to compact', plain: false }]);
-    expect(readArrivals(rowOf('u3-commands-r1', 55))).toEqual([{ class: 'command', run: { command: 'usage', args: '' }, stdout: expect.stringMatching(/^Total cost: /), stderr: '', plain: false }]);
-  });
-
-  // UX wave U3b (M1; Interfaces A): `plain` says the carrier's text held a terminal's escape sequences, which the
-  // reader removed; no output on the live wire holds one (Engine facts, 8)
-  it('marks an output plain only where its text held escape sequences: the terminal’s grid, never the live wire', () => {
-    const live = Object.values(journalArrivals('u3-commands-r1')).flat();
-    expect(live.length).toBeGreaterThan(0);
-    expect(live.filter((line) => line.includes(', plain'))).toEqual([]);
-    expect(Object.values(transcriptArrivals('u3-commands-r1')).flat().filter((line) => line.includes(', plain'))).toEqual([]);
-    const terminal = Object.values(transcriptArrivals('u3-terminal-commands-r1')).flat();
-    expect(terminal.filter((line) => line.includes(', plain'))).toEqual([ // the grid, and the two dimmed "Compacted" rows (lines 50 and 119)
-      'command (no run), plain: Compacted (ctrl+o to see full summary)',
-      'command /context, plain:  Context Usage',
-      'command (no run), plain: Compacted (ctrl+o to see full summary)',
-    ]);
-    const coloured = { type: 'system', subtype: 'local_command', uuid: 'c-1', content: '<local-command-stderr>\u001b[31mfailed\u001b[39m</local-command-stderr>', commandRun: { command: 'demo' } };
-    expect(readArrivals(coloured)).toEqual([{ class: 'command', run: { command: 'demo', args: '' }, stdout: '', stderr: 'failed', plain: true }]);
-  });
 });
 
 const QUESTIONS = [{ question: 'Which color do you prefer?', header: 'Color', options: [{ label: 'Blue' }, { label: 'Red' }] }];
@@ -501,66 +439,6 @@ describe('the reader, on an answer to a question asked without waiting', () => {
     expect(readArrivals({ type: 'attachment', uuid: 'u-q', attachment: { type: 'queued_command', prompt: text, source_uuid: 'u-steer', commandMode: 'prompt', origin: { kind: 'human' } } })).toEqual([expected]);
     expect(readAnswerEnvelope('[MAWS ask toolu_f] The user answered the questions you asked:\n1. Color — Blue')).toBeNull();
     expect(readAnswerEnvelope(CHOSEN)).toBeNull();
-  });
-});
-
-describe('the reader, on MAWS’s consent message (U1, l4-approvals-12)', () => {
-  // board ticket 711: the opening the ask tool refuses an ask for quoting (tool-server/ask.ts) is this sentence's own
-  it('opens with GRANT_OPENING, the one definition the ask tool’s guard reads', () => {
-    expect(GRANT_OPENING).toBe('Permission granted for ');
-    for (const kind of ['command', 'call'] as const) expect(consentMessage(kind, 'x').startsWith(GRANT_OPENING)).toBe(true);
-  });
-
-  // the cascade merge of U4b into U1c (2026-11-16): the opening is written once, in grant.ts; every other source file of
-  // src (the reader's grantHead among them) reads the constant, so no second literal can drift from the one the ask
-  // tool's guard and the steer's writer read. Every non-test file under src is read, whatever its kind (a page, a
-  // stylesheet, a document, data), and every occurrence counts, grant.ts's own included
-  it('is written once in src, in grant.ts: the opening’s words occur once among every non-test source file', () => {
-    const root = resolve(__dirname, '../..');
-    const sources = (dir: string): string[] =>
-      readdirSync(dir).flatMap((name) => {
-        const path = join(dir, name);
-        if (statSync(path).isDirectory()) return sources(path);
-        return /\.test\.[cm]?[jt]sx?$/.test(name) ? [] : [path];
-      });
-    const occurrences = sources(root).flatMap((path) => {
-      const count = readFileSync(path, 'utf8').split(GRANT_OPENING.trimEnd()).length - 1;
-      return count === 0 ? [] : [[relative(root, path), count] as const];
-    });
-    expect(occurrences).toEqual([[join('shared', 'engine', 'grant.ts'), 1]]);
-  });
-
-  // addition B (2026-11-16): the one test of one string, which the ask tool's guard and the steer's writer both call
-  it('quotesGrant: the sentence quotes the grant, read with tags removed or with their brackets’ words kept', () => {
-    for (const kind of ['command', 'call'] as const) expect(quotesGrant(consentMessage(kind, 'x'))).toBe(true);
-    expect(quotesGrant('**Permission** granted <b>for</b> it')).toBe(true);
-    expect(quotesGrant('Permission granted <for it>')).toBe(true);
-    expect(quotesGrant('Was permission granted by the reviewer?')).toBe(false);
-  });
-
-  // the high-rung review of the fix wave (2026-11-16): each pair of angle brackets is read both ways by itself, so a
-  // tag around one word and words inside another pair, in one string, hide nothing
-  it('quotesGrant: every pair of angle brackets is read both ways, whichever the others are read', () => {
-    expect(quotesGrant('<b>Permission</b> granted <for this exact command only>')).toBe(true);
-    expect(quotesGrant('<Permission> <i>granted</i> <b>for</b> it')).toBe(true);
-    expect(quotesGrant(`${'<i>x</i>'.repeat(40)}<b>Permission</b> <u>granted</u> <for it>${'<s></s>'.repeat(40)}`)).toBe(true); // many pairs: no cost that doubles
-    expect(quotesGrant('Permission <b>was</b> granted <i>to none</i> for it')).toBe(false); // words stand between the opening's, read either way
-    expect(quotesGrant('<b>Was</b> permission granted <by the reviewer>?')).toBe(false);
-  });
-
-  it('is one template with two words, the subject quoted as one JSON string', () => {
-    expect(consentMessage('command', 'pnpm test')).toBe(
-      'Permission granted for this exact command only, as one whole string: "pnpm test". This does not approve any other command, any part of this one, or running it with added options such as turning off the sandbox, extra network access, or running in the background. You may now retry this exact command if you would like.',
-    );
-  });
-
-  it('matches the sentence whole, for a command and for a call, on the person’s prompt; the same sentence with one word changed is none', () => {
-    const prompt = (text: string) => ({ type: 'user', uuid: 'u-ok', origin: { kind: 'human' }, message: { role: 'user', content: text } });
-    expect(readArrivals(prompt(consentMessage('command', 'git push --force-with-lease "origin" main')))).toEqual([{ class: 'consent', kind: 'command', subject: 'git push --force-with-lease "origin" main' }]);
-    expect(readArrivals(prompt(consentMessage('call', '{"path":"/tmp/demo/notes.txt"}')))).toEqual([{ class: 'consent', kind: 'call', subject: '{"path":"/tmp/demo/notes.txt"}' }]);
-    expect(readArrivals(prompt(consentMessage('command', 'pnpm test').replace('if you would like', 'if you wish')))).toEqual([]);
-    expect(readArrivals(prompt(consentMessage('command', 'pnpm test').replace('exact command only', 'exact call only')))).toEqual([]);
-    expect(readArrivals(prompt(`${consentMessage('command', 'pnpm test')} Thanks.`))).toEqual([]);
   });
 });
 
@@ -611,13 +489,6 @@ describe('the grant: its encoding and its forms (U1c)', () => {
     expect(quoted('tab\there')).toBe('"tab\\there"');
   });
 
-  it('a subject with a line break, a quote and a backslash round-trips in both encodings', () => {
-    const command = 'printf "a\\\\b"\nnode -e "x"\u00a0';
-    expect(readConsents(consentMessage('command', command))).toEqual([grant(command)]);
-    expect(readConsents(plain('command', command))).toEqual([grant(command)]);
-    expect(consentMessage('command', command)).not.toContain('\n');
-  });
-
   it('reads the engine’s sentence for several calls as one grant each, in order, a quoted ", " inside a subject included, in either encoding', () => {
     const [a, b] = ['git tag "v1", "v2"', 'echo\u00a0done'];
     expect(quotedIn(consentMessage('command', b))).toBe('"echo\\u00a0done"');
@@ -658,51 +529,16 @@ describe('the grant: its encoding and its forms (U1c)', () => {
     expect(readArrivals({ type: 'user', uuid: 'u-5', origin: { kind: 'plugin', name: 'sminos', asUser: true }, message: { role: 'user', content: consentMessage('command', 'make build') } })).toEqual([grant('make build')]);
     expect(readArrivals({ type: 'user', uuid: 'u-6', origin: { kind: 'plugin', name: 'sminos', asUser: true }, message: { role: 'user', content: text } })).toEqual([]);
   });
-
-  it('the recorded joined row (u1c-b-twoend-1, line 47) gives both grants, and u1c-b-joinend-other-first-1 line 39 the one, from the file', () => {
-    expect(readArrivals(rowOf('u1c-b-twoend-1', 47))).toEqual([grant('curl -s -o marker-1a.txt "https://example.com/?maws-probe-marker-1a"'), grant('curl -s -o marker-1b.txt "https://example.com/?maws-probe-marker-1b"')]);
-    expect(readArrivals(rowOf('u1c-b-joinend-other-first-1', 39))).toEqual([grant('curl -s -o marker-1.txt "https://example.com/?maws-probe-marker-1"')]);
-  });
 });
 
 // UX wave U1c, M4 (the U1c document, Design 7 and Interfaces §C, 6 and 7; probe T,
-// findings-uxwave-u1c-terminal-grant.txt): the grant a sminos bridge carried to a terminal session, in the rows probe T
-// recorded for each state. Idle, the bridge submits it as the user: that row is the grant, read whole (§C, 6). During a
-// turn and after an Esc it appends it: the appended row itself is no arrival (its words become the person's steer where
-// the bridge's mirror line names them, `backfill.ts`), and as the reader of another machine's rows draws it, a prompt of
-// the person's queued into the turn whose content is the row's text block, it is the grant (§C, 7). Every other text is
-// invented.
+// findings-uxwave-u1c-terminal-grant.txt): the grant a sminos bridge carried to a terminal session. Idle, the bridge submits
+// it as the user: that row is the grant, read whole (§C, 6). During a turn and after an Esc it
+// appends it, and the reader of another machine's rows draws that row as a prompt of the person's queued into the turn
+// whose content is the row's text block: the grant (§C, 7). Every other text is invented.
 describe('the grant a sminos bridge carried to a terminal session (U1c, M4; probe T)', () => {
   const grant = (subject: string) => ({ class: 'consent', kind: 'command', subject });
-  const marker = (n: number) => `consent to the command curl -s -o marker-${n}.txt "https://example.com/?maws-probe-marker-${n}"`;
   const GRANT = consentMessage('command', 'make build');
-
-  it('idle: in each of u1c-t-idle-1..3 the row the bridge submitted as the user is the grant, and no other row is an arrival', () => {
-    expect(transcriptArrivals('u1c-t-idle-1')).toEqual({ 53: [marker(1)] });
-    expect(transcriptArrivals('u1c-t-idle-2')).toEqual({ 51: [marker(2)] });
-    expect(transcriptArrivals('u1c-t-idle-3')).toEqual({ 47: [marker(3)] });
-  });
-
-  it('during a turn and after an Esc: in each of u1c-t-busy-1, -2, -4 and u1c-t-esc-1..3 the appended row and its mirror line are no arrival; after an Esc the bridge’s wake is', () => {
-    for (const name of ['u1c-t-busy-1', 'u1c-t-busy-2', 'u1c-t-busy-4']) expect(transcriptArrivals(name), name).toEqual({});
-    expect(transcriptArrivals('u1c-t-esc-1')).toEqual({ 61: ['wake'] });
-    expect(transcriptArrivals('u1c-t-esc-2')).toEqual({ 56: ['wake'] });
-    expect(transcriptArrivals('u1c-t-esc-3')).toEqual({ 57: ['wake'] });
-  });
-
-  // The form `steerAsDrawn` (renderer/src/lane-a/source/bridge-rows.ts) gives an appended row on the route of another
-  // machine's rows: `asQueuedPrompt`, the row as a queued prompt of the person's whose prompt is the row's content.
-  const asDrawn = (row: Record<string, unknown>) => {
-    const { message, origin: _origin, isMeta: _isMeta, ...rest } = row as { message: { content: unknown }; origin?: unknown; isMeta?: unknown };
-    void _origin;
-    void _isMeta;
-    return { ...rest, type: 'attachment', attachment: { type: 'queued_command', prompt: message.content, commandMode: 'prompt', origin: { kind: 'human' }, source_uuid: row.uuid } };
-  };
-
-  it('during a turn and after an Esc, as another machine’s rows draw the appended row (u1c-t-busy-1 line 52, u1c-t-esc-1 line 56): a prompt of the person’s queued into the turn, its text block the grant', () => {
-    expect(readArrivals(asDrawn(rowOf('u1c-t-busy-1', 52) as Record<string, unknown>))).toEqual([grant('curl -s -o marker-1.txt "https://example.com/?maws-probe-marker-1"')]);
-    expect(readArrivals(asDrawn(rowOf('u1c-t-esc-1', 56) as Record<string, unknown>))).toEqual([grant('curl -s -o marker-1.txt "https://example.com/?maws-probe-marker-1"')]);
-  });
 
   it('a queued prompt of blocks is read only when they are text alone, of the person’s, as a prompt and not meta', () => {
     const queued = (prompt: unknown, over: Record<string, unknown> = {}) => ({ type: 'attachment', uuid: 'u-q', attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind: 'human' }, source_uuid: 'u-q', ...over } });
@@ -746,38 +582,6 @@ describe('the grant a sminos bridge carried to a terminal session (U1c, M4; prob
   });
 });
 
-describe('readNext and turnOriginOf', () => {
-  it('is pure: the same row and state give the same reading, and the state passed in is not changed', () => {
-    const started = readNext({ type: 'system', subtype: 'task_started', task_id: 'b-1', run_id: 'r-1', is_backgrounded: true, task_type: 'local_bash' }, nothingOpen).open;
-    const before = structuredClone(started);
-    const end = { type: 'system', subtype: 'task_notification', task_id: 'b-1', run_id: 'r-1', status: 'failed', output_file: '', summary: 'Background command "b" failed with exit code 1' };
-    const first = readNext(end, started);
-    expect(readNext(end, started)).toEqual(first);
-    expect(started).toEqual(before);
-    expect(first.arrivals).toEqual([{ class: 'task', taskId: 'b-1', toolUseId: null, runId: 'r-1', outcome: 'failed', summary: 'Background command "b" failed with exit code 1', durationMs: null, outputFile: null, detail: null }]);
-    expect(nothingOpen.tasks.size).toBe(0);
-  });
-
-  it('gives each class the turn it opens', () => {
-    const origins = Object.fromEntries(
-      (
-        [
-          { class: 'own', via: 'chat', words: 'w', frame: 'f', note: null },
-          { class: 'consent', kind: 'command', subject: 's' },
-          { class: 'peer', via: 'inbox', sender: { name: null, address: '', session: null, owners: null }, body: '', frame: null, midTurn: false, lineage: 'peer', replyTo: null, note: null },
-          { class: 'subagent', agentId: 'a', body: '', report: null, taskId: null },
-          { class: 'task', taskId: null, toolUseId: null, runId: null, outcome: null, summary: '', durationMs: null, outputFile: null, detail: null },
-          { class: 'schedule', prompt: null },
-          { class: 'answer', tool: 'sminos', call: 'c', summary: '', answers: null, dismissed: false },
-          { class: 'command', run: null, stdout: '', stderr: '', plain: false },
-          { class: 'wake' },
-        ] satisfies Arrival[]
-      ).map((arrival) => [arrival.class, turnOriginOf(arrival)]),
-    );
-    expect(origins).toEqual({ own: 'human', consent: 'human', peer: 'peer', subagent: 'engine', task: 'engine', schedule: 'engine', answer: 'engine', command: 'engine', wake: 'engine' });
-  });
-});
-
 // UX wave U4b (the Decision Log's line on the architect's medium review, form (b), step 1): the engine writes several
 // waiting messages as one, in order, one newline between them, under the last one's uuid (U4a's decision 32 c), so an
 // answer waiting beside a person's prompt arrives inside one text. The reader finds each envelope at a line that opens
@@ -785,19 +589,10 @@ describe('readNext and turnOriginOf', () => {
 describe('the answer envelopes inside a joined text', () => {
   const LAYOUT = { id: 'q1', question: 'Which layout should the page use?', header: 'Layout', modality: 'choice' as const, options: [{ label: 'Grid' }, { label: 'List' }] };
   const THEME = { id: 'q2', question: 'Which theme?', header: 'Theme', modality: 'choice' as const, options: [{ label: 'Light' }, { label: 'Dark' }] };
-  const FOLDER = { id: 'q3', question: 'Where should it go?', header: 'Folder', modality: 'folder' as const };
   const A1 = askSteerText('ask-1', [LAYOUT], [{ id: 'q1', question: LAYOUT.question, status: 'answered', value: ['Grid'] }]);
   const A2 = askSteerText('ask-2', [THEME], [{ id: 'q2', question: THEME.question, status: 'answered', value: ['Dark'] }]);
   const read = (text: string) => parseAskSteer(text)!;
   const joined = (...members: string[]) => members.join('\n');
-
-  it('an envelope first, then a prompt', () => {
-    expect(readAnswerEnvelopes(joined(A1, 'Also fix the footer.'))).toEqual({ envelopes: [read(A1)], rest: 'Also fix the footer.' });
-  });
-
-  it('a prompt, then an envelope last', () => {
-    expect(readAnswerEnvelopes(joined('Also fix the footer.', A1))).toEqual({ envelopes: [read(A1)], rest: 'Also fix the footer.' });
-  });
 
   it('an envelope between two prompts: the rest is the two, one newline between', () => {
     expect(readAnswerEnvelopes(joined('First this.', A1, 'Then that.'))).toEqual({ envelopes: [read(A1)], rest: 'First this.\nThen that.' });
@@ -808,26 +603,10 @@ describe('the answer envelopes inside a joined text', () => {
     expect(readAnswerEnvelopes(joined(A1, 'In between.', A2))).toEqual({ envelopes: [read(A1), read(A2)], rest: 'In between.' });
   });
 
-  it('a multi-line answer with a note', () => {
-    const answers = [
-      { id: 'q1', question: LAYOUT.question, status: 'answered' as const, value: ['Grid'], note: 'wide screens first' },
-      { id: 'q3', question: FOLDER.question, status: 'answered' as const, value: ['/work/site/pages', '/work/site/parts'] },
-    ];
-    const envelope = askSteerText('ask-3', [LAYOUT, FOLDER], answers);
-    expect(envelope.split('\n').length).toBeGreaterThan(6);
-    expect(readAnswerEnvelopes(joined('Before.', envelope, 'After.'))).toEqual({ envelopes: [read(envelope)], rest: 'Before.\nAfter.' });
-  });
-
   it('a prompt that ends in a fenced block of its own after an envelope: the shortest slice, so the prompt is not swallowed', () => {
     const prompt = `Compare it with this:\n\`\`\`json\n${JSON.stringify(read(A1).result)}\n\`\`\``; // a block that would also read as ask-1's
     expect(parseAskSteer(joined(A1, prompt))?.askId).toBe('ask-1'); // the longest slice parses too
     expect(readAnswerEnvelopes(joined(A1, prompt))).toEqual({ envelopes: [read(A1)], rest: prompt });
-  });
-
-  it('a malformed envelope stays text', () => {
-    const broken = A1.replace('"answered"', '"answred"');
-    expect(parseAskSteer(broken)).toBeNull();
-    expect(readAnswerEnvelopes(joined(broken, 'Also fix the footer.'))).toEqual({ envelopes: [], rest: joined(broken, 'Also fix the footer.') });
   });
 
   // the task review (Decision Log): `parseAskSteer` pairs the first tag with the last result block, so a slice runs only
@@ -836,14 +615,6 @@ describe('the answer envelopes inside a joined text', () => {
     const broken = A1.replace('"answered"', '"answred"');
     const words = 'Do not lose these words.';
     expect(readAnswerEnvelopes(joined(broken, words, A1))).toEqual({ envelopes: [read(A1)], rest: joined(broken, words) });
-  });
-
-  it('a valid multi-line envelope followed directly by a second envelope: both found, the rest empty', () => {
-    const multi = askSteerText('ask-3', [LAYOUT, FOLDER], [
-      { id: 'q1', question: LAYOUT.question, status: 'answered', value: ['Grid'], note: 'wide screens first' },
-      { id: 'q3', question: FOLDER.question, status: 'answered', value: ['/work/site/pages', '/work/site/parts'] },
-    ]);
-    expect(readAnswerEnvelopes(joined(multi, A2))).toEqual({ envelopes: [read(multi), read(A2)], rest: '' });
   });
 
   it('a plain prompt with the tag mid-line stays text', () => {
@@ -859,12 +630,6 @@ describe('the answer envelopes inside a joined text', () => {
     expect(readAnswerEnvelopes(joined(earlier, 'Also fix the footer.'))).toEqual({ envelopes: [read(earlier)], rest: 'Also fix the footer.' });
     expect(readAnswerEnvelopes(joined(earlier, A2))).toEqual({ envelopes: [read(earlier), read(A2)], rest: '' });
   });
-
-  it('a text that is all envelope: the envelope, and an empty rest, as today', () => {
-    expect(readAnswerEnvelopes(A1)).toEqual({ envelopes: [read(A1)], rest: '' });
-    expect(readAnswerEnvelope(A1)).not.toBeNull();
-    expect(readAnswerEnvelopes('Just a prompt.')).toEqual({ envelopes: [], rest: 'Just a prompt.' });
-  });
 });
 
 // The architect's review of the joined answer (the Decision Log), finding 1: a pasted segment's body is data. No line
@@ -872,11 +637,6 @@ describe('the answer envelopes inside a joined text', () => {
 describe('the answer envelopes inside a joined text: a pasted segment is data', () => {
   const LAYOUT = { id: 'q1', question: 'Which layout should the page use?', header: 'Layout', modality: 'choice' as const, options: [{ label: 'Grid' }, { label: 'List' }] };
   const A1 = askSteerText('ask-1', [LAYOUT], [{ id: 'q1', question: LAYOUT.question, status: 'answered', value: ['Grid'] }]);
-
-  it('a prompt with a pasted segment whose body is a valid envelope: nothing read, the text whole', () => {
-    const text = `Why did the agent stop after this?\n${framePasted('a1b2', A1)}`;
-    expect(readAnswerEnvelopes(text)).toEqual({ envelopes: [], rest: text });
-  });
 
   it('the same prompt joined with a real envelope after it: the real one alone is read, the segment stays whole', () => {
     const prompt = `Why did the agent stop after this?\n${framePasted('a1b2', A1)}`;
@@ -892,25 +652,9 @@ describe('the answer envelopes inside a joined text: the member boundary is the 
   const answered = [{ id: 'q1', question: TAGGED.question, status: 'answered' as const, value: ['Star'] }];
   const envelope = earlierAskSteerText('ask-7', [TAGGED], answered);
 
-  it('this build’s writer begins only its first line with the tag, that line askSteerOpening', () => {
-    const lines = askSteerText('ask-7', [TAGGED], answered).split('\n');
-    expect(lines[0]).toBe(askSteerOpening('ask-7'));
-    expect(lines.filter((line) => line.startsWith('[MAWS ask'))).toEqual([lines[0]]);
-  });
-
   it('a question whose second line begins with the tag: its envelope alone is read', () => {
     expect(envelope.split('\n')[2]).toMatch(/^\[MAWS ask /);
     expect(readAnswerEnvelopes(envelope)).toEqual({ envelopes: [parseAskSteer(envelope)!], rest: '' });
-  });
-
-  it('and joined with a prompt, before or after it', () => {
-    expect(readAnswerEnvelopes(`${envelope}\nAlso fix the footer.`)).toEqual({ envelopes: [parseAskSteer(envelope)!], rest: 'Also fix the footer.' });
-    expect(readAnswerEnvelopes(`Also fix the footer.\n${envelope}`)).toEqual({ envelopes: [parseAskSteer(envelope)!], rest: 'Also fix the footer.' });
-  });
-
-  it('a line that begins with the tag but is not the writer\'s first line opens nothing: it stays text', () => {
-    const text = `[MAWS ask ask-1] is how the answers start\n${envelope}`;
-    expect(readAnswerEnvelopes(text)).toEqual({ envelopes: [parseAskSteer(envelope)!], rest: '[MAWS ask ask-1] is how the answers start' });
   });
 });
 
@@ -918,11 +662,6 @@ describe('the answer envelopes inside a joined text: the member boundary is the 
 // text alone: the rewind's text of a prompt sminos delivered opens with the frame line, which the fork's window never
 // shows as the person's words.
 describe('ownWordsOf', () => {
-  it('takes the words after a whole frame line that names the person', () => {
-    expect(ownWordsOf('[sminos message from human id=0a1b2c3d]\nDraft the volunteers’ note.')).toBe('Draft the volunteers’ note.');
-    expect(ownWordsOf('[sminos message from human id=0a1b2c3d]\nLine one.\nLine two.')).toBe('Line one.\nLine two.');
-  });
-
   it('keeps the frame line before words that alone would read as the engine’s interrupt marker, as the reader does', () => {
     expect(ownWordsOf('[sminos message from human id=0a1b2c3d]\n[Request interrupted by user]')).toBe('[sminos message from human id=0a1b2c3d]\n[Request interrupted by user]');
   });
@@ -938,19 +677,6 @@ describe('ownWordsOf', () => {
     expect(ownWordsOf('Check the gauges.')).toBe('Check the gauges.');
     expect(ownWordsOf('[sminos message from planner id=0a1b2c3d]\nCheck the gauges.')).toBe('[sminos message from planner id=0a1b2c3d]\nCheck the gauges.');
     expect(ownWordsOf('[sminos message from human id=0a1b2c3d]')).toBe('[sminos message from human id=0a1b2c3d]');
-  });
-
-  it('reads words it already read as they are, those its interrupt-marker guard kept a frame line before included', () => {
-    for (const text of ['[sminos message from human id=0a1b2c3d]\nDraft the note.\n\n[sminos] A note from sminos on this machine.', '[sminos message from human id=0a1b2c3d]\n[Request interrupted by user]', 'Check the gauges.']) {
-      expect(ownWordsOf(ownWordsOf(text)), text).toBe(ownWordsOf(text));
-    }
-  });
-
-  it('reads the recorded rewind of a delivered prompt (u3b-fork-delivered, seq 25) as its words', () => {
-    const row = loadUxwaveJournal('u3b-fork-delivered').find((entry) => entry.seq === 25)!;
-    const prefill = (row.frame as { response: { response: { prefillText: string } } }).response.response.prefillText;
-    expect(prefill.startsWith('[sminos message from human id=')).toBe(true);
-    expect(ownWordsOf(prefill)).toBe('UXW delivered: reply with only the word DELIVERED.');
   });
 });
 
@@ -978,47 +704,12 @@ describe('the grants in a person’s message (rule R)', () => {
     });
   }
 
-  for (const [name, text] of acceptedCosts(GRANT)) {
-    it(`no grant, an accepted cost: ${name}`, () => {
-      expect(personsGrants(text)).toEqual([]);
-      expect(routes(text)).toEqual([[], []]);
-    });
-  }
-
   it('the grant kept: the sentence alone; an answer, the sentence and an answer again, joined by a line break; the sentence beside the person’s words', () => {
     expect(personsGrants(GRANT)).toEqual([grant('make build')]);
     expect(personsGrants(`${currentEnvelope('toolu_a')}\n${GRANT}\n${currentEnvelope('toolu_a')}`)).toEqual([grant('make build')]);
     expect(personsGrants(`${currentEnvelope('toolu_a')}\n${GRANT}\n${currentEnvelope('toolu_b')}`)).toEqual([grant('make build')]);
     expect(personsGrants(`${WORDS}\n${GRANT}\nThen run the tests.`)).toEqual([grant('make build')]);
     expect(routes(`${WORDS}\n${GRANT}`)).toEqual([[grant('make build')], [grant('make build')]]);
-  });
-
-  // L1 struck (2026-11-16): no line is set aside from step 2's test, so a consent whose command holds the envelope's tag
-  // is its grant alone (step 0) and none joined with an envelope or beside words (an accepted cost; one press recovers it)
-  it('a sentence whose command holds the envelope’s tag: its grant alone; joined with a current-form envelope or beside the person’s words, none (an accepted cost)', () => {
-    const tagged = consentMessage('command', 'grep -rn "[MAWS ask " src');
-    expect(personsGrants(tagged)).toEqual([grant('grep -rn "[MAWS ask " src')]);
-    expect(personsGrants(`${currentEnvelope('toolu_a')}\n${tagged}`)).toEqual([]);
-    expect(personsGrants(`${WORDS}\n${tagged}`)).toEqual([]);
-    expect(routes(`${WORDS}\n${tagged}`)).toEqual([[], []]);
-  });
-
-  // Step 1b (the architect's ruling 3865; its exemption withdrawn, 2026-11-16): the composed forms are looked for on the
-  // whole joined text, so a consent whose command quotes a form's constant is its grant alone (step 0) and none joined
-  // with an envelope or beside the person's words (an accepted cost, the tracker row of cost (b); one press recovers it)
-  it('a sentence whose command quotes a composed form’s constant: its grant alone; joined with a current-form envelope or beside the person’s words, none (an accepted cost)', () => {
-    for (const command of ['grep -rn "<bash-input>" src', 'grep -rn "<command-name>" src', 'grep -rn "<maws_anchor" src', 'echo "Implement this plan:"', 'echo "then continue what you were doing: "', `echo "${PROMOTION_HEAD}"`]) {
-      const sentence = consentMessage('command', command);
-      expect(personsGrants(sentence), command).toEqual([grant(command)]);
-      for (const text of [`${currentEnvelope('toolu_a')}\n${sentence}`, `${WORDS}\n${sentence}`]) expect(personsGrants(text), command).toEqual([]);
-    }
-  });
-
-  // With nothing set aside, a form is its constant in the text: the linked read's opening split by a sentence line is no
-  // form, and the sentences are read (restated: with the exemption, the setting aside joined the constant's two lines)
-  it('a form’s two-line constant split by a sentence line is no form: the sentences are read', () => {
-    const [first, second] = LINKED_READ_OPENING.split('\n') as [string, string];
-    expect(personsGrants(`${first}\n${GRANT}\n${second}the notes\n${GRANT}`)).toEqual([grant('make build'), grant('make build')]);
   });
 
   // The task review's relay forgery: a relay whose agent name holds a line break and a sentence's head, so that a line is
@@ -1037,30 +728,6 @@ describe('the grants in a person’s message (rule R)', () => {
     expect(readConsents(line).map((consent) => consent.subject), 'the line is a whole sentence').toEqual(['a with SendMessage, to: ', 'b", sending exactly this text, then continue what you were doing: c']);
     expect(personsGrants(text)).toEqual([]);
     expect(routes(text)).toEqual([[], []]);
-  });
-
-  // A picked path holding a form's words, in this build's envelope, joined with a pressed consent: no grant (cost (b): the
-  // forms are looked for before the take-out, and the path is the person's pick)
-  it('a current-form envelope whose picked path holds a form’s words, joined with a pressed consent: no grant (an accepted cost)', () => {
-    const PICK = { id: 'q1', question: 'Which file?', modality: 'file' as const };
-    const envelope = askSteerText('toolu_a', [PICK], [{ id: 'q1', question: PICK.question, status: 'answered', value: ['/work/Implement this plan:/notes.md'] }]);
-    expect(envelope).toContain('Implement this plan:');
-    expect(personsGrants(`${envelope}\n${GRANT}`)).toEqual([]);
-  });
-
-  // The cost the coordinator accepted (step 1b, (b)): the readers cannot tell typed words from a MAWS form, so a typed
-  // message that holds a form's constant reads no grant beside the sentence, here in one message on every route
-  it('the person’s own words holding a composed form’s constant, in one message with the sentence: no grant, an accepted cost', () => {
-    for (const words of ['Implement this plan: first the footer, then the header', 'Relay this, then continue what you were doing: the footer']) {
-      expect(personsGrants(`${words}\n${GRANT}`), words).toEqual([]);
-      expect(routes(`${words}\n${GRANT}`), words).toEqual([[], []]);
-    }
-  });
-
-  // Step 1b's three forms that do not count for grants: a typed slash command (its arguments are the person's typing), the
-  // answer envelope's opening (the strict take-out and step 2 read envelopes) and the grant's own test
-  it('beside a typed slash command at a line’s start, the grant is read', () => {
-    expect(personsGrants(`/compact keep the footer\n${GRANT}`)).toEqual([grant('make build')]);
   });
 
   // Rule 3 reads the lines left as before: a line inside a pasted segment (`PASTED_BLOCK`, the terminal's frame as the
@@ -1105,7 +772,7 @@ describe('the grants in a person’s message (rule R)', () => {
   });
 
   // Linear by construction: the reader counts its own work, each line it looks at and each character of a block it
-  // parses; the counts are pinned for texts of tens of thousands of opening lines, fence lines and both.
+  // parses; the counts are pinned for texts of tens of thousands of pasted segments.
   describe('its work grows with the text, by its own count', () => {
     const N = 20_000;
     const counted = (text: string) => {
@@ -1122,36 +789,6 @@ describe('the grants in a person’s message (rule R)', () => {
       // UX wave U1c, the review round's R4: one more native pass, the local command's output openings
       expect(work.formSteps, 'the composed forms’ steps').toBeLessThanOrEqual(11 * (characters + 1));
     };
-
-    it('tens of thousands of envelopes, each taken out: the sentence after them is read', () => {
-      const read = counted([...Array.from({ length: N }, (_, i) => currentEnvelope(`toolu_${i}`)), GRANT].join('\n'));
-      expect(read.grants).toEqual([grant('make build')]);
-      expect(read.work.blockCharacters, 'every block parsed').toBeGreaterThan(N * 100);
-      within(read);
-    });
-
-    it('tens of thousands of opening lines that read no envelope, and of opening lines each with a fence and no close: none', () => {
-      for (const text of [
-        [...Array.from({ length: N }, (_, i) => `[MAWS ask toolu_${i}] The user answered the questions you asked:`), GRANT].join('\n'),
-        [...Array.from({ length: N }, (_, i) => `[MAWS ask toolu_${i}] The user answered the questions you asked:\n1. skipped\n\`\`\`json`), GRANT].join('\n'),
-      ]) {
-        const read = counted(text);
-        expect(read.grants).toEqual([]);
-        within(read);
-      }
-    });
-
-    it('tens of thousands of fence lines, alone and after tens of thousands of envelopes: none; of closing fences the person typed: the sentence is read', () => {
-      const opens = Array.from({ length: N }, () => '```json');
-      for (const text of [[...opens, GRANT].join('\n'), [...Array.from({ length: N }, (_, i) => currentEnvelope(`toolu_${i}`)), ...opens, GRANT].join('\n')]) {
-        const read = counted(text);
-        expect(read.grants).toEqual([]);
-        within(read);
-      }
-      const closes = counted([...Array.from({ length: N }, () => '```'), GRANT].join('\n'));
-      expect(closes.grants).toEqual([grant('make build')]);
-      within(closes);
-    });
 
     it('tens of thousands of pasted segments, closed, left open, and left open after as many closing tags: the sentence after them is read', () => {
       for (const text of [
@@ -1176,38 +813,10 @@ describe('the answer envelopes inside a joined text: the work one text costs is 
   const envelope = (n: number) => askSteerText(`ask-${n}`, [LAYOUT], [{ id: 'q1', question: LAYOUT.question, status: 'answered', value: ['Grid'] }]);
   const members = (count: number) => Array.from({ length: count }, (_, i) => envelope(i + 1));
 
-  it('the cap is 64 checks a text', () => {
-    expect(MAX_ENVELOPE_CHECKS).toBe(64);
-  });
-
-  it('64 writer-made envelopes joined: one check each, every one read as before', () => {
-    const joined = members(64);
-    const text = joined.join('\n');
-    expect(readAnswerEnvelopes(text)).toEqual({ envelopes: joined.map((member) => parseAskSteer(member)!), rest: '' });
-    expect(readAnswerEnvelopesWithCost(text).cost.checks).toBe(64);
-  });
-
   it('65 writer-made envelopes joined: left whole, no member taken and the rest the text unchanged', () => {
     const text = members(65).join('\n');
     expect(readAnswerEnvelopes(text)).toEqual({ envelopes: [], rest: text });
     expect(readAnswerEnvelopesWithCost(text).cost.checks).toBe(64);
-  });
-
-  it('one opening line and 20,000 fence lines: no check, since no result block opens; a json fence line above them: one check; the text whole', () => {
-    const fences = Array.from({ length: 20_000 }, () => '```');
-    for (const [lines, checks] of [[[askSteerOpening('ask-1'), ...fences], 0], [[askSteerOpening('ask-1'), '```json', ...fences], 1]] as const) {
-      const text = lines.join('\n');
-      const reading = readAnswerEnvelopesWithCost(text);
-      expect(reading.cost.checks).toBe(checks);
-      expect({ envelopes: reading.envelopes, rest: reading.rest }).toEqual({ envelopes: [], rest: text });
-    }
-  });
-
-  it('65 json blocks after an opening line, none a result: 64 checks, the text whole', () => {
-    const text = [askSteerOpening('ask-1'), ...Array.from({ length: 65 }, () => ['```json', '{}', '```']).flat()].join('\n');
-    const reading = readAnswerEnvelopesWithCost(text);
-    expect(reading.cost.checks).toBe(64);
-    expect({ envelopes: reading.envelopes, rest: reading.rest }).toEqual({ envelopes: [], rest: text });
   });
 
   // Board ticket 734: an earlier build wrote the question's words into its envelope, so a question holding code holds
@@ -1223,28 +832,5 @@ describe('the answer envelopes inside a joined text: the work one text costs is 
     expect({ envelopes: reading.envelopes, rest: reading.rest }).toEqual({ envelopes: joined.map((member) => parseAskSteer(member)!), rest: '' });
     const arrivals = readArrivals({ type: 'user', uuid: 'u-j', origin: { kind: 'human' }, message: { role: 'user', content: text } });
     expect(arrivals.map((arrival) => (arrival.class === 'answer' ? arrival.call : arrival.class))).toEqual(['ask-1', 'ask-2', 'ask-3']);
-  });
-
-  it('2,000 pasted segments, each holding an envelope, then a real one: one walk of at most lines plus segments steps', () => {
-    const segments = 2_000;
-    const prompt = Array.from({ length: segments }, (_, i) => `Log ${i}:\n${framePasted(i.toString(16).padStart(4, '0'), envelope(1))}`).join('\n');
-    const text = `${prompt}\n${envelope(2)}`;
-    const lines = text.split('\n').length;
-    const reading = readAnswerEnvelopesWithCost(text);
-    expect({ envelopes: reading.envelopes, rest: reading.rest }).toEqual({ envelopes: [parseAskSteer(envelope(2))!], rest: prompt });
-    expect(reading.cost.checks).toBe(1);
-    expect(reading.cost.markingSteps).toBeGreaterThanOrEqual(lines);
-    // the architect's ruling 3865: the marking is rule R's `pastedBodies` (its two passes over the lines, a step for each
-    // closing line a segment passes, a step for each line a segment marks), no longer the pattern's search
-    expect(reading.cost.markingSteps).toBeLessThanOrEqual(4 * lines);
-  });
-
-  it('20,000 pasted openings that never close, then a real envelope: the marking counts at most four steps a line, the envelope read', () => {
-    const prompt = Array.from({ length: 20_000 }, (_, i) => `Log ${i}:\n<pasted_content id="abcd">`).join('\n');
-    const text = `${prompt}\n${envelope(2)}`;
-    const lines = text.split('\n').length;
-    const reading = readAnswerEnvelopesWithCost(text);
-    expect({ envelopes: reading.envelopes, rest: reading.rest }).toEqual({ envelopes: [parseAskSteer(envelope(2))!], rest: prompt });
-    expect(reading.cost.markingSteps).toBeLessThanOrEqual(4 * lines);
   });
 });

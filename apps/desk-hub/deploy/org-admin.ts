@@ -73,7 +73,7 @@ export async function successor(head: OrgState, edit: (state: OrgState) => void)
  * The DX1 org key's retirement as a successor carries it (O14 M5a, Interfaces §E): `legacyRetired` at the successor's
  * own version and issue time. A successor keeps it as the head has it; `restoreLegacyKey` drops it (the retirement
  * undone, which the hub refuses once it has purged the wrapped copies). `deployment admin keys retire [--undo]` signs
- * these edits under its anchor; `OrgAdmin` here.
+ * these edits under its anchor.
  */
 export function retireLegacyKey(next: OrgState): void {
   next.legacyRetired = { version: next.version, at: next.issued };
@@ -254,16 +254,6 @@ export class OrgAdmin {
     const ended = delivered as { answer?: unknown; error?: unknown };
     if ('error' in ended) throw new Error(`${name}'s enrollment: ${describe(ended)}`);
     return { name, ref: posted.ref, pub: posted.pub };
-  }
-
-  /** The head's successor retiring the DX1 org key; nothing when the head retires it already. */
-  retireLegacy(): Promise<SignedOrgState | null> {
-    return this.amend('the legacy org key retired', (s) => (s.legacyRetired === undefined ? retireLegacyKey(s) : false));
-  }
-
-  /** The head's successor undoing that retirement; nothing when the head retires nothing. */
-  restoreLegacy(): Promise<SignedOrgState | null> {
-    return this.amend('the legacy org key back in use', (s) => (s.legacyRetired === undefined ? false : restoreLegacyKey(s)));
   }
 
   /** Takes `machine` out of the state, its key retired as of now; nothing when the head does not list it. */

@@ -139,12 +139,6 @@ export function coveredIn(doc: Doc, id: string): Record<string, string> {
 export const liveThreads = liveThreadIds;
 export const textOf = (doc: Doc, id: string): string => pmOf(doc, id).textContent;
 
-/** Every document converged: the same ProseMirror JSON for every tab. */
-export function converged(...docs: Doc[]): boolean {
-  const json = docs.map((doc) => JSON.stringify(listTabs(doc).map((tab) => ynodeToPmnode(body(doc, tab.id), schema).toJSON())));
-  return json.every((value) => value === json[0]);
-}
-
 /** A sequential id generator for tests (`n1`, `n2`, …). */
 export function sequence(prefix = 'n'): () => string {
   let n = 0;

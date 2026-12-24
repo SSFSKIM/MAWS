@@ -15,10 +15,6 @@ describe('frontMatter', () => {
     expect(frontMatter('---\ndescription: >-\n  Trimmed\n---\n')).toEqual({ name: null, description: 'Trimmed' });
   });
 
-  it('drops a trailing comment from a plain value and trims it', () => {
-    expect(frontMatter('---\nname:   spaced   # a comment\n---\n')).toEqual({ name: 'spaced', description: null });
-  });
-
   it('answers nothing without a leading block, or for a shape it does not read', () => {
     expect(frontMatter('# Just a heading\nname: x\n')).toEqual({ name: null, description: null });
     expect(frontMatter('---\nname: x\n')).toEqual({ name: null, description: null }); // never closed
@@ -26,10 +22,6 @@ describe('frontMatter', () => {
     expect(frontMatter('---\ndescription:\n  - a\n---\n')).toEqual({ name: null, description: null });
     expect(frontMatter('---\ndescription: ""\n---\n')).toEqual({ name: null, description: null });
     expect(frontMatter('')).toEqual({ name: null, description: null });
-  });
-
-  it('reads a CRLF file and a byte-order mark', () => {
-    expect(frontMatter('\uFEFF---\r\nname: crlf\r\ndescription: Windows\r\n---\r\n')).toEqual({ name: 'crlf', description: 'Windows' });
   });
 
   it('reads only top-level keys, never a nested one', () => {

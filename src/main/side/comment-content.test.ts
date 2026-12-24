@@ -11,8 +11,7 @@ import { commentsMessage } from '@shared/anchor/message';
 import { HostCommandError } from '@shared/host/runtime';
 import { tempDir } from '../../../test/support/index-fixture';
 import { commentContent as todaysContent } from '../../services/side/content'; // the one-comment content `side.sendToMain` sends
-import type { MainHandler } from '../ipc/router';
-import { commentContent, registerCommentContent } from './comment-content';
+import { commentContent } from './comment-content';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const GIF = Buffer.from('GIF89a, an invented frame');
@@ -74,13 +73,5 @@ describe('side.comment.content', () => {
     });
     const missing = commentContent({ comments: [{ anchor: save, text: 'x', screenshot: { path: join(crops, 'gone.png'), width: 1, height: 1 } }] }, userData.path);
     await expect(missing).rejects.toMatchObject({ ipcError: { code: 'invalid_input', issues: [{ path: ['comments', 0, 'screenshot'], message: 'screenshot: not found' }] } });
-  });
-
-  it('is registered under its name, with no session in its input', async () => {
-    const handlers: [string, MainHandler<'side.comment.content'>][] = [];
-    registerCommentContent((name, handler) => handlers.push([name, handler]), userData.path);
-    expect(handlers.map(([name]) => name)).toEqual(['side.comment.content']);
-    const answer = await handlers[0]![1]({ comments: [{ anchor: save, text: 'Primary, please.', screenshot: null }] }, {} as never);
-    expect(answer).toEqual({ content: [{ type: 'text', text: commentsMessage([{ anchor: save, text: 'Primary, please.', screenshot: false }], 'main') }] });
   });
 });

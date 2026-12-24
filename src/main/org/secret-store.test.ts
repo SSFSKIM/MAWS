@@ -20,9 +20,7 @@ const ACCESS_TOKEN = 'ya29.FAKE-ACCESS-TOKEN-never-kept';
 // The fake: one line of argv per call (`gcloud a b c`), the environment and stdin appended to their logs. What it does
 // is read from `act-<op>` beside it: `ok` (the default), `fail:<stderr line>` (after reading stdin), `early:<stderr
 // line>` (before reading it), `created-fail` (announces version 7, then fails), `hang` (after reading stdin), `silent`
-// (exit 0, no words), `die` (killed by a signal after reading stdin) or `linger` (answers as `ok`, leaving a helper that
-// holds its pipes for 8 s, its pid in `linger.pid`) or `hold` (its stdin left unread, its pid in `hold.pid`, until it
-// is killed); a version's state from `state`.
+// (exit 0, no words) or `die` (killed by a signal after reading stdin); a version's state from `state`.
 const FAKE = `#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
 { printf 'gcloud'; for a in "$@"; do printf ' %s' "$a"; done; printf '\\n'; } >> "$dir/argv.log"
@@ -38,7 +36,6 @@ esac
 act=$(cat "$dir/act-$op" 2>/dev/null || echo ok)
 case "$act" in
   early:*) printf 'ERROR: (gcloud.%s) %s\\n' "$op" "\${act#early:}" >&2; exit 1 ;;
-  hold) echo $$ > "$dir/hold.pid"; exec sleep 30 ;;
 esac
 cat >> "$dir/stdin.log"
 case "$act" in
@@ -47,7 +44,6 @@ case "$act" in
   hang) exec sleep 30 ;;
   die) kill -9 $$ ;;
   silent) exit 0 ;;
-  linger) sleep 8 & echo $! > "$dir/linger.pid" ;;
   fail:*) printf 'ERROR: (gcloud.%s) %s\\n' "$op" "\${act#fail:}" >&2; exit 1 ;;
 esac
 case "$op" in
@@ -71,18 +67,6 @@ async function fakeIn(dir: string): Promise<void> {
 }
 const act = (op: string, what: string) => writeFile(join(bin, `act-${op}`), what);
 const recorded = async (name: string) => readFile(join(bin, name), 'utf8').catch(() => '');
-/** Whether `pid` is gone within a second (reaped, or a zombie no longer signalable). */
-async function gone(pid: number): Promise<boolean> {
-  for (let i = 0; i < 20; i++) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return true;
-    }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return false;
-}
 const argv = async () => (await recorded('argv.log')).split('\n').filter((l) => l !== '');
 const gcloud = (): Promise<StoreResult<Gcloud>> => resolveGcloud({ loginPath: async () => `${bin}:/usr/bin:/bin`, home: scratch, fallbacks: [] });
 const store = (timeoutMs = 10_000) => secretStore({ gcloud, log: (line) => void lines.push(line), timeoutMs });
@@ -142,13 +126,6 @@ describe('preflight', () => {
       `gcloud secrets describe ${DEST.secret} --project ${DEST.project} --account ${DEST.account}`,
     ]);
     expect(lines.join('\n')).not.toContain(ACCESS_TOKEN);
-  });
-
-  it('names an account not signed in, and stops there', async () => {
-    await act('auth', 'fail:There was a problem refreshing your current auth tokens: Reauthentication failed.');
-    const answer = await store().preflight(DEST);
-    expect(answer).toEqual({ ok: false, outcome: 'failed', detail: `secret-store: gcloud is not signed in as ${DEST.account} (gcloud auth login ${DEST.account})` });
-    expect(await argv()).toHaveLength(1);
   });
 
   it('names a secret that does not exist, and one the account may not read, each in one line', async () => {
@@ -224,17 +201,6 @@ describe('addVersion', () => {
     expect(lost).not.toHaveProperty('version');
   });
 
-  it("answers once gcloud exits, its words read whole, though a helper it left behind still holds the pipes", async () => {
-    await act('add', 'linger');
-    const started = Date.now();
-    expect(await store().addVersion(DEST, new ProvisioningCode(CODE))).toEqual({ ok: true, value: { version: '7' } });
-    expect(Date.now() - started).toBeLessThan(4_000);
-    // M1 (the fix wave): the helper doesn't outlive the call
-    const pid = Number((await recorded('linger.pid')).trim());
-    expect(pid).toBeGreaterThan(0);
-    expect(await gone(pid)).toBe(true);
-  });
-
   // I1 (the fix wave): gcloud's own logging could persist the request body, the code with it, so every child runs with
   // HTTP logging and file logging forced off, over whatever the machine's config or this process's environment says.
   it("runs every gcloud with HTTP and file logging off, overriding the environment's", async () => {
@@ -269,15 +235,10 @@ describe('addVersion', () => {
     await act('add', 'silent');
     expect(await store().addVersion(DEST, new ProvisioningCode(CODE))).toMatchObject({ ok: false, outcome: 'may-have-succeeded' });
   });
-
-  it('reads a gcloud that could not start as not attempted', async () => {
-    const gone = secretStore({ gcloud: async () => ({ ok: true, value: { path: join(scratch, 'no-such-gcloud'), PATH: '/usr/bin:/bin' } }), log: () => {} });
-    expect(await gone.addVersion(DEST, new ProvisioningCode(CODE))).toMatchObject({ ok: false, outcome: 'not-attempted' });
-  });
 });
 
-// The fix wave's I1: a run that ends takes its gcloud with it. The holder dropped while the resolver is out runs nothing;
-// an aborted call kills its child, even one that has not read its stdin yet.
+// The fix wave's I1: a run that ends takes its gcloud with it. The holder dropped while the resolver is out runs nothing
+// (delegations.test.ts holds the child that was already started).
 describe('an ended caller', () => {
   it('a holder dropped while the resolver is out runs nothing: not attempted', async () => {
     let resolveFound!: () => void;
@@ -288,34 +249,6 @@ describe('an ended caller', () => {
     code.drop();
     resolveFound();
     expect(await adding).toMatchObject({ ok: false, outcome: 'not-attempted' });
-    expect(await argv()).toEqual([]);
-  });
-
-  it('an abort while the child holds its stdin unread kills it, and answers at once', async () => {
-    await act('add', 'hold');
-    const ended = new AbortController();
-    const adding = store().addVersion(DEST, new ProvisioningCode(CODE), ended.signal);
-    let pid = 0;
-    for (let i = 0; i < 100 && pid === 0; i++) {
-      pid = Number((await recorded('hold.pid')).trim()) || 0;
-      if (pid === 0) await new Promise((r) => setTimeout(r, 20));
-    }
-    expect(pid).toBeGreaterThan(0);
-    const started = Date.now();
-    ended.abort();
-    expect(await adding).toMatchObject({ ok: false });
-    expect(Date.now() - started).toBeLessThan(2_000);
-    expect(await gone(pid)).toBe(true);
-    expect(await recorded('stdin.log')).toBe('');
-  });
-
-  it('an abort before the call runs nothing, for every step', async () => {
-    const ended = new AbortController();
-    ended.abort();
-    const s = store();
-    expect(await s.preflight(DEST, ended.signal)).toMatchObject({ ok: false, outcome: 'not-attempted' });
-    expect(await s.addVersion(DEST, new ProvisioningCode(CODE), ended.signal)).toMatchObject({ ok: false, outcome: 'not-attempted' });
-    expect(await s.describeVersion(DEST, '7', ended.signal)).toMatchObject({ ok: false, outcome: 'not-attempted' });
     expect(await argv()).toEqual([]);
   });
 });
@@ -336,13 +269,6 @@ describe('describeVersion', () => {
     expect(await store().describeVersion(DEST, '7 --verbosity=debug')).toMatchObject({ ok: false, outcome: 'not-attempted' });
     expect(await argv()).toHaveLength(1);
   });
-
-  it('reads a timeout or an answer that is not the metadata as failed: nothing it changes', async () => {
-    await act('version', 'hang');
-    expect(await store(500).describeVersion(DEST, '7')).toMatchObject({ ok: false, outcome: 'failed' });
-    await act('version', 'silent');
-    expect(await store().describeVersion(DEST, '7')).toMatchObject({ ok: false, outcome: 'failed' });
-  });
 });
 
 describe('ProvisioningCode', () => {
@@ -351,14 +277,5 @@ describe('ProvisioningCode', () => {
     const secretPart = CODE.slice(20, 60);
     for (const shown of [String(code), `${code}`, JSON.stringify({ code }), inspect(code), inspect({ nested: [code] })]) expect(shown).not.toContain(secretPart);
     expect(code.reveal()).toBe(CODE);
-  });
-
-  it('once dropped, holds nothing: reveal throws (the fix wave, I1)', () => {
-    const code = new ProvisioningCode(CODE);
-    expect(code.dropped).toBe(false);
-    code.drop();
-    expect(code.dropped).toBe(true);
-    expect(() => code.reveal()).toThrow(/dropped/);
-    expect(String(code)).not.toContain(CODE.slice(20, 60));
   });
 });

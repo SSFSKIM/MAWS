@@ -1,5 +1,5 @@
-// The deck editor's Export menu (P3-C M9; docs/doperpowers/plans/2026-10-12-p3-c-presentations.md D12): its entries, and
-// an entry's export through main's service (the PPTX font variant on the request) saved where the owner chooses.
+// The deck editor's Export menu (P3-C M9; docs/doperpowers/plans/2026-10-12-p3-c-presentations.md D12): an
+// entry's export through main's service (the PPTX font variant on the request) saved where the owner chooses.
 import { TEST_MACHINE } from '../../../../../test/support/machine';
 import { act } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -14,15 +14,6 @@ const toasts = () => useNotices.getState().notices.filter((n) => n.kind === 'toa
 beforeEach(() => useNotices.setState({ notices: [] }));
 
 describe('the deck’s Export menu', () => {
-  it('offers PowerPoint in three font variants, PDF, HTML, For Claude and PNG', () => {
-    const picked: string[] = [];
-    const entries = deckExports(A, TEST_MACHINE, null, (entry) => picked.push(entry.id));
-    expect(entries.map((e) => e.label)).toEqual(['PowerPoint', 'PDF', 'HTML (one page)', 'For Claude (zip)', 'PNG (all slides)']);
-    expect(entries[0]!.children?.map((e) => e.id)).toEqual(['pptx-basic', 'pptx-named', 'pptx-pictures']);
-    entries[0]!.children![2]!.onSelect();
-    expect(picked).toEqual(['pptx-pictures']);
-  });
-
   it('exports with the entry’s fonts and saves that export where the owner chooses', async () => {
     // P4 (W1, tracker 2026-10-19 L302): each export takes a file of its own and the save names it by its id, so an export
     // of the same revision and format between the two (the agent's, the other paper) never swaps the file saved

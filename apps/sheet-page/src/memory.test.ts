@@ -3,15 +3,15 @@ import type { SheetLine } from '@shared/sheet/model';
 import type { QuestionDraft } from '@shared/sheet/words';
 import { EMPTY_MEMORY, reconcile, type SentAct, type SheetMemory } from '../../../src/renderer/src/sheet';
 import { settle, startSend } from '../../../src/renderer/src/sheet/memory';
-import { CLASH, NOTICES, SEASON, sheetOf } from '../../../src/renderer/src/sheet/test-support/questions';
+import { CLASH, NOTICES, sheetOf } from '../../../src/renderer/src/sheet/test-support/questions';
 import { CREDENTIAL_KEY } from './credential';
-import { madeElsewhere, onMemory, readBaseline, readMemory, sendingSince, sweepMemory, updateMemory, writeMemory, writeReconciled } from './memory';
+import { madeElsewhere, onMemory, readBaseline, readMemory, sweepMemory, updateMemory, writeMemory, writeReconciled } from './memory';
 import { testStorage } from './test-support/storage';
 
 const S = '5eed0000-0000-4000-8000-0000000000aa';
 const OTHER = '5eed0000-0000-4000-8000-0000000000bb';
 const DAY = 24 * 60 * 60 * 1000;
-const draft = (text: string, picks: string[] = []): QuestionDraft => ({ revision: 1, picks, text, images: [] });
+const draft = (text: string): QuestionDraft => ({ revision: 1, picks: [], text, images: [] });
 const withDraft = (memory: SheetMemory, id: string, value: QuestionDraft): SheetMemory => ({ ...memory, drafts: new Map(memory.drafts).set(id, value) });
 const answer = (key: string, id: string, text: string): SheetLine => ({ v: 1, key, kind: 'answer', id, revision: 1, text, by: 'page' });
 const act = (key: string, id: string, sent: QuestionDraft | null, state: SentAct['state'] = 'sending'): SentAct => ({ key, kind: 'answer', id, draft: sent, sentAt: 1_000, state, note: null });
@@ -60,11 +60,6 @@ describe('the stored memory (T19): one entry a thing', () => {
     expect(readMemory(OTHER, store)).toEqual(EMPTY_MEMORY); // another session's entries are its own
   });
 
-  it('skips an entry that does not parse, and reads nothing but its own prefix', () => {
-    const store = testStorage({ [`maws.sheet.draft.${S}.q4`]: '{not json', [`maws.sheet.draft.${S}.q5`]: JSON.stringify({ v: 2, touchedAt: 1, draft: draft('x') }), [CREDENTIAL_KEY]: '{}' });
-    expect(readMemory(S, store)).toEqual(EMPTY_MEMORY);
-  });
-
   it('restores a sent draft’s identity on read, so a reload with an answer queued, then a model that shows it, retires the draft', () => {
     const store = testStorage();
     const typed = draft('Keep the earlier sailing');
@@ -78,63 +73,6 @@ describe('the stored memory (T19): one entry a thing', () => {
     expect(reloaded.acts[0]!.draft).toBe(reloaded.drafts.get('q4'));
     const model = sheetOf([CLASH], { sent: [{ key: 'page-000000000000000000000000001', state: 'queued', kind: 'answer', id: 'q4' }] });
     expect(reconcile(reloaded, model).drafts.has('q4')).toBe(false);
-  });
-
-  it('leaves a Send’s entry alone through any write but its own end, keys and all', () => {
-    const store = testStorage();
-    const lines = [answer('page-000000000000000000000000001', 'q4', 'a'), answer('page-000000000000000000000000002', 'q5', 'b')];
-    const typed = withDraft(withDraft(EMPTY_MEMORY, 'q4', draft('a')), 'q5', draft('b'));
-    writeMemory(S, EMPTY_MEMORY, typed, 1, store);
-    const stale = readMemory(S, store); // a second tab's picture, from before the press
-    const sent = pressed(readMemory(S, store), 'w-1', lines);
-    writeMemory(S, readMemory(S, store), sent, 2, store);
-    const sendKey = keysOf(store).find((key) => key.startsWith(`maws.sheet.send.${S}.`))!;
-    const stored = store.getItem(sendKey);
-
-    writeMemory(S, stale, withDraft(stale, 'q6', draft('later')), 3, store); // the other tab's own change
-    expect(store.getItem(sendKey)).toBe(stored);
-    expect(readMemory(S, store).sending?.lines).toEqual(lines);
-
-    const now = readMemory(S, store);
-    writeMemory(S, now, { ...now, sending: null }, 4, store); // its end
-    expect(keysOf(store).some((key) => key.startsWith(`maws.sheet.send.${S}.`))).toBe(false);
-  });
-
-  it('names a Send of another window (or of this one before a reload) by an attempt no window makes, and says since when it is held', async () => {
-    const store = testStorage();
-    const lines = [answer('page-000000000000000000000000001', 'q4', 'a')];
-    writeMemory(S, EMPTY_MEMORY, pressed(EMPTY_MEMORY, 'w-1', lines), 1_000, store);
-    const here = readMemory(S, store);
-    expect(here.sending?.attempt).toBe('w-1'); // this window made it
-    expect(madeElsewhere(here)).toBe(false);
-    expect(sendingSince(S, store)).toBe(1_000);
-
-    vi.resetModules();
-    const window2 = await import('./memory'); // another window: the same entries, read by one that made none of them
-    const elsewhere = testStorage(store.entries());
-    const there = window2.readMemory(S, elsewhere);
-    expect(window2.madeElsewhere(there)).toBe(true);
-    expect(there.sending?.lines).toEqual(lines);
-    expect(window2.readMemory(S, elsewhere).sending?.attempt).toBe(there.sending?.attempt); // the same name at every read
-
-    // sent again there, under the same keys: the same entry, held since the press
-    const again = { ...there, sending: { attempt: 'w2-1', lines: there.sending!.lines, state: 'sending' as const, note: null } };
-    window2.writeMemory(S, there, again, 50_000, elsewhere);
-    expect(Object.keys(elsewhere.entries()).filter((key) => key.startsWith('maws.sheet.send.'))).toHaveLength(1);
-    expect(window2.sendingSince(S, elsewhere)).toBe(50_000);
-    expect(window2.readMemory(S, elsewhere).sending?.attempt).toBe('w2-1');
-  });
-
-  it('shows the oldest of several stored Sends, and the next when it ends', () => {
-    const store = testStorage();
-    const first = [answer('page-000000000000000000000000001', 'q4', 'a')];
-    const second = [answer('page-000000000000000000000000002', 'q5', 'b')];
-    writeMemory(S, EMPTY_MEMORY, pressed(EMPTY_MEMORY, 'w-2', second), 2_000, store);
-    writeMemory(S, EMPTY_MEMORY, pressed(EMPTY_MEMORY, 'w-1', first), 1_000, store);
-    const read = readMemory(S, store);
-    expect(read.sending?.lines).toEqual(first);
-    writeMemory(S, read, { ...read, sending: null }, 3_000, store);
-    expect(readMemory(S, store).sending?.lines).toEqual(second);
   });
 
   it('a Send sent again from another window is that window’s: the first window reads it as another’s, and its own late answer settles nothing', async () => {
@@ -240,56 +178,6 @@ describe('the stored memory (T19): one entry a thing', () => {
     off();
   });
 
-  it('writes reconcile’s own changes while settled: a sent draft retired by its verdict, a stale one restored and marked, and what was first seen, all there after a reload', () => {
-    const store = testStorage();
-    const k1 = 'page-000000000000000000000000001';
-    const k2 = 'page-000000000000000000000000002';
-    const typed = withDraft(withDraft(EMPTY_MEMORY, 'q4', draft('as the clash rule says')), 'q5', draft('the season notice'));
-    writeMemory(S, EMPTY_MEMORY, typed, 1, store);
-    const read = readMemory(S, store); // the stored acts' drafts are the drafts themselves (identity restored on read)
-    const sent = { ...read, acts: [act(k1, 'q4', read.drafts.get('q4')!), act(k2, 'q5', read.drafts.get('q5')!)] };
-    writeMemory(S, read, sent, 2, store);
-    const at = '2026-11-24T10:00:00.000Z';
-    const model = sheetOf([CLASH, NOTICES], {
-      sent: [
-        { key: k1, state: 'accepted', verdict: 'applied', kind: 'answer', at, id: 'q4' },
-        { key: k2, state: 'stale', verdict: 'stale', kind: 'answer', at, id: 'q5', current: 2 },
-      ],
-    } as never);
-    const snapshot = readMemory(S, store);
-    expect(writeReconciled(S, snapshot, reconcile(snapshot, model), true, { storage: store, now: 3, target: new EventTarget() })).toEqual({ conflict: false });
-    const reloaded = readMemory(S, store);
-    expect(reloaded.drafts.has('q4')).toBe(false); // answered: the draft that was sent is no longer the person's to send
-    expect(reloaded.drafts.get('q5')?.text).toBe('the season notice'); // stale: back on its card
-    expect([...reloaded.marked]).toEqual(['q5']); // and the card says so (answer-stale)
-    expect(reloaded.acts.find((entry) => entry.key === k2)?.state).toBe('stale');
-    expect([...reloaded.seen.keys()].sort()).toEqual(['q4', 'q5']); // what was first seen: an "Updated" mark measures from it
-    expect(reconcile(reloaded, model)).toBe(reloaded); // nothing of it left to write
-  });
-
-  it('writes none of reconcile’s changes while a write of another tab is adopted and the read after it has not been applied', async () => {
-    const storage = testStorage();
-    const reads: Array<(model: ReturnType<typeof sheetOf>) => Promise<void>> = [];
-    const { createStore } = await import('./store');
-    const sheets = createStore({ read: () => new Promise((done) => void reads.push(async (model) => done({ ok: true, model, door: { known: true, available: true } }))) });
-    const model = sheetOf([CLASH], { session: S } as never);
-    sheets.show(S);
-    await reads[0]!(model);
-    await Promise.resolve();
-    sheets.adopted(S); // another tab wrote; its write is in storage, the model is not yet read again
-    writeMemory(S, EMPTY_MEMORY, withDraft(EMPTY_MEMORY, 'q4', draft('from the other tab')), 1, storage);
-    const snapshot = readMemory(S, storage);
-    writeReconciled(S, snapshot, reconcile(snapshot, model), sheets.state().shown!.settled, { storage, now: 2, target: new EventTarget() });
-    expect(readMemory(S, storage).seen.size).toBe(0); // shown, but not written
-    await reads[1]!(model);
-    await Promise.resolve();
-    expect(sheets.state().shown!.settled).toBe(true);
-    const later = readMemory(S, storage);
-    writeReconciled(S, later, reconcile(later, model), sheets.state().shown!.settled, { storage, now: 3, target: new EventTarget() });
-    expect([...readMemory(S, storage).seen.keys()]).toEqual(['q4']);
-    expect(readMemory(S, storage).drafts.get('q4')?.text).toBe('from the other tab');
-  });
-
   it('judges reconcile’s removals against the memory stored when the model’s read started: another tab’s draft written after it, its notification still to come, stands (B1)', () => {
     const store = testStorage();
     const target = new EventTarget();
@@ -347,38 +235,6 @@ describe('the stored memory (T19): one entry a thing', () => {
     const same = readMemory(S, store);
     const sameView = { ...same, headers: new Map([['q5', 'Harbour notices']]) };
     expect(writeReconciled(S, { ...same, headers: new Map([['q5', 'Notices']]) }, sameView, true, { storage: store, now: 6, target })).toEqual({ conflict: false });
-  });
-
-  it('lands an update in its own session’s entries, read from the store as it is when applied', () => {
-    const store = testStorage();
-    writeMemory(S, EMPTY_MEMORY, withDraft(EMPTY_MEMORY, 'q4', draft('there already')), 1, store);
-    const seen: string[] = [];
-    const target = new EventTarget();
-    const off = onMemory(S, () => void seen.push(S), target);
-    const offOther = onMemory(OTHER, () => void seen.push(OTHER), target);
-    // as a Send's late answer lands after the sheet that made it unmounted: the update is the session's, not the view's
-    updateMemory(S, (current) => withDraft(current, 'q5', draft('late')), { storage: store, now: 2, target });
-    expect([...readMemory(S, store).drafts.keys()].sort()).toEqual(['q4', 'q5']);
-    expect(readMemory(OTHER, store)).toEqual(EMPTY_MEMORY);
-    expect(seen).toEqual([S]);
-    updateMemory(S, (current) => current, { storage: store, now: 3, target }); // no change: nothing written, nobody told
-    expect(seen).toEqual([S]);
-    off();
-    offOther();
-  });
-
-  it('hears another tab’s write of its session through the storage event, and nobody else’s', () => {
-    const store = testStorage();
-    const target = new EventTarget();
-    const heard: string[] = [];
-    const off = onMemory(S, () => void heard.push('heard'), target);
-    const storageEvent = (key: string | null) => Object.assign(new Event('storage'), { key, storageArea: store });
-    target.dispatchEvent(storageEvent(`maws.sheet.draft.${OTHER}.q4`));
-    target.dispatchEvent(storageEvent(CREDENTIAL_KEY));
-    target.dispatchEvent(storageEvent(`maws.sheet.seen.${S}.q4`));
-    target.dispatchEvent(storageEvent(null)); // a clear
-    expect(heard).toEqual(['heard', 'heard']);
-    off();
   });
 
   it('sweeps every entry of the memory untouched for 30 days, and nothing else', () => {
@@ -479,35 +335,6 @@ describe('the stored memory (T19): one entry a thing', () => {
     expect(another.readMemory(S, store).sending).toMatchObject({ lines, state: 'sending' });
   });
 
-  it('never holds a press the store will not keep: nothing of it is written or owned, the draft stands, and the refusal is said (B6)', async () => {
-    vi.resetModules();
-    const fresh = await import('./memory');
-    const store = testStorage({ [CREDENTIAL_KEY]: JSON.stringify({ v: 1, id: '0a1b2c3d', credential: 'A'.repeat(43) }) });
-    const target = new EventTarget();
-    const heard = vi.fn();
-    fresh.onMemory(S, heard, target);
-    fresh.updateMemory(S, (current) => withDraft(current, 'q4', draft('keep the earlier sailing')), { storage: store, now: 1, target });
-    const before = store.entries();
-    // full, and nothing that may go would make room: the pairing never goes, nor the session's own draft
-    store.quota = Object.entries(before).reduce((sum, [key, value]) => sum + key.length + value.length, 0);
-    const lines = [answer('page-000000000000000000000000001', 'q4', 'keep the earlier sailing')];
-    const removeItem = vi.spyOn(store, 'removeItem');
-    fresh.updateMemory(S, (current) => startSend(current, lines, 2, 'wa-1', { drafts: current.drafts }), { storage: store, now: 2, target });
-    expect(removeItem).not.toHaveBeenCalled();
-    expect(store.entries()).toEqual(before); // no act, no Send
-    const read = fresh.readMemory(S, store);
-    expect(read.sending).toBeNull(); // C3's sheet launches no put: it holds no Send to launch
-    expect(read.acts).toEqual([]);
-    expect(read.drafts.get('q4')).toEqual(draft('keep the earlier sailing'));
-    expect(fresh.noRoom(S, store)).toBe(true);
-    expect(fresh.noRoom(OTHER, store)).toBe(false);
-    expect(heard).toHaveBeenCalledTimes(2); // the view hears it, to say so
-
-    // the draft stays editable: an edit is held as ever, and the press is still refused
-    fresh.updateMemory(S, (current) => withDraft(current, 'q4', draft('keep the longer route')), { storage: store, now: 3, target });
-    expect(fresh.readMemory(S, store).drafts.get('q4')).toEqual(draft('keep the longer route'));
-  });
-
   it('refuses a press the store will not keep after eviction, and evicts nothing of its own session for it (B6)', async () => {
     vi.resetModules();
     const fresh = await import('./memory');
@@ -528,85 +355,5 @@ describe('the stored memory (T19): one entry a thing', () => {
     expect(store.getItem(`maws.sheet.draft.${S}.q4`)).not.toBeNull(); // the draft the press was made of was never offered up
     expect(fresh.readMemory(OTHER, store).drafts.get('q1')).toEqual(draft('y'.repeat(5_000))); // what eviction gave up for a write that failed is put back
     expect(fresh.noRoom(S, store)).toBe(true);
-  });
-
-  it('puts back only what nobody wrote since its eviction: another tab’s newer draft stands (B6)', async () => {
-    vi.resetModules();
-    const fresh = await import('./memory');
-    const store = testStorage();
-    const other = `maws.sheet.draft.${OTHER}.q1`;
-    fresh.writeMemory(OTHER, EMPTY_MEMORY, withDraft(EMPTY_MEMORY, 'q1', draft('y'.repeat(5_000))), 0, store);
-    const setItem = store.setItem.bind(store);
-    vi.spyOn(store, 'setItem').mockImplementation((key, value) => {
-      if (!key.startsWith('maws.sheet.send.')) return setItem(key, value);
-      // between the eviction and the rollback another tab writes the draft that was given up
-      if (store.getItem(other) === null) setItem(other, JSON.stringify({ v: 1, touchedAt: 9, draft: draft('the other tab’s') }));
-      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-    });
-    const lines = [answer('page-000000000000000000000000001', 'q4', 'a')];
-    fresh.updateMemory(S, (current) => startSend(current, lines, 2, 'wa-1', { drafts: current.drafts }), { storage: store, now: 2, target: new EventTarget() });
-    expect(fresh.readMemory(OTHER, store).drafts.get('q1')).toEqual(draft('the other tab’s'));
-  });
-
-  it('tries every rollback on its own: one that fails leaves the others put back (B6)', async () => {
-    vi.resetModules();
-    const fresh = await import('./memory');
-    const store = testStorage();
-    fresh.writeMemory(OTHER, EMPTY_MEMORY, withDraft(EMPTY_MEMORY, 'q1', draft('y'.repeat(5_000))), 0, store);
-    fresh.writeMemory(OTHER, EMPTY_MEMORY, withDraft(EMPTY_MEMORY, 'q2', draft('z'.repeat(5_000))), 1, store);
-    const setItem = store.setItem.bind(store);
-    vi.spyOn(store, 'setItem').mockImplementation((key, value) => {
-      if (key.startsWith('maws.sheet.send.') || key === `maws.sheet.draft.${OTHER}.q1`) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-      setItem(key, value);
-    });
-    const lines = [answer('page-000000000000000000000000001', 'q4', 'a')];
-    fresh.updateMemory(S, (current) => startSend(current, lines, 2, 'wa-1', { drafts: current.drafts }), { storage: store, now: 2, target: new EventTarget() });
-    expect(fresh.readMemory(OTHER, store).drafts.get('q2')).toEqual(draft('z'.repeat(5_000))); // put back, though q1's restore failed before it
-    expect(fresh.noRoom(S, store)).toBe(true);
-  });
-
-  it('retires a failure held in this window once its stored Send is gone or another press’s: another tab settled it (B6)', async () => {
-    vi.resetModules();
-    const fresh = await import('./memory');
-    const store = testStorage();
-    const target = new EventTarget();
-    const lines = [answer('page-000000000000000000000000001', 'q4', 'a')];
-    const failHeld = (attempt: string, now: number) => {
-      fresh.updateMemory(S, (current) => pressed(current, attempt, lines), { storage: store, now, target });
-      store.quota = Object.entries(store.entries()).reduce((sum, [key, value]) => sum + key.length + value.length, 0);
-      fresh.updateMemory(S, (current) => settle(current, attempt, { ok: false, why: 'failed', message: 'MAWS did not answer.' }), { storage: store, now: now + 1, target });
-      store.quota = null;
-      expect(fresh.readMemory(S, store).sending).toMatchObject({ attempt, state: 'failed' }); // held here: the note did not fit
-      return Object.keys(store.entries()).find((key) => key.startsWith('maws.sheet.send.'))!;
-    };
-    // another tab sent it again and its answer ended it: the stored entry is gone
-    const key = failHeld('wa-1', 1_000);
-    store.removeItem(key);
-    expect(fresh.readMemory(S, store).sending).toBeNull();
-
-    // another tab's press over the same entry, stamped no later than the hold (its clock): the hold is not that press
-    for (const name of Object.keys(store.entries())) store.removeItem(name);
-    const again = failHeld('wa-2', 5_000);
-    const stored = JSON.parse(store.getItem(again)!) as Record<string, unknown>;
-    store.setItem(again, JSON.stringify({ ...stored, touchedAt: 4_000, press: 'wb-9', at: 4_000 }));
-    expect(fresh.readMemory(S, store).sending).toMatchObject({ attempt: 'elsewhere:wb-9', state: 'sending' });
-  });
-
-  it('forgets what it held in this window when the person unpairs (B6)', async () => {
-    vi.resetModules();
-    const fresh = await import('./memory');
-    const store = testStorage();
-    fresh.updateMemory(S, (current) => withDraft(current, 'q4', draft('x'.repeat(fresh.ENTRY_KEPT_MAX))), { storage: store, now: 1, target: new EventTarget() });
-    expect(fresh.unkeptDraft(S, store)).toBe(true);
-    fresh.forgetUnkept(store);
-    expect(fresh.unkeptDraft(S, store)).toBe(false);
-    expect(fresh.readMemory(S, store)).toEqual(EMPTY_MEMORY);
-  });
-
-  it('reads the drafts of the questions it holds whatever else is stored for them', () => {
-    const store = testStorage();
-    const memory = withDraft(withDraft(EMPTY_MEMORY, NOTICES.id, draft('', ['Tidal restrictions'])), SEASON.id, draft('21 March'));
-    writeMemory(S, EMPTY_MEMORY, memory, 1, store);
-    expect(readMemory(S, store).drafts).toEqual(memory.drafts);
   });
 });

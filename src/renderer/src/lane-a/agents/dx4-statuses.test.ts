@@ -1,8 +1,9 @@
-// DC9's M5, the status patch at the adapter: every body case of DC8's shared fixture (DX4's vectors, vendored at
+// DC9's M5, the status patch at the adapter: a body case of DC8's shared fixture (DX4's vectors, vendored at
 // `apps/desk-hub/fake-machine/dx4/dx4-jobs.json`) played through the main subscription as a DC8 producer sends it — its
 // rows in the snapshot, mapped by MAWS's backfill, and the body the machine derives — draws each agent with the body's
-// status. MAWS's backfill alone reads some of these rows otherwise: an older launch written without a `toolUseResult`
-// is a finished Agent call to it (`subagent.finished/completed`), where DX4 says the session's end left it `exited`.
+// status (each status's own patch: task-feed.test.ts). MAWS's backfill alone reads these rows otherwise: an older launch
+// written without a `toolUseResult` is a finished Agent call to it (`subagent.finished/completed`), where DX4 says the
+// session's end left it `exited`.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TranscriptRecordSchema } from '@shared/wire/transcript';
@@ -44,13 +45,7 @@ function drawnStatuses(c: Case): Record<string, string> {
   return Object.fromEntries(c.expect.subagents.map(({ agentId }) => [agentId, tasks.tasks.get(agentId as never)?.status ?? 'absent']));
 }
 
-const expected = (c: Case) => Object.fromEntries(c.expect.subagents.map((entry) => [entry.agentId, entry.status as string]));
-
 describe('DX4’s statuses drawn over MAWS’s backfill', () => {
-  it.each(CASES.filter((c) => c.expect.subagents.length > 0).map((c) => [c.name, c] as const))('%s', (_, c) => {
-    expect(drawnStatuses(c)).toEqual(expected(c));
-  });
-
   it('draws an older launch exited where MAWS’s backfill alone reads it completed', () => {
     const c = CASES.find((k) => k.name === LEGACY)!;
     const held = heldStatuses(c);

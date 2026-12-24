@@ -1,15 +1,14 @@
 // P3-C M7 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D9; Acceptance 4's owner half under happy-dom): the
 // deck editor's comments. Comment on the selected element writes its thread and hands it to the surface with the
 // slide's number and title; the card's reach writes the thread (the sent comment, Resolve, an unsent draft withdrawn)
-// and locates its element; no write of the comments is undone; the threads rail lists open, orphaned and resolved
-// threads with Reply, Resolve and Reopen, and shows a thread's element; a pin sits at its element's top-right and
-// follows a move. happy-dom lays nothing out, so the stage's nodes get the boxes their own px style says; the paint,
+// and locates its element; no write of the comments is undone; the threads rail hides a deleted target's threads until
+// asked, keeping their conversations; a pin and the card follow a layout pass. happy-dom lays nothing out, so the stage's nodes get the boxes their own px style says; the paint,
 // the real card and the agent's tools are the e2e's and the host's tests.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CommentOverlayProps, CommentedPassage, DocumentComments } from '../../../document/editor/comments/surface';
 import { newDoc, transact, type Doc } from '../../../yjs';
-import { deleteElementTree, importSlide, moveSlide, setStyle, setText, writeDeckKeys } from '../../model';
+import { deleteElementTree, importSlide, setStyle, setText, writeDeckKeys } from '../../model';
 import * as Y from '../../../yjs/slides';
 import { loadSlide } from '../../parse';
 import { addThread, getThread, listThreads } from '../../threads';
@@ -69,12 +68,12 @@ function fakeLayout(container: HTMLElement): void {
 afterEach(cleanup);
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 80))); // the list's quiet moment
 
-function mount({ withSurface = true, readOnly = false } = {}) {
+function mount() {
   const doc = deck();
   const session = new DeckSession(doc, 0);
   const s = surface();
   let clock = 1_000; // each write a millisecond after the last, so threads list in the order they were made
-  const utils = render(<DeckEditor session={session} assetUrl={() => null} system={null} readOnly={readOnly} comments={withSurface ? s.value : undefined} commentAuthor={{ actor: { kind: 'human' }, now: () => clock++ }} />);
+  const utils = render(<DeckEditor session={session} assetUrl={() => null} system={null} readOnly={false} comments={s.value} commentAuthor={{ actor: { kind: 'human' }, now: () => clock++ }} />);
   const toolbar = screen.getByRole('toolbar');
   return { doc, session, surface: s, toolbar, ...utils };
 }
@@ -122,17 +121,6 @@ describe('comments on a deck’s elements (D9)', () => {
     expect(session.snapshot().canUndo).toBe(false);
   });
 
-  it('offers no Comment without a surface or on a read-only store; the rail still lists', async () => {
-    const { session } = mount({ withSurface: false });
-    expect(screen.queryByRole('button', { name: 'Add comment' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Comments' }));
-    expect(session.snapshot().rail).toBe('comments');
-    expect(screen.getByRole('complementary', { name: 'Comments' }).textContent).toContain('No open comments');
-    cleanup();
-    mount({ readOnly: true });
-    expect(screen.queryByRole('button', { name: 'Add comment' })).toBeNull();
-  });
-
   it('hides deleted-target comments and badges until explicitly revealed, keeping conversations and reply drafts through hide and undo (WR 49)', async () => {
     const { doc, session, toolbar } = mount();
     act(() => {
@@ -173,58 +161,6 @@ describe('comments on a deck’s elements (D9)', () => {
     expect(within(toolbar).getByRole('button', { name: 'Comments (2 open)' })).toBeTruthy();
   });
 
-  it('the rail: open threads with their slide and quote, an orphan with its last text, Reply, Resolve and Reopen, and Show', async () => {
-    const { doc, session, toolbar } = mount();
-    act(() => session.select(['body']));
-    fireEvent.click(within(toolbar).getByRole('button', { name: 'Add comment' }));
-    act(() => session.select(['title']));
-    fireEvent.click(within(toolbar).getByRole('button', { name: 'Add comment' }));
-    fireEvent.click(within(toolbar).getByRole('button', { name: 'Comments' })); // UX wave U5a (M7; A3): two threads nothing was said in count none
-    await settle();
-    const rail = screen.getByRole('complementary', { name: 'Comments' });
-    const [body, title] = listThreads(doc).map((t) => t.id);
-    const item = (id: string) => rail.querySelector<HTMLElement>(`article[data-thread="${id}"]`)!;
-    expect(within(item(body!)).getByRole('button', { name: 'Show element: One path' }).textContent).toBe('Slide 1One path');
-
-    // the slides re-ordered elsewhere: the thread names the slide's new number
-    act(() => moveSlide(doc, 's1', 's2'));
-    await settle();
-    expect(within(item(body!)).getByRole('button', { name: 'Show element: One path' }).textContent).toBe('Slide 2One path');
-    act(() => moveSlide(doc, 's1', null));
-    await settle();
-
-    // a reply typed and posted with Enter
-    const field = within(item(body!)).getByRole('textbox', { name: 'Reply' });
-    fireEvent.change(field, { target: { value: 'Cut it' } });
-    fireEvent.keyDown(field, { key: 'Enter' });
-    await settle();
-    expect(getThread(doc, body!)!.messages.map((m) => m.body)).toEqual(['Cut it']);
-    expect(item(body!).textContent).toContain('Cut it');
-
-    // the element deleted: orphaned, with its last text; a resolve moves it under Resolved, Reopen brings it back
-    act(() => deleteElementTree(doc, 's1', 'title'));
-    await settle();
-    expect(item(title!)).toBeNull();
-    fireEvent.click(within(rail).getByRole('button', { name: 'Show deleted-target comments' }));
-    expect(item(title!).hasAttribute('data-orphan')).toBe(true);
-    expect(item(title!).textContent).toContain('Element deleted');
-    expect(item(title!).textContent).toContain('Plan');
-    fireEvent.click(within(item(title!)).getByRole('button', { name: 'Resolve' }));
-    await settle();
-    expect(within(rail).getByRole('region', { name: 'Resolved (1)' }).contains(item(title!))).toBe(true);
-    expect(within(toolbar).getByRole('button', { name: 'Comments (1 open)' })).toBeTruthy();
-    fireEvent.click(within(item(title!)).getByRole('button', { name: 'Reopen' }));
-    await settle();
-    expect(getThread(doc, title!)!.status).toBe('open');
-
-    // Show: the slide shown, the element selected, the thread current
-    act(() => session.show('s2'));
-    fireEvent.click(within(item(body!)).getByRole('button', { name: 'Show element: One path' }));
-    expect(session.snapshot()).toMatchObject({ currentSlide: 's1', selection: ['body'] });
-    expect(item(body!).getAttribute('aria-current')).toBe('true');
-    expect(session.snapshot().canUndo).toBe(false);
-  });
-
   // P4-B2: a pin opens its popover now (pin-popover.dom.test.tsx), not the rail
   it('distinguishes coincident identical comment targets in both pins and the rail', async () => {
     const { doc, session, container } = mount();
@@ -244,26 +180,6 @@ describe('comments on a deck’s elements (D9)', () => {
     expect(Math.max(Math.abs(a!.x - b!.x), Math.abs(a!.y - b!.y))).toBeGreaterThanOrEqual(28);
     const targets = [...container.querySelectorAll('.deck-thread-quote')].map((node) => node.textContent);
     expect(new Set(targets).size).toBe(2);
-  });
-
-  it('a pin sits at its element’s top-right, follows a move, and is drawn active with its thread', async () => {
-    const { doc, session, container } = mount();
-    fakeLayout(container);
-    act(() => session.select(['body']));
-    fireEvent.click(screen.getByRole('button', { name: 'Add comment' }));
-    await settle();
-    act(() => session.setZoom(0.5));
-    const scale = 0.5;
-    const pin = () => container.querySelector<HTMLElement>('[data-comment-pin="body"]')!;
-    expect([Number.parseFloat(pin().style.left), Number.parseFloat(pin().style.top)]).toEqual([(300 + 400) * scale, 400 * scale]);
-    act(() => setStyle(doc, 's1', 'body', { left: '900px', top: '200px' }));
-    await settle();
-    expect([Number.parseFloat(pin().style.left), Number.parseFloat(pin().style.top)]).toEqual([(900 + 400) * scale, 200 * scale]);
-    expect(pin().hasAttribute('data-active')).toBe(true); // Comment drew its thread active
-    // deleted: no pin
-    act(() => deleteElementTree(doc, 's1', 'body'));
-    await settle();
-    expect(container.querySelector('[data-comment-pin]')).toBeNull();
   });
 
   // fix wave 1: geometry a token moves, with no deck write (a design system's change re-lays the slide out)

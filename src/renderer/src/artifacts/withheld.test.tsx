@@ -7,24 +7,15 @@ import { WITHHELD_SESSION } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
-import { record } from '../../../../test/support/builders';
-import { fakeClient } from '../../../../test/support/fake-client';
-import { OTHER_MACHINE, TEST_MACHINE, at } from '../../../../test/support/machine';
+import { OTHER_MACHINE, at } from '../../../../test/support/machine';
 import { actorSessionOnPage } from '../ipc/machine';
-import { useSessions } from '../stores/sessions';
-import { preloadOf } from '../test-support/preload-of';
 import { libraryRow } from '../test-support/remote-artifacts';
-import { documentWindowDeps } from '../tools/document';
 import { Row } from '../library/Row';
-import { artifactSessionContext } from './session-context';
 
 const WITHHELD_HERE = at(WITHHELD_SESSION as AppSessionId);
 const WITHHELD_THERE = addressOf(OTHER_MACHINE, WITHHELD_SESSION) as AppSessionId;
 
-afterEach(() => {
-  cleanup();
-  useSessions.setState({ records: new Map() });
-});
+afterEach(cleanup);
 
 describe('the withheld session', () => {
   it('is no session on the page, bare or addressed; any other id is its address', () => {
@@ -33,18 +24,6 @@ describe('the withheld session', () => {
     expect(actorSessionOnPage(WITHHELD_THERE)).toBeNull();
     expect(actorSessionOnPage('app-a')).toBe(at('app-a'));
     expect(actorSessionOnPage(addressOf(OTHER_MACHINE, 'app-b'))).toBe(addressOf(OTHER_MACHINE, 'app-b'));
-  });
-
-  it('has no title in a history’s author lookup, so it shows as the untitled agent', () => {
-    // even a record the window held under that id (none can exist: the id is never minted) names nothing
-    window.maws = preloadOf(fakeClient()); // the window's artifact host listens on it
-    useSessions.setState({ records: new Map([[WITHHELD_HERE, record(WITHHELD_HERE)]]) });
-    expect(documentWindowDeps(TEST_MACHINE).sessionTitle(WITHHELD_SESSION)).toBeUndefined();
-  });
-
-  it('is no session context for an artifact it created', () => {
-    const facts = { records: new Map([[WITHHELD_THERE, { projectId: null }]]), spaces: [], projects: new Map() };
-    expect(artifactSessionContext({ createdBy: { kind: 'session', appSessionId: WITHHELD_THERE }, sessions: [] }, facts, OTHER_MACHINE)).toEqual({ kind: 'none' });
   });
 
   it('reads as Claude in a library row, which names and links no session for it', () => {

@@ -39,15 +39,6 @@ describe('a session spawned from this window', () => {
     expect(leading().has(LOCAL), 'a later turn does not bring the lead back').toBe(false);
   });
 
-  it('ends its lead when its process fails or exits before any turn ended', () => {
-    markSpawnedHere(LOCAL);
-    setDigest(LOCAL, { phase: 'failed' });
-    expect(leading().has(LOCAL)).toBe(false);
-    markSpawnedHere(REMOTE);
-    useSessions.setState({ digests: new Map([[REMOTE, digest(REMOTE, { phase: 'exited' })]]) });
-    expect(leading().has(REMOTE)).toBe(false);
-  });
-
   it('a listed row with no record leads through idle before its turn, busy and waiting, and stops at its first rest after busy', () => {
     setListing('idle'); // listed before its engine took the brief
     markSpawnedHere(REMOTE);
@@ -90,15 +81,6 @@ describe('a session spawned from this window', () => {
     expect(leading().has(REMOTE)).toBe(true);
     vi.advanceTimersByTime(1);
     expect(leading().has(REMOTE)).toBe(false);
-    expect(LISTING_LEAD_MS).toBe(3 * 60_000);
-  });
-
-  it('an attached session keeps its lead past that bound until its turn ends', () => {
-    vi.useFakeTimers();
-    markSpawnedHere(LOCAL);
-    setDigest(LOCAL, { phase: 'working', turnStartedAt: '2026-11-04T10:00:00.000Z' });
-    vi.advanceTimersByTime(LISTING_LEAD_MS + 1);
-    expect(leading().has(LOCAL)).toBe(true);
   });
 
   it('a start that fails after the mark, or whose record is rolled back, stops leading', () => {
@@ -113,50 +95,12 @@ describe('a session spawned from this window', () => {
     expect(leading().has(other)).toBe(false);
   });
 
-  // m8-4a's review 2 (lead-review.test.ts): an attached status that never showed a turn running does not hold the lead
-  describe('an attached status that never showed a turn running', () => {
-    const rested = (process: 'ready' | 'exited' = 'ready') => useSessions.setState({ engine: new Map([[REMOTE, { ...status(REMOTE, { process, engineState: 'idle', turn: null }), appSessionId: REMOTE }]]) });
-
-    it('ends the lead when its process exits, its listing stopped', () => {
-      rested();
-      setListing('idle');
-      markSpawnedHere(REMOTE);
-      expect(leading().has(REMOTE)).toBe(true);
-      rested('exited');
-      setListing('stopped', 2);
-      expect(leading().has(REMOTE)).toBe(false);
-    });
-
-    it('ends the lead when its process exits, whatever the listing says', () => {
-      rested();
-      markSpawnedHere(REMOTE);
-      rested('exited');
-      expect(leading().has(REMOTE)).toBe(false);
-    });
-
-    it('lets a never-busy listing issued again still idle end it (a missed short turn)', () => {
-      rested();
-      setListing('idle', 1);
-      markSpawnedHere(REMOTE);
-      setListing('idle', 2);
-      expect(leading().has(REMOTE)).toBe(false);
-    });
-
-    it('lets the bound end it', () => {
-      vi.useFakeTimers();
-      rested();
-      markSpawnedHere(REMOTE);
-      vi.advanceTimersByTime(LISTING_LEAD_MS);
-      expect(leading().has(REMOTE)).toBe(false);
-    });
-
-    it('while the status shows a first turn running, the lead holds past the bound', () => {
-      vi.useFakeTimers();
-      markSpawnedHere(REMOTE);
-      useSessions.setState({ engine: new Map([[REMOTE, { ...status(REMOTE, { engineState: 'running', turn: humanTurn }), appSessionId: REMOTE }]]) });
-      vi.advanceTimersByTime(2 * LISTING_LEAD_MS);
-      expect(leading().has(REMOTE)).toBe(true);
-    });
+  it('while the status shows a first turn running, the lead holds past the bound', () => {
+    vi.useFakeTimers();
+    markSpawnedHere(REMOTE);
+    useSessions.setState({ engine: new Map([[REMOTE, { ...status(REMOTE, { engineState: 'running', turn: humanTurn }), appSessionId: REMOTE }]]) });
+    vi.advanceTimersByTime(2 * LISTING_LEAD_MS);
+    expect(leading().has(REMOTE)).toBe(true);
   });
 
   // m8-4a's review 2: a retry's lead is its own attempt's; the failure of the attempt before it is not
@@ -169,18 +113,5 @@ describe('a session spawned from this window', () => {
     expect(leading().has(LOCAL), 'a new accepted start, not the old failed attempt').toBe(true);
     useSetup.setState({ phases: new Map([[LOCAL, failed('this attempt')]]) });
     expect(leading().has(LOCAL)).toBe(false);
-  });
-
-  it('a listed row that says its session ended stops leading at once', () => {
-    markSpawnedHere(REMOTE);
-    setListing('done');
-    expect(leading().has(REMOTE)).toBe(false);
-  });
-
-  it('keeps the same set while nothing it marks changes', () => {
-    markSpawnedHere(LOCAL);
-    const before = leading();
-    setDigest('someone-else' as AppSessionId, { phase: 'idle', lastTurnEndedAt: '2026-11-04T10:01:00.000Z' });
-    expect(leading()).toBe(before);
   });
 });

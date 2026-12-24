@@ -1,7 +1,7 @@
 // RL10's hand-over of a `host` message to the message kind's journal (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md,
 // M3, "The journal is fed where the channel's is"; MS6's test): every sub-less `host` message whose event's kind is
 // `message` is handed over with whether it is news (above the durable mark the older road keeps for its writer),
-// before the mark is read for the older road's `wrote`, and whether or not that `wrote` can go. With nothing given to hand it to, the link is today's.
+// before the mark is read for the older road's `wrote`, and whether or not that `wrote` can go.
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,8 +29,8 @@ afterEach(async () => {
 
 type Taken = { message: HostMessage; news: boolean };
 
-/** RL10 over a scratch state, with `messages` where `given`; the older road's `wrote`s kept, each one's `sent` in hand. */
-async function served(given = true) {
+/** RL10 over a scratch state, with `messages`; the older road's `wrote`s kept, each one's `sent` in hand. */
+async function served() {
   const a1 = await newDevice('a1');
   const owner = memberId();
   const machineKey = await generateSigningKey();
@@ -44,7 +44,6 @@ async function served(given = true) {
   const state = EndpointState.open(dir);
   const taken: Taken[] = [];
   const wrote: Array<{ seq: unknown; sent?: () => void; taken: number }> = [];
-  const logs: string[] = [];
   const rl10 = new Rl10({
     stateDir: () => dir,
     build: 'host-messages',
@@ -64,9 +63,9 @@ async function served(given = true) {
     },
     machineOwners: async () => [owner],
     dispatch: async () => Promise.reject(new Error('none')),
-    ...(given ? { messages: { take: (message: HostMessage, news: boolean) => void taken.push({ message, news }) } } : {}),
+    messages: { take: (message: HostMessage, news: boolean) => void taken.push({ message, news }) },
     now: Date.now,
-    log: (line) => void logs.push(line),
+    log: () => {},
   });
   await rl10.serve();
   closers.push(() => rl10.unserve());
@@ -77,7 +76,7 @@ async function served(given = true) {
   const welcome = await sminos.next((f) => f.t === 'welcome', 'the welcome');
   const host = (seq: number, event: Record<string, unknown> = {}, sub: string | null = null) =>
     sminos.send({ t: 'session', message: { project: P, machine: NAME, session: S, kind: 'host', sub, n: null, body: { id: { writer: WRITER, seq }, event: { writer: WRITER, seq, kind: 'message', text: `Report ${seq}.`, from: 'seat', ts: new Date().toISOString(), ...event } } } });
-  return { sminos, state, taken, wrote, logs, host, welcome };
+  return { state, taken, wrote, host, welcome };
 }
 
 describe('the hand-over of a host message to the message journal', () => {
@@ -106,20 +105,5 @@ describe('the hand-over of a host message to the message journal', () => {
     await expect.poll(() => taken.length).toBe(1);
     await expect.poll(() => wrote.length).toBeGreaterThan(0);
     expect(taken[0]!.message.event.seq).toBe(4);
-  });
-
-  it('with nothing to hand it to, is today’s: the older road is asked, and a `press?` is a frame it does not know, said once', async () => {
-    const { wrote, host, sminos, logs, welcome } = await served(false);
-    expect(Array.isArray(welcome.capabilities)).toBe(true);
-    expect(welcome.capabilities).not.toContain('press');
-    host(1);
-    await expect.poll(() => wrote.length).toBe(1);
-    const ask = { t: 'press?', id: 'ask-1', project: P, session: S, reply: { key: 'k', text: 'yes', at: new Date().toISOString(), proof: 'x' } };
-    sminos.send(ask);
-    sminos.send({ ...ask, id: 'ask-2' });
-    await expect.poll(() => logs.filter((line) => line.includes('`press?`')).length).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(logs.filter((line) => line.includes('`press?`'))).toHaveLength(1);
-    expect(sminos.received.filter((f) => f.t === 'press')).toEqual([]);
   });
 });

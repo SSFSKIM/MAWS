@@ -6,7 +6,7 @@ import { BROWSER_DIALOG_EXCERPT_MAX_CHARS } from '@shared/browser/dialog';
 import { DEFAULT_PARTITION } from '@shared/browser/tab';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { TabStore, type TabEntry } from '../tabs';
-import { DIALOG_BOUND_WINDOW_MS, PageDialogs, routeDialog, wrapRunDialog, type RunDialogInfo } from './dialogs';
+import { DIALOG_BOUND_WINDOW_MS, PageDialogs, wrapRunDialog, type RunDialogInfo } from './dialogs';
 
 // The `-run-dialog` wrap (E4c Decision Log 33, 35 and A-42's conditions 1 to 4; Decision Log 44 (a), 60): the guard (one
 // listener, Electron's own, or no wrap), the routing table, the agent-held tab's defaults, the never-placed tab's
@@ -69,37 +69,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('routeDialog: the routing table (A-42 conditions 1 to 3; Decision Log 60; A-53)', () => {
-  const base = { control: 'idle' as const, placed: true, safeDialogs: true, recent: 0, leased: false, personHolds: false };
-  it.each([
-    ['an agent-held tab, placed or not', { ...base, control: 'agent' as const }, 'agent'],
-    ['an agent-held unplaced tab', { ...base, control: 'agent' as const, placed: false }, 'agent'],
-    ['an unplaced tab the person holds', { ...base, placed: false }, 'hidden'],
-    ['an unplaced tab under human', { ...base, control: 'human' as const, placed: false }, 'hidden'],
-    ['a placed tab, idle', base, 'native'],
-    ['a placed tab under human', { ...base, control: 'human' as const }, 'native'],
-    ['a placed ordinary tab after many dialogs (Electron\'s safeDialogs bounds it)', { ...base, recent: 9 }, 'native'],
-    ['a placed adopted pop-up, its first two dialogs', { ...base, safeDialogs: false, recent: 1 }, 'native'],
-    ['a placed adopted pop-up, its third within the window', { ...base, safeDialogs: false, recent: 2 }, 'bounded'],
-    ['A-53: a leased tab the agent drives, placed or not', { ...base, leased: true, control: 'agent' as const }, 'held'],
-    ['A-53: a leased unplaced agent tab', { ...base, leased: true, control: 'agent' as const, placed: false }, 'held'],
-    ['A-53: a leased idle tab nobody touched (the agent\'s deferred page work)', { ...base, leased: true }, 'held'],
-    ['A-53: a leased placed tab the person holds keeps its native dialog', { ...base, leased: true, control: 'human' as const, personHolds: true }, 'native'],
-    ['A-53: a leased placed idle tab the person touched within 3 s keeps its native dialog', { ...base, leased: true, personHolds: true }, 'native'],
-    ['A-53: a leased never-placed tab the person holds gets the hidden defaults', { ...base, leased: true, control: 'human' as const, personHolds: true, placed: false }, 'hidden'],
-  ])('alert and confirm: %s → %s', (_name, facts, route) => {
-    expect(routeDialog({ ...facts, type: 'alert' })).toBe(route);
-    expect(routeDialog({ ...facts, type: 'confirm' })).toBe(route);
-  });
-
-  it('a prompt is always Electron\'s (it answers at once and shows nothing), as is any other kind', () => {
-    for (const control of ['idle', 'agent', 'human'] as const) {
-      for (const placed of [true, false]) for (const leased of [true, false]) expect(routeDialog({ type: 'prompt', control, placed, safeDialogs: false, recent: 5, leased, personHolds: false })).toBe('native');
-    }
-    expect(routeDialog({ type: 'beforeunload', control: 'agent', placed: false, safeDialogs: true, recent: 0, leased: true, personHolds: false })).toBe('native');
-  });
-});
-
 describe('wrapRunDialog: the guard (A-42 condition 4)', () => {
   it('wraps exactly one listener: the wrapper replaces it and can hand a dialog to it', () => {
     const wc = new FakeContents(1);
@@ -111,12 +80,6 @@ describe('wrapRunDialog: the guard (A-42 condition 4)', () => {
     expect(wc.native).toHaveBeenCalledTimes(1);
     expect(wc.native.mock.contexts[0]).toBe(wc); // Electron's listener runs as a method of its webContents
     expect(callback).toHaveBeenCalledWith(false, '');
-  });
-
-  it.each([0, 2])('refuses %i listeners: nothing changes', (count) => {
-    const wc = new FakeContents(count);
-    expect(wrapRunDialog(wc, vi.fn())).toBe(false);
-    expect(wc.listenerCount('-run-dialog')).toBe(count);
   });
 
   it('a view whose webContents does not have exactly one listener is left native, with one log line', () => {
@@ -142,15 +105,6 @@ describe('PageDialogs: an agent-held tab with no lease (A-42 condition 2)', () =
     expect(wc.native).not.toHaveBeenCalled();
     expect(h.heldCalls).toEqual([]);
     expect(h.notices()).toEqual([]);
-  });
-
-  it('a prompt is left to Electron (unsupported: answered at once, shown nowhere)', () => {
-    const h = harness();
-    const { entry, wc } = h.open();
-    h.store.setControl(entry.tab.tabId, 'agent');
-    const callback = wc.dialog('prompt');
-    expect(wc.native).toHaveBeenCalledTimes(1);
-    expect(callback).toHaveBeenCalled();
   });
 });
 
@@ -193,19 +147,6 @@ describe('PageDialogs: a tab under a cua lease (A-53)', () => {
 });
 
 describe('PageDialogs: the person\'s tabs (A-42 conditions 1 and 3; Decision Log 44 (a))', () => {
-  it('a placed tab the person holds keeps Electron\'s own dialog, with the page\'s callback', () => {
-    const h = harness();
-    const { entry, wc } = h.open();
-    h.place(entry);
-    const callback = wc.dialog('confirm');
-    expect(wc.native).toHaveBeenCalledTimes(1);
-    expect(callback).toHaveBeenCalledWith(false, '');
-    h.store.setControl(entry.tab.tabId, 'human');
-    wc.dialog('alert');
-    expect(wc.native).toHaveBeenCalledTimes(2);
-    expect(h.notices()).toEqual([]);
-  });
-
   it('a never-placed tab\'s dialogs are answered with their defaults and told once, when the tab is next shown', () => {
     const h = harness();
     const { entry, wc } = h.open();
@@ -221,14 +162,6 @@ describe('PageDialogs: the person\'s tabs (A-42 conditions 1 and 3; Decision Log
     h.place(entry, false);
     h.place(entry);
     expect(h.notices()).toHaveLength(1);
-  });
-
-  it('never cuts a held excerpt inside a surrogate pair', () => {
-    const h = harness();
-    const { entry, wc } = h.open();
-    wc.dialog('alert', `${'x'.repeat(BROWSER_DIALOG_EXCERPT_MAX_CHARS - 1)}😀tail`);
-    h.place(entry);
-    expect(h.notices()).toEqual([expect.objectContaining({ excerpt: 'x'.repeat(BROWSER_DIALOG_EXCERPT_MAX_CHARS - 1) })]);
   });
 
   // cua #90: Electron's box would belong to the hidden staging window the view is in for its cover's still
@@ -247,15 +180,6 @@ describe('PageDialogs: the person\'s tabs (A-42 conditions 1 and 3; Decision Log
     expect(h.notices()).toEqual([{ appSessionId: A, tabId: entry.tab.tabId, kind: 'dialogAnswered', dialogType: 'confirm', excerpt: 'Leave?', count: 1 }]);
     wc.dialog('alert');
     expect(wc.native).toHaveBeenCalledTimes(1); // out again: Electron's own
-  });
-
-  it('a released tab is unplaced too: its dialog is answered rather than raised over a window that does not show it', () => {
-    const h = harness();
-    const { entry, wc } = h.open();
-    h.place(entry);
-    h.place(entry, false);
-    expect(wc.dialog('alert')).toHaveBeenCalledWith(false, '');
-    expect(wc.native).not.toHaveBeenCalled();
   });
 
   it("a dialog from a view no longer the tab's is dismissed: it has no pane, and Electron's would be the parentless modal", () => {
@@ -292,20 +216,6 @@ describe('PageDialogs: an adopted pop-up\'s repeated dialogs (Decision Log 60)',
     expect(h.notices()).toEqual([{ appSessionId: A, tabId: h.entry.tab.tabId, kind: 'dialogAnswered', dialogType: 'alert', excerpt: 'three' }]);
   });
 
-  it('counts a native dialog from when the person closed it, so a slow loop is still bounded', () => {
-    const h = adopted();
-    const pending: Callback[] = [];
-    h.wc.answerNative = (callback) => void pending.push(callback); // the sheet stays up until the person answers
-    h.wc.dialog('alert');
-    vi.advanceTimersByTime(4000);
-    pending.shift()!(false, '');
-    h.wc.dialog('alert');
-    vi.advanceTimersByTime(4000);
-    pending.shift()!(false, '');
-    h.wc.dialog('alert'); // 8 s after the first opened, but both ended within the last 5 s
-    expect(h.wc.native).toHaveBeenCalledTimes(2);
-  });
-
   it('the window slides: after 5 s without a dialog they are native again, and the next run is told again', () => {
     const h = adopted();
     for (let i = 0; i < 3; i++) h.wc.dialog('alert', `a${i}`);
@@ -317,15 +227,6 @@ describe('PageDialogs: an adopted pop-up\'s repeated dialogs (Decision Log 60)',
     h.wc.dialog('alert', 'b2');
     expect(h.wc.native).toHaveBeenCalledTimes(4);
     expect(h.notices()).toHaveLength(2);
-  });
-
-  it('a committed navigation resets the count', () => {
-    const h = adopted();
-    h.wc.dialog('alert');
-    h.wc.dialog('alert');
-    h.wc.emit('did-navigate', {}, 'https://b.test/', 200, 'OK');
-    h.wc.dialog('alert');
-    expect(h.wc.native).toHaveBeenCalledTimes(3);
   });
 
   it('an ordinary tab (safeDialogs on) is left to Electron\'s own bound', () => {

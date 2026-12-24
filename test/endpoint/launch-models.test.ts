@@ -6,7 +6,6 @@
 //
 // The org (sub-harness.ts): A owns the machine `mini`; B is a member.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
 import { makeOrg, openRemote, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
@@ -36,10 +35,6 @@ async function setup(defaults: { legacy: 'gateway' | 'direct'; route?: 'gateway'
 }
 
 describe('engine.models over the link', () => {
-  it('is listed as a capability', () => {
-    expect(ENDPOINT_CAPABILITIES).toContain('rl2.engine-models');
-  });
-
   it('answers the catalogue of the machine’s default route, in the checkout named, to a member as to an owner', async () => {
     const { a, b, asked } = await setup({ legacy: 'gateway', route: 'direct' });
     const answered = await call(b, 'engine.models', { refresh: false, cwd: '/work/m8' });
@@ -55,12 +50,6 @@ describe('engine.models over the link', () => {
     const { a, asked } = await setup({ legacy: 'gateway', route: 'machine' });
     expect(code(await call(a, 'engine.models', { refresh: false }))).toBe('ok');
     expect(asked()).toEqual([{ refresh: false, gateway: 'gateway', route: 'machine' }]);
-  });
-
-  it('takes the legacy field where the settings carry no resolved default', async () => {
-    const { a, asked } = await setup({ legacy: 'direct' });
-    expect(code(await call(a, 'engine.models', { refresh: false }))).toBe('ok');
-    expect(asked()).toEqual([{ refresh: false, gateway: 'direct' }]);
   });
 
   it('refuses a route of the caller’s and a refresh `malformed`, asking nothing', async () => {

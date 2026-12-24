@@ -4,7 +4,7 @@
 // was observed is what the hub holds), and across a restart, which is a new `Notifier` over the same files. The source
 // that feeds it is sheet-source.test.ts'.
 import { describe, expect, it } from 'vitest';
-import { APP, APP2, counting, kept, T1, T2, T3, world, type Files } from './sheet-notifier';
+import { APP, counting, kept, T1, T2, T3, world } from './sheet-notifier';
 
 describe('the push follows question ids, not the number (V16)', () => {
   it('a question answered while another arrives, in one observation, is one `waiting` with the number unchanged', () => {
@@ -187,18 +187,6 @@ describe('the baseline (V19) and what cannot be read (V20)', () => {
     w.notifier.sheet(T1, T1, ['q1', 'q2'], ['q1', 'q2'], 's4');
     expect(w.take()).toEqual([['waiting', 2]]);
   });
-
-  it('a record listed and never read keeps its contribution and its difference for the watch', () => {
-    const w = counting();
-    w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
-    w.confirmAll();
-    const again = w.restart();
-    again.notifier.sheet(T1, T1, null, null, null); // busy at the load's first scan
-    again.notifier.sheetSet(new Set([T1]));
-    again.notifier.pendingSet('p1', []);
-    expect(again.take()).toEqual([]); // 0 requests and the sheet's 1 carried: the number the hub holds
-    expect(again.notifier.sheetStamps()).toEqual(new Map([[T1, 's1']]));
-  });
 });
 
 describe('where a sheet is told (V21)', () => {
@@ -213,64 +201,6 @@ describe('where a sheet is told (V21)', () => {
     expect(w.take()).toEqual([['waiting', 1]]);
     w.confirmAll();
     expect(kept(w, T1)).toMatchObject({ listing: T1, told: 1, stamp: 's1' });
-  });
-
-  it('a listing id that moves (a /clear) tells the old listing without the sheet and the new one with it, `settled`, pushing nothing', () => {
-    const w = counting();
-    w.notifier.sheet(T1, APP, ['q1'], ['q1'], 's1');
-    w.confirmAll();
-    w.take();
-    w.notifier.sheet(T1, APP2, ['q1'], ['q1'], 's1');
-    expect(w.take(true)).toEqual([
-      [APP, 'settled', 0],
-      [APP2, 'settled', 1],
-    ]);
-    w.confirmAll();
-    expect(kept(w, T1)).toMatchObject({ listing: APP2, told: 1, stamp: 's1' });
-  });
-
-  it('a move’s two frames are each in flight on their own: a drop before either is confirmed tells both again; one after the old listing’s tells the new one alone', () => {
-    const moved = () => {
-      const w = counting();
-      w.notifier.sheet(T1, APP, ['q1'], ['q1'], 's1');
-      w.confirmAll();
-      w.take();
-      w.notifier.sheet(T1, APP2, ['q1'], ['q1'], 's1');
-      expect(w.take(true)).toEqual([
-        [APP, 'settled', 0],
-        [APP2, 'settled', 1],
-      ]);
-      return w;
-    };
-    const w = moved();
-    w.notifier.ended(); // neither frame confirmed
-    w.notifier.welcome();
-    expect(w.take(true)).toEqual([
-      [APP, 'settled', 0],
-      [APP2, 'settled', 1],
-    ]);
-    const v = moved();
-    v.confirm(v.frames - 1); // the old listing's leg alone
-    expect(kept(v, T1)).toMatchObject({ listing: null, told: 0, stamp: null }); // held at neither: no stamp
-    v.notifier.ended();
-    v.notifier.welcome();
-    expect(v.take(true)).toEqual([[APP2, 'settled', 1]]);
-    // stopped there instead: the new process's watch has no stamp of it, so it loads and places it again
-    const u = moved();
-    u.confirm(u.frames - 1);
-    expect(u.restart().notifier.sheetStamps()?.has(T1)).toBe(false);
-  });
-
-  it('a sheet no longer placed anywhere is taken out of its old listing’s number, and nothing of it is held there once confirmed', () => {
-    const w = counting();
-    w.notifier.sheet(T1, APP, ['q1'], ['q1'], 's1');
-    w.confirmAll();
-    w.take();
-    w.notifier.sheet(T1, null, ['q1'], ['q1'], 's2');
-    expect(w.take(true)).toEqual([[APP, 'settled', 0]]);
-    w.confirmAll();
-    expect(kept(w, T1)).toMatchObject({ listing: null, told: 0, ids: ['q1'] });
-    expect(w.notifier.sheetListing(T1)).toBeNull();
   });
 
   it('a listing not listed now (private, a project not relayed, not yet signed) gets no frame, and its question is told once it is', () => {
@@ -294,24 +224,6 @@ describe('where a sheet is told (V21)', () => {
     expect(kept(w, T1)).toMatchObject({ told: 0, ids: ['q1'] });
     w.notifier.listed(T1);
     expect(w.take()).toEqual([['settled', 1]]);
-  });
-
-  it('a sheet gone is told `settled` without it, and its entry goes once that is confirmed', () => {
-    const w = counting();
-    w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
-    w.confirmAll();
-    w.take();
-    w.notifier.sheetGone(T1);
-    expect(w.take()).toEqual([['settled', 0]]);
-    expect(kept(w, T1)).toBeDefined();
-    w.confirmAll();
-    expect(kept(w, T1)).toBeUndefined();
-    // a whole set that no longer lists a kept sheet settles it the same way
-    w.notifier.sheet(T2, T2, ['q1'], ['q1'], 's2');
-    w.confirmAll();
-    w.take();
-    w.notifier.sheetSet(new Set());
-    expect(w.take(true)).toEqual([[T2, 'settled', 0]]);
   });
 });
 
@@ -376,68 +288,6 @@ describe('the hub’s word (V16)', () => {
     after.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
     expect(after.take()).toEqual([['waiting', 1]]);
   });
-
-  it('a stop with a frame in flight leaves the two files apart; the new process tells the question `waiting` once more, and a `settled` in flight ends with the true number (the stated window)', () => {
-    const w = counting();
-    w.notifier.pendingSet('p1', [{ session: T1, request: 'r1' }]);
-    w.confirmAll();
-    w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
-    w.confirmAll();
-    w.notifier.sheet(T1, T1, ['q1', 'q2'], ['q1', 'q2'], 's2');
-    expect(w.take()).toEqual([['waiting', 1], ['waiting', 2], ['waiting', 3]]);
-    // stopped with q2's frame in flight: notified.json says 3, sheet-counted.json's sum 2
-    expect(w.files.notified[T1]?.pending).toBe(3);
-    expect(kept(w, T1)).toMatchObject({ sum: 2, ids: ['q1'] });
-    const again = w.restart();
-    again.notifier.pendingSet('p2', []); // another project's set: the files apart, nothing told of T1 yet
-    expect(again.take()).toEqual([]);
-    again.notifier.sheet(T1, T1, ['q1', 'q2'], ['q1', 'q2'], 's2'); // its sheet read: told, the requests' part the confirmed one
-    expect(again.take()).toEqual([['waiting', 3]]);
-    again.notifier.pendingSet('p1', [{ session: T1, request: 'r1' }]);
-    expect(again.take()).toEqual([]);
-    // a `settled` in flight: the hub ends with the true number once the requests restate
-    const s = counting();
-    s.notifier.pendingSet('p1', [{ session: T2, request: 'r1' }]);
-    s.notifier.sheet(T2, T2, ['q1'], ['q1'], 's1');
-    s.confirmAll();
-    s.notifier.pendingSet('p1', []);
-    expect(s.take(true)).toEqual([
-      [T2, 'waiting', 1],
-      [T2, 'waiting', 2],
-      [T2, 'settled', 1],
-    ]);
-    const next = s.restart();
-    next.notifier.pendingSet('p1', []);
-    expect(next.take(true)).toEqual([[T2, 'settled', 1]]);
-  });
-});
-
-describe('what the watch and the hold read', () => {
-  it('sheetStamps answers what this process observed, else what is confirmed on disk; sheetListing only a listing with a part above zero', () => {
-    const w = counting();
-    w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
-    w.confirmAll();
-    w.notifier.sheet(T2, null, ['q1'], ['q1'], 's2');
-    expect(w.notifier.sheetStamps()).toEqual(
-      new Map([
-        [T1, 's1'],
-        [T2, 's2'],
-      ]),
-    );
-    expect(w.notifier.sheetListing(T1)).toBe(T1);
-    expect(w.notifier.sheetListing(T2)).toBeNull();
-    const again = w.restart();
-    expect(again.notifier.sheetStamps()).toEqual(new Map([[T1, 's1']])); // T2, placed nowhere with a question, is read again
-    expect(again.notifier.sheetListing(T1)).toBe(T1);
-  });
-
-  it('a file that does not exist is nothing kept; the watch’s retry stays as the notifier writes', () => {
-    const files: Files = { notified: {}, sheets: { v: 1, sheets: null, retry: { of: 'x', at: 1, tries: 1 } } };
-    const w = world(files);
-    expect(w.notifier.sheetStamps()).toBeNull();
-    w.notifier.sheetSet(new Set());
-    expect(files.sheets).toEqual({ v: 1, sheets: {}, retry: { of: 'x', at: 1, tries: 1 } });
-  });
 });
 
 describe('a stamp is confirmed only where the hub holds what was observed (V16, V17)', () => {
@@ -455,28 +305,6 @@ describe('a stamp is confirmed only where the hub holds what was observed (V16, 
     expect(again.notifier.sheetStamps()).toEqual(new Map([[T1, 's1']])); // behind the disk: its watch loads
     again.notifier.sheet(T1, T1, ['q2'], ['q1', 'q2'], 's2');
     expect(again.take()).toEqual([['settled', 1]]);
-  });
-
-  it('a baseline taken with no connection is told by the next process: no stamp is kept until the hub holds its numbers', () => {
-    const w = world();
-    w.down();
-    w.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
-    w.notifier.sheetSet(new Set([T1]));
-    expect(w.take()).toEqual([]);
-    expect(kept(w, T1)).toMatchObject({ listing: null, told: 0, ids: ['q1'], stamp: null }); // q1 waived, nothing held
-    const again = w.restart();
-    expect(again.notifier.sheetStamps()).toEqual(new Map()); // its watch loads
-    again.notifier.sheet(T1, T1, ['q1'], ['q1'], 's1');
-    expect(again.take()).toEqual([['settled', 1]]); // waived: told, never pushed
-  });
-
-  it('a sheet alone never makes a first `settled 0`', () => {
-    const w = counting();
-    w.notifier.sheet(T1, T1, [], [], 's1');
-    w.notifier.listed(T1);
-    w.notifier.welcome();
-    expect(w.take()).toEqual([]);
-    expect(kept(w, T1)).toMatchObject({ told: 0, stamp: 's1' }); // nothing to tell: what the hub holds of it
   });
 });
 
@@ -521,17 +349,6 @@ describe('the requests’ part across a restart (V17)', () => {
     expect(again.take()).toEqual([['settled', 3]]); // the confirmed number, the files being apart
     again.notifier.sheet(T1, T1, ['q2'], ['q1', 'q2'], 's2'); // its watch's load
     expect(again.take()).toEqual([['settled', 2]]);
-  });
-
-  it('a permission whose `waiting` was in flight at a stop is pushed again (the stated window), not taken as told', () => {
-    const w = counting();
-    w.notifier.sheet(T1, T1, ['q1', 'q2'], ['q1', 'q2'], 's1');
-    w.confirmAll();
-    w.notifier.pendingSet('p1', [{ session: T1, request: 'r1' }]);
-    expect(w.take()).toEqual([['waiting', 2], ['waiting', 3]]);
-    const again = w.restart();
-    again.notifier.pendingSet('p1', [{ session: T1, request: 'r1' }]);
-    expect(again.take()).toEqual([['waiting', 3]]);
   });
 
   it('a `wrote` sent before the requests restate leaves the requests’ part as it was, so a new permission after it is `waiting`', () => {

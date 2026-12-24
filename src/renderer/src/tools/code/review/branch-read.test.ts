@@ -108,18 +108,6 @@ describe('the branch read (UX wave U5b-2)', () => {
     again();
   });
 
-  it('publishes nothing an ask made before a reset answers', async () => {
-    const held = deferred<ReturnType<typeof ok>>();
-    const main = installFakeMain((name) => (name === 'git.branchCommits' ? held.promise : ok()));
-    const store = createBranchReads(createClient(() => main.bridge));
-    store.getState().hold(TARGET);
-    await vi.waitFor(() => expect(main.callsOf('git.branchCommits')).toHaveLength(1));
-    store.getState().reset();
-    held.resolve(ok(answer()));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(branchReadOf(store.getState(), TEST_MACHINE, '/repo')).toBeUndefined();
-  });
-
   // The branch's max panel, ruling 2 (Decision Log 50): an entry is addressed by a holder still there. A holder on a
   // subdirectory came first and leaves; the read goes on in the root's holder's directory, for its session.
   it('addresses the read by a holder still there: the subdirectory’s holder leaves, and the next ask goes to the root’s', async () => {

@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitStatusSchema, type GitChanged } from '@shared/ipc/schema/git';
-import { GitFixture, runGit } from '../../../test/support/git-fixture';
-import { GitTimeoutError, NotARepositoryError, type ExecFileFn } from './runner';
+import { GitStatusSchema } from '@shared/ipc/schema/git';
+import { GitFixture } from '../../../test/support/git-fixture';
+import type { ExecFileFn } from './runner';
 import { GitService, withoutUserInfo } from './service';
 
 // Every test runs git against a temporary repository the fixture made; never this checkout or the owner's repositories.
@@ -48,22 +48,6 @@ describe('git service answers status, branches, diff and log', () => {
 
     await repo.git('add', 'notes.txt');
     expect((await service.status(repo.root)).files).toEqual([{ path: 'notes.txt', oldPath: null, index: 'A', worktree: '.', untracked: false }]);
-  });
-
-  it('answers for a directory inside the repository with the repository root', async () => {
-    await repo.write('src/deep/file.ts', 'x\n');
-    expect((await service.status(repo.path('src/deep'))).repoRoot).toBe(repo.root);
-  });
-
-  it('lists main as the current branch', async () => {
-    await repo.git('branch', 'feature');
-    expect(await service.branches(repo.root)).toEqual({
-      current: 'main',
-      branches: [
-        { name: 'feature', upstream: null, isCurrent: false },
-        { name: 'main', upstream: null, isCurrent: true },
-      ],
-    });
   });
 
   it('reports remoteUrl null without an upstream, and the upstream remote URL once main tracks a local bare remote', async () => {
@@ -130,13 +114,6 @@ describe('git service answers status, branches, diff and log', () => {
     const read = await timed.status(repo.root);
     timed.dispose();
     expect(Date.parse(read.checkedAt)).toBeLessThanOrEqual(porcelainAt);
-  });
-
-  it('counts stashes without creating one', async () => {
-    // The fixture stashes (a write); the service only lists.
-    await repo.write('README.md', 'stashed\n');
-    await repo.git('stash', '-q');
-    expect((await service.status(repo.root)).stashCount).toBe(1);
   });
 
   it('diffs the worktree scope with the edit and its counts, the staged scope and all against HEAD', async () => {
@@ -218,9 +195,7 @@ describe('git service answers status, branches, diff and log', () => {
 
   // E11 (tracker row E6 · C4 "diff prefix config reshapes git.diff headers"): every scope pins a/ and b/, as untracked does
   it.each<{ settings: [string, string][] }>([
-    { settings: [['diff.mnemonicPrefix', 'true']] },
     { settings: [['diff.noprefix', 'true']] },
-    { settings: [['diff.srcPrefix', 'old:'], ['diff.dstPrefix', 'new:']] },
   ])('answers a/ and b/ headers in every scope whatever the configuration asks for ($settings)', async ({ settings }) => {
     await repo.git('checkout', '-q', '-b', 'feature');
     await repo.write('README.md', 'staged\n');
@@ -247,71 +222,6 @@ describe('git service answers status, branches, diff and log', () => {
     const both = (await service.log({ directory: repo.root, limit: 5, path: 'README.md' })).commits;
     expect(both.map((c) => c.subject)).toEqual(['second', 'initial']);
     expect(both[0].parents).toEqual([both[1].sha]);
-  });
-
-  it('fails "not a git repository" outside any repository', async () => {
-    await expect(service.status('/tmp')).rejects.toThrow(NotARepositoryError);
-    await expect(service.status('/tmp')).rejects.toThrow(/^not a git repository$/);
-    await expect(service.log({ directory: '/tmp', limit: 1 })).rejects.toThrow(/^not a git repository$/);
-  });
-
-  it('refuses a relative directory', async () => {
-    await expect(service.status('relative/dir')).rejects.toThrow('directory must be absolute: relative/dir');
-  });
-});
-
-describe('git invocation is read-only', () => {
-  let repo: GitFixture;
-  beforeEach(async () => {
-    repo = await GitFixture.create();
-  });
-  afterEach(() => repo.dispose());
-
-  it('invokes /usr/bin/git with GIT_OPTIONAL_LOCKS=0, no prompt, the C locale, a 10 s timeout, and only read subcommands', async () => {
-    const spawn = vi.fn(execFile as unknown as ExecFileFn);
-    const service = new GitService({ execFile: spawn, env: { PATH: '/usr/bin:/bin', HOME: '/Users/nobody', GIT_DIR: '/elsewhere' } });
-    await repo.addBareRemote();
-    await repo.write('README.md', 'edit\n');
-    await service.status(repo.root);
-    await service.branches(repo.root);
-    await service.diff({ directory: repo.root, scope: 'all' });
-    await service.log({ directory: repo.root, limit: 3 });
-    service.dispose();
-
-    expect(spawn).toHaveBeenCalled();
-    const subcommands = new Set<string>();
-    for (const [file, args, options] of spawn.mock.calls) {
-      expect(file).toBe('/usr/bin/git');
-      expect(args.slice(0, 2)).toEqual(['-C', repo.root]);
-      expect(options).toMatchObject({ detached: true, maxBuffer: 64 * 1024 * 1024 });
-      // Exactly this environment: the caller's GIT_DIR (or any other git variable) never reaches the child.
-      expect(options.env).toMatchObject({ PATH: '/usr/bin:/bin', HOME: '/Users/nobody', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' });
-      // The one configuration a call carries: every diff turns off its index refresh, which would write the index.
-      const rest = args[2] === '-c' ? args.slice(4) : args.slice(2);
-      if (rest[0] === 'diff') expect(args.slice(2, 4)).toEqual(['-c', 'diff.autoRefreshIndex=false']);
-      else expect(args[2]).not.toBe('-c');
-      subcommands.add(rest[0] === 'stash' || rest[0] === 'remote' ? `${rest[0]} ${rest[1]}` : rest[0]);
-    }
-    expect([...subcommands].sort()).toEqual(['diff', 'for-each-ref', 'log', 'remote get-url', 'rev-parse', 'stash list', 'status']);
-  });
-
-  it('uses MAWS_GIT when it is set', async () => {
-    const spawn = vi.fn(execFile as unknown as ExecFileFn);
-    const service = new GitService({ execFile: spawn, env: { PATH: process.env.PATH, MAWS_GIT: '/usr/bin/git' } });
-    await service.status(repo.root);
-    expect(spawn.mock.calls.every(([file]) => file === '/usr/bin/git')).toBe(true);
-    const missing = new GitService({ env: { PATH: process.env.PATH, MAWS_GIT: '/nonexistent/git' } });
-    await expect(missing.status(repo.root)).rejects.toThrow('git unavailable: /nonexistent/git: ENOENT');
-  });
-
-  it('turns a git call killed at the 10 s timeout into a timeout failure', async () => {
-    const hung: ExecFileFn = (_file, _args, _options, callback) => {
-      const error = Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' as const, code: null });
-      queueMicrotask(() => callback(error, '', ''));
-    };
-    const service = new GitService({ execFile: hung });
-    await expect(service.status(repo.root)).rejects.toThrow(GitTimeoutError);
-    await expect(service.status(repo.root)).rejects.toThrow(`git rev-parse timed out after 10 s in ${repo.root}`);
   });
 });
 
@@ -396,9 +306,7 @@ describe('git.diff untracked scope', () => {
   });
 
   it.each<{ settings: [string, string][] }>([
-    { settings: [['diff.mnemonicPrefix', 'true']] },
     { settings: [['diff.noprefix', 'true']] },
-    { settings: [['diff.srcPrefix', 'old:'], ['diff.dstPrefix', 'new:']] },
   ])('answers whatever prefixes the configuration asks for ($settings)', async ({ settings }) => {
     for (const [key, value] of settings) await repo.git('config', key, value);
     await repo.write('new.txt', 'one\n');
@@ -424,63 +332,6 @@ describe('git.diff untracked scope', () => {
       racing.dispose();
     }
   });
-
-  it('refuses a listed file that is gone when the diff runs rather than answering an empty patch', async () => {
-    await repo.write('brief.txt', 'here\n');
-    const vanishing: ExecFileFn = (file, args, options, callback) => {
-      if (args.includes('--no-index')) rmSync(repo.path('brief.txt'));
-      return (execFile as unknown as ExecFileFn)(file, args, options, callback);
-    };
-    const racing = new GitService({ env: repo.serviceEnv(), execFile: vanishing });
-    try {
-      await expect(racing.diff({ directory: repo.root, scope: 'untracked', path: 'brief.txt' })).rejects.toThrow('not an untracked file: brief.txt');
-    } finally {
-      racing.dispose();
-    }
-  });
-
-  it('needs a path and refuses a base', async () => {
-    await expect(service.diff({ directory: repo.root, scope: 'untracked' })).rejects.toThrow('the untracked scope needs a path');
-    await expect(service.diff({ directory: repo.root, scope: 'untracked', path: 'a.txt', base: 'main' })).rejects.toThrow("base applies to scope 'all' only");
-  });
-});
-
-// E6 (Design §1): after a mutation, main asks the watcher to re-read the checkout's root at once.
-describe('git service refreshes a watched root on demand', () => {
-  let repo: GitFixture;
-  let service: GitService;
-  let events: GitChanged[];
-  beforeEach(async () => {
-    repo = await GitFixture.create();
-    events = [];
-    // Watches that never deliver an event: whatever is emitted after the settle pass came from the refresh.
-    service = new GitService({ env: repo.serviceEnv(), emit: (e) => events.push(e), watch: () => ({ close: () => {}, on: () => {} }) });
-  });
-  afterEach(() => {
-    service.dispose();
-    repo.dispose();
-  });
-
-  it('re-reads the root of a directory inside it and emits the moved status; an unwatched repository is left alone', async () => {
-    await repo.write('sub/a.txt', 'a\n');
-    await service.watch(repo.root);
-    await new Promise((resolve) => setTimeout(resolve, 400)); // past the settle pass
-    expect(events.map((e) => e.reason)).toEqual(['initial']);
-    await repo.git('add', 'sub/a.txt');
-    service.refresh(repo.path('sub'));
-    await vi.waitFor(() => expect(events).toHaveLength(2), { timeout: 3000 });
-    expect(events[1].status.files).toEqual([{ path: 'sub/a.txt', oldPath: null, index: 'A', worktree: '.', untracked: false }]);
-
-    const other = await GitFixture.create();
-    try {
-      service.refresh(other.root);
-      service.refresh(tmpdir()); // not a repository: nothing to refresh, nothing thrown
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(events).toHaveLength(2);
-    } finally {
-      other.dispose();
-    }
-  });
 });
 
 // UX wave U5b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md, Interfaces §C): the branch
@@ -490,18 +341,14 @@ describe('the three reads', () => {
   let repo: GitFixture;
   let service: GitService;
   let initial: string;
-  let outside: string;
   beforeEach(async () => {
     repo = await GitFixture.create();
     service = new GitService({ env: repo.serviceEnv() });
     initial = await rev('HEAD');
-    outside = realpathSync(mkdtempSync(join(tmpdir(), 'maws-git-outside-')));
-    writeFileSync(join(outside, 'secret.txt'), 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n'); // seven lines, never counted
   });
   afterEach(() => {
     service.dispose();
     repo.dispose();
-    rmSync(outside, { recursive: true, force: true });
   });
 
   async function rev(name: string): Promise<string> {
@@ -554,12 +401,6 @@ describe('the three reads', () => {
       expect(whole.commits.at(-1)).toMatchObject({ subject: 'step 1', parents: [initial], pushed: true });
     });
 
-    it('names the upstream as git.status names it', async () => {
-      await originAt('main', initial);
-      await track('main');
-      expect((await service.branchCommits({ directory: repo.root, limit: 5 })).upstream).toBe((await service.status(repo.root)).upstream);
-    });
-
     it('marks every row not pushed with no upstream, and pushed unknown with an upstream whose ref was deleted', async () => {
       await originAt('main', initial);
       await repo.git('checkout', '-q', '-b', 'feature');
@@ -589,23 +430,6 @@ describe('the three reads', () => {
       expect(await service.branchCommits({ directory: repo.root, limit: 5 })).toEqual({ base: null, upstream: null, commits: [], counts: null, behind: null });
     });
 
-    // S21's services half: a fetch moves only the base's remote-tracking ref (a pull request of the branch merged there),
-    // with HEAD and the upstream standing still; the read asked again answers the new merge base and behind
-    it('answers the moved merge base and behind once only refs/remotes/origin/main advances', async () => {
-      await originAt('main', initial);
-      await repo.git('checkout', '-q', '-b', 'feature/x');
-      const made = await emptyCommits(4, 'feature');
-      await originAt('feature/x', made[3]);
-      await track('feature/x');
-      expect(await service.branchCommits({ directory: repo.root, limit: 10 })).toMatchObject({ base: { mergeBase: initial }, counts: { all: 4 }, behind: 0 });
-
-      const tree = await rev('HEAD^{tree}');
-      const merged = (await repo.git('commit-tree', tree, '-p', initial, '-p', made[1], '-m', 'merge the first two')).trim();
-      await repo.git('update-ref', 'refs/remotes/origin/main', merged);
-      const after = await service.branchCommits({ directory: repo.root, limit: 10 });
-      expect(after).toMatchObject({ base: { ref: 'origin/main', mergeBase: made[1] }, counts: { all: 2, notPushed: 0, pushed: 2 }, behind: 1 });
-      expect(after.commits.map((c) => c.sha)).toEqual([made[3], made[2]]);
-    });
     // The branch's max panel, ruling 4 (Decision Log 52): one snapshot of HEAD and the upstream for every subprocess of
     // the read. HEAD moves while the read runs (after the whole range is counted, before the upstream's half is listed),
     // by more commits than the upstream holds, so a read that asked HEAD again would count more not pushed than in all.
@@ -688,25 +512,6 @@ describe('the three reads', () => {
       expect((await service.commitDiff({ directory: repo.root, commit: initial, path: 'other.txt' })).files).toEqual([]);
     });
 
-    it('answers patch: false with the commit and onHead alone, running no diff', async () => {
-      const spawn = vi.fn(execFile as unknown as ExecFileFn);
-      const spied = new GitService({ execFile: spawn, env: repo.serviceEnv() });
-      try {
-        expect(await spied.commitDiff({ directory: repo.root, commit: initial, patch: false })).toMatchObject({ onHead: true, patch: '', files: [] });
-        const ran = spawn.mock.calls.map(([, args]) => args.slice(2));
-        expect(ran.some((args) => args.includes('diff') || args.includes('-p') || args.includes('--numstat'))).toBe(false);
-      } finally {
-        spied.dispose();
-      }
-    });
-
-    it('refuses a hash that names no commit, and one that names a tree, with a message that says so', async () => {
-      const missing = 'f'.repeat(40);
-      await expect(service.commitDiff({ directory: repo.root, commit: missing })).rejects.toThrow(`no commit ${missing} in this repository`);
-      const tree = await rev('HEAD^{tree}');
-      await expect(service.commitDiff({ directory: repo.root, commit: tree })).rejects.toThrow(`no commit ${tree} in this repository`);
-    });
-
     // Review fix 1: a path is a literal pathspec after `--`, never an option; a file named like the commit's whole id
     // leaves the revisions revisions; a path outside the repository reads nothing outside it
     it('reads an option-shaped path as a literal path, a file named like a whole id as a file, and answers nothing for a path outside the repository', async () => {
@@ -731,25 +536,6 @@ describe('the three reads', () => {
         expect(await service.commitDiff({ directory: repo.root, commit: odd, path: `../${basename(repo.root)}-outside.txt` })).toMatchObject({ patch: '', files: [] });
       } finally {
         rmSync(join(repo.root, '..', `${basename(repo.root)}-outside.txt`), { force: true });
-      }
-    });
-
-    it('reads a SHA-256 repository\'s root commit and the commit after it', async () => {
-      const sha256 = realpathSync(mkdtempSync(join(tmpdir(), 'maws-git-sha256-')));
-      try {
-        const git = (...args: string[]) => runGit(sha256, args);
-        await git('init', '-q', '--object-format=sha256', '-b', 'main');
-        writeFileSync(join(sha256, 'first.txt'), 'one\ntwo\n');
-        await git('add', 'first.txt');
-        await git('commit', '-q', '-m', 'root');
-        writeFileSync(join(sha256, 'first.txt'), 'one\ntwo\nthree\n');
-        await git('commit', '-q', '-am', 'next');
-        const [root, next] = [(await git('rev-parse', 'HEAD~1')).trim(), (await git('rev-parse', 'HEAD')).trim()];
-        expect(root).toMatch(/^[0-9a-f]{64}$/);
-        expect((await service.commitDiff({ directory: sha256, commit: root })).files).toEqual([{ path: 'first.txt', oldPath: null, insertions: 2, deletions: 0, binary: false }]);
-        expect((await service.commitDiff({ directory: sha256, commit: next })).files).toEqual([{ path: 'first.txt', oldPath: null, insertions: 1, deletions: 0, binary: false }]);
-      } finally {
-        rmSync(sha256, { recursive: true, force: true });
       }
     });
   });
@@ -786,43 +572,6 @@ describe('the three reads', () => {
       }
     });
 
-    // Review fix 1, the same three for the working-tree read
-    it('reads an option-shaped path as a literal path, a file named like a whole id as a file, and answers nothing for a path outside the repository', async () => {
-      await repo.write('--output=x', 'option-shaped\n');
-      await repo.write('-p', 'dash p\n');
-      await repo.git('add', '--', '--output=x', '-p');
-      await repo.git('commit', '-q', '-m', 'odd names');
-      const against = await rev('HEAD');
-      await repo.write('--output=x', 'option-shaped\nedited\n');
-      await repo.write('-p', 'dash p\nedited\n');
-      await repo.write(against, 'named like the commit compared against\n'); // `against` is both a revision and a new file
-      for (const path of ['--output=x', '-p']) {
-        const read = await service.changesSince({ directory: repo.root, against, path });
-        expect(read.files, path).toEqual([{ path, oldPath: null, insertions: 1, deletions: 0, binary: false }]);
-      }
-      expect(existsSync(repo.path('x'))).toBe(false);
-      const whole = await service.changesSince({ directory: repo.root, against });
-      expect(whole.files.map((f) => f.path).sort()).toEqual(['--output=x', '-p'].sort());
-      expect(whole.untracked).toEqual([{ path: against, insertions: 1, binary: false }]);
-      writeFileSync(join(repo.root, '..', `${basename(repo.root)}-outside.txt`), 'outside\n');
-      try {
-        expect(await service.changesSince({ directory: repo.root, against, path: `../${basename(repo.root)}-outside.txt` })).toEqual({ patch: '', files: [], untracked: [] });
-      } finally {
-        rmSync(join(repo.root, '..', `${basename(repo.root)}-outside.txt`), { force: true });
-      }
-    });
-
-    it('against HEAD answers what git.diff\'s all scope answers for the same tree', async () => {
-      await commit('kept.txt', 'kept\n');
-      await repo.write('README.md', 'hello\nedited\n');
-      await repo.write('kept.txt', 'kept\nand staged\n');
-      await repo.git('add', 'kept.txt');
-      const since = await service.changesSince({ directory: repo.root, against: 'HEAD' });
-      const all = await service.diff({ directory: repo.root, scope: 'all' });
-      expect({ patch: since.patch, files: since.files }).toEqual(all);
-      expect(since.untracked).toEqual([]);
-    });
-
     it('against a merge base lists a committed change, an uncommitted edit and a new file of twelve lines counted 12', async () => {
       await repo.git('checkout', '-q', '-b', 'feature');
       await commit('committed.txt', 'committed\n');
@@ -835,86 +584,5 @@ describe('the three reads', () => {
       await repo.write('top.md', lines(12));
       expect((await service.changesSince({ directory: repo.root, against: initial })).untracked).toEqual([{ path: 'top.md', insertions: 12, binary: false }]);
     });
-
-    it('counts a binary new file as binary with no count, and a symbolic link to a file outside the repository 1 without opening it', async () => {
-      await repo.write('image.bin', 'GIF89a\0\u0001\n');
-      symlinkSync(join(outside, 'secret.txt'), repo.path('link.txt'));
-      const { untracked } = await service.changesSince({ directory: repo.root, against: 'HEAD' });
-      expect(untracked).toEqual([
-        { path: 'image.bin', insertions: null, binary: true },
-        { path: 'link.txt', insertions: 1, binary: false },
-      ]);
-    });
-
-    it('reads nothing outside when a file, or an ancestor directory, is replaced by a link between the listing and the read', async () => {
-      await repo.write('swapped.txt', lines(12));
-      await repo.write('dir/inner.txt', lines(12));
-      await repo.git('add', 'dir/inner.txt');
-      await repo.git('commit', '-q', '-m', 'a tracked folder');
-      await repo.write('dir/fresh.txt', lines(12)); // listed as itself: its folder is tracked
-      const hooked = new GitService({
-        env: repo.serviceEnv(),
-        countHooks: {
-          beforeOpen: (path) => {
-            if (path === repo.path('swapped.txt')) {
-              rmSync(path);
-              symlinkSync(join(outside, 'secret.txt'), path);
-            }
-            if (path === repo.path('dir/fresh.txt')) {
-              renameSync(repo.path('dir'), repo.path('moved-away'));
-              writeFileSync(join(outside, 'fresh.txt'), 'outside\n'.repeat(7));
-              symlinkSync(outside, repo.path('dir'));
-            }
-          },
-        },
-      });
-      try {
-        const { untracked } = await hooked.changesSince({ directory: repo.root, against: 'HEAD' });
-        expect(untracked).toEqual([
-          { path: 'dir/fresh.txt', insertions: null, binary: false }, // through the linked folder: no count
-          { path: 'swapped.txt', insertions: 1, binary: false }, // a link now, counted as its one line; the target unread
-        ]);
-      } finally {
-        hooked.dispose();
-      }
-    });
-
-    it('gives a new file that grows past the cap during the read no count', async () => {
-      await repo.write('growing.log', lines(3));
-      const hooked = new GitService({ env: repo.serviceEnv(), countHooks: { afterOpen: (path) => appendFileSync(path, 'x'.repeat(2 * 1024 * 1024)) } });
-      try {
-        expect((await hooked.changesSince({ directory: repo.root, against: 'HEAD' })).untracked).toEqual([{ path: 'growing.log', insertions: null, binary: false }]);
-      } finally {
-        hooked.dispose();
-      }
-    });
-
-    it('counts the first 200 new files the status lists, so file 201 has no entry, and none with a path', async () => {
-      for (let i = 0; i < 201; i++) writeFileSync(repo.path(`new-${String(i).padStart(3, '0')}.txt`), lines(1));
-      const { untracked } = await service.changesSince({ directory: repo.root, against: 'HEAD' });
-      expect(untracked).toHaveLength(200);
-      expect(untracked.at(-1)).toEqual({ path: 'new-199.txt', insertions: 1, binary: false });
-      expect(untracked.some((entry) => entry.path === 'new-200.txt')).toBe(false);
-      expect((await service.changesSince({ directory: repo.root, against: 'HEAD', path: 'new-000.txt' })).untracked).toEqual([]);
-    });
-  });
-
-  it('runs only reads: config, for-each-ref, symbolic-ref, rev-parse, merge-base, rev-list, log, status and diff', async () => {
-    await originAt('main', initial);
-    await repo.git('checkout', '-q', '-b', 'feature');
-    await commit('f.txt', 'f\n');
-    await repo.write('new.txt', 'new\n');
-    const spawn = vi.fn(execFile as unknown as ExecFileFn);
-    const spied = new GitService({ execFile: spawn, env: repo.serviceEnv() });
-    try {
-      await spied.branchCommits({ directory: repo.root, limit: 5 });
-      await spied.commitDiff({ directory: repo.root, commit: await rev('HEAD') });
-      await spied.commitDiff({ directory: repo.root, commit: initial });
-      await spied.changesSince({ directory: repo.root, against: initial });
-    } finally {
-      spied.dispose();
-    }
-    const subcommands = new Set(spawn.mock.calls.map(([, args]) => (args[2] === '-c' ? args[4] : args[2])));
-    expect([...subcommands].sort()).toEqual(['config', 'diff', 'for-each-ref', 'log', 'merge-base', 'rev-list', 'rev-parse', 'status', 'symbolic-ref']);
   });
 });

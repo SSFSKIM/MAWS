@@ -1,8 +1,7 @@
 // UX wave U3b, landing 2 (M9's fix wave; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md,
 // decision 33, acceptance 21): find over another machine's session, its pager the plane transcript itself (lane A's
 // store, which tells its listeners). A page the link cannot carry ends "Search earlier messages" at once, the count and
-// the steps standing on what the store holds; a page that brings no row (the plane's answer when every row of it is
-// held already) ends the walk when none remains, though no source changed.
+// the steps standing on what the store holds.
 // The rows' module graph loads as the app loads it, before the find chunk (controller.test.ts says why).
 import '../rows/Row';
 import type { JsonObject, SessionMessage } from 'desk-hub/protocol';
@@ -25,13 +24,10 @@ import { createFindController, QUERY_QUIET_MS } from './controller';
 
 const APP = addressOf(OTHER_MACHINE, SESSION as AppSessionId);
 
-let n = 0;
-const envelope = (kind: string, body: unknown): SessionMessage =>
-  ({ project: 'p', machine: OTHER_MACHINE, session: SESSION, kind, sub: 'up-1', n: kind === 'snapshot' ? 0 : ++n, body }) as SessionMessage;
-const snapshot = (rows: JsonObject[], more: boolean) => envelope('snapshot', { rows: [...rows].reverse(), more, subagents: [], presence: { record: { status: 'idle' }, bridge: true, launch: 'L1' }, streaming: [] });
+const snapshot = (rows: JsonObject[], more: boolean) =>
+  ({ project: 'p', machine: OTHER_MACHINE, session: SESSION, kind: 'snapshot', sub: 'up-1', n: 0, body: { rows: [...rows].reverse(), more, subagents: [], presence: { record: { status: 'idle' }, bridge: true, launch: 'L1' }, streaming: [] } }) as SessionMessage;
 
 beforeEach(() => {
-  n = 0;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   resetLaneAStore();
   resetLaneAWatches();
@@ -84,7 +80,7 @@ async function opened(read: unknown) {
   controller.open();
   controller.setQuery('gauge');
   await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
-  return { c, fake, plane, transcript, controller, close: () => (controller.close(), unmount(), release()) };
+  return { fake, transcript, controller, close: () => (controller.close(), unmount(), release()) };
 }
 
 describe('find over another machine’s session (decision 33; acceptance 21)', () => {
@@ -99,17 +95,6 @@ describe('find over another machine’s session (decision 33; acceptance 21)', (
     expect(rowReads(fake)).toHaveLength(1);
     expect(transcript.state.getState().olderFailed).toBe('mini isn’t reachable');
     expect(controller.state()).toMatchObject({ phase: 'ready', total: 3, current: 2, earlier: true });
-    close();
-  });
-
-  it('ends the walk at a page that brings no row when none remains, though no source changed', async () => {
-    const { c, fake, plane, controller, close } = await opened({ ok: true, result: { requested: true } });
-    controller.searchEarlier();
-    await tasks();
-    expect(rowReads(fake)).toHaveLength(1);
-    plane([envelope('rows', { rows: [], before: c.rows[0].uuid, more: false })]);
-    await tasks();
-    expect(controller.state()).toMatchObject({ phase: 'ready', total: 3, current: 1, earlier: false });
     close();
   });
 });

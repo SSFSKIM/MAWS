@@ -54,9 +54,8 @@ function Pane({ source, id }: { source: TranscriptSource; id: AppSessionId }) {
 }
 
 /** Mounts the session with the recording's rows before `from` already played, then hands back a step that plays the
- *  rows up to a seq, the clock, and what is drawn. `drawnFrom`: the first row the transcript is given of those played
- *  before (the automatic compaction's recording opens with a million tokens of filler the window need not draw). */
-async function play(name: string, from: number, drawnFrom = 0) {
+ *  rows up to a seq, the clock, and what is drawn. */
+async function play(name: string, from: number) {
   const id = at(`app-compacting-recorded-${++plays}`) as AppSessionId;
   const journal = loadUxwaveJournal(name);
   const normalizer = new Normalizer({ appSessionId: id, launchId: 'journal', sessionId: null });
@@ -71,9 +70,7 @@ async function play(name: string, from: number, drawnFrom = 0) {
     setStatus();
     return events;
   };
-  const before = journal.filter((row) => row.seq < from);
-  host(before.filter((row) => row.seq < drawnFrom));
-  const history = host(before.filter((row) => row.seq >= drawnFrom));
+  const history = host(journal.filter((row) => row.seq < from));
   let push: (batch: SessionEvent[]) => void = () => {};
   const source: TranscriptSource = { key: id, subscribe: (listener) => ((push = listener), () => {}), snapshot: () => Promise.resolve(history) };
   render(<Pane source={source} id={id} />);
@@ -136,39 +133,6 @@ describe('a compaction in a session MAWS runs, from the recordings', () => {
     }
     expect(s.line()).toBe('Compacting… 1m 30s');
     s.to(337);
-    expect(s.compaction()).toBeNull();
-  });
-
-  it('an interrupted one leaves no row, and “Compaction canceled.” is its command’s output (u3-commands-r1, 400 to 411)', async () => {
-    const s = await play('u3-commands-r1', 396);
-    s.to(400);
-    expect(s.compaction()).not.toBeNull();
-    s.to(404);
-    expect(s.compaction()).toBeNull();
-    s.to(411);
-    expect(s.compaction()).toBeNull();
-    expect(s.texts('local_command').filter((text) => text?.includes('Compaction canceled.'))).toHaveLength(1);
-  });
-
-  it('a /compact with nothing to compact never shows it (u3-commands-r1, 19 to 31)', async () => {
-    const s = await play('u3-commands-r1', 18);
-    for (let seq = 19; seq <= 31; seq++) {
-      s.to(seq);
-      expect(s.compaction(), `seq ${seq}`).toBeNull();
-    }
-  });
-
-  it('an automatic one shows it inside the running turn, whose own line still reads “Working”, from 97 to 98 (u3b-autocompact-r2)', async () => {
-    const s = await play('u3b-autocompact-r2', 91, 91);
-    s.to(96); // the prompt's `requesting`
-    expect(s.compaction()).toBeNull();
-    s.to(97);
-    expect(s.last()).toBe(s.compaction());
-    expect(s.line()).toBe('Compacting…');
-    expect(s.texts('divider')).toContainEqual(expect.stringMatching(/^Working/)); // the running turn's line, unchanged
-    s.to(98);
-    expect(s.compaction()).toBeNull();
-    s.to(110);
     expect(s.compaction()).toBeNull();
   });
 

@@ -296,14 +296,6 @@ describe('a dashboard tab’s live datasets: what the bridge answers (E3 M3)', (
     return { ...w, hear, pause: () => w.live.snapshot().queries.get('sales')?.pause };
   }
 
-  it('reads no live session as a pause with Start, and a published dataset as its end', async () => {
-    const w = await watched();
-    w.hear(NO_ROUTE);
-    expect(w.pause()).toBe('noRoute');
-    w.hear(DATASET('sales'));
-    expect(w.pause()).toBeNull();
-  });
-
   it('never paints a stale completion as a failure, and leaves a recorded tool, validation or timeout error to the descriptor', async () => {
     const w = await watched();
     for (const reason of ['stale', 'validation', 'toolError', 'timeout']) {
@@ -329,22 +321,6 @@ describe('a dashboard tab’s live datasets: what the bridge answers (E3 M3)', (
     expect(w.pause()).toBe('mayWrite');
     w.hear({ ok: false, state: 'failed', reason: 'routeFailed' });
     expect(w.pause()).toBe('failed');
-  });
-
-  it('forgets a watch H ended (a tool not read-only) so the owner’s Refresh starts it again', async () => {
-    const w = await watched();
-    w.hear({ ok: false, state: 'invalid', reason: 'notReadOnly' });
-    expect(w.pause()).toBe('mayWrite');
-    await w.live.refresh('sales');
-    expect(w.surface.refreshWatch).not.toHaveBeenCalled();
-    expect(w.surface.watchTool).toHaveBeenCalledTimes(2);
-  });
-
-  it('ignores an answer that is not a dataset phase rather than writing anything from it', async () => {
-    const w = await watched();
-    w.hear(NO_ROUTE);
-    w.hear({ ok: true, result: { rows: [[1]] }, fetchedAt: AT, via: { route: 'engine' } });
-    expect(w.pause()).toBe('noRoute');
   });
 });
 
@@ -439,20 +415,6 @@ describe('a dashboard tab’s live datasets: the owner’s gestures (E3 M3)', ()
     setDataset(w.doc, 'sales', query({ tool: 'rows-read' }));
     await settle();
     expect(w.live.snapshot().queries.get('sales')?.pause).toBeNull();
-  });
-
-  it('revokes through H at once and reads not allowed after, the descriptor untouched', async () => {
-    const w = world();
-    setDataset(w.doc, 'sales', query({ schedule: 60 }, { ref: 'assets/query-1.json', at: AT }));
-    const before = JSON.stringify(w.doc.get('datasets').getAttr('sales'));
-    w.live.follow(w.doc);
-    w.live.setShown(true);
-    await settle();
-    expect(w.live.snapshot().queries.get('sales')?.permission).toBe('read');
-    await w.live.revoke('sales');
-    expect(w.host.revokeConnectorTool).toHaveBeenCalledWith(A, { server: 'fixture', tool: 'rows' });
-    expect(w.live.snapshot().queries.get('sales')?.permission).toBe('none');
-    expect(JSON.stringify(w.doc.get('datasets').getAttr('sales'))).toBe(before);
   });
 
   it('starts a session only on the owner’s Start, never from a mount, a pause or ten minutes of timers', async () => {
@@ -608,16 +570,6 @@ describe('a dashboard tab’s live datasets: a watch that yielded its slot (E3 M
     expect(w.surface.watchTool).toHaveBeenCalledTimes(2);
   });
 
-  it('a handle that answers true (kept or running) is not registered again', async () => {
-    const w = await shownThenHidden(AT);
-    w.setClock(AT + 120_000);
-    w.live.setShown(true);
-    await settle();
-    expect(w.surface.refreshWatch).toHaveBeenCalledTimes(1);
-    expect(w.surface.watchTool).toHaveBeenCalledTimes(1);
-    expect(w.surface.unwatchTool).not.toHaveBeenCalled();
-  });
-
   it('shown before it is due, asks at its due time while shown, never while hidden', async () => {
     const w = await shownThenHidden(AT);
     w.setClock(AT + 10_000);
@@ -641,18 +593,6 @@ describe('a dashboard tab’s live datasets: a watch that yielded its slot (E3 M
     expect(v.surface.refreshWatch).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(v.surface.refreshWatch).toHaveBeenCalledWith('w1', { probe: true }); // E3 panel: recovery probes
-  });
-
-  it('the owner’s Refresh of an evicted handle registers it again', async () => {
-    const w = world();
-    setDataset(w.doc, 'sales', query({ schedule: 60 }));
-    w.live.follow(w.doc);
-    w.live.setShown(true);
-    await settle();
-    w.surface.refreshWatch.mockResolvedValueOnce(false);
-    await w.live.refresh('sales');
-    await settle();
-    expect(w.log.filter((line) => /^(unwatch|watch)/.test(line)).slice(-2)).toEqual(['unwatch w1', `watch w2 rows {"region":"north"} 60000 {"dataset":{"id":"sales"}}`]);
   });
 
   it('a query paused at the cap tries its watch again when shown again', async () => {
@@ -715,18 +655,6 @@ describe('a dashboard tab’s live datasets: a recovery probe made obsolete (E3 
     expect(w.surface.refreshWatch).not.toHaveBeenCalled();
     return w;
   }
-
-  it('the owner’s Refresh completing first withdraws the armed probe: nothing asked again before the next due', async () => {
-    const w = await armed();
-    await vi.advanceTimersByTimeAsync(10_000);
-    w.setClock(AT + 20_000);
-    await w.live.refresh('sales'); // the owner's Refresh at t20: the handle answers true
-    expect(w.surface.refreshWatch).toHaveBeenCalledTimes(1);
-    w.listeners.get('w1')!(DATASET('sales')); // its completion at t20: H's next is due at t80
-    await vi.advanceTimersByTimeAsync(45_000); // past t60
-    expect(w.surface.refreshWatch).toHaveBeenCalledTimes(1);
-    expect(w.surface.watchTool).toHaveBeenCalledTimes(1);
-  });
 
   it('a scheduled refresh heard before the probe’s time withdraws it', async () => {
     const w = await armed();

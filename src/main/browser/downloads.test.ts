@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { DEFAULT_PARTITION } from '@shared/browser/tab';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
-import { Downloads, e2eSaveDir, uniqueDownloadPath } from './downloads';
+import { Downloads, uniqueDownloadPath } from './downloads';
 import { TabStore, type TabEntry } from './tabs';
 
 const A = 'App-A' as AppSessionId;
@@ -28,7 +28,7 @@ class FakeItem extends EventEmitter {
   getSavePath = () => this.savePath;
 }
 
-function harness(saveDir: string | null = null, agent?: ConstructorParameters<typeof Downloads>[0]['agent']) {
+function harness(agent?: ConstructorParameters<typeof Downloads>[0]['agent']) {
   const emitted: { name: EventName; payload: unknown }[] = [];
   const taken = new Set<string>(); // the files already in the folder
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => void emitted.push({ name, payload });
@@ -39,7 +39,7 @@ function harness(saveDir: string | null = null, agent?: ConstructorParameters<ty
     schedule: () => {},
   });
   const reveal = vi.fn();
-  const downloads = new Downloads({ store, emit, downloadsDir: () => '/Users/owner/Downloads', saveDir, reveal, agent, exists: (path) => taken.has(path) });
+  const downloads = new Downloads({ store, emit, downloadsDir: () => '/Users/owner/Downloads', saveDir: null, reveal, agent, exists: (path) => taken.has(path) });
   const entry = store.entry(store.open({ appSessionId: A, url: 'https://a.test/', select: true }).tab.tabId) as TabEntry;
   const start = (item: FakeItem, wc: unknown = entry.view!.webContents) => downloads.handle(item as never, wc as never);
   return { store, entry, downloads, emitted, reveal, start, taken };
@@ -112,17 +112,6 @@ describe('Downloads (E4a Design §8; A-31: the human\'s, through a save dialog)'
     expect(item.cancel).toHaveBeenCalled();
   });
 
-  it('under the e2e, MAWS_E2E_SAVE_PATH is the folder the file is saved into, with no dialog', () => {
-    expect(e2eSaveDir({ MAWS_E2E: '1', MAWS_E2E_SAVE_PATH: '/tmp/e2e-saves' })).toBe('/tmp/e2e-saves');
-    expect(e2eSaveDir({ MAWS_E2E_SAVE_PATH: '/tmp/e2e-saves' })).toBeNull(); // never outside the e2e
-    expect(e2eSaveDir({ MAWS_E2E: '1' })).toBeNull();
-    const h = harness('/tmp/e2e-saves');
-    const item = new FakeItem();
-    h.start(item);
-    expect(item.setSavePath).toHaveBeenCalledWith('/tmp/e2e-saves/file.bin');
-    expect(item.setSaveDialogOptions).not.toHaveBeenCalled();
-  });
-
   it('a download whose tab was closed meanwhile goes on, unrecorded; an unknown tab cannot be revealed', () => {
     const h = harness();
     const item = new FakeItem();
@@ -144,7 +133,7 @@ describe('an agent\'s download through cua (E13: the in-app browser spec of 2026
 
   it('a leased tab\'s download is saved without a dialog in ~/Downloads under its name, reported, and its line shown as a person\'s', () => {
     const { agent, starts, ends } = agentRoute();
-    const h = harness(null, agent);
+    const h = harness(agent);
     h.entry.tab.control = 'agent'; // the lease decides, not control (the old tools\' refusal is for their own tabs)
     const item = Object.assign(new FakeItem('cua-report.pdf', 7741), { getURLChain: () => ['https://a.test/r', 'https://a.test/cua-report.pdf'] });
     h.start(item);
@@ -163,7 +152,7 @@ describe('an agent\'s download through cua (E13: the in-app browser spec of 2026
 
   it('never overwrites: a name taken in the folder, or by a download still in flight, gets Chrome\'s " (1)", " (2)" before its extension', () => {
     const { agent, starts } = agentRoute();
-    const h = harness(null, agent);
+    const h = harness(agent);
     h.taken.add('/Users/owner/Downloads/cua-report.pdf');
     h.start(new FakeItem('cua-report.pdf'));
     h.start(new FakeItem('cua-report.pdf'));
@@ -173,20 +162,9 @@ describe('an agent\'s download through cua (E13: the in-app browser spec of 2026
     expect(uniqueDownloadPath('/d', '.env', () => false)).toBe('/d/.env');
   });
 
-  it('a cancelled or failed agent download ends as such; the e2e save folder replaces ~/Downloads', () => {
-    const { agent, ends } = agentRoute();
-    const h = harness('/tmp/e2e-saves', agent);
-    const item = new FakeItem('a.bin');
-    h.start(item);
-    expect(item.setSavePath).toHaveBeenCalledWith('/tmp/e2e-saves/a.bin');
-    item.emit('done', {}, 'cancelled');
-    expect(ends).toEqual([{ state: 'cancelled', path: '/tmp/e2e-saves/a.bin', bytes: 0 }]);
-    expect(h.entry.tab.download).toMatchObject({ state: 'cancelled' });
-  });
-
   it('a tab under no lease keeps today\'s routes: the person\'s save dialog, the old tools\' refusal', () => {
     const { agent, starts } = agentRoute(false);
-    const h = harness(null, agent);
+    const h = harness(agent);
     const item = new FakeItem();
     h.start(item);
     expect(item.setSaveDialogOptions).toHaveBeenCalled();

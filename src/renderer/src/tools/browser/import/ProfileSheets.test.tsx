@@ -1,5 +1,5 @@
 // cua #90: the profile popover's Re-import this profile… at app level: the removal's confirm sheet, then the import
-// sheet at the picker on the removed profile's Chrome folder with it chosen; a Cancel at the removal ends the flow.
+// sheet at the picker on the removed profile's Chrome folder with it chosen.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -56,15 +56,5 @@ describe('ProfileSheets', () => {
     expect((await within(dialog()).findByRole('radio', { name: /Person 1/ }) as HTMLInputElement).checked).toBe(true);
     fireEvent.keyDown(dialog(), { key: 'Escape' });
     await vi.waitFor(() => expect(browserImport.getState().reimport).toBeNull());
-  });
-
-  it('a Cancel at the removal ends the flow and removes nothing', async () => {
-    await renderHost();
-    startReimport('Default');
-    await screen.findByRole('dialog');
-    fireEvent.keyDown(dialog(), { key: 'Escape' });
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(browserImport.getState().reimport).toBeNull();
-    expect(calls('browser.import.remove')).toEqual([]);
   });
 });

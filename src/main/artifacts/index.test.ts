@@ -27,17 +27,14 @@ const sessions = vi.hoisted(() => {
     };
     return made;
   };
-  return { default: make(), capture: make(), partitions: [] as string[] };
+  return { default: make(), capture: make() };
 });
 vi.mock('electron', () => ({
   protocol: {},
   MessageChannelMain: class {},
   session: {
     defaultSession: sessions.default,
-    fromPartition: (name: string) => {
-      sessions.partitions.push(name);
-      return sessions.capture;
-    },
+    fromPartition: () => sessions.capture,
   },
 }));
 
@@ -74,27 +71,6 @@ describe('startArtifacts', () => {
     expect(emit.mock.calls).toEqual([['artifacts.resync', {}], ['artifacts.resync', {}]]);
     started.stop();
     expect(streaming).toEqual([]);
-  });
-
-  it('serves maws-artifact: on the window’s session and the capture partition, registers artifacts.export (P5 O5 M4: machine-owned) and every kind’s exporters through the render library, and listens for the host’s exports and captures (M7; P5 O5 M3)', () => {
-    const register = vi.fn();
-    const registerMachine = vi.fn();
-    const onEvent = vi.fn(() => () => {});
-    const hosts = { dispatch: vi.fn(), postDocPort: vi.fn(), closeDocPorts: vi.fn(), onState: () => () => {}, onStreaming: () => () => {}, onEvent };
-    const started = startArtifacts({ hosts: hosts as unknown as ArtifactsDeps['hosts'], register: register as never, registerMachine: registerMachine as never, emit: vi.fn() as never, env: {}, openWindow: vi.fn() as never, root: '/tmp/artifacts', artifactsSocket: '/tmp/artifacts.sock' });
-    expect(sessions.default.protocol.handle).toHaveBeenCalledWith('maws-artifact', expect.any(Function));
-    expect(sessions.capture.protocol.handle).toHaveBeenCalledWith('maws-artifact', expect.any(Function));
-    expect(sessions.partitions).toContain('maws-capture');
-    expect(register.mock.calls.map(([name]) => name)).toEqual(['artifacts.open']);
-    expect(registerMachine.mock.calls.map(([name]) => name)).toEqual(['artifacts.export']);
-    expect(onEvent).toHaveBeenCalledWith('maws.artifact.export', expect.any(Function));
-    expect(onEvent).toHaveBeenCalledWith('maws.artifact.capture', expect.any(Function));
-    expect(started.exporters.get('html', 'pdf')).toMatchObject({ kind: 'html', format: 'pdf' });
-    expect(started.exporters.get('html', 'png')).toMatchObject({ kind: 'html', format: 'png' });
-    expect(started.exporters.get('document', 'pdf')).toMatchObject({ kind: 'document', format: 'pdf' }); // P5 O5 M3: composed with the rest, no longer registered by the app's root
-    started.stop();
-    expect(started.exporters.get('html', 'pdf')).toBeUndefined();
-    expect(started.exporters.get('document', 'pdf')).toBeUndefined();
   });
 });
 

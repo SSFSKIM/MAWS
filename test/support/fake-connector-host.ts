@@ -1,5 +1,4 @@
-// The engine host as the connector service reaches it (P3-H H3b's scripted host, shared since P5 O4 M2 with the services
-// front's per-client case, test/mawsd/connectors-clients.test.ts): the reads of what is there (the artifact, spaces,
+// The engine host as the connector service reaches it (P3-H H3b's scripted host): the reads of what is there (the artifact, spaces,
 // the live sessions), route E's operation commands (resolve, check, start, the id-only end, take, cancel) and the
 // store's grants, every input and answer checked against the registry; its events dropped unless it streams.
 import { expect } from 'vitest';
@@ -19,7 +18,6 @@ export class FakeConnectorHost {
   readonly stateListeners = new Set<(state: HostState) => void>();
   readonly streamingListeners = new Set<() => void>();
   streams = true; // past the connection's ready line: its events reach main
-  lostAnswers = new Set<string>(); // commands whose effect lands but whose answer never comes back
   readonly gates = new Map<string, Promise<void>>(); // commands answered only once the test opens their gate
   artifact: Record<string, unknown> = { id: ART, kind: 'html', title: 'Live', createdBy: { kind: 'session', appSessionId: 'app-own' }, projectId: 'proj', createdAt: 0, updatedAt: 0, lastViewedAt: null, pinned: false, agentEditsAsSuggestions: false, revision: 1, lastEditor: { kind: 'human' }, lastEditedAt: 0 };
   live = [{ appSessionId: 'app-own', launchId: 'L1', cwd: '/repo', process: 'ready', lastUsedAt: '2026-10-16T10:00:00.000Z' }];
@@ -35,7 +33,6 @@ export class FakeConnectorHost {
     if (gate) await gate;
     const value = await this.answer(name, input as Record<string, unknown>);
     expect(validateCommandOutput(name, value).ok, `${name} output`).toBe(true);
-    if (this.lostAnswers.has(name)) return { ok: false as const, error: { code: 'timeout' as const, message: `${name} unanswered` } };
     return { ok: true as const, value };
   };
   private async answer(name: string, input: Record<string, unknown>): Promise<unknown> {

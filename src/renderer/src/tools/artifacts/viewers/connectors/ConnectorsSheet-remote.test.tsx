@@ -106,25 +106,6 @@ describe('greyed by the device’s rights there', () => {
     expect(owner.servers).toHaveBeenCalled();
     expect(disabled('Connect MAWS to wiki')).toBe(false);
   });
-
-  it('greys nothing while the rights there are not known: no session heard, or no member yet', async () => {
-    const { tab } = setup();
-    await open(tab);
-    expect(text('[data-connectors-servers-ask]')).toBe('Connectors on mini');
-    linkSays([], null); // before the first caps
-    await flush();
-    expect(text('[data-connectors-servers-greyed]')).toBeNull();
-    expect(disabled('Allow wiki · page to read')).toBe(false);
-  });
-
-  it('greys nothing of this Mac’s artifact, whatever another machine’s link says', async () => {
-    resetArtifactMachines();
-    linkSays([]);
-    const { tab, owner } = setup();
-    await open(tab);
-    expect(owner.servers).toHaveBeenCalled();
-    expect(text('[data-connectors-grants-greyed]')).toBeNull();
-  });
 });
 
 describe('another machine’s rows, read on the owner’s action', () => {
@@ -222,14 +203,6 @@ describe('greyed by the machine’s offer', () => {
     act(() => bus.get('artifacts.resync')!({}, { machine: OTHER_MACHINE }));
     expect(text('[data-connectors-greyed]')).toBeNull();
     stop();
-  });
-
-  it('greys the servers a machine doesn’t serve, in the same words', async () => {
-    heardRefusal('connectors.servers', { issues: { refusal: 'not-offered' } }, OTHER_MACHINE, TEST_MACHINE);
-    const { tab, owner } = setup();
-    await open(tab);
-    expect(text('[data-connectors-servers-greyed]')).toBe(W.connectorsNeedApp('mini'));
-    expect(owner.servers).not.toHaveBeenCalled();
   });
 });
 

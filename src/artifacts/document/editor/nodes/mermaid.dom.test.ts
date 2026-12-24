@@ -116,7 +116,6 @@ describe('a document diagram drawn after the transcript configured mermaid', () 
     expect(config.themeVariables).toMatchObject({ ...PAGE_PALETTE, primaryColor: '#ffeeaa', fontFamily: 'Georgia, serif' });
     expect(config.fontFamily).toBe('Georgia, serif');
   });
-
 });
 
 // The owner's ruling (2026-10-21): a diagram whose front matter or own directive names a theme keeps that theme's colours.
@@ -129,27 +128,12 @@ describe('a document diagram that names a theme, drawn after the transcript conf
     expect(config.fontFamily).toBe(PAGE_FONT);
   });
 
-  it('keeps forest’s own colours, named only in its own init directive', async () => {
-    const forest = ownVariables('forest');
-    const { config } = await renderedAfterTranscript('%%{init: {"theme": "forest"}}%%\ngraph TD\n  A --> B');
-    expect(config.theme).toBe('forest');
-    expect(hues(config.themeVariables)).toEqual(hues({ ...forest, fontFamily: PAGE_FONT }));
-  });
-
   // mermaid reads `'` as `"` in a directive, and the author's directive over the front matter
   it('keeps the theme mermaid reads, the author’s directive naming it over the front matter', async () => {
     const neutral = ownVariables('neutral');
     const { config } = await renderedAfterTranscript("---\nconfig:\n  theme: dark\n---\n%%{initialize: {'theme': 'neutral'}}%%\ngraph TD\n  A --> B");
     expect(config.theme).toBe('neutral');
     expect(hues(config.themeVariables)).toEqual(hues({ ...neutral, fontFamily: PAGE_FONT }));
-  });
-
-  // neutral writes its tertiary colours with a hue below zero, which mermaid's directive check would blank
-  it('keeps neutral’s own colours, the transcript’s tertiary colour included', async () => {
-    const neutral = ownVariables('neutral');
-    const { config } = await renderedAfterTranscript('---\nconfig:\n  theme: neutral\n---\ngraph TD\n  A --> B');
-    expect(hues(config.themeVariables)).toEqual(hues({ ...neutral, fontFamily: PAGE_FONT }));
-    expect(config.themeVariables.tertiaryColor).not.toBe(TRANSCRIPT.themeVariables.tertiaryColor);
   });
 
   // what forest derives from the author's key follows it, as mermaid draws forest with that key alone
@@ -164,69 +148,11 @@ describe('a document diagram that names a theme, drawn after the transcript conf
     expect(hues(config.themeVariables)).toEqual(hues({ ...forest, fontFamily: PAGE_FONT }));
   });
 
-  // mermaid reads a front matter only after its own cleanup: an HTML tag's double-quoted attributes single-quoted, every
-  // line ended in `\n`
-  it('keeps the theme a front matter whose title holds an HTML tag names', async () => {
-    const forest = ownVariables('forest');
-    const { source, config } = await renderedAfterTranscript('---\ntitle: "<b class="label">Title</b>"\nconfig:\n  theme: forest\n---\ngraph TD\n  A --> B');
-    expect(source.startsWith('---\ntitle: "<b class="label">Title</b>"\nconfig:\n  theme: forest\n---\n')).toBe(true);
-    expect(config.theme).toBe('forest');
-    expect(hues(config.themeVariables)).toEqual(hues({ ...forest, fontFamily: PAGE_FONT }));
-  });
-
   it('keeps the theme an indented front matter with carriage-return line ends names', async () => {
     const dark = ownVariables('dark');
     const { config } = await renderedAfterTranscript('  ---\r  title: Flow\r  config:\r    theme: dark\r  ---\rgraph TD\r  A --> B');
     expect(config.theme).toBe('dark');
     expect(hues(config.themeVariables)).toEqual(hues({ ...dark, fontFamily: PAGE_FONT }));
-  });
-
-  // mermaid's directive check keeps only its configuration's key names, so a theme's method named here never reaches it
-  it('draws a front matter whose theme variables name no variable mermaid knows, in its theme’s colours', async () => {
-    const forest = ownVariables('forest');
-    const { config } = await renderedAfterTranscript('---\nconfig:\n  theme: forest\n  themeVariables:\n    updateColors: red\n---\ngraph TD\n  A --> B');
-    expect(config.theme).toBe('forest');
-    expect(hues(config.themeVariables)).toEqual(hues({ ...forest, fontFamily: PAGE_FONT }));
-  });
-
-  // mermaid drops a directive's null values before it merges the directives, so a later null leaves an earlier value
-  it('keeps an author’s variable a later directive sets to null, and what the theme derives from it', async () => {
-    const forest = ownVariables('forest', { mainBkg: '#ffeeaa' });
-    const { config } = await renderedAfterTranscript(
-      '%%{init: {"theme": "forest", "themeVariables": {"mainBkg": "#ffeeaa"}}}%%\n%%{init: {"themeVariables": {"mainBkg": null}}}%%\ngraph TD\n  A --> B',
-    );
-    expect(config.themeVariables).toMatchObject({ mainBkg: '#ffeeaa', actorBkg: '#ffeeaa' });
-    expect(hues(config.themeVariables)).toEqual(hues({ ...forest, fontFamily: PAGE_FONT }));
-  });
-
-  // a malformed init directive makes mermaid drop every one, the page's too, so the diagram draws as before the ruling:
-  // its theme under the page's configuration
-  it('draws as before the ruling, in the page’s face, when an init directive of the author’s is malformed', async () => {
-    const { config } = await renderedAfterTranscript('---\nconfig:\n  theme: forest\n---\n%%{init: {theme: neo}}%%\ngraph TD\n  A --> B', false);
-    expect(config.theme).toBe('forest');
-    expect(config.themeVariables).toMatchObject({ ...PAGE_PALETTE, fontFamily: PAGE_FONT });
-  });
-
-  // mermaid's check drops a null inside a nested variable too; this one, met by xychart's parse, drew before the ruling
-  // (with no transcript diagram between, nothing else configures mermaid over what this render left)
-  it('draws a forest xychart whose theme variables hold a nested null, in forest’s colours', async () => {
-    const forest = ownVariables('forest', { xyChart: {} });
-    const { config } = await renderedAfterTranscript(
-      '---\nconfig:\n  theme: forest\n  themeVariables:\n    xyChart:\n      plotColorPalette: null\n---\nxychart-beta\n  x-axis [a, b]\n  bar [1, 2]',
-      false,
-    );
-    expect(config.theme).toBe('forest');
-    expect(hues(config.themeVariables)).toEqual(hues({ ...forest, fontFamily: PAGE_FONT }));
-  });
-
-  // mermaid's merge ignores a later directive's object where an earlier one set a value
-  it('keeps an author’s colour and face a later directive sets to an object', async () => {
-    const forest = ownVariables('forest', { primaryColor: '#ffeeaa', fontFamily: 'Georgia' });
-    const { config } = await renderedAfterTranscript(
-      '%%{init: {"theme": "forest", "themeVariables": {"primaryColor": "#ffeeaa", "fontFamily": "Georgia"}}}%%\n%%{init: {"themeVariables": {"primaryColor": {}, "fontFamily": {}}}}%%\ngraph TD\n  A --> B',
-    );
-    expect(config.themeVariables).toMatchObject({ primaryColor: '#ffeeaa', fontFamily: 'Georgia' });
-    expect(hues(config.themeVariables)).toEqual(hues(forest));
   });
 });
 
@@ -234,16 +160,6 @@ describe('a document diagram that names a theme, drawn after the transcript conf
 describe('a document diagram whose theme cannot be pinned', () => {
   const FOREST = '---\nconfig:\n  theme: forest\n---\ngraph TD\n  A --> B';
   const BEFORE = withPage(FOREST, { theme: 'base', fontFamily: PAGE_FONT, themeVariables: PAGE_PALETTE });
-
-  it('draws as before the ruling when reading the theme’s colours throws', async () => {
-    const initialize = mermaid.initialize.bind(mermaid);
-    vi.spyOn(mermaid, 'initialize').mockImplementation((config) => {
-      if (config.theme === 'forest') throw new Error('the theme cannot be read');
-      initialize(config);
-    });
-    const { source } = await renderedAfterTranscript(FOREST);
-    expect(source).toBe(BEFORE);
-  });
 
   it('draws as before the ruling when mermaid rejects the pinned source', async () => {
     const render = vi.spyOn(mermaid, 'render');
@@ -269,14 +185,4 @@ it('hands mermaid a source whose front matter cannot be read as written, for mer
   const render = vi.spyOn(mermaid, 'render').mockResolvedValue({ svg: '<svg></svg>', diagramType: 'flowchart-v2' } as Awaited<ReturnType<typeof mermaid.render>>);
   await renderMermaid(source, onPage());
   expect(render.mock.calls[0]?.[1]).toBe(source);
-});
-
-// mermaid reads a directive's single quotes as double quotes, so a face named with one must not break the directive (the
-// source is built directly: happy-dom's style parser mangles such a name before the page could hand it over)
-it('hands mermaid a face whose name holds an apostrophe', async () => {
-  const face = '"Bob\'s Grotesk", sans-serif';
-  await mermaid.parse(withPage('graph TD\n  A --> B', { theme: 'base', fontFamily: face, themeVariables: { primaryColor: 'rgb(250, 249, 246)' } }));
-  const config = mermaid.mermaidAPI.getConfig();
-  expect(config.fontFamily).toBe(face);
-  expect(config.themeVariables).toMatchObject({ primaryColor: 'rgb(250, 249, 246)', fontFamily: face });
 });

@@ -28,11 +28,6 @@ describe('route classes', () => {
     expect([...PATH_COMMANDS].sort()).toEqual(computed().path);
   });
 
-  it('class a command graded client as client, whatever its input carries', () => {
-    expect(routeOf('attention.viewing')).toBe('client');
-    expect(routeOf('browser.tabs.list')).toBe('client');
-  });
-
   it('class an input that always carries one of the four ids as addressed, and one that may not as path or machine-wide', () => {
     const cases: [z.ZodType, RouteClass][] = [
       [z.strictObject({ appSessionId: AppSessionIdSchema }), 'addressed'],

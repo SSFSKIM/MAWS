@@ -189,11 +189,11 @@ export const EXIT_RESTART = 75; // a requested restart: the units restart on it
 // P5 O3-D D38 (the owner's ruling on D5): re-executing a unit daemon after its spine's release is built and off; a later
 // PR flips this default once M7's whole-set reading asks for it. MAWS_SPINE_REEXECUTE=1, read by a unit daemon at
 // start, turns it on for that daemon (the measured scene's seam). A private daemon never re-executes.
-export const SPINE_REEXECUTE_DEFAULT = false;
+const SPINE_REEXECUTE_DEFAULT = false;
 // P5 O3-D M5a (D21): whether the profile's `SingletonLock` is read as the yield's second signal, under claimSpine. On
 // since M5's probe (e2e/spine-lock.spec.ts, hosted e2e:settings run 40978897272) answered: macOS Electron writes a
 // symlink `<host>-<pid>` naming the app's own pid there, and removes it at a clean quit.
-export const SINGLETON_LOCK_SIGNAL_DEFAULT = true;
+const SINGLETON_LOCK_SIGNAL_DEFAULT = true;
 export const SPINE_LOCK_FILE = 'spine.lock'; // src/services/settings/spine-lock.ts's SPINE_LOCK, which mawsd's eager graph cannot import
 export const SINGLETON_LOCK_FILE = 'SingletonLock'; // Electron's single-instance lock in the profile (src/main/files/profile-lock.ts)
 const STATUS_BOUND_MS = 5_000; // daemon.status waits this long for the engine host's own status
@@ -233,12 +233,11 @@ export interface DaemonOptions {
   tmp?: string;
   execPath?: string;
   electron?: boolean; // MAWS #1048: whether the runtime both hosts run is Electron's (isElectronRuntime() unless a test says)
-  halfOpen?: boolean; // engine-host.sock's server allows half-open (default true; a test shows the drain needs it)
   departureBoundMs?: number;
   helloHoldMs?: number;
   restartBackoffMs?: readonly number[];
   collect?: Collect; // the idle collection (@shared/host/idle-collect.ts's lastResortCollect)
-  idleQuiet?: { quietMs: number; heap(): HeapSize; diagnose?: { afterMs: number; everyMs: number } }; // P5 Decision Log 273: a test's quiet period and heap reading; the diagnosis's times
+  idleQuiet?: { quietMs: number; heap(): HeapSize }; // P5 Decision Log 273: a test's quiet period and heap reading
   // P5 O3-D M2: the spine seam's (spine-seam.ts): the chunk's load, whether a batch while cold loads the spine (on in the
   // product since M5b, when main stopped composing its own spine; off, an app quitting would leave its last batches to
   // mawsd's link, and a spine loaded by them would hold spine.lock against an embedded app's next launch), the timings
@@ -742,7 +741,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const idle = idleCollector({
     log, collect: options.collect, quiet: () => clocks.quiet(), ...(options.idleQuiet && { heap: options.idleQuiet.heap }),
     activity: { settled: () => clocks.settled() && spineSettled(), quietMs: options.idleQuiet?.quietMs },
-    diagnose: { explain: explainIdle, ...options.idleQuiet?.diagnose },
+    diagnose: { explain: explainIdle },
   });
   const clocks = new DaemonClocks(kind, {
     armEnginePark: (why) => {
@@ -1421,10 +1420,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     if (peer === null) return 'none';
     return permanentClient && peer.capabilities.includes(ATTACHMENT_CAPABILITY) && peer.capabilities.includes(HOST_BROWSER_WORK_CAPABILITY) ? 'browserWork' : 'old';
   };
-  // P5 O17 M8: the e2e's Linux switch, read once from mawsd's own environment, never from a request (pass 3 on Linux)
-  const e2eLinuxHeadless = platform === 'linux' && env.MAWS_E2E === '1' && env.MAWS_E2E_LINUX_HEADLESS === '1';
-  if (e2eLinuxHeadless) log('[cua] MAWS_E2E_LINUX_HEADLESS=1: the headless browser is usable on Linux for the e2e\'s fixture connector');
-  const browserHeadless = (): string | null => headlessReason({ machine, platform, addon: peerAddonLoad, engineHost: engineHostBrowserWork(), runtime: renderRuntime(), failure: render.unavailable(), e2eLinuxHeadless });
+  const browserHeadless = (): string | null => headlessReason({ machine, platform, addon: peerAddonLoad, engineHost: engineHostBrowserWork(), runtime: renderRuntime(), failure: render.unavailable() });
   const renderCuaDir = renderCuaSocketDir(profileDir, options.tmp ?? tmpdir());
   // P5 O17 (the session sockets' names): mawsd names the render host's socket for a session, in `prepare` (§D)
   const renderSocketOf = (appSessionId: AppSessionId) => daemonCuaSocketPath(renderCuaDir, appSessionId);
@@ -1818,7 +1814,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       onChange: () => sessionCapabilities.refresh(),
       ...(options.cua?.relayConnectWaitMs !== undefined && { relayConnectWaitMs: options.cua.relayConnectWaitMs }),
     });
-    const engineServer = createServer({ allowHalfOpen: options.halfOpen ?? true });
+    const engineServer = createServer({ allowHalfOpen: true }); // the drain writes on after an app's side has ended
     engineClients = serveSocketClients(engineServer, {
       runtime: engineRelay,
       badToken: 'close',

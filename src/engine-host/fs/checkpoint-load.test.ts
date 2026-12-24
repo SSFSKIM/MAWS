@@ -8,7 +8,7 @@ import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { Follow, type FollowOptions } from './follow';
 import { decodeCheckpoint, encodeCheckpoint, type CheckpointResult, type LoadReport, type StoreFailure } from './fold-checkpoint';
 import type { FileReader } from './chain-follower';
-import { hashOf, type DigestFunction } from './prefix-digest';
+import { hashOf } from './prefix-digest';
 import { workflowProgressEvent } from './workflows';
 
 const first = joinLines(['non-json', userRow('one', 'missing', 1, 'first')]);
@@ -46,7 +46,7 @@ it('copies exactly [0,E), not a partial tail, with each section independently bo
   const saved = await save(reader);
   expect(saved.end).toBe(first.length);
   expect(saved.stat).toEqual(await reader.stat());
-  expect(saved.digest.segments).toEqual([{ start: 0, end: first.length, hash: hashOf(first, saved.digest.fn as DigestFunction) }]);
+  expect(saved.digest.segments).toEqual([{ start: 0, end: first.length, hash: hashOf(first) }]);
   expect(saved.counts.rows).toBe(1);
   const decoded = resume(saved);
   expect(decoded.index.occurrences).toBe(saved.counts.occurrences);

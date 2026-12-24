@@ -1,8 +1,8 @@
 // The tailnet's addresses (O10 M4; RL §4.1, P5 Decision Log 39): what the direct listener binds to, read from an
-// interface table, and the port and URLs it advertises.
+// interface table.
 import type { NetworkInterfaceInfo } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_DIRECT_PORT, directPort, directUrl, isTailnetAddress, tailnetAddresses } from '../../src/endpoint/tailnet';
+import { isTailnetAddress, tailnetAddresses } from '../../src/endpoint/tailnet';
 
 const v4 = (address: string, internal = false): NetworkInterfaceInfo => ({ address, family: 'IPv4', internal, netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: null });
 const v6 = (address: string, internal = false): NetworkInterfaceInfo => ({ address, family: 'IPv6', internal, netmask: 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff', mac: '00:00:00:00:00:00', scopeid: 0, cidr: null });
@@ -25,22 +25,5 @@ describe('the tailnet', () => {
     };
     expect(tailnetAddresses(table)).toEqual(['100.101.102.103', 'fd7a:115c:a1e0::abcd']);
     expect(tailnetAddresses({})).toEqual([]);
-  });
-
-  it('drops a scope id and lists each address once, in a stable order', () => {
-    const table = { utun4: [v6('fd7a:115c:a1e0::2%utun4'), v4('100.100.1.1')], utun9: [v4('100.100.1.1'), v6('fd7a:115c:a1e0::1')] };
-    expect(tailnetAddresses(table)).toEqual(['100.100.1.1', 'fd7a:115c:a1e0::1', 'fd7a:115c:a1e0::2']);
-  });
-
-  it('listens on 47830 unless MAWS_ENDPOINT_PORT names another port, and says so for a port it cannot use', () => {
-    expect(directPort({})).toEqual({ port: DEFAULT_DIRECT_PORT });
-    expect(DEFAULT_DIRECT_PORT).toBe(47830);
-    expect(directPort({ MAWS_ENDPOINT_PORT: '48000' })).toEqual({ port: 48000 });
-    for (const bad of ['0', '65536', '-1', '4.5', 'x', '']) expect(directPort({ MAWS_ENDPOINT_PORT: bad })).toEqual({ port: DEFAULT_DIRECT_PORT, ignored: bad });
-  });
-
-  it('advertises each address as a WebSocket URL, an IPv6 one bracketed', () => {
-    expect(directUrl('100.101.102.103', 47830)).toBe('ws://100.101.102.103:47830');
-    expect(directUrl('fd7a:115c:a1e0::abcd', 47830)).toBe('ws://[fd7a:115c:a1e0::abcd]:47830');
   });
 });

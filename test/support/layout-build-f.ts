@@ -9,17 +9,17 @@ import * as z from 'zod';
 
 const Id = z.string().min(1); // F's AppSessionIdSchema, ProjectIdSchema and OrgKeySchema: z.string().min(1) branded
 
-export const F_PanelTabRefSchema = z.strictObject({ id: z.string(), toolId: z.string(), pinned: z.boolean() });
+const F_PanelTabRefSchema = z.strictObject({ id: z.string(), toolId: z.string(), pinned: z.boolean() });
 // key `panel.pinned`
-export const F_PanelPinnedSchema = z.array(F_PanelTabRefSchema);
+const F_PanelPinnedSchema = z.array(F_PanelTabRefSchema);
 // key `panel.<appSessionId>`
-export const F_PanelSessionStateSchema = z.strictObject({ tabs: z.array(F_PanelTabRefSchema), activeTabId: z.string().nullable() });
+const F_PanelSessionStateSchema = z.strictObject({ tabs: z.array(F_PanelTabRefSchema), activeTabId: z.string().nullable() });
 // key `panelTools.activeNoSession`
-export const F_PanelActiveNoSessionSchema = z.strictObject({ version: z.literal(1), activeTabId: z.string().nullable() });
+const F_PanelActiveNoSessionSchema = z.strictObject({ version: z.literal(1), activeTabId: z.string().nullable() });
 // key `panelTools.params`
-export const F_PanelParamsSchema = z.strictObject({ version: z.literal(1), params: z.record(z.string(), z.unknown()) });
+const F_PanelParamsSchema = z.strictObject({ version: z.literal(1), params: z.record(z.string(), z.unknown()) });
 // key `panelTools.surfaces`, version 2
-export const F_PanelSurfacesSchema = z.strictObject({
+const F_PanelSurfacesSchema = z.strictObject({
   version: z.literal(2),
   stacks: z.record(z.string(), z.array(z.string()).max(2)),
   pinnedTools: z.array(z.string()),
@@ -27,7 +27,7 @@ export const F_PanelSurfacesSchema = z.strictObject({
 });
 // key `regions`, version 5 whole
 const ProjectKeySchema = z.union([z.literal('other'), Id]); // F's: 'other', an org key or a project id
-export const F_LayoutRegionsSchema = z.strictObject({
+const F_LayoutRegionsSchema = z.strictObject({
   version: z.literal(5),
   sidebar: z.strictObject({ width: z.number().int(), collapsed: z.boolean(), sort: z.enum(['priority', 'recency']), expandedProjects: z.array(ProjectKeySchema) }),
   panel: z.strictObject({ width: z.number().int(), collapsed: z.boolean(), maximized: z.boolean(), floating: z.boolean() }),

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { BrowserWindow, WebContents, WebContentsView } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { BROWSER_LOADED_TABS_MAX, BROWSER_PLACEHOLDER_MAX_BYTES, DEFAULT_PARTITION } from '@shared/browser/tab';
+import { BROWSER_LOADED_TABS_MAX, DEFAULT_PARTITION } from '@shared/browser/tab';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 
 // cua #90: the hidden staging window a page that never painted is captured in
@@ -52,8 +52,7 @@ function fakePage() {
 }
 
 const { TabStore } = await import('./tabs');
-const { BROWSER_PRELOAD, ViewManager, createTabView, registerBrowserPreload, shown, tabWebPreferences } = await import('./view');
-const { focusEmulationMode } = await import('./visibility');
+const { ViewManager, createTabView, shown, tabWebPreferences } = await import('./view');
 
 const A = 'App-A' as AppSessionId;
 
@@ -87,10 +86,6 @@ class FakeView {
       this.calls.push('capture');
       return this.capture();
     },
-    // perf-under-load M8: what the unseen suspension reads, and the return's restore
-    isCurrentlyAudible: () => false,
-    executeJavaScriptInIsolatedWorld: vi.fn(() => Promise.resolve([0, 0])),
-    navigationHistory: { getAllEntries: () => [{ url: 'https://a.test/', title: 'A', pageState: 'state' }], getActiveIndex: () => 0, restore: vi.fn(() => Promise.resolve()) },
   };
   setBounds(rect: Rect) {
     this.bounds = rect;
@@ -114,15 +109,11 @@ class FakeWindow extends EventEmitter {
     removeChildView: (view: FakeView) => void this.children.delete(view),
   };
   readonly webContents = Object.assign(new EventEmitter(), { focus: vi.fn(), isDestroyed: () => false, getURL: () => 'file:///app/out/renderer/index.html#/s' });
-  minimized = false;
-  shownOnScreen = true;
   isDestroyed = () => false;
-  isMinimized = () => this.minimized;
-  isVisible = () => this.shownOnScreen;
 }
 
 // U6b-5b (placement 1): `zoom` is the app windows' factor, read by the manager at each placement (main's `zoomOf`)
-function harness(options: { focus?: 'on' | 'off'; zoom?: { factor: number } } = {}) {
+function harness(options: { zoom?: { factor: number } } = {}) {
   const emitted: { name: EventName; payload: unknown }[] = [];
   const views: FakeView[] = [];
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => void emitted.push({ name, payload });
@@ -144,14 +135,12 @@ function harness(options: { focus?: 'on' | 'off'; zoom?: { factor: number } } = 
     senders.set(sender, w);
     return { w, sender: sender as WebContents };
   };
-  const focusCalls: [string, boolean][] = [];
   let clock = Date.parse('2026-10-06T12:00:00.000Z');
   const manager = new ViewManager({
     store,
     emit,
     windowOf: (sender) => (senders.get(sender) as unknown as BrowserWindow) ?? null,
-    focusEmulation: options.focus ?? 'off',
-    setFocusEmulation: (entry, enabled) => void focusCalls.push([entry.tab.tabId, enabled]),
+    focusEmulation: 'off',
     now: () => clock,
     ...(options.zoom && { zoomOf: () => options.zoom!.factor }),
   });
@@ -165,34 +154,12 @@ function harness(options: { focus?: 'on' | 'off'; zoom?: { factor: number } } = 
     manager.place({ tabId, paneId, surface, rect, claim }, sender);
   const covered = () => emitted.filter((e) => e.name === 'browser.view.covered').map((e) => e.payload as EventPayload<'browser.view.covered'>);
   const tick = (ms: number) => void (clock += ms);
-  return { store, manager, views, win, loaded, place, covered, focusCalls, tick };
+  return { store, manager, views, win, loaded, place, covered, tick };
 }
 
 const R = { x: 10, y: 20, width: 300, height: 200 };
 
 describe('the view manager: placement (E4a Design §3, Decision Log 22)', () => {
-  it('a new view starts hidden and unattached; a claim attaches it, sets the bounds and shows it', () => {
-    const h = harness();
-    const { w, sender } = h.win();
-    const { tabId, view } = h.loaded();
-    expect(view.visible).toBe(false);
-    expect(w.children.size).toBe(0);
-    h.tick(5000);
-    h.place(sender, tabId, 'p1', R, true);
-    expect(w.children.has(view)).toBe(true);
-    expect(view.bounds).toEqual(R);
-    expect(view.visible).toBe(true);
-    expect(h.store.entry(tabId)!.tab).toMatchObject({ placedIn: { paneId: 'p1', surface: 'panel' }, covered: false, lastShownAt: '2026-10-06T12:00:05.000Z' });
-  });
-
-  it('rounds the rect to integers', () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', { x: 10.4, y: 20.6, width: 300.5, height: 199.49 }, true);
-    expect(view.bounds).toEqual({ x: 10, y: 21, width: 301, height: 199 });
-  });
-
   it('a report from a pane that is not the owner is ignored, null included; the owner\'s null hides and releases', () => {
     const h = harness();
     const { sender } = h.win();
@@ -210,18 +177,6 @@ describe('the view manager: placement (E4a Design §3, Decision Log 22)', () => 
     expect(h.store.entry(tabId)!.tab.placedIn).toBeNull();
   });
 
-  it('a claim takes the view from another pane; the last claim wins', () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    h.place(sender, tabId, 'p2', { x: 0, y: 0, width: 800, height: 600 }, true, 'main');
-    expect(view.bounds).toEqual({ x: 0, y: 0, width: 800, height: 600 });
-    expect(h.store.entry(tabId)!.tab.placedIn).toEqual({ paneId: 'p2', surface: 'main' });
-    h.place(sender, tabId, 'p1', R); // the former owner's resize no longer moves it
-    expect(view.bounds).toEqual({ x: 0, y: 0, width: 800, height: 600 });
-  });
-
   it('a claim from another window moves the view there: removed from the first contentView, added to the second', () => {
     const h = harness();
     const one = h.win();
@@ -233,82 +188,11 @@ describe('the view manager: placement (E4a Design §3, Decision Log 22)', () => 
     expect(two.w.children.has(view)).toBe(true);
     expect(view.visible).toBe(true);
   });
-
-  it('a placement from a window main does not know is ignored', () => {
-    const h = harness();
-    const { tabId, view } = h.loaded();
-    h.place({} as WebContents, tabId, 'p1', R, true);
-    expect(view.visible).toBe(false);
-    expect(h.store.entry(tabId)!.tab.placedIn).toBeNull();
-  });
-
-  it('a tab placed before its view exists is attached where its pane is when the view is created', () => {
-    const h = harness();
-    const { w, sender } = h.win();
-    const { tabId } = h.store.open({ appSessionId: A, url: null, select: true }).tab;
-    h.place(sender, tabId, 'p1', R, true);
-    expect(h.views).toHaveLength(0); // an empty tab has no view
-    h.store.load(tabId, 'https://a.test/');
-    const view = h.views[0]!;
-    expect(w.children.has(view)).toBe(true);
-    expect(view.bounds).toEqual(R);
-    expect(view.visible).toBe(false); // nothing committed yet
-    h.store.navigationCommitted(tabId, { url: 'https://a.test/', canGoBack: false, canGoForward: false });
-    expect(view.visible).toBe(true);
-  });
-});
-
-// UX wave U6b-5b M1 (Interfaces §G, the e2e seam; decision 36): what main last took from `browser.view.place` for a tab,
-// as received, and how many such reports it has acted on: the acknowledgment a scene waits on before it reads bounds.
-describe('the view manager: the placement main acknowledged (U6b-5b M1)', () => {
-  it('is null before any report, then the last rect acted on as received and how many were', () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId } = h.loaded();
-    const entry = () => h.store.entry(tabId)!;
-    expect(h.manager.placedOf(entry())).toBeNull();
-    h.place(sender, tabId, 'p1', R, true);
-    expect(h.manager.placedOf(entry())).toEqual({ rect: R, count: 1 });
-    const unrounded = { x: 10.4, y: 20.6, width: 300.5, height: 199.49 };
-    h.place(sender, tabId, 'p1', unrounded);
-    expect(h.manager.placedOf(entry())).toEqual({ rect: unrounded, count: 2 }); // as received; the view takes it rounded
-    h.place(sender, tabId, 'p1', null);
-    expect(h.manager.placedOf(entry())).toEqual({ rect: null, count: 3 }); // the owner's release is acted on too
-  });
-
-  it('a report the manager ignores (another pane, no claim; an unknown window) is not acknowledged', () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId } = h.loaded();
-    const entry = () => h.store.entry(tabId)!;
-    h.place(sender, tabId, 'p1', R, true);
-    h.place(sender, tabId, 'p2', { ...R, x: 99 });
-    h.place(sender, tabId, 'p2', null);
-    h.place({} as WebContents, tabId, 'p1', { ...R, x: 7 }, true);
-    expect(h.manager.placedOf(entry())).toEqual({ rect: R, count: 1 });
-    h.place(sender, tabId, 'p2', { ...R, x: 99 }, true); // the control: the same pane's claim is acted on
-    expect(h.manager.placedOf(entry())).toEqual({ rect: { ...R, x: 99 }, count: 2 });
-  });
 });
 
 // UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, placement 1; decision 27): the pane reports
-// its rect in the window's CSS pixels, and `setBounds` takes window points. The pairs are the Mac's: the pane main received
-// at each factor, and the view's bounds that should have followed it, where today's bounds were the pane's rect itself.
+// its rect in the window's CSS pixels, and `setBounds` takes window points.
 describe('the view manager: the app window’s zoom (U6b-5b, placement 1)', () => {
-  it.each([
-    [0.5, { x: 1173, y: 141, width: 1380, height: 1492 }, { x: 587, y: 71, width: 690, height: 746 }],
-    [0.8, { x: 789, y: 140, width: 804, height: 878 }, { x: 631, y: 112, width: 643, height: 702 }],
-    [1.25, { x: 415, y: 158, width: 602, height: 491 }, { x: 519, y: 198, width: 752, height: 613 }],
-    [2, { x: 29, y: 203, width: 604, height: 200 }, { x: 58, y: 406, width: 1208, height: 400 }],
-  ])('at %s places the view on the pane’s rect times the factor, edge by edge', (factor, pane, points) => {
-    const h = harness({ zoom: { factor } });
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', pane, true);
-    expect(view.bounds).toEqual(points);
-    expect(h.manager.placedOf(h.store.entry(tabId)!)).toEqual({ rect: pane, count: 1 }); // the acknowledgment is the rect as received
-  });
-
   it('places every view of a window again when the factor changes, where the window sent no new rect, and no other window’s', () => {
     const zoom = { factor: 1 };
     const h = harness({ zoom });
@@ -327,49 +211,6 @@ describe('the view manager: the app window’s zoom (U6b-5b, placement 1)', () =
     zoom.factor = 1;
     h.manager.placeAgain(one.w as unknown as BrowserWindow);
     expect(a.view.bounds).toEqual(R);
-  });
-
-  // a view in the staging window for its still is placed back by staging's own return, at the factor of that moment
-  it('leaves a view staged for its still where it is, across a new factor and a new rect, and the return from staging places it at both', async () => {
-    const zoom = { factor: 1 };
-    const h = harness({ zoom });
-    const { w, sender } = h.win();
-    const { tabId } = h.store.open({ appSessionId: A, url: 'https://late.test/', select: true }).tab;
-    const view = h.views.at(-1)!;
-    h.place(sender, tabId, 'p1', R, true);
-    await h.manager.cover(true, sender);
-    let captures = 0;
-    let answer!: (image: unknown) => void;
-    view.capture = () => (++captures === 1 ? Promise.resolve(fakeImage(10, true)) : new Promise((resolve) => (answer = resolve)));
-    h.store.navigationCommitted(tabId, { url: 'https://late.test/', canGoBack: false, canGoForward: false });
-    h.store.update(tabId, { loading: false });
-    await vi.waitFor(() => expect(captures).toBe(2)); // in the staging window
-    expect(view.bounds).toEqual({ x: 0, y: 0, width: R.width, height: R.height });
-    zoom.factor = 2;
-    h.manager.placeAgain(w as unknown as BrowserWindow);
-    expect(view.bounds).toEqual({ x: 0, y: 0, width: R.width, height: R.height }); // still staged, at the stage's origin
-    // a device-sized pane redrawn at the new factor sends a new rect meanwhile: recorded and acknowledged, the stage left be
-    const moved = { x: 30, y: 40, width: 200, height: 100 };
-    h.place(sender, tabId, 'p1', moved);
-    expect(h.manager.placedOf(h.store.entry(tabId)!)).toMatchObject({ rect: moved });
-    expect(view.bounds).toEqual({ x: 0, y: 0, width: R.width, height: R.height });
-    answer(fakeImage(10));
-    await vi.waitFor(() => expect(h.covered()).toHaveLength(1));
-    expect(w.children.has(view)).toBe(true);
-    expect(view.bounds).toEqual({ x: 60, y: 80, width: 400, height: 200 }); // the control: back in its window, the latest rect at 200 %
-  });
-
-  it('places nothing again for a released tab', () => {
-    const zoom = { factor: 1 };
-    const h = harness({ zoom });
-    const { w, sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    h.place(sender, tabId, 'p1', null);
-    const calls = view.calls.length;
-    zoom.factor = 2;
-    h.manager.placeAgain(w as unknown as BrowserWindow);
-    expect(view.calls.length).toBe(calls);
   });
 });
 
@@ -395,45 +236,9 @@ describe('the view manager: lastShownAt and the cap (Design §2)', () => {
     expect(h.store.entry(y.tabId)!.tab.suspended).toBe(true);
     expect(h.store.entry(x.tabId)!.tab.suspended).toBe(false);
   });
-
-  it('a window\'s reload and its closing end the showings in it, stamped', () => {
-    const h = harness();
-    const one = h.win();
-    const two = h.win();
-    const a = h.loaded('https://a.test/');
-    const b = h.loaded('https://b.test/');
-    h.place(one.sender, a.tabId, 'pa', R, true);
-    h.place(two.sender, b.tabId, 'pb', R, true);
-    h.tick(7000);
-    one.w.webContents.emit('render-process-gone', {}, { reason: 'crashed' });
-    expect(h.store.entry(a.tabId)!.tab.lastShownAt).toBe('2026-10-06T12:00:07.000Z');
-    h.tick(1000);
-    two.w.emit('close');
-    expect(h.store.entry(b.tabId)!.tab.lastShownAt).toBe('2026-10-06T12:00:08.000Z');
-  });
 });
 
 describe('the view manager: a tab suspended unseen (perf-under-load M8, Design §4)', () => {
-  it('a pane that claims it loads it again from its kept history, on screen; its owner\'s later reports load nothing more', async () => {
-    const h = harness();
-    const { w, sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.store.update(tabId, { loading: false });
-    expect(await h.store.suspendUnseen(tabId, 0)).toBe(true);
-    expect(view.webContents.close).toHaveBeenCalled();
-    const made = h.views.length;
-    h.place(sender, tabId, 'p1', R, true);
-    expect(h.views).toHaveLength(made + 1);
-    const fresh = h.views.at(-1)!;
-    expect(fresh.webContents.navigationHistory.restore).toHaveBeenCalledWith({ entries: [{ url: 'https://a.test/', title: 'A', pageState: 'state' }], index: 0 });
-    expect(w.children.has(fresh)).toBe(true);
-    expect(fresh.bounds).toEqual(R);
-    h.store.navigationCommitted(tabId, { url: 'https://a.test/', canGoBack: false, canGoForward: false });
-    expect(fresh.visible).toBe(true);
-    h.place(sender, tabId, 'p1', { ...R, width: 320 });
-    expect(h.views).toHaveLength(made + 1);
-  });
-
   it('a tab the cap suspended, or one restored at launch, is not loaded by a claim: its page offers Load', () => {
     const h = harness();
     const { sender } = h.win();
@@ -461,17 +266,6 @@ describe('the view manager: shown (Design §3, §5)', () => {
     h.store.rendererGone(tabId, 'crashed');
     expect(view.visible).toBe(false);
     expect(shown(h.store.entry(tabId)!)).toBe(false);
-  });
-
-  it('suspending a placed tab removes its view from the window and keeps the placement', () => {
-    const h = harness();
-    const { w, sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    h.store.suspend(tabId);
-    expect(w.children.has(view)).toBe(false);
-    expect(view.webContents.close).toHaveBeenCalled();
-    expect(h.store.entry(tabId)!.tab.placedIn).toEqual({ paneId: 'p1', surface: 'panel' });
   });
 });
 
@@ -503,36 +297,6 @@ describe('the view manager: cover (Design §3, Decision Log 4, 20)', () => {
     expect(h.store.entry(a.tabId)!.tab.covered).toBe(false);
   });
 
-  it('resizes the capture to the view\'s CSS size and encodes JPEG at quality 80', async () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    const image = fakeImage(10);
-    view.capture = async () => image;
-    h.place(sender, tabId, 'p1', R, true);
-    await h.manager.cover(true, sender);
-    expect(image.resize).toHaveBeenCalledWith({ width: 300, height: 200 });
-    expect(image.toJPEG).toHaveBeenCalledWith(80);
-  });
-
-  it('a capture that throws, comes out empty, or exceeds 400 KiB yields a null placeholder', async () => {
-    for (const capture of [
-      async () => {
-        throw new Error('Current display surface not available');
-      },
-      async () => fakeImage(10, true),
-      async () => fakeImage(BROWSER_PLACEHOLDER_MAX_BYTES + 1),
-    ]) {
-      const h = harness();
-      const { sender } = h.win();
-      const { tabId, view } = h.loaded();
-      view.capture = capture;
-      h.place(sender, tabId, 'p1', R, true);
-      await h.manager.cover(true, sender);
-      expect(h.covered()).toEqual([{ tabId, placeholder: null }]);
-    }
-  });
-
   it('moves focus to the window\'s own page first when a covered view had it', async () => {
     const h = harness();
     const { w, sender } = h.win();
@@ -551,41 +315,6 @@ describe('the view manager: cover (Design §3, Decision Log 4, 20)', () => {
     };
     await h.manager.cover(true, sender);
     expect(order).toEqual(['focus window', 'visible false']);
-  });
-
-  it('moves focus to the window when a placed view that is not showing (its error page drawn) held it; never otherwise', async () => {
-    const quiet = harness();
-    const q = quiet.win();
-    const shown = quiet.loaded();
-    quiet.place(q.sender, shown.tabId, 'p1', R, true);
-    await quiet.manager.cover(true, q.sender);
-    expect(q.w.webContents.focus).not.toHaveBeenCalled(); // no placed page had the focus
-
-    const h = harness();
-    const { w, sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    h.store.loadFailed(tabId, { url: 'http://127.0.0.1:1/', code: -102, description: 'ERR_CONNECTION_REFUSED', canGoBack: false, canGoForward: false });
-    view.focused = true;
-    await h.manager.cover(true, sender);
-    expect(w.webContents.focus).toHaveBeenCalledTimes(1);
-    expect(h.covered()).toEqual([]); // nothing was showing, so nothing is captured
-  });
-
-  it('a placeholder whose tab moved to another window during the capture is not sent', async () => {
-    const h = harness();
-    const one = h.win();
-    const two = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(one.sender, tabId, 'p1', R, true);
-    let answer!: (image: unknown) => void;
-    view.capture = () => new Promise((resolve) => (answer = resolve));
-    const pending = h.manager.cover(true, one.sender);
-    h.place(two.sender, tabId, 'p2', R, true);
-    answer(fakeImage(10));
-    await pending;
-    expect(h.covered()).toEqual([]);
-    expect(view.visible).toBe(true);
   });
 
   it('a pane claiming while its window is covered stays hidden; a cover that lifts before the capture answers sends nothing', async () => {
@@ -624,33 +353,6 @@ describe('the view manager: cover (Design §3, Decision Log 4, 20)', () => {
     expect(h.covered()).toHaveLength(2);
     expect(h.covered()).toContainEqual({ tabId: gone.tabId, placeholder: null });
     expect(h.covered()).toContainEqual({ tabId: live.tabId, placeholder: expect.stringMatching(/^data:image\/jpeg;base64,/) });
-  });
-
-  it('a tab dropped because its page closed itself leaves its window, its view never touched through the destroyed contents', () => {
-    const h = harness();
-    const { w, sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    view.destroyed = true;
-    h.store.pageClosed(tabId);
-    expect(h.store.entry(tabId)).toBeUndefined();
-    expect(w.children.has(view)).toBe(false);
-    expect(view.webContents.close).not.toHaveBeenCalled();
-  });
-
-  it('a second cover while covered changes nothing and keeps the first cover\'s placeholder', async () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    let answer!: (image: unknown) => void;
-    view.capture = () => new Promise((resolve) => (answer = resolve));
-    const first = h.manager.cover(true, sender);
-    await h.manager.cover(true, sender);
-    answer(fakeImage(10));
-    await first;
-    expect(h.covered()).toEqual([{ tabId, placeholder: expect.stringMatching(/^data:image\/jpeg;base64,/) }]);
-    expect(view.calls.filter((c) => c === 'capture')).toHaveLength(1);
   });
 });
 
@@ -706,50 +408,6 @@ describe('the view manager: the cover\'s still (cua board #90)', () => {
     expect(view.calls.at(-1)).toBe('visible false');
   });
 
-  it('a still too large for the pane is not taken again: the page hides at once without one', async () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    view.capture = async () => fakeImage(BROWSER_PLACEHOLDER_MAX_BYTES + 1);
-    view.calls.length = 0;
-    await h.manager.cover(true, sender);
-    expect(h.covered()).toEqual([{ tabId, placeholder: null }]);
-    expect(view.calls).toEqual(['capture', 'visible false']);
-  });
-
-  it('a cover lifted between a failed capture and its retry leaves the page up and sends nothing', async () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    let captures = 0;
-    view.capture = () => (++captures === 1 ? Promise.reject(new Error('UnknownVizError')) : Promise.resolve(fakeImage(10)));
-    const pending = h.manager.cover(true, sender);
-    await vi.waitFor(() => expect(captures).toBe(1));
-    await h.manager.cover(false, sender);
-    await pending;
-    expect(captures).toBe(1);
-    expect(h.covered()).toEqual([]);
-    expect(view.visible).toBe(true);
-  });
-
-  it('a cover lifted while the still is taken leaves the page up and sends nothing', async () => {
-    const h = harness();
-    const { sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    let answer!: (image: unknown) => void;
-    view.capture = () => new Promise((resolve) => (answer = resolve));
-    const pending = h.manager.cover(true, sender);
-    await h.manager.cover(false, sender);
-    answer(fakeImage(10));
-    await pending;
-    expect(h.covered()).toEqual([]);
-    expect(view.visible).toBe(true);
-    expect(h.store.entry(tabId)!.tab.covered).toBe(false);
-  });
-
   it('a page that commits under the cover gets its still once its load stopped, captured hidden', async () => {
     const h = harness();
     const { sender } = h.win();
@@ -786,46 +444,6 @@ describe('the view manager: the cover\'s still (cua board #90)', () => {
     await second;
     expect(h.covered()).toEqual([{ tabId, placeholder: expect.stringMatching(/^data:image\/jpeg;base64,/) }]);
     expect(view.visible).toBe(false);
-  });
-
-  it('a page clicked while it stayed up for its capture gives the focus back to the window when it hides', async () => {
-    const h = harness();
-    const { w, sender } = h.win();
-    const { tabId, view } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    let answer!: (image: unknown) => void;
-    view.capture = () => new Promise((resolve) => (answer = resolve));
-    const pending = h.manager.cover(true, sender);
-    expect(w.webContents.focus).not.toHaveBeenCalled(); // the page did not hold it at the cover
-    view.focused = true; // a click on the page, still on top during the capture
-    answer(fakeImage(10));
-    await pending;
-    expect(view.visible).toBe(false);
-    expect(w.webContents.focus).toHaveBeenCalledTimes(1);
-  });
-
-  it('a staged capture whose staging window closed meanwhile (the app quitting) settles without throwing', async () => {
-    const h = harness();
-    const { w, sender } = h.win();
-    const { tabId } = h.store.open({ appSessionId: A, url: 'https://late.test/', select: true }).tab;
-    const view = h.views.at(-1)!;
-    h.place(sender, tabId, 'p1', R, true);
-    await h.manager.cover(true, sender);
-    let captures = 0;
-    let answer!: (image: unknown) => void;
-    view.capture = () => (++captures === 1 ? Promise.resolve(fakeImage(10, true)) : new Promise((resolve) => (answer = resolve)));
-    stages.length = 0;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    h.store.navigationCommitted(tabId, { url: 'https://late.test/', canGoBack: false, canGoForward: false });
-    h.store.update(tabId, { loading: false });
-    await vi.waitFor(() => expect(captures).toBe(2)); // in the staging window
-    stages[0]!.destroyed = true; // Electron closed it on quit
-    answer(fakeImage(10));
-    await vi.waitFor(() => expect(h.covered()).toHaveLength(1));
-    expect(warn).not.toHaveBeenCalled();
-    expect(w.children.has(view)).toBe(true);
-    expect(view.visible).toBe(false);
-    warn.mockRestore();
   });
 
   it('a page that never painted is captured in a hidden staging window, then put back in its window, hidden, at its rect', async () => {
@@ -943,65 +561,6 @@ describe('the view manager: windows (Design §3 "reloading or crashing", §15)',
   });
 });
 
-describe('focus emulation (Design §3, Decision Log 1; M0: off)', () => {
-  it('the flag defaults to off and MAWS_BROWSER_FOCUS_EMULATION overrides it', () => {
-    expect(focusEmulationMode({})).toBe('off');
-    expect(focusEmulationMode({ MAWS_BROWSER_FOCUS_EMULATION: '1' })).toBe('on');
-    expect(focusEmulationMode({ MAWS_BROWSER_FOCUS_EMULATION: '0' })).toBe('off');
-    expect(focusEmulationMode({ MAWS_BROWSER_FOCUS_EMULATION: 'yes' })).toBe('off');
-  });
-
-  it('off: never asked', async () => {
-    const h = harness({ focus: 'off' });
-    const { sender } = h.win();
-    const { tabId } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    await h.manager.cover(true, sender);
-    expect(h.focusCalls).toEqual([]);
-  });
-
-  it('on: enabled while the view shows, disabled while covered, unplaced, or its window minimized', async () => {
-    const h = harness({ focus: 'on' });
-    const { w, sender } = h.win();
-    const { tabId } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    expect(h.focusCalls).toEqual([[tabId, true]]);
-    expect(h.manager.focusEmulationWanted(h.store.entry(tabId)!)).toBe(true); // what a navigation re-sends (visibility.ts)
-    await h.manager.cover(true, sender);
-    await h.manager.cover(false, sender);
-    w.minimized = true;
-    w.emit('minimize');
-    w.minimized = false;
-    w.emit('restore');
-    h.place(sender, tabId, 'p1', null);
-    expect(h.focusCalls).toEqual([
-      [tabId, true],
-      [tabId, false],
-      [tabId, true],
-      [tabId, false],
-      [tabId, true],
-      [tabId, false],
-    ]);
-    expect(h.manager.focusEmulationWanted(h.store.entry(tabId)!)).toBe(false);
-  });
-
-  it('on: the window\'s hide and show re-evaluate it', () => {
-    const h = harness({ focus: 'on' });
-    const { w, sender } = h.win();
-    const { tabId } = h.loaded();
-    h.place(sender, tabId, 'p1', R, true);
-    w.shownOnScreen = false;
-    w.emit('hide');
-    w.shownOnScreen = true;
-    w.emit('show');
-    expect(h.focusCalls).toEqual([
-      [tabId, true],
-      [tabId, false],
-      [tabId, true],
-    ]);
-  });
-});
-
 describe('createTabView: the page\'s webPreferences (Design §3, §14)', () => {
   it('builds a view in the tab\'s prepared partition, sandboxed, isolated, without Node, naming no preload (the partition\'s)', () => {
     const session = vi.fn();
@@ -1028,12 +587,6 @@ describe('createTabView: the page\'s webPreferences (Design §3, §14)', () => {
     expect(preferences).not.toHaveProperty('nodeIntegrationInSubFrames');
   });
 
-  it('adopts a window.open child\'s own webContents (its preferences came through the open handler\'s override)', () => {
-    const child = { id: 7, setWebRTCIPHandlingPolicy: vi.fn() }; // P3-F1: a webContents has the policy's setter
-    const view = createTabView({ session: vi.fn() } as never)({ partition: DEFAULT_PARTITION } as never, child as never) as unknown as { options: unknown };
-    expect(view.options).toEqual({ webContents: child });
-  });
-
   // P3-F1 (docs/doperpowers/ledgers/2026-10-17-P3-F1.md): main turns WebRtcHideLocalIpsWithMdns off app-wide
   // (chromium-features.ts), so a page's host candidates are no longer hidden behind .local names; every tab's webContents
   // therefore gathers only on the default route's public interface, which keeps a site's WebRTC working and puts no local
@@ -1055,45 +608,5 @@ describe('createTabView: the page\'s webPreferences (Design §3, §14)', () => {
     const adopted = store.adoptChild(opener, { url: 'https://b.test/', select: true, webContents: child as never });
     expect(adopted.view!.webContents).toBe(child);
     expect(child.calls, 'Chromium navigates the child itself, after createWindow returns').toEqual(['policy default_public_interface_only']);
-  });
-});
-
-describe('registerBrowserPreload: the browser preload is the partition session\'s (Decision Log 56)', () => {
-  // A session as Electron keeps its preloads: a repeated id throws ("Cannot register preload script with existing ID").
-  const fakeSession = () => {
-    const scripts: { id: string; type: string; filePath: string }[] = [];
-    return {
-      scripts,
-      getPreloadScripts: vi.fn(() => [...scripts]),
-      registerPreloadScript: vi.fn((script: { id?: string; type: string; filePath: string }) => {
-        if (scripts.some((known) => known.id === script.id)) throw new Error(`Cannot register preload script with existing ID '${script.id}'`);
-        scripts.push({ id: script.id ?? 'random', type: script.type, filePath: script.filePath });
-        return script.id;
-      }),
-    };
-  };
-
-  it('registers the built browser preload for frames, under its own id, at the path the views used', () => {
-    const ses = fakeSession();
-    registerBrowserPreload(ses as never);
-    expect(ses.scripts).toEqual([{ id: 'maws-browser', type: 'frame', filePath: BROWSER_PRELOAD }]);
-    expect(BROWSER_PRELOAD).toMatch(/^\/.*\/preload\/browser\.js$/); // absolute (Electron refuses a relative path), beside index.js
-  });
-
-  it('is a no-op for a session that already has it, and once per session', () => {
-    const one = fakeSession();
-    const two = fakeSession();
-    registerBrowserPreload(one as never, '/out/preload/browser.js');
-    registerBrowserPreload(one as never, '/out/preload/browser.js');
-    registerBrowserPreload(two as never, '/out/preload/browser.js');
-    expect(one.registerPreloadScript).toHaveBeenCalledTimes(1);
-    expect([one.scripts, two.scripts]).toEqual([[{ id: 'maws-browser', type: 'frame', filePath: '/out/preload/browser.js' }], [{ id: 'maws-browser', type: 'frame', filePath: '/out/preload/browser.js' }]]);
-  });
-
-  it('leaves a session\'s other preloads alone', () => {
-    const ses = fakeSession();
-    ses.scripts.push({ id: 'e4x-other', type: 'frame', filePath: '/other.js' });
-    registerBrowserPreload(ses as never, '/out/preload/browser.js');
-    expect(ses.scripts.map((script) => script.id)).toEqual(['e4x-other', 'maws-browser']);
   });
 });

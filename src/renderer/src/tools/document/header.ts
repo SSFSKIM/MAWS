@@ -56,7 +56,7 @@ export interface DocumentHeaderCommands {
   closeGuard(): Promise<boolean>; // P4-B3: ask
 }
 
-export const FORMAT_NAMES: Record<DocumentExportFormat, string> = { md: 'Markdown', html: 'Web page', docx: 'Word', pdf: 'PDF' };
+const FORMAT_NAMES: Record<DocumentExportFormat, string> = { md: 'Markdown', html: 'Web page', docx: 'Word', pdf: 'PDF' };
 /** UX wave U10b (§B.5): the one sentence of an export the document's last write held back (M3 decision 3). */
 export const EXPORT_COPY = {
   exportNotSaved: 'The last change is not saved yet. Try again in a moment.',

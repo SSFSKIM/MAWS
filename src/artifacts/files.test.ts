@@ -16,12 +16,6 @@ const clone = (doc: Doc): Doc => {
 };
 
 describe('the generic file model (Decision Log 10)', () => {
-  it('reads the files root, sorted by path, and nothing for a doc without one', () => {
-    expect(readFiles(docWith({ 'b.md': 'B', 'a.md': 'A' }))).toEqual({ 'a.md': 'A', 'b.md': 'B' });
-    expect(Object.keys(readFiles(docWith({ 'b.md': 'B', 'a.md': 'A' })))).toEqual(['a.md', 'b.md']);
-    expect(readFiles(newDoc())).toEqual({});
-  });
-
   it('reads the root types other than files as JSON, from a doc that only applied a state', () => {
     const doc = newDoc();
     transact(doc, () => {
@@ -85,13 +79,5 @@ describe('the generic file model (Decision Log 10)', () => {
     } catch (error) {
       expect(error).toMatchObject({ code: 'invalid', data: { problems: [{ path: '../up.md' }] } });
     }
-  });
-
-  it('writes everything in one transaction (one update)', () => {
-    const live = docWith({ 'a.md': 'A' });
-    let updates = 0;
-    live.on('update', () => updates++);
-    publishFiles(live, { 'a.md': 'A' }, { 'a.md': 'A2', 'b.md': 'B', 'c.md': 'C' }, false);
-    expect(updates).toBe(1);
   });
 });

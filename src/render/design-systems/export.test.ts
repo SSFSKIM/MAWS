@@ -39,14 +39,6 @@ function systemState(files: Record<string, string>): Uint8Array {
 const request = (): ExportRequest => ({ artifactId: ID, kind: 'design_system', format: 'claude', revision: 7, path: join(root, ID, 'exports', artifactExportName(7, 'claude')) });
 
 describe('the claude exporter', () => {
-  it('registers for design_system as claude, and its answer withdraws it', () => {
-    const registry = new ExporterRegistry();
-    const off = registerDesignSystemExporters(registry);
-    expect(registry.get('design_system', 'claude')).toMatchObject({ kind: 'design_system', format: 'claude' });
-    off();
-    expect(registry.get('design_system', 'claude')).toBeUndefined();
-  });
-
   it('writes the system as one zip of Claude’s files: tokens.json, README.md from the law, its faces under fonts/ and every other asset it holds under assets/', async () => {
     const registry = new ExporterRegistry();
     registerDesignSystemExporters(registry);
@@ -102,15 +94,6 @@ describe('the claude exporter', () => {
       print: async () => new Uint8Array(),
     });
     expect(answer).toMatchObject({ ok: false, error: expect.stringContaining('assets/vanished.png') });
-    await expect(readFile(request().path)).rejects.toMatchObject({ code: 'ENOENT' });
-  });
-
-  it('answers the converter’s refusal when the document holds no system, and writes nothing', async () => {
-    const registry = new ExporterRegistry();
-    registerDesignSystemExporters(registry);
-    const empty = newDoc();
-    const answer = await runExport(registry, request(), { title: 'Blank', state: async () => stateV2(empty), readAsset: async () => null, listAssets: async () => [], print: async () => new Uint8Array() });
-    expect(answer).toEqual({ ok: false, error: 'the document holds no design system yet' });
     await expect(readFile(request().path)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });

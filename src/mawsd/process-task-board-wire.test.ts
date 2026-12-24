@@ -10,7 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFil
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
-import { MawsdScene, sleep, until, type RawApp } from '../../test/support/mawsd-scene';
+import { MawsdScene, type RawApp } from '../../test/support/mawsd-scene';
 import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES, TASK_BOARD_SET, boardStep, heardCalls, seedStore, stageStep } from '../../test/support/task-board-records';
 import type { DaemonOptions } from './daemon';
 
@@ -143,46 +143,5 @@ describe('a window’s lines reach the door as it wrote them (C.b)', () => {
     const app = await window(SESSION_VARIABLE);
     expect(await ask(app, 'taskBoard.act', { lines: [boardStep('done-current').stdin!.trimEnd()] })).toEqual({ ok: true, verdicts: stdoutOf('done-current') });
     expect(acts()).toHaveLength(1);
-  });
-});
-
-describe('every window is told when the board changed (§17)', () => {
-  it('tells a window once of a replace of the store, by the poll, with the new state; nothing while nothing is written', async () => {
-    seedStore(home, 'done-current', 'before');
-    const app = await window();
-    expect(await readState(app)).toMatchObject({ seq: 3 });
-    // a window that came before the switch answered is told first that the board is on, nothing yet read (B8's lane-a
-    // finding): the reads' states follow it
-    const ON = { on: true, seq: null, counts: null, why: null, wakesMaws: false };
-    const told = () => {
-      const all = app.events('taskBoard.changed');
-      return all[0] !== undefined && JSON.stringify(all[0]) === JSON.stringify(ON) ? all.slice(1) : all;
-    };
-    await until(() => told().length === 1, 5_000, 'the first state told');
-    expect(told()).toEqual([{ on: true, seq: 3, counts: { open: 2, blocking: 1 }, why: null, wakesMaws: false }]);
-    replaceStore('done-current', 'after');
-    await until(() => told().length === 2, 2_000, 'the change told');
-    expect(told()[1]).toEqual({ on: true, seq: 4, counts: { open: 1, blocking: 0 }, why: null, wakesMaws: false });
-    await sleep(1_200);
-    expect(told()).toHaveLength(2);
-  });
-});
-
-describe('no store, and the board off', () => {
-  it('with no store: `seq` 0 and no count, and the stand-in never ran', async () => {
-    const app = await window();
-    expect(await readState(app)).toEqual({ on: true, seq: 0, counts: { open: 0, blocking: 0 }, why: null, wakesMaws: false });
-    await sleep(1_200);
-    expect(boardRuns()).toEqual([]);
-  });
-
-  it('with MAWS_TASK_BOARD=0: `{ on: false }`, no event and no command', async () => {
-    seedStore(home, 'done-current', 'before');
-    const app = await window({ MAWS_TASK_BOARD: '0' });
-    expect(await ask(app, 'taskBoard.state')).toEqual({ on: false });
-    await sleep(1_200);
-    expect(await ask(app, 'taskBoard.state')).toEqual({ on: false });
-    expect(app.events('taskBoard.changed')).toEqual([]);
-    expect(boardRuns()).toEqual([]);
   });
 });

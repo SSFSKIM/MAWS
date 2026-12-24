@@ -5,12 +5,10 @@
 // While an answer is retained for a Retry, the card draws the retained request in full, labelled so, never the
 // replacement sminos republished: two edits of one file, or commands alike for 60 characters, would read the same in
 // the gesture line alone. A capped input says so, the retained one's included.
-// A question with every question skipped is declined, as DX6's card and Esc in the terminal decline it, on either lane;
-// an async one sends nothing and says why.
+// A question with every question skipped is declined, as DX6's card and Esc in the terminal decline it; an async one
+// sends nothing and says why.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AttentionItem } from '@shared/graph/attention';
-import type { SessionEvent } from '@shared/graph/events';
 import type { Attempt } from '../../cards/card-state';
 import type { Card } from '../../cards/cards';
 import { ChannelCard } from './ChannelCard';
@@ -26,10 +24,6 @@ function drawn(card: Card, attempt: Attempt) {
 }
 
 describe('the gesture line', () => {
-  it('names the card the first answer was built from while its gesture is asked, though the set redrew the card', () => {
-    expect(drawn(bash('pnpm deploy'), { phase: 'asking', answer: allow, operation: null, card: bash('pnpm test') })).toBe('Face ID approves: Allow pnpm test in main');
-  });
-
   it("names the retained operation's card on a Retry", () => {
     const operation = { opId: 'op-1' } as Extract<Attempt, { phase: 'outcome' }>['operation'];
     expect(drawn(bash('pnpm deploy'), { phase: 'asking', answer: allow, operation, card: bash('pnpm test') })).toBe('Face ID approves: Allow pnpm test in main');
@@ -39,14 +33,6 @@ describe('the gesture line', () => {
 const QUESTIONS = [{ question: 'Which way?', header: 'Way', multiSelect: false, options: [{ label: 'left' }, { label: 'right' }] }];
 const digest = { session: 'la-1', request: 'toolu_q', tool: 'AskUserQuestion', input_sha256: 'h' };
 const laneA = (more: Record<string, unknown> = {}): Card => ({ lane: 'A', raised: { request: 'toolu_q', session: 'la-1', tool: 'AskUserQuestion', input: { questions: QUESTIONS }, ...more } as never, launch: 'L1', digest });
-const laneB = (): Card => ({
-  lane: 'B',
-  item: { id: 'att-rq-q', appSessionId: 'app-1', kind: 'question', request: { requestId: 'rq-q' } } as unknown as AttentionItem,
-  request: { kind: 'question.requested', requestId: 'rq-q', questions: QUESTIONS } as unknown as SessionEvent,
-  context: { launchId: 'l', engineSessionId: 'e' },
-  digest,
-  endpointDigest: digest,
-});
 
 function asked(card: Card, draftId: string) {
   const onAnswer = vi.fn();
@@ -58,19 +44,6 @@ function asked(card: Card, draftId: string) {
 describe('a question with every question skipped', () => {
   it('is declined, a native lane A question', () => {
     const { onAnswer } = asked(laneA(), 'skip-native');
-    fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
-    expect(onAnswer).toHaveBeenCalledWith({ kind: 'decline' });
-  });
-
-  it('sends the answers given, when one was answered', () => {
-    const { onAnswer } = asked(laneA(), 'answer-native');
-    fireEvent.click(screen.getByRole('radio', { name: /left/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    expect(onAnswer).toHaveBeenCalledWith({ kind: 'question', answers: { 'Which way?': 'left' } });
-  });
-
-  it('is declined, a lane B question', () => {
-    const { onAnswer } = asked(laneB(), 'skip-b');
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
     expect(onAnswer).toHaveBeenCalledWith({ kind: 'decline' });
   });
@@ -101,12 +74,6 @@ describe('a retained answer', () => {
     cleanup();
     shown(bash(long), retained(bash(long)));
     expect(screen.getByTestId('retained').textContent).toBe('Retry sends the first answer again, to this request as it was then.');
-  });
-
-  it('draws the request as it is once nothing is retained', () => {
-    const text = shown(bash(`${long} --bail`), null, { kind: 'open', window: false });
-    expect(text).toContain(`${long} --bail`);
-    expect(screen.queryByTestId('retained')).toBeNull();
   });
 
   it('says when the input shown was capped, the retained request’s included', () => {

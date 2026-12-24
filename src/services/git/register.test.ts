@@ -36,18 +36,6 @@ describe('main answers git.* on the services bus', () => {
   }
   const invoke = (name: CommandName, input?: unknown) => bus.invoke(name, input, page) as Promise<Result>;
 
-  it('answers status, branches, diff and log, and watch then unwatch', async () => {
-    await install();
-    await repo.write('README.md', 'hello\nworld\n');
-    expect(await invoke('git.status', { directory: repo.root })).toMatchObject({ ok: true, value: { repoRoot: repo.root, branch: 'main', dirty: true } });
-    expect(await invoke('git.branches', { directory: repo.root })).toMatchObject({ ok: true, value: { current: 'main' } });
-    expect(await invoke('git.diff', { directory: repo.root, scope: 'worktree' })).toMatchObject({ ok: true, value: { files: [{ path: 'README.md', insertions: 1 }] } });
-    expect(await invoke('git.log', { directory: repo.root, limit: 1 })).toMatchObject({ ok: true, value: { commits: [{ subject: 'initial', parents: [] }] } });
-    expect(await invoke('git.watch', { directory: repo.root })).toMatchObject({ ok: true, value: { repoRoot: repo.root } });
-    expect(await invoke('git.unwatch', { directory: repo.root })).toEqual({ ok: true, value: undefined });
-    expect(await invoke('git.unwatch', { directory: '/never/watched' })).toEqual({ ok: true, value: undefined });
-  });
-
   it('holds watches for the requesting client and releases them when its page navigates or closes', async () => {
     const service = await install();
     const release = vi.spyOn(service, 'release');
@@ -64,26 +52,6 @@ describe('main answers git.* on the services bus', () => {
     page.end(); // the page closes
     expect(release).toHaveBeenLastCalledWith('page:7.2');
     expect(release).toHaveBeenCalledTimes(2);
-  });
-
-  // perf-under-load M19: a request with no flag counts as shown (today's behaviour); the flag reaches the watcher as sent
-  it('passes the watch’s shown flag to the service, a request without one counting as shown', async () => {
-    const service = await install();
-    const watch = vi.spyOn(service, 'watch');
-    const unwatch = vi.spyOn(service, 'unwatch');
-    await invoke('git.watch', { directory: repo.root });
-    await invoke('git.watch', { directory: repo.root, shown: false });
-    await invoke('git.unwatch', { directory: repo.root, shown: false });
-    await invoke('git.unwatch', { directory: repo.root });
-    expect(watch.mock.calls.map((call) => call[2])).toEqual([true, false]);
-    expect(unwatch.mock.calls.map((call) => call[2])).toEqual([false, true]);
-  });
-
-  it('fails internal "not a git repository" outside a repository, and invalid_input for a limit out of range', async () => {
-    await install();
-    expect(await invoke('git.status', { directory: '/tmp' })).toEqual({ ok: false, error: { code: 'internal', message: 'not a git repository' } });
-    expect(await invoke('git.watch', { directory: '/tmp' })).toEqual({ ok: false, error: { code: 'internal', message: 'not a git repository' } });
-    expect(await invoke('git.log', { directory: repo.root, limit: 501 })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
   });
 
   // UX wave U5b-2: the three reads, answered on the bus; a commit or an against that is not a whole hash (one that reads

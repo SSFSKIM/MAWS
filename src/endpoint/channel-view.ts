@@ -79,9 +79,9 @@ export const JOURNAL_ENTRIES = 2_000;
  * The most entries one read of a member's page scans: twice what the journal holds of a project, for what is recorded
  * while the read goes. Past it the read is no read.
  */
-export const SCAN_ENTRIES = 2 * JOURNAL_ENTRIES;
+const SCAN_ENTRIES = 2 * JOURNAL_ENTRIES;
 /** The most distinct placements heard of one session a book holds; past it the session is placed nowhere (nobody views it). */
-export const HEARD_MAX = 32;
+const HEARD_MAX = 32;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 512;

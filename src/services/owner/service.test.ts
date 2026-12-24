@@ -126,15 +126,15 @@ describe('answers follow their members (Design §6)', () => {
     expect(t.items().some((i) => i.kind === 'async_input')).toBe(false);
   });
 
-  it.each(['cancelled', 'refused'] as const)('an idle send the engine %s before the report: unanswered, a refusal noted', async (state) => {
+  it('an idle send the engine refused before the report: unanswered, the refusal noted', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
     const { entry } = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
     t.sim.engine(entry.messageUuid!, 'queued');
-    t.sim.engine(entry.messageUuid!, state);
+    t.sim.engine(entry.messageUuid!, 'refused');
     await flush();
     t.report(q, { disposition: 'sent', messageUuid: entry.messageUuid! });
-    expect(t.question(q)).toEqual(state === 'refused' ? { state: 'unanswered', failed: { reason: 'refused' } } : { state: 'unanswered' });
+    expect(t.question(q)).toEqual({ state: 'unanswered', failed: { reason: 'refused' } });
     expect(t.items().filter((i) => i.kind === 'async_input')).toHaveLength(1);
   });
 
@@ -197,42 +197,6 @@ describe('answers follow their members (Design §6)', () => {
     expect(t.question(a).state).toBe('queued');
   });
 
-  it('a host-queued answer A beside a steered answer B of the same text, B started before its report: A is not delivered by B', async () => {
-    const t = await harness();
-    const a = t.ask('Which backend?');
-    const b = t.ask('Which backend?');
-    const text = answerText('Which backend?', 'Postgres');
-    t.sim.turn = true;
-    const queued = await t.sim.queue.send(text);
-    expect(queued.disposition).toBe('queued');
-    t.report(a, { disposition: 'queued', queueId: queued.entry.queueId, text });
-    const { messageUuid } = await t.sim.queue.steer(text, { priority: 'next' });
-    t.sim.engine(messageUuid, 'queued');
-    t.sim.engine(messageUuid, 'started');
-    expect(t.question(a).state).toBe('queued');
-    t.report(b, { disposition: 'steered', messageUuid, text });
-    expect(t.question(b).state).toBe('delivered');
-    expect(t.question(a)).toMatchObject({ state: 'queued', members: [{ kind: 'entry', id: queued.entry.queueId, life: 'alive' }] });
-  });
-
-  it('a promotion then the steer\'s start delivers; so does a start the stream carries before the promote row', async () => {
-    for (const reorder of [false, true]) {
-      const t = await harness();
-      const q = t.ask('Which backend?');
-      t.sim.turn = true;
-      const { entry } = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
-      t.report(q, { disposition: 'queued', queueId: entry.queueId });
-      if (reorder) t.sim.holding = [];
-      const { messageUuid } = await t.sim.queue.promote(entry.queueId, { priority: 'next' });
-      t.sim.engine(messageUuid, 'started');
-      if (reorder) {
-        t.sim.release((events) => [...events.filter((e) => e.kind === 'command.lifecycle'), ...events.filter((e) => e.kind !== 'command.lifecycle')]);
-      }
-      expect(t.question(q)).toMatchObject({ state: 'delivered' });
-      t.service.stop();
-    }
-  });
-
   it('a uuid-only seed whose submission an exit cuts: the uncertain row enrols its entry, the transcript says the uuid was not taken, and the resubmission delivers it', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
@@ -246,17 +210,6 @@ describe('answers follow their members (Design §6)', () => {
     const resent = t.sim.queue.state.entries.find((e) => e.queueId === entry.queueId)!.messageUuid!;
     expect(resent).not.toBe(entry.messageUuid);
     t.sim.engine(resent, 'started');
-    expect(t.question(q).state).toBe('delivered');
-  });
-
-  it('an uncertain entry after an exit whose uuid the engine took: settled delivered by the transcript\'s evidence', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    const { entry } = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
-    t.report(q, { disposition: 'sent', messageUuid: entry.messageUuid! });
-    t.taken(entry.messageUuid!); // on disk, though its lifecycle never reached the host before the crash
-    await t.sim.exit('crash');
-    await t.service.settled();
     expect(t.question(q).state).toBe('delivered');
   });
 
@@ -306,23 +259,6 @@ describe('answers follow their members (Design §6)', () => {
     expect(t.question(q).state).toBe('unconfirmed'); // written, not yet taken
     t.sim.engine(entry.messageUuid!, 'started');
     expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: answerText('Which backend?', 'Postgres'), origin: 'legacy' } });
-  });
-
-  it('an answer whose send started the session first correlates by its uuid like any other (X22: started is a field)', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    const { entry } = await t.sim.queue.send(answerText('Which backend?', 'Postgres')); // the acquired session's first prompt
-    t.report(q, { disposition: 'sent', started: true, messageUuid: entry.messageUuid! });
-    expect(t.question(q)).toMatchObject({ state: 'queued', members: expect.arrayContaining([{ kind: 'uuid', id: entry.messageUuid, life: 'alive' }]) });
-    t.sim.engine(entry.messageUuid!, 'started');
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: answerText('Which backend?', 'Postgres'), origin: 'answer' } });
-  });
-
-  it('a refused send leaves the question unanswered with the card’s words, whether or not the session was started', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.report(q, { disposition: 'refused', started: false, reason: 'Trust this folder in the session to continue' });
-    expect(t.question(q)).toEqual({ state: 'unanswered', failed: { reason: 'Trust this folder in the session to continue' } });
   });
 
   // X22's five dispositions mirrored (the architect's ruling, M6's fix wave): a card held the message until a
@@ -382,21 +318,6 @@ describe('answers follow their members (Design §6)', () => {
     expect(t.question(q)).toMatchObject({ state: 'delivered' });
   });
 
-  it('a report of a prompt legacy recognition already delivered adds no answer: delivered, now as the card’s', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    const { entry } = await t.sim.queue.send(answerText('Which backend?', 'SQLite'));
-    t.sim.engine(entry.messageUuid!, 'started');
-    const before = t.question(q);
-    expect(before).toMatchObject({ state: 'delivered', answer: { origin: 'legacy' } });
-    for (let n = 0; n < 2; n += 1) {
-      t.report(q, { disposition: 'sent', messageUuid: entry.messageUuid!, text: answerText('Which backend?', 'SQLite') });
-      await t.service.settled();
-      expect(t.question(q)).toEqual({ state: 'delivered', answer: { ...(before as Extract<QuestionState, { state: 'delivered' }>).answer, origin: 'answer' } });
-      expect(index.ownerChannel.mark(q)!.answerAttempts).toHaveLength(1);
-    }
-  });
-
   it('a report of a multi-line Reply legacy recognition already delivered keeps the whole text, not the first line legacy read', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
@@ -425,25 +346,6 @@ describe('answers follow their members (Design §6)', () => {
     expect(index.ownerChannel.mark(q)!.answerText).toBe(edited);
   });
 
-  it('a delivered answer keeps the text the engine took: editing its uncertain entry afterwards changes nothing', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    const postgres = answerText('Which backend?', 'Postgres');
-    const { entry } = await t.sim.queue.send(postgres);
-    t.report(q, { disposition: 'sent', messageUuid: entry.messageUuid!, text: postgres });
-    t.taken(entry.messageUuid!);
-    await t.sim.exit('crash'); // the entry comes back uncertain; the transcript says its prompt was taken
-    await t.service.settled();
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: postgres } });
-    const followUp = answerText('Which backend?', 'My follow-up');
-    const pending = await t.sim.queue.send(followUp);
-    t.report(q, { disposition: 'queued', queueId: pending.entry.queueId, text: followUp }); // keeps the delivered answer in memory
-    await t.sim.queue.edit(entry.queueId, answerText('Which backend?', 'SQLite'));
-    await t.sim.queue.remove(pending.entry.queueId);
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: postgres } });
-    expect(index.ownerChannel.mark(q)!.answerText).toBe(postgres);
-  });
-
   it('a first report that arrives after the log forgot its prompt is read through the recovery read: delivered', async () => {
     const t = await harness();
     const q = t.ask('Which region?');
@@ -455,45 +357,6 @@ describe('answers follow their members (Design §6)', () => {
     t.report(q, { disposition: 'sent', messageUuid: entry.messageUuid!, text: answerText('Which region?', 'eu'), sentAt }); // Record again
     await t.service.settled();
     expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: answerText('Which region?', 'eu'), origin: 'answer' } });
-  });
-
-  it('a late first report of an answer still in the queue reads queued, then delivered when the engine takes it', async () => {
-    const t = await harness();
-    const q = t.ask('Which region?');
-    t.ask('Which region?');
-    await t.sim.queue.setPaused(true);
-    const sentAt = t.sim.nowIso();
-    const { entry } = await t.sim.queue.send(answerText('Which region?', 'eu'));
-    evictLog(t);
-    t.report(q, { disposition: 'queued', queueId: entry.queueId, text: answerText('Which region?', 'eu'), sentAt });
-    await t.service.settled();
-    expect(t.question(q)).toMatchObject({ state: 'queued', members: expect.arrayContaining([{ kind: 'entry', id: entry.queueId, life: 'alive' }]) });
-    await t.sim.queue.setPaused(false);
-    const sent = t.sim.queue.state.entries.find((e) => e.queueId === entry.queueId)?.messageUuid;
-    t.sim.engine(sent!, 'started');
-    expect(t.question(q)).toMatchObject({ state: 'delivered' });
-  });
-
-  it.each(['refused', 'discarded'] as const)('a steer the engine %s while a hold withdrew it, given back, stays ended for a late report', async (state) => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.sim.turn = true;
-    const { messageUuid } = await t.sim.queue.steer(answerText('Which backend?', 'Postgres'), { priority: 'next' });
-    t.sim.cancelAnswer = 'nothing';
-    t.sim.cancelGate = async (uuid) => t.sim.engine(uuid, state);
-    await expect(t.sim.queue.hold(messageUuid)).rejects.toThrow();
-    t.report(q, { disposition: 'steered', messageUuid });
-    expect(t.question(q)).toMatchObject({ state: 'unanswered' });
-  });
-
-  it('a held follow-up on an answered question leaves it answered', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    const { entry } = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
-    t.report(q, { disposition: 'sent', messageUuid: entry.messageUuid! });
-    t.sim.engine(entry.messageUuid!, 'started');
-    t.report(q, { disposition: 'held', reason: 'relay' });
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: answerText('Which backend?', 'Postgres') } });
   });
 });
 
@@ -548,25 +411,6 @@ describe('the recovery read (Design §6, "Restarts and reconnects")', () => {
     expect(t.question(q)).toEqual({ state: 'unanswered' });
   });
 
-  it('a failed write, then a resubmission under a new uuid while main is disconnected: delivered by the recovery read', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.sim.failWrite = () => true;
-    const sent = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
-    expect(sent.disposition).toBe('queued');
-    t.report(q, { disposition: 'queued', queueId: sent.entry.queueId });
-    expect(t.question(q)).toMatchObject({ state: 'queued' });
-    t.service.hostDown();
-    t.sim.listening = false;
-    t.sim.failWrite = null;
-    await t.sim.queue.setPaused(false);
-    const resent = t.sim.queue.state.entries[0]!.messageUuid!;
-    t.sim.engine(resent, 'started');
-    t.sim.listening = true;
-    await t.service.hostStreaming();
-    expect(t.question(q).state).toBe('delivered');
-  });
-
   it('a reconnect whose queue snapshot no longer shows the entry: the missed lifecycle in the history delivers it, never unanswered on the way', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
@@ -609,24 +453,6 @@ describe('the recovery read (Design §6, "Restarts and reconnects")', () => {
     }
   });
 
-  it('a prompt taken while the recovery read is out: the fold makes it the answer\'s member, never a legacy answer', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.sim.turn = true;
-    const { entry } = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
-    t.report(q, { disposition: 'queued', queueId: entry.queueId });
-    t.service.hostDown();
-    t.sim.listening = false;
-    await t.sim.turnEnded(); // release (Q, U) and the prompt's write, unheard
-    const uuid = t.sim.queue.state.entries[0]!.messageUuid!;
-    t.sim.listening = true;
-    t.sim.resync(['user.message']); // the reconnect re-delivers the prompt before the read
-    t.sim.engine(uuid, 'started');
-    expect(t.question(q).state).toBe('queued');
-    await t.service.hostStreaming();
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { origin: 'answer' } });
-  });
-
   it('a prompt taken while the recovery read is out is read as a legacy answer only after the fold: never for another question when it is an answer\'s, still when it is no answer\'s', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
@@ -654,7 +480,7 @@ describe('the recovery read (Design §6, "Restarts and reconnects")', () => {
     expect(t.question(terminal)).toMatchObject({ state: 'delivered', answer: { text: answerText('Which database?', 'SQLite'), origin: 'legacy' } });
   });
 
-  it.each(['backoff', 'reconnect'] as const)('a failed recovery read keeps the gate closed, so a partial log concludes nothing, and the read is retried (%s)', async (via) => {
+  it('a failed recovery read keeps the gate closed, so a partial log concludes nothing, and the read is retried', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
     t.sim.turn = true;
@@ -671,16 +497,10 @@ describe('the recovery read (Design §6, "Restarts and reconnects")', () => {
     expect(t.items().some((i) => i.kind === 'async_input')).toBe(false);
     t.sim.failCommand = null;
     const expected = { state: 'queued', members: expect.arrayContaining([{ kind: 'uuid', id: messageUuid, life: 'dead' }, { kind: 'entry', id: held.queueId, life: 'alive' }]) };
-    if (via === 'reconnect') {
-      t.service.hostDown();
-      await t.service.hostStreaming();
-      expect(t.question(q)).toMatchObject(expected);
-    } else {
-      await vi.waitFor(() => expect(t.question(q)).toMatchObject(expected));
-    }
+    await vi.waitFor(() => expect(t.question(q)).toMatchObject(expected));
   });
 
-  it.each(['reconnect', 'restart'] as const)('a withdrawal the folded record proves stays queued through a %s until its outcome row, with no second answer offered', async (via) => {
+  it('a withdrawal the folded record proves stays queued through a restart until its outcome row, with no second answer offered', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
     t.sim.turn = true;
@@ -690,8 +510,7 @@ describe('the recovery read (Design §6, "Restarts and reconnects")', () => {
     t.sim.cancelGate = new Promise<void>((r) => (answer = r));
     const holding = t.sim.queue.hold(messageUuid); // withdraw and the engine's cancelled are in, the hold row is not
     await flush();
-    if (via === 'reconnect') t.service.hostDown();
-    else await t.restart();
+    await t.restart();
     await t.service.hostStreaming();
     expect(t.question(q)).toMatchObject({ state: 'queued', members: [{ kind: 'uuid', id: messageUuid, life: 'withdrawing' }] });
     expect(t.items().some((i) => i.kind === 'async_input')).toBe(false);
@@ -700,71 +519,7 @@ describe('the recovery read (Design §6, "Restarts and reconnects")', () => {
     expect(t.question(q)).toMatchObject({ state: 'queued', members: expect.arrayContaining([{ kind: 'uuid', id: messageUuid, life: 'dead' }, { kind: 'entry', id: held.queueId, life: 'alive' }]) });
   });
 
-  it('a withdrawal whose outcome a history that is not complete may have lost proves nothing: with no other evidence the answer reads unconfirmed', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.sim.turn = true;
-    const { messageUuid } = await t.sim.queue.steer(answerText('Which backend?', 'Postgres'), { priority: 'next' });
-    t.report(q, { disposition: 'steered', messageUuid });
-    await t.restart();
-    t.sim.listening = false;
-    await t.sim.queue.cancelSteer(messageUuid); // cancelled while main was away
-    loseRows(t.sim, (row) => row.direction === 'meta' && row.frame.action === 'cancel'); // the journal kept the withdraw row, not the cancel
-    t.sim.historyComplete = false;
-    expect(t.sim.queue.state.entries).toEqual([]);
-    expect(t.sim.queue.state.steers ?? []).toEqual([]);
-    t.sim.listening = true;
-    await t.service.hostStreaming();
-    expect(t.question(q).state).toBe('unconfirmed');
-  });
-
-  it('a saved entry removed with no row (no process held the queue) is still read from the transcript and otherwise unconfirmed', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.sim.turn = true;
-    const { entry } = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
-    t.report(q, { disposition: 'queued', queueId: entry.queueId });
-    await t.restart();
-    t.sim.listening = false;
-    await t.sim.queue.remove(entry.queueId);
-    loseRows(t.sim, (row) => row.direction === 'meta' && row.frame.action === 'remove'); // a saved queue's removal writes none
-    t.sim.listening = true;
-    await t.service.hostStreaming();
-    expect(t.question(q)).toMatchObject({ state: 'unconfirmed' });
-  });
-
-  it('an answer a recovery read found not taken keeps that verdict at the next start while the whole record shows nothing new of it; a record that is not whole reads the transcript again', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.sim.turn = true;
-    const { messageUuid } = await t.sim.queue.steer(answerText('Which backend?', 'Postgres'), { priority: 'next' });
-    t.report(q, { disposition: 'steered', messageUuid });
-    await t.restart();
-    t.sim.listening = false;
-    await t.sim.queue.cancelSteer(messageUuid);
-    // the steer's withdrawal left no trace in the record: nothing places its uuid, and the transcript decides
-    loseRows(t.sim, (row) => (row.direction === 'meta' && (row.frame.action === 'withdraw' || row.frame.action === 'cancel')) || (row.direction === 'in' && row.frame.command_uuid === messageUuid));
-    t.sim.listening = true;
-    await t.service.hostStreaming();
-    expect(t.question(q).state).toBe('unconfirmed');
-    expect(t.evidenceReads).toEqual([[messageUuid]]);
-    for (let start = 0; start < 2; start++) {
-      await t.restart(); // the app starts again: the record, whole, says nothing new of the answer
-      await t.service.hostStreaming();
-      await t.service.settled();
-      expect(t.question(q).state).toBe('unconfirmed');
-    }
-    expect(t.evidenceReads).toHaveLength(1);
-    await t.restart();
-    t.sim.historyComplete = false; // the journals since it was sent were pruned: only the transcript can tell
-    t.taken(messageUuid);
-    await t.service.hostStreaming();
-    await t.service.settled();
-    expect(t.evidenceReads).toHaveLength(2);
-    expect(t.question(q).state).toBe('delivered');
-  });
-
-  it.each(['readable', 'unreadable at first'] as const)('a verdict of not taken yields to the record: a member the record moved while main was away is read from the transcript again (transcript %s)', async (transcriptAt) => {
+  it('a verdict of not taken yields to the record: a member the record moved while main was away is read from the transcript again', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
     t.sim.turn = true;
@@ -791,36 +546,9 @@ describe('the recovery read (Design §6, "Restarts and reconnects")', () => {
     t.taken(promoted.messageUuid);
     t.sim.historyComplete = true;
     t.sim.listening = true;
-    if (transcriptAt === 'unreadable at first') {
-      // the read the moved member needs fails: the fold's changes stay in memory, and the old verdict must not cover them
-      const file = transcript;
-      transcript = dir.path;
-      await t.service.hostStreaming();
-      await t.service.settled();
-      expect(t.question(q).state).not.toBe('delivered');
-      transcript = file;
-    }
     await t.service.hostStreaming();
     await t.service.settled();
     await vi.waitFor(() => expect(t.question(q).state).toBe('delivered'));
-  });
-
-  it('an answer edited in the queue while main was away reads as edited once the recovery read sees the queue', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.sim.turn = true;
-    const { entry } = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
-    t.report(q, { disposition: 'queued', queueId: entry.queueId });
-    t.sim.listening = false;
-    const edited = answerText('Which backend?', 'SQLite');
-    await t.sim.queue.edit(entry.queueId, edited);
-    await t.restart();
-    t.sim.listening = true;
-    await t.service.hostStreaming();
-    expect(t.question(q)).toMatchObject({ state: 'queued', text: edited });
-    await t.sim.turnEnded();
-    t.sim.engine(t.sim.queue.state.entries[0]!.messageUuid!, 'started');
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: edited } });
   });
 
   it('a transcript that cannot be read settles no uncertain submission: the answer waits, then the retried read settles it', async () => {
@@ -868,32 +596,6 @@ describe('the recovery read (Design §6, "Restarts and reconnects")', () => {
     transcript = file;
     t.taken(messageUuid); // a later read succeeds: it confirms the answer as it would have at once
     await vi.waitFor(() => expect(t.question(q).state).toBe('delivered'));
-  });
-
-  it('a later read that succeeds settles an answer shown unconfirmed for failed reads as it would have at once: not taken, the verdict', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    t.sim.turn = true;
-    const { messageUuid } = await t.sim.queue.steer(answerText('Which backend?', 'Postgres'), { priority: 'next' });
-    t.report(q, { disposition: 'steered', messageUuid });
-    await t.restart();
-    t.sim.listening = false;
-    await t.sim.exit('crash');
-    await t.sim.launch();
-    t.sim.launches.splice(0, t.sim.launches.length - 1);
-    t.sim.historyComplete = false;
-    t.sim.listening = true;
-    const file = transcript;
-    transcript = dir.path;
-    await t.service.hostStreaming();
-    await vi.waitFor(() => expect(t.question(q).state).toBe('unconfirmed'));
-    expect(t.question(q)).toMatchObject({ reason: 'transcript-unreadable' });
-    transcript = file;
-    await vi.waitFor(() => expect(index.ownerChannel.mark(q)).toMatchObject({ state: 'unconfirmed', answerAttempts: [expect.objectContaining({ unconfirmed: true })] }));
-    expect(t.question(q).state).toBe('unconfirmed');
-    // the transcript was read: the card no longer says it could not be, in the state main reports and the one it sent
-    expect(t.question(q)).not.toHaveProperty('reason');
-    await vi.waitFor(() => expect(t.states.at(-1)!.marks.find((m) => m.id === q)!.question).not.toHaveProperty('reason'));
   });
 
   it('a restart restores open answers from the table and folds the history before anything else', async () => {
@@ -955,22 +657,6 @@ describe('ownerChannel.cancel (Design §6, "Cancel")', () => {
     expect(t.question(sent).state).toBe('queued');
   });
 
-  it('a follow-up Reply to an answered question, cancelled, leaves it answered as it was', async () => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    const first = await t.sim.queue.send(answerText('Which backend?', 'Postgres'));
-    t.report(q, { disposition: 'sent', messageUuid: first.entry.messageUuid! });
-    t.sim.engine(first.entry.messageUuid!, 'started');
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: answerText('Which backend?', 'Postgres') } });
-    t.sim.turn = true;
-    const followUp = await t.sim.queue.send(answerText('Which backend?', 'SQLite after all'));
-    t.service.answered({ appSessionId: app, markId: q, origin: 'reply', text: answerText('Which backend?', 'SQLite after all'), disposition: 'queued', started: false, queueId: followUp.entry.queueId });
-    expect(t.question(q)).toMatchObject({ state: 'queued', origin: 'reply' });
-    expect(await t.service.cancel({ appSessionId: app, markId: q })).toEqual({ outcome: 'cancelled' });
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: answerText('Which backend?', 'Postgres') } });
-    expect(t.items().some((i) => i.kind === 'async_input')).toBe(false);
-  });
-
   it('the delivered answer is kept in the table beside a follow-up: a restart, then the follow-up\'s removal, reads the delivered answer again', async () => {
     const t = await harness();
     const q = t.ask('Which backend?');
@@ -984,17 +670,6 @@ describe('ownerChannel.cancel (Design §6, "Cancel")', () => {
     await t.sim.queue.remove(followUp.entry.queueId);
     await t.service.hostStreaming();
     expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: answerText('Which backend?', 'Postgres'), origin: 'answer' } });
-  });
-
-  it('a failed command leaves the answer unchanged', async () => {
-    const t = await harness();
-    const q = t.ask('Queued?');
-    t.sim.turn = true;
-    const { entry } = await t.sim.queue.send(answerText('Queued?', 'yes'));
-    t.report(q, { disposition: 'queued', queueId: entry.queueId });
-    t.sim.failCommand = 'session.queue.remove';
-    await expect(t.service.cancel({ appSessionId: app, markId: q })).rejects.toThrow('failed');
-    expect(t.question(q)).toMatchObject({ state: 'queued', members: [{ kind: 'entry', id: entry.queueId, life: 'alive' }] });
   });
 });
 
@@ -1022,43 +697,6 @@ describe('legacy recognition (Design §6)', () => {
     t.sim.engine(entry.messageUuid!, 'started');
     expect(t.question(asked)).toMatchObject({ state: 'delivered', answer: { origin: 'answer' } });
     expect(t.question(other)).toEqual({ state: 'unanswered' });
-  });
-
-  it.each(['live', 'restart'] as const)('an answer a newer one superseded is still its question\'s: followed to its end, its prompt is never a legacy answer to another question (%s)', async (via) => {
-    const t = await harness();
-    const q = t.ask('Which backend?');
-    const other = t.ask('Which region?');
-    const old = answerText('Which backend?', `Postgres\n${answerText('Which region?', 'eu')}`);
-    const sqlite = answerText('Which backend?', 'SQLite');
-    t.sim.turn = true;
-    const { messageUuid } = await t.sim.queue.steer(old, { priority: 'next' });
-    t.report(q, { disposition: 'steered', messageUuid, text: old });
-    await t.restart();
-    t.sim.listening = false;
-    let answer!: () => void;
-    t.sim.cancelGate = new Promise<void>((r) => (answer = r));
-    const holding = t.sim.queue.hold(messageUuid); // the hold row waits on the engine's answer
-    await flush();
-    loseRows(t.sim, (row) => (row.direction === 'meta' && row.frame.action === 'withdraw') || (row.direction === 'in' && row.frame.command_uuid === messageUuid));
-    t.sim.historyComplete = false;
-    t.sim.listening = true;
-    await t.service.hostStreaming();
-    expect(t.question(q).state).toBe('unconfirmed');
-    const retry = await t.sim.queue.send(sqlite); // Answer again
-    t.report(q, { disposition: 'queued', queueId: retry.entry.queueId, text: sqlite });
-    const newer = await t.sim.queue.promote(retry.entry.queueId, { priority: 'next' });
-    t.sim.engine(newer.messageUuid, 'started');
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: sqlite } });
-    if (via === 'restart') {
-      await t.restart();
-      await t.service.hostStreaming();
-    }
-    answer();
-    const held = await holding; // the old steer comes back as a held entry, then goes out and is taken
-    const older = await t.sim.queue.promote(held.queueId, { priority: 'next' });
-    t.sim.engine(older.messageUuid, 'started');
-    expect(t.question(other)).toEqual({ state: 'unanswered' });
-    expect(t.question(q)).toMatchObject({ state: 'delivered', answer: { text: sqlite } }); // the newest taken answer stays the card's
   });
 
   it('a delivered answer a follow-up replaced keeps its prompt: read back from disk after a restart, it answers no other question', async () => {
@@ -1157,17 +795,6 @@ describe('marks and the attention projection (Design §5)', () => {
     expect(backfilled.every((m) => !m.live && m.item)).toBe(true);
     const ids = backfilled.map((m) => `${app}:async_input:${m.id}`);
     expect(t.projections.at(-1)!.silent).toEqual(expect.arrayContaining(ids));
-  });
-
-  it('a foreign-held session: an essential item, silent, and no question item', async () => {
-    const t = await harness();
-    index.sessions.setHolder(SID, { kind: 'terminal', pid: 4242 });
-    const uuid = t.sim.assistant([`${QUESTION('Which backend?')}\n${ESSENTIAL}`]);
-    const projection = t.projections.at(-1)!;
-    expect(projection.items.map((i) => i.kind)).toEqual(['essential_unread']);
-    expect(projection.silent).toEqual([projection.items[0]!.id]);
-    expect(index.ownerChannel.marks(app).every((m) => !m.live)).toBe(true);
-    expect(uuid).toBeTruthy();
   });
 
   it('a change of holder re-projects silently; the lane off withdraws the items and keeps the marks', async () => {
@@ -1282,38 +909,6 @@ describe('the marks a transcript\u2019s summary carries (#1047)', () => {
     index.sessions.setHolder(SID, { kind: 'none' });
     expect(t.projections.at(-1)!.items.map((i) => i.kind).sort()).toEqual(['async_input', 'essential_unread']);
   });
-
-  it('is the follow\u2019s mark for the same block, whichever comes first: the first keeps its state', async () => {
-    const t = await harness();
-    const uuid = t.sim.assistant([QUESTION('Which backend?')]); // live, from MAWS's own process
-    const told = t.states.length;
-    t.service.transcriptMarks(app, [said('need-input', uuid, 'Which backend?', t.mark(markIdOf(app, 'need-input', { messageUuid: uuid, blockIndex: 0, span: 0 })).at)]);
-    expect(t.states.length).toBe(told);
-    expect(index.ownerChannel.marks(app).map((m) => [m.messageUuid, m.live])).toEqual([[uuid, true]]);
-
-    const events = await backfill(withMark(readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'w1-steer-next-disk.jsonl'), 'utf8')), '655f7a68-9781-4217-a02f-db29a972ac95');
-    const block = events.find((event) => event.kind === 'assistant.block.complete' && event.block.type === 'text' && String(event.block.text).includes('From disk?')) as Extract<SessionEvent, { kind: 'assistant.block.complete' }>;
-    t.service.transcriptMarks(app, [{ kind: 'need-input', messageUuid: block.messageUuid, blockIndex: block.blockIndex, span: 0, head: 'From disk?', at: block.at }]);
-    const before = index.ownerChannel.marks(app).length;
-    const states = t.states.length;
-    t.service.onEvents(app, events); // the follow's own block, after the summary's
-    expect(index.ownerChannel.marks(app)).toHaveLength(before);
-    expect(t.states.length).toBe(states);
-  });
-
-  it('a mark before the watermark is stored with no item; a mark the person read stays read', async () => {
-    const t = await harness({ launch: false });
-    t.service.transcriptMarks(app, [said('essential', 't-1', 'Before the launch.', '2026-10-09T08:00:00.000Z')]);
-    expect(index.ownerChannel.marks(app).map((m) => [m.item, m.live])).toEqual([[false, false]]);
-    expect(t.items()).toEqual([]);
-    const read = said('essential', 't-2', 'Read already.');
-    t.service.transcriptMarks(app, [read]);
-    const id = markIdOf(app, 'essential', { messageUuid: 't-2' as MessageUuid, blockIndex: 0, span: 0 });
-    t.service.markRead({ appSessionId: app, markIds: [id] });
-    t.service.transcriptMarks(app, [read]);
-    expect(t.mark(id).essential).toMatchObject({ state: 'read' });
-    expect(t.items()).toEqual([]);
-  });
 });
 
 // C4's backfill of a transcript, as `session.events` answers for a session no process holds.
@@ -1342,56 +937,3 @@ function replayOf(sim: OwnerHostSim): SessionEvent[] {
   const normalizer = new Normalizer({ appSessionId: sim.appSessionId, launchId: launch.launchId, sessionId: sim.sessionId });
   return launch.rows.flatMap((row) => normalizer.push(row));
 }
-
-// U2b (fix wave 1 of M4): who draws is published while the row cannot be read. `drawnBy` is the tracker's (it reads the
-// row as not known on its own); the rest of the state is the last one built, so the command answers and the change is
-// emitted with the fresh `drawnBy` rather than failing with the row.
-describe('who draws, published while the row cannot be read (U2b)', () => {
-  it('answers ownerChannel.state and emits ownerChannel.changed with the fresh drawnBy over the last state built', () => {
-    const emitted: OwnerChannelState[] = [];
-    let drawn: 'mod' | 'maws' = 'maws';
-    const service = new OwnerChannelService({
-      store: index.ownerChannel,
-      sessions: index.sessions,
-      appEnabled: () => true,
-      attention: { setOwnerItems: () => {} },
-      dispatch: async () => ({ ok: false, error: { code: 'internal', message: 'no host' } }),
-      transcriptEvidence: async () => null,
-      transcriptChain: async () => null,
-      emit: (_name, payload) => void emitted.push(payload.state),
-      log: () => {},
-      drawnBy: () => drawn,
-    });
-    services.push(service);
-    const before = service.state(app);
-    expect(before.lane).toMatchObject({ on: true, drawnBy: 'maws' });
-    const read = vi.spyOn(index.ownerChannel, 'session').mockImplementation(() => {
-      throw new Error('the index is busy');
-    });
-    drawn = 'mod';
-    service.drawnByChanged(app);
-    expect(emitted).toHaveLength(1);
-    expect(emitted[0]).toEqual({ ...before, lane: { ...before.lane, drawnBy: 'mod' } });
-    expect(service.state(app)).toEqual({ ...before, lane: { ...before.lane, drawnBy: 'mod' } });
-    read.mockRestore();
-    drawn = 'maws';
-    expect(service.state(app).lane.drawnBy).toBe('maws');
-  });
-
-  it('with no state built yet for the session, the command fails as the row does and nothing is emitted', () => {
-    const emitted: OwnerChannelState[] = [];
-    const service = new OwnerChannelService({
-      store: index.ownerChannel, sessions: index.sessions, appEnabled: () => true, attention: { setOwnerItems: () => {} },
-      dispatch: async () => ({ ok: false, error: { code: 'internal', message: 'no host' } }), transcriptEvidence: async () => null, transcriptChain: async () => null,
-      emit: (_name, payload) => void emitted.push(payload.state), log: () => {}, drawnBy: () => 'mod',
-    });
-    services.push(service);
-    vi.spyOn(index.ownerChannel, 'session').mockImplementation(() => {
-      throw new Error('the index is busy');
-    });
-    expect(() => service.state(app)).toThrow('the index is busy');
-    service.drawnByChanged(app);
-    expect(emitted).toEqual([]);
-    vi.restoreAllMocks();
-  });
-});

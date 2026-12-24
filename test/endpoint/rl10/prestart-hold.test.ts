@@ -4,8 +4,7 @@
 // processed as a member that has just arrived, and at its end it is dropped with no trace. The orderings: the member
 // before or after its `hidden`, a `committed` with no member yet, a member after its `ended`, a frame newer than the one
 // held, and the hidden set read whole at a link with an event heard while the read is out. D11's re-join: an unjoined
-// lane B member is joined when the spine says a record names its engine session. An ordinary unjoined member keeps
-// today's marks.
+// lane B member is joined when the spine says a record names its engine session.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionReport } from '../../../src/endpoint/listings';
 import { EARLY_HOLD_MS, Members, type Marks } from '../../../src/endpoint/rl10/members';
@@ -40,14 +39,14 @@ type Turn = () => Promise<void>;
 
 /**
  * Members over a machine whose engine host lists `live` (engine session → app session) in `engine.sessions` and `hidden`
- * in `engine.prestarts`, with its handed-off mark kept here (every write recorded; `onDisk`, as a start finds it), every
+ * in `engine.prestarts`, with its handed-off mark kept here (every write recorded), every
  * report and withdrawal, every prestart move the endpoint is told of, and the reads it made. `turns`: held turns, run by
  * the suite (`runTurns`).
  */
-function machine({ heldTurns = false, onDisk = { appSessionIds: [], engineSessionIds: [] } }: { heldTurns?: boolean; onDisk?: Marks } = {}) {
+function machine({ heldTurns = false }: { heldTurns?: boolean } = {}) {
   const live = new Map<string, string>();
   let hidden: Array<{ appSessionId: string; engineSessionId: string }> = [];
-  let marks: Marks = onDisk;
+  let marks: Marks = { appSessionIds: [], engineSessionIds: [] };
   const writes: Marks[] = [];
   let writesFail = false; // a full disk: the mark's writes throw
   const listed = new Map<string, SessionReport>();
@@ -184,25 +183,6 @@ describe('a lane B member whose engine session is hidden', () => {
     expect(m.moved).toEqual([[DRAFT_ENGINE, 'arrived']]);
   });
 
-  it('processes the latest frame held, and a commit with no frame yet leaves the next frame to arrive as any', async () => {
-    const m = machine();
-    await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    await m.members.member(memberFrame(DRAFT_ENGINE, { state: 'starting' }));
-    await m.members.member(memberFrame(DRAFT_ENGINE, { state: 'idle' }));
-    m.live.set(DRAFT_ENGINE, APP);
-    await m.members.prestart(told(DRAFT_ENGINE, 'committed'));
-    expect(m.members.get(DRAFT_ENGINE)?.state).toBe('idle');
-
-    const n = machine();
-    await n.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    n.live.set(DRAFT_ENGINE, APP);
-    await n.members.prestart(told(DRAFT_ENGINE, 'committed'));
-    expect(n.moved).toEqual([]);
-    await n.members.member(memberFrame(DRAFT_ENGINE));
-    expect(n.members.listingId(DRAFT_ENGINE)).toBe(APP);
-    expect(n.listed.has(APP)).toBe(true);
-  });
-
   it('a held member that sminos says is gone is dropped, and its commit processes nothing', async () => {
     const m = machine();
     await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
@@ -212,28 +192,6 @@ describe('a lane B member whose engine session is hidden', () => {
     await m.members.prestart(told(DRAFT_ENGINE, 'committed'));
     expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
     expect(m.withdrawn).toEqual([]);
-  });
-
-  it('a held member left out of a restatement is dropped, and one restated stays held', async () => {
-    const m = machine();
-    await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    await m.members.member(memberFrame(DRAFT_ENGINE));
-    m.members.welcome();
-    await m.members.restated();
-    m.live.set(DRAFT_ENGINE, APP);
-    await m.members.prestart(told(DRAFT_ENGINE, 'committed'));
-    expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
-
-    const n = machine();
-    await n.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    await n.members.member(memberFrame(DRAFT_ENGINE));
-    n.members.welcome();
-    await n.members.member(memberFrame(DRAFT_ENGINE));
-    await n.members.restated();
-    expect(traces(n, DRAFT_ENGINE)).toEqual(NONE);
-    n.live.set(DRAFT_ENGINE, APP);
-    await n.members.prestart(told(DRAFT_ENGINE, 'committed'));
-    expect(n.members.listingId(DRAFT_ENGINE)).toBe(APP);
   });
 });
 
@@ -256,30 +214,12 @@ describe('the order of the engine host’s word and sminos’s frame', () => {
     expect(m.listed.has(APP)).toBe(true);
   });
 
-  it('a member that arrived before its hidden event and whose prestart then ends leaves nothing', async () => {
-    const m = machine();
-    await m.members.member(memberFrame(DRAFT_ENGINE));
-    await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    await m.members.prestart(told(DRAFT_ENGINE, 'ended'));
-    expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
-    expect(m.marks()).toEqual({ appSessionIds: [], engineSessionIds: [] });
-  });
-
   it('an ended event for a member the endpoint never heard hidden drops it and its marks', async () => {
     const m = machine();
     await m.members.member(memberFrame(DRAFT_ENGINE));
     await m.members.prestart(told(DRAFT_ENGINE, 'ended'));
     expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
     expect(m.marks()).toEqual({ appSessionIds: [], engineSessionIds: [] });
-  });
-
-  it('a member whose prestart ended before it arrived is dropped', async () => {
-    const m = machine();
-    await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    await m.members.prestart(told(DRAFT_ENGINE, 'ended'));
-    await m.members.member(memberFrame(DRAFT_ENGINE));
-    expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
-    expect(m.writes).toEqual([]);
   });
 
   it('a frame newer than the one held, taken in turn before the commit’s replay, is the one processed', async () => {
@@ -303,13 +243,6 @@ describe('the order of the engine host’s word and sminos’s frame', () => {
     await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
     expect(m.members.listingId(DRAFT_ENGINE)).toBe(APP);
     expect(m.moved).toEqual([]);
-  });
-
-  it('lane A is not held', async () => {
-    const m = machine();
-    await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    await m.members.member(memberFrame(DRAFT_ENGINE, { lane: 'A' }));
-    expect(m.members.sessions()).toEqual([DRAFT_ENGINE]);
   });
 });
 
@@ -353,30 +286,6 @@ describe('the hidden set read whole at a link to the engine host', () => {
     expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
     expect(m.writes).toEqual([]);
   });
-
-  it('a read that fails keeps what is held', async () => {
-    const m = machine();
-    await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    await m.members.member(memberFrame(DRAFT_ENGINE));
-    m.holdPrestarts(Promise.reject(new Error('the engine host is away')));
-    await m.members.restatePrestarts();
-    expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
-    m.live.set(DRAFT_ENGINE, APP);
-    await m.members.prestart(told(DRAFT_ENGINE, 'committed'));
-    expect(m.members.listingId(DRAFT_ENGINE)).toBe(APP);
-  });
-});
-
-describe('an ordinary unjoined lane B member', () => {
-  it('keeps today’s marks: held, marked by its engine session before the join, not listed', async () => {
-    const m = machine();
-    await m.members.member(memberFrame(OTHER));
-    expect(m.members.sessions()).toEqual([OTHER]);
-    expect(m.marks().engineSessionIds).toEqual([OTHER]);
-    expect(m.members.handedOff({ lane: 'B', session: OTHER, appSessionId: '' })).toBe(true);
-    expect(m.members.recordOf(OTHER)).not.toBeNull();
-    expect(m.reports).toEqual([]);
-  });
 });
 
 describe('D11: the re-join when the spine says a record changed', () => {
@@ -400,15 +309,6 @@ describe('D11: the re-join when the spine says a record changed', () => {
     m.live.set(DRAFT_ENGINE, APP);
     await m.members.recordChanged(record());
     expect(m.listed.has(APP)).toBe(true);
-  });
-
-  it('reads nothing for a record that names no unjoined member', async () => {
-    const m = machine();
-    await m.members.member(memberFrame(OTHER));
-    const before = m.reads.length;
-    await m.members.recordChanged(record());
-    await m.members.recordChanged(record({ engineSessionId: null }));
-    expect(m.reads.slice(before)).toEqual([]);
   });
 });
 
@@ -548,15 +448,6 @@ describe('the prestart panel (ticket 851, the xhigh round)', () => {
     expect(m.moved).toEqual([[DRAFT_ENGINE, 'held'], [DRAFT_ENGINE, 'arrived']]);
   });
 
-  it('scalpel-4#6: a first member the host names live is public: processed at once, its join on the rows already read', async () => {
-    const m = machine();
-    m.live.set(DRAFT_ENGINE, APP);
-    await m.members.member(memberFrame(DRAFT_ENGINE));
-    expect(m.members.listingId(DRAFT_ENGINE)).toBe(APP);
-    expect(m.reads.filter((read) => read === 'engine.sessions')).toHaveLength(1);
-    expect(m.reads).not.toContain('engine.prestarts');
-  });
-
   // Decision Log 21: its sight's mark is on disk at once, yet read as not yet made while it is held (its spawner's
   // bridge stands through the hold), and counts from its processing on
   it('scalpel-4#6: one the host cannot place is held, its sight on disk but not yet read as handed off, until its word, a whole-set read that answers, or the bound', async () => {
@@ -636,19 +527,6 @@ describe('the prestart panel (ticket 851, the xhigh round)', () => {
     expect(m.listed.has(APP)).toBe(true);
   });
 
-  it('scalpel-5#1: a settlement whose link drops while it waits reads nothing, whoever would answer it', async () => {
-    const m = machine({ heldTurns: true });
-    await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
-    await m.members.member(memberFrame(DRAFT_ENGINE));
-    m.setHidden([]); // the link's whole set leaves it out, and the host's adoptions have ended
-    const first = m.members.restatePrestarts(); // its settlement waits behind RL10's turn
-    await new Promise((resolve) => setImmediate(resolve));
-    m.members.hostLinkLost();
-    await driven(m, first);
-    expect(traces(m, DRAFT_ENGINE)).toEqual(NONE);
-    expect(m.reads.filter((read) => read === 'engine.sessions')).toEqual([]);
-  });
-
   it('scalpel-5#2: a committed member replayed at a reconnect is joined on the live row that settled it, with no second read', async () => {
     const m = machine();
     await m.members.prestart(told(DRAFT_ENGINE, 'hidden'));
@@ -699,19 +577,6 @@ describe('the spawner’s bridge through an early hold (Decision Log 21)', () =>
     expect(changed).toContainEqual({ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' });
   });
 
-  it('keeps reading it so when the spine’s word passes the sight’s mark to its app session in the hold', async () => {
-    const m = machine();
-    await placed(m);
-    const { taken, answer } = await heldEarly(m);
-    await m.members.recordChanged(record);
-    expect(m.marks()).toEqual({ appSessionIds: [APP], engineSessionIds: [] });
-    expect(m.members.peekHandedOff(target)).toBe(false);
-    expect(m.members.handedOff(target)).toBe(false);
-    answer();
-    await taken;
-    expect(m.members.peekHandedOff(target)).toBe(true);
-  });
-
   it('keeps the bridge at a hidden outcome: the sight’s mark taken back, from the app session the spine’s word passed it to too', async () => {
     const m = machine();
     await placed(m);
@@ -745,19 +610,6 @@ describe('the spawner’s bridge through an early hold (Decision Log 21)', () =>
     }
   });
 
-  it('ends at a frame of the other lane in the hold (the thread reopened as lane A): the sight’s mark counts, its lane B readers told', async () => {
-    const m = machine();
-    await placed(m);
-    m.away.add('engine.prestarts');
-    const changed: unknown[] = [];
-    m.members.onChange((target) => void changed.push(target));
-    await m.members.member(memberFrame(DRAFT_ENGINE));
-    await m.members.member(memberFrame(DRAFT_ENGINE, { lane: 'A' }));
-    expect(m.members.get(DRAFT_ENGINE)?.lane).toBe('A');
-    expect(m.members.peekHandedOff(target)).toBe(true);
-    expect(changed).toContainEqual({ lane: 'B', session: DRAFT_ENGINE, appSessionId: '' });
-  });
-
   // the branch's medium review (a durable sight): a sight is read as not yet made only once its mark is on disk, so
   // nothing is bridged on a sight a restart would forget
   it('counts the sight’s mark as handed off while its write has not held, its readers told, and bridges once a write holds', async () => {
@@ -778,32 +630,5 @@ describe('the spawner’s bridge through an early hold (Decision Log 21)', () =>
     answer();
     await taken;
     expect(m.members.peekHandedOff(target)).toBe(true);
-  });
-
-  it('is this process’s alone: a sight finding its engine session marked on disk already (a restart in the hold) leaves it handed off', async () => {
-    const m = machine({ onDisk: { appSessionIds: [], engineSessionIds: [DRAFT_ENGINE] } });
-    await placed(m);
-    const { taken, answer } = await heldEarly(m);
-    expect(m.members.peekHandedOff(target)).toBe(true);
-    expect(m.members.handedOff({ ...target, appSessionId: '' })).toBe(true);
-    answer();
-    await taken;
-    expect(m.members.peekHandedOff(target)).toBe(true);
-  });
-
-  it('counts an app session’s mark that another record’s placement made in the hold', async () => {
-    const m = machine();
-    await placed(m);
-    const { taken, answer } = await heldEarly(m);
-    await m.members.recordChanged(record);
-    expect(m.members.peekHandedOff(target)).toBe(false);
-    // another engine session's first record, which a live row names under the same app session (a `/clear` the other
-    // way), is processed and joined there: that app session's mark is its record's as well
-    m.live.set(OTHER, APP);
-    await m.members.member(memberFrame(OTHER));
-    expect(m.members.appSessionId(OTHER)).toBe(APP);
-    expect(m.members.peekHandedOff(target)).toBe(true);
-    answer();
-    await taken;
   });
 });

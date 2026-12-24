@@ -3,18 +3,16 @@
 // package's `successorProblems` and, signed with real keys, its `verifySuccessor`; each refusal the composers hold
 // refuses; a target gone from the draft reads `stale`; `member.add`'s id is the one previewed. Real keys and the
 // package's own verifiers throughout; the own-device pairing is signed through step-up.ts's state signer, which
-// endorses inside the one confirmation. M4b: the four machine kinds, each successor verified, each refusal row refused,
+// endorses inside the one confirmation. M4b: the four machine kinds, each successor verified, the composers' own refusals,
 // a re-enrollment's old key retired with the ref and owners kept, and a certified machine (a delegation's, through its
-// certificate) left to its delegation. M4c: the three delegation kinds, each successor verified; a renewal the checks
-// refuse (expired, shortened, past the hub's cap); a drop's certificates' retirements moved to revoked, its lines naming
-// the machines it certified.
+// certificate) left to its delegation. M4c: the three delegation kinds, each successor verified; a drop's certificates'
+// retirements moved to revoked, its lines naming the machines it certified. A renewal's refusals are checks.test.ts's.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   base64urlEncode,
   certificateViews,
   generateSigningKey,
   keyId,
-  MAX_PROVISIONING_KEY_TTL_S,
   NEVER_OFFLINE,
   NO_USE_CAP,
   signOrgState,
@@ -180,18 +178,6 @@ describe('each composer signs a successor the package accepts', () => {
     expect(edit.change).toEqual(change);
   });
 
-  it("member.add: the id signed is the id previewed, however often it is composed again", async () => {
-    const change = normalizeChange({ kind: 'member.add', email: 'e@example.com', role: 'admin' });
-    const id = (change as { id: string }).id;
-    expect(id).toMatch(/^[0-9a-f]{32}$/);
-    expect(normalizeChange(change)).toEqual(change); // a normalized change keeps its id
-    const first = await drafted(head, await composeOn(head, change));
-    const again = await drafted(head, await composeOn(head, change));
-    expect(first.members.at(-1)!.id).toBe(id);
-    expect(again.members.at(-1)!.id).toBe(id);
-    expect(normalizeChange({ kind: 'member.add', email: 'e@example.com', role: 'admin' })).not.toEqual(change); // a fresh preview, a fresh id
-  });
-
   it("member.remove: every device's keys revoked under their holders, a root kid out of the root set", async () => {
     const edit = await compose({ kind: 'member.remove', member: C });
     const { draft, problems, verdict } = await judged(head, edit);
@@ -264,14 +250,6 @@ describe('each composer signs a successor the package accepts', () => {
     // Without the endorsement the package names it before anything is signed.
     expect(await successorProblems(head.state, draft)).toMatchObject([{ code: 'endorsement-missing' }]);
   });
-
-  it('device approve: signs the device it was given, frozen, whatever the caller does with its copy after', async () => {
-    const fresh = await newDevice('d1-00002');
-    const given = structuredClone(fresh.device);
-    const edit = await deviceApproveEdit(head.state, { member: D, device: given, self: SELF, live: () => true });
-    given.channelPub = (await generateSigningKey()).pub;
-    expect((await drafted(head, edit)).members.find((m) => m.id === D)!.devices).toEqual([fresh.device]);
-  });
 });
 
 describe('the refusals', () => {
@@ -304,11 +282,6 @@ describe('the refusals', () => {
     expect(await refusal(compose({ kind: 'member.email', member: B, email: 'B@example.com' }))).toEqual(['refuse:no-change']);
   });
 
-  it('member.add: refused for an email out of grammar, and for one a member has (email-taken)', async () => {
-    expect(await refusal(compose({ kind: 'member.add', email: 'nobody', role: 'member' }))).toEqual(['refuse:bad-email']);
-    expect(await checked(head, await compose({ kind: 'member.add', email: 'B@example.com', role: 'member' }))).toEqual(['email-taken']);
-  });
-
   it("device.remove: refused for this Mac's own device, and when it would empty the roots", async () => {
     expect(await refusal(compose({ kind: 'device.remove', member: A, device: 'mac-0001' }))).toEqual(['refuse:this-mac']);
     const only = await cTheOnlyRoot();
@@ -320,13 +293,6 @@ describe('the refusals', () => {
     expect(await refusal(compose({ kind: 'root.add', member: C, device: 'cn-00001' }))).toEqual(['refuse:not-signing-device']);
     expect(await refusal(compose({ kind: 'root.add', member: C, device: 'c1-00001' }))).toEqual(['refuse:no-change']);
     expect(await checked(head, await compose({ kind: 'root.add', member: B, device: 'b1-00001' }))).toEqual(['root-not-admin']);
-  });
-
-  it('device approve: a later device of a member who has devices goes unendorsed, which the package names', async () => {
-    const fresh = await newDevice('b2-00001');
-    const edit = await deviceApproveEdit(head.state, { member: B, device: fresh.device, self: SELF, live: () => true });
-    expect(edit.endorse).toBeUndefined();
-    expect(await checked(head, edit)).toEqual(['endorsement-missing']);
   });
 });
 
@@ -390,15 +356,6 @@ describe('the machine composers (M4b)', () => {
     expect(entryOf(org.draft, refs.mini)!.owners).toBe('org');
   });
 
-  it("machine.owners: refused for an empty list, a non-member, no change, and a certified machine (its owners are its delegation's)", async () => {
-    expect(await checked(head, await compose({ kind: 'machine.owners', ref: refs.mini, owners: [] }))).toEqual(['shape']);
-    expect(await checked(head, await compose({ kind: 'machine.owners', ref: refs.mini, owners: [hex32()] }))).toEqual(['owners-unknown']);
-    expect(await refusal(compose({ kind: 'machine.owners', ref: refs.mini, owners: [B] }))).toEqual(['refuse:no-change']);
-    const error = (await compose({ kind: 'machine.owners', ref: refs.vm, owners: [A] }).catch((e: unknown) => e)) as RefusedEdit;
-    expect(error.findings.map((f) => f.code)).toEqual(['certified-machine']);
-    expect(error.findings[0].detail).toContain("its owners are its delegation's");
-  });
-
   it('machine.drop: out of `machines`, its key retired (or revoked), its name kept bound to its ref', async () => {
     const pub = head.state.machines[0].pub;
     const retire = await compose({ kind: 'machine.drop', ref: refs.mini, revoke: false }, HERE());
@@ -425,33 +382,11 @@ describe('the machine composers (M4b)', () => {
     expect(vm.findings.map((f) => f.code)).toEqual(['certified-machine']);
     expect(vm.findings[0].detail).toContain('mawsd endpoint retire');
   });
-
-  it('a machine change whose machine left the draft reads `stale`', async () => {
-    const pub = (await generateSigningKey()).pub;
-    const cases: OrgChange[] = [
-      { kind: 'machine.replace', ref: refs.mini, pub },
-      { kind: 'machine.owners', ref: refs.mini, owners: [A] },
-      { kind: 'machine.drop', ref: refs.mini, revoke: false },
-    ];
-    for (const change of cases) {
-      const edit = await compose(change, HERE());
-      const draft = await successorDraft(head, NOW);
-      draft.machines = draft.machines.filter((m) => m.ref !== refs.mini);
-      await expect(Promise.resolve().then(() => edit.apply(draft)), change.kind).rejects.toBeInstanceOf(StaleEdit);
-      await expect(composeOn(await signOrgState(draft, [d.mac.stepUp!]), change, HERE()), change.kind).rejects.toBeInstanceOf(StaleEdit);
-    }
-  });
 });
 
 describe('the delegation composers (M4c)', () => {
   const DAY = 86_400_000;
   const dc = () => head.state.delegations[0];
-  /** `head` with `dc-`'s expiry moved to `expires`, signed as it stands (a head the checks judge a renewal against). */
-  async function headExpiring(expires: string): Promise<SignedOrgState> {
-    const state = structuredClone(head.state);
-    state.delegations[0].expires = expires;
-    return signOrgState(state, [d.mac.stepUp!]);
-  }
   /** A certificate of `dc-` for `name`, signed by its key. */
   async function dcCertificate(name: string): Promise<{ cert: Certificates['certs'][number]; key: SigningKey }> {
     const key = await generateSigningKey();
@@ -498,16 +433,6 @@ describe('the delegation composers (M4c)', () => {
     expect(edit.lines[0]).toContain(dc().expires.slice(0, 10));
   });
 
-  it('delegation.renew: refused for no change; the checks refuse an expired, a shortened and a past-the-cap renewal', async () => {
-    expect(await refusal(compose({ kind: 'delegation.renew', id: dc().id, expires: dc().expires }))).toEqual(['refuse:no-change']);
-    const expired = await headExpiring(iso(NOW - DAY));
-    expect(await checked(expired, await composeOn(expired, { kind: 'delegation.renew', id: dc().id, expires: iso(NOW + 30 * DAY) }))).toContain('renew-expired');
-    expect(await checked(head, await compose({ kind: 'delegation.renew', id: dc().id, expires: iso(NOW + 10 * DAY) }))).toEqual(['renew-not-extension']);
-    const cap = NOW + MAX_PROVISIONING_KEY_TTL_S * 1000;
-    expect(await checked(head, await compose({ kind: 'delegation.renew', id: dc().id, expires: iso(cap) }))).toEqual([]);
-    expect(await checked(head, await compose({ kind: 'delegation.renew', id: dc().id, expires: iso(cap + 1000) }))).toEqual(['renew-past-cap']);
-  });
-
   it("delegation.drop: its key revoked by id and prefix, its certificates' retired entries moved to revoked, the lines naming its machines", async () => {
     // `dc-vm1` retired by an admin (its key under its ref), `dc-vm2` live, and `dc-vm3` already revoked
     const [vm2, vm3] = [await dcCertificate('dc-vm2'), await dcCertificate('dc-vm3')];
@@ -541,17 +466,6 @@ describe('the delegation composers (M4c)', () => {
     expect(findings.map((f) => `${f.level}:${f.code}`)).toEqual(['warn:drops-delegation']);
     expect(findings[0].detail).toContain('dc-vm1 (retired)');
     expect(findings[0].detail).toContain('dc-vm2 (live)');
-  });
-
-  it('delegation.renew and delegation.drop of a delegation the draft no longer holds read `stale`', async () => {
-    const id = dc().id;
-    for (const change of [{ kind: 'delegation.renew', id, expires: iso(NOW + 60 * DAY) }, { kind: 'delegation.drop', id }] as OrgChange[]) {
-      const edit = await compose(change);
-      const draft = await successorDraft(head, NOW);
-      draft.delegations = [];
-      await expect(edit.apply(draft), change.kind).rejects.toBeInstanceOf(StaleEdit);
-    }
-    await expect(compose({ kind: 'delegation.drop', id: hex32() })).rejects.toBeInstanceOf(StaleEdit);
   });
 });
 

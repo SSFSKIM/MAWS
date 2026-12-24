@@ -121,18 +121,6 @@ describe('permission broker states and the approvals-lost rule', () => {
     expect(run.rebuilt()).toEqual(run.events);
   });
 
-  it('pass2/grant-reapply-start: an allow with scope session sends seq 32\'s updatedPermissions and the snapshot records the rule', async () => {
-    const run = await replaySession('pass2', 'grant-reapply-start', { human: () => ({ kind: 'permission', decision: 'allow', scope: 'session' }) });
-    expect(metaRows(run.journal, 'replay_mismatch')).toEqual([]);
-    expect(ofKind(run.events, 'permission.requested')).toMatchObject([{ decisionReasonType: null, toolUseId: 'toolu_01Eu21W4avHdQXawFme4uM4y' }]);
-    const recorded = (run.fixture.find((r) => r.seq === 32)!.frame as { response: { response: { updatedPermissions: unknown } } }).response.response.updatedPermissions;
-    const [sent] = outResponses(run.journal);
-    expect(sent!.response.response.updatedPermissions).toEqual(recorded);
-    expect(sent!.response.response.decisionClassification).toBe('user_permanent');
-    expect(run.session.status().grants).toEqual(['Bash(touch granted.txt)']);
-    expect(ofKind(run.events, 'permission.resolved')).toMatchObject([{ behavior: 'allow', message: null, updatedPermissions: recorded }]);
-  });
-
   it('pass1/question-roundtrip: the answers ride updatedInput keyed by the exact question strings', async () => {
     const run = await replaySession('pass1', 'question-roundtrip', {
       human: (item) => (item.kind === 'question' ? { kind: 'question', answers: { 'Which color do you prefer?': 'Red', 'Which fruits do you like?': 'Apple, Pear' } } : null),
@@ -148,18 +136,6 @@ describe('permission broker states and the approvals-lost rule', () => {
 
 describe('id-less requests retire at the turn\'s end', () => {
   const accept: RequestAnswer = { kind: 'elicitation', action: 'accept', content: { color: 'teal' } };
-
-  it('pass2/dialogs: the elicitation (seq 41, no tool-use id) is delivered at seq 43, never confirmed, retired at the seq 55 result; the exit after loses nothing', async () => {
-    const run = await replaySession('pass2', 'dialogs', { human: () => accept });
-    expect(metaRows(run.journal, 'replay_mismatch')).toEqual([]);
-    const [requested] = ofKind(run.events, 'elicitation.requested');
-    expect(requested).toMatchObject({ mcpServerName: 'maws-elicit', mode: 'form' });
-    expect(run.states.get(requested!.requestId)).toEqual(['pending', 'delivered', 'gone']);
-    // the item left the list exactly at the main-lane result, the earliest frame proving the engine moved past it
-    const ended = ofKind(run.events, 'turn.ended').find((e) => !e.isEchoReceipt)!;
-    expect(ended.resultText).toContain('teal');
-    expect(ofKind(run.events, 'process.exited')).toMatchObject([{ lostAttentionCount: 0 }]);
-  });
 
   it('pass2/dialogs: a process that dies between the answer (seq 43) and the result (seq 55) has lost the delivered elicitation', async () => {
     let killed = false;

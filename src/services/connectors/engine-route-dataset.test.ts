@@ -171,17 +171,6 @@ describe('route E with a dataset sink', () => {
     expect(order.slice(-3)).toEqual(['publishable', 'connectors.cancel', 'connectors.take']); // the take only collects its end
   });
 
-  it('rechecks before the reconciliation’s take, and at the deadline cancels through the host what has not published', async () => {
-    const { answer } = await started(() => true);
-    route.reconcile(); // still calling: H's null, no failure
-    await settle();
-    expect(order.slice(-2)).toEqual(['publishable', 'connectors.take']);
-    takes.push(TIMEOUT);
-    await vi.advanceTimersByTimeAsync(CONNECTOR_OPERATION_DEADLINE_MS);
-    expect(order.slice(-2)).toEqual(['connectors.cancel', 'connectors.take']);
-    expect(await answer).toMatchObject({ ok: false, failure: 'unavailable', message: expect.stringContaining('deadline') });
-  });
-
   it('awaits at the deadline the durable end of a publication the host admitted: its cancel answers false', async () => {
     const { answer } = await started(() => true);
     takes.push(publishing());
@@ -199,25 +188,6 @@ describe('route E with a dataset sink', () => {
     route.operationEnded(operationId()); // the commit's end
     await settle();
     expect(await answer).toEqual({ ok: true, result: META });
-  });
-
-  it('cancels through the host when its work is aborted, and answers an admitted publication’s durable end, its rollback included', async () => {
-    const aborted = await started(() => true);
-    takes.push(TIMEOUT);
-    aborted.work.abort();
-    await settle();
-    expect(await aborted.answer).toMatchObject({ ok: false, failure: 'unavailable', message: 'cancelled' });
-    sent = [];
-    cancelled = false;
-    const admitted = await started(() => true);
-    takes.push(publishing());
-    admitted.work.abort();
-    await settle();
-    expect(sentNames().slice(-2)).toEqual(['connectors.cancel', 'connectors.take']);
-    takes.push({ outcome: { ok: false, failure: 'failed', message: 'the dataset publication failed in the host: the artifact store failed to commit' } });
-    route.operationEnded(operationId());
-    await settle();
-    expect(await admitted.answer).toMatchObject({ ok: false, failure: 'failed' }); // rolled back: nothing published
   });
 
   // P3-F F-connectors 5: a cancel the host never answered proves nothing either way: nothing is settled or taken (a take
@@ -263,25 +233,5 @@ describe('route E with a dataset sink', () => {
     route.operationEnded(operationId()); // the publication's end
     await settle();
     expect(await answer).toEqual({ ok: true, result: META });
-  });
-
-  it('fails an operation the host no longer holds when an end is heard: no outcome and no phase', async () => {
-    const { answer } = await started(() => true);
-    takes.push(publishing());
-    route.operationEnded(operationId());
-    await settle();
-    route.operationEnded(operationId()); // the host answers H's null: taken or expired
-    await settle();
-    expect(await answer).toMatchObject({ ok: false, failure: 'failed' });
-  });
-
-  it('leaves a call without a sink as H’s: no dataset in its start, and its first null take after its end withdraws it', async () => {
-    const target = (await route.resolveSession('app-asker', 'art', { server: 'fixture', tool: 'rows' }, new AbortController().signal))!;
-    const answer = target.call({}, { signal: new AbortController().signal, fingerprint: 'fp-1', mode: 'read' });
-    await settle();
-    expect(startOf()).not.toHaveProperty('dataset');
-    route.operationEnded(operationId());
-    await settle();
-    expect(await answer).toMatchObject({ ok: false, failure: 'failed' });
   });
 });

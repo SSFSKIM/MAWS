@@ -712,4 +712,3 @@ export function createDesignSystemAdapter(options: SystemWriteOptions = {}): Kin
     copied: (doc, { title }) => markCopied(doc, title), // P4 (W1, L277)
   };
 }
-export const designSystemAdapter: KindAdapter = createDesignSystemAdapter();

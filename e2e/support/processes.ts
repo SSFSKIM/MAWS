@@ -83,7 +83,7 @@ function processesWorkingIn(root: string, pids: Iterable<number>): number[] {
 // Kills each process owning the scratch root through argv or cwd, never a recorded pid that no longer owns it. Track
 // start times through exit: losing its argv/cwd during shutdown does not mean a signalled process has finished writing.
 // Re-scan before removing files, including processes that were still starting during the first scan. `kill` is the
-// signal's sender (the survivor case's test passes one that sends nothing).
+// signal's sender, which a test may replace.
 export async function killScratchProcesses(root: string, recorded: Iterable<number>, opts: { timeoutMs?: number; kill?: (pid: number) => void } = {}): Promise<void> {
   const kill = opts.kill ?? ((pid: number) => process.kill(pid, 'SIGKILL'));
   const tracked = new Map<number, ProcessIdentity & { command: string }>();

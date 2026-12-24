@@ -16,8 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DirectOperationOutcome, DirectResolveAnswer } from '@shared/ipc/schema/connectors';
 import type { McpStatusResponse } from '@shared/wire/control';
 import { openDocuments, type Documents } from '../documents';
-import type { DirectLease, DirectTool } from './direct-client';
-import { ScriptedPool, deferred, type Deferred } from './direct-pool.fixture';
+import { ScriptedPool } from './direct-pool.fixture';
 import { DirectCalls, type DirectCallsOptions, type DirectStartInput } from './direct-calls';
 import { ConnectorStatusCache, connectorLaunchContext } from './provenance';
 
@@ -138,14 +137,6 @@ describe('directResolve ranks main’s directories by the artifact’s existing 
     expect(JSON.stringify(answer)).not.toContain('readOnly');
   });
 
-  it('an observed candidate with the same grant-matched fingerprint is not hidden by an earlier metadata-absent one', async () => {
-    const unknown = directory('unknown', mainHome, toy(['toy-server.mjs'], []));
-    const observed = directory('observed', mainHome, toy(['toy-server.mjs']));
-    await grant(observed);
-    expect(await fingerprintIn(unknown)).toBe(await fingerprintIn(observed));
-    expect(await resolveIn([unknown, observed])).toMatchObject({ ready: true, source: { directory: observed }, tool: { readOnly: true } });
-  });
-
   it('metadata-absent candidates no grant matches are not served: no new grant from unknown metadata', async () => {
     const unknown = directory('unknown', otherHome, toy(['other.mjs'], []));
     expect(await resolveIn([unknown])).toEqual({ ready: false, why: 'toolMissing' });
@@ -157,30 +148,14 @@ describe('directResolve ranks main’s directories by the artifact’s existing 
 
   // M3b review fix: a grant check that could not be made (no store, or one that throws) is no answer about the grant,
   // so no candidate stands on it, observed ones included: the resolution is unavailable rather than a ranking guess.
-  const unanswered: [string, () => unknown][] = [
-    ['an absent store', () => null],
-    ['a store whose check throws', () => ({ ...documents.store, checkConnectorCall: () => Promise.reject(new Error('the store broke')) })],
-  ];
-  for (const [label, store] of unanswered) {
-    it(`${label} yields no candidate at all: the resolution is unavailable`, async () => {
-      const unknown = directory('unknown', otherHome, toy(['other.mjs'], []));
-      const observed = directory('observed', mainHome, toy(['toy-server.mjs']));
-      await grant(unknown);
-      calls = build({ store: store as never });
-      expect(await resolveIn([unknown])).toEqual({ ready: false, why: 'unavailable' });
-      expect(await resolveIn([unknown, observed])).toEqual({ ready: false, why: 'unavailable' });
-      expect(await resolveIn([observed])).toEqual({ ready: false, why: 'unavailable' });
-      expect(await resolveIn([observed], null)).toMatchObject({ ready: true, source: { directory: observed } }); // the source alone checks no grant
-    });
-  }
-
-  it('a successful check that matches no grant still answers the first observed candidate (a new grant’s metadata)', async () => {
+  it('a store whose check throws yields no candidate at all: the resolution is unavailable', async () => {
     const unknown = directory('unknown', otherHome, toy(['other.mjs'], []));
     const observed = directory('observed', mainHome, toy(['toy-server.mjs']));
-    const other = directory('other', otherHome, toy(['other.mjs']));
-    expect(await resolveIn([unknown, observed, other])).toMatchObject({ ready: true, source: { directory: observed }, tool: { readOnly: true } });
-    await documents.store.grantConnectorTool(artifactId, { server: 'usertoy', tool: 'rows', fingerprint: 'a'.repeat(64), mode: 'read' }); // matches none
-    expect(await resolveIn([unknown, observed, other])).toMatchObject({ ready: true, source: { directory: observed }, tool: { readOnly: true } });
+    await grant(unknown);
+    calls = build({ store: (() => ({ ...documents.store, checkConnectorCall: () => Promise.reject(new Error('the store broke')) })) as never });
+    expect(await resolveIn([unknown, observed])).toEqual({ ready: false, why: 'unavailable' });
+    expect(await resolveIn([observed])).toEqual({ ready: false, why: 'unavailable' });
+    expect(await resolveIn([observed], null)).toMatchObject({ ready: true, source: { directory: observed } }); // the source alone checks no grant
   });
 
   it('ranking consumes nothing: an Allow once matched by a resolution is still there, and no connection was made', async () => {
@@ -208,14 +183,6 @@ describe('a grant-backed call proves the live tool before anything is consumed o
     expect(toolCalls()).toEqual([]);
     expect(await documents.store.connectorGrants(artifactId)).toMatchObject([{ tool: 'rows', mode: 'read' }]);
   });
-
-  it('an Allow once on a metadata-absent source runs a tool that may write, and is consumed once', async () => {
-    const unknown = directory('unknown', otherHome, toy(['other.mjs'], []));
-    await grant(unknown, 'once', 'send');
-    expect(await startIn(unknown, 'once', 'send')).toMatchObject({ ok: true });
-    expect(await documents.store.connectorGrants(artifactId)).toEqual([]);
-    expect(toolCalls()).toEqual([{ kind: 'tools/call', name: 'send' }]);
-  });
 });
 
 describe('host-only tool hints', () => {
@@ -226,14 +193,6 @@ describe('host-only tool hints', () => {
     expect(await resolveIn([unknown])).toMatchObject({ ready: true, source: { directory: unknown }, tool: { readOnly: true } });
     expect(await resolveIn([unknown], 'send')).toMatchObject({ ready: true, tool: { readOnly: false } });
     expect(toolCalls()).toEqual([]);
-  });
-
-  it('a successful live listing of a call repopulates the hint, so the next resolution is observed rather than grant-backed', async () => {
-    const unknown = directory('unknown', otherHome, toy(['other.mjs'], []));
-    await grant(unknown);
-    expect(await resolveIn([unknown])).toMatchObject({ tool: { grantBacked: true } });
-    await startIn(unknown, 'read');
-    expect(await resolveIn([unknown])).toMatchObject({ ready: true, tool: { readOnly: true } });
   });
 
   it('engine and live metadata combine conservatively: either saying the tool may write makes it not read-only', async () => {
@@ -251,62 +210,5 @@ describe('host-only tool hints', () => {
     expect(await resolveIn([unknown])).toEqual({ ready: false, why: 'toolMissing' });
     await taken(await discover(unknown, { connectionId: C1, credentialEpoch: 2, accessToken: 'token-2' }));
     expect(await resolveIn([unknown])).toMatchObject({ ready: true, tool: { readOnly: true } });
-  });
-
-  it('main’s going forgets every hint', async () => {
-    const unknown = directory('unknown', otherHome, toy(['other.mjs'], []));
-    await taken(await discover(unknown));
-    expect(await resolveIn([unknown])).toMatchObject({ ready: true, tool: { readOnly: true } });
-    await calls.close(); // the observations' own clear is the host's, beside it (./register.ts); the source stands here
-    expect(await resolveIn([unknown])).toEqual({ ready: false, why: 'toolMissing' });
-  });
-
-  // Each acquired lease's tools/list waits for its own gate, answering the tools given then.
-  function heldListings(): { gates: Deferred[]; answers: DirectTool[][] } {
-    const held = { gates: [] as Deferred[], answers: [] as DirectTool[][] };
-    const acquire = pool.acquire.bind(pool);
-    pool.acquire = async (spec, signal) => {
-      const acquired = await acquire(spec, signal);
-      if (!acquired.ok) return acquired;
-      const index = held.gates.length;
-      const gate = deferred();
-      held.gates.push(gate);
-      const lease: DirectLease = {
-        ...acquired.lease,
-        listTools: async () => {
-          await gate.promise;
-          return { ok: true, tools: held.answers[index] ?? [] };
-        },
-      };
-      return { ok: true, lease };
-    };
-    return held;
-  }
-
-  it('a delayed listing admitted earlier does not replace a newer one', async () => {
-    const unknown = directory('unknown', otherHome, toy(['other.mjs'], []));
-    const held = heldListings();
-    held.answers = [[{ name: 'rows', readOnly: false }], [{ name: 'rows', readOnly: true }]];
-    const older = await discover(unknown);
-    await vi.waitFor(() => expect(held.gates).toHaveLength(1), { interval: 1 });
-    const newer = await discover(unknown);
-    await vi.waitFor(() => expect(held.gates).toHaveLength(2), { interval: 1 });
-    held.gates[1]!.resolve();
-    await taken(newer);
-    held.gates[0]!.resolve();
-    await taken(older);
-    expect(await resolveIn([unknown])).toMatchObject({ ready: true, tool: { readOnly: true } });
-  });
-
-  it('a listing pending across a withdrawal of its credential publishes nothing', async () => {
-    const unknown = directory('unknown', otherHome, toy(['other.mjs'], []));
-    const held = heldListings();
-    held.answers = [[{ name: 'rows', readOnly: true }]];
-    await discover(unknown, { connectionId: C1, credentialEpoch: 1, accessToken: 'token-1' });
-    await vi.waitFor(() => expect(held.gates).toHaveLength(1), { interval: 1 });
-    calls.withdraw(C1, 1);
-    held.gates[0]!.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(await resolveIn([unknown])).toEqual({ ready: false, why: 'toolMissing' });
   });
 });

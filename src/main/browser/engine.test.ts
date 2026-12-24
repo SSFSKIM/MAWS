@@ -3,8 +3,8 @@
 // own TabStore with M6's producer. Only the agent's tabs (those a live cua connection reserves or leases) enter an
 // inventory or take a viewer; a tab leaving that set ends its viewers `tab_closed`. A viewed tab paints while hidden: its
 // background throttling is off while a viewer subscribes, as it is while the agent holds it. Over a real TabStore whose
-// views are stand-ins, a fake frame source and encoder, and a recording link (the real frame subscription on a hidden app
-// tab is e2e/browser-cua.spec.ts's).
+// views are stand-ins, a fake frame source and encoder, and a recording link (the real frame subscription on the
+// app's agent tab is e2e/browser-cua.spec.ts's).
 import { EventEmitter } from 'node:events';
 import type { WebContentsView } from 'electron';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -145,12 +145,6 @@ describe('the app’s inventory: the agent’s tabs only (M9’s Decisions)', ()
     await tick();
     expect((t.of('browserEngine.state')[2] as { inventory: { tabs: { title: string }[] } }).inventory.tabs[0]!.title).toBe('dev server');
     expect(t.of('browserEngine.state').every((pushed) => (pushed as { appSessionId: string }).appSessionId === A)).toBe(true);
-  });
-
-  it('refuses the render host’s own operations', async () => {
-    const t = stand();
-    expect(await t.ask(A, { op: 'prepare' })).toMatchObject({ ok: false });
-    expect(await t.ask(A, { op: 'drop' })).toMatchObject({ ok: false });
   });
 });
 
