@@ -25,6 +25,7 @@ export interface ClosedCardProps {
   closed: SheetClosedQuestion;
   host: ClosedCardHost;
   history: SheetHistory;
+  model: unknown; // the sheet's, new at each reading of the record: a picture whose read failed is tried again then
   inView: boolean;
 }
 
@@ -38,7 +39,7 @@ export function ClosedCard({ closed, ...rest }: ClosedCardProps) {
 
 const When = ({ how, at }: { how: SheetClosedQuestion['how']; at: string }) => <p className="m-0 text-ui-sm text-fg-muted">{W.closed[how](formatDateTime(Date.parse(at)))}</p>;
 
-function WholeCard({ session, closed, host, history, inView }: Omit<ClosedCardProps, 'closed'> & { closed: Whole }) {
+function WholeCard({ session, closed, host, history, model, inView }: Omit<ClosedCardProps, 'closed'> & { closed: Whole }) {
   const { id, question, answer } = closed;
   // The host with the question's own files: each asked by the question that names it, a picture as the card asks one
   const own = useMemo((): ClosedCardHost & Pick<SheetHost, 'file'> => {
@@ -49,7 +50,7 @@ function WholeCard({ session, closed, host, history, inView }: Omit<ClosedCardPr
       ...(file !== undefined && { file: (of, asked, signal) => file(of, id, asked, signal) }),
     };
   }, [host, history, id]);
-  const { source, markdown, scoped } = useCardSource({ session, question, host: own, plays: false });
+  const { source, markdown, scoped } = useCardSource({ session, question, host: own, plays: false, model });
   const [pressed, setPressed] = useState<string | null>(null); // the option whose preview was asked for by a press, which gives no focus in every browser
   const picks = answer?.picks ?? [];
   const previews = !question.multiSelect; // a preview is a single-select question's (§1)

@@ -136,7 +136,7 @@ export function QueuedAnswer({ picks, text }: { picks: readonly string[]; text: 
         <span aria-hidden="true" className="transcript-question-arrow shrink-0">
           →
         </span>
-        <span className="min-w-0 text-fg [overflow-wrap:anywhere]">{head}</span>
+        <span className={`min-w-0 text-fg [overflow-wrap:anywhere] ${picks.length === 0 ? 'whitespace-pre-wrap' : ''}`}>{head}</span>
       </div>
       {picks.length > 0 && text.trim() !== '' && <p className="m-0 pl-[19px] text-fg-muted [overflow-wrap:anywhere] whitespace-pre-wrap">{text}</p>}
     </div>
@@ -179,9 +179,11 @@ export interface CardSource {
 
 /**
  * A question's context and its files, as every card draws them. `plays` false: the question's recordings are gone, their
- * bytes let go when it closed (§2.3), so each is its name and that sentence, and none is asked for.
+ * bytes let go when it closed (§2.3), so each is its name and that sentence, and none is asked for. `model`: what is a new
+ * object once the sheet is drawn afresh, when a file whose read failed is tried again (`useCardFiles`): the question
+ * itself, unless it is read apart from the sheet's model.
  */
-export function useCardSource({ session, question, host, plays = true }: { session: string; question: SheetQuestion; host: Pick<SheetHost, 'body' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'file'>; plays?: boolean }): CardSource {
+export function useCardSource({ session, question, host, plays = true, model = question }: { session: string; question: SheetQuestion; model?: unknown; host: Pick<SheetHost, 'body' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'file'>; plays?: boolean }): CardSource {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // files open, by the captured file's identity (`rowIdsOf`), so a revise that drops one opens no other
   // C9's E7: the files the context's drawing placed (by `fileKeyOf`), for what decided it: the context and its files
   const [placedIn, setPlacedIn] = useState<{ key: string; placed: ReadonlySet<string> } | null>(null);
@@ -192,7 +194,7 @@ export function useCardSource({ session, question, host, plays = true }: { sessi
   const rowIds = useMemo(() => rowIdsOf(files), [files]);
   // E12: one scope of files a card, by the question's id and revision; its grant the generation the parts are keyed by
   const grant = `${session}/${question.id}@${question.revision}`;
-  const { fileHost, files: cardFiles } = useCardFiles(host, session, grant, question, plays);
+  const { fileHost, files: cardFiles } = useCardFiles(host, session, grant, model, plays);
   const hasContext = question.context !== undefined && question.context !== '';
   // what decides the context's placement: a question refreshed with the same context and files keeps its report, and its rows
   const placement = hasContext ? `${question.context}\u0002${filesKeyOf(files)}` : null;

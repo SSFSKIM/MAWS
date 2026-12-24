@@ -30,7 +30,7 @@ export function previousOf(model: Pick<SheetModel, 'closed' | 'pending'>): Reado
   return previous;
 }
 
-type Surface = { session: string; host: ClosedCardHost; history: SheetHistory; inView: boolean };
+type Surface = { model: SheetModel; host: ClosedCardHost; history: SheetHistory; inView: boolean };
 
 export function PreviousQuestions({ model, host, inView }: { model: SheetModel; host: ClosedCardHost & { history?: SheetHistory }; inView: boolean }) {
   const [open, setOpen] = useState(false);
@@ -43,14 +43,15 @@ export function PreviousQuestions({ model, host, inView }: { model: SheetModel; 
         <Chevron className={MARK} />
         <span className="tabular-nums">{W.line(previous.size)}</span>
       </button>
-      {open && <Previous previous={previous} seq={model.seq} session={model.session} host={host} history={history} inView={inView} />}
+      {open && <Previous previous={previous} model={model} host={host} history={history} inView={inView} />}
     </section>
   );
 }
 
 // Mounted while the line is unfolded, so its clock starts when the list is drawn
-function Previous({ previous, seq, ...surface }: Surface & { previous: ReadonlySet<string>; seq: number }) {
-  const { session, history } = surface;
+function Previous({ previous, ...surface }: Surface & { previous: ReadonlySet<string> }) {
+  const { history, model } = surface;
+  const { session, seq } = model;
   const now = useMinute(true);
   const [lines, setLines] = useState<readonly SheetClosedLine[] | null>(null);
   const [unread, setUnread] = useState(false);
@@ -112,7 +113,8 @@ function PreviousLine({ line, now, ...surface }: Surface & { line: SheetClosedLi
 }
 
 // The question behind an opened line, read once it is open
-function Opened({ id, session, host, history, inView }: Surface & { id: string }) {
+function Opened({ id, model, host, history, inView }: Surface & { id: string }) {
+  const { session } = model;
   const [closed, setClosed] = useState<SheetClosedQuestion | null>(null);
   const [unread, setUnread] = useState(false);
   const [asked, setAsked] = useState(0);
@@ -128,7 +130,7 @@ function Opened({ id, session, host, history, inView }: Surface & { id: string }
       live = false;
     };
   }, [history, session, id, asked]);
-  if (closed !== null) return <ClosedCard session={session} closed={closed} host={host} history={history} inView={inView} />;
+  if (closed !== null) return <ClosedCard session={session} closed={closed} host={host} history={history} model={model} inView={inView} />;
   return unread ? <Unread words={W.unreadOne} onAgain={() => setAsked((n) => n + 1)} /> : <Muted>{SHEET_WORDS.loading}</Muted>;
 }
 
