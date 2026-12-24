@@ -37,18 +37,21 @@ const answerText = (text: string): string => FRAMED.exec(text)?.[1] ?? text;
 
 export function createMessagesService({ index, show, now = Date.now }: MessagesDeps): MessagesService {
   let kept: ({ key: string } & ReturnType<typeof count>) | null = null;
+  let journal: { key: string; told: ToldEntry[] } | null = null;
 
   // Each entry kept, with its session's record and whether it is unread, read again once the journal or the index moved, and
-  // each minute, since time alone puts a silent session away
+  // each minute, since time alone puts a silent session away. The index moves with every working session, so an open page
+  // counts again at each poll; the journal's thousands of entries are read again only when it moved.
   function counted() {
     const at = now();
-    const key = `${index.channel.newest()} ${index.revision} ${Math.floor(at / 60_000)}`;
-    if (kept?.key !== key) kept = { key, ...count(at) };
+    const journalKey = `${index.channel.newest()} ${Math.floor(at / 60_000)}`;
+    if (journal?.key !== journalKey) journal = { key: journalKey, told: index.channel.told(at) };
+    const key = `${journalKey} ${index.revision}`;
+    if (kept?.key !== key) kept = { key, ...count(journal.told, at) };
     return kept;
   }
 
-  function count(at: number) {
-    const told = index.channel.told(at);
+  function count(told: readonly ToldEntry[], at: number) {
     const answered = new Set(told.flatMap((entry) => (entry.kind === 'answered' ? [questionOf(entry)] : [])));
     const sessions = recordsBy();
     const moved = new Map<SessionRecord, number>(); // a session's last sign: its transcript's, or here where that was not read yet
@@ -82,14 +85,20 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
     };
   }
 
-  // The app's name for each of sminos's projects: a listed folder's before a hidden one's
-  function names(): Map<string, string> {
+  // The app's name for each of sminos's projects: a listed folder's before a hidden one's, and where no folder is known to be
+  // sminos's project (one that is no repository), the folder of the session that spoke last
+  function names(last: ReadonlyMap<string, SessionRecord | null>): Map<string, string> {
     const found = new Map<string, string>();
+    const projects = index.projects.list({ includeHidden: true });
     for (const listed of [true, false])
-      for (const project of index.projects.list({ includeHidden: true })) {
+      for (const project of projects) {
         const id = project.org?.smnsId;
         if (id && (project.hidden !== true) === listed && !found.has(id)) found.set(id, project.org!.name);
       }
+    for (const [id, record] of last) {
+      const folder = found.has(id) ? undefined : projects.find((project) => project.id === record?.projectId);
+      if (folder !== undefined) found.set(id, folder.name);
+    }
     return found;
   }
 
@@ -124,7 +133,6 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
   return {
     overview() {
       const { told, entries } = counted();
-      const named = names();
       const hashes = new Map<string, ReturnType<typeof createHash>>();
       const unread = new Map<string, number>();
       const say = (project: string, words: string) => {
@@ -137,6 +145,7 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
         if (owed) unread.set(entry.project, (unread.get(entry.project) ?? 0) + 1);
       }
       const last = new Map(entries.map(({ entry }) => [entry.project, entry.at])); // oldest first: the newest stays
+      const named = names(new Map(entries.map(({ entry, record }) => [entry.project, record])));
       return {
         projects: [...last].sort(([, a], [, b]) => b - a).map(([project, at]) => ({ id: project, name: named.get(project) ?? null, unread: unread.get(project) ?? 0, lastAt: new Date(at).toISOString(), stamp: `${at} ${hashes.get(project)?.digest('base64url') ?? ''}` })),
       };
