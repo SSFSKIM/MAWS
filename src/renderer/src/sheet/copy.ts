@@ -66,7 +66,8 @@ export const SHEET_WORDS = {
     dismissed: (id: string) => `${id} was already dismissed`,
     withdrawn: (id: string) => `${id} was withdrawn`,
     unknown: (id: string) => `${id} is no longer open`, // a verdict `closed` whose question the record never had
-    tooLate: (id: string) => `${id}’s answer was already delivered and cannot be taken back`,
+    // of an answer or a dismissal, whose session is told nothing: which of the two is not always known where this is said
+    tooLate: (id: string) => `Too late to take back what you sent for ${id}`,
   },
   closeNote: 'Close',
   openFile: 'Open file', // a reference's file as it is now
