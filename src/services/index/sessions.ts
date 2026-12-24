@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import * as z from 'zod';
 import type { AppSessionId, MessageUuid, ProjectId, SessionId } from '@shared/graph/ids';
 import { CreatedPullSchema, withCreated, type CreatedPull } from '@shared/graph/pull-request';
-import type { LaunchedBy, Lineage, SessionRecord } from '@shared/graph/session';
+import { SessionRecordSchema, type LaunchedBy, type Lineage, type SessionRecord } from '@shared/graph/session';
 import type { Reader } from '@shared/ipc/client';
 import { inChatFolder } from '@shared/machine/chat-folder';
 import { branchName } from '@shared/sessions/branch';
@@ -51,6 +51,8 @@ const CONTINUATION_RESCAN_KEY = 'continuationRescan'; // board 940: rescanForCon
 // The home directory as `locate` answers it (realpathed), which discovery never makes a project of; read once.
 let home: string | null | undefined;
 const homeDirectory = () => (home === undefined ? (home = locate(homedir()).realpath) : home);
+
+const READ_AHEAD_MAX = 500;
 
 export type ChangeCause = 'discovered' | 'facts' | 'holder' | 'update' | 'live' | 'replay' | 'removed';
 
@@ -110,6 +112,7 @@ interface SessionRow {
   maws_tools?: string | null; // board ticket 421 (an added column): the set of MAWS's tools its launch served, JSON; null at the full set
   person_facts?: string | null; // an added column: `PersonFacts` with the size and mtime it was read at, JSON
   pull_requests?: string | null; // an added column: the pull requests it created, JSON
+  read_ahead?: string | null; // an added column: the record's `readAhead`, JSON
   described_session_id?: string | null; // board 940 (an added column): the transcript the facts describe, while not the engine id's
 }
 
@@ -318,10 +321,22 @@ function toRecord(row: SessionRow, continuedFrom: readonly SessionId[] = [], hel
     ...(continuedFrom.length > 0 && { continuedFrom: [...continuedFrom] }), // board 940
     ...personOf(row),
     ...pullRequestsOf(row),
+    ...readAheadOf(row),
     ...(held !== undefined && (holder.kind === 'terminal' || holder.kind === 'background_job') && { held }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+const ReadAheadSchema = SessionRecordSchema.shape.readAhead.unwrap();
+function readAheadOf(row: Pick<SessionRow, 'read_ahead'>): { readAhead?: string[] } {
+  if (typeof row.read_ahead !== 'string') return {};
+  try {
+    const ids = ReadAheadSchema.safeParse(JSON.parse(row.read_ahead));
+    return ids.success ? { readAhead: ids.data } : {};
+  } catch {
+    return {};
+  }
 }
 
 const CreatedPullsSchema = z.array(CreatedPullSchema).min(1);
@@ -358,7 +373,7 @@ interface ReaderRow {
 const UNSEEN: ReaderRow = { pinned: 0, last_seen_uuid: null, last_seen_at: null, unread: 0 };
 
 // The record as a member reads it: their own state in place of the session row's, which is the machine owners'.
-function readAs(record: SessionRecord, state: ReaderRow = UNSEEN): SessionRecord {
+function readAs({ readAhead: _owners, ...record }: SessionRecord, state: ReaderRow = UNSEEN): SessionRecord {
   return { ...record, pinned: state.pinned === 1, lastSeen: { messageUuid: state.last_seen_uuid as MessageUuid | null, at: state.last_seen_at }, unread: state.unread === 1 };
 }
 
@@ -797,7 +812,19 @@ export class SessionStore {
   // The human has seen the session up to `cursor`: lastSeen moves and unread clears.
   markSeen(appId: AppSessionId, cursor: { messageUuid: MessageUuid | null; at: string }, reader: Reader = 'owner'): SessionRecord {
     if (reader !== 'owner') return this.setReader(appId, reader, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: 0 });
-    return this.set(appId, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: false }, 'update');
+    return this.set(appId, { last_seen_uuid: cursor.messageUuid, last_seen_at: cursor.at, unread: false, read_ahead: null }, 'update');
+  }
+
+  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the person read `ids` while an older
+  // message of the session is unread, so the look stays where it is. The newest READ_AHEAD_MAX are kept.
+  readAhead(appId: AppSessionId, ids: readonly string[]): SessionRecord {
+    const all = [...new Set([...(readAheadOf(this.row(appId)).readAhead ?? []), ...ids])].slice(-READ_AHEAD_MAX);
+    return this.set(appId, { read_ahead: all.length === 0 ? null : JSON.stringify(all) }, 'update');
+  }
+
+  // The same page: the person has read all it holds of the session, up to `at`. `unread` stays where the session said more.
+  seenUpTo(appId: AppSessionId, at: string, unread: boolean): SessionRecord {
+    return this.set(appId, { last_seen_at: at, unread, read_ahead: null }, 'update');
   }
 
   setUnread(appId: AppSessionId, unread: boolean, reader: Reader = 'owner'): SessionRecord {

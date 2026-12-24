@@ -89,6 +89,7 @@ import { registerFolders } from './machine/folders'; // P5 O7 M9
 import { registerSetupTrust, type SetupGuard } from './machine/setup'; // P5 O7 M9
 import { startOwnerChannel } from './owner/register';
 import { startChannel, type ChannelRecorder } from './channel/register'; // P5 O8 M7b
+import { createMessagesService, type MessagesService } from './messages/service';
 import { startTriage } from './triage/service'; // the attention sidebar
 import { TerminalMod, terminalModSource } from './triage/terminal-mod';
 import { startEngineConfigure } from './settings/engine-configure';
@@ -261,6 +262,9 @@ export interface SpineRoot {
   // refused the spine. B7: with its files, which the page's file routes read and stage through. The hosted store's H3
   // (M2): with the whole read and the one-line door its board kind reaches through mawsd's seam (src/mawsd/task-store-seam.ts).
   taskBoard?: TaskBoardService & TaskBoardFiles & TaskBoardStore;
+  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): what this Mac's sessions told the
+  // person, which the page server calls in process; absent where the index is unavailable.
+  messages?: MessagesService;
   // The hosted store's H3 (M2): the sminos home `taskBoard` runs every command under, fixed for this root; null where it
   // cannot be found. mawsd's seam holds the board kind's stamp to it (src/mawsd/task-store-seam.ts).
   taskBoardHome?: () => Promise<string | null>;
@@ -1076,6 +1080,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
     ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
+    ...(index.unavailable !== null ? {} : { messages: createMessagesService({ index, show: (appSessionId) => bus.emit('session.showAsked', { appSessionId }) }) }),
     ...(taskBoardHome === undefined ? {} : { taskBoardHome }), // the hosted store's H3 M2
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
     ...(peers === undefined ? {} : { peers }), // the Peers spec's M1

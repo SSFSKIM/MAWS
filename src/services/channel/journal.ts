@@ -68,6 +68,24 @@ const entryOf = (row: EntryRow): HostEntry => ({
   lane: row.lane, kind: row.kind, text: row.text, ...(row.choices === null ? {} : { choices: JSON.parse(row.choices) as string[] }), at: new Date(row.at).toISOString(), src: row.src,
 });
 
+/** An entry as the Messages page counts it: the journal's own number, and `at` in epoch milliseconds. */
+export interface ToldEntry {
+  id: number;
+  project: string;
+  appSessionId: AppSessionId | null;
+  engineSessionId: SessionId | null;
+  kind: HostEntry['kind'];
+  at: number;
+  src: string;
+  call: string | null;
+}
+/** The same, with its words. */
+export interface SpokenEntry extends ToldEntry { text: string; choices: string[] }
+type ToldRow = Pick<EntryRow, 'id' | 'project' | 'app_session_id' | 'engine_session_id' | 'kind' | 'at' | 'src'> & { call: string | null };
+type SpokenRow = ToldRow & Pick<EntryRow, 'text' | 'choices'>;
+const toldOf = (row: ToldRow): ToldEntry => ({ id: row.id, project: row.project, appSessionId: row.app_session_id as AppSessionId | null, engineSessionId: row.engine_session_id as SessionId | null, kind: row.kind, at: row.at, src: row.src, call: row.call });
+const spokenOf = (row: SpokenRow): SpokenEntry => ({ ...toldOf(row), text: row.text, choices: row.choices === null ? [] : (JSON.parse(row.choices) as string[]) });
+
 const NEWEST_FIRST = 'ORDER BY at DESC, id DESC';
 
 // The question sheet's C5, M5's fix wave 2: where a sheet question stands in the journal (the project of its first
@@ -95,10 +113,14 @@ export class ChannelJournal {
     const at = Date.parse(entry.at);
     const stored = this.db.transaction(() => {
       const added = this.db.run(
-        'INSERT INTO channel_entries (project, app_session_id, engine_session_id, lane, kind, text, choices, at, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(src) DO NOTHING',
-        entry.project, entry.appSessionId, entry.engineSessionId, entry.lane, entry.kind, entry.text, entry.choices === undefined ? null : JSON.stringify(entry.choices), at, entry.src,
+        'INSERT INTO channel_entries (project, app_session_id, engine_session_id, lane, kind, text, choices, at, src, call) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(src) DO NOTHING',
+        entry.project, entry.appSessionId, entry.engineSessionId, entry.lane, entry.kind, entry.text, entry.choices === undefined ? null : JSON.stringify(entry.choices), at, entry.src, entry.call ?? null,
       );
-      if (added === 0) return null;
+      if (added === 0) {
+        // sminos sends its last 50 again: a row from before the column takes its call then
+        if (entry.call !== undefined) this.db.run('UPDATE channel_entries SET call = ? WHERE src = ? AND call IS NULL', entry.call, entry.src);
+        return null;
+      }
       this.prune(now, entry.project);
       const row = this.db.get<EntryRow>('SELECT * FROM channel_entries WHERE src = ?', entry.src);
       return row === null ? null : entryOf(row);
@@ -159,6 +181,40 @@ export class ChannelJournal {
       entries.push(entry);
     }
     return { entries, more: rows.length > entries.length };
+  }
+
+  // ---- the Messages page's reads (src/services/messages/service.ts) ------------------------------------------------------
+
+  /** Every entry said at or after `since`, without its words, oldest first. */
+  toldSince(since: number): ToldEntry[] {
+    return this.db.all<ToldRow>('SELECT id, project, app_session_id, engine_session_id, kind, at, src, call FROM channel_entries WHERE at >= ? ORDER BY at, id', since).map(toldOf);
+  }
+
+  /** When each project was last spoken for, by its newest message or question. */
+  lastTold(now: number): { project: string; at: number }[] {
+    return this.db.all<{ project: string; at: number }>("SELECT project, MAX(at) AS at FROM channel_entries WHERE at >= ? AND kind != 'answered' GROUP BY project", now - CHANNEL_BOUNDS.maxAgeMs);
+  }
+
+  /** A project's messages and questions, newest first, `limit` of them from before the entry `before`; an unknown one answers none. */
+  tellings(project: string, { before, limit }: { before: number | null; limit: number }, now: number): SpokenEntry[] {
+    const since = now - CHANNEL_BOUNDS.maxAgeMs;
+    const cursor = before === null ? null : this.db.get<Pick<EntryRow, 'id' | 'at'>>('SELECT id, at FROM channel_entries WHERE id = ? AND project = ?', before, project);
+    if (before !== null && cursor === null) return [];
+    const from = cursor === null ? '' : 'AND (at < ? OR (at = ? AND id < ?))';
+    return this.db
+      .all<SpokenRow>(`SELECT * FROM channel_entries WHERE project = ? AND at >= ? AND kind != 'answered' ${from} ${NEWEST_FIRST} LIMIT ?`, project, since, ...(cursor === null ? [] : [cursor.at, cursor.at, cursor.id]), limit)
+      .map(spokenOf);
+  }
+
+  /** The entries `ids` names, newest first. */
+  spoken(ids: readonly number[]): SpokenEntry[] {
+    if (ids.length === 0) return [];
+    return this.db.all<SpokenRow>(`SELECT * FROM channel_entries WHERE id IN (SELECT value FROM json_each(?)) ${NEWEST_FIRST}`, JSON.stringify(ids)).map(spokenOf);
+  }
+
+  /** The answers a project's sessions were given at or after `since`, oldest first. */
+  answersSince(project: string, since: number): SpokenEntry[] {
+    return this.db.all<SpokenRow>("SELECT * FROM channel_entries WHERE project = ? AND at >= ? AND kind = 'answered' ORDER BY at, id", project, since).map(spokenOf);
   }
 
   // Every entry past the age bound; and, given a project, its entries past the newest CHANNEL_BOUNDS.perProject.

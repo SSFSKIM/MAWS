@@ -347,6 +347,12 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
   // The pull requests the session created (docs/doperpowers/specs/2026-12-22-pull-requests-design.md, Binding 7): JSON,
   // the record's `pullRequests`, only ever added to. A build from before never writes it
   { table: 'sessions', column: 'pull_requests', definition: 'TEXT' },
+  // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): the messages of the session the person
+  // read there while an older one was unread (JSON, the record's `readAhead`), emptied whenever `last_seen_at` moves; and
+  // the tool call a journal entry was. A build from before writes neither: its look leaves the first as it stands, which
+  // then names only messages that look covers
+  { table: 'sessions', column: 'read_ahead', definition: 'TEXT' },
+  { table: 'channel_entries', column: 'call', definition: 'TEXT' },
 ];
 
 // A table added without moving `user_version` (P5 O8 M7b; the spec's Decision Log, the architect's rulings on M7b Task

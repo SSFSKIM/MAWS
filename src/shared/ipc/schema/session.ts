@@ -938,6 +938,7 @@ const o3dCommands = {
 } as const satisfies Record<`session.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const o3dEvents = {
   'session.visibleChanged': z.strictObject({ appSessionId: AppSessionIdSchema, visible: z.boolean() }), // one session's change of the union
+  'session.showAsked': z.strictObject({ appSessionId: AppSessionIdSchema }), // the Messages page's word to this machine's own app: bring its window forward on the session
 } as const satisfies Record<`session.${string}`, z.ZodType>;
 // P5 O5 M5 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, Interfaces §I): what the session's agent can do on its
 // machine, per tool name (./session-capabilities.ts): answered by `mawsd`'s front cold, by main's embedded root in process

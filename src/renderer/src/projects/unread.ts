@@ -148,7 +148,7 @@ export function useUnread(id: AppSessionId, running: boolean, client: MawsBridge
   // as one string, so a session's stream draws nothing here until it says something new to the person
   const key = useWhileShown(sessionsStore, () => {
     const unread = unreadSince(id);
-    return unread === null ? null : `${id} ${unread.since} ${unread.saidAt}`;
+    return unread === null ? null : `${id} ${unread.since} ${unread.saidAt} ${useSessions.getState().records.get(id)?.readAhead?.length ?? 0}`;
   });
   const [answer, setAnswer] = useState<{ key: string; state: Unread } | null>(null);
   useEffect(() => {
@@ -161,7 +161,8 @@ export function useUnread(id: AppSessionId, running: boolean, client: MawsBridge
           if (live) setAnswer({ key, state: { status: 'failed' } });
           return;
         }
-        const said = messagesSince(answer.events, since(), running);
+        const ahead = new Set(useSessions.getState().records.get(id)?.readAhead); // read on the Messages page already
+        const said = messagesSince(answer.events, since(), running).filter((message) => !ahead.has(message.id));
         const found: Read = { said: said.slice(-MAX), more: answer.more || said.length > MAX };
         if (!answer.lost) {
           kept.set(key, found);

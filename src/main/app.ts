@@ -1265,6 +1265,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     // P5 O7 M6: other machines' items, from remote lane B's attention feeds, titled by their listed rows
     remote: remoteLaneB.attention,
     mods: { hosts, view }, // the mod client repair's U4: a mod's own notifications
+    onShowAsked: (listener) => hosts.onEvent('session.showAsked', ({ appSessionId }) => listener(appSessionId as AppSessionId)), // the Messages page
     remoteTitle: (machine, app) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === app)?.title ?? null,
     // the question sheet's C6.2 (Z8): another machine's sheet questions told once, across the app's restarts
     remoteQuestions: openRemoteQuestions(join(app.getPath('userData'), 'attention', 'remote-questions.json')),
