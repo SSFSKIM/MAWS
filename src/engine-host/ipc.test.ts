@@ -40,6 +40,7 @@ import { SessionStream } from './session-stream'; // UX wave, ticket 777
 import { DEBOUNCE_MS, SETTLE_MS } from './fs/watcher'; // UX wave, ticket 777
 import { longTranscript, turnLines, LONG_DIR, LONG_SESSION } from '../../test/support/long-transcript'; // UX wave, ticket 777
 import { oracleFollow } from '../../test/support/oracle-follow'; // the transcript index's oracle (B-14)
+import { relayedRow } from '../../test/support/relayed-rows';
 import { StoreFixture } from '../../test/support/store-fixture'; // UX wave, ticket 777
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 // E1 start
@@ -682,12 +683,14 @@ describe('session.events of a live launch reaches the transcript before it (tick
 
   // A long session's newest window can lie whole after its last message to the person, so the answer says whether the
   // history before it holds one: read from the transcript, and before a launch.
-  it('an answer says whether the history before it holds a message to the person: a disk window, its older pages and a live launch', async () => {
-    const messaged = longTranscript(30).map((text) => {
-      const row = JSON.parse(text) as { uuid?: string; message?: { content: unknown } };
-      if (row.uuid === 'a12') row.message!.content = [{ type: 'tool_use', id: 'toolu_said', name: 'mcp__to-human__message', input: { text: 'Halfway there.' } }];
-      return JSON.stringify(row);
-    });
+  const ownMessage = (text: string) => {
+    const row = JSON.parse(text) as { message: { content: unknown } };
+    row.message.content = [{ type: 'tool_use', id: 'toolu_said', name: 'mcp__to-human__message', input: { text: 'Halfway there.' } }];
+    return [JSON.stringify(row)];
+  };
+  const subagentMessage = (text: string) => [text, JSON.stringify(relayedRow({ from: 'Count the gauges', agentId: 'a1', text: 'Halfway there.', uuid: 'relayed-1' }))];
+  it.each([['its own', ownMessage], ['a subagent’s', subagentMessage]])('an answer says whether the history before it holds a message to the person, %s: a disk window, its older pages and a live launch', async (_, sent) => {
+    const messaged = longTranscript(30).flatMap((text) => ((JSON.parse(text) as { uuid?: string }).uuid === 'a12' ? sent(text) : [text]));
     const plain = '33333333-3333-4333-8333-333333333333' as SessionId;
     await fixture.addTranscript(LONG_DIR, LONG_SESSION, messaged);
     await fixture.addTranscript(LONG_DIR, plain, longTranscript(30).map((text) => text.replaceAll(LONG_SESSION, plain)));
@@ -705,7 +708,7 @@ describe('session.events of a live launch reaches the transcript before it (tick
       spawn: () => scriptedTransport({ onWrite: autoResponder(handshakeResponder()) }),
     });
     const newest = (appSessionId: AppSessionId, before?: EventId): Promise<CommandOutput<'session.events'>> => host.call('session.events', { appSessionId, afterSeq: null, limit: null, ...(before !== undefined && { before }) });
-    const says = (events: readonly SessionEvent[]) => events.some((event) => event.kind === 'tool.use' && event.toolName === 'mcp__to-human__message');
+    const says = (events: readonly SessionEvent[]) => events.some((event) => (event.kind === 'tool.use' || event.kind === 'subagent.message') && event.toolName === 'mcp__to-human__message');
 
     let page = await newest(id!);
     expect(says(page.events)).toBe(false);

@@ -56,6 +56,7 @@ import { sheetSrc, type NewHostEntry, type SheetOutcomeFacts } from '@shared/ipc
 import { askQuestionId, type AskAnswer } from '@shared/maws/tools';
 import { answersOf } from '@shared/owner/answer';
 import type { OwnerChannelState } from '@shared/owner/state';
+import { relayedMessageOf, relayedWords } from '@shared/owner/relayed';
 import { finishedTextOf, messageOfCall, toHumanOfText } from '@shared/owner/to-human-items';
 import { callEntries } from '@shared/sheet/call';
 import { isSheetAnswered, maySheetAnswer } from '@shared/sheet/form';
@@ -214,6 +215,8 @@ export class LaneBSource {
       if (event.kind === 'tool.use' && maySheetAnswer(event.toolName, event.input)) this.noteSheetCall(appSessionId, event);
       if (event.kind === 'tool.result') this.sheetResult(appSessionId, event);
       if (event.parentToolUseId !== null) continue; // a subagent's words: drawn in its own transcript, not its parent's
+      const relayed = relayedMessageOf(event);
+      if (relayed !== null) this.add(appSessionId, event.sessionId, { kind: 'message', text: relayedWords(relayed), at: event.at }, pathOf('relayed', event.id));
       if (event.kind === 'tool.use') this.called(appSessionId, event);
       else if (event.kind === 'tool.result') {
         const calls = this.pending.get(appSessionId);

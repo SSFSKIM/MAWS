@@ -8,6 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { turnActivity, type TurnActivity } from '../transcript/model/activity';
 import { expandedTurnRows, rowsOf, turnRows } from '../transcript/model/derive';
+import { relayedMessageOf } from '@shared/owner/relayed';
 import { aloneInRun, disclosureKeyOf, runOfOneId } from '../transcript/model/groups'; // board ticket 852
 import { marksOfText } from '../transcript/model/owner-marks';
 import { carriedKeys, holdsMessage, keysOfStretch, lostKey, liveMarkedRowIds, mirrorRows, mirrorsView, movingKeysOfStretch, openKeysOf, stretchHolding } from '../owner/view/mirror'; // UX wave U2b
@@ -241,7 +242,7 @@ function holdsStoredMessage(state: TranscriptState): boolean {
     if (holds === undefined) turnMessages.set(rows, (holds = holdsMessage(rows, '')));
     if (holds) return true;
   }
-  return false;
+  return state.loose.some((event) => relayedMessageOf(event) !== null); // a subagent's, sent while no turn ran
 }
 
 // The guess at a lane turned on, without deriving a turn: a turn whose own events complete a text with a mark, kept per

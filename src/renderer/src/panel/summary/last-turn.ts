@@ -5,6 +5,8 @@
 //
 // What still fails is the tool rows' rule (docs/doperpowers/specs/2026-12-23-tool-rows-design.md, binding 10), taken from the
 // turn's last line in the conversation, in its words and its order: this file has no rule of its own, so the two agree.
+import type { SessionEvent } from '@shared/graph/events';
+import { relayedMessageOf } from '@shared/owner/relayed';
 import { finishedTextOf, messageOfCall } from '@shared/owner/to-human-items';
 import { markFreeText, previewLine } from '@shared/owner/preview';
 import { plainLine } from '@shared/owner/plain-line';
@@ -125,9 +127,10 @@ const errorOf = (rows: readonly Row[]): string | null => {
 // hold neither gives the last text it wrote, which is said to be no more than that.
 function lastSaid(state: TranscriptState): Said | null {
   let commentary: Said | null = null;
+  const between = betweenTurns(state);
   for (let at = state.order.length - 1; at >= 0; at -= 1) {
     const turn = state.turns.get(state.order[at]!)!;
-    const message = messageIn(turn);
+    const message = between.get(turn.id) ?? messageIn(turn);
     if (message !== null) return message;
     const text = textIn(turn);
     if (text === null) continue;
@@ -137,11 +140,30 @@ function lastSaid(state: TranscriptState): Said | null {
   return commentary;
 }
 
+// A subagent's message that came while no turn ran, by the turn it stands after: the newest there
+function betweenTurns(state: TranscriptState): Map<TurnId, Said> {
+  const said = new Map<TurnId, Said>();
+  for (const event of state.loose) {
+    const turn = state.placement.get(event.id);
+    const found = turn == null ? null : relayedIn(event, turn);
+    if (found !== null) said.set(found.turnId, found);
+  }
+  return said;
+}
+
+function relayedIn(event: SessionEvent, turnId: TurnId): Said | null {
+  const message = relayedMessageOf(event);
+  const text = message === null ? null : plainWords(message.text);
+  return text === null ? null : { text, at: event.at, toPerson: true, row: rowId.relayed(event.id), turnId };
+}
+
 function messageIn(turn: TurnState): Said | null {
   const results = new Map<string, { isError: boolean }>(); // read before its call, the events being walked back
   for (let i = turn.events.length - 1; i >= 0; i -= 1) {
     const event = turn.events[i]!;
     if (event.parentToolUseId !== null) continue;
+    const relayed = relayedIn(event, turn.id);
+    if (relayed !== null) return relayed;
     if (event.kind === 'tool.result') {
       results.set(event.toolUseId, event);
       continue;

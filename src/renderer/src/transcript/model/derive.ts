@@ -62,6 +62,7 @@ import { BROWSER_TOOL_NAMES, browserCallOf, browserToolResultSchemaOf, type Brow
 import type { ContentBlock } from '@shared/graph/events';
 import { denialDisposition, stoppedMember } from './classify';
 import { marksOfText } from './owner-marks'; // P2-C (2026-10-09)
+import { relayedOf } from '@shared/owner/relayed';
 import { messageOfCall } from '@shared/owner/to-human-items'; // P4-R7; P5 O8 M7b: the one extraction, the channel's too
 import { isHistoryGap } from './gap'; // P5 O7 M2
 // E4c end
@@ -163,7 +164,7 @@ function flatten(state: TranscriptState, before: Map<RowId, Row>, times: Map<Row
 // alone (`/compact`: its boundary and its output) has no work and no "0s" divider. A question still counts as
 // work for where the answer starts (WORK_ROWS).
 export const isPersistentRow = (row: Row): boolean =>
-  (row.kind === 'assistant_text' && row.cut === true) /* P5 O9: a reply an interrupt cut off, no work of the turn */ || row.kind === 'to_human' /* P4-R7 */ || row.kind === 'ask' || row.kind === 'delivery' /* E1 */ || row.kind === 'side_thread' /* E3 */ || row.kind === 'artifact' /* E2 */ || row.kind === 'browser_action' /* E4c */ || row.kind === 'browser_activity' /* E13: never derived here; placed by the view */ || row.kind === 'user' || row.kind === 'boundary' || row.kind === 'local_command' || row.kind === 'question' || row.kind === 'sheet' /* the question sheet's C3 M5 */ || (row.kind === 'assistant_text' && (row.phase === 'answer' || row.forHuman === true)) || (row.kind === 'error' && (row.scope === 'hook' || row.scope === 'plugin' || (row.scope === 'api' && row.severity === 'error')))
+  (row.kind === 'assistant_text' && row.cut === true) /* P5 O9: a reply an interrupt cut off, no work of the turn */ || row.kind === 'to_human' /* P4-R7 */ || row.kind === 'relayed' || row.kind === 'ask' || row.kind === 'delivery' /* E1 */ || row.kind === 'side_thread' /* E3 */ || row.kind === 'artifact' /* E2 */ || row.kind === 'browser_action' /* E4c */ || row.kind === 'browser_activity' /* E13: never derived here; placed by the view */ || row.kind === 'user' || row.kind === 'boundary' || row.kind === 'local_command' || row.kind === 'question' || row.kind === 'sheet' /* the question sheet's C3 M5 */ || (row.kind === 'assistant_text' && (row.phase === 'answer' || row.forHuman === true)) || (row.kind === 'error' && (row.scope === 'hook' || row.scope === 'plugin' || (row.scope === 'api' && row.severity === 'error')))
   || isPersistentNotice(row) // UX wave U3 (O-12, O-28): a message folds with its turn; a task's end with an outcome and a scheduled fire stay
   || (row.kind === 'plan' && row.waiting === true) // UX wave U1b (Interfaces §B, rule 4): a form folded away could not be answered
   || row.kind === 'gap'; // P5 O7 M8: events here were not delivered; a closed turn's fold never hides that
@@ -835,6 +836,11 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         if (event.patch.isBackground !== undefined) inBackground.set(event.taskId, event.patch.isBackground);
         break;
       case 'subagent.message': {
+        const relayed = relayedRow(event, turn.id);
+        if (relayed !== null) {
+          items.push({ kind: 'row', row: relayed });
+          break;
+        }
         if (event.direction === 'from_child') { // E7: the agent by its title, a hand-back as its report
           arrive({ kind: 'later', row: () => agentMessageRow(event, turn.id, agentOf) }, 'subagent');
           break;
@@ -1805,6 +1811,16 @@ function spawnedBy(input: unknown, said: ToolText | null) {
   return { parties: [party], body: unwrapped(spawned.prompt), started: { machine, outcome } };
 }
 
+// A subagent's message to the person, or their reply to it, where it reached the main conversation: headed by the task the
+// row names, which opens the agent it names.
+function relayedRow(event: Event<'subagent.message'>, turnId: TurnId | null): RowOf<'relayed'> | null {
+  const relayed = relayedOf(event);
+  if (relayed === null) return null;
+  const { agentId, task, text } = relayed;
+  const agent: SubagentRef | null = agentId === null ? null : { taskId: agentId as TaskId, agentId: agentId as AgentId, toolUseId: null, name: task, glyph: glyphFor(agentId), kind: 'agent', subagentType: null };
+  return { id: rowId.relayed(event.id), turnId, at: event.at, kind: 'relayed', direction: relayed.direction === 'from_child' ? 'from' : 'to', task, agent, text };
+}
+
 // An in-process agent's message to the main conversation (`<agent-message>`), the agent by its title and the message
 // by its first line, the whole of it kept as `body`, which the line opens to; its hand-back reads as its report
 // (Decision Log 28's interim row replaced).
@@ -2208,6 +2224,11 @@ function looseRows(state: TranscriptState, events: SessionEvent[], after: TurnId
           const row = localCommandRow(event, null);
           if (row) rows.push(rows.length === 0 && underCommand() ? row : { ...row, lone: true }); // UX wave U3b: on the drawn order
         }
+        break;
+      }
+      case 'subagent.message': { // a subagent's message that came while no turn ran, or their reply to it
+        const relayed = relayedRow(event, null);
+        if (relayed !== null) rows.push(relayed);
         break;
       }
       case 'boundary.compaction':

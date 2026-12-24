@@ -272,6 +272,13 @@ describe('a part drawn through markdown, read from the row’s own drawing', () 
     expect(counted(mounted, 'docs and the gauge notes')).toBe(1);
   });
 
+  it('a subagent’s message: its text, and not its label or its task', () => {
+    const mounted = mount(hand('h2', { kind: 'relayed', direction: 'from', task: 'Count the gauges', agent: null, text: 'The message: two gauges need a look.' }));
+    holdsTheContract(mounted, ['message', 'gauges']);
+    expect(counted(mounted, 'message')).toBe(1);
+    expect(counted(mounted, 'gauges')).toBe(1);
+  });
+
   it('a message tool’s message: its text, and not its label', () => {
     const mounted = mount(hand('h1', { kind: 'to_human', toolUseId: 'toolu_h', text: 'The message: two gauges need a look.', pending: false }));
     holdsTheContract(mounted, ['message', 'two gauges']);

@@ -38,7 +38,8 @@ import { WaitingAsk, WaitingRow } from './WaitingForm'; // UX wave U1b
 import { SheetRow } from './SheetRow'; // the question sheet's C3 M5
 import { SubagentRow } from './Subagent';
 import { TimeRow } from './Time';
-import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
+import { RelayedMessageRow, ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
+import { PicturesOf } from '../markdown/pictures';
 import { TaskMentions } from '../markdown/task-mentions'; // the assistant's words: a task's number opens the task
 import { isMessageStop } from '../../model/navigation'; // UX wave U3b, landing 2 (M7): the arrows read the mark alone
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
@@ -78,10 +79,16 @@ export function body(row: Row) {
     case 'browser_activity': return row.toolUseId === null ? <BrowserActivityRow row={row} /> : <SurfaceFollower row={row}><BrowserActivityRow row={row} /></SurfaceFollower>; // E13; UX wave U2b (point 24): under a call, drawn while its call's row is
     case 'record_fold': return <RecordFold row={row} />; // UX wave U2b: placed by the mirror
     case 'to_human': return <TaskMentions><SurfaceCallRow row={row}><ToHumanMessageRow row={row} /></SurfaceCallRow></TaskMentions>; // P4-R7: a message tool's message; UX wave U2b (§E): asks ToolUse
+    case 'relayed': return <TaskMentions><RelayedMessageRow row={row} /></TaskMentions>; // no mod's site: the row is the plugin's own, which MAWS draws
     case 'activity': return <ActivityRow row={row} />; // UX wave U3b (M4): placed by the view at the drawn list's end
     case 'mod_row': return <ModRow row={row} />; // mod client repair, U4: a row a mod placed
   }
 }
+
+// The row whose messages' pictures are drawn: one whose words are whole and sent, so a path still being written, or one a
+// refused call named, is never read
+const picturesOf = (row: Row): RowId | null =>
+  row.kind === 'relayed' || (row.kind === 'to_human' && !row.pending) || (row.kind === 'assistant_text' && !row.live) ? row.id : null;
 
 // The first row a turn shows: where a revealed branch's turn says it is not in context. UX wave U2 (O-15): a turn with
 // nothing under it has no divider, so the mark goes on the turn's first drawn row, whatever its kind.
@@ -99,7 +106,7 @@ export function RowView({ row }: { row: Row }) {
   const { ref, mounted } = useDisclosureMotion<HTMLDivElement>(!folding, { appear });
   return (
     <RowFrame row={row} frameRef={ref}>
-      {mounted && body(row)}
+      {mounted && <PicturesOf value={picturesOf(row)}>{body(row)}</PicturesOf>}
       {mounted && row.kind === 'assistant_text' && <DrawnAnswerActions row={row} />}
     </RowFrame>
   );

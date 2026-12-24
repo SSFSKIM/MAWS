@@ -155,6 +155,7 @@ export function findPartsOf(row: Row, lineOf: CallLineOf): FindPart[] {
     }
     case 'assistant_text': return row.live ? [] : [read(row.id, 'text')]; // searched when it completes
     case 'to_human': return row.pending ? [] : [read(row.id, 'text')];
+    case 'relayed': return [read(row.id, 'text')];
     case 'agent_message': return [{ target: row.id, scope: 'body', words: messageWhole(row), opens: `line:${row.id}` }];
     case 'notice': return [
       { target: row.id, scope: 'sentence', words: noticeLine(row), opens: `line:${row.id}` },

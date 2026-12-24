@@ -999,7 +999,7 @@ export class Follow {
     const logged = this.logged;
     if (logged !== null) {
       const end = logged.events.findLastIndex((event) => event.id === id);
-      return end >= 0 && logged.events.slice(0, end + past).some((event) => event.kind === 'tool.use' && event.agentId === null && event.parentToolUseId === null && isMessageTool(event.toolName));
+      return end >= 0 && logged.events.slice(0, end + past).some((event) => (event.kind === 'tool.use' || event.kind === 'subagent.message') && event.agentId === null && event.parentToolUseId === null && isMessageTool(event.toolName));
     }
     const end = this.indexed?.index.position(id);
     return end !== undefined && this.indexed!.index.messageBefore(end + past);

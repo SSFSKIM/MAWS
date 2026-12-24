@@ -7,6 +7,7 @@ import type { ContentBlock } from '@shared/graph/events';
 import { FIXTURE_DIR, TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { recordedJoin } from '../../../test/support/recorded-joins';
 import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { relayedRow, replyRow } from '../../../test/support/relayed-rows';
 import { SearchTextReader } from './search-text';
 
 let reader: SearchTextReader;
@@ -57,6 +58,17 @@ it('indexes user and assistant text, not tool results, thinking, metadata or a t
     const first = await reader.read(path);
     expect(first.text).toBe('Find bg-finished\nDone 회의');
     expect(first.cursor).toBeNull();
+  } finally { await rm(dir, { recursive: true }); }
+});
+
+it('indexes a subagent’s message to the person and their reply, not what else a row like it says', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'maws-search-relayed-'));
+  try {
+    const path = join(dir, 'session.jsonl');
+    const message = relayedRow({ from: 'Count the gauges', agentId: 'a1', text: 'Two gauges are off.', uuid: 'r1' });
+    const rows = [message, replyRow({ to: 'Count the gauges', agentId: 'a1', text: 'Leave them.', uuid: 'r2' }), { ...message, pluginRow: { ...message.pluginRow, plugin: 'other' } }];
+    await writeFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+    expect((await reader.read(path)).text).toBe('Two gauges are off.\nLeave them.');
   } finally { await rm(dir, { recursive: true }); }
 });
 

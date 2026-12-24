@@ -40,6 +40,7 @@ import { HOME, placeOfTab } from '../../stores/spaces';
 import { useMachines } from '../../stores/machines';
 import { useTranscriptStore, type TranscriptActions, type TurnId } from '../../transcript';
 import { follow, type LinkSource } from './follow'; // UX wave U6b-4c
+import { readPicture } from './picture-file';
 import { fileKey, fileOfTab, FILES_TOOL_ID, placeOpen, sideFileOf, type FilesTabParams } from './files/tabs';
 import { useViewer } from './viewer/viewer-store';
 
@@ -253,7 +254,8 @@ export function sessionOfTurn(turnId: TurnId): AppSessionId | null {
 // id (its transcript's mount adds it), the source of a follow. The owner, 2026-12-01 (U6b-1's Decision Log 27): a file a
 // person opens from the transcript (a path link, a Read or Edit chip, a prompt's anchor chip) opens as a kept tab of its
 // own (`apart`), so the file in the preview tab stays beside the chat.
-export const codeTranscriptActions: Pick<TranscriptActions, 'reviewChanges' | 'openFile'> = {
+export const codeTranscriptActions: Pick<TranscriptActions, 'reviewChanges' | 'openFile' | 'readPicture'> = {
+  readPicture,
   reviewChanges(turnId, path, rowSession) {
     // The focused pane may have changed since the summary opened. The turn alone is
     // ambiguous across forks; prefer the session whose transcript supplied it.

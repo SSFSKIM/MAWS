@@ -1,0 +1,20 @@
+A subagent's message to the person, on the wire and on disk (2026-12-24, engine 2.1.358, stub API, a scratch config home).
+
+Question: where does a session MAWS runs see a row a plugin's mod appends with `$.session.append` (`type: "system"`)
+while it answers a subagent's tool call, as the to-human plugin does for `to-human.relayed`?
+
+Method: a one-tool plugin whose `tool.call` hook appends such a row; `claude -p` with stream-json both ways. Two runs:
+the subagent in the foreground, and one in the background that calls while the main conversation is idle.
+
+1. The appended row never reaches the stream-json output, in either run: neither while a turn runs nor while it is idle.
+2. It is written to the main transcript file, in both runs:
+     {"type":"system","subtype":"informational","level":"info","content":"<header>\n\n<words>",
+      "pluginRow":{"plugin":"...","name":"...","data":{...}}, "uuid", "timestamp", "parentUuid", ...}
+   In the background run the row is on disk before the wire delivers the call's result.
+3. The subagent's own frames do reach the wire in both runs: the `assistant` frame with the `tool_use` and the `user`
+   frame with its `tool_result`, each with `parent_tool_use_id` (the Agent call) and the result with `agent_id`.
+   `task_started` before them carries the task's `description`, by the same id.
+4. A call the plugin refuses comes back as a `tool_result` with `is_error: true`, and no row is written.
+
+So the live reader makes the message from (3), the accepted call, and the disk reader from (2); both make one event
+(src/shared/owner/relayed.ts), and a gap's reseed, which reads the file while the wire goes on, counts each once.

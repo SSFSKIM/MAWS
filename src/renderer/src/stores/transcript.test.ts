@@ -491,6 +491,20 @@ describe('transcript store: the to-human view', () => {
     expect(ui(store).noTurnFold).toBe(true); // the stored events
   });
 
+  it('a subagent’s message that comes while no turn runs puts the view in force, and the person’s reply alone does not', async () => {
+    const b = plainTurns();
+    b.end(['u2']);
+    const { source, push } = pushSource(b.events);
+    const store = createTranscriptStore();
+    await store.getState().attach(KEY, source);
+    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
+    const relayed = (direction: 'from_child' | 'to_child') => push([b.emit('subagent.message', { direction, fromAgentId: null, toAgentId: null, task: 'Count', text: 'Two are off.' })]);
+    relayed('to_child');
+    expect(ui(store).noTurnFold).toBe(false);
+    relayed('from_child');
+    expect(ui(store).noTurnFold).toBe(true);
+  });
+
   // A long session read from its transcript: its newest window lies whole inside one turn, whose messages came before it
   it('over a window that holds no message, the view is in force when the source says older history holds one, derived once; not when it says nothing', async () => {
     const attach = async (olderMessage: boolean) => {

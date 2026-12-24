@@ -351,3 +351,38 @@ describe('the recorded P4-R7 sessions', () => {
     }
   });
 });
+
+// A subagent's message to the person, and their reply to it, where they reached the main conversation
+describe('a subagent’s message to the person', () => {
+  const between = (b: Builder, direction: 'from_child' | 'to_child', text: string) => b.emit('subagent.message', {
+    direction, text, task: 'Count the gauges', fromAgentId: direction === 'from_child' ? ('a1' as AgentId) : null, toAgentId: direction === 'to_child' ? ('a1' as AgentId) : null,
+  });
+
+  it('stands outside its turn’s folded work, before the reply to it, and leaves the turn its answer', () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('t1', 'Bash', { command: 'make' });
+    b.result('t1', 'ok', { structured: BASH_RESULT('ok') });
+    b.text('a1', 0, 'All done.');
+    const sent = between(b, 'from_child', 'Two are off.');
+    between(b, 'to_child', 'Leave them.');
+    b.end(['u1']);
+    const rows = folded(reduce(b.events));
+    expect(ofKind(rows, 'relayed')).toMatchObject([
+      { id: rowId.relayed(sent.id), direction: 'from', task: 'Count the gauges', agent: { agentId: 'a1' }, text: 'Two are off.' },
+      { direction: 'to', text: 'Leave them.' },
+    ]);
+    expect(ofKind(rows, 'assistant_text')).toMatchObject([{ markdown: 'All done.', phase: 'answer' }]);
+    expect(kinds(rows)).not.toContain('cell');
+  });
+
+  it('that comes while no turn runs is drawn where it came', () => {
+    const b = builder();
+    b.turn('u1');
+    b.text('a1', 0, 'Started an agent.');
+    b.end(['u1']);
+    between(b, 'from_child', 'Two are off.');
+    b.turn('u2');
+    expect(kinds(expanded(reduce(b.events)))).toEqual(['user', 'assistant_text', 'relayed', 'user', 'divider']);
+  });
+});

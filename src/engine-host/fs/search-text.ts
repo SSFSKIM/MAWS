@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { open, type FileHandle } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import { isMadeUpFinalAnswer } from '@shared/owner/message-call';
+import { relayedOfRow } from '@shared/owner/relayed';
 import { envelopeSlices, MAX_ENVELOPE_CHECKS, pastedBodies, takeEnvelopesOut } from '@shared/engine/arrival'; // ticket 704: the envelope's reader, run from its source
 import { answerOutsideTranscript } from '@shared/engine/persons-message';
 import { pluginPrompt } from '@shared/engine/plugin-prompt';
@@ -46,6 +47,7 @@ const { createHash } = require('node:crypto');
 const PAGE_CHARS = ${PAGE_CHARS};
 const FINGERPRINT_BYTES = ${FINGERPRINT_BYTES};
 const isMadeUpFinalAnswer = ${isMadeUpFinalAnswer}; // the to-human plugin's answer after a final message, which said nothing
+const relayedOfRow = ${relayedOfRow}; // a subagent's message to the person, or their reply, which the main transcript keeps
 const fingerprint = ${fingerprint};
 // Ticket 704 (ruling A): MAWS's answer envelopes inside a person's text, read as the window reads them, each function
 // from its own source (each uses its arguments alone), the block checked by the envelope's own checks.
@@ -78,6 +80,8 @@ const KNOWN_ORIGINS = ['human', 'peer', 'plugin', 'task-notification', 'coordina
 function blocksOf(line) {
   let row;
   try { row = JSON.parse(line.toString('utf8')); } catch { return null; }
+  const relayed = relayedOfRow(row);
+  if (relayed !== null) return [relayed.text];
   if (row && ['user', 'assistant'].includes(row.type) && row.isMeta !== true && !isMadeUpFinalAnswer(row)) {
     const plugins = pluginPrompt(row);
     if (plugins !== null) return [plugins.text];

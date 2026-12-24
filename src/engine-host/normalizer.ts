@@ -46,6 +46,7 @@ import { MAWS_SERVER_NAME } from '@shared/maws/tools'; // P2-C3
 import { TranscriptRecordSchema } from '@shared/wire/transcript'; // P5 O16 M3
 import { createBackfillContext, recordToEvents, releaseHeldRing } from './fs/backfill'; // P5 O16 M3: a gap's reseed; the question sheet's C5, releaseHeldRing
 import { isHookMadeMessageId, isMadeUpFinalAnswer, isMessageTool, messageCallText } from '@shared/owner/message-call'; // P4-R7z
+import { relayedEvent, relayedMessageOf } from '@shared/owner/relayed';
 import { carriedOf, commandEntry, commandFactsOf, ownWordsOf, pluginEntry, readArrivals, ringEntry, sheetEntry, sheetFactsOf, type Arrival } from '@shared/engine/arrival'; // UX wave U3 (UC-2); the question sheet's C5, ringEntry
 import { isRingDrop } from '@shared/maws/sheet-ring'; // the question sheet's C5, M5 (§Y)
 import { splitPersonsMessage } from '@shared/engine/persons-message'; // UX wave, ticket 704
@@ -97,6 +98,12 @@ export interface NormalizerState {
   // (pass3/p2-c3-subagent-ask), so the server's call names one of them by its `claudecode/toolUseId`. Never pruned: a
   // handful per launch.
   subagentMawsUses: Set<ToolUseId>;
+  // A subagent's message to the person (`@shared/owner/relayed`): its calls of the message tool whose result is not in,
+  // what each agent was called, and how often each message was told by one route and not yet met on the other: the
+  // subagent's own accepted call on the wire, or the plugin's row of it, which only a gap's reseed reads
+  subagentMessages: Map<ToolUseId, string>;
+  agentTasks: Map<AgentId, string>;
+  relayed: { live: Map<string, number>; reseeded: Map<string, number> };
   // P4-R7z: the main lane's last message call in the open turn (its text), and whether the to-human plugin answered the
   // step after it in place of a request (a final message): the turn's result then reads the made-up answer, and the
   // turn's reply is the message
@@ -182,6 +189,9 @@ export class Normalizer {
       trustNotice: { held: null, settled: false }, // C10
       openAsks: new Set(), // E1
       subagentMawsUses: new Set(), // P2-C3
+      subagentMessages: new Map(),
+      agentTasks: new Map(),
+      relayed: { live: new Map(), reseeded: new Map() },
       lastMessage: { text: null, final: false }, // P4-R7z
       reseeded: new Set(), // P5 O16 M3
       reseededMessages: new Set(), // P5 O16 M3 fix wave 1
@@ -262,6 +272,7 @@ export class Normalizer {
         else if (system.subtype === 'informational' && isRingDrop((system as { prompt_submit_outcome?: unknown }).prompt_submit_outcome)) return;
         else {
           const mapping = mapSystemFrame(system, this.tasks);
+          for (const payload of mapping.payloads) if (payload.kind === 'subagent.started' && payload.description !== '') this.state.agentTasks.set(payload.taskId as string as AgentId, payload.description);
           for (const payload of mapping.payloads) {
             const at = { parentToolUseId: lane, agentId: agentId ?? mapping.agentId };
             // the question sheet's C5, M5 (§Y): the session's state while a ring written to an idle session waits for its
@@ -476,6 +487,8 @@ export class Normalizer {
       if (block.type === 'tool_use') {
         out.emit({ kind: 'tool.use', toolUseId: String(block.id) as ToolUseId, toolName: String(block.name), input: block.input, apiMessageId, messageUuid }, attribution);
         if (attribution.parentToolUseId !== null && String(block.name).startsWith(MAWS_TOOL_PREFIX)) this.state.subagentMawsUses.add(String(block.id) as ToolUseId); // P2-C3
+        const words = attribution.parentToolUseId !== null && isMessageTool(block.name) ? messageCallText(block.input) : null;
+        if (words !== null) this.state.subagentMessages.set(String(block.id) as ToolUseId, words);
         if (attribution.parentToolUseId === null && isMessageTool(block.name)) this.state.lastMessage = { text: messageCallText(block.input), final: false }; // P4-R7z
       }
     }
@@ -501,6 +514,7 @@ export class Normalizer {
           spillPath: spillPathOf(frame.tool_use_result, blockContent), denial: denial === 'unknown' ? null : denial,
           safeguard: this.state.safeguards.get(toolUseId) ?? 'not_evaluated', messageUuid: (frame.uuid ?? null) as MessageUuid | null,
         }, attribution);
+        if (!main) this.relay(frame, toolUseId, block.is_error === true, out, attribution);
       }
       return;
     }
@@ -541,6 +555,35 @@ export class Normalizer {
       if (companion) out.emit(companion, attribution);
     }
     // E7 end
+  }
+
+  // A subagent's call of the message tool was accepted: its message is the main conversation's too, one of the session's
+  // to the person. A refused one (a plugin that sends none for a subagent) sent nothing.
+  private relay(frame: UserFrame, toolUseId: ToolUseId, isError: boolean, out: Emitter, attribution: Attribution): void {
+    const text = this.state.subagentMessages.get(toolUseId)?.trim();
+    if (text === undefined) return;
+    this.state.subagentMessages.delete(toolUseId);
+    if (isError) return;
+    const named = (frame as { agent_id?: unknown }).agent_id;
+    const agentId = typeof named === 'string' && named !== '' ? (named as AgentId) : attribution.agentId;
+    const task = (agentId === null ? undefined : this.state.agentTasks.get(agentId)) ?? (agentId === null ? 'agent' : `agent ${agentId.slice(0, 8)}`); // the plugin's own words where it knows no task
+    if (this.toldAlready({ agentId, text }, 'live')) return;
+    out.emit(relayedEvent({ direction: 'from_child', agentId, task, text }), { parentToolUseId: null, agentId: null });
+  }
+
+  // Whether the other route told this message, which then counts for this one; else it is told by this one now
+  private toldAlready({ agentId, text }: { agentId: string | null; text: string }, route: 'live' | 'reseeded'): boolean {
+    const key = JSON.stringify([agentId, text]);
+    const other = this.state.relayed[route === 'live' ? 'reseeded' : 'live'];
+    const waiting = other.get(key) ?? 0;
+    if (waiting > 0) {
+      if (waiting === 1) other.delete(key);
+      else other.set(key, waiting - 1);
+      return true;
+    }
+    const own = this.state.relayed[route];
+    own.set(key, (own.get(key) ?? 0) + 1);
+    return false;
   }
 
   // UX wave U3 start (UC-2; the U3a document, Interfaces C and M4). What a main-lane `user` frame carries from elsewhere
@@ -965,6 +1008,8 @@ export class Normalizer {
         const ctx = createBackfillContext({ sessionId: this.state.sessionId ?? ('unknown' as SessionId), agent: null, arrivals: this.state.arrivals.open });
         const restamp = (events: SessionEvent[]) => {
           for (const event of events) {
+            const message = relayedMessageOf(event);
+            if (message !== null && this.toldAlready(message, 'reseeded')) continue; // the subagent's own call told it on the wire
             const payload: Partial<SessionEvent> = { ...event };
             for (const key of ['id', 'sessionId', 'seq', 'at', 'agentId', 'parentToolUseId'] as const) delete payload[key]; // the base this row restamps
             out.emit(payload as EventPayload, { agentId: event.agentId, parentToolUseId: event.parentToolUseId }, { at: event.at, reseeded: true });
