@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
+import { summaryAnswers } from '@shared/owner/ask-summary';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
 import { PAGE, unreadOf, wordOf, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
 import { laneBQuestionOf } from '../channel/lane-b';
@@ -36,9 +37,15 @@ const questionOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string | nu
 // What a message is marked read by
 const keyOf = ({ src, call }: Pick<ToldEntry, 'src' | 'call'>): string => call ?? src;
 
-// The ask tool's result around the person's answer: `The user answered: "<question>"="<answer>", …. Read the answers …`
-const FRAMED = /^The user answered: ([\s\S]*?)\.? Read the answers carefully[\s\S]*$/;
-const answerText = (text: string): string => FRAMED.exec(text)?.[1] ?? text;
+// The person's own words out of an ask's result, which tells each question again; the entry as it stands where it is no such
+// result. The journal keeps an ask's several questions as one text, a blank line between them.
+function answerText(text: string, question: string): string {
+  for (const asked of [[question], question.split('\n\n')]) {
+    const answers = Object.values(summaryAnswers(asked.map((each) => ({ question: each })), text));
+    if (answers.length === asked.length) return answers.join('\n');
+  }
+  return text;
+}
 
 export function createMessagesService({ index, show, now = Date.now }: MessagesDeps): MessagesService {
   let kept: ({ key: string } & ReturnType<typeof count>) | null = null;
@@ -115,12 +122,13 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
     if (questions.length > 0)
       for (const entry of index.channel.answersSince(spoken[0]!.project, Math.min(...questions.map(({ at }) => at)))) {
         const question = questionOf(entry);
-        if (question !== null && !answers.has(question)) answers.set(question, answerText(entry.text));
+        if (question !== null && !answers.has(question)) answers.set(question, entry.text);
       }
     return spoken.map((entry) => {
       const record = sessions(entry);
       const question = entry.kind === 'question' ? questionOf(entry) : null;
-      const answer = question === null ? null : (answers.get(question) ?? null);
+      const told = question === null ? undefined : answers.get(question);
+      const answer = told === undefined ? null : answerText(told, entry.text);
       return {
         id: String(entry.id),
         kind: entry.kind === 'question' ? 'question' : 'message',

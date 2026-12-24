@@ -141,15 +141,18 @@ it('holds a MAWS-run session’s message, which both lanes tell, once', () => {
 it('tells a question’s answer, and where one still waits', () => {
   session(1);
   const src = (kind: 'question' | 'answered', id: string) => sheetSrc(P, sessionIdFor(1), id, kind);
-  said(1, -30, { kind: 'question', call: 'toolu_q' });
+  said(1, -30, { kind: 'question', call: 'toolu_q', text: 'Which?' });
   said(1, -29, { kind: 'answered', call: 'toolu_q', text: 'The user answered: "Which?"="This one". Read the answers carefully — they may request changes.' });
   said(1, -20, { kind: 'question', src: src('question', 'q1') });
   said(1, -10, { kind: 'question', src: src('question', 'q2') });
   said(1, -9, { kind: 'answered', src: src('answered', 'q2'), text: 'Dismissed' });
+  said(1, -8, { kind: 'question', call: 'toolu_two', text: 'Which?\n\nAnd when?' });
+  said(1, -7, { kind: 'answered', call: 'toolu_two', text: 'Your questions have been answered: "Which?"="The red one", "And when?"="Now". You can now continue with these answers in mind.' });
   expect(page(false).map(({ answer, open, unread }) => ({ answer, open, unread }))).toEqual([
+    { answer: 'The red one\nNow', open: null, unread: false },
     { answer: 'Dismissed', open: null, unread: false },
     { answer: null, open: 'sheet', unread: true },
-    { answer: '"Which?"="This one"', open: null, unread: false },
+    { answer: 'This one', open: null, unread: false },
   ]);
 });
 

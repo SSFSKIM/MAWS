@@ -4,6 +4,7 @@
 // opened is one line that opens.
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import type { MessagesProject, ToldMessage } from '@shared/messages/model';
+import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { ageOf, fullOf, whenOf } from '../../../../src/renderer/src/task-board/words';
 import { PlainMessage } from '../../../../src/renderer/src/transcript/view/markdown/PlainMessage';
@@ -112,7 +113,7 @@ function Project({ shown, project, trouble, closedApp, now, store, navigate }: P
       {trouble !== null && <p className="m-0 flex-none border-b border-border px-4 py-1.5 text-ui-sm text-fg-muted">{W[trouble]}</p>}
       <div ref={scroller} data-messages-scroll="" className="min-h-0 flex-1 overflow-y-auto">
         {shown.messages?.length === 0 && <p className={NOTE}>{shown.filter === 'unread' ? W.allRead : W.noneHere}</p>}
-        <ol className="thread-column m-0 flex list-none flex-col p-0 pb-10">
+        <ol className="thread-column my-0 flex list-none flex-col pt-0 pb-10">
           {shown.messages?.map((message) => (
             <Message key={message.id} message={message} whole={shown.filter === 'unread' || shown.fresh.has(message.id)} closedApp={closedApp === message.id} now={now} store={store} navigate={navigate} />
           ))}
@@ -170,7 +171,7 @@ function Message({ message, whole, closedApp, now, store, navigate }: { message:
           </>
         ) : (
           <button type="button" onClick={() => setOpened(true)} className="block w-full truncate rounded-sm text-left text-fg-muted outline-accent hover:text-fg focus-visible:outline-2">
-            {previewLine(message.text, 200) ?? message.text}
+            {plainLine(previewLine(message.text, 200) ?? message.text)}
           </button>
         )}
         {message.open === 'sheet' && (

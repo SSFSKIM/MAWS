@@ -115,7 +115,7 @@ test('lists the projects with their unread counts, draws a project’s messages 
     await expect(messages).toHaveCount(5);
     await expect(page.locator('[data-unread]')).toHaveCount(0);
     await messages.filter({ hasText: 'Which timetable' }).getByRole('button').last().click();
-    await expect(page.getByText('You answered')).toBeVisible();
+    await expect(page.getByText('You answered').locator('xpath=following-sibling::p')).toHaveText('Winter, the largest');
     await shot(page, '3-all');
 
     // no app is attached to this daemon
