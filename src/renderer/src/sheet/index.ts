@@ -10,7 +10,7 @@ export { ReferenceView, type ReferenceViewProps } from './ReferenceView';
 export { SheetStubView, type SheetStubViewProps } from './SheetStubView'; // the hosted store's H7: a sheet too large to send, in the sheet's place
 export { CopyAge, type CopyAgeProps } from './CopyAge'; // KS3's line, the Task Board's too
 export { SheetMarkdown, sheetLinkAction, type SheetLinkAction, type SheetMarkdownProps } from './SheetMarkdown';
-export type { SheetHost, SheetPart, StoreSheetHost } from './host';
+export type { SheetHistory, SheetHost, SheetPart, StoreSheetHost } from './host';
 export type { SheetShown } from '@shared/sheet/store-host';
 export type { PartCopy, PressHost, Pressed, PressStanding, StoreMachine, StorePress } from '@shared/store-host/host'; // Z7's neutral part, for a store's host
 export { EMPTY_MEMORY, reconcile, type SentAct, type SheetMemory } from './memory';

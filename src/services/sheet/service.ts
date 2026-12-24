@@ -21,10 +21,12 @@ import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
+import type { SheetClosedLine, SheetClosedQuestion } from '@shared/sheet/closed';
 import { SheetBodyRequestSchema, SheetLineSchema, filesOf, isSheetSession, isVideoHash, keeperOf, type SheetBody, type SheetBodyRequest, type SheetFileRead, type SheetImageType, type SheetJudged, type SheetLine, type SheetMark, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary, type SheetVideo } from '@shared/sheet/model';
 import { lineError, summaryOf, wireModel } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
+import { readClosed, readClosedBody, readClosedQuestion } from './closed'; // the question sheet's C11
 import { DOOR_NOT_STARTED, putLines } from './door';
 import { FILE_FAILED, FILE_GONE, GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, readVideo, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
@@ -124,6 +126,12 @@ export interface SheetService {
   // the session's model carries, that model's stamp the disk's, from `videos/` of the record it was read from; `failed`
   // while the record is mid-write, `gone` otherwise
   file(session: string, video: string, offset: number, length: number): Promise<SheetFileRead>;
+  // The question sheet's C11 (./closed.ts): the session's previous questions, for this machine's surfaces alone: the
+  // closed ones as the sheet lists them (null: no record here, or none this build reads); one as it stood when it closed
+  // (null: the record names no closing of it); and a text or an image that one captured, by its hash
+  closed(session: string): Promise<SheetClosedLine[] | null>;
+  closedQuestion(session: string, id: string): Promise<SheetClosedQuestion | null>;
+  closedBody(session: string, id: string, ref: string): Promise<SheetBody>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   onChange(listener: SheetListener): () => void; // what §H's items are made from
   verified(session: string): SheetModel | null; // the model last verified, as the last announcement stood: no read, nothing located (§H's items)
@@ -656,6 +664,24 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
       return found === undefined ? FILE_GONE : readVideo(join(sheetRoot(home), session), found, offset, length);
     },
 
+    async closed(session) {
+      if (!isSheetSession(session)) return null;
+      await ready;
+      return home === null ? null : readClosed(home, storageOf(session), io);
+    },
+
+    async closedQuestion(session, id) {
+      if (!isSheetSession(session)) return null;
+      await ready;
+      return home === null ? null : readClosedQuestion(home, storageOf(session), id, io);
+    },
+
+    async closedBody(session, id, ref) {
+      if (!isSheetSession(session)) return GONE;
+      await ready;
+      return home === null ? GONE : readClosedBody(home, storageOf(session), id, ref, io);
+    },
+
     async current(session) {
       if (!isSheetSession(session)) return null;
       await ready;
@@ -750,7 +776,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService & Sheet
   };
 }
 
-type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload' | 'sheet.file';
+type SheetCommand = 'sheet.list' | 'sheet.read' | 'sheet.put' | 'sheet.body' | 'sheet.upload' | 'sheet.file' | 'sheet.closed' | 'sheet.closedQuestion' | 'sheet.closedBody';
 type Register = <N extends SheetCommand>(name: N, handler: ServiceHandler<N>) => void;
 
 /**
@@ -799,6 +825,11 @@ export function registerSheet(service: SheetService, register: Register): void {
   // C9, Track V (E4): a video's bytes are this machine's windows' alone; a remote caller, which the endpoint offers no row
   // for, is answered `gone` before anything is read, the model included
   register('sheet.file', async ({ session, video, offset, length }, context) => (context.remote ? FILE_GONE : service.file(session, video, offset, length)));
+  // C11: the previous questions are this machine's windows' alone; a remote caller, which the endpoint offers no row for,
+  // is answered none before anything is read
+  register('sheet.closed', async ({ session }, context) => ({ closed: context.remote ? null : await service.closed(session) }));
+  register('sheet.closedQuestion', async ({ session, id }, context) => ({ question: context.remote ? null : await service.closedQuestion(session, id) }));
+  register('sheet.closedBody', async ({ session, id, ref }, context) => (context.remote ? GONE : service.closedBody(session, id, ref)));
   register('sheet.upload', async ({ session, mediaType, data }, context) =>
     context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),
   );

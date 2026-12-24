@@ -25,7 +25,7 @@ import {
   type StoredReference,
   type StoredVideo,
 } from './model';
-import { codePoints, cut, hasLoneSurrogate, wellFormed } from './text';
+import { codePoints, cut, hasLoneSurrogate, printable } from './text';
 
 const KEY = /^[A-Za-z0-9._:-]{8,128}$/;
 const ID = /^q[1-9][0-9]{0,8}$/;
@@ -244,15 +244,6 @@ function bounded(outcome: StoredOutcome): SheetOutcome {
   };
   delete answer.receiptCut;
   return answer;
-}
-
-// Every string of a value, keys included, with each lone surrogate written as U+FFFD (the README's "A reader never
-// fails on a record's strings").
-function printable<T>(value: T): T {
-  if (isString(value)) return wellFormed(value) as T;
-  if (Array.isArray(value)) return value.map(printable) as T;
-  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, inner]) => [wellFormed(key), printable(inner)])) as T;
-  return value;
 }
 
 const NO_BYTES = new Uint8Array();

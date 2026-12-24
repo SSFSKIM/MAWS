@@ -14,7 +14,9 @@
 // The sheet's routes (M3, §N) pass a session on as the path gave it, decoded once: C3's service is the boundary that
 // holds it to the engine's id form. A body is asked by exactly one of `ref`, `upload`, `text` or (the question sheet's C9,
 // Track V) `video`, an upload by its name under the record's `uploads/`; anything else asks nothing, which the handler
-// answers as a body that is gone.
+// answers as a body that is gone. The question sheet's C11: a session's previous questions (`…/closed`), one of them
+// (`…/closed/<id>`) and a text or an image that one captured (`…/closed/<id>/body?ref=`), reads as the others are: another's
+// Origin refused, the credential required.
 //
 // The Task Board's routes (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §9) meet the same checks in the
 // same order: `/tasks` and anything under `/tasks/` are the shell, as `/` and `/s/` are; the board's three reads refuse
@@ -48,6 +50,9 @@ export type Route =
   | { kind: 'live' }
   | { kind: 'read'; session: string }
   | { kind: 'body'; session: string; of: PageBodyRequest | null }
+  | { kind: 'closed'; session: string }
+  | { kind: 'closedQuestion'; session: string; id: string }
+  | { kind: 'closedBody'; session: string; id: string; ref: string | null }
   | { kind: 'put'; session: string }
   | { kind: 'upload'; session: string }
   | { kind: 'boardShell' }
@@ -125,17 +130,26 @@ export function routeOf(method: string, target: string): Route | Refusal {
   return only('GET', { kind: 'file', path });
 }
 
-// `/api/sheets/<session>[/body|/put|/uploads]`, `rest` being what follows `/api/sheets/`
+// `/api/sheets/<session>[/body|/put|/uploads|/closed[/<id>[/body]]]`, `rest` being what follows `/api/sheets/`
 function sheetRouteOf(method: string, rest: string, target: string): Route | Refusal {
   const [segment, tail, ...beyond] = rest.split('/');
-  if (segment === undefined || segment === '' || beyond.length > 0) return refusal(404);
+  if (segment === undefined || segment === '' || (beyond.length > 0 && tail !== 'closed')) return refusal(404);
   let session: string;
+  let id: string | undefined;
   try {
     session = decodeURIComponent(segment);
+    id = beyond[0] === undefined ? undefined : decodeURIComponent(beyond[0]);
   } catch {
     return refusal(404); // a malformed escape names nothing
   }
   const only = (allowed: string, route: Route): Route | Refusal => (method === allowed ? route : refusal(405));
+  if (tail === 'closed') {
+    if (id === undefined) return only('GET', { kind: 'closed', session });
+    if (beyond.length === 1) return only('GET', { kind: 'closedQuestion', session, id });
+    if (beyond.length > 2 || beyond[1] !== 'body') return refusal(404);
+    const of = bodyOf(target);
+    return only('GET', { kind: 'closedBody', session, id, ref: of !== null && 'ref' in of ? of.ref : null });
+  }
   if (tail === undefined) return only('GET', { kind: 'read', session });
   if (tail === 'body') return only('GET', { kind: 'body', session, of: bodyOf(target) });
   if (tail === 'put') return only('POST', { kind: 'put', session });
@@ -188,8 +202,8 @@ export function frameRouteOf(method: string, target: string): Route | Refusal {
 }
 
 const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'boardAct', 'boardStage', 'frameMint']);
-const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'board', 'boardClosed', 'boardTask', 'boardFile', 'boardLinked']); // a browser sends none on a same-origin GET
-const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardLinked', 'frameMint']);
+const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'closed', 'closedQuestion', 'closedBody', 'board', 'boardClosed', 'boardTask', 'boardFile', 'boardLinked']); // a browser sends none on a same-origin GET
+const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'closed', 'closedQuestion', 'closedBody', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardLinked', 'frameMint']);
 
 export function admit(asked: Asked, port: number): Admitted | Refusal {
   if (asked.rawHeaders.length / 2 > HEADERS_MAX) return refusal(431);

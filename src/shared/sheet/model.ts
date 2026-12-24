@@ -133,7 +133,7 @@ const plainObject = (value: unknown): value is Record<string, unknown> => {
   return prototype === Object.prototype || prototype === null;
 };
 const videos = { videos: z.array(z.custom<Record<string, unknown>>(plainObject, { message: 'A video entry is an object.' })).optional() };
-const StoredQuestionSchema = z.looseObject({ ...question, references: z.array(StoredReferenceSchema), ...videos });
+export const StoredQuestionSchema = z.looseObject({ ...question, references: z.array(StoredReferenceSchema), ...videos });
 
 /** A queued answer that stands on an open question: the first such line of the inbox's tail. */
 export const SheetQueuedSchema = z.looseObject({

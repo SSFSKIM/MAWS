@@ -18,7 +18,7 @@ import type { RemoteSheetBody } from '@shared/sheet/view';
 import { AttachedFile } from '../attached-files';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
-import { attachedOf, useSheetFiles } from './files';
+import { attachedOf, useFilePart, useSheetFiles } from './files';
 import type { SheetHost } from './host';
 import { Chevron, OpenIcon } from './icons';
 import { VideoFrame } from './VideoFrame';
@@ -69,6 +69,7 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
   const body = loaded?.sha256 === reference.sha256 ? loaded.body : null; // a body is its capture's alone
   const [asked, setAsked] = useState<string | null>(null); // the capture whose body was asked for, by its hash
   const { generation, idOf } = useSheetFiles();
+  const read = useFilePart(reference, fileHost);
   const video = reference.kind === 'video';
   // the part draws a video always, and a picture where the surface reads files; null: the row's body is `body`'s
   const part = video ? reference.mediaType : fileHost === null ? null : placedKindOf(reference);
@@ -91,7 +92,7 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
     onOpenChange?.(!open);
   };
   const range = reference.kind === 'video' ? null : rangeOf(reference);
-  const file = part === null ? null : <AttachedFile key={generation} file={attachedOf(reference, part, idOf(reference.sha256))} host={fileHost} as="placed" {...(!video && { alt: reference.path })} words={SHEET_WORDS.files} />;
+  const file = part === null ? null : <AttachedFile key={generation} file={attachedOf(reference, part, idOf(reference.sha256))} host={read.host} as="placed" {...(!video && { alt: reference.path })} words={read.words} />;
   const startLine = reference.kind === 'text' ? reference.startLine : null;
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-sheet-reference={reference.sha256}>
@@ -119,7 +120,7 @@ export function ReferenceView({ session, reference, host, fileHost = null, open:
       {open &&
         (part !== null ? (
           <div className="pl-[18px]" data-reference-body={video ? 'video' : 'image'}>
-            {video && fileHost !== null ? (
+            {video && read.host !== null ? (
               <VideoFrame>{file}</VideoFrame>
             ) : (
               file

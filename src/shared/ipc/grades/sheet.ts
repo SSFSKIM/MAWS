@@ -14,6 +14,10 @@ export const grades = {
   // C9, Track V (E4): a video's bytes, for a window of this machine alone: by effect with a `no-rule` row, which no
   // remote caller passes, and offered by no row of the endpoint
   'sheet.file': { floor: 'view', byEffect: true },
+  // C11: a session's previous questions, for a window of this machine alone, as a video's bytes are
+  'sheet.closed': { floor: 'view', byEffect: true },
+  'sheet.closedQuestion': { floor: 'view', byEffect: true },
+  'sheet.closedBody': { floor: 'view', byEffect: true },
   // C6.1 (N6): by effect with a rule, not plainly `view`, so the app's link sends neither until C6.2's adapter asks the
   // capability first
   'sheet.view': { floor: 'view', byEffect: true },

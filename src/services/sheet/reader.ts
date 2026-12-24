@@ -316,6 +316,18 @@ export async function keptOnDisk(record: string, io: RecordIo = recordIo): Promi
 }
 
 /**
+ * A record's state alone, by the reader's own read of one, for what a model leaves out (the question sheet's C11: its
+ * closed questions, ./closed.ts): null where the session has no record here, or none this build reads.
+ */
+export async function stateOf(home: string, session: string, io: RecordIo): Promise<SheetState | null> {
+  if (!isSheetSession(session)) return null;
+  const record = join(sheetRoot(home), session);
+  if ((await io.entry(record).catch(() => null)) !== 'directory') return null;
+  const read = await readState(io, join(record, 'state.json'), session);
+  return read !== null && 'state' in read ? read.state : null;
+}
+
+/**
  * A record's model, read as one snapshot (the set's README, "A reader's snapshot"; C10's J16): the record's identity,
  * `state.json`, the inbox from its offset and its size, the press file from its cursor, the inbox's size again,
  * `state.json` again and the identity again, over while the identity, `seq` or the inbox's size moved, at most four
