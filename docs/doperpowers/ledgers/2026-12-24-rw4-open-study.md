@@ -83,7 +83,7 @@ The transcript's own reducer was given the last 128 KB of a launch, plus the ori
 
 ## Connecting
 
-What RW4's own clauses find in the code today. The launch order, the discarded pause, the record's retry and the history wait were checked line by line; the rest is one read-only pass. Nothing here was run.
+What RW4's own clauses find in the code today. The launch order, the discarded pause, the record's retry and the history wait were checked line by line; the rest is one read-only pass. Only the discarded pause was reproduced; the rest was not run.
 
 | Clause | Today |
 |---|---|
@@ -94,7 +94,7 @@ What RW4's own clauses find in the code today. The launch order, the discarded p
 | Replacement | Session streams resume from their cursors. A relay-to-direct switch closes the old channel at once, so file and terminal byte streams end. |
 | Failure words | "Offline" covers a sleeping host, a stalled route, refused hub credentials, an incompatible version and a device revoked while away. |
 | A hanging host | Does not hold up another, by reading. No test with two hosts was found. |
-| Whether a view is current | No one place says it. When the host ends a terminal session's subscription while the link is up, main says `paused` and the page drops it for the main transcript (`src/renderer/src/lane-a/watches.ts`), so the tab looks live while main retries, up to 30 s apart. |
+| Whether a view is current | No one place says it. When the host ends a terminal session's subscription while the link is up, main says `paused` and the page drops it for the main transcript (`src/renderer/src/lane-a/watches.ts`), so the tab looks live while main retries, up to 30 s apart. Reproduced in a test over a scripted link; the fix is on branch `rw4-stale-terminal`, held until the baseline is taken. |
 | Bulk against urgent traffic | Streams share a window in turns. Call results, such as history pages of up to 4 MB, and uploads do not. RW7 owns this. |
 
 Also: a visible session's history waits until every app session open on that machine has answered, or 2 s.

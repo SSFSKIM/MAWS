@@ -20,7 +20,7 @@ Launch and any loss use the lanes the wake uses: the cached, verified addresses 
 
 Retries belong to this owner. A link coming up retries everything that was waiting, at once, with the visible view first. A host that ends one subscription moves that view to last known straight away. A slow background tab holds up nobody.
 
-*Weighed:* fixing the pause, the timers and the history wait one by one. Each is small, and the pause may go first as a plain bug fix. But all three come from each consumer keeping its own idea of the connection, and the next consumer would add a fourth.
+*Weighed:* fixing the pause, the timers and the history wait one by one. Each is small, and the pause already has its own fix. But all three come from each consumer keeping its own idea of the connection, and the next consumer would add a fourth.
 
 ### Reasons a person can act on
 
