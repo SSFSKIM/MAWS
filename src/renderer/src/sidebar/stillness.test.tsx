@@ -208,3 +208,14 @@ it('opens another machine’s session through its lane, whether this window hold
   fireEvent.click(within(list('working')).getByRole('treeitem', { name: 'apple' }));
   expect(useLayout.getState().main).not.toBe(before);
 });
+
+it('a project opened under the pointer lists a session that started elsewhere meanwhile', () => {
+  start([]);
+  act(() => openInSidebar(null));
+  fireEvent.pointerOver(row('orchard'));
+  started('plum');
+  fireEvent.click(within(row('orchard')).getByText('orchard'));
+  expect(row('plum')).toBeDefined();
+  started('fig');
+  expect(screen.queryByRole('treeitem', { name: 'fig' }), 'a list on screen holds still').toBeNull();
+});

@@ -214,7 +214,7 @@ function SidebarBody() {
   const over = pointerWithin || menuTarget !== null || snoozing;
   const holding = over || focusWithin;
   const focusedSession = focusWithin && focused?.startsWith('s:') === true ? (focused.slice(2) as AppSessionId) : null;
-  const { arranged: held, unlisted } = useHeldPlaces(places, holding, { pointer: over, focused: focusedSession, own: spawned });
+  const { arranged: held, unlisted } = useHeldPlaces(places, holding, `${left.view} ${left.project ?? ''}`, { pointer: over, focused: focusedSession, own: spawned });
   const leading = useHeldSet(spawned, holding); // the first turn's end moves no row by itself either
   const { arranged, staying, stay, release } = useStay(held);
   // A row that stays is left when the keyboard goes to anything that is not its own menu or a dialog over the window. A
