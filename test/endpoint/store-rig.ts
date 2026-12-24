@@ -156,17 +156,25 @@ export function daemon(dir: string, hub: StoreHub, kinds: StoreKind[], options: 
       await until(() => holds.size === 0, what);
     },
     stop: () => engine.stop(),
+    /**
+     * Stopped, and the passes it left going ended: what a suite whose passes run a scripted door waits for before its
+     * scratch is removed. `stop` waits for no pass (a kill leaves one going), and a pass's door is a process of its own,
+     * which logs its run under the scratch.
+     */
+    async over(): Promise<void> {
+      await engine.stop();
+      await until(() => holds.size === 0, 'end of the passes the stopped daemon left going');
+    },
   };
 }
 
 /**
- * A scratch directory, removed by `cleanup`. The removal is retried: a daemon's pass can still be writing under it (the
- * answered file lands after the hub took the answers a test awaits, and a killed daemon's pass is left going on purpose),
- * and a file it adds mid-removal fails the rmdir with ENOTEMPTY (hosted Linux unit, 2026-12-07). A write after the
- * removal is refused and logged by the pass, as a full disk's would be.
+ * A scratch directory, removed by `cleanup`. Nothing else may still write under it: a file a process adds mid-removal
+ * fails the rmdir with ENOTEMPTY, and `maxRetries` does not help, since node retries the rmdir alone and never the file
+ * (`daemon`'s `over` waits for a door's run).
  */
 export function scratch(cleanups: Array<() => void>, prefix = 'maws-store-'): string {
   const dir = fs.mkdtempSync(join(tmpdir(), prefix));
-  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+  cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
