@@ -1,7 +1,7 @@
 import type { BrowserActivity } from '@shared/browser/activity'; // E13
 import { describe, expect, it } from 'vitest';
 import type { CellId, TurnOutcome } from './rows';
-import { askStateWhy, browserActivityLine, dividerCopy, turnSummaryCopy } from './copy';
+import { askStateWhy, browserActivityLine, dividerCopy, dividerHead, lineCountsCopy, turnSummaryCopy } from './copy';
 
 const cell = (id: string) => id as CellId;
 const line = (input: Partial<Parameters<typeof dividerCopy>[0]> & Pick<Parameters<typeof dividerCopy>[0], 'state' | 'durationMs'>) =>
@@ -11,7 +11,6 @@ const failure = (words: string) => ({ cell: cell(words), words, reason: null });
 const NO_SAFEGUARD = { reviewed: 0, flagged: 0, notEvaluated: 0 };
 
 describe('divider and summary copy', () => {
-
   // The word cut (T1, ruled; the architect's narrowing): no finished turn says it worked; a person's reads its duration
   // alone, the engine's and a peer's say who opened it (`Continued · 5s`, `Peer session · 5s`), and You stopped, Ended
   // for your message and Failed keep their words

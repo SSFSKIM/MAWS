@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { record } from '../../../test/support/builders';
+import { SessionRecordSchema, type SessionRecord } from '../graph/session';
+import { decodeJsonLine, encodeJsonLine } from '../host/json-bytes';
+import { readTolerant } from '../ipc/tolerant';
 import { foundGone, goneFolder, managedWorktree, runFolder, workingBranch, workingFolder, workingWorktree } from './working-folder';
 
 // UX wave U8a (UC-4, first landing): the folder the record names. U8c-2 (§D) keeps every answer for a record that

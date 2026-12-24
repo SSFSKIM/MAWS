@@ -23,8 +23,8 @@ import type { AppSessionId } from '@shared/graph/ids'; // P4-B3
 import { closeScene, launchScene, scratchProject, show, type Scene } from './support/maws-tools'; // P4-B3: the split's float
 import { seedTranscript, transcript } from './support/side-replay'; // P4-B3
 import {
-  cardFold, cardHeading, cardsLine, cardsOver, cardTitles, closeSideTab, hideSurface, mainTabs, moveSideTab, openSurface, sessionCard, sessionCards, showSessionCards,
-  sideColumn, sideGroup, sideTab, sideTabNames, surface, surfaceRow, unfoldSessionCard, type CardName,
+  cardHeading, cardsLine, cardsOver, cardTitles, mainTabs, openSurface, sessionCard, sessionCards, sideColumn, sideGroup, sideTab, surface, surfaceRow,
+  unfoldSessionCard, type CardName,
 } from './support/shell';
 
 const DIR_A = '/tmp/maws-harness/a'; // session A's directory in the harness scenario
@@ -163,10 +163,6 @@ class PanelPage {
   // UX2: push state lives inside Environment; Sources is embedded in Context rather than a separate panel section, and
   // drawn only while there is a source.
   section = (name: CardName | 'Sources') => (name === 'Sources' ? this.summary.locator('[aria-label="Sources"]') : sessionCard(this.page, name));
-  // A quiet card's toggle, whose `aria-expanded` is its fold (`cards.open`).
-  fold = (name: 'Environment' | 'Context') => cardFold(this.section(name));
-  // The cards of the column by their titles, top to bottom.
-  cards = (): Promise<string[]> => cardTitles(this.summary);
   // The window's own size, for a scene about what there is room for.
   async size(width: number, height: number): Promise<void> {
     await this.maws.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows().find((window) => !window.isDestroyed())!.setContentSize(w, h), [width, height] as const);

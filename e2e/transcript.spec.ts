@@ -1373,6 +1373,19 @@ async function mounted(page: Page, row: Locator) {
   await row.scrollIntoViewIfNeeded();
   await settle(page, 200);
 }
+// What a token computes to on this page (a colour or a font), read through a probe element.
+const tokenValue = (page: Page, property: 'color' | 'fontFamily', value: string) =>
+  page.evaluate(
+    ([name, token]) => {
+      const probe = document.createElement('span');
+      probe.style[name as 'color'] = token;
+      document.querySelector('.transcript')!.append(probe);
+      const read = getComputedStyle(probe)[name as 'color'];
+      probe.remove();
+      return read;
+    },
+    [property, value] as const,
+  );
 const TRANSPARENT = 'rgba(0, 0, 0, 0)';
 
 // The words of the column-blocks fixture's fences (test/fixtures/transcript/events/column-blocks.events.jsonl)

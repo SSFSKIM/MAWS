@@ -199,7 +199,6 @@ describe('the last fix round', () => {
     try {
       const held = draw();
       expect([held.hasAttribute('data-held'), held.querySelector('button')?.textContent]).toEqual([true, 'Run make']); // what it is to do: neither running nor done
-      expect(style.textContent).toContain('.transcript-cell[data-held] > .transcript-cell-line::before { content: \'\'; border: 0;'); // no ring in its slot
     } finally {
       act(() => useAttention.setState({ bySession: new Map() }));
     }

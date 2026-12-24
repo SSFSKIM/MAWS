@@ -45,8 +45,6 @@ function inbound(text = 'the index is stale') {
   b.emit('peer.message', { messageUuid: uuid('p1'), from: 'uds:/tmp/socks/docs.sock', fromSession: null, fromName: 'docs', fromMode: null, fromPlugin: null, hopChain: [], text, midTurn: false, lineage: 'peer', replyable: true });
   return b;
 }
-// A message's line: whom it is from, and its words (Tool rows, binding 4)
-const message = (container: HTMLElement) => [container.querySelector('.transcript-peer-who')?.textContent, container.querySelector('.transcript-peer-body')?.textContent];
 const line = (container: HTMLElement) => container.querySelector('.transcript-line-text')?.textContent;
 // The native drawing is concealed (inert, out of the accessibility tree) when a mod's drawing replaces it.
 const concealed = (container: HTMLElement, selector: string) => container.querySelector(selector)?.closest('[inert]') !== null;

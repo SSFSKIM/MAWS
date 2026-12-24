@@ -2,13 +2,8 @@
 // calls are run-row.test.tsx's, quiet-line.test.tsx's and rows.test.tsx's.
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadJournal, loadSyntheticJournal } from '../../../../../../test/support/fixtures';
-import { useTranscriptStore } from '../../../stores/transcript';
-import { journalToEvents } from '../../dev/journal';
-import type { Row, TurnId } from '../../model/rows';
-import { BASH_RESULT, builder, parent, task, tool, uuid } from '../../model/test-events';
+import { builder, parent, task, tool, uuid } from '../../model/test-events';
 import { NO_ACTIONS } from '../context';
-import { runOfOne } from '../../model/groups';
 import { renderRow, rowOf, storeWith } from './test-support';
 
 afterEach(cleanup);

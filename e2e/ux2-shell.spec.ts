@@ -12,7 +12,7 @@ import { menu } from './support/menu';
 import { goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
 import { expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
 import { sidebarRow } from './support/sidebar';
-import { activeMainTab, backToTabs, cardFold, cardHeading, cardsLine, cardTitles, hideSurface, hideSurfaces, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, pageTitle, sessionCard, sessionCards, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
+import { activeMainTab, backToTabs, cardFold, cardHeading, cardsLine, cardTitles, hideSurface, hideSurfaces, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, sessionCard, sessionCards, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
 import { formatChord } from '../src/shared/keymap/chord'; // UX wave U6b-5a
 import { pointerOffToasts, zoomAct, zoomItemEnabled, zoomLineOf, zoomLines, zoomOfPage, zoomTo, type ZoomItem } from './support/zoom'; // UX wave U6b-5b
 

@@ -3,7 +3,7 @@
 // draws them. What a run's one line reads is run-line.test.ts's. Invented content.
 import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import { captionParts, stepsOfCells, turnOrder, type CaptionPart, type CaptionStep } from './caption';
+import { captionParts, stepsOfCells, type CaptionPart, type CaptionStep } from './caption';
 import { rowsOf, withAllExpanded } from './derive';
 import { applyEvents, createState } from './reduce';
 import type { Row } from './rows';
@@ -167,7 +167,6 @@ describe('the parts, by hand', () => {
     ]).map(({ text, calls, count }) => [text, calls, count])).toEqual([['updated todos', 2, 2], ['read 2 files', 3, 2]]);
     expect(captionParts([])).toEqual([]);
   });
-
 });
 
 describe('a turn’s line (acceptance 7, decisions 8 and 9)', () => {

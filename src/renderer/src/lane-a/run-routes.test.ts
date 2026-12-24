@@ -26,7 +26,6 @@ import { dividerCopy, lineCountsCopy, thinkingLabel } from '../transcript/model/
 import { captionParts, stepsOfCells } from '../transcript/model/caption';
 import { presentationOf, stoppedMember } from '../transcript/model/classify';
 import { collectCells, runSegments } from '../transcript/model/groups';
-import { doing, past } from '../transcript/model/inflect';
 import { textOf as wordsOf, wordsOfCall } from '../transcript/model/told';
 
 const SESSION = '0f0e0d0c-0000-4000-8000-00000000c0de';
@@ -146,7 +145,7 @@ describe('a stopped member of its run is the same row in the same run by every r
     const live = reading(routes.live, cut.id);
     expect(live.call).toEqual({ status: 'stopped', label: 'Stopped: `pnpm clean`' });
     expect(live.run?.calls).toEqual([done.id, cut.id]);
-    expect(live.run?.caption).toBe('Ran 2 commands (1 stopped)');
+    expect(live.run?.caption).toBe('Ran ls build, stopped: pnpm clean');
     expect(reading(routes.file, cut.id), 'the file').toEqual(live);
     expect(reading(routes.link, cut.id), 'the file’s rows').toEqual(live);
   });

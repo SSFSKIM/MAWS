@@ -15,7 +15,7 @@ import { useSessions } from '../../../stores/sessions';
 import { rowsOf, withAllExpanded } from '../../model/derive';
 import { applyEvents, createState } from '../../model/reduce';
 import type { Row } from '../../model/rows';
-import { builder, uuid } from '../../model/test-events';
+import { builder, task, tool, uuid } from '../../model/test-events';
 import { Disclosures, type PeerReply, type PeerReplies, type TranscriptActions } from '../context';
 import { renderRow, spyActions } from './test-support';
 import { accessibleDescription } from '../../../test-support/accessible-text'; // ticket 815

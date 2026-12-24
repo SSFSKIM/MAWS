@@ -6,7 +6,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { at, OTHER_MACHINE } from '../../../../test/support/machine';
+import { at } from '../../../../test/support/machine';
 import { applyLaneAState, laneAContextOf, resetLaneAStore, useLaneA } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { laneAState } from './test-support/lane-a-state';
