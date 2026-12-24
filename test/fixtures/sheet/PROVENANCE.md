@@ -1,16 +1,15 @@
 # The question sheet's published set, pinned
 
 `set/` is doperpowers' `sminos/types/sheet/`, the published set of the question sheet (contracts X1, X2, X3, X4 and X7
-of `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`), copied whole and byte for byte from the head
-of doperpowers branch `sheet-silent-dismissal` (version 8: a dismissal is silent, and pends nothing), until that branch
-merges and the row below names its merge commit. The gate's runners have no sminos to read it from. Its own `README.md` says what each file is. MAWS's reader (`src/shared/sheet/read.ts`, `src/services/sheet/reader.ts`) and the parsers of a stored call
+of `docs/doperpowers/specs/2026-11-23-question-sheet-design.md`), copied whole and byte for byte from doperpowers
+`main` (version 8: a dismissal is silent, and pends nothing). The gate's runners have no sminos to read it from. Its own `README.md` says what each file is. MAWS's reader (`src/shared/sheet/read.ts`, `src/services/sheet/reader.ts`) and the parsers of a stored call
 and of a delivery are held to it by tests that walk its directories (`src/shared/sheet/*.test.ts`,
 `src/services/sheet/reader.test.ts`); `src/shared/sheet/pin.test.ts` recomputes its digest and fails if one byte of
 it moves.
 
 | Set | doperpowers commit | sminos | set version | digest |
 |---|---|---|---|---|
-| `set/` | `2fcbf4b776a901650b1c8e649fa2944f76621981` (the head of branch `sheet-silent-dismissal`) | 1.140.0 | 8 | `237e0eec8af820c2a100c9d78d61a6939b80839258072f4c8febd340b38104a1` |
+| `set/` | `4a3dc69de95c5fe1d8880ab32c08d4bbdea4a401` | 1.140.0 | 8 | `237e0eec8af820c2a100c9d78d61a6939b80839258072f4c8febd340b38104a1` |
 
 The digest is `MANIFEST.json`'s: the SHA-256 of the lines `<sha256>  <path>\n` of every file of the set but
 `MANIFEST.json`, sorted by path.
