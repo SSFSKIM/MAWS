@@ -71,7 +71,7 @@ async function machine() {
     });
     const d = daemon(stateDir, hub, [kind.kind]);
     const stop = async () => d.stop();
-    cleanups.push(stop);
+    cleanups.push(() => d.over());
     return { d, kind, stop };
   };
   return { stateDir, home, hub, records, source, owners, hubReads, start };

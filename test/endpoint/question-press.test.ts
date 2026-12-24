@@ -142,7 +142,7 @@ async function world() {
     });
     const d = daemon(stateDir, hub, [kind.kind], { check, now, readOnly, ...options.daemon });
     const stop = async () => d.stop();
-    cleanups.push(stop);
+    cleanups.push(() => d.over());
     if (options.connect !== false) {
       records.link();
       d.connect();
