@@ -7,8 +7,8 @@ import { MessageUuidSchema } from '../graph/ids';
 // The whole summary comes with that reading, so a mended rule of another of its fields (4: the first prompt) raises it too.
 // 5: an answer the turn went on from is no word to the person, a turn that ended is timed by its last answer, dismissing
 // a sheet's questions answers none of them, and a program's session is known as one at any age.
-// 6: each word to the person is told, not the newest alone (`words`).
-export const PERSON_FACTS_VERSION = 6;
+// 7: each word to the person is told, not the newest alone (`words`). (6 is the redesign's, which was written beside it.)
+export const PERSON_FACTS_VERSION = 7;
 const MomentSchema = z.strictObject({ uuid: MessageUuidSchema, at: z.string() });
 export const PersonFactsSchema = z.strictObject({
   v: z.number().int(),
