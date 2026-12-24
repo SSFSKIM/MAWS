@@ -6,7 +6,7 @@ import type { PressStanding, StorePress } from '@shared/store-host/host';
 import { commentLine, deferLine, dismissLine, doneLine, reopenLine, seenLine, undeferLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardOutcome } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
-import { appliedInCopy, drawnPress, notAppliedWhy, standingWords } from './press-words';
+import { appliedInCopy, drawnPress, notAppliedWhy, standingWords, type ShownTask } from './press-words';
 
 const KEY = '00000000-0000-4000-8000-000000000001';
 const at = '2026-12-06T10:00:00.000Z';
@@ -18,6 +18,29 @@ describe('drawnPress', () => {
   it('draws an open press with its line, waiting or handed', () => {
     expect(drawnPress(press({ state: 'waiting' }), 'studio', undefined, null)).toEqual({ is: 'open', key: 'press-1', line: done, standing: 'waiting' });
     expect(drawnPress(press({ state: 'handed' }), 'studio', undefined, null)).toEqual({ is: 'open', key: 'press-1', line: done, standing: 'handed' });
+  });
+
+  it('draws no open press whose doing the copy already shows: one card never says it was done and that it is on its way (H8)', () => {
+    const none = { state: 'done' as const, revision: 3, outcomes: [] };
+    const closed = { how: 'done' as const, seq: 5, at, text: 'paid it' };
+    for (const state of ['waiting', 'handed'] as const) {
+      const open = press({ state });
+      const draws = (shown: ShownTask) => drawnPress(open, 'studio', undefined, shown) !== null;
+      // by the time it was pressed, on whatever the act made
+      expect(draws({ ...none, outcomes: [{ press: { at } } as BoardOutcome] })).toBe(false);
+      expect(draws({ ...none, closed: { ...closed, press: { at } } })).toBe(false);
+      expect(draws({ ...none, state: 'open', outcomes: [{ press: { at: '2026-12-06T09:00:00.000Z' } } as BoardOutcome] })).toBe(true);
+      // from a board that keeps no such time: the person's own closing, of its kind and words, at its revision
+      expect(draws({ ...none, closed })).toBe(false);
+      expect(draws({ ...none, revision: 4, closed })).toBe(true);
+      expect(draws({ ...none, closed: { ...closed, text: 'other words' } })).toBe(true);
+      expect(draws({ ...none, closed: { ...closed, how: 'declined' } })).toBe(true);
+      expect(draws({ ...none, closed: { ...closed, dismissed: true } })).toBe(true);
+      expect(draws({ ...none, closed: { ...closed, by: { thread: null, session: KEY, alias: null, project: null } } })).toBe(true);
+      expect(draws({ ...none, closed: { ...closed, press: { at: '2026-12-06T09:00:00.000Z' } } }), 'closed by another press').toBe(true);
+    }
+    const comment = press({ state: 'handed' }, [commentLine({ key: KEY, task: 't7', text: 'paid it', wake: null })]);
+    expect(drawnPress(comment, 'studio', undefined, { ...none, closed })).not.toBeNull();
   });
 
   it('draws a press of unknown arrival with its line', () => {

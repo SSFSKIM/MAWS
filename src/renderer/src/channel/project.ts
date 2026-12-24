@@ -38,7 +38,7 @@
 // there can be answered now). `heldSheets` is what the section keeps beside it: a session's sheet with nothing of it
 // waiting, while a Send of it is still in the air or an act's note waits (the composite's writer, 2026-11-27).
 import type { AttentionItem } from '@shared/graph/attention';
-import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord } from '@shared/ipc/schema';
 import type { ChannelEvent, ChannelHost, ChannelMachine, ChannelRecipients, ChannelSession, ChannelWord, OrgMember } from '@shared/ipc/schema/org';
@@ -273,12 +273,15 @@ export function inProject(input: ProjectSessions): (appSessionId: AppSessionId) 
   };
 }
 
-export function waitingFor(input: ProjectSessions & { bySession: ReadonlyMap<AppSessionId, AttentionItem[]>; greyed: ReadonlySet<AppSessionId> }): AttentionItem[] {
+/** The sessions greyed, and (the hosted store's H8) of their items those that can be answered through the hub all the same. */
+type Greyed = { greyed: ReadonlySet<AppSessionId>; answerable?: ReadonlySet<AttentionId> };
+
+export function waitingFor(input: ProjectSessions & { bySession: ReadonlyMap<AppSessionId, AttentionItem[]> } & Greyed): AttentionItem[] {
   const holds = inProject(input);
   const out: AttentionItem[] = [];
   for (const [appSessionId, items] of input.bySession) {
-    if (input.greyed.has(appSessionId) || !holds(appSessionId)) continue;
-    out.push(...waitingRequests(items));
+    if (!holds(appSessionId)) continue;
+    out.push(...waitingRequests(items).filter((item) => !input.greyed.has(appSessionId) || input.answerable?.has(item.id) === true));
   }
   return out.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
 }

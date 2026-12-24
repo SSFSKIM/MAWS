@@ -16,7 +16,7 @@ import { project, record, status } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { BUTTON_LIKE_INPUTS, connectKeys } from '../keymap/dispatcher';
 import { bindingsOf } from '../keymap/useKeyChord';
-import { selectPendingOf, useAttention } from '../stores/attention';
+import { ANSWER_CONFIRM_MS, selectPendingOf, useAttention } from '../stores/attention';
 import { resetComposerStore, useComposerStore } from '../stores/composer';
 import { useNotices } from '../stores/notices';
 import { useSettings } from '../stores/settings';
@@ -1594,7 +1594,7 @@ describe("a plan's next mode", () => {
     inPlan(REMOTE, 'acceptEdits', OTHER_MACHINE);
     render(
       <Pane>
-        <Card event={plan} placement="card" item={itemFor(plan, REMOTE)} />
+        <Card event={{ ...plan, id: 'app-remote:L1:9:0' as RequestEvent['id'] }} placement="card" item={itemFor(plan, REMOTE)} />
       </Pane>,
     );
     expect(caret()).toBeNull();
@@ -1703,5 +1703,182 @@ describe('the word cut: the card’s words', () => {
     expect(run.querySelector('[aria-hidden="true"]')!.textContent).toBe(' *');
     expect(run.querySelector('.sr-only')!.textContent).toBe(' (required)');
     expect(run.textContent).toBe(`${words} * (required)`);
+  });
+});
+
+// RW1 delayed approval: on a lane B session another machine runs, the answer names the exact `*.requested` event the
+// person was shown (`presentedEventId`), so main can refuse it on a replacement that reuses the request id and the input.
+// A Retry keeps the event its answer was given on, whatever the card shows since; a card with no usable event sends
+// nothing. A session on this Mac sends today's answer.
+describe('a remote answer names the request it was given on', () => {
+  const REMOTE = addressOf(OTHER_MACHINE, 'app-remote' as AppSessionId);
+  const shown = { ...unflaggedRead, id: 'app-remote:L1:7:0' as RequestEvent['id'] } as RequestEvent;
+  const replacement = { ...unflaggedRead, id: 'app-remote:L2:3:0' as RequestEvent['id'] } as RequestEvent;
+  const presented = () => fake.invoked('session.answer').map((input) => (input as { presentedEventId?: unknown }).presentedEventId);
+  const draw = (event: RequestEvent, item: AttentionItem) => (
+    <Pane>
+      <Card event={event} placement="card" item={item} />
+    </Pane>
+  );
+  beforeEach(() => {
+    resetRemoteLaneBStore();
+    applyRemoteSession(remoteSessionState(REMOTE));
+  });
+
+  it('sends the shown event’s id with the answer', async () => {
+    render(draw(shown, itemFor(shown, REMOTE)));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    await sentAsItWas('Allow once');
+    expect(presented()).toEqual(['app-remote:L1:7:0']);
+    expect(answers()).toEqual([{ kind: 'permission', decision: 'allow', scope: 'once' }]);
+  });
+
+  it('a Retry sends the event it was given on, never the replacement the card shows since; a new answer names the replacement', async () => {
+    outcome = 'write_failed';
+    const item = itemFor(shown, REMOTE);
+    const view = render(draw(shown, item));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    expect(await screen.findByText("Couldn't deliver the answer")).toBeTruthy();
+    view.rerender(draw(replacement, { ...item })); // the same request id, the same input, a new event
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(fake.invoked('session.answer')).toHaveLength(2));
+    expect(await screen.findByText("Couldn't deliver the answer")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    await waitFor(() => expect(fake.invoked('session.answer')).toHaveLength(3));
+    expect(presented()).toEqual(['app-remote:L1:7:0', 'app-remote:L1:7:0', 'app-remote:L2:3:0']);
+  });
+
+  it('sends nothing when the card’s event is not one main can bind, and says it could not deliver', async () => {
+    const backfilled = { ...unflaggedRead, id: 'evt-backfill' as RequestEvent['id'] } as RequestEvent; // no launch, seq or place
+    render(draw(backfilled, itemFor(backfilled, REMOTE)));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    expect(await screen.findByText("Couldn't deliver the answer")).toBeTruthy();
+    expect(fake.invoked('session.answer')).toEqual([]);
+  });
+
+  // RW1 review: the card reads its request from the store (`attention.request`), keyed by an id the replacement reuses
+  describe('under an id a replacement reuses', () => {
+    const feed = (...items: AttentionItem[]) => act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items, greyed: false }));
+    const read = (event: RequestEvent) =>
+      act(async () => {
+        await fake.reply('attention.request', { event });
+      });
+    const fetched = (item: AttentionItem) => (
+      <Pane>
+        <article tabIndex={0} aria-label="article">
+          <RequestCard item={item} request={null} placement="card" paneIndex={0} />
+        </article>
+      </Pane>
+    );
+    const later = (item: AttentionItem): AttentionItem => ({ ...item, createdAt: '2026-12-21T09:05:00.000Z', stateChangedAt: '2026-12-21T09:05:00.000Z' });
+    const allowOnce = () => screen.getByRole('button', { name: 'Allow once' }) as HTMLButtonElement;
+
+    it('the replacement draws and answers its own event, with no Retry of the old answer left on it', async () => {
+      outcome = 'write_failed';
+      const item = itemFor(shown, REMOTE);
+      feed(item);
+      const view = render(fetched(item));
+      await read(shown);
+      fireEvent.click(allowOnce());
+      expect(await screen.findByText("Couldn't deliver the answer")).toBeTruthy();
+      const next = later(item);
+      feed(next); // the same id, request id and input; never said empty
+      view.rerender(fetched(next));
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      await read(replacement);
+      expect(fake.invoked('attention.request')).toHaveLength(2);
+      outcome = 'delivered';
+      fireEvent.click(allowOnce());
+      await sentAsItWas('Allow once');
+      expect(presented()).toEqual(['app-remote:L1:7:0', 'app-remote:L2:3:0']);
+    });
+
+    it('an answer main could not confirm: said so, no Retry, nothing sent again; the new prompt stands and is answered', async () => {
+      fake = fakeClient({ 'session.events': () => ({ events: [], lastSeq: 0, complete: true }) });
+      window.maws = fake.client as unknown as PreloadBridge;
+      const item = itemFor(shown, REMOTE);
+      feed(item);
+      const view = render(fetched(item));
+      await read(shown);
+      fireEvent.click(allowOnce());
+      await act(() => fake.fail('session.answer', 'Not confirmed: the link dropped before the host said', 'host_unavailable', { refusal: 'answer-unconfirmed' }));
+      expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm the answer');
+      expect(screen.getByRole('alert').textContent).toContain('Check the session before you answer again');
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(allowOnce().disabled).toBe(true);
+      fireEvent.click(allowOnce());
+      expect(fake.invoked('session.answer')).toHaveLength(1);
+      expect(useAttention.getState().bySession.get(REMOTE)).toEqual([item]); // the prompt is not cleared on the store's word
+      const next = later(item);
+      feed(next);
+      view.rerender(fetched(next));
+      await read(replacement);
+      expect(screen.queryByText('Couldn’t confirm the answer')).toBeNull();
+      fireEvent.click(allowOnce());
+      await waitFor(() => expect(fake.invoked('session.answer')).toHaveLength(2));
+      expect(presented()).toEqual(['app-remote:L1:7:0', 'app-remote:L2:3:0']);
+    });
+  });
+
+  // The host sent the same request again under a new event id, and the outcome that comes past the card's bound
+  describe('answered against another machine', () => {
+    const item = itemFor(shown, REMOTE);
+    const allowOnce = () => screen.getByRole('button', { name: 'Allow once' }) as HTMLButtonElement;
+    const open = async () => {
+      fake = fakeClient({ 'session.events': () => ({ events: [], lastSeq: 0, complete: true }) });
+      window.maws = fake.client as unknown as PreloadBridge;
+      act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [item], greyed: false }));
+      render(
+        <Pane>
+          <RequestCard item={item} request={null} placement="card" paneIndex={0} />
+        </Pane>,
+      );
+      await act(async () => {
+        await fake.reply('attention.request', { event: shown });
+      });
+    };
+
+    it('a request sent again is read again: the notice asks for a review, no Retry, and the next press names the new event', async () => {
+      await open();
+      fireEvent.click(allowOnce());
+      await act(() => fake.fail('session.answer', 'Not answered: the request changed on mini.', 'internal', { refusal: 'request-changed' }));
+      expect(screen.getByRole('alert').textContent).toContain('The request changed');
+      expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull(); // the old event is drawn no more
+      await act(async () => {
+        await fake.reply('attention.request', { event: { ...shown, id: 'app-remote:L1:42:0' } });
+      });
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(fake.invoked('session.answer')).toHaveLength(1);
+      expect(allowOnce().disabled).toBe(false);
+      fireEvent.click(allowOnce());
+      await waitFor(() => expect(presented()).toEqual(['app-remote:L1:7:0', 'app-remote:L1:42:0']));
+    });
+
+    it('unconfirmed at the bound, the card gives its controls back once the answer is proven never applied', async () => {
+      await open();
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        fireEvent.click(allowOnce());
+        await act(() => vi.advanceTimersByTimeAsync(ANSWER_CONFIRM_MS));
+        expect(screen.getByRole('alert').textContent).toContain('Couldn’t confirm the answer');
+        expect(allowOnce().disabled).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+        await act(() => fake.fail('session.answer', 'Not sent: mini never received it', 'host_unavailable', { refusal: 'not-sent' }));
+        expect(screen.queryByText('Couldn’t confirm the answer')).toBeNull();
+        expect(allowOnce().disabled).toBe(false);
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect(presented()).toEqual(['app-remote:L1:7:0', 'app-remote:L1:7:0']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('on this Mac sends today’s answer, with no event named', async () => {
+    mount(shown, 'card');
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    await sentAsItWas('Allow once');
+    expect(fake.invoked('session.answer')).toEqual([{ appSessionId: MAIN_APP, requestId: shown.requestId, answer: { kind: 'permission', decision: 'allow', scope: 'once' } }]);
   });
 });

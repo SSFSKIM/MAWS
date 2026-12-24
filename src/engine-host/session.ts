@@ -15,6 +15,9 @@ import { serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, MessageUuid, RequestId } from '@shared/graph/ids';
+import { HostCommandError } from '@shared/host/runtime'; // RW1: a stale Stop's refusal
+import { STALE_STOP, type PresentedStop } from '@shared/ipc/schema/session'; // RW1
+import { liveEventIdOf } from '@shared/graph/event-id'; // RL2's request-bound answer
 import { HANDOVER_REINIT_FAILED, type AutoModeRefusalCode, type ExitCause, type PermissionMode } from '@shared/graph/enums';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { Effort, LaunchSpec } from '@shared/engine/launch-spec';
@@ -48,7 +51,7 @@ import { resolveStorePaths, slugOf } from './fs/paths'; // P5 O16 M3: the reseed
 import { cancelledCallOf, readMcpMessage, toolCallOf } from '@shared/maws/rpc'; // P5 O16 M3: the barrier and the disposal
 import { Normalizer, type NormalizerWarning, type QuietTurnEnd } from './normalizer';
 import { JournalClosed, OutboundWriter, type WriteOptions } from './outbound-writer';
-import { MessageQueue, type SteerPriority } from './queue';
+import { MessageQueue, type SteerPriority, type StopPhase } from './queue';
 // C12 start
 import { hardReasons } from './budget';
 // C12 end
@@ -319,6 +322,9 @@ export class EngineSession {
   // P5 O16 M3c fix wave 1: the originating request events the adoption's fold read, by request id (it tells none), so a
   // restored broker item's request is still known to `session.pendingRequest` (lane B's digest check, its presentation)
   private readonly restored = new Map<string, SessionEvent>();
+  // RL2's request-bound answer: the journal row of each inbound frame read live, by the frame itself, so a
+  // request dispatched later (held through the handshake) is accepted with its own row
+  private readonly rowOf = new WeakMap<object, number>();
   private journalClosed = false;
   private lastEventSeq = 0;
   private lastStatusSignature = '';
@@ -396,9 +402,13 @@ export class EngineSession {
   // the newest reload (its ask's token at or below this) is no evidence
   private sheetEvidenceFloor = 0;
   private mcpReading = false;
-  // M4 fix wave 1: Stops accepted whose `interrupt()` has not returned. A Stop owns the session from its acceptance, before
-  // the owed interrupt's save and the queue's own count; the queue's `stopOwns()` carries it on to the interrupted turn's end
+  // M4 fix wave 1: Stops that took the sheet's hold and whose `interrupt()` has not returned: a plain Stop from its
+  // acceptance, before the owed interrupt's save and the queue's own count, a turn-bound one from its handoff (RW6). The
+  // queue carries a Stop on to the interrupted turn's end (`stopOwns()`, `awaitsStoppedTurn`)
   private stopsAccepted = 0;
+  // RW6 (turn-bound Stop): output was lost (a host gap, live or in the fold) since the last turn the engine
+  // was seen to start, so the turn this session shows, or its showing none, may be stale; no bound Stop stands meanwhile
+  private turnUnsure = false;
 
   constructor(private readonly opts: EngineSessionOptions) {
     this.spec = opts.spec;
@@ -583,9 +593,16 @@ export class EngineSession {
   }
 
   // The question sheet's C5, M4 (§V): a Stop owns the session from its acceptance in `interrupt()` until the turn it
-  // interrupted ends (the queue's part, from its own count on)
+  // interrupted ends (the queue's part, from its own count on, a turn-bound Stop's steps before its handoff included)
   private stopOwns(): boolean {
     return this.stopsAccepted > 0 || this.queue.stopOwns();
+  }
+
+  // A main-lane end's part in the sheet's hold, read before the queue is given that end: an aborted one that no message
+  // preempted and no Stop's hold accounts for takes the hold, as a Stop does. A turn-bound Stop not yet at its handoff has
+  // taken none and may still be refused (RW6), so an abort then is not its.
+  private holdAtAbort(aborted: boolean, endedForMessage: boolean): void {
+    if (aborted && !endedForMessage && this.stopsAccepted === 0 && !this.queue.awaitsStoppedTurn) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
   }
 
   // The question sheet's C5, M4 (§V): a moment the tables of "When MAWS rings" name; the ringer reads its predicate
@@ -642,16 +659,77 @@ export class EngineSession {
   // The question sheet's C5, M4 (§V): the Stop is accepted here, once the process is ready and before anything is saved,
   // paused, withdrawn or written: the sheet's hold takes what is owed now, in this synchronous stretch. The ringer
   // considers again once the Stop's withdrawal is over, whether the interrupt was answered or failed.
-  async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
+  // RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"):
+  // a Stop `presented` with the launch and turn its window showed is refused
+  // (`stale-stop`) unless both still stand, before it is accepted, and at each of the queue's steps (`interruptBound`).
+  // RW6: its sheet hold is taken only at its handoff, so a bound Stop refused before its write holds nothing.
+  async interrupt(opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean; presented?: PresentedStop }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
     const client = this.readyClient();
-    this.opts.sheet?.stopAccepted(this.spec.appSessionId);
-    this.stopsAccepted += 1;
+    const presented = opts.presented;
+    this.checkPresented(presented);
+    let holds = 0;
+    const takeHold = () => {
+      this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+      this.stopsAccepted += 1;
+      holds += 1;
+    };
+    if (presented === undefined) takeHold();
     try {
-      return await this.interruptAccepted(client, opts);
+      return await (presented === undefined ? this.interruptAccepted(client, opts) : this.interruptBound(client, opts, presented, takeHold));
     } finally {
-      this.stopsAccepted -= 1;
+      this.stopsAccepted -= holds;
       this.considerRing();
     }
+  }
+
+  // RW1: the open turn's id as the status names it (the turn.started event's), or null when none is open
+  private openTurnId(): string | null {
+    return this.normalizer.state.currentTurn !== null ? this.tracker.turnEventId : null;
+  }
+
+  // RW1: throws unless the launch and the turn a Stop was pressed on are this launch and the turn open now, exactly: a
+  // null turnId says no turn was open, so it stands only while none is, never as "whatever turn runs now". RW6: after a
+  // gap in the engine's output (`turnUnsure`) the turn this session last saw may have ended unseen, so none stands
+  private checkPresented(presented: PresentedStop | undefined): void {
+    if (presented === undefined) return;
+    if (this.turnUnsure) throw staleStop('output was lost since that turn was shown, so it may have ended');
+    if (presented.launchId === this.plan.launchId && presented.turnId === this.openTurnId()) return;
+    throw staleStop('the turn you stopped had already ended');
+  }
+
+  // RW6 (turn-bound Stop; RW1's delayed controls): the unbound Stop's path without its two hazards to a
+  // binding. No owed interrupt (D12) is saved or touched: an adopter sends the owed one unbound, at whatever turn then
+  // runs, and the generation and late request id stay an unbound Stop's. A Stop lost to a crash between its write and its
+  // answer is the op ledger's `in-progress`, an outcome unknown, never retried. The queue asks the binding at each of its
+  // steps (`stands`), and at the last (`write`) the handoff too: nothing the engine said waits unprocessed, behind a write
+  // in flight or in the transport's stream, and the write cannot fail before it reaches the transport, so the sheet's
+  // hold, taken in that same synchronous stretch, is a written Stop's. The write is the transport's next, never resent after a reconnect
+  // (OutboundWriter.immediate). Left: output the engine wrote that this process has not read whole yet, which no check here
+  // can see; the interrupt request itself names no turn, so it stops whatever turn the engine runs when it lands.
+  private async interruptBound(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }, presented: PresentedStop, takeHold: () => void): Promise<{ stillQueued: string[]; cancelled: string[] }> {
+    this.markUsed(); // C12
+    const stands = (phase: StopPhase) => {
+      this.checkPresented(presented);
+      if (phase === 'write') this.checkHandoff(client);
+    };
+    const response = await this.queue.stop({ hold: opts.holdEngineQueued === true, stands }, () => {
+      takeHold(); // the question sheet's C5, M4: at the handoff
+      return interrupt(client, { reason: 'user-cancel', cancel_queued: opts.cancelEngineQueued }, { onIssued: (requestId) => this.writer?.immediate(requestId) });
+    });
+    return { stillQueued: [...response.still_queued], cancelled: [...(response.cancelled ?? [])] };
+  }
+
+  // RW6: the write's own preconditions, read in the stretch that writes it: this process ready and serving (not frozen for
+  // a handover, which refuses the write), its writer idle with no frame read and held behind a write, every frame the
+  // transport handed on processed (one read of the pipe can hold a withdrawal's answer, which this Stop went on from, and
+  // the turn's end after it), since the engine may have ended the turn in either, and its transport able to hand the write
+  // on now (a session host's connection attached), so the interrupt neither waits behind another write nor fails before it
+  // is handed on
+  private checkHandoff(client: ControlClient): void {
+    const writer = this.writer;
+    if (this.processState !== 'ready' || this.client !== client || this.frozen || writer === null) throw staleStop('the session was not ready to take it');
+    if (writer.busy || this.held.length > 0 || this.transport?.frames.drained === false) throw staleStop('the engine had output not yet read, so that turn may have ended');
+    if (this.transport?.writable?.() === false) throw staleStop('the session host\'s connection was being re-established, so that turn may have ended'); // its replay unread
   }
 
   private async interruptAccepted(client: ControlClient, opts: { cancelEngineQueued: boolean; holdEngineQueued?: boolean }): Promise<{ stillQueued: string[]; cancelled: string[] }> {
@@ -704,11 +782,34 @@ export class EngineSession {
     }
   }
 
-  async answer(requestId: RequestId, answer: RequestAnswer): Promise<'delivered' | 'not_pending' | 'write_failed'> {
+  // RL2's request-bound answer: `presentedEventId`, the request event the answer was given on; written
+  // only while that event is the broker item's own (`answersBound`), checked again by the broker at the write.
+  async answer(requestId: RequestId, answer: RequestAnswer, opts: { presentedEventId?: string } = {}): Promise<'delivered' | 'not_pending' | 'write_failed'> {
     this.markUsed(); // C12
+    let origin: { origin?: number } = {};
+    if (opts.presentedEventId !== undefined) {
+      const seq = this.boundSeq(requestId, opts.presentedEventId);
+      if (seq === null) return 'not_pending';
+      origin = { origin: seq };
+    }
     const item = this.broker.item(requestId);
-    if (answer.kind !== 'plan' || answer.outcome !== 'clear_and_implement' || item?.kind !== 'plan' || item.attention.state !== 'pending') return this.broker.answer(requestId, answer);
-    return this.clearAndImplement.stage((item.request.request.input as { plan?: unknown } | undefined)?.plan, () => this.broker.answer(requestId, answer));
+    if (answer.kind !== 'plan' || answer.outcome !== 'clear_and_implement' || item?.kind !== 'plan' || item.attention.state !== 'pending') return this.broker.answer(requestId, answer, origin);
+    return this.clearAndImplement.stage((item.request.request.input as { plan?: unknown } | undefined)?.plan, () => this.broker.answer(requestId, answer, origin));
+  }
+
+  // RL2's request-bound answer: whether `eventId` names the request event of the broker's
+  // item for `requestId`, the one whose frame it accepted (this launch's, at its journal row), while that item is pending
+  // and the engine is known to hold it (PermissionBroker.boundOrigin). `host.op`'s claim requires it besides the stream's
+  // pending event being that same event.
+  answersBound(requestId: RequestId, eventId: string): boolean {
+    return this.boundSeq(requestId, eventId) !== null;
+  }
+
+  private boundSeq(requestId: RequestId, eventId: string): number | null {
+    const at = liveEventIdOf(eventId);
+    if (at === null || at.launchId !== this.plan.launchId || !eventId.startsWith(`${this.spec.appSessionId}:`)) return null;
+    const origin = this.broker.boundOrigin(requestId);
+    return origin !== null && origin === at.seq ? origin : null;
   }
 
   // R2: the renderer's answer to one of the engine's requests to the surface (`session.ui.answer`).
@@ -1805,12 +1906,17 @@ export class EngineSession {
           this.tracker.observe(frame, typeof frame.timestamp === 'string' ? frame.timestamp : row.at);
           this.observeStop(frame);
         } else if (row.direction === 'out' && frame.type === 'user' && typeof frame.uuid === 'string') written.add(frame.uuid);
-        else if (row.direction === 'meta' && frame.event === 'host_attach' && frame.replayed === 'gap') this.tracker.gap();
+        else if (row.direction === 'meta' && frame.event === 'host_attach' && frame.replayed === 'gap') {
+          this.tracker.gap();
+          this.turnUnsure = true; // RW6
+        }
         for (const event of events) {
           if (isRequested(event)) this.restored.set((event as { requestId: string }).requestId, event); // P5 O16 M3c fix wave 1
           if (event.parentToolUseId !== null) continue;
-          if (event.kind === 'turn.started') this.tracker.turnStarted(event.id, event.at);
-          else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
+          if (event.kind === 'turn.started') {
+            this.tracker.turnStarted(event.id, event.at);
+            if (event.reseeded !== true) this.turnUnsure = false; // RW6: a turn the engine started after the gap
+          } else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
             this.tracker.turnEnded();
             for (const uuid of event.userMessageUuids) ended.add(uuid);
           }
@@ -1892,7 +1998,7 @@ export class EngineSession {
 
   private dispose(left: Outstanding): void {
     const client = this.client!;
-    for (const { request: req } of left.inbound) {
+    for (const { request: req, seq } of left.inbound) {
       const requestId = req.request_id as RequestId;
       switch (req.request.subtype) {
         case 'mcp_message': {
@@ -1912,7 +2018,7 @@ export class EngineSession {
         case 'can_use_tool':
         case 'elicitation':
         case 'request_user_dialog':
-          this.broker.accept(req); // pending already when the fold restored it; the engine's redelivery is the same id (D49)
+          this.broker.accept(req, { origin: seq, unconfirmed: true }); // pending already when the fold restored it; the engine's redelivery is the same id (D49). RL2's request-bound answer: its row; the re-initialize says whether the engine holds it
           break;
         case 'ui_copy':
         case 'ui_prompt_read':
@@ -2173,7 +2279,8 @@ export class EngineSession {
       }
       this.settleOwedInterrupt(frame); // P5 O16 M2
       if (this.outstanding !== null) this.observeStop(frame); // P5 O16 M3: the barrier holds the Stop's dispatch, not its evidence
-      this.broker.observe(item.frame);
+      if (typeof item.frame === 'object' && item.frame !== null) this.rowOf.set(item.frame, row.seq); // RL2's request-bound answer
+      this.broker.observe(item.frame, row.seq);
       this.bashMode.observe(item.frame);
       this.observeReloadAnswer(frame); // board ticket 1120: before `observe` settles the request it answers
       this.client?.observe(item.frame);
@@ -2263,6 +2370,7 @@ export class EngineSession {
         const when = this.outstanding !== null ? 'the engine host was restarting' : 'the engine host reconnected to the session host';
         this.notice('holder:gap', restored ? `Some output was lost while ${when}; the conversation was restored from the transcript.` : `Some output was lost while ${when}; the conversation may be missing part of it.`);
         this.tracker.gap();
+        this.turnUnsure = true; // RW6: after the reseed, whose events are no fresh turn
         try {
           this.hostMap?.lost(gap.firstSeq - 1, this.journalFile());
         } catch (error) {
@@ -2341,14 +2449,17 @@ export class EngineSession {
         // names it, and otherwise held from every list for its grace
         const join = pluginJoinOf(req.request);
         const loaded = join !== null && this.isLoaded(join);
-        this.broker.accept(req, join === null ? {} : loaded ? { quiet: true } : { holdMs: JOIN_GRACE_MS });
+        const origin = this.rowOf.get(req); // RL2's request-bound answer: the row the frame arrived in
+        this.broker.accept(req, { ...(join === null ? {} : loaded ? { quiet: true } : { holdMs: JOIN_GRACE_MS }), ...(origin === undefined ? {} : { origin }) });
         if (loaded) void this.answerJoin(req.request_id as RequestId, join);
         return;
       }
       case 'elicitation':
-      case 'request_user_dialog':
-        this.broker.accept(req);
+      case 'request_user_dialog': {
+        const origin = this.rowOf.get(req); // RL2's request-bound answer
+        this.broker.accept(req, origin === undefined ? {} : { origin });
         return;
+      }
       // R2: the engine's requests to the attached surface, for the renderer to answer
       case 'ui_copy':
       case 'ui_prompt_read':
@@ -2404,7 +2515,7 @@ export class EngineSession {
   // lifecycle (the queue's settling), while the ring keeps the session busy until then (M5's fix wave 2).
   private quietTurnEnded(end: QuietTurnEnd): void {
     const aborted = end.terminalReason === 'aborted_streaming' || end.terminalReason === 'aborted_tools';
-    if (aborted && !end.endedForMessage && !this.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+    this.holdAtAbort(aborted, end.endedForMessage);
     this.ringer?.turnEnded(end.userMessageUuids, end.numTurns, aborted);
     void this.queue.onQuietTurnEnded().catch((error: unknown) => this.log(`queue's turn end not saved: ${messageOf(error)}`));
   }
@@ -2417,6 +2528,7 @@ export class EngineSession {
         this.surface.conversationReset(); // the mod client repair's U2
       } else if (event.kind === 'turn.started') {
         this.tracker.turnStarted(event.id, event.at);
+        if (event.reseeded !== true) this.turnUnsure = false; // RW6: a turn the engine started after the gap
       } else if (event.kind === 'turn.ended' && !event.isEchoReceipt) {
         this.tracker.turnEnded(); // P5 O2 M2: the work state's turn edge
         this.lastUsedAt = new Date().toISOString(); // C12: a turn's end is use, on the host's clock like every other (the status goes out with the frame's touch)
@@ -2424,7 +2536,7 @@ export class EngineSession {
         // is given the event) and no message preempted takes the hold, as a Stop does; then the ring's end, if it is the
         // ring's turn; the ringer considers again once the queue has had the end
         const aborted = event.terminalReason === 'aborted_streaming' || event.terminalReason === 'aborted_tools';
-        if (aborted && event.endedForMessage !== true && !this.stopOwns()) this.opts.sheet?.stopAccepted(this.spec.appSessionId);
+        this.holdAtAbort(aborted, event.endedForMessage === true);
         this.ringer?.turnEnded(event.userMessageUuids, event.numTurns, aborted);
         // the queue first: while a host sequence (clear and implement) still holds the session, it releases nothing
         // P5 O16 M3: an adopted process's turn ends before its re-initialize wait for it (nothing can be written yet)
@@ -2737,6 +2849,12 @@ class JournalWriteFailed extends Error {
 }
 
 const NO_SERVERS: ReadonlySet<string> = new Set(); // C12
+
+// RW1/RW6: a bound Stop's refusal, no interrupt written; main words it as unconfirmed, never as a turn that
+// ended, since some refusals here are only a turn this host cannot vouch for, and its message is never shown
+function staleStop(message: string): HostCommandError {
+  return new HostCommandError({ code: 'internal', message, issues: { refusal: STALE_STOP } });
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

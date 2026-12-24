@@ -23,6 +23,10 @@ export type StorePress<Line> = {
   recorded: string | null; // the hub's clock when it took the press; null while its arrival is not known
   lines: readonly Line[] | null; // the lines it carries, where the host holds them; null: the hub gives no lines back (S7)
   standing: PressStanding;
+  mine?: true; // H8: an act this device made and has not settled, whichever window or run of the app made it
+  tried?: true; // H8: its lines were tried over the Mac's link as well, so they may be in the record already
+  quiet?: true; // H8: what it came to is told elsewhere, or not yet, so a sheet makes no note of its verdicts by itself
+  over?: true; // H8: the Mac's link said what became of its lines, so it stands over nothing, whatever `standing` says
 };
 
 /** What became of sending one press. `no`: the hub holds no press for it (its intake refused it, or nothing left the
@@ -47,6 +51,9 @@ export type PartCopy = {
    *  when it cannot (null where that is not known), which is how old its tasks are said to be. Absent: the surface cannot
    *  tell, and `heard` decides. */
   reachable?: true | { since: string | null };
+  /** The machine is up and cannot read the kind's records itself just now (its sminos is away), where the surface knows:
+   *  since when (null where that is not known). The copy moves no more until it can. */
+  unread?: { since: string | null };
 };
 
 /** S9: how long a machine may make no store call before its part says how old its copy is. The bound Fleet Web's shell
@@ -56,8 +63,18 @@ export const COPY_BEHIND_MS = 10 * 60_000;
 /** S9: whether a part's copy is drawn as behind: its machine cannot be reached, where the surface knows (`reachable`);
  *  elsewhere its machine's last store call (`heard`) is more than COPY_BEHIND_MS
  *  before `now`, or it was never heard from. Never by the copy's own time: a machine sends a list only when something
- *  changed, so an untouched board on a Mac that is awake has an old `listed`. */
-export function copyBehind(copy: Pick<PartCopy, 'heard' | 'reachable'>, now: number): boolean {
+ *  changed, so an untouched board on a Mac that is awake has an old `listed`. A machine that cannot read the records
+ *  itself (`unread`) has a copy left behind however well it is reached. */
+export function copyBehind(copy: Pick<PartCopy, 'heard' | 'reachable' | 'unread'>, now: number): boolean {
+  if (copy.unread !== undefined) return true;
   if (copy.reachable !== undefined) return copy.reachable !== true;
   return copy.heard === null || now - Date.parse(copy.heard) > COPY_BEHIND_MS;
+}
+
+/** How old a copy is said to be while its machine cannot read the records itself (`unread`): as of when it last could, or
+ *  of the copy's own list where that is later, or nothing else is known. Null: not even a list. */
+export function unreadSince(copy: Pick<PartCopy, 'listed' | 'unread'>): string | null {
+  const since = copy.unread?.since ?? null;
+  if (since === null || copy.listed === null) return since ?? copy.listed;
+  return Date.parse(copy.listed) > Date.parse(since) ? copy.listed : since;
 }

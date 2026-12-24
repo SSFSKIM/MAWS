@@ -26,7 +26,7 @@
 // large to send is a row of its title, under Blocking where it carries a notice (S13).
 import { DropdownMenu, Tabs } from 'radix-ui';
 import type { CSSProperties, MouseEvent, ReactNode } from 'react';
-import { copyBehind, type PartCopy, type StoreMachine } from '@shared/store-host/host';
+import { copyBehind, unreadSince, type PartCopy, type StoreMachine } from '@shared/store-host/host';
 import { TASK_MARK } from '@shared/task-board/counts';
 import { actedAt, setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { refOfKey } from '@shared/task-board/presses';
@@ -502,13 +502,18 @@ function partLines(part: ListPart, many: boolean, now: number, tab: BoardTab, fi
 }
 
 /** H7's KS3: how old a part's copy that is behind is, as its line says it, "‹Mac› · copy from 2h ago", with the time in
- *  full; or, where the surface knows that the Mac cannot be reached (H8), "‹Mac› is offline · its tasks as of 2h ago". */
+ *  full; or, where the surface knows that the Mac cannot be reached (H8), "‹Mac› is offline · its tasks as of 2h ago", or
+ *  that the Mac cannot read them itself (`unread`), that they can't be read just now. */
 export function behindOf(mac: string, copy: PartCopy, now: number, place: 'list' | 'card'): { text: string; exact?: string } {
   const age = (at: string) => (now - Date.parse(at) < 60_000 ? null : ageOf(at, now));
   if (copy.listed === null) return { text: W.noCopy(mac) };
   if (copy.reachable !== undefined && copy.reachable !== true) {
     const { since } = copy.reachable;
     return since === null ? { text: W.offline(mac) } : { text: (place === 'list' ? W.offlineTasks : W.offlineCopy)(mac, age(since)), exact: fullOf(since) };
+  }
+  if (copy.unread !== undefined) {
+    const since = unreadSince(copy)!; // a list there is, held above
+    return { text: W.unreadCopy(mac, age(since)), exact: fullOf(since) };
   }
   const listed = age(copy.listed);
   return { text: listed === null ? W.copyJustNow(mac) : W.copyFrom(mac, listed), exact: fullOf(copy.listed) };
@@ -532,6 +537,10 @@ export function TaskList(props: TaskListProps) {
   const narrowed = (filters: BoardFilters) => Object.values(filters).some((value) => value !== null) || search.trim() !== '' || machine !== null;
 
   // H8: with one Mac chosen no row needs its name
+  const macOfNote = (key: string) => {
+    const { machine: ref } = refOfKey(key);
+    return (many ? parts.find((part) => (ref === null ? part.home === true : part.machine?.ref === ref))?.machine?.name : null) ?? null;
+  };
   const macOf = (row: { part: number }) => (many && machine === null ? (parts[row.part]!.machine?.name ?? null) : null);
   const rowOf = (row: TaskRow, second: ReactNode) => {
     const part = parts[row.part]!;
@@ -710,7 +719,7 @@ export function TaskList(props: TaskListProps) {
           ))}
           {second.map((note) => (
             <div key={note.task} role="status" data-task-second={note.task} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1.5 pr-1.5 pl-2.5 text-fg">
-              <span className="min-w-0 flex-1">{W.second[note.state](refOfKey(note.task).task)}</span>
+              <span className="min-w-0 flex-1">{W.second[note.state](refOfKey(note.task).task, macOfNote(note.task))}</span>
               <NamedGlyph label={W.closeNote} onClick={() => onCloseNote(note.task)} className={CLOSE}>
                 <CloseIcon />
               </NamedGlyph>

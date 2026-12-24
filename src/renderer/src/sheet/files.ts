@@ -6,6 +6,8 @@ import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/
 import type { AttachedFile, AttachedKind } from '@shared/attached-files/kinds';
 import type { SheetFile } from '@shared/sheet/model';
 import { nameOf } from '@shared/sheet/placed';
+import type { AttachedFileWords } from '../attached-files';
+import { SHEET_WORDS } from './copy';
 import type { SheetHost } from './host';
 
 /** A file as the part draws it: `id` its id (its hash, or a retry's, `useCardFiles`), its path's last part its name, drawn as `kind` (`placedKindOf`). */
@@ -16,14 +18,25 @@ export const attachedOf = (file: SheetFile, kind: AttachedKind, id: string = fil
 const RETRY = '#';
 const hashOf = (id: string): string => (id.includes(RETRY) ? id.slice(0, id.indexOf(RETRY)) : id);
 
-/** What the card's parts drawing a file read by: the scope's generation, which keys each part, and each file's id. */
+/**
+ * What the card's parts drawing a file read by: the scope's generation, which keys each part, and each file's id; and
+ * whether a recording can still be played (C11): false on a previous question's card, whose recordings went when it closed.
+ */
 export interface SheetFiles {
   generation: string;
   idOf(sha256: string): string;
+  plays: boolean;
 }
-const SheetFilesContext = createContext<SheetFiles>({ generation: '', idOf: (sha256) => sha256 });
+const SheetFilesContext = createContext<SheetFiles>({ generation: '', idOf: (sha256) => sha256, plays: true });
 export const SheetFilesProvider = SheetFilesContext.Provider;
 export const useSheetFiles = (): SheetFiles => useContext(SheetFilesContext);
+
+/** What a card's part drawing `file` is given: the host its bytes come through, none for a recording that is gone, and its words. */
+export function useFilePart(file: SheetFile, fileHost: AttachedFileHost | null): { host: AttachedFileHost | null; words: AttachedFileWords } {
+  const { plays } = useSheetFiles();
+  return file.kind === 'video' && !plays ? { host: null, words: RECORDING_GONE } : { host: fileHost, words: SHEET_WORDS.files };
+}
+const RECORDING_GONE: AttachedFileWords = { ...SHEET_WORDS.files, cannotShow: SHEET_WORDS.previous.recording };
 
 const NONE: ReadonlySet<string> = new Set();
 const FAILED: AttachedFileLoad = { ok: false, why: 'failed' };
@@ -52,7 +65,7 @@ function retried(counts: ReadonlyMap<string, number>, hashes: ReadonlySet<string
  * under a new id, so its place draws it afresh (a video's tile pressable again) and every read that succeeded stands.
  * The host is the same object while the surface's `file` and the session are the same, so a render reads nothing again.
  */
-export function useCardFiles(host: Pick<SheetHost, 'file'>, session: string, grant: string, model: unknown): { fileHost: AttachedFileHost | null; files: SheetFiles } {
+export function useCardFiles(host: Pick<SheetHost, 'file'>, session: string, grant: string, model: unknown, plays: boolean): { fileHost: AttachedFileHost | null; files: SheetFiles } {
   // `epoch` counts the fresh models the card was drawn from under this grant; `failed`, the files whose read failed
   // since the last, each tried again at the next. A read that began before a refresh and fails after it is tried again
   // at once: the refresh that proves the surface back has already come.
@@ -85,6 +98,6 @@ export function useCardFiles(host: Pick<SheetHost, 'file'>, session: string, gra
     };
   }, [file, session]);
   const { counts } = now;
-  const files = useMemo((): SheetFiles => ({ generation: grant, idOf: (sha256) => (counts.has(sha256) ? `${sha256}${RETRY}${counts.get(sha256)!}` : sha256) }), [grant, counts]);
+  const files = useMemo((): SheetFiles => ({ generation: grant, idOf: (sha256) => (counts.has(sha256) ? `${sha256}${RETRY}${counts.get(sha256)!}` : sha256), plays }), [grant, counts, plays]);
   return { fileHost, files };
 }

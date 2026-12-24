@@ -32,6 +32,8 @@ export interface OrgTiming {
   UNVERIFIED_MAX: number;
   /** M6b's. How often the rows read each machine's channel listings (`endpoint.listings`) while its link is up. */
   ROWS_CHANNEL_MS: number;
+  /** The wait before a machine's channel listings that did not read are asked for again, doubling to ROWS_CHANNEL_MS. */
+  ROWS_RETRY_MS: number;
   /** M3's. The weekly successor is due once the held head is this many days old (Q6). */
   WEEKLY_DUE_DAYS: number;
   /** The least time between two asks with Touch ID, and between two notifications (Q6's once a day). */
@@ -101,6 +103,7 @@ export const ORG_TIMING: Readonly<OrgTiming> = Object.freeze({
   ROWS_CACHE_WRITE_MS: 1_000,
   UNVERIFIED_MAX: 1_024,
   ROWS_CHANNEL_MS: 60_000,
+  ROWS_RETRY_MS: 2_000,
   WEEKLY_DUE_DAYS: 7,
   ASK_GAP_MS: 86_400_000,
   WEEKLY_CHECK_MS: 3_600_000,

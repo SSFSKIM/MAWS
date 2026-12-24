@@ -154,7 +154,7 @@ async function run(order: readonly Event[]): Promise<string | null> {
     files: memoryFiles(),
     emit: () => {},
     now: () => w.clock,
-    timing: { ROWS_COALESCE_MS: 3_600_000, ROWS_CACHE_WRITE_MS: 3_600_000, ROWS_CHANNEL_MS: 3_600_000 },
+    timing: { ROWS_COALESCE_MS: 3_600_000, ROWS_CACHE_WRITE_MS: 3_600_000, ROWS_CHANNEL_MS: 3_600_000, ROWS_RETRY_MS: 3_600_000 },
     log: () => {},
   });
   const refresh = (rows as Partial<Pick<RemoteRows, 'refreshChannel'>>).refreshChannel?.bind(rows);

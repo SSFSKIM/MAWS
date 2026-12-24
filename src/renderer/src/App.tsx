@@ -112,6 +112,7 @@ import { EditorDialogs } from './tools/code';
 import { mawsTranscriptActions } from './tools/maws/actions';
 import { askSheetTool } from './tools/maws/ask/AskSheetTool';
 import { connectAsks } from './tools/maws/ask/connect';
+import { connectSheetRefusals } from './tools/sheet/not-applied'; // the hosted store's H8
 import { openSheet, sheetTool } from './tools/sheet/SheetTool'; // the question sheet's C3 M4
 import { connectPaneShows } from './tools/maws/panes/connect';
 import { registerTranscriptActions as registerMawsTranscriptActions } from './transcript';
@@ -212,6 +213,7 @@ export function App() {
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
   useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Tasks row and the page
   useEffect(() => connectOtherMacs(ipc), []); // the hosted store's H8: the tasks of the person's other Macs, for the same two
+  useEffect(() => connectSheetRefusals(), []); // H8: an answer to another Mac's question that was not applied, told once
   useEffect(() => connectRemoteLaneA(), []); // P5 O9 M9: other machines' terminal sessions: their rows' opener, their cards
   useEffect(() => connectRemoteLaneB(), []); // P5 O7 M2: other machines' lane B sessions: their rows' opener, their panes' reads (after connectShell)
   useEffect(() => connectHubAccess(), []); // P5 O7 M2 (A2): the sidebar's "Hub unreachable"

@@ -9,6 +9,25 @@ import { QUIET_READ_EVERY_MS, quietWait } from '../quiet';
 
 export { uploadBytes } from '../../../test/support/rw/route-transfer';
 
+type Bench = {
+  mark(ref:string):void;
+  transitions(ref:string):{carrier:string|null}[];
+  machines():{ref:string;name:string;state:string;carrier:string|null}[];
+};
+// The app's own word on its link to one machine; `mark` starts the record of its transitions afresh.
+export async function link({app}:{app:ElectronApplication},{ref,name}:{ref:string;name:string},mark=false) {
+  return app.evaluate((_electron,{ref,name,mark})=>{
+    const bench = (globalThis as {__maws_remote_bench?:Bench}).__maws_remote_bench;
+    if (!bench) throw new Error('remote bench not installed');
+    const machine = bench.machines().find(entry => entry.ref === ref && entry.name === name);
+    if (machine?.state !== 'up') return null;
+    if (mark) bench.mark(ref);
+    const transitions = bench.transitions(ref);
+    return {carrier:machine.carrier,stable:!transitions.length,
+      switched:transitions.some(t=>t.carrier && t.carrier !== machine.carrier)};
+  },{ref,name,mark});
+}
+
 // On restores or cold setup use another matched scene, not the disconnected
 // or cold subject. Sample the returned closure at release, not at final paint.
 export async function calibrate(route: NativeRoute, app: ElectronApplication, ref: string, barrier: string) {
@@ -62,12 +81,14 @@ export function beginPressure({ route, ...options }: Options & { route: NativeRo
   return beginTransfers(transfer(options), route);
 }
 
+export class NotQuiet extends Error {}
+
 // One guard per matched batch, after setup. Never turn a missing Mac read
 // into a quiet sample. This is additional to the measured runner's host guard.
 export async function beginLoad(peers?:{quiet():Promise<boolean>;arm():Promise<void>}) {
   if (process.platform !== 'darwin') throw new Error('Mac load observer required');
   const admission = await quietWait({alsoQuiet:peers?.quiet});
-  if (!admission.quiet) throw new Error(peers ? 'paired actors did not reach quiet admission' : 'Mac did not reach quiet admission');
+  if (!admission.quiet) throw new NotQuiet(peers ? 'paired actors did not reach quiet admission' : 'Mac did not reach quiet admission');
   if (peers) await peers.arm(); // acknowledged before this Mac's first measurement
   const initial = readVmPaging();
   const read = () => +loadavg()[0].toFixed(2);

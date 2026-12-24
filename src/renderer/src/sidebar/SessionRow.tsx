@@ -19,7 +19,7 @@ import { SessionHoverCard } from './HoverCard';
 import { openRow } from './open-row';
 import { ReachMark } from './ReachMark';
 import { RowShell, type RowProps } from './RowShell';
-import { RowTitle, useOwnersLabel } from './RowTitle';
+import { RowTitle, useOwnersLabel, useRowGreyed } from './RowTitle';
 
 const sessionsStore = readable(useSessions);
 const DRAG = { type: SESSION_DRAG_TYPE, effect: 'copyMove' } as const;
@@ -39,6 +39,7 @@ export function SessionRow({ id, nested, ...row }: RowProps) {
   const waits = useListing(id)?.placed.place === 'attention';
   const machine = useMachineMark(id);
   const owners = useOwnersLabel(id);
+  const greyed = useRowGreyed(id, machine.offline);
   if (record === undefined) return null;
   const title = displayTitle(record);
   const caption = lineageCaption(record, nested, parentTitle);
@@ -61,7 +62,7 @@ export function SessionRow({ id, nested, ...row }: RowProps) {
           ↳
         </span>
       )}
-      <RowTitle title={title} owners={owners} offline={machine.offline} strong={waits} />
+      <RowTitle title={title} owners={owners} offline={greyed} strong={waits} />
       <MachineChip address={id} className="max-w-[30%] shrink!" />
       {caption !== null && (
         <span data-testid="row-lineage" title={caption} className="max-w-[32%] truncate text-ui-sm text-fg-muted">

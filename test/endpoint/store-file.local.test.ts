@@ -40,6 +40,7 @@ import { createEndpoint, type Endpoint } from '../../src/endpoint';
 import type { StoreTiming } from '../../src/endpoint/store/timing';
 import { fakeServices, type FakeServices } from './fake-services';
 import { ADMIN, startMiniflareHub, type LocalHub } from './miniflare-hub';
+import { FakeSminos } from './rl10/fake-sminos';
 import { TestKind } from './store-kind';
 
 let hub: LocalHub;
@@ -120,6 +121,16 @@ async function startOver(services: FakeServices, kindDir: string): Promise<{ end
   return { endpoint, kind, wire };
 }
 
+/** sminos's link, whole, to an enrolled endpoint: with none the endpoint asks the hub for no press (H8). */
+async function linkSminos(stateDir: string): Promise<void> {
+  const info = await until(async () => (fs.existsSync(join(stateDir, 'rl10.json')) ? (JSON.parse(fs.readFileSync(join(stateDir, 'rl10.json'), 'utf8')) as { socket: string; token: string }) : null), 'rl10.json');
+  const sminos = await FakeSminos.open(info.socket);
+  cleanups.push(() => sminos.close());
+  sminos.send({ t: 'hello', protocol: { major: 1, minor: 0 }, capabilities: [], token: info.token, sminos: { version: 'store-file' }, policy: { read_only: false, ceiling: 'settings' } });
+  await sminos.next((f) => f.t === 'welcome', 'the welcome');
+  sminos.send({ t: 'restated' });
+}
+
 /** `endpoint` enrolled through its command line as `name`, listed by the admin with the admin as its one owner, linked. */
 async function enroll(endpoint: Endpoint, ref: string, name: string): Promise<void> {
   const issued = (await (await hub.fetchAs(ADMIN, '/api/enrollments', { body: {} })).json()) as EnrollmentIssued;
@@ -143,6 +154,7 @@ async function restart(m: Machine): Promise<void> {
   const services = fakeServices({ ref: m.services.machine.ref, profileDir: m.services.machine.profileDir });
   Object.assign(m, { services }, await startOver(services, m.kindDir));
   await until(() => m.endpoint.hub.connected, 'the hub link’s welcome after the restart');
+  await linkSminos(services.machine.stateDir);
 }
 
 // --- what the member reads, through the member routes -------------------------------------------------------------------
@@ -234,6 +246,7 @@ beforeAll(async () => {
   started.wire.hold = new Promise<void>((resolve) => (releaseUpload = resolve));
   m = { services, ref: services.machine.ref, kindDir, ...started };
   await enroll(m.endpoint, m.ref, 'store-file');
+  await linkSminos(services.machine.stateDir);
 }, 180_000);
 
 afterAll(async () => {

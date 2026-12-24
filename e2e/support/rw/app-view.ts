@@ -93,7 +93,7 @@ async function current(page: Page, s: Subject) {
   }
 }
 
-interface Reader {seq:number; answer:number; cut:boolean; missing:boolean; snapshot:boolean}
+interface Reader {seq:number; answer:number; cut:boolean; missing:boolean; snapshot:boolean; reopened:boolean}
 type ReaderWindow = {__rwReader:Reader};
 const reader = (page:Page) => page.evaluate(()=>(window as unknown as ReaderWindow).__rwReader);
 
@@ -101,7 +101,7 @@ const reader = (page:Page) => page.evaluate(()=>(window as unknown as ReaderWind
 // replay hit. 'missing' followed by the replacement state must be new.
 async function watchReader(page:Page,s:Subject) {
   await page.evaluate(address=>{
-    const r:Reader = {seq:0,answer:0,cut:false,missing:false,snapshot:false};
+    const r:Reader = {seq:0,answer:0,cut:false,missing:false,snapshot:false,reopened:false};
     (window as unknown as ReaderWindow).__rwReader = r;
     const same = (id:string,machine?:string)=>(machine??window.maws.localMachine)+'/'+id===address;
     window.maws.on('session.eventBatch',(batch,machine)=>{
@@ -109,8 +109,9 @@ async function watchReader(page:Page,s:Subject) {
     });
     window.maws.on('remote.session',(event,machine)=>{
       if (!same(event.address,machine) || !event.answer) return;
-      if (!r.cut) r.answer = event.answer.n;
-      else if (event.answer.n>r.answer && event.answer.mode==='missing') {
+      if (!r.cut) { r.answer = event.answer.n; return; }
+      if (event.answer.n>r.answer) r.reopened = true;
+      if (event.answer.n>r.answer && event.answer.mode==='missing') {
         if (r.missing && event.stream==='live') r.snapshot = true;
         r.missing = true;
       }
@@ -148,7 +149,8 @@ export async function views(n: Native, kind: string, s: Subject) {
   const long = kind==='long-drop';
   let cursor:number|undefined;
   let replaced = false;
-  if (long) await watchReader(page,s);
+  const returning = kind==='switch' && !!n.scene;
+  if (long || returning) await watchReader(page,s);
   let saved: Awaited<ReturnType<typeof place>> | undefined;
   const start = async () => { await arm(n, s); o.start(); };
   if (cold) {
@@ -170,6 +172,20 @@ export async function views(n: Native, kind: string, s: Subject) {
     } else if (kind === 'switch') {
       await goAside(n, s);
       const target = await wayBack(n, s);
+      if (returning) {
+        // A stream answered after this is one the page had to open again.
+        await until(async()=>(await reader(page)).answer>0);
+        await page.evaluate(()=>{ (window as unknown as ReaderWindow).__rwReader.cut=true; });
+        // Read before the app closes, so a switch that failed says it too; the one-Mac rig asks sooner, to judge the route.
+        let said=false;
+        n.saySide=async()=>{
+          const seen=said ? null : await reader(page).catch(()=>null);
+          if (!seen) return;
+          said=true;
+          n.diagnostics?.({reader:seen.reopened ? 'detached' : 'attached'});
+        };
+        n.defer?.(n.saySide);
+      }
       await start();
       await target.click();
     } else if (kind === 'reattach') {

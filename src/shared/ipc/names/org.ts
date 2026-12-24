@@ -54,6 +54,8 @@ export const commands = [
   'org.store.cancel',
   'org.store.file',
   'org.store.told',
+  'org.store.note',
+  'org.store.upload',
 ] as const;
 
 export const events = ['org.changed', 'org.rows.changed', 'org.channel.changed', 'org.policies.changed', 'org.grants.changed', 'org.projects.changed', 'org.projectActs.changed' /* M12 */, 'org.store.changed' /* the hosted store's H8 */] as const;

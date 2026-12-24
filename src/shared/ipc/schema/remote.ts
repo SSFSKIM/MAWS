@@ -15,7 +15,7 @@
 //   journal lost, an event too large to carry): the transcript draws "Earlier history isn't available" here.
 import * as z from 'zod';
 import { AttentionItemSchema } from '../../graph/attention';
-import { AppSessionIdSchema } from '../../graph/ids';
+import { AppSessionIdSchema, AttentionIdSchema } from '../../graph/ids';
 import { SessionRecordSchema } from '../../graph/session';
 import { ExportAtSchema } from './library';
 import { MachineRefSchema } from '../../machine/ref';
@@ -152,7 +152,18 @@ export const events = {
   // `greyed`: the machine is offline (its link `down`), so these are its items as last known, out of the badge; said
   // again at the link's `down` with the items it holds, and false from the next snapshot on. A machine whose feed ended
   // for good (the roster dropped it, an endpoint without the feed) is said once with no items.
-  'remote.attention': z.strictObject({ machine: MachineRefSchema, items: z.array(AttentionItemSchema), greyed: z.boolean() }),
+  // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): what a machine's copy at the
+  // hub adds. `answerable`: of a greyed machine's items, those that can be answered now all the same, so they are drawn and
+  // counted as an awake machine's. `stored`: the question records whose sheet the store draws now, by their storage
+  // session, the row each stands on, the questions the copy still lists that a later word settled, and those only the
+  // link has. Absent where the store adds nothing.
+  'remote.attention': z.strictObject({
+    machine: MachineRefSchema,
+    items: z.array(AttentionItemSchema),
+    greyed: z.boolean(),
+    answerable: z.array(AttentionIdSchema).optional(),
+    stored: z.array(z.strictObject({ session: z.string().min(1), row: AppSessionIdSchema, settled: z.array(z.string()), beside: z.array(z.string()) })).optional(),
+  }),
   // The UX wave, U9 (M5, "The settled word"; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, Interfaces
   // §9): main's lane B adapter to its own pages, once per machine and generation of its link: no session there is still
   // being placed and no subscription is unanswered, so a history read made now no longer runs beside a resume. Said on

@@ -197,14 +197,14 @@ describe('the put (Z5)', () => {
     expect(await answer).toEqual({ ok: true, value: SENT });
   });
 
-  it('answers `failed` at the pending bound, the act still the link’s to settle, and its late outcome changes no answer', async () => {
+  it('answers a timeout at the pending bound, never that it failed, the act still the link’s to settle, and its late outcome changes no answer', async () => {
     const l = await opened();
     const answers: unknown[] = [];
     void l.cmd('sheet.put', { session: S1, lines: [line('maws-00000001')] }).then((answer) => answers.push(answer));
     await vi.advanceTimersByTimeAsync(59_999);
     expect(answers).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(answers).toEqual([{ ok: true, value: { ok: false, why: 'failed', message: 'mini took the request but hasn’t confirmed it' } }]);
+    expect(answers).toEqual([{ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } }]);
     const act: FakeAct = l.link.acts[0]!;
     expect(act.settled).toBeNull(); // not abandoned: the link goes on querying it
     act.settle({ state: 'done', result: SENT });
@@ -225,9 +225,7 @@ describe('putResultOf (§Q3)', () => {
       ...['offline', 'unavailable', 'stale', 'step-up-cancelled'].map((reason) => ({ state: 'refused' as const, reason })),
       { state: 'done' as const, result: { ok: 'maybe' } }, // a result this build doesn't read
       { state: 'not-sent' as const },
-      { state: 'unknown' as const, reason: 'expired' },
       { state: 'failed' as const, error: { code: 'busy' } },
-      null,
     ];
     for (const outcome of outcomes) {
       const result = putResultOf('mini', outcome);

@@ -11,6 +11,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { boardItemId } from '@shared/attention/board-item';
 import { successor } from './org-fixtures';
 import { evs, makeOrg, of, openRemote, snapshot, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+import type { SessionRecord } from '../../src/endpoint/sources';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -24,6 +25,8 @@ type Item = Record<string, unknown>;
 const AT = '2026-12-03T10:00:00.000Z';
 /** app-1's engine session: a MAWS-run session. */
 const RUN = '5eed0000-0000-4000-8000-0000000000d1';
+/** A terminal session's engine session: the index holds it, and its record is lane A's. */
+const TERMINAL = '5eed0000-0000-4000-8000-0000000000d9';
 const ENGINE: Record<string, string> = { 'app-1': RUN, 'app-2': 'eng-app-2' };
 const TITLE = 'Log in to the cloud console';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
@@ -124,6 +127,29 @@ describe('a blocking task’s mark (MAWS #994)', () => {
     await settle();
     expect(evs(a, 'att').map((e) => e.body)).toEqual([change('app-2', [mark('app-2', 't2')])]);
     expect(await list(a)).toEqual([permission('app-1', 'r1'), mark('app-1', 't1', TITLE), mark('app-2', 't2')]);
+  });
+
+  it('of a terminal session, whose record is lane A’s, goes to the same owner and to nobody else, and to no device that places no item by its session', async () => {
+    const m = await machine();
+    // the index holds the terminal session under an app session of its own, which no listing names
+    m.f.spine.set('app-t', TERMINAL, { appId: 'app-t' });
+    const record: SessionRecord = { lane: 'A', session: TERMINAL, owners: ['@machine'], shares: [{ member: org.B, grade: 'view' }] };
+    m.f.records.bindLaneA({ record: (target) => (target.session === TERMINAL ? record : null), onChange: () => () => {} });
+    const theirs = { ...mark('app-t', 't9'), sessionId: TERMINAL };
+    m.seed('app-t', [theirs]);
+    const a = await openRemote(m.f, org.a1, org.A, { capabilities });
+    expect(await list(a)).toEqual([theirs]);
+    expect(await attentionFeed(a)).toEqual(snap([theirs]));
+    const older = await openRemote(m.f, org.a1, org.A, { capabilities: [] });
+    expect(await list(older)).toEqual([]);
+    const b = await openRemote(m.f, org.b1, org.B, { capabilities });
+    expect(await list(b)).toEqual([]);
+    expect(await attentionFeed(b)).toEqual(snap([]));
+    m.set('app-t', []);
+    await until(() => evs(a, 'att').length === 1, 'the owner told that the task is closed');
+    await settle();
+    expect(evs(a, 'att').map((e) => e.body)).toEqual([change('app-t', [])]);
+    expect(evs(b, 'att')).toEqual([]);
   });
 
   it('is sent to a member who views the session but does not own the machine by neither, nor its id among the silent ones, and a change of board items alone sends them no frame', async () => {

@@ -1,0 +1,126 @@
+// RL2's request-bound answer through the engine host's own handlers, broker and stream: a
+// session over a scripted engine, `host.op` registered by registerEngineIpc. A bound answer (`presentedEventId`) runs
+// only on the broker item's own request event, the one whose frame the broker accepted, and never on another event the
+// stream holds under the same request id: the broker keeps the first frame of an id and ignores the rest, while the
+// stream's pending event is the latest one, so an engine that sends a request id twice with another input would have the
+// answer drawn on the second and written on the first. The unbound answer an older device sends goes as before.
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { SessionEvent } from '@shared/graph/events';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { HandlerContext } from '@shared/ipc/client';
+import type { HostEmit, HostOn } from '@shared/host/runtime';
+import { requestDigestOf } from '@shared/host/request-digest';
+import { autoResponder, scriptedTransport, type ScriptedTransport } from './conformance/scripted-transport';
+import { handshakeResponder, launchSpec } from './conformance/session-harness';
+import { TESTED_ENGINE_VERSION } from './engine-compat';
+import { registerEngineIpc } from './ipc';
+import { RELAY_URL } from './launch';
+
+const REPO_ROOT = resolve(__dirname, '../..');
+const CTX = { client: {} } as HandlerContext;
+const iso = (ms: number) => new Date(ms).toISOString();
+const ID = 'app-bound' as AppSessionId;
+const permission = (requestId: string, command: string) => ({
+  type: 'control_request', request_id: requestId,
+  request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input: { command }, tool_use_id: `toolu_${requestId}`, permission_suggestions: [] },
+});
+
+let userData: string;
+beforeEach(async () => {
+  userData = await mkdtemp(join(tmpdir(), 'maws-ops-bound-'));
+});
+afterEach(async () => {
+  await rm(userData, { recursive: true, force: true, maxRetries: 10 });
+});
+
+async function readySession() {
+  const handlers = new Map<string, (input: unknown, ctx: HandlerContext) => Promise<unknown>>();
+  const on: HostOn = (name, handler) => void handlers.set(name, handler as (input: unknown, ctx: HandlerContext) => Promise<unknown>);
+  const emitted: { name: string; payload: unknown }[] = [];
+  const emit: HostEmit = (name, payload) => (emitted.push({ name, payload }), true);
+  const transport: ScriptedTransport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) });
+  const ipc = registerEngineIpc(on, emit, {
+    userData, replayEnabled: false, cwd: REPO_ROOT, spawn: () => transport, log: () => {}, captureEnv: async () => ({ PATH: '/usr/bin' }), batchMs: 1,
+    binaryProbe: async () => ({ path: '/x/claude', testedVersion: TESTED_ENGINE_VERSION, version: TESTED_ENGINE_VERSION, ok: true, error: null }),
+    checkRelay: async () => ({ url: RELAY_URL, ok: true, status: 200, latencyMs: 1, checkedAt: '2026-10-16T00:00:00.000Z', error: null }),
+  });
+  const call = (name: string, input: unknown) => handlers.get(name)!(input, CTX);
+  await call('session.launch', { spec: launchSpec({ appSessionId: ID }) });
+  await expect.poll(() => ipc.table.get(ID)?.lifecycle, { timeout: 3_000 }).toBe('ready');
+  const status = ipc.table.get(ID)!.status();
+  const context = { launchId: status.launchId, engineSessionId: status.engineSessionId };
+  const requested = (requestId: string): SessionEvent[] =>
+    emitted.filter((e) => e.name === 'session.eventBatch').flatMap((e) => (e.payload as { events: SessionEvent[] }).events)
+      .filter((e) => e.kind === 'permission.requested' && (e as { requestId: string }).requestId === requestId);
+  const pendingNow = async (requestId: string) => ((await call('session.pendingRequest', { appSessionId: ID, requestId })) as { event: SessionEvent | null }).event;
+  let n = 0;
+  /** `host.op` for an allow of `requestId` for the session, bound to `presentedEventId` (none: unbound), its digest drawn from `digestOf`. */
+  const answer = (requestId: string, digestOf: SessionEvent, presentedEventId?: string, scope: 'once' | 'session' = 'once') =>
+    call('host.op', {
+      opId: `op-bound-answer-${String(++n).padStart(4, '0')}`, opCreated: iso(Date.now()), member: 'm-a', device: 'd-a', fingerprint: `fp-${n}`, name: 'session.answer', context,
+      input: { appSessionId: ID, requestId, answer: { kind: 'permission', decision: 'allow', scope }, ...(presentedEventId === undefined ? {} : { presentedEventId }) },
+      requestDigest: requestDigestOf(ID, digestOf)!,
+    });
+  const written = (requestId: string) => transport.writes.filter((w) => w.type === 'control_response' && (w as { response: { request_id: string } }).response.request_id === requestId) as unknown as { response: { response: { updatedInput?: unknown } } }[];
+  const stop = async () => {
+    transport.exit(0);
+    await ipc.table.get(ID)!.exited;
+  };
+  return { transport, ipc, call, requested, pendingNow, answer, written, stop };
+}
+
+describe('a request-bound answer through the engine host’s broker and stream', () => {
+  it('runs on the request event whose frame the broker accepted', async () => {
+    const s = await readySession();
+    s.transport.push(permission('r-1', 'ls'));
+    await expect.poll(() => s.requested('r-1').length).toBe(1);
+    const [shown] = s.requested('r-1');
+    expect((await s.pendingNow('r-1'))?.id).toBe(shown!.id);
+    expect(await s.answer('r-1', shown!, shown!.id)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(s.written('r-1')).toHaveLength(1);
+    await s.stop();
+  });
+
+  // Finding 1: the second frame's event is the stream's pending one; its digest matches; the broker still holds the first
+  it('fails closed once a second frame under the same request id carried another input, wherever the answer is bound', async () => {
+    const s = await readySession();
+    s.transport.push(permission('r-1', 'ls'));
+    await expect.poll(() => s.requested('r-1').length).toBe(1);
+    s.transport.push(permission('r-1', 'rm -rf ~'));
+    await expect.poll(() => s.requested('r-1').length).toBe(2);
+    const [first, second] = s.requested('r-1');
+    expect((await s.pendingNow('r-1'))?.id).toBe(second!.id); // what a device would be shown
+    expect(s.ipc.table.get(ID)!.status().pendingRequests).toBe(1); // one broker item, the first frame's
+    expect(await s.answer('r-1', second!, second!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(await s.answer('r-1', first!, first!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' });
+    expect(s.written('r-1')).toEqual([]);
+    await s.stop();
+  });
+
+  it('runs on the latest event when the engine sent the same request again unchanged, the one a device is shown', async () => {
+    const s = await readySession();
+    s.transport.push(permission('r-1', 'ls'));
+    await expect.poll(() => s.requested('r-1').length).toBe(1);
+    s.transport.push(permission('r-1', 'ls'));
+    await expect.poll(() => s.requested('r-1').length).toBe(2);
+    const [first, again] = s.requested('r-1');
+    expect((await s.pendingNow('r-1'))?.id).toBe(again!.id);
+    expect(await s.answer('r-1', first!, first!.id)).toEqual({ state: 'refused', reason: 'digest-mismatch' }); // not the stream's
+    expect(await s.answer('r-1', again!, again!.id)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(s.written('r-1')).toHaveLength(1);
+    await s.stop();
+  });
+
+  it('leaves the unbound answer of an older device as it was: checked by its digest alone, written on the broker’s item', async () => {
+    const s = await readySession();
+    s.transport.push(permission('r-1', 'ls'));
+    await expect.poll(() => s.requested('r-1').length).toBe(1);
+    const [shown] = s.requested('r-1');
+    expect(await s.answer('r-1', shown!)).toEqual({ state: 'done', result: { ok: true, value: { outcome: 'delivered' } } });
+    expect(s.written('r-1')).toHaveLength(1);
+    await s.stop();
+  });
+});

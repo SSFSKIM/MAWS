@@ -33,6 +33,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SessionEvent } from '@shared/graph/events';
+import type { EventId } from '@shared/graph/ids';
 import { engineQuestionsOf, nativeQuestionsOf } from '@shared/engine/surface-rows';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { SurfaceRow } from '../engine-surface/SurfaceRow';
@@ -73,12 +74,15 @@ import { displayTitle } from '../sessions/title';
 import { waits } from '@shared/attention/kinds'; // UC-1
 import { outsideAnswers } from '@shared/attention/outside-answers'; // U1a §H
 // P2-C start (2026-10-10)
-import { bareOf } from '@shared/machine/address';
+import { bareOf, machineOf } from '@shared/machine/address';
 import { workingFolder } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { markIdOf } from '@shared/owner/marks';
 import { openAnchor, ownerAnchorOf, type ItemAnchor } from '../attention/anchor';
 import { markRead } from '../owner/report/answering';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // ticket 627
+import { isRemoteLaneB } from '../lane-b/remote-session'; // RW1
+import { useMachines } from '../stores/machines';
+import { machineName } from '../stores/org-projects';
 import { ESSENTIAL } from '../owner/report/copy';
 import { Tip } from '../ui/tip'; // board ticket 815
 import { OwnPart } from '../ui/own-look'; // mod client repair, U6
@@ -91,7 +95,7 @@ export interface RequestCardProps {
   request: SessionEvent | null; // the originating *.requested event; fetched through attention.request when null
   placement: Placement;
   paneIndex: 0 | 1 | null; // informational
-  onAnswered?: (outcome: 'delivered' | 'not_pending' | 'write_failed') => void;
+  onAnswered?: (outcome: Outcome) => void;
   askInPlace?: boolean; // P5 O8 M7a: a MAWS ask answers here, through the Question sheet's body, rather than opening the sheet
   // UX wave U1b (Interfaces §C, §E): where in a transcript an inline card stands: a waiting row's form, or the transcript's
   // end (whose frame is the card's box). There its keys act while the keyboard is on its transcript row, a question
@@ -113,7 +117,12 @@ const NO_KEYS: Record<(typeof KEY_NAMES)[number], boolean> = { accept: false, de
 const CARRIED: Capability = { available: true }; // no port: today's delivery path refuses it in the holder's words
 // UX wave U1b (Interfaces §G "The delivery"): the store's answer path is the session's controls port (lane B:
 // `session.answer`) and lane A's race, given here because the store imports no IPC client.
-connectAnswers({ send: (item, answer) => answerSession(item, answer), terminalOnly: terminalOnlyNow });
+connectAnswers({
+  send: (item, answer, presented) => answerSession(item, answer, undefined, presented),
+  terminalOnly: terminalOnlyNow,
+  reload: (item) => void useAttention.getState().loadRequest(ipc, item),
+  unconfirmedWords: ({ appSessionId }) => (isRemoteLaneB(appSessionId) ? CARD_WORDS.unconfirmedOn(machineName(useMachines.getState().machines, machineOf(appSessionId), ipc.localMachine)) : null),
+});
 
 // UX wave U1b M4 (§F): the guard of an open prompt whose chords are the pane's, watching the card and its row of decision
 // buttons while it is live. A new watch starts each time the card becomes answerable, so the grace counts from then too:
@@ -225,7 +234,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
   const project = useSessions((s) => (record?.projectId ? (s.projects.get(record.projectId)?.name ?? null) : null));
   const rows = useTranscriptStore((s) => s.entries[item.appSessionId]?.rows);
   const now = useNow();
-  const { phase, failed, submit, entry } = useDelivery(item, onAnswered);
+  const { phase, failed, submit, entry } = useDelivery(item, request, onAnswered);
   const pointer = usePointerOnly();
   // P5 O9 M6: what the session's port carries, and how the race with its terminal stands
   const controls = useSessionControls(item.appSessionId);
@@ -323,7 +332,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
 
   const heading = headingOf(item);
   const sent = phase === 'sent';
-  const busy = phase === 'answering' || sent; // sent: disabled until the list lets the item go
+  const busy = phase === 'answering' || sent || phase === 'unconfirmed'; // sent: disabled until the list lets the item go
   const requester = requesterName(rows ?? [], request?.agentId ?? item.request.agentId);
   const { title, subtitle } = titleOf(request, requester);
   const hover = placement === 'hover';
@@ -442,11 +451,21 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
           <span className="flex-1">
             <Tip content={failed.detail} description={failed.detail}>
               <span className="rounded-sm outline-accent focus-visible:outline-2" tabIndex={failed.detail ? 0 : undefined}>
-                Couldn't deliver the answer
+                {failed.retry === null ? CARD_WORDS.changed : "Couldn't deliver the answer"}
               </span>
             </Tip>
           </span>
-          <CardButton onClick={failed.retry}>Retry</CardButton>
+          {failed.retry !== null && <CardButton onClick={failed.retry}>Retry</CardButton>}
+        </div>
+      )}
+      {entry?.phase === 'unconfirmed' && (
+        <div role="alert" className="flex flex-col gap-0.5 rounded-sm border border-warning px-2.5 py-1.5 text-warning">
+          <Tip content={entry.detail} description={entry.detail}>
+            <span className="rounded-sm outline-accent focus-visible:outline-2" tabIndex={0}>
+              {CARD_WORDS.unconfirmed}
+            </span>
+          </Tip>
+          <span className="text-fg-muted">{CARD_WORDS.unconfirmedReview}</span>
         </div>
       )}
       {body}

@@ -22,6 +22,7 @@ import type { C3_ENGINE_COMMANDS, O10_ENGINE_COMMANDS /* P5 O10 */ } from '@shar
 import type { SessionEvent } from '@shared/graph/events'; // UX wave, ticket 777
 import { utf8Length } from '@shared/graph/history-window'; // UX wave, ticket 777
 import type { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS /* P5 O10 M8 */, O7M8_SESSION_COMMANDS /* P5 O7 M8 */, R2_SESSION_COMMANDS, TELL_SESSION_COMMANDS /* the direct tell */, U4A_SESSION_COMMANDS /* UX wave U4a */, EventsSnapshot } from '@shared/ipc/schema/session';
+import type { PresentedStop } from '@shared/ipc/schema/session'; // RW1
 import { notAskedMessage, RENDER_SITE_ONLY, SURFACE_CLIENT_ID, type ClientAddress } from '@shared/engine/surface'; // R2
 import { binaryInfoOf, createBinaryProbe, PROBE_BOUND_MS, type BinaryCheck } from './binary-info';
 import { withEffectiveWindows } from './context-window';
@@ -797,8 +798,9 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   });
   // P2-C end
   handle('session.queue.setPaused', async ({ appSessionId, paused }) => sessionOf(appSessionId).queue.setPaused(paused));
-  handle('session.interrupt', async ({ appSessionId, cancelEngineQueued, holdEngineQueued }) => bounded(() => sessionOf(appSessionId).interrupt({ cancelEngineQueued, holdEngineQueued: holdEngineQueued ?? false })));
-  handle('session.answer', async ({ appSessionId, requestId, answer }) => ({ outcome: await sessionOf(appSessionId).answer(requestId as RequestId, answer as Parameters<EngineSession['answer']>[1]) }));
+  handle('session.interrupt', async ({ appSessionId, cancelEngineQueued, holdEngineQueued, presented }) => bounded(() => sessionOf(appSessionId).interrupt({ cancelEngineQueued, holdEngineQueued: holdEngineQueued ?? false, ...(presented !== undefined && { presented: presented as PresentedStop }) }))); // RW1: `presented`, its turnId an event id the schema checked
+  // RL2's request-bound answer: `presentedEventId` binds the answer to its broker item's own event
+  handle('session.answer', async ({ appSessionId, requestId, answer, presentedEventId }) => ({ outcome: await sessionOf(appSessionId).answer(requestId as RequestId, answer as Parameters<EngineSession['answer']>[1], presentedEventId === undefined ? {} : { presentedEventId }) }));
   handle('session.bash', async ({ appSessionId, command }) => sessionOf(appSessionId).bash(command));
   handle('session.memoryAppend', async ({ appSessionId, text, target }) => {
     const session = sessionOf(appSessionId);
@@ -1358,9 +1360,10 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     artifactWrite: deps.artifactWrite ?? (() => undefined), // P5 O7 M5a
     status: (id) => {
       const status = table.get(id as AppSessionId)?.status();
-      return status === undefined ? null : { launchId: status.launchId, engineSessionId: status.engineSessionId };
+      return status === undefined ? null : { launchId: status.launchId, engineSessionId: status.engineSessionId, turnId: status.turn?.id ?? null }; // RW1: a bound Stop's turn
     },
     pending: (id, requestId) => streams.get(id as AppSessionId)?.pendingRequest(requestId as RequestId) ?? null,
+    bound: (id, requestId, eventId) => table.get(id as AppSessionId)?.answersBound(requestId as RequestId, eventId) ?? false, // RL2's request-bound answer
     log,
   }).settled;
 

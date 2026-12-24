@@ -55,7 +55,7 @@ export type Capability = (typeof DEVICE_CAPABILITIES)[number];
  * only of an endpoint that listed it (subs.ts); against one that didn't, the Channel tab reads `channel.history` once on
  * open (src/main/org/channel/machines.ts).
  */
-export type EndpointCapability = 'rl2.upload-blocks' | 'rl2.spawn-home' | 'rl2.agent-scope' | 'rl2.channel';
+export type EndpointCapability = 'rl2.upload-blocks' | 'rl2.spawn-home' | 'rl2.agent-scope' | 'rl2.channel' | 'rl2.turn-bound-stop' /* RW1, experimental: a Stop bound to its turn (TURN_BOUND_STOP_CAPABILITY) */;
 
 /**
  * The question sheet's C6.1 (§P8): whether an endpoint whose `h2` listed `peerCapabilities` serves the sheet, the one

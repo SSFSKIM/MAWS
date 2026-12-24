@@ -8,6 +8,7 @@
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SendContent } from '@shared/engine/session-state-store';
 import type { AttentionItem } from '@shared/graph/attention';
+import type { EventId } from '@shared/graph/ids';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
 import type { ControlResult } from '@shared/ipc/schema/lane-a';
 import type { ControlKey } from '@shared/ipc/schema/remote';
@@ -30,7 +31,9 @@ export interface SessionControls {
   answerCapability(item: AttentionItem, answer: RequestAnswer): Capability; // per option on a card
   send(content: SendContent, options: HumanPromptOptions): Promise<HumanPromptResult>;
   interrupt(args: Args<'session.interrupt'>): Promise<CommandResult<'session.interrupt'>>; // Stop holds the engine's queue, Esc doesn't
-  answer(item: AttentionItem, answer: RequestAnswer): Promise<CommandResult<'session.answer'>>;
+  // RW1: `presentedEventId`, the exact `*.requested` event the person answered (null: none shown); lane B on another
+  // machine sends it and refuses without one, every other port ignores it
+  answer(item: AttentionItem, answer: RequestAnswer, presentedEventId?: EventId | null): Promise<CommandResult<'session.answer'>>;
   bindings(): FrameBindings; // model, mode, directories: today's chips
   queue(): QueueControls | null; // lane B's queue; null on lane A (capability 'queue')
   btw(question: string, options?: { retryOf?: string }): Promise<CommandResult<'session.sideQuestion'>>;

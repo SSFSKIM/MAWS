@@ -9,7 +9,7 @@ import type { AttachedKind } from '@shared/attached-files/kinds';
 import type { SealedFrameLoad } from '@shared/sealed-frame/host';
 import type { SheetBodyRequest, SheetLine, SheetPutResult } from '@shared/sheet/model';
 import type { RemoteSheetBody } from '@shared/sheet/view';
-import type { SheetHost } from '../host';
+import type { SheetHost, SheetSendResult } from '../host';
 
 export interface RecordingHost extends SheetHost {
   readonly sent: { session: string; lines: SheetLine[] }[];
@@ -26,7 +26,7 @@ export interface RecordingHost extends SheetHost {
 
 export interface FixtureHostOptions {
   by?: SheetHost['by'];
-  send?: (session: string, lines: SheetLine[]) => Promise<SheetPutResult>;
+  send?: (session: string, lines: SheetLine[]) => Promise<SheetSendResult>;
   body?: (session: string, of: SheetBodyRequest) => Promise<RemoteSheetBody>; // a remote host's may be too large (C6.1)
   saveImage?: boolean; // offer pasting; each saved image answers `uploads/maws-fixture-<n>.png`
   openFile?: boolean;
@@ -37,6 +37,7 @@ export interface FixtureHostOptions {
   frame?: true | ((document: string) => 'mint' | 'none' | Promise<SealedFrameLoad>);
   // C9, Track V: read a question's files. `true`: every ask is answered `blob:fixture/<n>`; a function: its answer
   file?: true | ((session: string, file: { sha256: string; kind: AttachedKind }, signal: AbortSignal) => Promise<AttachedFileLoad>);
+  history?: SheetHost['history']; // C11: the session's previous questions, as the suite answers them
 }
 
 /** Every line queued, as the door answers a stopped session's Send. */
@@ -83,6 +84,7 @@ export function fixtureHost(options: FixtureHostOptions = {}): RecordingHost {
       return Promise.resolve({ ok: true, path: `uploads/maws-fixture-${images.length}.png` });
     };
   }
+  if (options.history !== undefined) host.history = options.history;
   if (options.openFile) host.openFile = (abs, line) => void files.push({ abs, line });
   if (options.openPath) host.openPath = (path, line, { main, agent, conversation }) => void paths.push({ path, line, main, ...(agent !== undefined && { agent }), ...(conversation !== undefined && { conversation }) });
   if (options.sessionHeld !== undefined) host.sessionHeld = options.sessionHeld;

@@ -10,6 +10,7 @@
 // within the minute an act is held, as not offline; `selectOffline` (stores/machines.ts) keeps "not up", which decides
 // whether a command can go now.
 import { useSyncExternalStore } from 'react';
+import { formatAgo } from '@shared/app/date-format';
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
@@ -129,3 +130,8 @@ export const MACHINE_OFFLINE = 'machine offline'; // P5 §8's words for a greyed
 export const removedWords = (name: string): string => `This Mac is no longer allowed on ${name}`;
 export const greyWords = (mark: Pick<MachineMark, 'name' | 'refusal'>): string => (mark.refusal === 'removed' ? removedWords(mark.name) : MACHINE_OFFLINE);
 
+/** When an offline machine was last seen: when its link went down, as the roster says; null where that is not known. */
+export function lastSeen(since: string | null, now: number): string | null {
+  const at = since === null ? Number.NaN : Date.parse(since);
+  return Number.isFinite(at) ? `last seen ${formatAgo(Math.max(0, now - at), { narrow: true })}` : null;
+}

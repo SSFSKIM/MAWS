@@ -21,10 +21,11 @@
 // and the successor's is the one shown; no call of the successor names the other, and the reader's entries name no call.
 // So the side sheet lists the session's other records on this Mac, each an entry keyed by its storage session with the
 // overview's counts, by the overview's rule, and an entry shows its record.
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
+import { questionOfItem } from '@shared/attention/sheet-item';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import { Mark } from '../../ui/Mark';
 import { Standing, type StandingState } from '../../ui/standing';
@@ -35,14 +36,19 @@ import { panelHost, setTitle, usePanelHost } from '../../panel/host';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/tool';
 import { sideGroups, surfaceSession } from '../../panel/surface-model';
 import { useLayout } from '../../stores/layout';
-import { mainInView } from '../../stores/spaces';
+import { mainInView, sideInView } from '../../stores/spaces';
 import { countsOf, listed, SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
+import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
-import { selectSheetSessions, selectSheetSummary, selectShownSheet, useSheets } from '../../stores/sheet';
+import { selectSheetMemory, selectSheetSessions, selectSheetSummary, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { sheetKnownOf, useSheetKnown } from './known';
-import { useSessionSheet } from './use-session-sheet';
+import { showInMain } from './in-main';
+import { KeptSheet } from './KeptSheet';
+import { useDrawnBeside, useSheetOwner } from './owner';
+import { drawsStored, storedOn, storedRecord, storedSummary, waitingOn } from './stored';
+import { shownSheet, useSessionSheet } from './use-session-sheet';
 
 export const SHEET_TOOL_ID = 'sheet';
 
@@ -81,8 +87,10 @@ function followCount(appSessionId: AppSessionId | null, instanceId: string, shee
   let told: string | null | undefined;
   const tell = () => {
     const state = useSheets.getState();
-    const session = appSessionId === null ? sheet.getState() : selectShownSheet(state, appSessionId, sheetKnownOf(appSessionId), sheet.getState());
-    const open = selectSheetSummary(state, session)?.open ?? 0;
+    const attention = useAttention.getState();
+    const session = appSessionId === null ? sheet.getState() : shownSheet(state, appSessionId, sheetKnownOf(appSessionId), sheet.getState(), storedOn(attention, appSessionId));
+    // H8: of a sheet the store draws, what waits on this row, whichever road tells of it
+    const open = appSessionId !== null && session !== null && storedRecord(attention, session) !== null ? waitingOn(attention, appSessionId, session) : (selectSheetSummary(state, session)?.open ?? 0);
     const next = open > 0 ? String(open) : null;
     if (next === told) return;
     told = next;
@@ -92,10 +100,12 @@ function followCount(appSessionId: AppSessionId | null, instanceId: string, shee
   // C6.2: the sheet's key turns on the session's listed lane and its record's engine session as well as the summaries
   const offSheets = useSheets.subscribe(tell);
   const offSessions = useSessions.subscribe(tell);
+  const offAttention = useAttention.subscribe(tell);
   const offShown = sheet.subscribe(tell);
   return () => {
     offSheets();
     offSessions();
+    offAttention();
     offShown();
   };
 }
@@ -144,8 +154,10 @@ function OtherSheets({ appSessionId, shown, onShow }: { appSessionId: AppSession
   const keys = useSheets((s) => selectSheetSessions(s, appSessionId, known).filter((key) => key !== shown).join('\n'));
   const summaries = useSheets((s) => s.summaries);
   const remote = useSheets((s) => s.remote);
-  const others = keys === '' ? [] : keys.split('\n').flatMap((key) => {
-    const summary = selectSheetSummary({ summaries, remote }, key);
+  const stored = useAttention((s) => storedOn(s, appSessionId).join('\n')); // H8: a record only the store has
+  const all = [...new Set([...keys.split('\n'), ...stored.split('\n')])].filter((key) => key !== '' && key !== shown);
+  const others = all.flatMap((key) => {
+    const summary = selectSheetSummary({ summaries, remote }, key) ?? storedSummary(key);
     return summary !== null && listed(summary) ? [{ key, summary }] : [];
   });
   if (others.length === 0) return null;
@@ -172,6 +184,11 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
   // C9's E11: a running preview stops while the tab is out of view and while the window is hidden (minimized, another
   // Space), which the panel's `visible` does not see
   const inView = useShown() && visible;
+  const waits = useAttention((s) => isAddress(appSessionId) && selectPendingOf(s, appSessionId).some((item) => questionOfItem(item.id) !== null)); // H8
+  const [at, onAt] = useState(false); // H8: the keyboard is in the sheet
+  // H8: in its place, though a page may cover it
+  const inPlace = useLayout((s) => surfaceSession(s) === appSessionId && [...mainInView(s), ...sideInView(s)].some((tab) => tab.id === tabId)) || visible;
+  const yields = useGivesWay(appSessionId, tabId, state, 'session' in sheet ? sheet.session : state.sheet.getState(), inPlace, at); // H8
   const focus = useStore(state.focus);
   // An ask is handed to the sheet while the tab shows, and the sheet puts the keyboard on its card once the card is
   // listed. It is used for the tab's lifetime when the tab goes out of view, whether the body goes with it (another tab
@@ -180,7 +197,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
   // again, as does one that came before the card was listed.
   const pending = visible && focus !== null && !focus.used ? focus : null;
   const landed = useRef<number | null>(null);
-  const listed = pending !== null && sheet.shown === 'sheet' && sheet.model.open.some((question) => question.id === pending.id);
+  const listed = pending !== null && sheet.shown === 'sheet' && sheet.mount.model.open.some((question) => question.id === pending.id);
   useEffect(() => {
     if (listed) landed.current = pending.request;
   }, [listed, pending]);
@@ -204,22 +221,63 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
   };
   const noSheet = useNoSheet(appSessionId, sheet.shown);
   const others = <OtherSheets appSessionId={appSessionId} shown={'session' in sheet ? sheet.session : null} onShow={show} />;
-  if (sheet.shown === 'sheet') {
-    return (
-      <>
-        {others}
-        {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
-            running preview are the record's they were drawn on (C9's branch review) */}
-        <SessionSheet pinNotes key={sheet.session} model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={inView} />
-      </>
-    );
-  }
+  if (yields) return null;
   return (
-    <>
-      {others}
-      <Standing state={noSheet} className="flex-1" />
-    </>
+    <KeptSheet sheet={sheet} keep={waits} inView={inView}>
+      {(drawn) => (
+        <>
+          {(drawn !== null || sheet.shown !== 'reading') && others}
+          <DrawnBeside appSessionId={appSessionId} inPlace={inPlace} sheet={drawn?.session ?? (sheet.shown === 'reading' ? sheet.session : null)} at={at} onAt={onAt}>
+            {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
+                running preview are the record's they were drawn on (C9's branch review) */}
+            {drawn !== null && <SessionSheet pinNotes key={drawn.session} {...drawn.mount} focus={pending} inView={inView} />}
+          </DrawnBeside>
+          {drawn === null && <Standing state={noSheet} className="flex-1" />}
+        </>
+      )}
+    </KeptSheet>
   );
+}
+
+/** H8: the side sheet's own drawing, which says what it draws and whether the person is at it: the keyboard in it, or an
+ * answer begun. */
+function DrawnBeside({ appSessionId, inPlace, sheet, at, onAt, children }: { appSessionId: AppSessionId; inPlace: boolean; sheet: string | null; at: boolean; onAt(at: boolean): void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const begun = useSheets((s) => sheet !== null && selectSheetMemory(s, sheet).drafts.size > 0);
+  useDrawnBeside(appSessionId, inPlace, sheet, at || begun);
+  const follow = () => onAt(root.current?.contains(document.activeElement) === true);
+  useEffect(follow); // an element that goes takes the keyboard with it and says nothing
+  return (
+    <div
+      ref={root}
+      className="contents"
+      onFocus={follow}
+      // a window that loses the keyboard keeps its place
+      onBlur={(event) => document.hasFocus() && !event.currentTarget.contains(event.relatedTarget) && onAt(false)}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * H8: a side sheet in its place whose record the session's page has (./owner.ts) draws nothing and closes, whatever brought it
+ * into view. One that has just come takes the keyboard to the page, at the question it was opened for, so that no press is
+ * dead; one that was there moves it only where it had it.
+ */
+function useGivesWay(appSessionId: AppSessionId, tabId: string, state: SheetToolState, key: string | null, inPlace: boolean, at: boolean): boolean {
+  const yields = useSheetOwner(appSessionId, key) === 'page' && inPlace;
+  const was = useRef({ there: false, at: false });
+  useLayoutEffect(() => {
+    if (!yields) return;
+    const asked = state.focus.getState();
+    if (!was.current.there || was.current.at) showInMain(appSessionId, asked?.used === false ? asked.id : null, state.sheet.getState());
+    void panelHost.closeTab(tabId);
+  }, [yields, appSessionId, tabId, state]);
+  useEffect(() => {
+    was.current = { there: inPlace && !yields, at };
+  }, [inPlace, yields, at]);
+  return yields;
 }
 
 function SheetToolBody({ state, ctx }: { state: SheetToolState; ctx: PanelToolContext }) {
@@ -257,13 +315,14 @@ const servesSheet = (appSessionId: AppSessionId): boolean => useMachines.getStat
 /**
  * The session's sheet in the side column, at `questionId` when one is named: the app's `openSheet`. Another machine's
  * session has its sheet where that machine's endpoint serves it (its roster entry lists `rl2.sheet`, Z16); elsewhere its
- * open shows nothing more than the session it already shows. `session`: the engine session of the record the question
+ * open shows nothing more than the session it already shows. One the main area draws is shown there (H8, ./in-main.ts). `session`: the engine session of the record the question
  * is on, where the opener's item names one (board 940: a continued session's two records).
  */
 export function openSheet(appSessionId: AppSessionId, questionId: string | null, session?: string): void {
   if (!usePanelHost.getState().tools.has(SHEET_TOOL_ID)) return;
   const remote = isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
-  if (remote && !servesSheet(appSessionId)) return;
+  if (remote && showInMain(appSessionId, questionId, session === undefined ? null : addressOf(machineOf(appSessionId), session))) return; // H8: its chat's place draws it
+  if (remote && !servesSheet(appSessionId) && !drawsStored(appSessionId)) return; // H8: a sheet the store draws needs no link
   const key = session === undefined ? undefined : remote ? addressOf(machineOf(appSessionId), session) : session;
   panelHost.addTool<SheetToolParams>(SHEET_TOOL_ID, { appSessionId, params: { ...(questionId !== null && { at: questionId }), ...(key !== undefined && { session: key }) }, activate: true });
 }

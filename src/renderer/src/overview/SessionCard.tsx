@@ -26,10 +26,11 @@ import { machineOf } from '@shared/machine/address';
 import { questionOfItem } from '@shared/attention/sheet-item'; // the question sheet's C3 M4
 import { askedOnce } from '@shared/attention/waiting';
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
+import { storedOn } from '../tools/sheet/stored';
 import { selectSheetHeldKey, sheetKey, useSheets } from '../stores/sheet';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
-import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
+import { TaskLine } from '../attention/other-board'; // the Task Board's B3 M3
 
 type PaneIndex = 0 | 1;
 
@@ -127,6 +128,8 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   const listing = useListing(appSessionId);
   const nameOf = useGroupNames();
   const actions = useRegisteredActions();
+  const onRow = useAttention((s) => storedOn(s, appSessionId).join('\n')); // H8
+  const stored = onRow === '' ? [] : onRow.split('\n');
   if (!session) return null;
   const { record, digest, project, held, heldKey, machine, pending, request, glyph, activity, title, summary, facts } = session;
   // another machine's session has no project of this Mac's: the one the lists hold it under, by its name there
@@ -144,7 +147,9 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   // record is the one inspected (its question, or no request), so arriving work never moves it; else beside the article,
   // outside the key owner a request card binds (digits, Enter, Escape), so a key pressed in it answers nothing there.
   // Another record's pending question is drawn only once deliberately selected (`chosen` retires any other record).
-  const showSheet = record && (question ? chosen === heldKey || (request !== null && !changed) : target.itemId === null && held);
+  // H8: a sheet the store draws, of a Mac that is offline, stays so while an answer to it is under way.
+  const kept = chosen !== null && (chosen === heldKey || stored.includes(chosen));
+  const showSheet = (record || stored.length > 0) && (question ? kept || (request !== null && !changed) : target.itemId === null && held);
   const receipt = record && held && !(showSheet && chosen === heldKey);
   const card = record && controlled && request && !changed && !question ? <CardRequest key={request.id} item={request} paneIndex={paneIndex} /> : null;
   // A missing sheet may leave its summary, never an actionable request or a different record.
@@ -184,7 +189,7 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
         </div>
         {changed && <p role="status" className="m-0 rounded-sm bg-bg-hover p-3 text-ui text-fg">The request changed. Select this session again to review it.</p>}
         {!showSheet && summaryLine}
-        {tasks.map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} />)}
+        {tasks.map((task) => <TaskLine key={task.id} item={task} actions={actions} />)}
         {card}
         {showSheet && <SheetInPlace appSessionId={appSessionId} chosen={chosen} className={REQUEST_FRAME} fallback={summaryLine} />}
         {digest?.lastAssistantLine && (

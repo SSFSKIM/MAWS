@@ -19,7 +19,7 @@
 // pid. A listed session keeps "Stopped" on its line (N155): its glyph is Done's.
 // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, "What the frames do not show"; Q12):
 // a session whose shown item is a task shows the mark, "Task for you" and the task's title in the request's place, and a
-// button that opens this machine's board at the task; another machine's task has no board here, and no button.
+// button that opens this machine's board at the task; another machine's has one where its tasks are here (H8).
 // The hover's 300 ms are armed by the pointer's first movement on the row, as a tip's are (board 939, ui/tip.tsx): a row
 // that comes under a pointer at rest (one listed above it moves the tree down) gets the boundary events at
 // the pointer's unchanged position and no pointermove, and a card opened then stood over the main area unasked, taking
@@ -36,7 +36,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { formatAgo } from '@shared/app/date-format';
 import { plainLine } from '@shared/owner/plain-line';
-import { removedWords, useMachineMark, type MachineMark } from '../app/machine-mark';
+import { removedWords, useMachineMark, type MachineMark, lastSeen } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { useNow } from '../app/use-now';
 import { queryClient } from '../ipc/query';
@@ -70,6 +70,7 @@ import { SIDE_COPY } from '../side/copy'; // E3
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { headingOf } from '@shared/attention/headings'; // the Task Board's B3 M3
 import { boardOpenOf } from '../attention/BoardLine'; // the Task Board's B3 M3
+import { useOtherBoard } from '../attention/other-board'; // the hosted store's H8
 import { TASKS } from '../task-board-app/copy'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 
@@ -406,7 +407,7 @@ function ListedBody({ appId }: { appId: AppSessionId }) {
   if (!listed) return null;
   const glyph = listedGlyph(listed.state, pending);
   const resting = placed !== undefined && isResting(glyph) ? placed : null;
-  // The Task Board's B3: a task shown as the record's card shows it, with no Open (there is no board of its machine here)
+  // The Task Board's B3: a task shown as the record's card shows it, with no Open (but where its Mac's tasks are here, H8)
   const waiting = waitingItem(pending);
   const issued = Date.parse(listed.issued);
   // W77: the age alone, the state word the glyph's (at rest on a card the keyboard opened); N155: "Stopped" stays, since its glyph is Done's
@@ -526,16 +527,10 @@ function RestingWord({ listing, more }: { listing: Listing; more: boolean }) {
   return more ? `${word} · ` : word;
 }
 
-// When an offline machine was last seen: when its link went down, as the roster says.
-function lastSeen(since: string | null, now: number): string | null {
-  const at = since === null ? Number.NaN : Date.parse(since);
-  return Number.isFinite(at) ? `last seen ${formatAgo(Math.max(0, now - at), { narrow: true })}` : null;
-}
-
 // The Task Board's B3 M3: a task in the request's place (its mark, "Task for you", its title), and its Open
 function TaskPreview({ item }: { item: AttentionItem }) {
   const heading = headingOf(item);
-  const open = boardOpenOf(useRegisteredActions(), item.id, ipc.localMachine);
+  const open = boardOpenOf(useRegisteredActions(), item.id, ipc.localMachine, useOtherBoard(item.id));
   return (
     <div role="group" aria-label={`${heading.text}: ${item.summary}`} data-hover-task={item.id} className="flex flex-col gap-3 text-ui-sm text-fg">
       <div className="flex items-center gap-1.5 text-warning">

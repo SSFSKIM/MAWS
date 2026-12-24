@@ -363,7 +363,7 @@
 "events.pty.data":[".ptyId PtyId"],
 "events.pty.exit":[".ptyId PtyId"],
 "events.pulls.tellChanged":[".tells[].appSessionId AppSessionId"],
-"events.remote.attention":[".items[].appSessionId AppSessionId",".items[].id AttentionId"],
+"events.remote.attention":[".answerable[] AttentionId",".items[].appSessionId AppSessionId",".items[].id AttentionId",".stored[].row AppSessionId"],
 "events.remote.gap":[".appSessionId AppSessionId"],
 "events.remote.historyTooLarge":[".appSessionId AppSessionId"],
 "events.remote.reopened":[".appSessionId AppSessionId"],

@@ -16,7 +16,8 @@
 // the link kept, and the passes and the sweep go on from where they were once it is listed again.
 // No call is made in off or ready. Lists, records and files go in named, fresh or not: they are the machine's own
 // records and prove nothing of a member. The presses call and every door wait for fresh: a sweep (road.ts) is asked for
-// when the state becomes fresh on a link, by a `store-ask` that says `presses`, and by its own retry.
+// when the state becomes fresh on a link, by a `store-ask` that says `presses`, when sminos has linked, when a kind that
+// could not judge a press reads again, and by its own retry. It asks for none while sminos is not linked.
 //
 // What is kept across a restart is each kind's last finished list with its stamp, its holes and the backoff of a pass
 // that keeps failing (`store-synced.json`, sync.ts says why; losing it costs one read), and what this machine answered of
@@ -45,6 +46,8 @@ export type StoreEngineDeps = {
   readOrg(): Promise<boolean>;
   /** The policy's read-only setting. */
   readOnly(): boolean;
+  /** Whether sminos's link to the endpoint is whole, without which no press is asked for (road.ts). Absent: always. */
+  linked?(): boolean;
   /**
    * `store-synced.json`: read, the file for the enrollment held now (its `kinds` empty where nothing is held for it; null
    * while none is held); written whole, under the `of` it was read with (refused, thrown, once that is not the
@@ -150,6 +153,7 @@ export class StoreEngine {
           staleLink: (epoch) => this.#staleLink(epoch),
           saved: () => this.#save(),
           stampMoved: () => void this.#road.verdicts(kind.name).catch(() => {}),
+          readable: () => this.#road.readable(kind.name),
         }),
       );
     }
@@ -163,6 +167,7 @@ export class StoreEngine {
         const named = this.#named();
         return named === null ? null : { epoch: this.#epoch, fresh: named.fresh, target: named.enrollment };
       },
+      linked: () => deps.linked?.() ?? true,
       scratch: () => deps.scratch(),
       hold: (reason) => deps.hold(reason),
       log: (line) => deps.log(line),
@@ -221,6 +226,11 @@ export class StoreEngine {
   ended(): void {
     if (this.#state.at === 'stopped') return;
     this.#end('off');
+  }
+
+  /** sminos's link is whole again: the presses that waited for it are swept now. */
+  sminosLinked(): void {
+    if (this.#state.at === 'named') this.#road.doorsBack();
   }
 
   /** The policy changed: a list whose status says what the read-only setting is now, with no read. */

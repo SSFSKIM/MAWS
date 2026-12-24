@@ -52,6 +52,9 @@ const service = (): SheetService => ({
   put: async () => (steps.push('put'), { ok: true, results: [] }),
   body: async () => ({ kind: 'gone' }),
   file: (session, video, offset, length) => (fileAsks.push(offset), fileOf(session, video, offset, length)), // C9, Track V: the video route's
+  closed: async () => null, // the question sheet's C11, whose reads are the service's own suite's
+  closedQuestion: async () => null,
+  closedBody: async () => ({ kind: 'gone' }),
   upload: async () => (steps.push('upload'), { ok: false, why: 'stand-in' }),
   onChange: () => () => {},
   door: () => DOOR,

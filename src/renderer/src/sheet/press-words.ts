@@ -109,6 +109,20 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
   return cards;
 }
 
+/**
+ * H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): what a sheet drawn from its Mac's link draws of
+ * this window's own presses still under way at the hub, once the sheet is the link's again: where each stands, and Send
+ * again, which sends the same lines over the link under their own keys; a take back's stands on the card of the answer it
+ * names. A line the link's model shows is drawn as it has it.
+ */
+export function carriedCards(model: Pick<SheetModel, 'session' | 'open' | 'sent' | 'pending'>, presses: readonly StorePress<SheetLine>[], mac: string, live: boolean | null): ReadonlyMap<string, CardPress> {
+  const there = new Set([...model.open.flatMap((question) => question.queued?.key ?? []), ...model.sent.map((entry) => entry.key), ...model.pending.map((outcome) => outcome.key)]);
+  const under = presses.filter((press) => press.lines?.every((line) => !there.has(line.key)) === true);
+  const again = new Map(under.flatMap((press) => (press.standing.state === 'answered' || press.standing.state === 'lost' ? [] : (press.lines ?? []).map((line) => [line.kind === 'retract' ? line.target! : line.key, press.key] as const))));
+  const cards = cardPresses(model, { presses: under, settling: new Map(), mac, live });
+  return new Map([...cards].map(([id, card]) => [id, { key: card.key, answer: card.answer, words: card.words, takeBack: false, edit: false, again: again.get(card.key) ?? null }]));
+}
+
 /** The key of a line the presses hold an `applied` verdict for that names question `id`, with the line where the host
  *  holds it. */
 function appliedVerdict(session: string, presses: readonly StorePress<SheetLine>[], id: string): { key: string; line?: SheetLine } | undefined {
@@ -143,6 +157,7 @@ export function retractsOut(session: string, presses: readonly StorePress<SheetL
     const { standing } = press;
     for (const line of press.lines ?? []) {
       if (line.kind !== 'retract' || line.target === undefined) continue;
+      if (standing.state === 'lost') continue; // H8: the hub never had it
       if (standing.state === 'unknown') out.set(line.target, press.key);
       else if (standing.state !== 'answered' || ('receipt' in standing && standing.receipt.sheet === 'appended' && !Object.hasOwn(standing.verdicts, line.key))) out.set(line.target, null);
     }
@@ -156,10 +171,16 @@ export function hiddenSettling(model: Pick<SheetModel, 'hidden'>, settling: Read
 }
 
 /** KS3: the line a part whose copy is behind draws, at the sheet's head and the overview's, or null. The time it
- *  claims is the copy's (S9), its exact time `exact`; a part the hub dropped says that instead (KS10). */
+ *  claims is the copy's (S9), its exact time `exact`; a part the hub dropped says that instead (KS10). Where the surface
+ *  knows that the Mac cannot be reached (H8) it says so, and since when, as the board does. */
 export function behindLine(copy: PartCopy, mac: string, now: number): { text: string; exact?: string } | null {
   if (copy.gone || !copyBehind(copy, now)) return null;
   if (copy.listed === null) return { text: W.noCopy(mac) };
-  const age = now - Date.parse(copy.listed);
-  return { text: age < 60_000 ? W.copyJustNow(mac) : W.copyFrom(mac, dateFormats().age(age)), exact: formatDateTime(Date.parse(copy.listed)) };
+  const ageOf = (at: string) => (now - Date.parse(at) < 60_000 ? null : dateFormats().age(now - Date.parse(at)));
+  if (copy.reachable !== undefined && copy.reachable !== true) {
+    const { since } = copy.reachable;
+    return since === null ? { text: W.offline(mac, undefined) } : { text: W.offline(mac, ageOf(since)), exact: formatDateTime(Date.parse(since)) };
+  }
+  const age = ageOf(copy.listed);
+  return { text: age === null ? W.copyJustNow(mac) : W.copyFrom(mac, age), exact: formatDateTime(Date.parse(copy.listed)) };
 }

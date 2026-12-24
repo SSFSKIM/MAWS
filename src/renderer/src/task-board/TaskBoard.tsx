@@ -154,6 +154,7 @@ export function TaskBoard(props: TaskBoardProps) {
   const many = props.parts !== undefined;
   const { view, onView, memory, onMemory, onClosedShown } = props;
   const hub = many ? (props.hub ?? null) : null;
+  const tells = many && props.tellsRefusals === true;
   const parts: readonly Part[] = many
     ? props.parts.map((part) => ({ ...part, trouble: part.trouble ?? null, closedTrouble: part.closedTrouble ?? null, unread: part.unread ?? 0 }))
     : [{ machine: null, board: props.board, trouble: props.trouble ?? null, closed: props.closed, closedTrouble: props.closedTrouble ?? null, card: props.card, stubs: NO_STUBS, unread: 0, host: props.host, presses: NO_PRESSES, copy: null, pairing: props.pairing }];
@@ -610,7 +611,7 @@ export function TaskBoard(props: TaskBoardProps) {
       onRow={chooseRow}
       hrefOf={hrefOf}
       hubLine={hub?.list ?? null}
-      second={memory.second}
+      second={tells ? memory.second.filter((note) => refOfKey(note.task).machine === null) : memory.second}
       onCloseNote={(key) => onMemory((current) => ({ ...current, second: current.second.filter((note) => note.task !== key) }))}
       now={now}
     />

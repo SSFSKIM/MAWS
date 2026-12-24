@@ -5,7 +5,7 @@ const noise = 20;
 const small = 100;
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const rank = (values: number[], p = 95) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * p / 100) - 1];
-const stats = (values: number[]) => ({
+export const stats = (values: number[]) => ({
   n: values.length, p50: rank(values, 50), p95: rank(values), worst: Math.max(...values),
 });
 const blocks = (values: number[], reduce: (xs: number[]) => number) =>
@@ -15,13 +15,13 @@ const target: Record<string, number> = {
 };
 const plusRTT = new Set(['cold', 'attention', 'receipt']);
 
-function totals(names: string[]) {
+export function totals(names: string[]) {
   const counts: Record<string, number> = {};
   for (const name of names) counts[name] = (counts[name] ?? 0) + 1;
   return counts;
 }
 
-function diagnostics(series: Attempt[], side: 'host' | 'elapsed', exclude: string[] = []) {
+export function diagnostics(series: Attempt[], side: 'host' | 'elapsed', exclude: string[] = []) {
   const keys = new Set(series.flatMap(t => Object.keys(t[side])));
   return Object.fromEntries([...keys].filter(key => !exclude.includes(key)).map(key =>
     [key, stats(series.flatMap(t => t[side][key] ?? []))]));

@@ -16,6 +16,10 @@ function fakeApi(overrides: Partial<Api> = {}): Api {
     upload: vi.fn(async () => ({ ok: true as const, path: 'uploads/maws-0123.png' })),
     frame: vi.fn(async () => ({ ok: false as const, why: 'failed' as const })),
     bodyBytes: vi.fn(async () => ({ ok: false as const, why: 'gone' as const })),
+    previous: vi.fn(),
+    previousQuestion: vi.fn(),
+    previousBody: vi.fn(),
+    previousBytes: vi.fn(),
     ...overrides,
   };
 }

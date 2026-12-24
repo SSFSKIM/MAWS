@@ -2,6 +2,7 @@
 // 2026-10-28-p5-o8-org-interface.md, "The label"; Q2): first names in the machine chip's secondary style, faint while the
 // machine is offline, truncated with the title so the chip after them keeps its room. Without owners, the title as it was.
 import type { AppSessionId } from '@shared/graph/ids';
+import { isGreyed, selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { ownersLabel } from './owners';
 
@@ -11,6 +12,10 @@ export const useOwnersLabel = (appId: AppSessionId): string | null =>
     const listed = s.listed.get(appId);
     return listed === undefined ? null : ownersLabel(listed.owners, s.member, s.members);
   });
+
+/** Whether a row whose machine is `offline` is greyed: one that asks something the person can answer all the same is not (H8). */
+export const useRowGreyed = (appId: AppSessionId, offline: boolean): boolean =>
+  useAttention((s) => offline && !(s.greyed.has(appId) && selectPendingOf(s, appId).some((item) => !isGreyed(s, item))));
 
 /** `strong`: the session needs the person. */
 export function RowTitle({ title, owners, offline, strong }: { title: string; owners: string | null; offline: boolean; strong: boolean }) {

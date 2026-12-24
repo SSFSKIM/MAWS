@@ -10,7 +10,7 @@ import { RACE, settledWords, useRace } from '../lane-a/race';
 import { useSessionControls } from '../session/controls/controls-for';
 import { ANSWERED_ELSEWHERE } from '../stores/attention';
 import { CardButton, Muted } from './controls';
-import { WAITING } from './copy';
+import { CARD_WORDS, WAITING } from './copy';
 import { ALLOW_ONCE, DENY, useDelivery } from './delivery';
 import { useSteadyPress } from './steady-press';
 import type { WholeRequest } from './whole-request';
@@ -19,7 +19,7 @@ export type PermissionRequest = Extract<SessionEvent, { kind: 'permission.reques
 
 export function CardConsent({ item, request, whole, onReview, fallback }: { item: AttentionItem; request: PermissionRequest; whole: WholeRequest; onReview(): void; fallback: ReactNode }) {
   const block = useRef<HTMLDivElement>(null);
-  const { phase, failed, submit, entry } = useDelivery(item, undefined);
+  const { phase, failed, submit, entry } = useDelivery(item, request, undefined);
   const controls = useSessionControls(item.appSessionId);
   const race = useRace(item);
   const allow = controls?.answerCapability(item, ALLOW_ONCE).available === true;
@@ -42,8 +42,13 @@ export function CardConsent({ item, request, whole, onReview, fallback }: { item
         {(settled !== null || phase === 'not_pending') && <Muted>{settled ?? ANSWERED_ELSEWHERE}</Muted>}
         {failed !== null && (
           <p role="alert" className="m-0 text-ui-sm text-danger">
-            {WAITING.undelivered}
+            {failed.retry === null ? CARD_WORDS.changed : WAITING.undelivered}
             {failed.detail && `: ${failed.detail}`}
+          </p>
+        )}
+        {entry?.phase === 'unconfirmed' && (
+          <p role="alert" className="m-0 text-ui-sm text-warning">
+            {CARD_WORDS.unconfirmed}. {CARD_WORDS.unconfirmedReview}.
           </p>
         )}
         {offered && (

@@ -183,6 +183,18 @@ const answersWithoutMode = (input: unknown): boolean => {
   const answer = typeof input === 'object' && input !== null ? (input as { answer?: unknown }).answer : undefined;
   return !(typeof answer === 'object' && answer !== null && (answer as { kind?: unknown }).kind === 'plan' && Object.hasOwn(answer, 'mode'));
 };
+/**
+ * RW1's delayed controls (docs/doperpowers/specs/2026-12-20-remote-workstation-design.md, "Delayed controls"; EXPERIMENTAL,
+ * not an approved contract): a Stop's `presented` binds it to the launch and the live turn its window showed, which the
+ * engine host checks at its claim and its write (actions.ts hands it only to a host that lists `engine.turnBoundStop`).
+ * Only an identified turn is taken: a `presented` with no turn (`turnId: null`) is not this contract (`malformed`, unrun).
+ * A Stop with no `presented` is the unbound Stop it was before.
+ */
+const stopsUnboundOrOnATurn = (input: unknown): boolean => {
+  if (typeof input !== 'object' || input === null || !Object.hasOwn(input, 'presented')) return true;
+  const presented = (input as { presented?: unknown }).presented;
+  return typeof presented === 'object' && presented !== null && typeof (presented as { turnId?: unknown }).turnId === 'string';
+};
 /** `forward.open`'s args: exactly a port. */
 const isForwardArgs = (input: unknown): boolean =>
   typeof input === 'object' && input !== null && !Array.isArray(input) && Object.keys(input).length === 1 && Number.isInteger((input as { port?: unknown }).port) && (input as { port: number }).port >= 1 && (input as { port: number }).port <= 65535;
@@ -235,7 +247,7 @@ export const OFFERS: Offers = {
     // Lane B's conversation, through the engine host's ledger (M7's `host.op`), and its reads (M8).
     'session.send': laneB('act'),
     'session.steer': laneB('act'),
-    'session.interrupt': laneB('act'),
+    'session.interrupt': { ...laneB('act'), accepts: stopsUnboundOrOnATurn },
     'session.answer': { ...laneB('act'), accepts: answersWithoutMode },
     'session.queue.edit': laneB('act'),
     'session.queue.promote': laneB('act'),

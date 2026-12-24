@@ -18,6 +18,7 @@ import type { MachineState } from '@shared/ipc/schema/machines';
 import { phaseOf, showsOffline } from '@shared/machine/link-phase';
 import type { MachineRef } from '@shared/machine/ref';
 import type { StoreConnection } from '@shared/store-client/window';
+import { unreadSince } from '@shared/store-host/host';
 import { usePhaseClock } from '../app/machine-mark';
 import { usePlaced } from '../app/shown';
 import { ipc } from '../ipc/client';
@@ -64,10 +65,12 @@ function withRead(base: TaskBoardHost, task: string | null, current: boolean, wa
 }
 
 /** Whether a Mac can be reached, by this app's link to it; absent where it has none, and the copy's own time decides.
- *  Offline since its link dropped, or, where no link has stood since the app began, since the Mac last called the hub. */
-function reachableOf(entry: MachineState | undefined, now: number, heard: string | null): Pick<PartCopy, 'reachable'> {
+ *  Offline since its link dropped, or, where no link has stood since the app began, since the Mac last called the hub; its
+ *  tasks as of before that where it could not read them itself by then (`unread`). */
+function reachableOf(entry: MachineState | undefined, now: number, copy: PartCopy): Pick<PartCopy, 'reachable'> {
   if (entry === undefined) return {};
-  return { reachable: showsOffline(phaseOf(entry, now)) ? { since: entry.generation > 0 ? entry.since : heard } : true };
+  if (!showsOffline(phaseOf(entry, now))) return { reachable: true };
+  return { reachable: { since: copy.unread !== undefined ? unreadSince(copy) : entry.generation > 0 ? entry.since : copy.heard } };
 }
 
 const asOf = (since: string, now: number) => (new Date(since).toDateString() === new Date(now).toDateString() ? formatClock(Date.parse(since)) : formatDayTime(Date.parse(since)));
@@ -173,6 +176,7 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
     <TaskBoard
       parts={parts}
       hub={hub}
+      tellsRefusals
       {...kept}
       chosen={at !== null && parts.some((part) => part.machine.ref === at.machine) ? at : null}
       onChoose={(chosen) => place.go(chosen === null || chosen.machine === local ? { kind: 'taskBoard', task: chosen?.task ?? null } : { kind: 'taskBoard', task: chosen.task, machine: chosen.machine as MachineRef })}
@@ -199,7 +203,7 @@ function otherPart(mac: OtherMac, entry: MachineState | undefined, now: number, 
     unread: loading ? 0 : read.unread,
     host: shownHost(mac, entry?.state === 'up', writerHere),
     presses: mac.presses,
-    copy: { ...mac.copy, ...reachableOf(entry, now, mac.copy.heard) },
+    copy: { ...mac.copy, ...reachableOf(entry, now, mac.copy) },
     pairing: otherMacs.generation,
   };
 }

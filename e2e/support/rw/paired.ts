@@ -16,7 +16,7 @@ import type { DepthReply } from '../../../test/support/rw/depth-paired';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
 import {
   approvedSsh, check, hardware, hardwareSchema, matchPair, pairedAdmission, peerBinding, preflight, requireCoverage,
-  serialControl, verifyAttempt, verifySettle, withCleanup, type Client,
+  routeFailure, serialControl, verifySettle, withCleanup, type Client,
 } from '../../../test/support/rw/paired';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
 import type { Pressure } from '../../../test/support/rw/route-transfer';
@@ -27,7 +27,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import type { Native } from './native';
 import { journeys, warm } from './journeys';
 import { runNative, type Driver, type Slot } from './rig';
-import { beginPressure, calibrate } from './route';
+import { beginPressure, calibrate, link } from './route';
 
 type Add = (close:()=>Promise<unknown>)=>void;
 type Start = {project:string;cwd:string;proof:string};
@@ -91,24 +91,6 @@ function controls(ask:Ask,claudeConfigDir:string) {
 }
 
 type Role = 'p'|'control'|'responder';
-type Bench = {
-  mark(ref:string):void;
-  transitions(ref:string):{carrier:string|null}[];
-  machines():{ref:string;name:string;state:string;carrier:string|null}[];
-};
-async function link(app:MawsLaunch,m:Client,mark=false) {
-  return app.app.evaluate((_electron,{ref,name,mark})=>{
-    const bench = (globalThis as {__maws_remote_bench?:Bench}).__maws_remote_bench;
-    if (!bench) throw new Error('paired observation seam missing');
-    const machine = bench.machines().find(entry => entry.ref === ref && entry.name === name);
-    if (machine?.state !== 'up') return null;
-    if (mark) bench.mark(ref);
-    const transitions = bench.transitions(ref);
-    return {carrier:machine.carrier,stable:!transitions.length,
-      switched:transitions.some(t=>t.carrier && t.carrier !== machine.carrier)};
-  },{ref:m.pair.ref,name:m.pair.name,mark});
-}
-
 async function openDevice(m:Client,role:Role,host:string,route:NativeRoute,add:Add,hostReady=true) {
   const {address,port,ref} = m.pair;
   const root = join(m.roots.scratch,'run',role);
@@ -138,7 +120,7 @@ async function openDevice(m:Client,role:Role,host:string,route:NativeRoute,add:A
 
 async function ready(app:MawsLaunch,m:Client,route:NativeRoute) {
   await expect.poll(async () => {
-    const seen = await link(app,m,true);
+    const seen = await link(app,m.pair,true);
     return seen?.carrier === (route.direct ? 'direct':'relay') && route.traffic.up > 0 && route.traffic.down > 0;
   },{timeout:60_000,message:'expected paired carrier and traffic'}).toBe(true);
 }
@@ -188,6 +170,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     const scratch = join(m.roots.scratch,'run');
     mkdirSync(scratch,{mode:0o700});
     add(async () => rmSync(scratch,{recursive:true,force:true}));
+    writeFileSync(join(scratch,'pid'),String(process.pid),{mode:0o600}); // staging.ts: this slot has not ended
     const target = await remote(m,slot,add,config,org);
     let initiate:Parameters<typeof attachControl>[2];
     const producer = await target.attach(async start => {
@@ -298,8 +281,10 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     await ready(app,m,route);
     for (const [i,item] of stream.entries()) {
       item.onStart(() => {
+        const probe = sample(); // a stale one is refused before the action
+        slot.started?.();
         bulk?.trigger();
-        probes[i] = {...sample(),barrier:item.barrier};
+        probes[i] = {...probe,barrier:item.barrier};
         origin ??= snapshot();
         wire.start(i);
       });
@@ -307,8 +292,8 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
         wire.end(i);
         if (--remaining === 0) {
           final = snapshot();
-          observerLink = link(app,m).catch(() => null);
-          if (second) responderLink = link(second,m).catch(() => null);
+          observerLink = link(app,m.pair).catch(() => null);
+          if (second) responderLink = link(second,m.pair).catch(() => null);
           if (restored) {
             const revision = route.revision;
             const confirm = restored;
@@ -322,33 +307,47 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
         }
       });
     }
-    let returned:Executor|Executor[];
+    let returned:Executor|Executor[]|undefined;
+    let died:{error:unknown}|undefined;
     try {
       returned = await driver.run(n);
       stream.forEach(item => item.stop());
       wire.audited();
+    } catch (error) {
+      // After the action this may be the route's doing (a read over a link that went down); its witnesses decide below.
+      if (!slot.witnessed || !stream.every(item => item.started)) throw error;
+      died = {error};
+      stream.forEach(item => item.stop());
+      wire.audited();
     } finally { if (bulk) await bulk(); }
     check(!scene.quiet || bulk);
-    const reports = Array.isArray(returned) ? returned : [returned];
-    check(reports.length === stream.length && origin && final && cuts === restores);
+    check(origin && final && cuts === restores);
     slot.diagnostics?.({wire:await wire.diagnostics(route.wireBytes + (other?.wireBytes ?? 0))});
     const endLink = await observerLink;
-    check(endLink && !endLink.switched);
     const changed = cuts > 0 || launches > 0;
+    let failure:string|null = null;
     if (second) {
+      check(endLink && !endLink.switched);
       const replyLink = await responderLink;
       check(!changed && origin.other && final.other && replyLink && !replyLink.switched);
       verifySettle(cell.path,origin.primary,{...final.primary,...endLink},origin.other,{...final.other,...replyLink});
-    } else if (changed) {
-      if (restored) check(await confirmed);
-      check(matched && endLink.carrier === cell.path.split('/')[1] && final.primary.revision > origin.primary.revision &&
-        final.primary.up > origin.primary.up && final.primary.down > origin.primary.down);
-    } else verifyAttempt(cell.path,origin.primary,{...final.primary,...endLink});
+    } else {
+      check(!changed || matched);
+      failure = routeFailure(cell.path,{before:origin.primary,after:final.primary,link:endLink ?? null,
+        ...(changed && {recovered:!restored || await confirmed === true})});
+      // Asked after the load window's last sample is on its way: a host whose hub link redialed or went refuses.
+      if (!failure && !await target.ask('verify').then(reply => reply.barrier === barrier,() => false)) failure = 'host link changed';
+      check(!failure || slot.witnessed);
+    }
+    if (died && !failure) throw died.error;
+    const reports = died ? stream.map(item => item.lost()) : Array.isArray(returned) ? returned : [returned!];
+    check(reports.length === stream.length);
     const trials = await Promise.all(reports.map(async (report,i) => {
       const wireBytes = await wire.bytes(i);
-      return stream[i].finish({...report,wireBytes},probes[i],'real');
+      return stream[i].finish({...report,wireBytes},probes[i],'real',failure ? 'failed' : undefined);
     }));
-    check((await target.ask('verify')).barrier === barrier);
+    slot.witnessed?.(trials,failure);
+    if (second) check((await target.ask('verify')).barrier === barrier);
     trials.forEach((trial,i)=>slot.timing?.observe(stream[i].startedAt,trial.end));
     slot.timing?.collected();
     return trials;

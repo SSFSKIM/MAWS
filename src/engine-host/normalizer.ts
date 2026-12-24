@@ -38,7 +38,7 @@ import {
 } from '@shared/wire/frames';
 import type { JournalRow } from '@shared/wire/journal';
 import { bashPartOf, denialKindOf, engineUserMarkerOf, spillPathOf, stringOrNull, tokenUsageOf, type Attribution, type EventSink } from './normalizer-support';
-import { mapInboundCancel, mapInboundRequest, mapMawsAskMeta, mapOutboundResponse, type InboundEntry } from './normalizer-controls';
+import { mapInboundCancel, mapInboundRequest, mapMawsAskMeta, mapOutboundResponse, sameRequest, type InboundEntry } from './normalizer-controls';
 import { mapSystemFrame, pluginLoadIssues, type TaskRegistry } from './normalizer-system';
 import type { SafeguardVerdict } from '@shared/graph/enums';
 import { messageText, peerEventsOf } from '@shared/engine/peer-envelope'; // E7
@@ -757,13 +757,16 @@ export class Normalizer {
   // read (whoever asked: the host at each turn's end, or C7's context popover).
   private inboundResponse(frame: ControlResponseFrame, out: Emitter, attribution: Attribution): void {
     // Any response envelope may re-deliver the engine's still-open requests (SPEC 45 ControlResponseEnvelope); those we
-    // do not already hold become their *.requested events here, as the broker re-accepts them from the same row.
+    // do not already hold, or hold with other content, become their *.requested events here, as the broker re-accepts them
+    // from the same row.
     for (const key of ['pending_permission_requests', 'pending_user_dialog_requests'] as const) {
       const list = (frame.response as Record<string, unknown>)[key];
       if (!Array.isArray(list)) continue;
       for (const raw of list) {
         const pending = ControlRequestFrameSchema.safeParse(raw);
-        if (pending.success && !this.state.inbound.has(pending.data.request_id as RequestId)) mapInboundRequest(this.state.inbound, pending.data, out, attribution, this.state.openAsks, this.fromSubagent);
+        if (!pending.success) continue;
+        const held = this.state.inbound.get(pending.data.request_id as RequestId);
+        if (held === undefined || !sameRequest(held.request, pending.data.request)) mapInboundRequest(this.state.inbound, pending.data, out, attribution, this.state.openAsks, this.fromSubagent);
       }
     }
     const requestId = frame.response.request_id as RequestId;

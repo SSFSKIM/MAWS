@@ -30,7 +30,10 @@ import { readPressLine } from '@shared/task-store/acts';
 import { AccessEnded, StoreRefused, StoreUnreachable, type StoreClient } from './client';
 import type { LiveCopy } from './copy';
 
-export type PressAct = { machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: Hex64[] };
+export type PressAct = {
+  machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: Hex64[];
+  tried?: true; // H8: its lines were tried over the Mac's link before; no part of what is signed
+};
 
 /** A press whose arrival is not known: sent within its minute without an answer, and not found by its key after it.
  * `retry` sends the same bytes again, never another press. */

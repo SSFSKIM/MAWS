@@ -4,7 +4,7 @@ import { attemptSchema, readAttempt, requireEvidence } from './evidence.ts';
 import { attempts, catalog, roster, streamMarkers, type Cell } from './scenarios.ts';
 import { headerSchema, packetSchema, readCell } from './run.ts';
 import { attest, readRig } from './rig-attestation.ts';
-export { admission, attest, loadWindow, readRig, verifyHardware } from './rig-attestation.ts';
+export { admission, attest, loadWindow, matchClaim, readRig, verifyHardware } from './rig-attestation.ts';
 
 const width = (cell:Cell) => cell.scene.id.endsWith('/stream') ? streamMarkers.length : 1;
 
@@ -35,7 +35,7 @@ function ownedSlot(sender:Cell['sender'],collection:string,key:string,ordinal:nu
 export const slot=(collection:string,key:string,ordinal:number)=>ownedSlot('mac',collection,key,ordinal);
 export const peerSlot=(collection:string,key:string,ordinal:number)=>ownedSlot('peer',collection,key,ordinal);
 type Slot = ReturnType<typeof slot>;
-const pathOf = (dir:string,{collection,cell,ordinal}:Slot) => join(dir,collection+'-'+roster.indexOf(cell)+'-'+ordinal+'.json');
+export const pathOf = (dir:string,{collection,cell,ordinal}:Slot) => join(dir,collection+'-'+roster.indexOf(cell)+'-'+ordinal+'.json');
 export const opened = (dir:string,s:Slot) => existsSync(pathOf(dir,s));
 
 export function save(dir:string,s:Slot,observations:unknown[]) {

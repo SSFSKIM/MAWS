@@ -2,7 +2,7 @@
 // grouping*). One attention table feeds the sidebar row, the tab glyph, the Overview card and the OS notification
 // (§5.7); these are its pure readings, testable without React.
 import type { AttentionItem } from '@shared/graph/attention';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { ForeignHolder, SessionRecord } from '@shared/graph/session';
 import { isActionable, waits } from '@shared/attention/kinds';
 import { isSheetItem } from '@shared/attention/sheet-item';
@@ -37,6 +37,8 @@ export const WAITING_TONE_CLASS: Record<WaitingTone, string> = { calm: 'text-inf
 export interface NeedsYouContext {
   listed?: ReadonlyMap<AppSessionId, { title: string }>;
   greyed?: ReadonlySet<AppSessionId>;
+  /** The hosted store's H8: of the greyed sessions' items, those that can be answered all the same. */
+  answerable?: ReadonlySet<AttentionId>;
 }
 const NONE_LISTED: ReadonlyMap<AppSessionId, { title: string }> = new Map();
 const NONE_GREYED: ReadonlySet<AppSessionId> = new Set();
@@ -61,14 +63,17 @@ export function waitingItem(items: AttentionItem[]): Omit<NeedsYouRow, 'appSessi
 export function needsYou(
   bySession: Map<AppSessionId, AttentionItem[]>,
   records: ReadonlyMap<AppSessionId, SessionRecord>,
-  { listed = NONE_LISTED, greyed = NONE_GREYED }: NeedsYouContext = {},
+  { listed = NONE_LISTED, greyed = NONE_GREYED, answerable }: NeedsYouContext = {},
 ): NeedsYouRow[] {
   const rows: NeedsYouRow[] = [];
   for (const [appSessionId, items] of bySession) {
     const record = records.get(appSessionId);
     if (record ? record.archived : !listed.has(appSessionId)) continue;
-    const waiting = waitingItem(items);
-    if (waiting) rows.push({ appSessionId, ...waiting, ...(greyed.has(appSessionId) && { greyed: true as const }), ...(calmWaiting(items) && { calm: true as const }) });
+    // H8: a greyed session's row stands for what of it can be answered now, where anything can; else for what is greyed
+    const live = !greyed.has(appSessionId) ? items : answerable === undefined ? [] : items.filter((item) => answerable.has(item.id));
+    const stands = waitingItem(live) === null ? items : live;
+    const waiting = waitingItem(stands);
+    if (waiting) rows.push({ appSessionId, ...waiting, ...(stands !== live && { greyed: true as const }), ...(calmWaiting(stands) && { calm: true as const }) });
   }
   const title = (id: AppSessionId) => {
     const record = records.get(id);

@@ -8,6 +8,7 @@ import { COMMAND_BUDGETS_MS } from '../services/command-budgets';
 import type { AppSessionId } from '@shared/graph/ids';
 import { runFolder } from '@shared/sessions/working-folder'; // UX wave U5: an export's fallback folder
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
+import type { OrgRows } from '@shared/ipc/schema/org';
 import { REGISTRY } from '@shared/ipc/registry'; // P5 O3-D M1: the bus's register reads each name's owner
 import { statSync } from 'node:fs'; // E11 F2b: the bundle on disk
 import { join } from 'node:path';
@@ -58,6 +59,7 @@ import { excludeFromBackup } from '@shared/fs/backup-exclusion';
 import { storeLinks } from './store/links'; // the hosted store's H8
 import { registerStoreHandlers } from './store/register'; // the hosted store's H8
 import { createStore } from './store/store'; // the hosted store's H8
+import { createStoreWaits, type StoreWaits } from './store/waits';
 import { orgStanding } from '@shared/org/standing'; // the hosted store's H8
 import { createRegistryFeed } from './org/registry-feed'; // P5 O8 M1
 import { registerOrgHandlers, registerPolicyHandlers, registerProjectsHandlers, registerRowsHandler } from './org/register'; // P5 O8 M1; M2: org.rows; M6b: org.policy.*; the project registry: org.projects, org.removals.*
@@ -780,6 +782,13 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const projectActs = startProjectActs({ hosts, registry, roster: () => roster, link: (ref) => machines.remote(ref), send: (link, name, input) => remoteLaneB.dispatch(link, name, input, { client: mainClient, target: link.machine }), register: registerMainHandler, emit: (value) => void emit('org.projectActs.changed', value), log: (line) => console.log(line) });
   shutdown.add('project acts', projectActs.stop);
   const rowsListeners = new Set<() => void>(); // the Peers spec's M1
+  // The hosted store's H8 (section 6): a session of an offline Mac with a question here and no listing gets a row all the
+  // same, for the windows alone: main's own readers of the rows (lanes, records) go on by the listings
+  let waits: StoreWaits | null = null;
+  const withStandIns = (rows: OrgRows): OrgRows => {
+    const stand = (waits?.rows() ?? []).filter((row) => !rows.rows.some((r) => r.machine === row.machine && r.session === row.session));
+    return stand.length === 0 ? rows : { ...rows, rows: [...rows.rows, ...stand] };
+  };
   const remoteRows = createRemoteRows({
     session,
     feed: orgFeed,
@@ -789,7 +798,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     link: (ref) => machines.remote(ref), // P5 O8 M6b: each roster machine's channel listings (a private session's)
     files: orgDir,
     emit: (rows) => {
-      if (!rowsHeld) void emit('org.rows.changed', rows);
+      if (!rowsHeld) void emit('org.rows.changed', withStandIns(rows));
       remoteLaneB.refresh(); // P5 O7 M2: a row's lane decides whether its tab is remote lane B's
       registry.refresh(); // the project registry: a project the member sees only through a session
       for (const listener of [...rowsListeners]) listener(); // the Peers spec's M1: the reader's held listings moved
@@ -799,7 +808,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   laneOfRow = (machine, session) => remoteRows.rows().rows.find((row) => row.machine === machine && row.session === session)?.lane ?? null;
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
   void remoteRows.loaded.then(() => remoteLaneB.refresh());
-  registerRowsHandler({ register: registerMainHandler, rows: remoteRows });
+  registerRowsHandler({ register: registerMainHandler, rows: { rows: () => withStandIns(remoteRows.rows()) } });
   // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md): the app's one client of the hub's
   // store, for every window: what the person's other Macs sent, read and pressed under this device's key (src/main/store/)
   const otherMacs = storeLinks(machines, roster);
@@ -819,6 +828,19 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     log: (line) => console.log(line),
   });
   registerStoreHandlers({ register: registerMainHandler, store });
+  // What waits on a Mac shown offline, and which road each of its questions is on: laid over its link's attention
+  waits = createStoreWaits({
+    store,
+    words: remoteLaneB.sheetWords.words,
+    onWords: remoteLaneB.sheetWords.onWords,
+    laneOf: (machine, session) => laneOfRow(machine, session),
+    member: () => remoteRows.rows().member,
+    log: (line) => console.log(`[store] ${line}`),
+  });
+  waits.onRows(() => {
+    if (!rowsHeld) void emit('org.rows.changed', withStandIns(remoteRows.rows()));
+  });
+  remoteLaneB.attention.join(waits);
   // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §3, §5): the reader's projection of
   // this Mac's listing, which mawsd's spine keeps (`peers.*`, main's alone across the boundary), over the mirror's records,
   // the reader's held listings, the remote lane B records and the org state's names; `peers.changed` to every window
@@ -1397,6 +1419,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // written to their cache first, so a relaunch keeps every mark; M4a: the exit waits for the session's close, which
   // resolves once nothing more is written under org/ (bounded by the steps' grace)
   shutdown.add('store', () => {
+    waits?.close();
     otherMacs.close();
     return store.close();
   });

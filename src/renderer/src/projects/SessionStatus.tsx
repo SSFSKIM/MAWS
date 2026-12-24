@@ -9,7 +9,7 @@ import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { phaseWords, useMachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
-import { BoardLine } from '../attention/BoardLine';
+import { TaskLine } from '../attention/other-board';
 import { ipc } from '../ipc/client';
 import { requestFor } from '../overview/SessionCard';
 import { useSessionControls } from '../session/controls/controls-for';
@@ -19,6 +19,7 @@ import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { selectSheetHeldKey, sheetKey, useSheets } from '../stores/sheet';
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
+import { storedOn } from '../tools/sheet/stored';
 import { Markdown } from '../transcript/view/markdown/Markdown';
 import { useRegisteredActions } from '../transcript/view/registry';
 import { archive, complete, wake } from '../triage/acts';
@@ -103,6 +104,7 @@ function Waits({ listing, title }: { listing: Listing; title: string }) {
   const { id, placed } = listing;
   const pending = useAttention((s) => selectPendingOf(s, id));
   const known = useSessions((s) => s.records.has(id));
+  const stored = useAttention((s) => storedOn(s, id).length > 0); // H8: its Mac is offline, and what it asks can be answered
   const heldKey = useSheets((s) => selectSheetHeldKey(s, id));
   const controlled = useSessionControls(id) !== null;
   const actions = useRegisteredActions();
@@ -119,7 +121,7 @@ function Waits({ listing, title }: { listing: Listing; title: string }) {
   const said = waits && !answerable && !changed && line !== null ? <p className={`m-0 text-prose [overflow-wrap:anywhere] ${placed.why === 'error' ? 'text-danger' : 'text-fg'}`}>{line}</p> : null;
   return (
     <>
-      {pending.filter((item) => isBoardItem(item.id)).map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} />)}
+      {pending.filter((item) => isBoardItem(item.id)).map((task) => <TaskLine key={task.id} item={task} actions={actions} />)}
       {changed && (
         <div role="status" className="flex items-center gap-2 rounded-sm bg-bg-hover px-3 py-2 text-ui text-fg">
           <span className="flex-1">{STATUS.another}</span>
@@ -132,7 +134,7 @@ function Waits({ listing, title }: { listing: Listing; title: string }) {
           <Request key={request.id} item={request} />
         </article>
       )}
-      {known && chosen !== null ? <SheetInPlace appSessionId={id} chosen={chosen} className={FRAME} fallback={said} /> : !pending.some((item) => isBoardItem(item.id)) && said}
+      {(known || stored) && chosen !== null ? <SheetInPlace appSessionId={id} chosen={chosen} className={FRAME} fallback={said} /> : !pending.some((item) => isBoardItem(item.id)) && said}
     </>
   );
 }

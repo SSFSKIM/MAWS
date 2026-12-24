@@ -693,3 +693,142 @@ describe('a sheet’s put', () => {
     expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { ok: true, results: [] } });
   });
 });
+
+// RW1 delayed approval: a request-bound answer as lane B's adapter makes it (`requires:
+// 'rl2.request-bound-answer'`, engine-host, a request digest). No copy of it, first or resealed, goes to a peer that does
+// not list the binding; but a copy that already went out is asked about on a peer that rolled back, since a query
+// carries only the opId to the same executor's ledger and nothing the binding names.
+describe('a request-bound answer', () => {
+  const BOUND = 'rl2.request-bound-answer';
+  const ANSWER: ActRequest = {
+    action: 'session.answer',
+    session: 'app-1',
+    context: CONTEXT,
+    args: { appSessionId: 'app-1', requestId: 'req-1', presentedEventId: 'ev-1', decision: 'allow' },
+    requestDigest: { session: 'app-1', request: 'req-1', tool: 'Bash', input_sha256: 'a'.repeat(64) },
+    executor: 'engine-host',
+    requires: BOUND,
+  };
+  const CAPABLE = ['rl2.executor.machine', BOUND];
+  const ROLLED_BACK = ['rl2.executor.machine'];
+
+  it('is refused `not-offered`, never sent, by a current peer without the binding, or held for one that turns out not to list it', async () => {
+    const h = await harness();
+    h.channel.peer = ROLLED_BACK;
+    expect(await settled(h.table.act(ANSWER, null).outcome)).toEqual({ state: 'refused', reason: 'not-offered' });
+    h.drop();
+    const held = h.table.act(ANSWER, null);
+    h.reconnect();
+    expect(await settled(held.outcome)).toEqual({ state: 'refused', reason: 'not-offered' });
+    expect(h.sent).toEqual([]);
+  });
+
+  it('is never resealed on a rolled-back peer when sent and unacknowledged: asked about there, and settled by its ledger', async () => {
+    const h = await harness();
+    h.channel.peer = CAPABLE;
+    const handle = h.table.act(ANSWER, null);
+    expect(h.acts()).toHaveLength(1);
+    h.drop();
+    h.channel.peer = ROLLED_BACK;
+    h.reconnect();
+    expect(h.acts()).toHaveLength(1);
+    expect(h.queries()).toEqual([{ t: 'query', opId: handle.opId, opCreated: handle.opCreated, executor: 'engine-host' }]);
+    expect(handle.progress()).toBe('unknown');
+    h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome: { state: 'done', result: { outcome: 'answered' } } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { outcome: 'answered' } });
+  });
+
+  it('is asked about on a rolled-back peer when acknowledged before the loss, kept unknown while in progress, never sent again', async () => {
+    const h = await harness();
+    h.channel.peer = CAPABLE;
+    const handle = h.table.act(ANSWER, null);
+    h.answer({ t: 'ack', opId: handle.opId, state: 'accepted' });
+    h.drop();
+    h.channel.peer = ROLLED_BACK;
+    h.reconnect();
+    expect(h.queries()).toEqual([{ t: 'query', opId: handle.opId, opCreated: handle.opCreated, executor: 'engine-host' }]);
+    h.answer({ t: 'queried', opId: handle.opId, state: 'in-progress' });
+    await vi.advanceTimersByTimeAsync(timingOf().QUERY_BACKOFF_MS[0]!);
+    expect(h.queries()).toHaveLength(2);
+    expect(await settled(handle.outcome)).toBeNull();
+    expect(h.acts()).toHaveLength(1);
+  });
+
+  it('takes no refusal of a rolled-back peer as its outcome once a copy went out: the ledger’s `not-received` alone says it never ran', async () => {
+    const h = await harness();
+    h.channel.peer = CAPABLE;
+    const handle = h.table.act(ANSWER, null);
+    h.drop();
+    h.channel.peer = ROLLED_BACK;
+    h.reconnect();
+    h.answer({ t: 'done', opId: handle.opId, outcome: { state: 'refused', reason: 'context' } });
+    expect(await settled(handle.outcome)).toBeNull();
+    h.answer({ t: 'queried', opId: handle.opId, state: 'not-received' });
+    expect(await settled(handle.outcome)).toEqual({ state: 'not-sent' });
+    expect(h.acts()).toHaveLength(1);
+  });
+
+  it('is resealed only on a peer that lists the binding again, within its window', async () => {
+    const h = await harness();
+    h.channel.peer = CAPABLE;
+    const handle = h.table.act(ANSWER, null);
+    const first = h.acts()[0]!.action;
+    h.drop();
+    h.channel.peer = ROLLED_BACK;
+    h.reconnect(); // asked about, not resealed
+    h.drop();
+    h.channel.peer = CAPABLE;
+    h.reconnect();
+    expect(h.acts()).toHaveLength(2);
+    expect(h.acts()[1]!.action).toMatchObject({ opId: first.opId, opCreated: first.opCreated, args: first.args, requestDigest: first.requestDigest });
+    expect(handle.progress()).toBe('unknown');
+  });
+
+  it('settles `unknown expired`, never `refused`, when the rolled-back peer is still asked past the operation horizon', async () => {
+    const h = await harness();
+    h.channel.peer = CAPABLE;
+    const handle = h.table.act(ANSWER, null);
+    h.drop();
+    h.channel.peer = ROLLED_BACK;
+    h.reconnect();
+    await vi.advanceTimersByTimeAsync(OP_HORIZON_S * 1000 + 1);
+    expect(await settled(handle.outcome)).toEqual({ state: 'unknown', reason: 'expired' });
+  });
+});
+
+// RW1's delayed controls: a turn-bound Stop as lane B's adapter makes it. As with a request-bound answer, its capability
+// names a field of the act's args: a copy goes only to a peer that lists it, a query to any peer with the executor.
+describe('a turn-bound Stop', () => {
+  const BOUND = 'rl2.turn-bound-stop';
+  const STOP: ActRequest = {
+    action: 'session.interrupt',
+    session: 'app-1',
+    context: CONTEXT,
+    args: { appSessionId: 'app-1', cancelEngineQueued: false, presented: { launchId: 'L1', turnId: 'ev-1' } },
+    executor: 'engine-host',
+    requires: BOUND,
+  };
+  const ROLLED_BACK = ['rl2.executor.machine'];
+
+  it('is asked about, never sent again, on a peer rolled back past the binding, and settled by its ledger', async () => {
+    const h = await harness();
+    h.channel.peer = [...ROLLED_BACK, BOUND];
+    const handle = h.table.act(STOP, null);
+    expect(h.acts()).toHaveLength(1);
+    h.drop();
+    h.channel.peer = ROLLED_BACK;
+    h.reconnect();
+    expect(await settled(handle.outcome)).toBeNull();
+    expect(h.queries()).toEqual([{ t: 'query', opId: handle.opId, opCreated: handle.opCreated, executor: 'engine-host' }]);
+    expect(h.acts()).toHaveLength(1);
+    h.answer({ t: 'queried', opId: handle.opId, state: 'done', outcome: { state: 'done', result: { stillQueued: [], cancelled: [] } } });
+    expect(await settled(handle.outcome)).toEqual({ state: 'done', result: { stillQueued: [], cancelled: [] } });
+  });
+
+  it('is still refused `not-offered`, unsent, by a peer without the binding', async () => {
+    const h = await harness();
+    h.channel.peer = ROLLED_BACK;
+    expect(await settled(h.table.act(STOP, null).outcome)).toEqual({ state: 'refused', reason: 'not-offered' });
+    expect(h.sent).toEqual([]);
+  });
+});
