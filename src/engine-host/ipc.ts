@@ -206,6 +206,9 @@ export interface EngineIpcDeps {
   // perf-under-load M12's confirming review: the transcript the session is bound to now (FsService.transcriptOf), which a
   // still-reading cursor names. Absent, no transcript is named, and a rebind is not seen.
   diskTranscript?: (appSessionId: AppSessionId) => string | null;
+  // Whether the transcript's history before a cursor of `diskEvents` or `diskSeam` holds a message to the person
+  // (FsService.messageBefore): the answer's `olderMessage`. Absent, no answer says so.
+  diskMessageBefore?: (appSessionId: AppSessionId, cursor: EventId) => boolean;
   // C4 end
   // W7: whether a foreign process holds the app session's engine session now, or held it at or after `since` (C4's
   // registry); absent, never
@@ -654,7 +657,18 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const answer = { ...page, earlier };
     return maxBytes === null || utf8Length(JSON.stringify(answer)) <= maxBytes ? answer : page;
   };
-  handle('session.events', async ({ appSessionId, afterSeq, limit, before, agentId, seek, maxBytes, provisional }) => {
+  // An answer that names older history says whether that history holds a message to the person, so a window that shows
+  // none still knows. Left off a bounded answer it would put past its bound.
+  const withOlderMessage = (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null): EventsSnapshot => {
+    if (page.earlier === undefined || deps.diskMessageBefore?.(id, page.earlier) !== true) return page;
+    const answer: EventsSnapshot = { ...page, olderMessage: true };
+    return maxBytes === null || utf8Length(JSON.stringify(answer)) <= maxBytes ? answer : page;
+  };
+  handle('session.events', async (input) => {
+    const page = await eventsOf(input);
+    return withOlderMessage(input.appSessionId as AppSessionId, page, input.maxBytes ?? null);
+  });
+  const eventsOf = async ({ appSessionId, afterSeq, limit, before, agentId, seek, maxBytes, provisional }: CommandInput<'session.events'>): Promise<EventsSnapshot> => {
     await adopted(appSessionId); // P5 O16 M4
     notHidden(appSessionId); // ticket 851, M2's review
     const id = appSessionId as AppSessionId;
@@ -686,7 +700,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const agent = request.agentId ?? null;
     if (agent !== null) return { ...page, events: agentSlice(page.events, agent, null) };
     return afterSeq === null ? withEarlier(id, page, maxBytes ?? null, stream, transcript) : page;
-  });
+  };
   handle('session.stop', async ({ appSessionId, reason, ifIdle, unlessWorking }) => {
     if (reason === 'archive') assertSafeAppSessionId(appSessionId); // archive deletes a directory named after it (M5 review)
     await prestarts.endFor(appSessionId as AppSessionId, `session.stop (${reason ?? 'stop'})`); // ticket 851, M2: then as for no row

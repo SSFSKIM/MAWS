@@ -232,7 +232,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
     replayRowMs: replayRowDelayMs(process.env), // E10: the e2e pacing seam
     replayTranscripts: replayTranscriptProjects(process.env), // P3-F L242: a replay's transcript, into the e2e scratch store only
     purgeAppSession: (id) => fs.purgeAppSession(id),
-    diskEvents: (id, request, quiet) => fs.eventsSnapshot(id, null, request, quiet) /* C4 */, diskSeam: (id, journal, page) => fs.historySeam(id, journal, page) /* UX wave, ticket 777; page: perf-under-load M12's probe */, diskTranscript: (id) => fs.transcriptOf(id) /* perf-under-load M12 */, heldElsewhere: (id, since) => fs.heldElsewhere(id, since) /* W7 */,
+    diskEvents: (id, request, quiet) => fs.eventsSnapshot(id, null, request, quiet) /* C4 */, diskSeam: (id, journal, page) => fs.historySeam(id, journal, page) /* UX wave, ticket 777; page: perf-under-load M12's probe */, diskTranscript: (id) => fs.transcriptOf(id) /* perf-under-load M12 */, diskMessageBefore: (id, cursor) => fs.messageBefore(id, cursor), heldElsewhere: (id, since) => fs.heldElsewhere(id, since) /* W7 */,
     onConnect: client.onConnect, hasClient: client.hasClient, // E10: the connect burst; a refused batch told from a client gone
     appAttached: client.presence.attached, // P5 O3-D M3: the bridges ask only an attached app
     rendersAnswered: attachment.answersRenders, // P5 O5 M4: the capture and export bridges ask a client that renders, app or no app

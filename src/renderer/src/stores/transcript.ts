@@ -267,17 +267,23 @@ function eventsHoldMark(state: TranscriptState): boolean {
 // `Transcript` writes before paint). Not sticky: when none holds one any more (a reset, a reply an interrupt cut), the
 // turn fold returns. But while older history waits unloaded (`older`), a message these events held before still counts
 // (`heldMessage`): one turn can outgrow the newest window, so a transcript read again on return would hold none of the
-// messages it showed, and the view would leave in the middle of the turn.
-const inForce = (state: TranscriptState, older: boolean): boolean =>
+// messages it showed, and the view would leave in the middle of the turn. And a message the source says that older
+// history holds (`OlderHistory.message`) counts as one read: a long session's newest window can lie whole inside one
+// turn that sent its last message long before, and the view is the session's, not the window's.
+interface OlderHistory {
+  waits: boolean;
+  message: () => boolean; // asked only when nothing held decides
+}
+const inForce = (state: TranscriptState, older: OlderHistory): boolean =>
   (state.ui.ownerLane === true || state.ui.modDraws === true) &&
-  (state.ui.tailMessage === true || (older && state.ui.heldMessage === true) || holdsStoredMessage(state) || liveMarkedRowIds(state) !== '');
+  (state.ui.tailMessage === true || (older.waits && state.ui.heldMessage === true) || holdsStoredMessage(state) || liveMarkedRowIds(state) !== '' || older.message());
 
 // The state with `noTurnFold` as its events, its streaming blocks, its lane and its outside rows make it: a change of
 // it re-derives every turn once (no turn folds while it is set).
-function withViewFlag(state: TranscriptState, older: boolean): TranscriptState {
+function withViewFlag(state: TranscriptState, older: OlderHistory): TranscriptState {
   const flag = inForce(state, older);
   const turned = flag !== (state.ui.noTurnFold === true);
-  const held = flag && state.ui.heldMessage !== true && holdsStoredMessage(state);
+  const held = flag && state.ui.heldMessage !== true && (holdsStoredMessage(state) || older.message());
   if (!turned && !held) return state;
   const ui = copyUi(state.ui, turned ? 'all' : []);
   if (turned) ui.noTurnFold = flag;
@@ -529,12 +535,19 @@ export function createTranscriptStore() {
     const cronHistoryOf = (attached: Attached) => attached.source.older?.state.getState().cronHistory;
     // Whether history older than what is loaded waits, or may: while the key is read again the source does not know yet.
     const olderWaits = (key: string, phase = entry(key)?.phase) => phase !== 'live' || (attachments.get(key)?.source.older?.state.getState().more ?? false);
+    const olderHistory = (key: string, phase = entry(key)?.phase): OlderHistory => ({
+      waits: olderWaits(key, phase),
+      message: () => {
+        const source = attachments.get(key)?.source;
+        return source?.olderMessage?.() ?? source?.older?.state.getState().olderMessage ?? false;
+      },
+    });
     const put = (key: string, patch: Partial<TranscriptEntry>) => {
       const current = entry(key);
       if (!current) return;
       const next = { ...current, ...patch };
       if (patch.state) {
-        next.state = withViewFlag(patch.state, olderWaits(key, patch.phase)); // UX wave U2b: in the same update as the events, the lane, the outside rows
+        next.state = withViewFlag(patch.state, olderHistory(key, patch.phase)); // UX wave U2b: in the same update as the events, the lane, the outside rows
         next.rows = rowsOf(next.state);
         next.working = next.state.current !== null;
         // UX wave U2b: an opening whose row the update took away passes to a surviving identity (`carriedKeys`), read over
@@ -881,7 +894,7 @@ export function createTranscriptStore() {
         const laneChanged = (was.ownerLane ?? false) !== lane;
         const drawsChanged = (was.modDraws ?? false) !== draws;
         if (!laneChanged && (was.tailMessage ?? false) === tailMessage && !drawsChanged) return;
-        const flag = inForce({ ...current.state, ui: { ...was, ownerLane: lane, tailMessage, modDraws: draws } }, olderWaits(key)) || ((lane || draws) && (laneChanged || drawsChanged) && eventsHoldMark(current.state));
+        const flag = inForce({ ...current.state, ui: { ...was, ownerLane: lane, tailMessage, modDraws: draws } }, olderHistory(key)) || ((lane || draws) && (laneChanged || drawsChanged) && eventsHoldMark(current.state));
         const flagChanged = flag !== (was.noTurnFold === true);
         changeUi(key, () => (laneChanged || drawsChanged || flagChanged ? 'all' : []), (ui) => {
           ui.ownerLane = lane;

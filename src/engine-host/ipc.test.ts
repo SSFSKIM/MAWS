@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, EventId } from '@shared/graph/ids';
+import type { AppSessionId, EventId, SessionId } from '@shared/graph/ids';
 import { LaunchSpecSchema, type LaunchSpec } from '@shared/engine/launch-spec';
 import { OPERATION_COMMANDS } from '@shared/engine/operations';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -678,6 +678,55 @@ describe('session.events of a live launch reaches the transcript before it (tick
     expect((await host.call('session.events', { appSessionId: id, afterSeq: second.lastSeq, limit: null })).earlier).toBeUndefined();
     transport!.exit(0);
     await host.ipc.table.get(id)!.exited;
+  });
+
+  // A long session's newest window can lie whole after its last message to the person, so the answer says whether the
+  // history before it holds one: read from the transcript, and before a launch.
+  it('an answer says whether the history before it holds a message to the person: a disk window, its older pages and a live launch', async () => {
+    const messaged = longTranscript(30).map((text) => {
+      const row = JSON.parse(text) as { uuid?: string; message?: { content: unknown } };
+      if (row.uuid === 'a12') row.message!.content = [{ type: 'tool_use', id: 'toolu_said', name: 'mcp__to-human__message', input: { text: 'Halfway there.' } }];
+      return JSON.stringify(row);
+    });
+    const plain = '33333333-3333-4333-8333-333333333333' as SessionId;
+    await fixture.addTranscript(LONG_DIR, LONG_SESSION, messaged);
+    await fixture.addTranscript(LONG_DIR, plain, longTranscript(30).map((text) => text.replaceAll(LONG_SESSION, plain)));
+    fs = new FsService({ paths: fixture.paths, emit: () => true, window: { soft: 6 * 1024, hard: 64 * 1024 } });
+    await fs.start();
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
+    const [id, other] = ['app-messaged', 'app-plain'] as AppSessionId[];
+    fs.bind([{ sessionId: LONG_SESSION, appSessionId: id! }, { sessionId: plain, appSessionId: other! }]);
+    const service = fs;
+    const host = engineHost({
+      diskEvents: (appSessionId, request, quiet) => service.eventsSnapshot(appSessionId, null, request, quiet),
+      diskSeam: (appSessionId, journal) => service.historySeam(appSessionId, journal),
+      diskMessageBefore: (appSessionId, cursor) => service.messageBefore(appSessionId, cursor),
+      checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
+      spawn: () => scriptedTransport({ onWrite: autoResponder(handshakeResponder()) }),
+    });
+    const newest = (appSessionId: AppSessionId, before?: EventId): Promise<CommandOutput<'session.events'>> => host.call('session.events', { appSessionId, afterSeq: null, limit: null, ...(before !== undefined && { before }) });
+    const says = (events: readonly SessionEvent[]) => events.some((event) => event.kind === 'tool.use' && event.toolName === 'mcp__to-human__message');
+
+    let page = await newest(id!);
+    expect(says(page.events)).toBe(false);
+    let pages = 0;
+    for (; !says(page.events); pages++) {
+      expect(page.olderMessage).toBe(true);
+      page = await newest(id!, page.earlier!);
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(page.earlier).toBeDefined();
+    expect(page.olderMessage).toBeUndefined(); // the page holds the only one: none is older
+
+    const without = await newest(other!);
+    expect(without.earlier).toBeDefined();
+    expect(without.olderMessage).toBeUndefined();
+
+    await host.call('session.launch', { spec: spec({ appSessionId: id! }) });
+    await until(() => host.statuses(id!).some((s) => s.process === 'ready'), 'ready');
+    const live = await newest(id!);
+    expect(live.earlier).toBeDefined();
+    expect(live.olderMessage).toBe(true);
   });
 
   // the review's race: the snapshot holds only the handshake, and the launch's first turn reaches the transcript and the

@@ -2,10 +2,11 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, EventId, TaskId, ToolUseId } from '@shared/graph/ids';
 import { mirrorRows } from '../owner/view/mirror';
 import { describe, expect, it } from 'vitest';
+import { createStore } from 'zustand/vanilla';
 import { cellId, rowId, turnId } from '../transcript/model/keys';
 import type { Row } from '../transcript/model/rows';
 import { api, BASH_RESULT, builder, request, tool, uuid } from '../transcript/model/test-events';
-import type { TranscriptSource } from '../transcript/source/types';
+import type { OlderPagesState, TranscriptSource } from '../transcript/source/types';
 import { synthesise } from '../../../../test/support/synth-transcript';
 import { turnDerivations } from '../transcript/model/derive';
 import { createTranscriptStore, DETACHED_KEPT, liveBuffer } from './transcript';
@@ -488,6 +489,33 @@ describe('transcript store: the to-human view', () => {
     b.text('m4', 0, '<message>Here it is.</message>');
     push(b.events.slice(at));
     expect(ui(store).noTurnFold).toBe(true); // the stored events
+  });
+
+  // A long session read from its transcript: its newest window lies whole inside one turn, whose messages came before it
+  it('over a window that holds no message, the view is in force when the source says older history holds one, derived once; not when it says nothing', async () => {
+    const attach = async (olderMessage: boolean) => {
+      const store = createTranscriptStore();
+      const { source, push } = pushSource(plainTurns().events);
+      const pages = createStore<OlderPagesState>(() => ({ more: true, loadingOlder: false, olderFailed: null, revision: 0, olderMessage }));
+      const paged = { ...source, older: { state: pages, loadOlder: () => {} } };
+      await store.getState().attach(KEY, paged);
+      const before = turnDerivations.count;
+      store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
+      return { store, push, paged, pages, derived: turnDerivations.count - before };
+    };
+    const { store, paged, pages, derived } = await attach(true);
+    expect(ui(store).noTurnFold).toBe(true);
+    expect(derived).toBe(2); // each turn once
+    expect(mirrorRows(store.getState().rows(KEY), ui(store)).some((row) => row.kind === 'record_fold')).toBe(true);
+    // read again on return: until the source has answered it cannot say, and the view stands
+    store.getState().detach(KEY);
+    pages.setState({ more: false, olderMessage: false });
+    const back = store.getState().attach(KEY, { ...paged, snapshot: async () => { pages.setState({ more: true, olderMessage: true }); return plainTurns().events; } });
+    expect(ui(store).noTurnFold).toBe(true);
+    await back;
+    expect(ui(store).noTurnFold).toBe(true);
+
+    expect(ui((await attach(false)).store).noTurnFold).toBe(false); // a session that never sent one: the plain transcript
   });
 
   it('the flip derives every turn once, and no token batch after it derives any', async () => {
