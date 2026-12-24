@@ -33,7 +33,6 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SessionEvent } from '@shared/graph/events';
-import type { EventId } from '@shared/graph/ids';
 import { engineQuestionsOf, nativeQuestionsOf } from '@shared/engine/surface-rows';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { SurfaceRow } from '../engine-surface/SurfaceRow';
@@ -46,7 +45,7 @@ import { BUTTON_LIKE_INPUTS } from '../keymap/dispatcher';
 import { useKeyChord } from '../keymap/useKeyChord';
 import { composerEmpty, inView, promptFocused, watchPrompt, type PromptGuard } from './prompt-guard'; // UX wave U1b M4
 import { itemAge } from '../sidebar/derive';
-import { ANSWERED_ELSEWHERE, connectAnswers, useAttention } from '../stores/attention';
+import { ANSWERED_ELSEWHERE, connectAnswers, useAttention, type Outcome } from '../stores/attention';
 import { useComposerStore } from '../stores/composer';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';

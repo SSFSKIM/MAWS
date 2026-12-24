@@ -75,7 +75,7 @@ function SourceRow({ source, appSessionId, directory }: { source: Source; appSes
       <Tip content={source.path} description={shown === source.path ? null : source.path}>
         <button type="button" aria-label={shown} className={buttonClass} onClick={() => void openFile(appSessionId, absolutePath(source.path, directory), null)}>
           <FileIcon />
-          <span className="max-w-full min-w-0 shrink-0 truncate">{name}</span>
+          <span className="max-w-full min-w-0 shrink-0 truncate">{name}</span>{' '}
           {folder !== null && (
             <span dir="rtl" className="min-w-0 flex-1 truncate text-left text-ui-sm text-fg-muted">
               <bdi dir="ltr">{folder}</bdi>
