@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { deadline, maxCalibrationAge, streamMarkers, type Cell } from './scenarios.ts';
+import { deadline, maxCalibrationAge, roundTripMs, streamMarkers, type Cell } from './scenarios.ts';
 
 const count = z.int().nonnegative().max(1_000_000_000);
 const ms = count.max(3_600_000);
@@ -87,7 +87,7 @@ export function readAttempt(cell: Cell, index: number, raw: unknown, collection:
   const barrier = collection + ':' + key + '#' + index;
   requireEvidence([sender, executor, probe].every(side => side.barrier === barrier), 'unmatched barrier');
   requireEvidence(probe.path === path && probe.rtt.length === (remote ? 5 : 0), 'missing same-path calibration');
-  const minimumRTT = path.endsWith('/impaired') ? 200 : 40;
+  const minimumRTT = roundTripMs(path);
   requireEvidence(probe.rtt.every(t => t + 1 >= minimumRTT), 'probe bypassed shaper');
   requireEvidence(executor.repeated <= Math.max(0, executor.reads - 1), 'invalid repeated reads');
   requireEvidence(executor.owner === scene.owner && sender.start === scene.start &&

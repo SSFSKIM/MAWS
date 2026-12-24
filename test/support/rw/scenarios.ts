@@ -7,6 +7,9 @@ export const maxCalibrationAge = 60_000;
 export const deadline = 60_000; // ms per attempt, including the observation after a cut
 export const paths = ['local', 'signed-out', ...['macos', 'linux'].flatMap(os =>
   ['direct', 'relay'].flatMap(route => ['quick', 'impaired'].map(profile => [os, route, profile].join('/'))))];
+// X1's quick and impaired routes: added each way on the selected carrier, on top of whatever latency it has.
+export const addedMs = { quick: 20, impaired: 100 };
+export const roundTripMs = (path: string) => 2 * addedMs[path.endsWith('/impaired') ? 'impaired' : 'quick'];
 
 export type Owner = 'A' | 'B' | 'folder' | 'machine' | 'peer';
 export interface Scene {
@@ -155,3 +158,12 @@ export const roster = catalog.flatMap(scene => {
   }));
 });
 export type Cell = typeof roster[number];
+
+// The small baseline (owner ruling 2026-12-22): these cells of X1 at half its attempts. A name of its
+// own, so nothing collected for it reads as, or joins, an rw-x1.1 run.
+export const smallVersion = 'rw-small.1';
+export const smallAttempts = 20;
+const smallJourneys = ['cold-long', 'switch', 'send', 'stop', 'short-drop'];
+export const smallRoster: Cell[] = roster.filter(({ scene, path }) => (scene.owner === 'A' || scene.owner === 'B') &&
+  smallJourneys.includes(scene.id.split('/')[1]) && ['macos/direct/quick', 'macos/relay/quick'].includes(path))
+  .map(cell => ({ ...cell, count: smallAttempts }));

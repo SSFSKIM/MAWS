@@ -176,6 +176,15 @@ export function endpointOf(pid:number, build:string|null, welcome:Endpoint):Endp
   return {pid,build};
 }
 
+// What a switch comes back to: the reader the page kept open, or one it has to open. The two never supply one attempt.
+const readerSide = z.enum(['attached','detached']);
+// A page still on the reader it said it had closed is the rig's fault. One that replaced a reader it had kept lost it
+// during the switch: that attempt failed, whatever the new reader then painted.
+export function sameSide(o:Observation,armed:z.infer<typeof readerSide>,prior:string,current:string|null) {
+  requireEvidence(armed === 'attached' || current !== prior,'the switch ended on the reader it was armed to replace');
+  if (armed === 'attached' && current !== null && current !== prior) o.unproven('current');
+}
+
 export function billFinal(o:Observation,final:z.infer<typeof finalSchema>) {
   if (final.entered>1) o.violate('duplicate');
   if (final.normalized) o.violate('text-loss');
@@ -272,8 +281,10 @@ export async function attachControl({ask,close}:ReturnType<typeof control>,bindi
         generation = count.parse(next.generation);
       },
       async arm(barrier:string,engine:string,hold:'snapshot'|'reply'|null,sub?:string) {
-        await ask('arm',{barrier,engine,hold,...(sub && {sub})});
+        const {reader} = z.object({reader:readerSide.optional()}).parse(await ask('arm',{barrier,engine,hold,...(sub && {sub})}));
+        requireEvidence(!barrier.includes(':A/switch:') || reader === (sub ? 'attached' : 'detached'),'page and host disagree on the switch');
         return {
+          reader,
           async status() {
             return z.object({barrier:z.literal(barrier),generation:z.literal(generation),held:z.boolean(),
               entered:count,normalized:count,snapshots:count,fault}).parse(await ask('status',{barrier}));
