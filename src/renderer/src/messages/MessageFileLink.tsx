@@ -22,7 +22,8 @@ export interface MessageFileLinkProps {
 
 type Shown = { state: CopyReaderState; why?: 'gone' | 'folder'; file: Extract<MessageFile, { ok: true }> | null; text: string };
 
-const LINK = 'cursor-pointer rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2 aria-busy:cursor-progress';
+/** How a link to a file reads in a message, wherever a press opens it. */
+export const FILE_LINK = 'cursor-pointer rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2 aria-busy:cursor-progress';
 
 async function had(answer: MessageFile): Promise<Shown> {
   if (!answer.ok) return { state: answer.why === 'failed' ? 'failed' : 'gone', ...(answer.why !== 'failed' && { why: answer.why }), file: null, text: '' };
@@ -72,7 +73,7 @@ export function MessageFileLink({ path, line, children }: MessageFileLinkProps) 
     if (!next) setStanding(false);
   };
   const trigger = (
-    <button type="button" data-message-file={path} title={W.open(path)} aria-busy={asking || undefined} onClick={onClick} className={LINK}>
+    <button type="button" data-message-file={path} title={W.open(path)} aria-busy={asking || undefined} onClick={onClick} className={FILE_LINK}>
       {children}
     </button>
   );

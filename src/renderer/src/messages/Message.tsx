@@ -9,7 +9,7 @@ import type { ToldMessage } from '@shared/messages/model';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { fullOf } from '../task-board/words';
-import { PlainMessage } from '../transcript/view/markdown/PlainMessage';
+import { PlainMessage, type FileLink } from '../transcript/view/markdown/PlainMessage';
 import { MESSAGE as W } from './words';
 
 export interface MessageProps {
@@ -21,10 +21,11 @@ export interface MessageProps {
   beside?: ReactNode; // after the session's name: its project, where the list holds several
   note?: ReactNode; // under the name
   foot?: ReactNode; // after its words
+  fileLink?: FileLink | null; // opens a file its words link; without one the link is its plain name
   asked?: boolean; // its question stands elsewhere on the same page to be answered: its choices are not drawn twice
 }
 
-export function Message({ message, whole, time, openTitle, onOpenSession, beside, note, foot, asked = false }: MessageProps) {
+export function Message({ message, whole, time, openTitle, onOpenSession, beside, note, foot, fileLink = null, asked = false }: MessageProps) {
   const [opened, setOpened] = useState(false);
   const { session, kind, unread } = message;
   return (
@@ -45,7 +46,7 @@ export function Message({ message, whole, time, openTitle, onOpenSession, beside
       <div className="min-w-0 pl-3.5">
         {whole || opened ? (
           <>
-            <PlainMessage text={message.text} />
+            <PlainMessage text={message.text} fileLink={fileLink} />
             {!asked && message.choices.length > 0 && (
               <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0">
                 {message.choices.map((choice, i) => (

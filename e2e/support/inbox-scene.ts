@@ -26,6 +26,7 @@ const s = (project: string, title: string, standing: Standing, ago: number): See
 export const ASKS = 'first-view';
 export const ASKS_TWO = 'orchard-harvest-planner-for-the-long-winter-and-everything-after-it';
 export const STOPPED = 'deploy-check';
+export const TIMES = 'Before: 19 minutes'; // in the file faster-export's message links
 const SESSIONS: SeedSession[] = [
   s('atlas', ASKS, 'open', 2 * HOUR), s('atlas', 'map-tiles', 'answered', 12 * MIN), s('atlas', 'faster-export', 'answered', 41 * MIN),
   s('atlas', 'coast-path', 'open', 3 * HOUR), s('atlas', 'field-check', 'open', 26 * HOUR), s('atlas', 'new-disk', 'open', 3 * HOUR),
@@ -38,7 +39,7 @@ const SESSIONS: SeedSession[] = [
 /** What each told the person: how long ago (`read`: before the person was last there), and its words. */
 const TOLD: { from: string; ago: number; text: string; question?: string[] }[] = [
   { from: 'map-tiles', ago: 12 * MIN, text: 'The map tiles now build on both machines, and the four sheets that were too dark match the printed atlas again.\n\nOne is still a shade off in the north. I left it, because fixing it would change the other three.' },
-  { from: 'faster-export', ago: 41 * MIN, text: 'A full atlas exports in 6 minutes instead of 19. It is on for this project only, until you say otherwise.' },
+  { from: 'faster-export', ago: 41 * MIN, text: 'A full atlas exports in 6 minutes instead of 19. It is on for this project only, until you say otherwise. What I measured is in [the times](TIMES).' },
   { from: 'coast-path', ago: 3 * HOUR, text: 'The coast path now follows the line you drew. Two old sheets needed new corners, and I made them.' },
   { from: 'new-disk', ago: 3.2 * HOUR, text: 'Hill shading is in. It costs 8% more time a sheet, within what you allowed.' },
   { from: 'new-layout', ago: 90 * MIN, text: ['The new layout is ready to try. What changed:', '', ...['The rows are 32 px high and keep their place while you scroll.', 'A long name gives way before its count does, so the count is always whole.', 'The list opens where you left it.', 'Search looks at names and at what the rows say.'].map((line) => `- ${line}`), '', '## What I measured', '', '| Rows | Before | After |', '| --- | --- | --- |', '| 100 | 14 ms | 5 ms |', '| 1,000 | 160 ms | 9 ms |', '| 10,000 | 1.9 s | 11 ms |', '', '```ts', 'const rows = visible(list, { from: scroller.scrollTop, height: scroller.clientHeight, over: 6, keep: (row) => row.focused });', '```', '', ...Array.from({ length: 7 }, (_, i) => `${i + 1}. ${['Open the list at 1,000 rows and scroll to its end.', 'Come back, and look whether it stands where it stood.', 'Type two letters into the search.'][i % 3]}`), '', 'I would keep the old one behind a switch for a week. Say so if you would rather not.'].join('\n') },
@@ -86,6 +87,7 @@ export function inboxScene(): InboxScene {
   chmodSync(boardCli, 0o755);
   let profile: AttentionProfile | undefined;
   const engine = (title: string) => profile!.ids.get(title)!;
+  const times = () => join(profile!.directories.find((directory) => directory.endsWith('/atlas'))!, 'times.txt');
   const lines = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as Record<string, unknown>) : []);
   return {
     engine,
@@ -99,6 +101,7 @@ export function inboxScene(): InboxScene {
       for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
       profile = seedAttentionProfile({ home, config: claudeConfigDir, sessions: SESSIONS });
       for (const directory of profile.directories) writeFileSync(join(directory, '.smns'), JSON.stringify({ project: `p-${directory.split('/').at(-1)}`, name: directory.split('/').at(-1) }));
+      writeFileSync(times(), `${TIMES}\nAfter: 6 minutes\n`);
       for (const [title, questions] of Object.entries(SHEETS)) {
         const record = join(sminos, 'sheet', engine(title));
         const from = join(SHEET_FIXTURES, 'batch', 'before', 'sheet', fixtureSession('batch'));
@@ -123,7 +126,7 @@ export function inboxScene(): InboxScene {
       const put = db.prepare('INSERT INTO channel_entries (project, app_session_id, engine_session_id, lane, kind, text, choices, at, src, call) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)');
       TOLD.forEach(({ from, ago, text, question: choices }, i) => {
         const { project } = SESSIONS.find(({ title }) => title === from)!;
-        put.run(project === '' ? 'p-none' : `p-${project}`, engine(from), 'A', choices === undefined ? 'message' : 'question', text, choices === undefined ? null : JSON.stringify(choices), Date.now() - ago, choices === undefined ? `inbox/${i}` : `sheet:${engine(from)}:q1`, `toolu_told${i}`);
+        put.run(project === '' ? 'p-none' : `p-${project}`, engine(from), 'A', choices === undefined ? 'message' : 'question', text.replace('(TIMES)', `(<${times()}>)`), choices === undefined ? null : JSON.stringify(choices), Date.now() - ago, choices === undefined ? `inbox/${i}` : `sheet:${engine(from)}:q1`, `toolu_told${i}`);
       });
       db.close();
       await expect.poll(async () => value(await invoke(page, 'messages.overview', undefined)).projects.reduce((n, { unread }) => n + unread, 0), { timeout: 40_000 }).toBe(5);

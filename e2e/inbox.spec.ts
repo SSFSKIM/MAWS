@@ -3,7 +3,7 @@
 // answered and a task closed where they stand, a message read here and one read elsewhere, and the page as it was left.
 import { expect, test, type Page } from '@playwright/test';
 import { invoke, value } from './support/c7-replay';
-import { ASKS, inboxScene, rowOf, STOPPED } from './support/inbox-scene';
+import { ASKS, inboxScene, rowOf, STOPPED, TIMES } from './support/inbox-scene';
 import { launchMaws } from './support/launch';
 import { pageRegion } from './support/shell';
 
@@ -49,15 +49,18 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       // read here once its end has been before the person, in its place; and read elsewhere within five seconds
       const told = inbox(page).locator('[data-message]');
       const first = told.filter({ hasText: 'The map tiles now build' });
+      const exports = told.filter({ hasText: 'A full atlas exports' });
       await expect(first).toHaveAttribute('data-unread', '');
       const order = await told.evaluateAll((all) => all.map((one) => one.getAttribute('data-message')));
       await page.evaluate(() => void Reflect.deleteProperty(document, 'hasFocus')); // and in front again
       await inbox(page).locator('[data-inbox-list]').evaluate((list) => list.scrollTo(0, list.scrollHeight));
-      await expect(first).not.toHaveAttribute('data-unread', '', { timeout: 15_000 });
+      for (const each of [first, exports]) await expect(each).not.toHaveAttribute('data-unread', '', { timeout: 15_000 });
       expect(await told.evaluateAll((all) => all.map((one) => one.getAttribute('data-message')))).toEqual(order);
+      await page.evaluate(() => void (document.hasFocus = () => false)); // the rest stays unread, for the marks made elsewhere
       await project(page, 'orchard').click();
-      const left = Number(await unread(page).textContent());
       const { projects } = value(await invoke(page, 'messages.overview', undefined));
+      const left = projects.reduce((n, each) => n + each.unread, 0);
+      await expect(unread(page)).toHaveText(String(left), { timeout: 15_000 });
       const other = projects.find(({ name }) => name === 'harbour')!;
       value(await invoke(page, 'messages.read', { projects: [{ id: other.id, through: other.lastAt }] }));
       await expect(unread(page)).toHaveText(String(left - other.unread), { timeout: 5_000 });
@@ -68,6 +71,13 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       await expect(pageRegion(page)).toHaveCount(0);
       await rowOf(page).click();
       await expect(project(page, 'harbour')).toHaveAttribute('aria-current', 'true');
+
+      // a file a message links opens beside the session that said it
+      await project(page, 'atlas').click();
+      await exports.getByRole('button', { name: /^A full atlas exports/ }).click(); // read before: one line that opens
+      await exports.getByRole('button', { name: 'the times' }).click();
+      await expect(pageRegion(page)).toHaveCount(0);
+      await expect(page.locator('[data-file-viewer]').filter({ visible: true })).toContainText(TIMES, { timeout: 15_000 });
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
     } finally {
       await maws.cleanup();

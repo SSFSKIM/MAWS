@@ -18,6 +18,7 @@ import { boardOnOf, useTaskBoard } from '../stores/task-board';
 import { useOtherMacs } from '../task-board-app/other-macs';
 import { ageOf } from '../task-board/words';
 import { INBOX } from './copy';
+import { FileLink, Teller } from './FileLink';
 import { openMessages, unreadIn, useInboxMessages } from './messages-store';
 import { countOf, kindOf, type InboxProject, type Kind, type WaitingItem } from './model';
 import { standingList } from './standing';
@@ -145,25 +146,28 @@ function Line({ message, whole, now, project, asking, onAnswer }: { message: Fil
   const id = app === null ? null : ((isAddress(app) ? app : addressOf(ipc.localMachine, app)) as AppSessionId);
   const above = message.open === 'sheet' && id !== null && asking.has(id);
   return (
-    <Message
-      message={message}
-      whole={whole}
-      time={ageOf(message.at, now)}
-      openTitle={INBOX.openSession(title || INBOX.session)}
-      onOpenSession={() => (id === null ? setUnknown(true) : openSessionTab(id))}
-      beside={project !== null && <span className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{project}</span>}
-      note={unknown ? INBOX.noRecord : undefined}
-      asked={above && onAnswer !== null}
-      foot={
-        message.open === null ? null : above && onAnswer !== null ? (
-          <button type="button" onClick={() => onAnswer(id)} className="mt-1.5 rounded-sm text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
-            {INBOX.answerAbove}
-          </button>
-        ) : (
-          <p className="m-0 mt-1.5 text-ui-sm text-fg-muted">{INBOX.stillOpen}</p>
-        )
-      }
-    />
+    <Teller.Provider value={id}>
+      <Message
+        message={message}
+        whole={whole}
+        time={ageOf(message.at, now)}
+        openTitle={INBOX.openSession(title || INBOX.session)}
+        onOpenSession={() => (id === null ? setUnknown(true) : openSessionTab(id))}
+        beside={project !== null && <span className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{project}</span>}
+        note={unknown ? INBOX.noRecord : undefined}
+        fileLink={id === null ? null : FileLink}
+        asked={above && onAnswer !== null}
+        foot={
+          message.open === null ? null : above && onAnswer !== null ? (
+            <button type="button" onClick={() => onAnswer(id)} className="mt-1.5 rounded-sm text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
+              {INBOX.answerAbove}
+            </button>
+          ) : (
+            <p className="m-0 mt-1.5 text-ui-sm text-fg-muted">{INBOX.stillOpen}</p>
+          )
+        }
+      />
+    </Teller.Provider>
   );
 }
 

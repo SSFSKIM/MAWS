@@ -2,13 +2,13 @@
 // unread counts, and beside them the one chosen, its messages newest first. Below 900 px one or the other, the bar holding
 // the way back, as the Task Board's list and card stand. An unread message is drawn whole; one read before the project was
 // opened is one line that opens.
-import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MessagesProject, ToldMessage } from '@shared/messages/model';
-import { plainLine } from '@shared/owner/plain-line';
-import { previewLine } from '@shared/owner/preview';
-import { ageOf, fullOf, whenOf } from '../../../../src/renderer/src/task-board/words';
+import { Message } from '../../../../src/renderer/src/messages/Message';
 import { MessageFileLink, MessageFiles } from '../../../../src/renderer/src/messages/MessageFileLink';
-import { PlainMessage } from '../../../../src/renderer/src/transcript/view/markdown/PlainMessage';
+import { useSeen } from '../../../../src/renderer/src/messages/use-seen';
+import { MESSAGE } from '../../../../src/renderer/src/messages/words';
+import { ageOf, whenOf } from '../../../../src/renderer/src/task-board/words';
 import { MESSAGES as W } from '../copy';
 import { PageLink } from '../frame/PageLink';
 import type { Place } from '../route';
@@ -116,7 +116,7 @@ function Project({ shown, project, trouble, closedApp, now, store, navigate }: P
         {shown.messages?.length === 0 && <p className={NOTE}>{shown.filter === 'unread' ? W.allRead : W.noneHere}</p>}
         <ol className="thread-column my-0 flex list-none flex-col pt-0 pb-10">
           {shown.messages?.map((message) => (
-            <Message key={message.id} message={message} whole={shown.filter === 'unread' || shown.fresh.has(message.id)} closedApp={closedApp === message.id} now={now} store={store} navigate={navigate} />
+            <Told key={message.id} message={message} whole={shown.filter === 'unread' || shown.fresh.has(message.id)} closedApp={closedApp === message.id} now={now} store={store} navigate={navigate} />
           ))}
         </ol>
         {shown.more && (
@@ -131,100 +131,30 @@ function Project({ shown, project, trouble, closedApp, now, store, navigate }: P
   );
 }
 
-function Message({ message, whole, closedApp, now, store, navigate }: { message: ToldMessage; whole: boolean; closedApp: boolean; now: number; store: MessagesStore; navigate(place: Place): void }) {
-  const [opened, setOpened] = useState(false);
+/** One message, as the app's Inbox draws it, with what this page has of its own: the way to the question's sheet, and what a press of the session's name comes to with no MAWS to show it. */
+function Told({ message, whole, closedApp, now, store, navigate }: { message: ToldMessage; whole: boolean; closedApp: boolean; now: number; store: MessagesStore; navigate(place: Place): void }) {
   const openFile = useCallback((path: string) => store.openFile(message.id, path), [store, message.id]);
-  const { session, kind } = message;
-  const title = session.title || W.untitled;
-  const question = kind === 'question';
+  const { session } = message;
   return (
-    <li data-message={message.id} data-unread={message.unread ? '' : undefined} className="flex min-w-0 flex-col gap-1.5 border-b border-border py-4 last:border-b-0">
-      <div className="flex min-w-0 items-baseline gap-2">
-        {/* its place is kept once the message is read, so the name beside it does not move */}
-        <span role={message.unread ? 'img' : undefined} aria-label={message.unread ? W.unread : undefined} aria-hidden={message.unread ? undefined : true} className={`size-1.5 flex-none self-center rounded-full ${message.unread ? 'bg-accent' : 'bg-transparent'}`} />
-        <button type="button" title={W.openIn(title)} onClick={() => store.openSession(message)} className="min-w-0 truncate rounded-sm font-medium outline-accent hover:underline focus-visible:outline-2">
-          {title}
-        </button>
-        {question && <span className="transcript-badge flex-none">{W.question}</span>}
-        <time dateTime={message.at} title={fullOf(message.at)} className="ml-auto flex-none text-ui-sm text-fg-muted tabular-nums">
-          {whenOf(message.at, now)}
-        </time>
-      </div>
-      {closedApp && <p className="m-0 pl-3.5 text-ui-sm text-fg-muted">{session.app === null ? W.noRecord : W.appClosed}</p>}
-      <div className="min-w-0 pl-3.5">
-        {whole || opened ? (
-          <>
-            <MessageFiles.Provider value={openFile}>
-              <PlainMessage text={message.text} fileLink={MessageFileLink} />
-            </MessageFiles.Provider>
-            {message.choices.length > 0 && (
-              <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0">
-                {message.choices.map((choice, i) => (
-                  <li key={i} className="rounded-sm border border-border px-2.5 py-1">
-                    {choice}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {message.answer !== null && (
-              <div className="mt-2 border-l-2 border-border-strong pl-3">
-                <p className="m-0 text-ui-sm text-fg-muted">{W.yourAnswer}</p>
-                <p className="m-0 whitespace-pre-wrap">{message.answer}</p>
-              </div>
-            )}
-          </>
-        ) : (
-          <button type="button" onClick={() => setOpened(true)} className="block w-full truncate rounded-sm text-left text-fg-muted outline-accent hover:text-fg focus-visible:outline-2">
-            {plainLine(previewLine(message.text, 200) ?? message.text)}
-          </button>
-        )}
-        {message.open === 'sheet' && (
-          <PageLink to={{ at: 'sheet', session: session.id }} navigate={navigate} className="mt-2 inline-block rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2">
-            {W.toSheet}
-          </PageLink>
-        )}
-        {message.open === 'session' && <p className="m-0 mt-2 text-ui-sm text-fg-muted">{W.waiting}</p>}
-      </div>
-      {/* the message's end: it is read once this has been on screen a second with the page in front */}
-      <span data-message-end={message.id} aria-hidden className="block h-px" />
-    </li>
-  );
-}
-
-const SEEN_MS = 1_000;
-const LOOK_MS = 250;
-
-/** Tells which unread messages' ends have been on screen for a second in a visible, focused page. */
-function useSeen(scroller: RefObject<HTMLDivElement | null>, messages: readonly ToldMessage[] | null, onSeen: (ids: string[]) => void) {
-  const since = useRef(new Map<string, number>()); // each end on screen, and since when the person could see it
-  const look = useEffectEvent(() => {
-    const now = Date.now();
-    if (document.visibilityState !== 'visible' || !document.hasFocus()) {
-      for (const id of since.current.keys()) since.current.set(id, now);
-      return;
-    }
-    const unread = new Set(messages?.flatMap((message) => (message.unread ? [message.id] : [])));
-    const seen = [...since.current].flatMap(([id, at]) => (unread.has(id) && now - at >= SEEN_MS ? [id] : []));
-    if (seen.length > 0) onSeen(seen);
-  });
-  useEffect(() => {
-    const root = scroller.current;
-    if (root === null || messages === null) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const { target, isIntersecting } of entries) {
-          const id = target.getAttribute('data-message-end')!;
-          if (!isIntersecting) since.current.delete(id);
-          else if (!since.current.has(id)) since.current.set(id, Date.now());
+    <MessageFiles.Provider value={openFile}>
+      <Message
+        message={message}
+        whole={whole}
+        time={whenOf(message.at, now)}
+        openTitle={W.openIn(session.title || MESSAGE.untitled)}
+        onOpenSession={() => store.openSession(message)}
+        note={closedApp ? (session.app === null ? W.noRecord : W.appClosed) : undefined}
+        fileLink={MessageFileLink}
+        foot={
+          message.open === 'sheet' ? (
+            <PageLink to={{ at: 'sheet', session: session.id }} navigate={navigate} className="mt-2 inline-block rounded-sm text-accent underline underline-offset-2 outline-accent focus-visible:outline-2">
+              {W.toSheet}
+            </PageLink>
+          ) : (
+            message.open === 'session' && <p className="m-0 mt-2 text-ui-sm text-fg-muted">{W.waiting}</p>
+          )
         }
-      },
-      { root },
-    );
-    for (const end of root.querySelectorAll('[data-message-end]')) observer.observe(end);
-    return () => observer.disconnect();
-  }, [scroller, messages]);
-  useEffect(() => {
-    const timer = setInterval(() => look(), LOOK_MS);
-    return () => clearInterval(timer);
-  }, []);
+      />
+    </MessageFiles.Provider>
+  );
 }
