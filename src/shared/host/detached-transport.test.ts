@@ -363,6 +363,21 @@ describe('the detached transport: connecting', () => {
     expect(errors.mock.calls.flat().join(' ')).toContain(`the supervisor it started (pid ${pid}) never answered`);
   });
 
+  // 25 December: mawsd's own load kept it from running past the budget, so the engine host it had started never got its
+  // hello, was stopped, and nothing asked again: every conversation stayed unreadable until the service was restarted
+  it('a host that could not be reached is tried again by itself, and served once it answers', async () => {
+    supervisor.stop();
+    supervisor = makeSupervisor(false, SHORT_BUDGET);
+    const answers = onSpawn;
+    onSpawn = () => {}; // the first one never listens
+    await supervisor.start();
+    expect(state()).toMatchObject({ state: 'crashed' });
+    onSpawn = answers;
+    await until(() => state().state === 'ready');
+    expect(state()).toMatchObject({ pid: candidates[1].pid });
+    expect(supervisor.facts('engine-host').reason).toBeNull();
+  });
+
   it('a hello unanswered with the lock’s pid dead spawns a fresh supervisor', async () => {
     const silent = await startFake({ answer: 'silent' });
     processes.alive.delete(silent.pid); // the socket answers connects; the process named by the lock is gone
