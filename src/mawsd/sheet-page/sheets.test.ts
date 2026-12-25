@@ -242,16 +242,16 @@ describe('the holders kept fresh while a page is open (S5)', () => {
   it('brings discovery up to date at each period and sends a snapshot when a session’s holder changed, with no change announced', async () => {
     const port = await listening();
     const opened = await tab(port, await paired(port));
-    expect(await opened.next(2)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR });
+    expect(await opened.next(2)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR, asks: [] });
     sessions = [{ ...summary(A), live: false }, summary(B, 2)]; // its terminal session exited: no sheet.changed
-    expect(await opened.next(3, 2_000)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR });
+    expect(await opened.next(3, 2_000)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR, asks: [] });
     expect(discoveries()).toBeGreaterThanOrEqual(2);
   });
 
   it('answers a list that joins a refresh with a snapshot, though nothing changed: the tab asked for it (S5)', async () => {
     const port = await listening();
     const opened = await tab(port, await paired(port));
-    expect(await opened.next(2)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR });
+    expect(await opened.next(2)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR, asks: [] });
     await pause(1_000); // a list sooner than a second after the last is ignored (§N)
     let release!: () => void;
     listGate = new Promise<void>((done) => (release = done));
@@ -261,7 +261,7 @@ describe('the holders kept fresh while a page is open (S5)', () => {
     await pause(50);
     listGate = null;
     release();
-    expect(await opened.next(3, 2_000)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR });
+    expect(await opened.next(3, 2_000)).toEqual({ t: 'ready', v: 1, sessions, door: DOOR, asks: [] });
   });
 });
 

@@ -30,7 +30,7 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 const FIELDS = 'input, textarea, select, button, [contenteditable], [role="radio"], [role="checkbox"], [role="option"]';
 
 export interface SheetViewProps {
-  asks: ReactNode; // the session's questions no sheet holds, as cards (Asks.tsx); null: none
+  asks?: ReactNode; // the session's questions no sheet holds, as cards (Asks.tsx); null or absent: none
   shown: NonNullable<StoreState['shown']>;
   live: boolean | null; // whether a process holds the session, from its summary; null where the page does not know (X5's `live`)
   door: DoorState | null;
@@ -43,7 +43,7 @@ export interface SheetViewProps {
 
 export function SheetView({ shown, navigate, ...rest }: SheetViewProps) {
   if (shown.model === undefined) return null;
-  if (shown.model === null && rest.asks !== null)
+  if (shown.model === null && rest.asks != null)
     return (
       <div data-sheet-page="" className="relative flex min-h-0 flex-1">
         <div data-sheet-scroll="" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
@@ -73,7 +73,7 @@ export function SheetView({ shown, navigate, ...rest }: SheetViewProps) {
   return <Sheet key={shown.model.session} model={shown.model} fresh={shown.fresh} settled={shown.settled} baseline={shown.baseline ?? null} {...rest} />;
 }
 
-function Sheet({ asks, model, fresh, settled, baseline, live, door, connection, host, outline, adopted }: Omit<SheetViewProps, 'shown' | 'navigate'> & { model: SheetModel; fresh: boolean; settled: boolean; baseline: StoredBaseline | null }) {
+function Sheet({ asks = null, model, fresh, settled, baseline, live, door, connection, host, outline, adopted }: Omit<SheetViewProps, 'shown' | 'navigate'> & { model: SheetModel; fresh: boolean; settled: boolean; baseline: StoredBaseline | null }) {
   const { memory: stored, elsewhereSince, unkept, noRoom, update } = useSessionMemory(model.session);
   // What the tab shows is its own reconcile of the stored memory against its model, so SessionSheet's finds nothing to
   // do and every change it asks for is the person's or a Send's, applied to that view and written as what it changes;

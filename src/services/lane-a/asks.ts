@@ -49,6 +49,7 @@ export function createAsks({ ready, title, answer }: AsksDeps): Asks {
 
     async answer(given) {
       const entry = [...sessions.values()].flat().find(({ item }) => item.id === given.id);
+      if (entry === undefined && !known) return refused('MAWS is still connecting to the session. Send it again in a moment.');
       if (entry === undefined || entry.request.kind !== 'question.requested') return { ok: false, why: 'gone' };
       const { item, request } = entry;
       let words: RequestAnswer;

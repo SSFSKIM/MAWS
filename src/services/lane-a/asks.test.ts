@@ -51,6 +51,12 @@ describe('the questions asked with the tool before the sheet', () => {
     expect(given).toHaveLength(1);
   });
 
+  it('calls no question gone, and lists none, before the bridges have spoken', async () => {
+    const asks = createAsks({ ready: new Promise(() => {}), title: () => null, answer: async () => ({ outcome: 'delivered' }) });
+    expect(asks.list()).toBeNull();
+    expect(await asks.answer({ id: idOf('r1'), answers: ['Red'] })).toMatchObject({ ok: false, why: 'refused' });
+  });
+
   it('says what became of an answer that did not land', async () => {
     const answer = { id: idOf('r1'), answers: ['Red'] };
     expect(await (await started()).asks.answer({ ...answer, id: idOf('gone') })).toEqual({ ok: false, why: 'gone' });
