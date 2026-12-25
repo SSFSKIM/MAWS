@@ -7,11 +7,14 @@ import { createHash } from 'node:crypto';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { summaryAnswers } from '@shared/owner/ask-summary';
+import { clickTarget, linkPaths } from '@shared/files/named';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
 import { PAGE, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
 import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
+import { machineHome } from '@shared/machine/machine-home';
+import { findFile, type FileTrouble, type FoundFile } from './file';
 
 export interface MessagesService {
   overview(): MessagesOverview;
@@ -21,6 +24,8 @@ export interface MessagesService {
   list(asked: { projects: readonly string[] | null; of: 'unread' | 'read'; before: string | null }): MessagesList;
   read(mark: MessagesRead | MessagesMark): void;
   open(session: string): boolean; // asks the app to show it; false where MAWS has no record of it
+  // The file `path` names, where the message's own words link it by that path (as a press reads the link); 'gone' otherwise
+  file(message: string, path: string): Promise<{ ok: true; file: FoundFile } | { ok: false; why: FileTrouble }>;
 }
 
 export interface MessagesDeps {
@@ -245,6 +250,14 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
       if (record === null) return false;
       show(record.appId);
       return true;
+    },
+
+    async file(message, path) {
+      const words = index.channel.spoken([Number(message)])[0]?.text;
+      const linked = clickTarget(path, null, null); // as `linkPaths` gives each: lexically normal, a `~` as it was written
+      if (words === undefined || !linkPaths(words).includes(linked)) return { ok: false, why: 'gone' };
+      const target = clickTarget(linked, null, machineHome());
+      return target.startsWith('/') ? findFile(target) : { ok: false, why: 'gone' };
     },
   };
 }

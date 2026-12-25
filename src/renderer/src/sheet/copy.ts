@@ -82,6 +82,7 @@ export const SHEET_WORDS = {
     loading: 'Loading…', // a video read after its press
     cannotPlay: 'This video can’t be played here.',
     cannotShow: 'This file can’t be shown here.', // its bytes not had, or a surface with no way to read them (E8)
+    again: 'Try again',
     close: 'Close', // the full size's close button
     play: (name: string) => `Play ${name}`, // a video's tile, its accessible name
     size: (bytes: number) => sizeOf(bytes),

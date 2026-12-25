@@ -104,8 +104,8 @@ describe('on a surface that opens no path (the page)', () => {
     expect([...dialog.querySelectorAll('[data-copy-image]')].map((image) => image.textContent)).toEqual(['a path', 'inline']);
     const refused = [...dialog.querySelectorAll('[data-link-refused]')];
     expect(refused.map((link) => [link.textContent, link.getAttribute('title'), link.getAttribute('href')])).toEqual([
-      ['the plan', 'Links inside a copy don’t open here.', null],
-      ['mail', 'Links inside a copy don’t open here.', null],
+      ['the plan', 'Links inside a file don’t open here.', null],
+      ['mail', 'Links inside a file don’t open here.', null],
     ]);
     fireEvent.click(within(dialog).getByRole('link', { name: 'the site' }));
     expect(links).toEqual(['https://docs.example/a']);

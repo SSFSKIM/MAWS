@@ -13,7 +13,7 @@ What the owner's sessions told them, by project, on the local page `mawsd` serve
 - A message counts as read once its end has been on screen for a second in the front tab. It keeps its place and shows itself read, so nothing moves under the eyes.
 - A question is marked as one, with its choices. An answered one shows the answer; an open one on the question sheet links to its sheet (`/s/<session>`), where it is answered.
 - A session's name opens the session in MAWS. Where the app is not running, the page says so.
-- Words are drawn by the app's own Markdown. Bold italics (an ask of the owner) are tinted. HTML in a message is its text, an image its words, a path its plain name, and only `http` and `https` links lead anywhere.
+- Words are drawn by the app's own Markdown. Bold italics (an ask of the owner) are tinted. HTML in a message is its text and an image its words. An `http` or `https` link opens a tab, and since 2026-12-25 a link to a file on this Mac opens the file on the page (`2026-12-25-page-files-design.md`).
 
 ## Where the messages come from
 

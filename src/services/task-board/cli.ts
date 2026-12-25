@@ -40,7 +40,8 @@ export type BoardInput = string | { fd: number };
 
 /**
  * Where a run's standard output goes instead of being kept as text (B7): each piece written at its offset, in order,
- * the next read only once the last is written. Past `max` bytes the command is ended and the run is `overflowed`.
+ * the next read only once the last is written. Past `max` bytes the command is ended and the run is `overflowed`. Such a
+ * run's time bound is on its silence: each piece starts it again, so a large file is not ended for being large.
  */
 export interface BoardSink {
   max: number;
@@ -154,6 +155,8 @@ function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[],
       }
       const at = written;
       written += piece.length;
+      clearTimeout(bound);
+      bound = setTimeout(late, timeoutMs);
       child.stdout!.pause(); // the next piece is read once this one is written
       copying = copying
         .then(() => sink.write(piece, at))
@@ -179,10 +182,11 @@ function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[],
         settle({ started: true, code: broken ? null : code, timedOut: false, overflowed: false, stdout: Buffer.concat(text).toString('utf8'), stderr, ...(sink !== undefined && { written }) });
       });
     });
-    const bound = setTimeout(() => {
+    const late = () => {
       settle({ started: true, code: null, timedOut: true, overflowed: false, stdout: '', stderr: '' });
       end();
-    }, timeoutMs);
+    };
+    let bound = setTimeout(late, timeoutMs);
     function aborted() {
       settle({ started: true, code: null, timedOut: false, overflowed: false, stdout: '', stderr: '', aborted: true });
       end();

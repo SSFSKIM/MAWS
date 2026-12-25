@@ -4,6 +4,7 @@ export interface AttachedFileWords {
   loading: string; // K31: a video read after its press, on its tile
   cannotPlay: string; // K31: a video the engine cannot play
   cannotShow: string; // K34: a file whose bytes cannot be had, or a surface with no way to read them
+  again: string; // the press that asks again for a file that could not be had just now, or a video that did not play
   close: string; // K30: the full size's close button, its accessible name
   play(name: string): string; // K31: a video's tile, its accessible name
   size(bytes: number): string; // K30, K31: a file's size
