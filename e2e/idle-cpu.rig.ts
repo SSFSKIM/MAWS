@@ -6,11 +6,13 @@
 // Four windows of IDLE_SECONDS (30) each: transcripts written or not (IDLE_RATE rows a second in all, 2), and the Working
 // list, which draws the running marks, open or closed. It prints, for each, every process's CPU as a share of one core
 // and the page's own split, and writes them with a CPU profile and a trace of the first window's kind to IDLE_OUT.
-// IDLE_WINDOWS names the windows to take, comma-separated; IDLE_PROFILE=0 leaves the profile and the trace out.
+// IDLE_WINDOWS names the windows to take, comma-separated; IDLE_SHOW=running shows a session that runs in place of the
+// finished one; IDLE_PROFILE=0 leaves the profile and the trace out.
 // It measures and prints: it asserts only that the scene is the one described.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 import { addProjects, seedAttentionProfile, type AttentionProfile, type SeedSession } from './support/attention-profile';
@@ -125,7 +127,7 @@ async function measure(maws: MawsLaunch, cdp: CDPSession, name: string, start: (
   const page = Object.fromEntries(SPLIT.map((key) => [key, share(after.page[key]! - before.page[key]!)]));
   const styles = Math.round((after.page.RecalcStyleCount! - before.page.RecalcStyleCount!) / seconds * 10) / 10;
   const frames = Math.round((after.page.Frames! - before.page.Frames!) / seconds * 10) / 10;
-  const reading = { window: name, seconds: Math.round(seconds * 10) / 10, written, cpu, page, stylesPerSecond: styles, frames, dom };
+  const reading = { window: name, load: Math.round(loadavg()[0]! * 10) / 10, seconds: Math.round(seconds * 10) / 10, written, cpu, page, stylesPerSecond: styles, frames, dom };
   console.log(JSON.stringify(reading));
   return reading;
 }
@@ -159,6 +161,10 @@ test('what a window at rest costs', async () => {
       await sidebarOf(page).getByRole('treeitem', { name: SHOWN, exact: true }).click();
       await expect(page.getByText('All done, and nothing is left to decide.').first()).toBeVisible();
       await expect(listHeading(page, 'Working')).toContainText('22 running');
+      if (process.env.IDLE_SHOW === 'running') {
+        await sidebarOf(page).getByRole('treeitem', { name: 'Running 1', exact: true }).click();
+        await expect(page.locator('[data-shimmer]').first()).toBeVisible();
+      }
       await setMarks(page, false);
       await page.waitForTimeout(10_000); // the launch's own work over
       expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
