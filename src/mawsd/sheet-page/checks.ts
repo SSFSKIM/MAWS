@@ -32,6 +32,11 @@
 // the shell; its two reads refuse another's Origin, its two writes require the page's, and all four the credential. A
 // project's read takes `unread` and `before` of its query, `before` an entry's number and anything else none.
 //
+// A file by its address (docs/doperpowers/specs/2026-12-25-page-files-design.md): a paired page asks for one, a board's
+// file by `POST /api/tasks/files/<id>/play` or a file a message links by `POST /api/messages/file`, each requiring the
+// page's Origin and the credential, and is answered `/media/<ticket>`. That address refuses another's Origin and takes no
+// credential, since the element that reads it can send none: the ticket is the capability, as the frame host's is.
+//
 // The frame host (B7's §33, Y25; J2): the Host decides before the path does. A request whose one Host is the frame
 // host's has one route, `GET /<ticket>`, with no Origin read and no credential (the ticket is the capability); any other
 // path, method or upgrade there is 404, so no path under the frame host reaches a route of the page's. Under the page's
@@ -66,11 +71,14 @@ export type Route =
   | { kind: 'boardAct' }
   | { kind: 'boardFile'; id: string }
   | { kind: 'boardStage' }
+  | { kind: 'boardPlay'; id: string }
   | { kind: 'boardLinked'; id: string }
   | { kind: 'messages' }
   | { kind: 'messagesProject'; project: string; unread: boolean; before: string | null }
   | { kind: 'messagesRead' }
   | { kind: 'messagesOpen' }
+  | { kind: 'messagesFile' }
+  | { kind: 'media'; ticket: string }
   | { kind: 'frameMint' }
   | { kind: 'frame'; ticket: string };
 
@@ -136,6 +144,7 @@ export function routeOf(method: string, target: string): Route | Refusal {
   if (path === '/api/tasks' || path.startsWith('/api/tasks/')) return boardRouteOf(method, path.slice('/api/tasks'.length));
   if (path === '/api/messages' || path.startsWith('/api/messages/')) return messagesRouteOf(method, path.slice('/api/messages'.length), target);
   if (path.startsWith('/api/')) return refusal(404);
+  if (path.startsWith('/media/')) return TICKET.test(path.slice('/media/'.length)) ? only('GET', { kind: 'media', ticket: path.slice('/media/'.length) }) : refusal(404);
   return only('GET', { kind: 'file', path });
 }
 
@@ -167,7 +176,7 @@ function sheetRouteOf(method: string, rest: string, target: string): Route | Ref
 }
 
 // `/api/tasks`, `/api/tasks/closed`, `/api/tasks/act`, `/api/tasks/<id>`, `/api/tasks/files`,
-// `/api/tasks/files/<file id>` and `/api/tasks/links/<copy id>`, `rest` being what follows `/api/tasks`
+// `/api/tasks/files/<file id>[/play]` and `/api/tasks/links/<copy id>`, `rest` being what follows `/api/tasks`
 function boardRouteOf(method: string, rest: string): Route | Refusal {
   const only = (allowed: string, route: Route): Route | Refusal => (method === allowed ? route : refusal(405));
   if (rest === '') return only('GET', { kind: 'board' });
@@ -175,8 +184,9 @@ function boardRouteOf(method: string, rest: string): Route | Refusal {
   if (rest === '/act') return only('POST', { kind: 'boardAct' });
   if (rest === '/files') return only('POST', { kind: 'boardStage' });
   if (rest.startsWith('/files/')) {
-    const id = rest.slice('/files/'.length);
-    return isFileId(id) ? only('GET', { kind: 'boardFile', id }) : refusal(404);
+    const [id = '', verb, ...beyond] = rest.slice('/files/'.length).split('/');
+    if (verb === 'play' && beyond.length === 0 && isFileId(id)) return only('POST', { kind: 'boardPlay', id });
+    return isFileId(id) && verb === undefined ? only('GET', { kind: 'boardFile', id }) : refusal(404);
   }
   if (rest.startsWith('/links/')) {
     const id = rest.slice('/links/'.length);
@@ -186,13 +196,14 @@ function boardRouteOf(method: string, rest: string): Route | Refusal {
   return isTaskId(task) ? only('GET', { kind: 'boardTask', task }) : refusal(404);
 }
 
-// `/api/messages`, `/api/messages/read`, `/api/messages/open` and `/api/messages/project/<id>`, `rest` being what follows
+// `/api/messages`, `/api/messages/read`, `/api/messages/open`, `/api/messages/file` and `/api/messages/project/<id>`, `rest` being what follows
 // `/api/messages`
 function messagesRouteOf(method: string, rest: string, target: string): Route | Refusal {
   const only = (allowed: string, route: Route): Route | Refusal => (method === allowed ? route : refusal(405));
   if (rest === '') return only('GET', { kind: 'messages' });
   if (rest === '/read') return only('POST', { kind: 'messagesRead' });
   if (rest === '/open') return only('POST', { kind: 'messagesOpen' });
+  if (rest === '/file') return only('POST', { kind: 'messagesFile' });
   const project = /^\/project\/([\w.-]{1,200})$/.exec(rest)?.[1];
   if (project === undefined) return refusal(404);
   const at = target.indexOf('?');
@@ -216,7 +227,7 @@ function bodyOf(target: string): PageBodyRequest | null {
   return null;
 }
 
-const TICKET = /^[A-Za-z0-9_-]{43}$/; // a frame's ticket: 32 bytes in base64url, unpadded (Y25)
+const TICKET = /^[A-Za-z0-9_-]{43}$/; // a frame's or a file's ticket: 32 bytes in base64url, unpadded (Y25)
 
 // The frame host's one route, `GET /<ticket>`; anything else there is 404, whatever its method
 export function frameRouteOf(method: string, target: string): Route | Refusal {
@@ -225,9 +236,9 @@ export function frameRouteOf(method: string, target: string): Route | Refusal {
   return method === 'GET' && path.startsWith('/') && TICKET.test(ticket) ? { kind: 'frame', ticket } : refusal(404);
 }
 
-const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'boardAct', 'boardStage', 'messagesRead', 'messagesOpen', 'frameMint']);
-const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'closed', 'closedQuestion', 'closedBody', 'board', 'boardClosed', 'boardTask', 'boardFile', 'boardLinked', 'messages', 'messagesProject']); // a browser sends none on a same-origin GET
-const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'closed', 'closedQuestion', 'closedBody', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardLinked', 'messages', 'messagesProject', 'messagesRead', 'messagesOpen', 'frameMint']);
+const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'boardAct', 'boardStage', 'boardPlay', 'messagesRead', 'messagesOpen', 'messagesFile', 'frameMint']);
+const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'closed', 'closedQuestion', 'closedBody', 'board', 'boardClosed', 'boardTask', 'boardFile', 'boardLinked', 'messages', 'messagesProject', 'media']); // a browser sends none on a same-origin GET
+const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'closed', 'closedQuestion', 'closedBody', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardPlay', 'boardLinked', 'messages', 'messagesProject', 'messagesRead', 'messagesOpen', 'messagesFile', 'frameMint']);
 
 export function admit(asked: Asked, port: number): Admitted | Refusal {
   if (asked.rawHeaders.length / 2 > HEADERS_MAX) return refusal(431);

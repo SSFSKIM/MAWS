@@ -13,6 +13,7 @@ const WORDS: AttachedFileWords = {
   loading: 'Loading…',
   cannotPlay: 'This video can’t be played here.',
   cannotShow: 'This file can’t be shown here.',
+  again: 'Try again',
   close: 'Close',
   play: (name) => `Play ${name}`,
   size: (bytes) => `${bytes} bytes`,
@@ -122,6 +123,22 @@ describe('a video (K31)', () => {
   });
 });
 
+describe('a video the surface gives an address for', () => {
+  it('plays from it, and one that could not be had or did not play is asked for again at a press', async () => {
+    const { host, reads, ready } = recordingHost();
+    const streaming: AttachedFileHost = { file: () => Promise.reject(new Error('read whole')), stream: host.file };
+    const view = render(<AttachedFile file={VIDEO} host={streaming} as="placed" words={WORDS} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Play run.webm' }));
+    await reads[0]!.answer({ ok: false, why: 'failed' });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await reads[1]!.answer(ready());
+    fireEvent.error(view.container.querySelector('video')!); // its address ended with mawsd, say
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await reads[2]!.answer(ready());
+    expect(view.container.querySelector('video')!.getAttribute('src')).toBe('blob:test/2');
+  });
+});
+
 describe('a file that cannot be shown (K34)', () => {
   it('is its name and the sentence, where the surface has no host, and where the bytes are gone or could not be read', async () => {
     const none = render(<AttachedFile file={PICTURE} host={null} as="placed" words={WORDS} />);
@@ -132,7 +149,7 @@ describe('a file that cannot be shown (K34)', () => {
       const view = render(<AttachedFile file={VIDEO} host={host} as="tile" words={WORDS} />);
       fireEvent.click(screen.getByRole('button', { name: 'Play run.webm' }));
       await reads[0]!.answer({ ok: false, why });
-      expect(view.container.querySelector('[data-attached-cannot]')!.textContent).toBe('run.webmThis file can’t be shown here.');
+      expect(view.container.querySelector('[data-attached-cannot]')!.textContent).toBe(`run.webmThis file can’t be shown here.${why === 'failed' ? 'Try again' : ''}`);
       view.unmount();
     }
   });

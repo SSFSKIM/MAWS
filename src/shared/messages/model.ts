@@ -2,6 +2,7 @@
 // Mac's sessions told the person, by project. The spine answers them (src/services/messages/service.ts), the page server
 // passes them on as JSON, and the page holds each answer to its schema before it uses it.
 import * as z from 'zod';
+import { LINKED_KINDS } from '../attached-files/linked';
 import type { SessionRecord } from '../graph/session';
 import { QUIET_MS } from '../triage/place';
 
@@ -43,6 +44,16 @@ export const MessagesReadSchema = z.union([
 ]);
 export type MessagesRead = z.infer<typeof MessagesReadSchema>;
 export const MessagesOpenSchema = z.strictObject({ session: z.string().min(1).max(200) });
+
+// A file a message links (docs/doperpowers/specs/2026-12-25-page-files-design.md), asked for by the message and the
+// link's path as the window's click reads it; its bytes are had at `url`, which is the page server's own and lasts as long
+// as the pairing and its place among a browser's latest
+export const MessageFileAskedSchema = z.strictObject({ message: z.string().regex(/^[1-9]\d{0,15}$/), path: z.string().min(1).max(4096) });
+export const MessageFileSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), name: z.string().min(1), kind: z.enum(LINKED_KINDS), bytes: z.number().int().nonnegative(), changedAt: At, url: z.string().regex(/^\/media\/[\w-]{43}$/) }),
+  z.strictObject({ ok: z.literal(false), why: z.enum(['gone', 'folder', 'failed']) }), // no such file or no link of that message's; a folder; not read now
+]);
+export type MessageFile = z.infer<typeof MessageFileSchema>;
 
 // ---- the rule ---------------------------------------------------------------------------------------------------------
 

@@ -28,6 +28,19 @@ export function media(fixture: 'console.png' | 'run.webm' | 'run.mp4', name: str
   return { id: createHash('sha256').update(data).digest('hex'), name, kind, bytes: data.length, data, extension };
 }
 
+/** The WebM with three empty MiB before its pictures (an EBML Void), so a player has to go on reading to play it. */
+export function longVideo(name = 'long.webm'): MediaFile {
+  const run = media('run.webm', name);
+  const cluster = run.data.indexOf(Buffer.from([0x1f, 0x43, 0xb6, 0x75]));
+  const segment = run.data.indexOf(Buffer.from([0x18, 0x53, 0x80, 0x67])) + 4; // its size, in eight bytes
+  const size = Buffer.from([0x10, 0, 0, 0]);
+  size.writeUInt32BE(0x10000000 + 3 * 1024 * 1024);
+  const pad = Buffer.concat([Buffer.from([0xec]), size, Buffer.alloc(3 * 1024 * 1024)]);
+  const data = Buffer.concat([run.data.subarray(0, cluster), pad, run.data.subarray(cluster)]);
+  data.writeBigUInt64BE(data.readBigUInt64BE(segment) + BigInt(pad.length), segment);
+  return { ...run, id: createHash('sha256').update(data).digest('hex'), bytes: data.length, data };
+}
+
 /**
  * The picture the pin stages (its `stage` step's input, 28 bytes of PNG), whose id the pin's door steps with files name:
  * a line naming it under the name a step gives (`shot.png`, `proof.png`) is a line the stand-in replays (the Task Board's

@@ -15,7 +15,7 @@
 // lower case from getRandomValues, which a page that is no secure context has (T21). A link opens in a new tab that has
 // no opener. A task's file (the Task Board's B7, §35, Y18) is fetched with the credential and drawn from an object URL of
 // its bytes, which the card releases; bytes the service read as another kind than the record's, or past the kind's
-// bound, are `gone`. A block of HTML (§36, Y25, Y27) is framed at a ticket the page mints for its document with the
+// bound, are `gone`. A video has an address of the page server's own instead (`stream`), so it plays as it loads. A block of HTML (§36, Y25, Y27) is framed at a ticket the page mints for its document with the
 // credential (`POST /api/frames`), one a mount and none reused: a ticket the frame host has dropped (its credential's 64
 // are shared with the sheet's frames, the oldest dropped first) answers 404, and the frame mints again. Releasing a
 // ticket forgets it; the frame host drops it in its turn. A frame's link, checked by the frame component, opens as a
@@ -78,7 +78,7 @@ function newKey(): string {
 const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined || (result.fileMissing?.includes(key) ?? false) : result.why === 'refused');
 
 export function pageBoardHost(deps: {
-  api: Pick<BoardApi, 'act' | 'file' | 'frame' | 'stage' | 'linked'>;
+  api: Pick<BoardApi, 'act' | 'file' | 'play' | 'frame' | 'stage' | 'linked'>;
   current(task: string): boolean; // the board's store's P21
   pairing(): number; // the board's store's pairing, which a line is kept under
   link(): number | null; // the board's store's connection generation (its `live`), which a staging is admitted under
@@ -148,6 +148,11 @@ export function pageBoardHost(deps: {
       if (answer.kind !== kind || answer.bytes.size > boundOf(kind)) return { ok: false, why: 'gone' };
       const url = URL.createObjectURL(answer.bytes.type === kind ? answer.bytes : new Blob([answer.bytes], { type: kind }));
       return { ok: true, url, release: () => URL.revokeObjectURL(url) };
+    },
+    async stream(id, kind, signal) {
+      const answer = await deps.api.play(id, signal);
+      if (!answer.ok) return answer;
+      return answer.kind === kind ? { ok: true, url: answer.url, release: () => {} } : { ok: false, why: 'gone' };
     },
     async linked(id, signal) {
       const answer = await deps.api.linked(id, signal);
