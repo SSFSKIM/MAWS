@@ -151,7 +151,7 @@ describe('the list', () => {
       });
       offs.push(() => vi.unstubAllGlobals());
       offs.push(connectAnswers({ send: (_item, answer) => (sent.push(answer), Promise.resolve({ ok: true, value: { outcome: 'delivered' } })), terminalOnly: () => false, reload: () => {}, unconfirmedWords: () => null }));
-      act(() => useAttention.setState({ requests: new Map([[ASKED.id, { kind: 'question.requested', id: 'e1', questions: [{ question: 'Which crates?', header: 'Crates', options: [option('Wood'), option('Card')], multiSelect: true }, { question: 'What goes on them?', header: 'Label', options: [], multiSelect: false }] } as never]]) }));
+      act(() => useAttention.setState({ receipts: new Map(), requests: new Map([[ASKED.id, { kind: 'question.requested', id: 'e1', questions: [{ question: 'Which crates?', header: 'Crates', options: [option('Wood'), option('Card')], multiSelect: true }, { question: 'What goes on them?', header: 'Label', options: [], multiSelect: false }] } as never]]) }));
       attention(ASKED);
       await opened();
       fireEvent.change(words(), { target: { value: 'The year' } });
