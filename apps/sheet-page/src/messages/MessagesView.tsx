@@ -2,11 +2,12 @@
 // unread counts, and beside them the one chosen, its messages newest first. Below 900 px one or the other, the bar holding
 // the way back, as the Task Board's list and card stand. An unread message is drawn whole; one read before the project was
 // opened is one line that opens.
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import type { MessagesProject, ToldMessage } from '@shared/messages/model';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { ageOf, fullOf, whenOf } from '../../../../src/renderer/src/task-board/words';
+import { MessageFileLink, MessageFiles } from '../../../../src/renderer/src/messages/MessageFileLink';
 import { PlainMessage } from '../../../../src/renderer/src/transcript/view/markdown/PlainMessage';
 import { MESSAGES as W } from '../copy';
 import { PageLink } from '../frame/PageLink';
@@ -132,6 +133,7 @@ function Project({ shown, project, trouble, closedApp, now, store, navigate }: P
 
 function Message({ message, whole, closedApp, now, store, navigate }: { message: ToldMessage; whole: boolean; closedApp: boolean; now: number; store: MessagesStore; navigate(place: Place): void }) {
   const [opened, setOpened] = useState(false);
+  const openFile = useCallback((path: string) => store.openFile(message.id, path), [store, message.id]);
   const { session, kind } = message;
   const title = session.title || W.untitled;
   const question = kind === 'question';
@@ -152,7 +154,9 @@ function Message({ message, whole, closedApp, now, store, navigate }: { message:
       <div className="min-w-0 pl-3.5">
         {whole || opened ? (
           <>
-            <PlainMessage text={message.text} />
+            <MessageFiles.Provider value={openFile}>
+              <PlainMessage text={message.text} fileLink={MessageFileLink} />
+            </MessageFiles.Provider>
             {message.choices.length > 0 && (
               <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0">
                 {message.choices.map((choice, i) => (

@@ -101,7 +101,7 @@ describe('admit: §L’s table, row by row', () => {
   });
 
   it('POST …/put and …/uploads: the Host, exactly the page’s Origin, then the credential', () => {
-    for (const target of [`/api/sheets/${SESSION}/put`, `/api/sheets/${SESSION}/uploads`, '/api/messages/read', '/api/messages/open']) {
+    for (const target of [`/api/sheets/${SESSION}/put`, `/api/sheets/${SESSION}/uploads`, '/api/messages/read', '/api/messages/open', '/api/messages/file', `/api/tasks/files/${'ab'.repeat(32)}/play`]) {
       const route = routeOf('POST', target);
       expect(admit(ask('POST', target, [host(), origin(), bearer()]), PORT)).toEqual({ route, credential: CREDENTIAL });
       for (const headers of FOREIGN_HOSTS) expect(status(admit(ask('POST', target, [...headers, origin(), bearer()]), PORT))).toBe(421);
@@ -109,6 +109,14 @@ describe('admit: §L’s table, row by row', () => {
       expect(status(admit(ask('POST', target, [host(), origin()]), PORT))).toBe(401);
       expect(status(admit(ask('POST', target, [host(), origin(), bearer(), bearer()]), PORT))).toBe(401);
     }
+  });
+
+  it('GET /media/<ticket>: the Host and no other’s Origin, with no credential; what is no ticket is 404', () => {
+    const target = `/media/${'t'.repeat(43)}`;
+    expect(admit(ask('GET', target, [host()]), PORT)).toEqual({ route: { kind: 'media', ticket: 't'.repeat(43) }, credential: null });
+    for (const headers of FOREIGN_HOSTS) expect(status(admit(ask('GET', target, headers), PORT))).toBe(421);
+    for (const headers of FOREIGN_ORIGINS) expect(status(admit(ask('GET', target, [host(), ...headers]), PORT))).toBe(403);
+    for (const other of ['/media/', '/media/x', `${target}/..`]) expect(status(admit(ask('GET', other, [host()]), PORT))).toBe(404);
   });
 
   it('anything else: the Host, then 404, or 405 for a known path with another method', () => {

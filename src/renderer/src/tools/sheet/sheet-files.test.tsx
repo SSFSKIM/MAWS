@@ -128,7 +128,7 @@ describe('the side sheet of this Mac’s session, its service of the build befor
     await waitFor(() => expect(fake.invoked('sheet.file')).toEqual([{ session: EARLIER.session, video: video.sha256, offset: 0, length: ATTACHED_PAGE_BYTES }]));
     expect(fake.machines('sheet.file')).not.toContain(OTHER_MACHINE);
     await act(() => fake.fail('sheet.file', 'no such command', 'unknown_command'));
-    await waitFor(() => expect(cannotOf(contextOf(), video)).toBe(shownAsName(video)));
+    await waitFor(() => expect(cannotOf(contextOf(), video)).toBe(`${shownAsName(video)}${SHEET_WORDS.files.again}`));
     expect(contextOf().querySelector('video')).toBeNull();
     expect(fake.invoked('sheet.file'), 'and asked once').toHaveLength(1);
     expect(bodiesOfVideos()).toEqual([]);
