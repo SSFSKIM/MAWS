@@ -5,7 +5,7 @@
 // leads nowhere, unless the surface opens files (`fileLink`, the Messages page's); a web link is kept, opened apart. An
 // image shows as its words: nothing a message names is fetched by the page. Bold italics, an ask of the person, are
 // tinted where they stand.
-import { createContext, useContext, type ComponentProps, type ComponentType, type ReactNode } from 'react';
+import { createContext, createElement, useContext, type ComponentProps, type ComponentType, type ReactNode } from 'react';
 import type { ExtraProps } from 'streamdown';
 import { pathOf } from './Link';
 import { Markdown } from './Markdown';
@@ -20,7 +20,7 @@ const FileLinkContext = createContext<FileLink | null>(null);
 const plainName = (text: string) => text.replace(/[/\\]+$/, '').split(/[/\\]/).at(-1) || text;
 
 function MessageLink({ href, children }: ComponentProps<'a'> & ExtraProps) {
-  const File = useContext(FileLinkContext);
+  const fileLink = useContext(FileLinkContext);
   if (typeof href === 'string' && WEB.test(href)) {
     return (
       <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
@@ -30,12 +30,8 @@ function MessageLink({ href, children }: ComponentProps<'a'> & ExtraProps) {
   }
   const words = typeof children === 'string' ? plainName(children) : children;
   const { path, line } = pathOf((href ?? '').replace(CHIP, ''));
-  if (File !== null && href !== undefined && CHIP.test(href) && /^~?\//.test(path)) {
-    return (
-      <File path={path} line={line}>
-        {words || plainName(path)}
-      </File>
-    );
+  if (fileLink !== null && href !== undefined && CHIP.test(href) && /^~?\//.test(path)) {
+    return createElement(fileLink, { path, line }, words || plainName(path));
   }
   return <span data-message-file-link="">{words}</span>;
 }
