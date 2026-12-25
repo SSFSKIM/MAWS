@@ -142,6 +142,14 @@ describe('the list', () => {
     let sent: unknown[];
     beforeEach(async () => {
       sent = [];
+      // what is drawn is in sight
+      vi.stubGlobal('IntersectionObserver', class {
+        constructor(private readonly told: IntersectionObserverCallback) {}
+        observe(target: Element) { this.told([{ target, isIntersecting: true } as IntersectionObserverEntry], this as never); }
+        unobserve() {}
+        disconnect() {}
+      });
+      offs.push(() => vi.unstubAllGlobals());
       offs.push(connectAnswers({ send: (_item, answer) => (sent.push(answer), Promise.resolve({ ok: true, value: { outcome: 'delivered' } })), terminalOnly: () => false, reload: () => {}, unconfirmedWords: () => null }));
       act(() => useAttention.setState({ requests: new Map([[ASKED.id, { kind: 'question.requested', id: 'e1', questions: [{ question: 'Which crates?', header: 'Crates', options: [option('Wood'), option('Card')], multiSelect: true }, { question: 'What goes on them?', header: 'Label', options: [], multiSelect: false }] } as never]]) }));
       attention(ASKED);
@@ -156,13 +164,14 @@ describe('the list', () => {
       expect(words().value).toBe('The year');
       for (const name of ['Card', 'Wood']) fireEvent.click(within(card()).getByRole('checkbox', { name }));
       press('Send answer');
-      attention();
+      attention(); // the request leaves its list with the answer, before the list here is made anew
+      expect(card().getAttribute('data-ask-standing')).toMatch(/^sen/);
       await settle();
+      expect(document.querySelector('[data-settled]')!.textContent).toContain('Answered');
       expect(sent).toEqual([{ kind: 'question', answers: { 'Which crates?': 'Wood, Card', 'What goes on them?': 'The year' } }]);
     });
 
     it('says that what was written was not sent, where it was answered in its terminal', async () => {
-      act(() => words().focus()); // nothing is in sight here: the card being typed in keeps its place
       attention();
       await settle();
       expect(card().getAttribute('data-ask-standing')).toBe('gone');
