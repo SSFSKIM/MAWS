@@ -397,11 +397,9 @@ describe('a session’s surfaces, watching with the page closed', () => {
   });
 
   it('tries a read that failed again, with no page open', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     taskBoard.watch();
-    const link = linked();
-    await vi.advanceTimersByTimeAsync(0);
-    await link;
+    await linked();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const failed = fake.fail('taskBoard.board');
     await vi.advanceTimersByTimeAsync(0);
     await failed;

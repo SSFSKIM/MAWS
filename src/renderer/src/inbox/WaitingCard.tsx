@@ -105,14 +105,14 @@ function Whose({ item, name, onOpen, project }: { item: WaitingItem; name: strin
   );
 }
 
-/** A card's first line: its mark, its words, and at the end whose it is and what can be done. They wrap where they do not fit. */
+/** A card's first line: its mark, its words, and at the end whose it is and what can be done. They wrap where they do not fit, and what can be done stays at the right edge (the title's share of the room left is all but whole on one line). */
 function Head({ mark, title, settled, children }: { mark: ReactNode; title: ReactNode; settled: string | null; children: ReactNode }) {
   return (
     <div className="flex min-w-0 items-start gap-2">
       <span className="flex h-7 shrink-0 items-center">{mark}</span>
       <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-        <div className={`flex min-w-0 flex-[1_1_16rem] items-center gap-2 ${settled !== null ? 'text-fg-muted' : ''}`}>{title}</div>
-        <div className="flex max-w-full min-w-0 items-center gap-2">
+        <div className={`flex min-w-0 flex-[999_1_16rem] items-center gap-2 ${settled !== null ? 'text-fg-muted' : ''}`}>{title}</div>
+        <div className="flex max-w-full min-w-0 grow items-center gap-2 [&>:last-child:not(:first-child)]:ml-auto">
           {children}
           {settled !== null && <span className="shrink-0 text-ui-sm text-fg-muted">{settled}</span>}
         </div>
