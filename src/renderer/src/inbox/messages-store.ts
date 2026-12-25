@@ -146,6 +146,7 @@ export function openMessages(ids: Ids): MessageList {
     },
     hold() {
       live = true;
+      store.setState({ loading: false });
       lists.add(entry);
       refresh();
       return () => {

@@ -96,7 +96,8 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
   }, [covered, ctx.focusRequest, state]);
 
   if (covered) return null;
-  const back = to.kind === 'projects' && to.project !== undefined ? START.projects : null;
+  const project = to.kind === 'projects' ? to.project : undefined;
+  const back = project === undefined ? null : START.projects;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || (back === null && kind !== 'taskBoard') || !event.currentTarget.contains(event.target as Node)) return;
     const taker = escapeTaker(event.target, event.nativeEvent);
@@ -111,7 +112,7 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
       <div ref={box} tabIndex={-1} data-page-tab={kind} onKeyDown={onKeyDown} onScrollCapture={onScroll} {...held} className="@container/page-tab flex h-full min-h-0 min-w-0 flex-col bg-bg text-ui text-fg outline-none">
         {back !== null && (
           <div data-page-back="" className="flex h-10 shrink-0 items-center border-b border-border px-1.5">
-            <ProjectTitle project={to.project as GroupKey} onBack={() => place.go(back)} />
+            <ProjectTitle project={project as GroupKey} onBack={() => place.go(back)} />
           </div>
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

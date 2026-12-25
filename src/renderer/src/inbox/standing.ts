@@ -4,7 +4,7 @@ import { createStore, type StoreApi } from 'zustand';
 import { stand, type Standing, type WaitingItem } from './model';
 import { useInboxWaiting } from './waiting';
 
-export interface StandingList extends Pick<StoreApi<readonly Standing[]>, 'getState' | 'subscribe'> {
+export interface StandingList extends StoreApi<readonly Standing[]> {
   /** Follows the store and what is in sight of `root`, until the returned function is called. */
   follow(root: HTMLElement): () => void;
 }
@@ -19,8 +19,7 @@ export function standingList(wanted: (item: WaitingItem) => boolean): StandingLi
   const now = () => useInboxWaiting.getState().items.filter(wanted);
   const store = createStore<readonly Standing[]>()(() => stand([], now(), { seen: new Set(), typing: null }));
   return {
-    getState: store.getState,
-    subscribe: store.subscribe,
+    ...store,
     follow(root) {
       const seen = new Set<string>();
       const watched = new Map<string, Element>();

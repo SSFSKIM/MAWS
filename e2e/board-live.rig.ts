@@ -161,7 +161,7 @@ const NOBODY_TOLD = 'Nobody was told.'; // K55
 const doneOf = (task: string, note: string): NoticeWant => ({ kind: 'done', task, words: note, clause: 'asker', agent: null });
 
 const boardPage = (page: Page) => page.locator('[data-region="page"][data-destination="taskBoard"]');
-const tasksRow = (page: Page) => sidebarOf(page).locator('[data-tasks-row]');
+const inboxRow = (page: Page) => sidebarOf(page).locator('[data-inbox-row]');
 // The session's row in the sidebar's Attention view, which this shows, while a task of its waits for the person
 async function underNeedsAttention(page: Page, sess: Session): Promise<Locator> {
   await showView(page, 'Attention');
@@ -172,7 +172,6 @@ const taskCard = (page: Page, id: string) => boardPage(page).locator(`[data-task
 const noteField = (page: Page, id: string) => boardPage(page).getByLabel(BOARD_WORDS.fieldName(id), { exact: true });
 const cardButton = (page: Page, id: string, name: string) => taskCard(page, id).getByRole('button', { name, exact: true });
 const whoOf = (t: StoreTask) => t.askers[0]?.alias ?? BOARD_WORDS.session(t.askers[0]!.session);
-const blocking = (n: number) => `${TASK_MARK}${n} ${TASKS.blocking(n)}`; // the count, its words for a reader that does not see the mark
 const tabIds = (page: Page) => page.locator('[role="tab"][data-tab-id]').evaluateAll((all) => all.map((tab) => tab.getAttribute('data-tab-id')));
 const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
 
@@ -377,7 +376,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       });
     const openBoard = async () => {
       if (await boardPage(page()).isVisible()) return;
-      await tasksRow(page()).click();
+      await inboxRow(page()).click();
+      await boardPage(page()).getByRole('group', { name: 'Show', exact: true }).getByRole('button', { name: /^Tasks/ }).click();
       await expect(boardPage(page()).locator('[data-task-list], [data-task-list-note]').first()).toBeVisible({ timeout: 30_000 });
     };
 
@@ -665,7 +665,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     await step(2, 'marked', async () => {
       const sess = s1();
       const p = page();
-      await expect(tasksRow(p).locator('[data-tasks-count="warning"]')).toHaveText(blocking(2), { timeout: 30_000 });
+      await expect(inboxRow(p).locator('[data-inbox-waiting]')).toHaveText('3', { timeout: 30_000 });
       // S1 in front: the mark on its tree row and on its tab, and its row under Needs attention (N4 to N8)
       const row = await sidebarRow(p, { appSessionId: sess.appId });
       await row.click();
@@ -751,7 +751,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       });
       const outcome = (done.outcomes ?? []).find((o) => o.kind === 'done')!;
       expect(outcome.send, 'told now: a sending owed, written with the act').not.toBeNull();
-      await expect(tasksRow(page()).locator('[data-tasks-count="warning"]')).toHaveText(blocking(1), { timeout: 15_000 });
+      await expect(inboxRow(page()).locator('[data-inbox-waiting]')).toHaveText('2', { timeout: 15_000 });
       const closed = await boardSminos(scratch, ['task', 'list', '--closed']);
       expect(closed.stdout, 'the closed list holds it').toMatch(new RegExp(`\\b${ids.billing}\\b`));
       // the notice reaches the running session as a peer's arrival and starts its turn: in the model's request, then the transcript
@@ -1695,11 +1695,11 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const laterTab = () => boardPage(page()).getByRole('tab', { name: new RegExp(`^${BOARD_WORDS.later}`) });
     const boardTabs = () => boardPage(page()).locator('[data-task-list] [role="tab"]');
     const markOf = async (sess: Session) => (await sidebarRow(page(), { appSessionId: sess.appId })).getByRole('img', { name: TASK_FOR_YOU });
-    /** The board's counts as drawn: the Open tab's and the Tasks row's over B8's base, and the Later tab's. */
+    /** The board's counts as drawn: the Open tab's and the Inbox's over B8's base, and the Later tab's. */
     const b8Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
       await expect(openTab(), 'the Open tab’s count').toHaveText(`${BOARD_WORDS.open}${b8Base.open + want.open}`, { timeout });
       await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
-      await expect(tasksRow(page()).locator('[data-tasks-count="warning"]'), 'the Tasks row’s count of open blocking tasks').toHaveText(blocking(b8Base.blocking + want.blocking), { timeout });
+      await expect(inboxRow(page()).locator('[data-inbox-waiting]'), 'the Inbox’s count of open tasks').toHaveText(String(b8Base.open + want.open), { timeout });
     };
     /** A choice of a card's Defer menu pressed, its own wake box left as it opens: the line the door was handed (its day too), and its verdict. */
     const deferFrom = async (id: string, item: 'tomorrow' | 'next-week' | 'no-date') => {
@@ -1999,14 +1999,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     const asS = () => ({ CLAUDE_CODE_SESSION_ID: s9().sid });
     const asS2 = { CLAUDE_CODE_SESSION_ID: M6_SECOND };
     const asS3 = { CLAUDE_CODE_SESSION_ID: M6_THIRD };
-    /** The board's counts as drawn: the Open tab's and the Tasks row's over M6's base, and the Later tab's. */
+    /** The board's counts as drawn: the Open tab's and the Inbox's over M6's base, and the Later tab's. */
     const m6Counts = async (want: { open: number; blocking: number; later: number }, timeout = MEASURED) => {
       await expect(openTab(), 'the Open tab’s count').toHaveText(`${BOARD_WORDS.open}${m6Base.open + want.open}`, { timeout });
       await expect(laterTab(), 'the Later tab’s count').toHaveText(`${BOARD_WORDS.later}${want.later}`, { timeout });
-      const count = tasksRow(page()).locator('[data-tasks-count="warning"]');
-      const blockingNow = m6Base.blocking + want.blocking;
-      if (blockingNow > 0) await expect(count, 'the Tasks row’s count of open blocking tasks').toHaveText(blocking(blockingNow), { timeout });
-      else await expect(count, 'no count of open blocking tasks on the Tasks row').toHaveCount(0, { timeout });
+      const count = inboxRow(page()).locator('[data-inbox-waiting]');
+      const openNow = m6Base.open + want.open;
+      if (openNow > 0) await expect(count, 'the Inbox’s count of open tasks').toHaveText(String(openNow), { timeout });
+      else await expect(count, 'no count on the Inbox').toHaveCount(0, { timeout });
     };
     // M6's two seconds, judged as B6's are on the machine as it was when M6's steps began
     const m6Load = machineLoad();

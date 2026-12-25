@@ -13,6 +13,12 @@ export const NewChatIcon = (props: MarkSize) => (
     <path d="m8.1 9.7 7.05-7.05a1.55 1.55 0 1 1 2.2 2.2l-7.05 7.05-3.05.85Z" fill="currentColor" fillOpacity=".16" />
   </Mark>
 );
+export const TasksIcon = (props: MarkSize) => (
+  <Mark {...props}>
+    <path d="M17.7 9.3a7.7 7.7 0 1 1-4.9-6.47" />
+    <path d="m6.7 9.3 2.95 3 7.55-7.85" strokeWidth="1.85" />
+  </Mark>
+);
 export const InboxIcon = (props: MarkSize) => (
   <Mark {...props}>
     <path d="m2.6 11.4 2-6.3a1.6 1.6 0 0 1 1.5-1.1h7.8a1.6 1.6 0 0 1 1.5 1.1l2 6.3v3.2a1.8 1.8 0 0 1-1.8 1.8H4.4a1.8 1.8 0 0 1-1.8-1.8z" />
