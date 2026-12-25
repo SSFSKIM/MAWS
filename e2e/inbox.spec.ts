@@ -57,13 +57,12 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       for (const each of [first, exports]) await expect(each).not.toHaveAttribute('data-unread', '', { timeout: 15_000 });
       expect(await told.evaluateAll((all) => all.map((one) => one.getAttribute('data-message')))).toEqual(order);
       await page.evaluate(() => void (document.hasFocus = () => false)); // the rest stays unread, for the marks made elsewhere
+      await expect(unread(page)).toHaveText('3', { timeout: 15_000 }); // of the five: the marks go out together, a moment after the reading
       await project(page, 'orchard').click();
       const { projects } = value(await invoke(page, 'messages.overview', undefined));
-      const left = projects.reduce((n, each) => n + each.unread, 0);
-      await expect(unread(page)).toHaveText(String(left), { timeout: 15_000 });
       const other = projects.find(({ name }) => name === 'harbour')!;
       value(await invoke(page, 'messages.read', { projects: [{ id: other.id, through: other.lastAt }] }));
-      await expect(unread(page)).toHaveText(String(left - other.unread), { timeout: 5_000 });
+      await expect(unread(page)).toHaveText(String(3 - other.unread), { timeout: 5_000 });
 
       // a session stopped at its terminal opens there; the page comes back at its project
       await project(page, 'harbour').click();
