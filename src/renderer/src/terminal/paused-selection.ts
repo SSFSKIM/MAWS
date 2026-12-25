@@ -7,7 +7,8 @@
 //
 // While paused, the announcement is held as xterm holds one that comes with a new renderer: the state kept, a selection
 // and a full refresh owed, both paid when the screen is in view. Like `scroll-up.ts`, against the exact pin's internals,
-// checked for shape: on another xterm its own behaviour stands. An xterm bump checks whether it is still needed.
+// checked for shape: on another xterm its own behaviour stands. Reported upstream as xterm.js issue 6208, open as of
+// December 2026: an xterm bump checks whether that is fixed, and this file goes when it is.
 
 interface RenderService {
   _isPaused: boolean;
