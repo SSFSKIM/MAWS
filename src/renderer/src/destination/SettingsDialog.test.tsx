@@ -3,11 +3,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsView, type SettingsSection } from '../settings-tab/SettingsView';
 import { machineSettingsDefaults } from '@shared/settings/defaults';
 import { settingsBridge } from '../test-support/settings-bridge';
 import { registerSlot, resetSlots } from '../app/slots';
+import { Sheet } from '../sessions/Sheet';
 import { useLayout } from '../stores/layout';
 import { resetShellStores } from '../test-support/shell-stores';
 import { SettingsDialog } from './SettingsDialog';
@@ -57,6 +59,46 @@ describe('the Settings dialog', () => {
     expect(dialog()).not.toBeNull();
     expect(useLayout.getState().settings).not.toBeNull();
     late.remove();
+  });
+
+  // The same frames with a real sheet: React left to its own schedule, and the key pressed the moment the sheet is in the
+  // document, when its layer is known and Radix's one Esc listener is still the dialog's.
+  it('row 2, in those frames: the Esc closes the sheet and Settings stays; one an input method composes with closes neither', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    const show = (shown: boolean) => root.render(<><SettingsDialog />{shown && <Sheet title="Reset?" onClose={() => show(false)}><button type="button">Cancel</button></Sheet>}</>);
+    act(() => show(false));
+    open();
+    const sheet = () => screen.queryByRole('dialog', { name: 'Reset?' });
+    const pressAsDrawn = (key: KeyboardEventInit) =>
+      new Promise<void>((pressed) => {
+        const watch = new MutationObserver(() => {
+          const drawn = sheet();
+          if (drawn === null) return;
+          watch.disconnect();
+          drawn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...key }));
+          pressed();
+        });
+        watch.observe(document.body, { childList: true, subtree: true });
+        show(true);
+      });
+    const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    environment.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      await pressAsDrawn({ isComposing: true });
+      await new Promise((resolve) => setTimeout(resolve, 100)); // past the frames, and past a key passed on
+      expect(sheet()).not.toBeNull();
+      show(false);
+      await vi.waitFor(() => expect(sheet()).toBeNull(), { timeout: 3_000 });
+
+      await pressAsDrawn({});
+      expect(sheet(), 'the key came before the sheet could hear it').not.toBeNull();
+      await vi.waitFor(() => expect(sheet()).toBeNull(), { timeout: 3_000 });
+      expect(useLayout.getState().settings).not.toBeNull();
+      expect(dialog()).not.toBeNull();
+    } finally {
+      environment.IS_REACT_ACT_ENVIRONMENT = true;
+      act(() => root.unmount());
+    }
   });
 
   it('row 4: a search field that holds text clears itself, and the dialog stays; the next Esc, in the empty field, closes it', async () => {
