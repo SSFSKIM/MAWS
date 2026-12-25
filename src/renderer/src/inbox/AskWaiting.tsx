@@ -38,8 +38,8 @@ function standingOf(entry: Delivery | undefined, tried: AskFate['tried']): AskSt
       return { is: tried?.as ?? 'sent' };
     case 'failed':
       return entry.detail === LANE_A_WORDS.unknownAnswer ? { is: 'unsure' } : { is: 'refused', why: entry.detail ?? INBOX.notTaken };
-    default:
-      return { is: 'gone' };
+    default: // it waits no more, and an answer before this one may be why
+      return { is: tried === null ? 'gone' : 'closed-unsure' };
   }
 }
 
@@ -89,9 +89,12 @@ export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
     return terminalOnly || entry?.phase === 'unconfirmed' ? line(null) : card(standingOf(entry, tried));
   }
   const dismissed = receipt !== undefined && 'dismissed' in receipt;
-  const ended = line(dismissed || tried?.as === 'dismissed' ? SHEET_WORDS.dismissed : receipt === undefined && tried === null ? INBOX.settled.stopped : INBOX.settled.questions);
+  const ended = line(dismissed || (receipt === undefined && tried?.as === 'dismissed') ? SHEET_WORDS.dismissed : receipt === undefined && tried === null ? INBOX.settled.stopped : INBOX.settled.questions);
+  const written = answers.some((answer) => answer !== null);
+  // what was written after an answer went with none, whatever became of that one
+  if (fate?.later === true && tried?.known !== null && written) return card({ is: 'gone' });
   // a receipt can say later what the answer's own outcome could not
   if (tried?.known === true || (receipt !== undefined && 'answers' in receipt) || (dismissed && (tried?.as === 'dismissed' || tried?.known === null))) return ended;
   if (tried !== null) return card({ is: tried.known === null ? 'sending' : 'closed-unsure' });
-  return answers.some((answer) => answer !== null) ? card({ is: 'gone' }) : ended;
+  return written ? card({ is: 'gone' }) : ended;
 }

@@ -184,10 +184,11 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     }
     const answerable = asks.filter((item) => !isGreyed(attention, item));
     if (answerable.length < asks.length) away.set(ref, (away.get(ref) ?? 0) + asks.length - answerable.length);
+    // answered as its list has it, by which the store knows it: one that was joined with another has the older one's time here
     for (const asked of answerable.filter(isQuestion)) {
       const read = attention.requests.get(asked.id) ?? null;
       const questions = read?.kind === 'question.requested' && read.questions.length > 0 ? read : null;
-      items.push({ ...stopOf(id), ...requestOf(asked), kind: 'ask', id: `ask:${asked.id}`, count: questions?.questions.length ?? 1, more: 0, asked, asks: questions });
+      items.push({ ...stopOf(id), ...requestOf(asked), kind: 'ask', id: `ask:${asked.id}`, count: questions?.questions.length ?? 1, more: 0, asked: waiting.find((one) => one.id === asked.id)!, asks: questions });
     }
     const others = answerable.filter((item) => !isQuestion(item));
     if (others[0] !== undefined) items.push({ ...stopOf(id), ...requestOf(others[0]), more: others.length - 1 });

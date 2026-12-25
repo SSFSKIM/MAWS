@@ -198,6 +198,30 @@ describe('the list', () => {
       expect(card().getAttribute('data-ask-standing')).toBe('closed-unsure');
     });
 
+    it('keeps what was written after an answer the session then took', async () => {
+      press('Send answer');
+      attention();
+      await settle();
+      attention(ASKED);
+      await waitFor(() => expect(card()?.getAttribute('data-ask-standing')).toBe('unsure'));
+      fireEvent.change(words(), { target: { value: 'The month' } });
+      attention();
+      await settle();
+      expect(card().getAttribute('data-ask-standing')).toBe('gone');
+      expect(card().textContent).toContain('The month');
+    });
+
+    it('is answered in the dialog its terminal opened for it, which stands for both', async () => {
+      const dialog = { ...ASKED, kind: 'question' as const, id: at('lane-a:2' as never), createdAt: new Date(Date.parse(T) + 60_000).toISOString() };
+      attention(ASKED, dialog);
+      const inDialog = () => document.querySelector<HTMLElement>(`[data-ask="${dialog.id}"]`)!;
+      await waitFor(() => expect(inDialog()).not.toBeNull());
+      fireEvent.change(within(inDialog()).getByRole('textbox', { name: 'Your answer to Label' }), { target: { value: 'The year' } });
+      press('Send answer', inDialog());
+      await settle();
+      expect(sent).toHaveLength(1);
+    });
+
     it('says that what was written was not sent, where it was answered in its terminal', async () => {
       attention();
       await settle();
