@@ -115,7 +115,9 @@ export function inboxScene(): InboxScene {
         put.run(project === '' ? 'p-none' : `p-${project}`, engine(from), 'A', choices === undefined ? 'message' : 'question', text, choices === undefined ? null : JSON.stringify(choices), Date.now() - ago, choices === undefined ? `inbox/${i}` : `sheet:${engine(from)}:q1`, `toolu_told${i}`);
       });
       db.close();
-      await expect(rowOf(page).locator('[data-inbox-unread]')).toBeVisible({ timeout: 40_000 });
+      await expect.poll(async () => value(await invoke(page, 'messages.overview', undefined)).projects.reduce((n, { unread }) => n + unread, 0), { timeout: 40_000 }).toBe(5);
+      expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
+      await expect(rowOf(page).locator('[data-inbox-unread]')).toHaveText('5', { timeout: 40_000 });
       await expect(rowOf(page).locator('[data-inbox-waiting]')).toHaveText('7', { timeout: 40_000 });
     },
     stop() {
