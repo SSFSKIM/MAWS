@@ -8,6 +8,14 @@ export function Chevron({ className }: { className?: string }) {
   );
 }
 
+export function QuestionMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 20 20" className={className} aria-hidden="true">
+      <path d="M10 2.7a7.3 7.3 0 1 0 0 14.6 7.3 7.3 0 0 0 0-14.6M7.9 7.9a2.2 2.2 0 1 1 3 2.1c-.6.3-.9.7-.9 1.3M10 14h.01" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function OpenIcon() {
   return (
     <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">

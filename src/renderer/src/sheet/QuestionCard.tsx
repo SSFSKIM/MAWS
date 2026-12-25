@@ -38,7 +38,7 @@ import { CardButton } from '../request-card/controls';
 import { CARD, CardHead, CardTitle, fromOf, OptionPreviews, OptionText, QueuedAnswer, ROW, ROW_PRESS, Upload, useCardSource, type OptionHover } from './card-parts';
 import { SHEET_WORDS } from './copy';
 import type { SheetHost } from './host';
-import { Chevron } from './icons';
+import { Chevron, QuestionMark } from './icons';
 import { standsOver, type CardPress } from './press-words';
 
 export interface QuestionCardProps {
@@ -48,7 +48,8 @@ export interface QuestionCardProps {
   mark: 'none' | 'updated' | 'stale';
   busy: boolean; // an act of this surface on this question is in flight
   host: Pick<SheetHost, 'body' | 'saveImage' | 'openFile' | 'openLink' | 'openPath' | 'sessionHeld' | 'markdown' | 'frame' | 'file'>; // what both a door's and a store's host give (a store's gives no `file`: E8)
-  density?: 'full' | 'compact'; // compact: folded to its row line until chosen
+  density?: 'full' | 'compact' | 'inline'; // compact: folded to its row line until chosen; inline: whole, under its question alone, in a box of the surface's own
+  aside?: ReactNode; // inline: what the surface says of the card at its head's end
   queuedHere?: boolean; // the queued answer on the question is one this surface sent: a compact card mounted over it starts open
   live?: boolean | null; // whether a process holds the session (its summary's `live`); absent or null: not known. A queued answer reads stopped only when false
   tooLarge?: boolean; // a remote view's stub: its header and the sentence, nothing to act on
@@ -71,6 +72,26 @@ const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 
 const MAX_IMAGES = 8; // an inbox line's bound (the composite's §4.1)
 const QUIET = 'self-start rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint';
 const isEmpty = (draft: QuestionDraft): boolean => draft.picks.length === 0 && draft.text === '' && draft.images.length === 0 && draft.replaces === undefined;
+
+// The question first, with what the surface says of it at the end of its line; its header and who asked under it
+function InlineHead({ question, from, updated, aside }: { question: SheetQuestion; from: string | null; updated: boolean; aside: ReactNode }) {
+  const under = [question.header, from === null ? null : SHEET_WORDS.from(from)].filter((part) => part != null && part !== '').join(' · ');
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <QuestionMark className="mt-0.5 size-4 flex-none text-warning" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
+        <p className="m-0 max-w-full min-w-0 flex-[1_1_18rem] font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">{question.question}</p>
+        {aside}
+        {(under !== '' || updated) && (
+          <p className="m-0 flex basis-full items-center gap-1.5 text-ui-sm text-fg-muted">
+            {under}
+            {updated && <span className="transcript-badge">{SHEET_WORDS.updated}</span>}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
 
 // A dismissal a press carries, read back as the hidden row reads one (H7, KS11).
 function DismissedAnswer() {
@@ -125,7 +146,7 @@ function useRootRing(onRootFocus?: () => void) {
   };
 }
 
-export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', queuedHere = false, live = null, tooLarge = false, inView = true, press, takes = true, onDraft, onDismiss, onRetract, onAttach, onAgain }: QuestionCardProps) {
+export function QuestionCard({ session, question, draft, mark, busy, host, density = 'full', aside, queuedHere = false, live = null, tooLarge = false, inView = true, press, takes = true, onDraft, onDismiss, onRetract, onAttach, onAgain }: QuestionCardProps) {
   // compact only. A card mounted over an answer this surface queued starts open (C3 M4's review): the Overview's card
   // moves to another group once its last question no longer waits, and its sheet mounts again there with the person's
   // answer and Take back in view. Every other card is folded to its line until chosen.
@@ -315,7 +336,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
             aria-label={SHEET_WORDS.answerName(question.id)}
             placeholder={SHEET_WORDS.placeholder}
             value={draft?.text ?? ''}
-            rows={2}
+            rows={density === 'inline' ? 1 : 2}
             disabled={busy}
             aria-invalid={tooLong || undefined}
             onChange={(event) => type(event.target.value)}
@@ -380,6 +401,16 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
             {body}
           </div>
         )}
+      </article>,
+    );
+  }
+  if (density === 'inline') {
+    return scoped(
+      <article data-sheet-question={question.id} tabIndex={-1} {...ring} className={`@container min-w-0 rounded-md ${RING} [&+&]:border-t [&+&]:border-border [&+&]:pt-3`}>
+        <div className="flex min-w-0 flex-col gap-3">
+          <InlineHead question={question} from={from} updated={mark !== 'none'} aside={aside} />
+          {body}
+        </div>
       </article>,
     );
   }

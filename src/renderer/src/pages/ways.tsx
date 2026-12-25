@@ -8,12 +8,10 @@ import type { ActionId } from '@shared/keymap/actions';
 import { registerAction } from '../keymap/actions-runtime';
 import { openMenuOnShiftF10 } from '../main/TabMenu';
 import { useLayout } from '../stores/layout';
-import { useTaskBoard } from '../stores/task-board';
-import { useOtherMacs } from '../task-board-app/other-macs';
 import { NamedGlyph } from '../ui/glyph';
 import { PanelIcon } from '../ui/icons';
 import { PAGES } from './copy';
-import { openPageTab, PAGE_KINDS, pageOffered } from './open';
+import { openPageTab, PAGE_KINDS } from './open';
 import type { PageKind } from './place';
 
 const useOffered = (): boolean => useLayout((s) => s.shown !== null);
@@ -60,9 +58,8 @@ const actionOf = (kind: PageKind): ActionId => `page.${kind}`;
 export function connectPageActions(): () => void {
   const on = new Map<PageKind, () => void>();
   const update = () => {
-    const front = useLayout.getState().shown !== null;
+    const wanted = useLayout.getState().shown !== null;
     for (const kind of PAGE_KINDS) {
-      const wanted = front && pageOffered(kind);
       if (wanted === on.has(kind)) continue;
       if (wanted) on.set(kind, registerAction(actionOf(kind), () => void openPageTab(kind)));
       else {
@@ -71,14 +68,10 @@ export function connectPageActions(): () => void {
       }
     }
   };
-  const offs = [
-    useLayout.subscribe((state, before) => state.shown !== before.shown && update()),
-    useTaskBoard.subscribe((state, before) => state.state !== before.state && update()),
-    useOtherMacs.subscribe((state, before) => (state.counts === null) !== (before.counts === null) && update()),
-  ];
+  const off = useLayout.subscribe((state, before) => state.shown !== before.shown && update());
   update();
   return () => {
-    for (const off of [...offs, ...on.values()]) off();
+    for (const each of [off, ...on.values()]) each();
     on.clear();
   };
 }

@@ -1,5 +1,6 @@
 // The board's page (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18, N3; Q1, Q6): B2's TaskBoard over
-// the window's store (../stores/task-board.ts) and the window's host, beside the sidebar under Back and "Tasks". The
+// the window's store (../stores/task-board.ts) and the window's host. It was a page of its own until the Inbox took it in
+// (docs/doperpowers/specs/2026-12-25-inbox-design.md), whose list it is with Tasks chosen. The
 // chosen task is the page's own field: a row the person chooses opens the page at it, which keeps the page mounted, and
 // an Open elsewhere is the same address. The page calls neither `viewing` nor `opened`: the board does, for the person's
 // own press (B2's P13), so arriving at a task writes nothing. No `hrefOf`, the app having no address for a task, and no
@@ -14,6 +15,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { formatClock, formatDayTime } from '@shared/app/date-format';
+import type { BoardRead, BoardTask } from '@shared/task-board/model';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { phaseOf, showsOffline } from '@shared/machine/link-phase';
 import type { MachineRef } from '@shared/machine/ref';
@@ -88,15 +90,23 @@ function hubOf(connection: StoreConnection, others: boolean): BoardPartsProps['h
   return { list: W.hubDown(why, at), card: W.hubDownCard(why, at), acts };
 }
 
-export function TaskBoardPage({ task: named, machine: ref }: { task: string | null; machine?: MachineRef }) {
+/** A list of the board with the tasks of one project alone; the same object while neither it nor the project changed. */
+function onlyOf(read: BoardRead | null, only: ((task: BoardTask) => boolean) | null): BoardRead | null {
+  return only === null || read === null || !read.ok ? read : { ...read, board: { ...read.board, tasks: read.board.tasks.filter(only) } };
+}
+
+/** `only`: the tasks the lists hold, where the Inbox shows one project's (../inbox/InboxPage.tsx); a card is any task's. */
+export function TaskBoardPage({ task: named, machine: ref, only = null }: { task: string | null; machine?: MachineRef; only?: ((task: BoardTask) => boolean) | null }) {
   const elsewhere = ref !== undefined && ref !== ipc.localMachine;
   const task = elsewhere ? null : named; // this Mac's task: its board is never asked for another's
   // perf-under-load M7 (board 951): each value the page draws, apart, so a read that changes none of them (the read
   // marks move with every read) commits nothing; the chosen task's card by its parts, which an equal board keeps
   const on = useTaskBoard((s) => s.state?.on);
-  const board = useTaskBoard((s) => s.board);
+  const whole = useTaskBoard((s) => s.board);
+  const board = useMemo(() => onlyOf(whole, only), [whole, only]);
   const trouble = useTaskBoard((s) => s.trouble ?? (s.board === null ? s.stateTrouble : null));
-  const closed = useTaskBoard((s) => s.closed);
+  const wholeClosed = useTaskBoard((s) => s.closed);
+  const closed = useMemo(() => onlyOf(wholeClosed, only), [wholeClosed, only]);
   const closedTrouble = useTaskBoard((s) => s.closedTrouble);
   const memory = useTaskBoard((s) => s.memory);
   const chosenCard = useTaskBoard(useShallow((s) => (task === null ? null : chosenOf(s, task))));
@@ -135,9 +145,10 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
       macs.map((mac): BoardPart => {
         const entry = machines.get(mac.ref as MachineRef);
         const here = (session: string) => sessionOfEngine(session, records, mac.ref as MachineRef) !== null;
-        return otherPart(mac, entry, phaseAt, here);
+        const part = otherPart(mac, entry, phaseAt, here);
+        return only === null ? part : { ...part, board: onlyOf(part.board, only), closed: onlyOf(part.closed, only), stubs: [] }; // a stub names no project
       }),
-    [macs, machines, phaseAt, records],
+    [macs, machines, phaseAt, records, only],
   );
   const [filter, setFilter] = useKept<string | null>('machine', null);
   // the card this page shows of another Mac's task, whose refused act needs no notice while it stands

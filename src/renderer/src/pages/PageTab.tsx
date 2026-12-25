@@ -1,7 +1,7 @@
 // The one tool that draws a page of the sidebar as a tab: a declaration for each page (`pageTools`), the same body for all.
 // The tab holds the page's address and how it was left (`place.ts`), stores both for the next start, and keeps where it was
 // scrolled while it is behind another tab, when it has no body. What stands in the title bar over the page, the way back
-// from a project's list or, where there is no room beside the list, from a task's card, stands over the tab's body here.
+// from a project's list, stands over the tab's body here; the Inbox has its own way back from a task's card.
 //
 // While the same page is open beside the sidebar, which covers the tab, only that one is drawn: each keeps its own state,
 // and what one page may have open once (a sheet, the board's reads) is open once.
@@ -15,14 +15,13 @@ import { ProjectTitle } from '../projects/ProjectTitle';
 import { PullIcon } from '../pulls/icons';
 import { useLayout } from '../stores/layout';
 import type { GroupKey } from '../triage/places';
-import { ChevronLeftIcon } from '../ui/icons';
-import { ArtifactsIcon, CustomizeIcon, ProjectsIcon, TasksIcon } from '../ui/workspace-icons';
-import { BOARD_WIDE_PX } from '../task-board';
+import { ArtifactsIcon, CustomizeIcon, InboxIcon, ProjectsIcon } from '../ui/workspace-icons';
+import { inboxBack } from '../inbox/back';
 import { PAGES } from './copy';
-import { PAGE_KINDS, pageOffered, pageToolId, START, type PageOpen } from './open';
+import { PAGE_KINDS, pageToolId, START, type PageOpen } from './open';
 import { holdPage, letPageGo, likeThePage, PagePlaceContext, type PageKind, type PagePlace } from './place';
 
-const ICONS: Record<PageKind, ComponentType<{ className?: string }>> = { taskBoard: TasksIcon, projects: ProjectsIcon, pulls: PullIcon, library: ArtifactsIcon, customize: CustomizeIcon };
+const ICONS: Record<PageKind, ComponentType<{ className?: string }>> = { taskBoard: InboxIcon, projects: ProjectsIcon, pulls: PullIcon, library: ArtifactsIcon, customize: CustomizeIcon };
 
 interface PageTabState {
   id: string;
@@ -47,7 +46,6 @@ function pageTool(kind: PageKind): PanelTool<PageTabState, PageParams | undefine
     pinnable: false, // one shown in every session would stand beside a space's own, and what a page may have open once would be open twice
     multiInstance: false,
     page: true,
-    offered: () => pageOffered(kind),
     createState({ instanceId, params, restored }) {
       const at = createStore<{ to: Destination }>()(() => ({ to: addressOf(kind, params?.at) ?? START[kind] }));
       let kept: Record<string, unknown> = {};
@@ -98,29 +96,22 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
   }, [covered, ctx.focusRequest, state]);
 
   if (covered) return null;
-  const back = to.kind === 'projects' && to.project !== undefined ? START.projects : to.kind === 'taskBoard' && to.task !== null ? START.taskBoard : null;
+  const back = to.kind === 'projects' && to.project !== undefined ? START.projects : null;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || back === null || !event.currentTarget.contains(event.target as Node)) return;
-    if (kind === 'taskBoard' && event.currentTarget.clientWidth >= BOARD_WIDE_PX) return; // the list stands beside the card
+    if (event.key !== 'Escape' || event.defaultPrevented || (back === null && kind !== 'taskBoard') || !event.currentTarget.contains(event.target as Node)) return;
     const taker = escapeTaker(event.target, event.nativeEvent);
     if (taker === 'own') return;
-    event.preventDefault();
     if (taker === 'field') event.currentTarget.focus({ preventScroll: true });
-    else place.go(back);
+    else if (back !== null) place.go(back);
+    else if (!inboxBack(event.currentTarget)) return;
+    event.preventDefault();
   };
   return (
     <PagePlaceContext.Provider value={place}>
       <div ref={box} tabIndex={-1} data-page-tab={kind} onKeyDown={onKeyDown} onScrollCapture={onScroll} {...held} className="@container/page-tab flex h-full min-h-0 min-w-0 flex-col bg-bg text-ui text-fg outline-none">
         {back !== null && (
-          <div data-page-back="" className={`flex h-10 shrink-0 items-center border-b border-border px-1.5 ${kind === 'taskBoard' ? '@min-[900px]/page-tab:hidden' : ''}`}>
-            {to.kind === 'projects' ? (
-              <ProjectTitle project={to.project as GroupKey} onBack={() => place.go(back)} />
-            ) : (
-              <button type="button" onClick={() => place.go(back)} className="inline-flex h-7 cursor-default items-center gap-1 rounded-sm pr-2 pl-1 text-ui text-fg-muted outline-focus hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
-                <ChevronLeftIcon className="size-4" />
-                {PAGES.allTasks}
-              </button>
-            )}
+          <div data-page-back="" className="flex h-10 shrink-0 items-center border-b border-border px-1.5">
+            <ProjectTitle project={to.project as GroupKey} onBack={() => place.go(back)} />
           </div>
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -80,6 +80,11 @@ export const CloseIcon = (props: MarkSize) => (
 export const MoreIcon = (props: MarkSize) => (
   <Mark {...props}><path d="M3.65 10h.01M10 10h.01M16.35 10h.01" strokeWidth="3.1" /></Mark>
 );
+export const ChecklistIcon = (props: MarkSize) => (
+  <Mark {...props}>
+    <path d="m3 5.5 1.5 1.5L7 4M3 14l1.5 1.5L7 12.5M10.5 6H17M10.5 14.5H17" />
+  </Mark>
+);
 export const CheckIcon = (props: MarkSize) => (
   <Mark {...props}><path d="m3.4 10 4.25 4.25L16.6 5.4" strokeWidth="2" /></Mark>
 );

@@ -14,6 +14,8 @@ import { connectShell } from './ipc/events';
 import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
+import { connectInboxMessages } from './inbox/messages-store';
+import { connectInboxWaiting } from './inbox/waiting';
 import { connectOtherMacs } from './task-board-app/other-macs'; // the hosted store's H8
 import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
 import { windowBoardTasks } from './task-board-app/session-tasks';
@@ -212,6 +214,8 @@ export function App() {
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
   useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Tasks row and the page
+  useEffect(() => connectInboxWaiting(), []); // the Inbox: what waits, and what was said, for its row and its page
+  useEffect(() => connectInboxMessages(ipc), []);
   useEffect(() => connectOtherMacs(ipc), []); // the hosted store's H8: the tasks of the person's other Macs, for the same two
   useEffect(() => connectSheetRefusals(), []); // H8: an answer to another Mac's question that was not applied, told once
   useEffect(() => connectRemoteLaneA(), []); // P5 O9 M9: other machines' terminal sessions: their rows' opener, their cards

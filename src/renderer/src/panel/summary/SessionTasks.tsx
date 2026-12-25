@@ -1,12 +1,13 @@
 // The card of the session's open tasks for the person, of every class: its number, its title and its class, blocking
 // first, three and then "N more". Drawn only while the session has one that the "Waiting for you" card above it does not
 // already show. A line opens its task beside the chat, in the session's tab of the board, and so does Open under it; Done
-// is the Tasks page's (../../task-board-app/TaskActs.tsx). Which tasks are the session's: task-board-app/session-tasks.ts.
+// is the board's (../../task-board-app/TaskActs.tsx). Which tasks are the session's: task-board-app/session-tasks.ts.
 import { useShallow } from 'zustand/react/shallow';
 import { localTaskOf } from '@shared/attention/board-item';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useHoldsWhileShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
+import { useInboxLeft } from '../../inbox/left';
 import { openTaskBoard } from '../../main/task-board';
 import { openPageTab } from '../../pages/open';
 import { selectWaitingRequests, useAttention } from '../../stores/attention';
@@ -26,6 +27,11 @@ const LINE = 'flex min-h-7 w-full min-w-0 items-start gap-1.5 px-2.5 py-1 text-l
 
 function openTask(task: string): void {
   if (!openPageTab('taskBoard', { at: { kind: 'taskBoard', task } })) openTaskBoard(task);
+}
+
+function openAll(): void {
+  useInboxLeft.setState({ project: null, kind: 'tasks' });
+  openTaskBoard();
 }
 
 export function SessionTasksCard({ appSessionId }: { appSessionId: AppSessionId }) {
@@ -56,7 +62,7 @@ export function SessionTasksCard({ appSessionId }: { appSessionId: AppSessionId 
           </div>
         ))}
         {more > 0 && (
-          <button type="button" aria-label={TASKS.moreName(more)} className={`${LINE} text-fg-muted hover:text-fg`} onClick={() => openTaskBoard()}>
+          <button type="button" aria-label={TASKS.moreName(more)} className={`${LINE} text-fg-muted hover:text-fg`} onClick={openAll}>
             {SUMMARY_COPY.more(more)}
           </button>
         )}

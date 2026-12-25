@@ -41,7 +41,7 @@ import { useMachines } from '../stores/machines';
 import { machineName, selectOrgIndex } from '../stores/org-projects';
 import { usePeople } from '../stores/people';
 import { selectHiddenProjects, selectListDigests, selectListRecords, selectProjectOrder, useSessions } from '../stores/sessions';
-import { TasksRow } from '../task-board-app/TasksRow'; // the Task Board's B3 M2
+import { InboxRow } from '../inbox/InboxRow';
 import { NO_PROJECT_WORDS } from '../triage/copy';
 import { countsOf, nextWake, placements, type PlacementKey } from '../triage/groups';
 import { CHATS, type GroupKey, type Listing } from '../triage/places';
@@ -665,7 +665,7 @@ function SidebarDestinations({ children, searching = false }: { children: ReactN
     {!searching && (
       <>
         <NewChatRow />
-        <TasksRow />
+        <InboxRow />
         <DestinationRow kind="projects" />
         <DestinationRow kind="pulls" />
         <ArtifactsRow />
