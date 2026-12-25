@@ -10,7 +10,7 @@ export interface ShownAsk {
   draft: AskDraft;
   standing: AskStanding;
   // the last try that reached the session, or may have: what it carried, and how the ask ends if it closes now
-  tried?: { draft: AskDraft; ends: Extract<AskStanding, { is: 'sent' | 'dismissed' | 'closed-unsure' }> };
+  tried?: { draft: AskDraft; ends: { is: 'sent' | 'dismissed' | 'closed-unsure' } };
 }
 
 export interface AsksStore {
