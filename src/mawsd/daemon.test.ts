@@ -127,22 +127,23 @@ describe('the start', () => {
     expect(app.welcomed()).toBe(true);
   });
 
-  it('on darwin, excludes <profile>/mawsd from Time Machine unless tmutil says it is excluded', async () => {
-    const first = await scene.start({ platform: 'darwin' });
-    expect(scene.commands).toEqual([
-      ['/usr/bin/tmutil', 'isexcluded', scene.paths.dir],
-      ['/usr/bin/tmutil', 'addexclusion', scene.paths.dir],
-    ]);
+  it('on darwin, serves while <profile>/mawsd’s exclusion from Time Machine is still out, and asks for it until it is set once', async () => {
+    const answers: { set(done: boolean): void; fail(error: Error): void }[] = [];
+    const excludeFromBackup = vi.fn<(path: string) => Promise<boolean>>(() => new Promise((set, fail) => void answers.push({ set, fail })));
+    const start = () => scene.start({ platform: 'darwin', excludeFromBackup });
+    const first = await start(); // no answer yet
+    expect((await scene.app()).welcomed()).toBe(true);
+    answers[0]!.fail(new Error('timed out'));
+    await until(() => scene.logs.includes(`could not exclude ${scene.paths.dir} from Time Machine: timed out`), 5_000, 'the failure’s line');
     await first.stop('test');
-    scene.commands.length = 0;
-    await scene.start({
-      platform: 'darwin',
-      runCommand: (command, args) => {
-        scene.commands.push([command, ...args]);
-        return { status: 0, stdout: `[Excluded]    ${scene.paths.dir}\n` };
-      },
-    });
-    expect(scene.commands).toEqual([['/usr/bin/tmutil', 'isexcluded', scene.paths.dir]]);
+
+    const second = await start();
+    answers[1]!.set(true);
+    await until(() => scene.logs.includes(`excluded ${scene.paths.dir} from Time Machine`), 5_000, 'the exclusion’s line');
+    await second.stop('test');
+
+    await start();
+    expect(excludeFromBackup.mock.calls).toEqual([[scene.paths.dir], [scene.paths.dir]]);
   });
 });
 

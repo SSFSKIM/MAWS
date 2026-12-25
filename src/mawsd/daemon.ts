@@ -8,9 +8,10 @@
 // Start, in order: (1) the directory, private (created 0700 when missing; a symlink, another owner or a wider mode
 // stops the start, the refusal going to stderr, never into the refused directory); (2) the lock (held → exit 3 for a
 // private daemon, 0 for a unit one, so launchd does not loop against a live holder); (3) the token and the machine ref
-// (a malformed identity file stops the start, exit 1); (4) on macOS, the backup exclusion of `<profile>/mawsd/`; (5) the
-// log (opened as soon as the directory passed, so (2) to (4) are logged), and `endpoint/` created or corrected to 0700;
-// (6) the three sockets; (7) the endpoint module's start; (8) the adoption of hosts already running, with no spawn.
+// (a malformed identity file stops the start, exit 1); (4) on macOS, the backup exclusion of `<profile>/mawsd/`, asked for
+// and not waited for; (5) the log (opened as soon as the directory passed, so (2) to (4) are logged), and `endpoint/`
+// created or corrected to 0700; (6) the three sockets; (7) the endpoint module's start; (8) the adoption of hosts already
+// running, with no spawn.
 //
 // Exit order: stop accepting; the endpoint's stop, awaited up to 2.5 s; close the client connections; leave both hosts
 // running (`mawsd` never stops a session); remove the sockets and the lock if they are still ours; exit 0, 75 for a
@@ -97,7 +98,6 @@
 // loaded at the first request or pairing command. M3 (§N, §O): it reaches C3's sheet service in process, through the
 // spine's root (sheet-page/sheets.ts); a live connection holds the daemon and wakes its discovery before a snapshot;
 // and while it listens it registers the page under the sminos home, every ten seconds, from its own timer.
-import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { homedir, hostname, tmpdir } from 'node:os';
@@ -153,6 +153,7 @@ import { spineProjects } from './projects-seam'; // the project registry
 import { watchHeldForSpine, type HeldWatch } from './held-watch'; // MAWS #974
 import { HELD_TAKEN_FILE, readHeldTaken } from '../services/sheet/held'; // MAWS #974: the held reader's record
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
+import { excludeFromBackup } from '@shared/fs/backup-exclusion';
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
 import { storeExtras } from './store-seam'; // the hosted store's H2: the kinds the machine keeps on the hub (none yet)
 import { fleetExtras } from './fleet-seam'; // Fleet View's FV2: its two kinds, behind MAWS_FLEET_STORE
@@ -228,7 +229,7 @@ export interface DaemonOptions {
   endpoint?: EndpointModule | null | ((extras: EndpointExtras) => EndpointModule);
   // test seams
   detached?: Partial<Omit<DetachedTransportOptions, 'modulePath'>>; // spawn, processes, timing: both hosts' transports
-  runCommand?(command: string, args: string[]): { status: number | null; stdout: string };
+  excludeFromBackup?: (path: string) => Promise<boolean>; // @shared/fs/backup-exclusion's: true once set
   platform?: NodeJS.Platform;
   role?: MachineRole;
   tmp?: string;
@@ -338,8 +339,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   }
   log(`machine ${ref}`);
 
-  // (4) out of backups (RL §5.3): the sticky exclusion follows the directory and needs no root; a failure is not fatal
-  if (platform === 'darwin') excludeFromBackups(dir, options.runCommand ?? runCommand, log);
+  // (4) out of backups (RL §5.3): the sticky exclusion follows the directory and needs no root; a failure is not fatal,
+  // and the app waits only so long for the sockets below, so the start goes on without it
+  if (platform === 'darwin') void excludeFromBackups(dir, options.excludeFromBackup ?? excludeFromBackup, log);
 
   // (5) the endpoint's directory, which mawsd never reads inside
   try {
@@ -2027,13 +2029,16 @@ function privateOrCorrected(path: string): void {
   if ((stat.mode & 0o077) !== 0) fs.chmodSync(path, 0o700);
 }
 
-function excludeFromBackups(dir: string, run: NonNullable<DaemonOptions['runCommand']>, log: (line: string) => void): void {
+// The exclusion stays on the directory once set, and reading it back takes a process, so a file inside records it: by the
+// directory's inode, since a copied profile brings the file and not always the exclusion.
+async function excludeFromBackups(dir: string, exclude: NonNullable<DaemonOptions['excludeFromBackup']>, log: (line: string) => void): Promise<void> {
   try {
-    const checked = run('/usr/bin/tmutil', ['isexcluded', dir]);
-    if (checked.status === 0 && /\[Excluded\]/.test(checked.stdout)) return;
-    const added = run('/usr/bin/tmutil', ['addexclusion', dir]);
-    if (added.status === 0) log(`excluded ${dir} from Time Machine`);
-    else log(`could not exclude ${dir} from Time Machine (tmutil exited ${added.status})`);
+    const record = join(dir, DAEMON_FILES.excluded);
+    const directory = String(fs.statSync(dir).ino);
+    if (fs.existsSync(record) && fs.readFileSync(record, 'utf8') === directory) return;
+    if (!(await exclude(dir))) return;
+    fs.writeFileSync(record, directory, { mode: 0o600 });
+    log(`excluded ${dir} from Time Machine`);
   } catch (error) {
     log(`could not exclude ${dir} from Time Machine: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -2050,15 +2055,6 @@ function realpathOr(path: string): string {
 function positiveInteger(value: string | undefined): number | null {
   const parsed = value === undefined ? NaN : Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
-function runCommand(command: string, args: string[]): { status: number | null; stdout: string } {
-  try {
-    return { status: 0, stdout: execFileSync(command, args, { encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'ignore'] }) };
-  } catch (error) {
-    const failed = error as { status?: number | null; stdout?: string };
-    return { status: failed.status ?? null, stdout: failed.stdout ?? '' };
-  }
 }
 
 // A host's start, as its lock recorded it, when the lock names `pid`; otherwise its process's start as `ps` reads it, the
