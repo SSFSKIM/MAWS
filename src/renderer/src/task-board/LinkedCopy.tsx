@@ -125,7 +125,9 @@ export function CopyImage({ alt }: ComponentProps<'img'> & ExtraProps): ReactNod
  */
 export function CopyText({ path, text, line, openLink }: { path: string; text: string; line?: number; openLink(url: string): void }) {
   const named = useRef<HTMLSpanElement>(null);
-  useEffect(() => named.current?.scrollIntoView({ block: 'center' }), []);
+  useEffect(() => {
+    named.current?.scrollIntoView({ block: 'center' }); // its answer is a promise in newer engines, which is no effect's end
+  }, []);
   if (MARKDOWN.test(path))
     return (
       <div data-copy-markdown="" className="min-w-0 px-4 py-3">
