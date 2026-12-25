@@ -62,7 +62,8 @@ export function MessageFileLink({ path, line, children }: MessageFileLinkProps) 
       });
   };
   // a picture may stand inside another link, which its own press must not follow; the dialog opens once the file is had
-  const onClick = (event: MouseEvent) => {
+  const onClick = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!event.currentTarget.contains(event.target as Node)) return; // from the dialog of such a picture, whose events React hands on here
     event.preventDefault();
     event.stopPropagation();
     press();
