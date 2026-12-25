@@ -265,54 +265,28 @@ describe('the terminal mod’s commands, as the engine recorded them (attention-
 });
 
 describe('a standing error', () => {
-  it('stands through a peer’s later turn and ends at the person’s next prompt', async () => {
+  it('stands at the end of the file, whoever’s turn it ended, and through a local command', async () => {
     const error = failed();
-    const rows = [typed('Deploy'), error, ended(), peer('Report ready'), said('Noted.'), ended()];
-    expect((await read(rows)).error?.at).toBe(error.timestamp);
-    expect((await read([...rows, typed('Again')])).error).toBeNull();
-    expect((await read([...rows, steer('Again')])).error).toBeNull();
-  });
-
-  it('is read in an SDK session, which writes no end', async () => {
-    const error = failed();
-    expect((await read([typed('Deploy'), error])).error?.at).toBe(error.timestamp);
-  });
-
-  it('is none when the turn went on', async () => {
-    expect((await read([typed('Deploy'), failed(), calls('Bash', { command: 'make' }, 't1'), result('t1'), said('Done.')])).error).toBeNull();
-  });
-});
-
-describe('a standing error and a later turn’s own', () => {
-  it('stands when a peer’s turn fails and goes on', async () => {
-    const error = failed();
-    const rows = [typed('Deploy'), error, ended(), peer('Report ready'), failed()];
-    expect((await read(rows)).error?.at).toBe(rows.at(-1)!.timestamp);
-    expect((await read([...rows, said('Noted.'), ended()])).error?.at).toBe(error.timestamp);
-    expect((await read([...rows, calls('Bash', { command: 'make' }, 't1'), result('t1'), said('Noted.')])).error?.at).toBe(error.timestamp);
-  });
-
-  it('stands with no end written, in an SDK session', async () => {
-    const error = failed();
-    expect((await read([typed('Deploy'), error, peer('Report ready'), failed(), said('Noted.')])).error?.at).toBe(error.timestamp);
-  });
-
-  it('is the later one when that turn ends in it', async () => {
+    expect((await read([typed('Deploy'), error])).error?.at).toBe(error.timestamp); // an SDK session writes no end
+    expect((await read([typed('Deploy'), error, ended()])).error?.at).toBe(error.timestamp);
+    expect((await read([typed('Deploy'), error, ended(), ...command('/model')])).error?.at).toBe(error.timestamp);
     const later = failed();
     expect((await read([typed('Deploy'), failed(), ended(), peer('Report ready'), later, ended()])).error?.at).toBe(later.timestamp);
   });
 
-  it('stands through a local command', async () => {
-    const error = failed();
-    expect((await read([typed('Deploy'), error, ended(), ...command('/model')])).error?.at).toBe(error.timestamp);
+  it('is over once the person prompts, or the agent answers again in that turn or a peer’s', async () => {
+    const rows = [typed('Deploy'), failed(), ended()];
+    expect((await read([...rows, typed('Again')])).error).toBeNull();
+    expect((await read([...rows, steer('Again')])).error).toBeNull();
+    expect((await read([typed('Deploy'), failed(), calls('Bash', { command: 'make' }, 't1'), result('t1'), said('Done.')])).error).toBeNull();
+    expect((await read([...rows, peer('Report ready'), said('Noted.'), ended()])).error).toBeNull();
+    expect((await read([...rows, peer('Report ready'), calls('Bash', { command: 'make' }, 't1')])).error).toBeNull();
   });
 });
 
 const filler = (n: number) => Array.from({ length: n }, (_, i) => [calls('Bash', { command: 'make' }, `f${i}`), result(`f${i}`, 'y'.repeat(4000))]).flat();
 
 describe('how far back it reads', () => {
-  const later = (days: number, windows?: readonly number[]) => new PersonFactsReader(() => Date.now() + days * 86_400_000, windows);
-
   it('finds a prompt further back than the tail', async () => {
     const prompt = typed('Work through the list');
     const answer = said('All done.');
@@ -328,43 +302,12 @@ describe('how far back it reads', () => {
     expect(old.unsure).not.toBeNull();
   });
 
-  it('finds the failure that stands in an old file, however long the turn after it', async () => {
-    const error = failed();
-    const rows = [typed('Deploy'), error, ended(), peer('Report ready'), ...filler(80), said('Noted.')];
-    expect((await read(rows)).error?.at).toBe(error.timestamp);
-    const old = await read(rows, later(5));
-    expect(old.error?.at).toBe(error.timestamp);
-    expect(old.errorUnsure).toBeUndefined();
-  });
-
-  it('looks in an old file past a failure that was got over, and no further than the person’s prompt', async () => {
-    const error = failed();
-    const gotOver = () => [peer('More'), failed(), said('Noted.'), ...filler(40)];
-    expect((await read([typed('Deploy'), error, ...gotOver(), ...gotOver(), ...gotOver()], later(5))).error?.at).toBe(error.timestamp);
-    const prompt = typed('Again');
-    expect(await read([typed('Deploy'), failed(), prompt, ...gotOver(), ...gotOver()], later(5))).toMatchObject({ promptAt: prompt.timestamp, error: null, unsure: null });
-  });
-
-  it('knows that no error stands in an old file it searched whole, and not past its bound', async () => {
-    const rows = [typed('Deploy'), said('Done.'), peer('Report ready'), ...filler(80), said('Noted.')];
-    const whole = await read(rows, later(5));
-    expect(whole.error).toBeNull();
-    expect(whole.errorUnsure).toBeUndefined();
-    expect(whole.unsure).not.toBeNull();
-    const error = failed();
-    for (const days of [0, 5]) {
-      const bounded = await read([typed('Deploy'), error, ...rows.slice(2)], later(days, [100_000]));
-      expect(bounded.error).toBeNull();
-      expect(Date.parse(bounded.errorUnsure!)).toBeGreaterThan(Date.parse(rows[2]!.timestamp));
-    }
-  });
-
   it('bounds what it did not find by the file’s time when no row it read has one', async () => {
     const path = join(dir, `${ID}.jsonl`);
     await writeFile(path, jsonl([typed('Deploy'), peer('Report ready'), ...filler(80)]));
     const stamp = new Date(Date.UTC(2026, 11, 22, 12));
     await utimes(path, stamp, stamp);
-    expect(await factsOf(new PersonFactsReader(() => stamp.getTime(), [70_000]), path)).toMatchObject({ unsure: stamp.toISOString(), errorUnsure: stamp.toISOString() });
+    expect(await factsOf(new PersonFactsReader(() => stamp.getTime(), [70_000]), path)).toMatchObject({ unsure: stamp.toISOString(), cut: true });
   });
 
   it('is unsure of the end of a turn that opened in another file', async () => {

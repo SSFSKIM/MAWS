@@ -34,7 +34,7 @@ export interface PlaceInput {
   archived: boolean;
   pinned: boolean;
   waits: readonly Wait[];
-  errorAt: string | null; // a turn ended in an error, and the person has not prompted since
+  errorAt: string | null; // a turn ended in an error, and neither the person nor the agent has spoken since
   addressedAt: string | null;
   // `addressedAt` is an answer its turn may still go on from: while the session runs, up to `until` (null: for as long as
   // it runs), it is not said yet, and what was said `before` it holds.
@@ -77,7 +77,7 @@ function uncovered(input: PlaceInput, { at, covers }: Triage): boolean {
 
 // An act that knew of a standing error covers every error up to its own time: the live stream and the file time one
 // failure a moment apart.
-const errorUncovered = ({ errorAt }: PlaceInput, { at, covers }: Triage): boolean =>
+const errorUncovered = (errorAt: string | null, { at, covers }: Triage): boolean =>
   errorAt !== null && (covers.errorAt === null || ms(errorAt) > Math.max(ms(covers.errorAt), ms(at)));
 
 /** Whether the person's act still stands in time: its end has not come, and they have not prompted the session since. */
@@ -97,7 +97,8 @@ export function placeOf(input: PlaceInput, now: number): Placed {
   const answerDue = goesOn ? answering.until : null;
   // Said while the session is on screen, it is being read: it moves nothing under the eyes.
   const addressed = shown !== undefined && ms(said) > shown.at ? ms(shown.addressedAt) : ms(said);
-  const raised = triage !== null && (uncovered(input, triage) || errorUncovered(input, triage));
+  const errorAt = input.running === true ? null : input.errorAt; // a session that runs is not stopped on it
+  const raised = triage !== null && (uncovered(input, triage) || errorUncovered(errorAt, triage));
   const until = triage?.state === 'snoozed' && triage.until !== null ? ms(triage.until) : null;
   const standing = triage !== null && !raised && stands(triage, input.promptAt, now);
 
@@ -105,7 +106,7 @@ export function placeOf(input: PlaceInput, now: number): Placed {
   if (triage?.state === 'completed' && standing && addressed <= (triage.covers.addressedAt === null ? at : ms(triage.covers.addressedAt))) return placed('completed', { changesAt: answerDue });
 
   if (input.waits.length > 0) return placed('attention', { why: 'blocked', since: known(Math.min(...input.waits.map((wait) => ms(wait.at)))) });
-  if (input.errorAt !== null) return placed('attention', { why: 'error', since: known(ms(input.errorAt)) });
+  if (errorAt !== null) return placed('attention', { why: 'error', since: known(ms(errorAt)) });
 
   // A snooze ran out, and the person has not answered the session since they put it away: the reminder they asked for.
   const reminded = until !== null && until <= now && prompted <= at ? until : Number.NEGATIVE_INFINITY;
@@ -193,13 +194,11 @@ export function placeInputOf({ record, items, running, activeAt, triage, shown }
   // from the person's list and stays the session's last word until they answer it.
   const failed = later(...items.filter((item) => item.kind === 'error').map((item) => item.createdAt));
   const lookAt = later(record.lastSeen.at, person?.presentAt);
-  // A failure that may lie further back than the reader looks stands until the person has looked: what it shows them is
-  // all there is to know.
-  const maybe = ms(person?.errorUnsure) > ms(lookAt) ? person?.errorUnsure : null;
-  const errorAt = later(person?.error?.at, ms(failed) > ms(promptAt) ? failed : null, maybe);
+  const errorAt = later(person?.error?.at, ms(failed) > ms(promptAt) ? failed : null);
   // Where the transcript's facts are not known, or may have missed a word to the person, it counts as said: the person
-  // looks once too often rather than never.
-  const before = later(unreadWordAt(person, record.readAhead), person?.unsure); // one read on the Messages page is no word unread
+  // looks once too often rather than never. Not where all that is known is that the file is long (`cut`): sessions that
+  // other sessions drive write past any bound, and each would stand here for good with nothing to show for it.
+  const before = later(unreadWordAt(person, record.readAhead), person?.cut === true ? null : person?.unsure); // one read on the Messages page is no word unread
   const answerAt = person?.answer?.at ?? null;
   const addressedAt = person !== undefined ? later(before, answerAt) : record.unread && activeAt !== null ? new Date(activeAt).toISOString() : null;
   // A terminal's own status tells a turn (`busy`) from the background command it left (`shell`); elsewhere they are one word
