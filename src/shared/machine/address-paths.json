@@ -110,6 +110,8 @@
 "commands.maws.asks.list.input":[".appSessionId AppSessionId"],
 "commands.maws.download.recorded.input":[".appSessionId AppSessionId"],
 "commands.maws.pane.answer.input":[".appSessionId AppSessionId"],
+"commands.messages.overview.output":[".projects[].folder ProjectId"],
+"commands.messages.read.output":[".projects[].folder ProjectId"],
 "commands.mods.list.input":[".appSessionId AppSessionId"],
 "commands.mods.setSessionOverride.input":[".appSessionId AppSessionId"],
 "commands.org.projects.output":[".ownIds{key} ProjectId"],

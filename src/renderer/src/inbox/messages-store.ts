@@ -123,10 +123,12 @@ export function openMessages(ids: Ids): MessageList {
   return {
     ...store,
     older() {
-      const { unread, read, more, loading } = store.getState();
-      if (!more || loading || unread === null) return;
+      const { more, loading } = store.getState();
+      if (!more || loading) return;
       store.setState({ loading: true });
       turn = turn.then(async () => {
+        const { unread, read } = store.getState(); // as the reads before this one left it
+        if (unread === null) return store.setState({ loading: false });
         if (read === null) {
           const page = await ask('unread', unread.at(-1)?.id ?? null);
           if (!live) return;

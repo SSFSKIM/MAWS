@@ -1,11 +1,12 @@
 // What waits for the person, out of the window's stores: each thing once, and only what they can settle now.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId, AttentionId, SessionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
 import { boardItemsOf } from '@shared/attention/board-item';
 import { sheetItemsOf } from '@shared/attention/sheet-item';
 import { addressOf } from '@shared/machine/address';
-import { digest, item, record, remoteRow } from '../../../../test/support/builders';
+import type { OrgKey } from '@shared/machine/org-key';
+import { digest, item, project, record, remoteRow } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { CLASH, NOTICES, sheetOf } from '../sheet/test-support/questions';
 import { useAttention } from '../stores/attention';
@@ -15,6 +16,7 @@ import { pinTask } from '../task-board/test-support/pin';
 import { resetShellStores } from '../test-support/shell-stores';
 import { coveredNow } from '../triage/places';
 import { useTriage } from '../triage/store';
+import { NO_PROJECT } from './model';
 import { connectInboxWaiting, useInboxWaiting } from './waiting';
 
 const ASKS = at('asks' as AppSessionId);
@@ -76,6 +78,20 @@ describe('what waits', () => {
     expect(waiting()).toEqual([]);
     expect(useInboxWaiting.getState().away).toMatchObject([{ n: 1 }]);
   });
+});
+
+it('files a task the same for the count and for the board, once its session has its engine id', () => {
+  const own = project(at('orchard' as ProjectId), 0, { org: { key: 'folder:orchard' as OrgKey, name: 'orchard', source: 'folder', smnsId: null } });
+  useSessions.setState((s) => ({ projects: new Map([[own.id, own]]), records: new Map(s.records).set(STOPPED, { ...s.records.get(STOPPED)!, projectId: own.id, engineSessionId: null }) }));
+  const asked = task('t9', { project: null });
+  const one = { ...asked, target: { ...asked.target, session: 'bound' } };
+  board(one);
+  waiting();
+  useSessions.setState((s) => ({ records: new Map(s.records).set(STOPPED, { ...s.records.get(STOPPED)!, engineSessionId: 'bound' as SessionId }) }));
+  waiting();
+  const { items, ofTask } = useInboxWaiting.getState();
+  expect(items[0]!.project).not.toBe(NO_PROJECT);
+  expect(ofTask(one, TEST_MACHINE)).toBe(items[0]!.project);
 });
 
 it('tells nobody of a change that is not its own', () => {

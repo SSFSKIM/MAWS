@@ -192,6 +192,15 @@ export const useInboxWaiting = create<InboxWaiting>()(() => EMPTY);
 
 const SETTLE_MS = 80; // several stores move for one event: they are read once
 
+// All that a filing reads: the projects, and of each session which it is to the engine and to a task that names it, and where
+// it stands. A session has no engine id at first, and another after a /clear.
+const filedBy = (sessions: SessionsState): unknown[] => [
+  sessions.projects,
+  sessions.registry,
+  ...[...sessions.records].flatMap(([id, { engineSessionId, continuedFrom, projectId }]) => [id, engineSessionId, continuedFrom?.length, projectId]),
+  ...[...sessions.listed].flatMap(([id, { orgKey }]) => [id, orgKey]),
+];
+
 /** Follows the stores for the window's life. */
 export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -202,7 +211,7 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
     const [attention, sessions, board, others, sheets, places, { machines }] = [useAttention.getState(), useSessions.getState(), useTaskBoard.getState(), useOtherMacs.getState(), useSheets.getState(), placesStore.getState(), useMachines.getState()] as const;
     const about = [...known].flatMap((id) => [sessions.records.get(id)?.title, sessions.records.get(id)?.projectId, sessions.records.get(id)?.archived, sessions.listed.get(id)]);
     const blocked = [...places.of.values()].flatMap(({ id, inAttention, placed }) => (inAttention && placed.place === 'attention' && placed.why === 'blocked' ? [id, placed.since] : [])); // the map is a new one with each transcript's growth
-    const now = [...blocked, attention.bySession, attention.greyed, attention.answerable, sessions.projects, sessions.registry, sessions.records.size, sessions.listed.size, board.state, board.open, others.macs, sheets.summaries, machines, ...about];
+    const now = [...blocked, attention.bySession, attention.greyed, attention.answerable, ...filedBy(sessions), board.state, board.open, others.macs, sheets.summaries, machines, ...about];
     if (now.length === inputs.length && now.every((value, i) => value === inputs[i])) return;
     inputs = now;
     const held = useInboxWaiting.getState();
@@ -216,8 +225,8 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
   };
   let projects: readonly unknown[] = [];
   const projectsMoved = (sessions: SessionsState): boolean => {
-    const now = [sessions.projects, sessions.registry, sessions.records.size, sessions.listed.size]; // the last two: a task is filed by its session where nothing else says
-    const moved = now.some((value, i) => value !== projects[i]);
+    const now = filedBy(sessions);
+    const moved = now.length !== projects.length || now.some((value, i) => value !== projects[i]);
     projects = now;
     return moved;
   };

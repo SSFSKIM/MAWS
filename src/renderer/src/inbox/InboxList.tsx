@@ -84,7 +84,7 @@ export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props
             {kind === 'questions' && known && items.length === 0 && <Nothing>{INBOX.noQuestions}</Nothing>}
           </>
         )}
-        {kind !== 'questions' && <Told key={ids === null ? '' : ids.join('\n')} scroller={scroller} ids={ids} alone={kind === 'messages'} settled={kind === 'all' && known && waiting === 0 && !noTasks && away.length === 0} nameOf={nameOf} placeOf={placeOf} asking={asking} onAnswer={kind === 'all' ? answer : null} />}
+        {kind !== 'questions' && <Told key={ids === null ? '' : [...ids].sort().join('\n')} scroller={scroller} ids={ids} alone={kind === 'messages'} settled={kind === 'all' && known && waiting === 0 && !noTasks && away.length === 0} nameOf={nameOf} placeOf={placeOf} asking={asking} onAnswer={kind === 'all' ? answer : null} />}
       </div>
     </div>
   );
