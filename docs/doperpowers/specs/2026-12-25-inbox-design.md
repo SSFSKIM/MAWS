@@ -74,7 +74,6 @@ What the drawing and this document left open, as it was settled:
 - What is settled keeps its place, dimmed, until it is out of sight; what comes meanwhile never goes above what is being typed in.
 - The board stands list and card side by side from 680 px of its own width, not 900, since the projects take 216 px beside it.
 - The counts are read again every ten seconds, five with the list open. A told message has no event a window may hear.
-
-- A file a message links opens beside the chat of the session that said it, as from the chat; the web page keeps its own reader. Both draw a message with `src/renderer/src/messages/Message.tsx`, so on the web page too the name over a message already read is dimmed.
+- A file a message links opens beside the chat of the session that said it, as from the chat, a path within that session's folder too; the web page keeps its own reader. Both draw a message with `src/renderer/src/messages/Message.tsx`, so on the web page too the name over a message already read is dimmed.
 
 What the work taught: the preload refuses a window any event that is main's alone and throws, so one such subscription kept the whole app from drawing, and no test with a permissive client saw it. The test client now refuses the same names. And a count and the list under it agree only if one function files both: two had grown here, for tasks, and the review found the case where they differed.

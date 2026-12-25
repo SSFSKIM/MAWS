@@ -39,7 +39,7 @@ const SESSIONS: SeedSession[] = [
 /** What each told the person: how long ago (`read`: before the person was last there), and its words. */
 const TOLD: { from: string; ago: number; text: string; question?: string[] }[] = [
   { from: 'map-tiles', ago: 12 * MIN, text: 'The map tiles now build on both machines, and the four sheets that were too dark match the printed atlas again.\n\nOne is still a shade off in the north. I left it, because fixing it would change the other three.' },
-  { from: 'faster-export', ago: 41 * MIN, text: 'A full atlas exports in 6 minutes instead of 19. It is on for this project only, until you say otherwise. What I measured is in [the times](TIMES).' },
+  { from: 'faster-export', ago: 41 * MIN, text: 'A full atlas exports in 6 minutes instead of 19. It is on for this project only, until you say otherwise. What I measured is in [the times](times.txt).' },
   { from: 'coast-path', ago: 3 * HOUR, text: 'The coast path now follows the line you drew. Two old sheets needed new corners, and I made them.' },
   { from: 'new-disk', ago: 3.2 * HOUR, text: 'Hill shading is in. It costs 8% more time a sheet, within what you allowed.' },
   { from: 'new-layout', ago: 90 * MIN, text: ['The new layout is ready to try. What changed:', '', ...['The rows are 32 px high and keep their place while you scroll.', 'A long name gives way before its count does, so the count is always whole.', 'The list opens where you left it.', 'Search looks at names and at what the rows say.'].map((line) => `- ${line}`), '', '## What I measured', '', '| Rows | Before | After |', '| --- | --- | --- |', '| 100 | 14 ms | 5 ms |', '| 1,000 | 160 ms | 9 ms |', '| 10,000 | 1.9 s | 11 ms |', '', '```ts', 'const rows = visible(list, { from: scroller.scrollTop, height: scroller.clientHeight, over: 6, keep: (row) => row.focused });', '```', '', ...Array.from({ length: 7 }, (_, i) => `${i + 1}. ${['Open the list at 1,000 rows and scroll to its end.', 'Come back, and look whether it stands where it stood.', 'Type two letters into the search.'][i % 3]}`), '', 'I would keep the old one behind a switch for a week. Say so if you would rather not.'].join('\n') },
@@ -126,7 +126,7 @@ export function inboxScene(): InboxScene {
       const put = db.prepare('INSERT INTO channel_entries (project, app_session_id, engine_session_id, lane, kind, text, choices, at, src, call) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)');
       TOLD.forEach(({ from, ago, text, question: choices }, i) => {
         const { project } = SESSIONS.find(({ title }) => title === from)!;
-        put.run(project === '' ? 'p-none' : `p-${project}`, engine(from), 'A', choices === undefined ? 'message' : 'question', text.replace('(TIMES)', `(<${times()}>)`), choices === undefined ? null : JSON.stringify(choices), Date.now() - ago, choices === undefined ? `inbox/${i}` : `sheet:${engine(from)}:q1`, `toolu_told${i}`);
+        put.run(project === '' ? 'p-none' : `p-${project}`, engine(from), 'A', choices === undefined ? 'message' : 'question', text, choices === undefined ? null : JSON.stringify(choices), Date.now() - ago, choices === undefined ? `inbox/${i}` : `sheet:${engine(from)}:q1`, `toolu_told${i}`);
       });
       db.close();
       await expect.poll(async () => value(await invoke(page, 'messages.overview', undefined)).projects.reduce((n, { unread }) => n + unread, 0), { timeout: 40_000 }).toBe(5);
