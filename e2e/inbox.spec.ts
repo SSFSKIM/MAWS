@@ -23,6 +23,7 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
     try {
       await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1380, 860));
       await scene.open(maws);
+      await page.evaluate(() => void (document.hasFocus = () => false)); // the window behind another: what is drawn is not read
 
       // the row, "All projects", the kinds and the list; and the longest wait of what holds a session up first
       await rowOf(page).click();
@@ -50,13 +51,14 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       const first = told.filter({ hasText: 'The map tiles now build' });
       await expect(first).toHaveAttribute('data-unread', '');
       const order = await told.evaluateAll((all) => all.map((one) => one.getAttribute('data-message')));
+      await page.evaluate(() => void Reflect.deleteProperty(document, 'hasFocus')); // and in front again
       await inbox(page).locator('[data-inbox-list]').evaluate((list) => list.scrollTo(0, list.scrollHeight));
       await expect(first).not.toHaveAttribute('data-unread', '', { timeout: 15_000 });
       expect(await told.evaluateAll((all) => all.map((one) => one.getAttribute('data-message')))).toEqual(order);
       await project(page, 'orchard').click();
       const left = Number(await unread(page).textContent());
       const { projects } = value(await invoke(page, 'messages.overview', undefined));
-      const other = projects.find(({ id }) => id === 'p-harbour')!;
+      const other = projects.find(({ name }) => name === 'harbour')!;
       value(await invoke(page, 'messages.read', { projects: [{ id: other.id, through: other.lastAt }] }));
       await expect(unread(page)).toHaveText(String(left - other.unread), { timeout: 5_000 });
 
