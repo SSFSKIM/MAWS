@@ -32,6 +32,7 @@ export const PersonFactsSchema = z.strictObject({
   // Present only where `unsure` stands for no more than this: the file goes further back than the reading looked, and no
   // prompt of the person's was met. A session written to that much since is not placed by what may lie there.
   cut: z.literal(true).optional(),
+  errorUnsure: z.string().optional(), // no longer written or read (rule 9); a machine of an older build still sends it
   script: z.boolean(), // a program's session, which nobody typed in after its first prompt
 });
 export type PersonFacts = z.infer<typeof PersonFactsSchema>;
