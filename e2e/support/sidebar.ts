@@ -225,6 +225,29 @@ export async function sidebarRow(page: Page, match: SessionMatch, machine?: Mach
   return row;
 }
 
+/**
+ * What the sidebar shows at this moment, for the error of a row that never came: how many projects it lists, the open one
+ * and the headings of the lists drawn with their states, the sessions drawn, and whether the pointer or the keyboard is in
+ * the lists, which hold still under either (src/renderer/src/sidebar/hold.ts).
+ */
+export async function sidebarShows(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const lists = document.querySelector('[data-testid="sidebar-tree"]');
+    if (lists === null) return 'the sidebar draws no list';
+    const idOf = (el: Element | null | undefined) => el?.getAttribute('data-tree-id') ?? null;
+    const headings = Array.from(lists.querySelectorAll('[data-tree-id][aria-expanded]')).filter((el) => el.getAttribute('data-kind') !== 'project' || el.getAttribute('aria-expanded') === 'true');
+    const sessions = Array.from(lists.querySelectorAll('[role="treeitem"][data-menu^="session:"]')).map(idOf);
+    const keyboard = lists.contains(document.activeElement) ? `on ${idOf(document.activeElement?.closest('[data-tree-id]')) ?? 'the lists'}` : 'elsewhere';
+    return [
+      `${lists.querySelectorAll('[data-kind="project"]').length} projects listed`,
+      `headings [${headings.map((el) => `${idOf(el)} ${el.getAttribute('aria-expanded')}`).join('; ')}]`,
+      `${sessions.length} sessions drawn [${sessions.slice(0, 12).join('; ')}]`,
+      `the pointer ${lists.matches(':hover') ? 'over the lists' : 'elsewhere'}`,
+      `the keyboard ${keyboard}`,
+    ].join(', ');
+  });
+}
+
 // Opens the folded lists and presses the "Show more"s of `within`, in the order given, until the row is drawn
 async function reveal(page: Page, row: Locator, within: Locator, ids: readonly string[]): Promise<void> {
   for (const id of ids) {

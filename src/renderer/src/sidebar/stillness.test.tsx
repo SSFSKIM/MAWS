@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import type { PreloadBridge } from '@shared/ipc/schema';
+import type { PreloadBridge, ProjectRecord } from '@shared/ipc/schema';
 import { addressOf } from '@shared/machine/address';
 import { digest, item, project, record, remoteRow } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
@@ -71,7 +71,7 @@ const studioUp = () =>
   );
 const asks = (id: string) => act(() => useAttention.getState().applyChanged({ appSessionId: at(id) as AppSessionId, items: [item(at(id), 'question', hoursAgo(0.1))] }, TEST_MACHINE));
 const answered = (id: string) => act(() => useAttention.getState().applyChanged({ appSessionId: at(id) as AppSessionId, items: [] }, TEST_MACHINE));
-const started = (id: string) => act(() => useSessions.getState().applyChanged({ record: { ...session(id), appId: at(id) as AppSessionId, projectId: at(orchard.id) as never, updatedAt: hoursAgo(0) }, cause: 'discovered', revision: useSessions.getState().revision + 1 }, TEST_MACHINE));
+const started = (id: string, over: Partial<SessionRecord> = {}) => act(() => useSessions.getState().applyChanged({ record: { ...session(id), appId: at(id) as AppSessionId, projectId: at(orchard.id) as never, updatedAt: hoursAgo(0), ...over }, cause: 'discovered', revision: useSessions.getState().revision + 1 }, TEST_MACHINE));
 const press = (element: Element, key: string) => fireEvent.keyDown(element, { key, code: `Key${key.toUpperCase()}`, ctrlKey: true });
 const completed = (title: string) => waitFor(() => expect(row(title).dataset.place).toBe('completed'));
 const leave = () => fireEvent.pointerLeave(document.querySelector('.group\\/sidebar')!);
@@ -178,6 +178,20 @@ describe('the row the keyboard is on', () => {
     expect(rows('working'), 'nothing moved under the pointer').toEqual(before);
     expect(rows('attention')).toEqual([]);
   });
+});
+
+it('a session is listed under its project when the page hears of it first, and when the project’s key is derived', () => {
+  const grove = { ...project('grove', 1, { discovered: true }), id: at('grove') as ProjectRecord['id'] };
+  const told = (org?: ProjectRecord['org']) => act(() => useSessions.getState().applyProjects({ projects: [{ ...orchard, id: at(orchard.id) }, { ...grove, ...(org && { org }) }], revision: useSessions.getState().revision + 1 }, TEST_MACHINE));
+  start([session('apple')]);
+  act(() => openInSidebar(at(orchard.id)));
+  act(() => row('apple').focus()); // the row pressed last keeps the keyboard, wherever the pointer goes
+  started('plum', { projectId: grove.id, directory: grove.directory });
+  told();
+  fireEvent.click(within(row('grove')).getByText('grove'));
+  expect(rowsIn(row('grove'))).toEqual(['plum']);
+  told({ key: `folder:${TEST_MACHINE}:grove` as never, name: 'grove', source: 'folder', smnsId: null });
+  expect(rowsIn(row('grove')), 'and while it is open').toEqual(['plum']);
 });
 
 it('“Show more” gives the keyboard to the first project it added, past one that was listed already', () => {
