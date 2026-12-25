@@ -13,6 +13,7 @@ import { useSessions } from '../stores/sessions';
 import { resetTaskBoardStore, useTaskBoard } from '../stores/task-board';
 import { pinTask } from '../task-board/test-support/pin';
 import { resetShellStores } from '../test-support/shell-stores';
+import { coveredNow } from '../triage/places';
 import { useTriage } from '../triage/store';
 import { connectInboxWaiting, useInboxWaiting } from './waiting';
 
@@ -58,11 +59,10 @@ describe('what waits', () => {
   });
 
   it('leaves out a task put off, and a request the person put away with its session', () => {
-    const asked = item(STOPPED, 'permission', T);
-    attention(asked);
+    attention(item(STOPPED, 'permission', T));
     board(task('t1', { deferred: { seq: 2, at: T, until: '2099-01-01', text: '', outcome: 't1.1' } }));
     expect(waiting()).toEqual(['stopped stopped']);
-    useTriage.setState({ entries: new Map([[STOPPED, { state: 'snoozed', until: null, at: T, covers: { waits: [asked.id], addressedAt: null, errorAt: null }, revision: 1, undoable: true } as never]]) });
+    useTriage.setState({ entries: new Map([[STOPPED, { state: 'snoozed', until: null, at: T, covers: coveredNow(STOPPED), revision: 1, undoable: true } as never]]) });
     expect(waiting()).toEqual([]);
   });
 

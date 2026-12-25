@@ -56,7 +56,8 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
   const filed = shownTask === undefined || left.project === null ? left.project : filer.ofSminos(shownTask.project, shownTask.project_name ?? null);
   const project = task !== null && filed !== left.project ? null : left.project;
   const tasks = boards || others || task !== null;
-  const kind: Kind = task !== null ? 'tasks' : left.kind === 'tasks' && !tasks ? 'all' : left.kind;
+  const listed: Kind = left.kind === 'tasks' && !tasks ? 'all' : left.kind; // with no board to choose any more
+  const kind: Kind = task !== null ? 'tasks' : listed;
   const row = project === null ? null : (rows.find((each) => each.key === project) ?? null);
   const nameOf = ({ key, given }: Pick<ProjectRow, 'key' | 'given'>): string => (key.startsWith('sminos:') ? (given ?? names('chats')) : names(key as GroupKey));
   const title = project === null ? INBOX.all : nameOf(row ?? { key: project, given: null });
@@ -81,9 +82,9 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
         <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-border px-3 py-1.5 @min-[560px]/list:px-4">
           {task !== null && (
             // beside its own list a card needs none; opened from another kind, that list is what it goes back to
-            <button type="button" data-inbox-back="" onClick={() => place.go(LIST)} className={`${BACK} mr-1 text-fg-muted hover:text-fg ${left.kind === 'tasks' ? '@min-[900px]/list:hidden' : ''}`}>
+            <button type="button" data-inbox-back="" onClick={() => place.go(LIST)} className={`${BACK} mr-1 text-fg-muted hover:text-fg ${listed === 'tasks' ? '@min-[900px]/list:hidden' : ''}`}>
               <ChevronLeftIcon className="size-4" />
-              {left.kind === 'tasks' ? INBOX.allTasks : INBOX.back}
+              {listed === 'tasks' ? INBOX.allTasks : INBOX.back}
             </button>
           )}
           <h2 className="m-0 mr-2 hidden min-w-0 truncate text-ui font-semibold @min-[720px]/inbox:block">{title}</h2>
@@ -115,9 +116,9 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
         </div>
         {kind === 'tasks' && <TaskBoardPage task={task} machine={machine} only={only} />}
         {/* opened from the list, a card comes over it: the list stands as it was left */}
-        {left.kind !== 'tasks' && (
+        {listed !== 'tasks' && (
           <ShownProvider shown={kind !== 'tasks'}>
-            <InboxList key={`${project} ${left.kind}`} hidden={kind === 'tasks'} project={project} ids={ids} kind={left.kind} nameOf={project === null ? (key) => nameOf(rows.find((each) => each.key === key) ?? { key, given: null }) : null} />
+            <InboxList key={`${project} ${listed}`} hidden={kind === 'tasks'} project={project} ids={ids} kind={listed} nameOf={project === null ? (key) => nameOf(rows.find((each) => each.key === key) ?? { key, given: null }) : null} />
           </ShownProvider>
         )}
       </section>

@@ -23,10 +23,6 @@ const overview = (): { projects: MessagesProject[] } => ({
     return { id, name: id, unread: own.filter(({ unread }) => unread).length, lastAt: at(Math.max(...own.map((one) => one.id))), stamp: JSON.stringify(own) };
   }),
 });
-const answering = <T,>(value: (input: never) => T) => (input: unknown) => {
-  if (away) throw new Error('away');
-  return value(input as never);
-};
 const drawn = () => {
   const { unread, read } = list.getState();
   const one = (each: FiledMessage) => `${each.id}${each.unread ? '*' : ''}`;
@@ -40,18 +36,18 @@ beforeEach(async () => {
   away = false;
   marks = [];
   fake = fakeClient({
-    'messages.overview': answering(overview),
-    'messages.list': answering(({ projects, of, before }: { projects: string[] | null; of: 'unread' | 'read'; before: string | null }): MessagesList => {
+    'messages.overview': overview,
+    'messages.list': ({ projects, of, before }: { projects: string[] | null; of: 'unread' | 'read'; before: string | null }): MessagesList => {
       const all = told.filter((one) => (projects === null || projects.includes(one.project)) && one.unread === (of === 'unread') && (before === null || one.id < Number(before))).sort((a, b) => b.id - a.id);
       return { messages: all.slice(0, PAGE).map(message), more: all.length > PAGE };
-    }),
-    'messages.read': answering((mark: MessagesMark) => {
+    },
+    'messages.read': (mark: MessagesMark) => {
       marks.push(mark);
       for (const one of told) if ('ids' in mark ? mark.ids.includes(String(one.id)) : (mark.projects === null || mark.projects.includes(one.project)) && at(one.id) <= mark.through) one.unread = false;
       return overview();
-    }),
+    },
   });
-  off = connectInboxMessages(fake.client, () => true);
+  off = connectInboxMessages({ ...fake.client, invoke: ((...asked: Parameters<typeof fake.client.invoke>) => (away ? Promise.reject(new Error('away')) : fake.client.invoke(...asked))) as typeof fake.client.invoke }, () => true);
   list = openMessages(null);
   release = list.hold();
   await pass(0);

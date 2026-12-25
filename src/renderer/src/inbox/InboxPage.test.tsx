@@ -152,7 +152,7 @@ describe('the board in it', () => {
 
 it('says that the messages could not be read, and still has what waits', async () => {
   for (const off of offs.splice(2)) off();
-  offs.push(connectInboxMessages(fakeClient({ 'messages.overview': () => { throw new Error('no such command'); } }).client, () => true));
+  offs.push(connectInboxMessages({ ...fake.client, invoke: () => Promise.reject(new Error('no such command')) }, () => true));
   attention(...questions());
   await opened();
   expect(page().textContent).toContain('Messages could not be read');
