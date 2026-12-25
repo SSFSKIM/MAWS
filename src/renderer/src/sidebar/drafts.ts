@@ -13,6 +13,7 @@ import { isEmptyDraft } from '../sessions/setup-actions';
 import { NEW_CHAT } from '../sessions/title';
 import { useSetup } from '../sessions/store';
 import { useLayout } from '../stores/layout';
+import { useMachines } from '../stores/machines';
 import { selectRowRecords, useSessions } from '../stores/sessions';
 import { CHATS, type GroupKey } from '../triage/places';
 
@@ -30,18 +31,26 @@ export function draftTitle({ draft, message }: Pick<SetupIntent, 'draft' | 'mess
 // A side thread's and another machine's request are no chats the person left.
 const own = (intent: SetupIntent): boolean => intent.kind === 'create' && intent.lineage === undefined && intent.launchedBy === undefined;
 
+// `filedBy`: what files a chat under its project, read by `sessionRow` from the stores and so named here as an input: the
+// compiler asks again only for what a call is given
+function draftsOf(intents: ReadonlyMap<AppSessionId, SetupIntent>, records: ReadonlyMap<AppSessionId, unknown>, beside: string, filedBy: readonly unknown[]): readonly DraftAt[] {
+  void filedBy;
+  const kept = new Set(beside.split('\n'));
+  return [...intents.values()]
+    .filter((intent) => own(intent) && !records.has(intent.appSessionId) && (!isEmptyDraft(intent.draft) || intent.message !== null || kept.has(intent.appSessionId)))
+    .map((intent) => ({ id: intent.appSessionId, title: draftTitle(intent), group: (sessionRow(intent.appSessionId) ?? CHATS) as GroupKey, at: Date.parse(intent.updatedAt) }))
+    .sort((a, b) => b.at - a.at);
+}
+
 /** Every such chat, the one touched last first. */
 export function useDrafts(): readonly DraftAt[] {
   const intents = useSetup((s) => s.intents);
   const records = useWhileShown(sessionsStore, selectRowRecords); // which session has a record, which no append moves
   const beside = useLayout((s) => [...intents.values()].flatMap((intent) => (own(intent) && workOf(intent.appSessionId, s).length > 0 ? [intent.appSessionId] : [])).join('\n'));
-  const revision = useUnstartedRevision();
-  return useMemo(() => {
-    void revision; // a project chosen in a chat files it anew
-    const kept = new Set(beside.split('\n'));
-    return [...intents.values()]
-      .filter((intent) => own(intent) && !records.has(intent.appSessionId) && (!isEmptyDraft(intent.draft) || intent.message !== null || kept.has(intent.appSessionId)))
-      .map((intent) => ({ id: intent.appSessionId, title: draftTitle(intent), group: (sessionRow(intent.appSessionId) ?? CHATS) as GroupKey, at: Date.parse(intent.updatedAt) }))
-      .sort((a, b) => b.at - a.at);
-  }, [intents, records, beside, revision]);
+  const projects = useWhileShown(sessionsStore, (s) => s.projects);
+  const registry = useWhileShown(sessionsStore, (s) => s.registry);
+  const unstarted = useWhileShown(sessionsStore, (s) => s.unstarted);
+  const loaded = useMachines((s) => s.loaded);
+  const revision = useUnstartedRevision(); // a project chosen in a chat
+  return useMemo(() => draftsOf(intents, records, beside, [projects, registry, unstarted, loaded, revision]), [intents, records, beside, projects, registry, unstarted, loaded, revision]);
 }
