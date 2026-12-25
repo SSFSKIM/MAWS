@@ -761,6 +761,8 @@ const FIRST_READ = '037356305';
 // Landing 2's counted run on a macOS lane: the first to read M3's H4 counts and M7's holds gauges, each at its target,
 // and the one where `status.out.unchanged` reached its target.
 const LANDING2_READ = '8a2b626b1';
+// The load-counts repair's first run: the first to record what each idle status moved (DL-68).
+const OWED_READ = '0bc5402e3';
 
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
 // a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
@@ -769,6 +771,10 @@ const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // Acceptance 3: no status for a session whose state did not change, in `idle` (M10). Those owed to an engine whose own
   // memory moved are out of it (owedStatus, DL-68), so it reads the same on a loaded machine as on a quiet one
   'status.out.unchanged': { window: 'idle', target: 0, max: 0, since: LANDING2_READ },
+  // the owed ones, at half the samples: ten idle sessions, sampled every 10 s for a minute, are 60. An engine at rest moves
+  // and settles, and a machine short of memory has reached 25; figures that swing by the step at most samples are the
+  // product's (two sources that disagree, engines it keeps waking), and each such status is owed when judged alone
+  'status.out.memory': { window: 'idle', target: 30, max: 30, since: OWED_READ },
   // Acceptance 4, H0: each streaming session's frames reach the engine host as its stub emitted them
   'h0.unmatched': { window: 'stream', target: 0, max: 0, since: FIRST_READ }, // at its target from the first reading
   // H1 to H3 are reported, not bounded (LOAD_COUNT_REPORTED)
@@ -789,12 +795,10 @@ const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // `git status` itself is held by gitStatusCheck (M19, DL-53): its bound depends on whether mawsd missed a file event
 };
 
-// Counted readings reported and never bounded, by reading: the window each is read in and why it has no bound. The
-// statuses owed to an idle engine's own memory (owedStatus): how often that moves is the machine's doing. H1 to H3,
+// Counted readings reported and never bounded, by reading: the window each is read in and why it has no bound. H1 to H3,
 // an unshown session's batches as a share of the shown session's (Acceptance 4): M11, which would have bounded them, was
 // cut (DL-50), and equal frame totals do not make equal batch counts in a sampled window, so a share can pass 100%.
 const LOAD_COUNT_REPORTED: Record<string, { window: string; why: string }> = {
-  'status.out.memory': { window: 'idle', why: 'DL-68' },
   'h1.unshown-share': { window: 'stream', why: 'DL-50' },
   'h2.unshown-share': { window: 'stream', why: 'DL-50' },
   'h3.unshown-share': { window: 'stream', why: 'DL-50' },

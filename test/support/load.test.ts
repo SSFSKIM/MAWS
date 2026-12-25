@@ -202,6 +202,11 @@ describe('the counted readings and their budget', () => {
     expect(read([{ ...memory('s4', 55_568, 55_568), moved: ['lastUsedAt'] }])).toEqual([1, 0]);
     expect(read([{ ...memory('s4', 55_568, 59_744), moved: ['memory', 'lastUsedAt'] }])).toEqual([1, 0]);
     expect(read([memory('s4', 55_568, 55_568, [0, 4_000])])).toEqual([1, 0]); // a process MAWS put under an idle engine
+    // an engine's figure that swings at every sample is owed each time it is judged alone; their number is what fails
+    const swing = Array.from({ length: 60 }, (_, i) => (i % 2 === 0 ? memory('s4', 60_000, 47_000) : memory('s4', 47_000, 60_000)));
+    const [unchanged, owed] = read(swing) as [number, number];
+    expect([unchanged, owed]).toEqual([0, 60]);
+    expect(budgetCheck({ idle: { 'status.out.unchanged': unchanged, 'status.out.memory': owed } }).misses).toContain('status.out.memory in idle: 60 over its ceiling 30 (read at 0bc5402e3)');
     // a count with no entry for it (a line lost, or a host that writes none) is owed to nothing
     expect(countReadings({ counters: { 'engine-host:status.out#s4': 2 }, bytes: {}, renderer: null, seconds: 60, sessions, idle: ['s4'], gaps: [], roots: 1 }).readings['status.out.unchanged']).toBe(2);
     expect(statusLine(memory('s4', 55_568, 59_744))).toBe('s4 moved memory (55568 to 59744 KiB, +7.5%): owed, the engine’s own memory by the 2% rule');
