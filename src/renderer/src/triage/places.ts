@@ -219,59 +219,77 @@ function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }
 // ---- every session ----------------------------------------------------------------------------------------------------
 
 type Inputs = readonly unknown[];
-interface Kept { from: Inputs; now: number; listing: Listing }
+interface Kept { from: Inputs; listing: Listing }
 const unchanged = (a: Inputs, b: Inputs): boolean => a.length === b.length && a.every((value, at) => value === b[at]);
-const samePlace = (a: Listing, b: Listing): boolean =>
+/** Whether they say the same of a session. */
+export const samePlace = (a: Listing, b: Listing): boolean =>
   a.running === b.running && a.activeAt === b.activeAt && a.askedAt === b.askedAt && a.group === b.group && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
   (Object.keys(a.placed) as (keyof Placed)[]).every((key) => a.placed[key] === b.placed[key]);
 
-let kept = new Map<AppSessionId, Kept>();
-let memo: { from: Inputs; now: number; places: Places } | null = null;
+/** The maps that a session's facts are read from, each by session. */
+type Facts = readonly ReadonlyMap<AppSessionId, unknown>[];
+const factsOf = ({ sessions, attention, triage, shown }: Stores): Facts => [sessions.records, sessions.digests, sessions.listed, sessions.engine, sessions.turnsSeen, attention.bySession, triage.entries, triage.acting, shown.holds, shown.left];
+
+const kept = new Map<AppSessionId, Kept>(); // every session of `memo`'s places, with what each was placed by
+let memo: { filing: Filing; facts: Facts; now: number; places: Places } | null = null;
 let clock = Date.now(); // moved by the timer, so a read between two changes answers the same
 
-function derive(at: Stores, now: number): Places {
+// Terminals write several times a second, each time about one session: the others are passed over by a look into the maps
+// that were written
+function derive(at: Stores, filing: Filing, facts: Facts, now: number): Places {
   const { sessions, attention, triage, shown } = at;
-  const filing = selectFiling(sessions, triage.gone);
-  const next = new Map<AppSessionId, Kept>();
-  const of = new Map<AppSessionId, Listing>();
+  const written = memo === null || memo.filing !== filing ? null : facts.flatMap((map, n) => (map === memo!.facts[n] ? [] : [[memo!.facts[n]!, map] as const]));
+  const stands = (id: AppSessionId): boolean => written !== null && written.every(([was, is]) => was.get(id) === is.get(id));
+  let count = 0;
+  let changed = memo === null;
   let changesAt: number | null = null;
-  const put = (id: AppSessionId, from: Inputs, make: () => Listing) => {
-    const was = kept.get(id);
-    const due = was?.listing.placed.changesAt ?? null;
-    let entry = was;
-    if (was === undefined || !unchanged(was.from, from) || (due !== null && due <= now)) {
-      const listing = { ...make(), id };
-      entry = { from, now, listing: was !== undefined && samePlace(was.listing, listing) ? was.listing : listing };
+  const put = (id: AppSessionId, from: () => Inputs, make: () => Listing) => {
+    count += 1;
+    let entry = kept.get(id);
+    const due = entry?.listing.placed.changesAt ?? null;
+    const overdue = due !== null && due <= now;
+    if (entry === undefined || overdue || !stands(id)) {
+      const inputs = from();
+      if (entry === undefined || overdue || !unchanged(entry.from, inputs)) {
+        const listing = { ...make(), id };
+        const same = entry !== undefined && samePlace(entry.listing, listing);
+        changed ||= !same;
+        entry = { from: inputs, listing: same ? entry!.listing : listing };
+        kept.set(id, entry);
+      }
     }
-    next.set(id, entry!);
-    of.set(id, entry!.listing);
-    const changes = entry!.listing.placed.changesAt;
+    const changes = entry.listing.placed.changesAt;
     if (changes !== null && (changesAt === null || changes < changesAt)) changesAt = changes;
   };
   const about = (id: AppSessionId): Inputs => [filing, attention.bySession.get(id), triage.acting.get(id), triage.entries.get(id), sessions.listed.get(id)];
   for (const [id, record] of sessions.records) {
     if (record.archived) continue;
-    put(id, [...about(id), record, sessions.digests.get(id), sessions.engine.get(id)?.backgroundTasks, shown.holds.get(id), shown.left.get(id), sessions.turnsSeen.get(id)], () =>
+    put(id, () => [...about(id), record, sessions.digests.get(id), sessions.engine.get(id)?.backgroundTasks, shown.holds.get(id), shown.left.get(id), sessions.turnsSeen.get(id)], () =>
       listingOf(inputOfRecord(at, record), now, { ...groupOfRecord(filing, sessions, record), script: isScript(record), mine: sessions.listed.get(id)?.mine !== false }));
   }
   for (const [id, listed] of sessions.listed) {
     if (sessions.records.has(id)) continue; // the record is listed in its place
-    put(id, about(id), () => listingOf(inputOfListing(at, listed), now, { ...groupOfListing(filing, listed), script: false, mine: listed.mine }));
+    put(id, () => about(id), () => listingOf(inputOfListing(at, listed), now, { ...groupOfListing(filing, listed), script: false, mine: listed.mine }));
   }
-  kept = next;
-  return { of, changesAt };
+  if (kept.size > count) {
+    changed = true;
+    for (const id of [...kept.keys()]) {
+      const record = sessions.records.get(id);
+      if (record === undefined ? !sessions.listed.has(id) : record.archived) kept.delete(id);
+    }
+  }
+  if (!changed) return memo!.places.changesAt === changesAt ? memo!.places : { of: memo!.places.of, changesAt };
+  return { of: new Map([...kept].map(([id, { listing }]) => [id, listing])), changesAt };
 }
 
 function read(): Places {
   const at = stores();
-  const { sessions } = at;
-  const from: Inputs = [sessions.records, sessions.digests, sessions.listed, sessions.engine, sessions.turnsSeen, sessions.projects, sessions.registry, at.attention.bySession, at.triage.entries, at.triage.acting, at.triage.gone, at.shown.holds, at.shown.left];
-  if (memo !== null && memo.now === clock && unchanged(memo.from, from)) return memo.places;
-  if (memo === null || !unchanged(memo.from, from)) clock = Date.now();
-  const places = derive(at, clock);
-  const before = memo?.places;
-  const same = before !== undefined && before.of.size === places.of.size && [...places.of].every(([id, listing]) => before.of.get(id) === listing);
-  memo = { from, now: clock, places: !same ? places : before.changesAt === places.changesAt ? before : { of: before.of, changesAt: places.changesAt } };
+  const filing = selectFiling(at.sessions, at.triage.gone);
+  const facts = factsOf(at);
+  const same = memo !== null && memo.filing === filing && unchanged(memo.facts, facts);
+  if (same && memo!.now === clock) return memo!.places;
+  if (!same) clock = Date.now();
+  memo = { filing, facts, now: clock, places: derive(at, filing, facts, clock) };
   return memo.places;
 }
 
@@ -335,7 +353,7 @@ export const placesStore: ReadableStore<Places> = {
 
 /** Tests only: what was derived before is forgotten, and the clock read again. */
 export function resetPlaces(): void {
-  kept = new Map();
+  kept.clear();
   memo = null;
   waitingSince.clear();
   clock = Date.now();

@@ -2,7 +2,8 @@
 // leaves them (support/attention-profile.ts), never over seeded answers
 // (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Acceptance & Verification"): who needs the person, by
 // their transcripts; the same counts in the sidebar, on the Projects page and in a project's list; what a message read,
-// moved or snoozed becomes; and what a terminal did, and what failed, while MAWS was closed.
+// moved or snoozed becomes; what a terminal did, and what failed, while MAWS was closed; and that a mark which turns has
+// the page draw nothing.
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,11 +34,11 @@ const SESSIONS: SeedSession[] = [
 ];
 
 interface Scene { userData: string; config: string; profile: AttentionProfile; launch(): Promise<MawsLaunch>; end(): void }
-function scene(): Scene {
+function scene(sessions = SESSIONS): Scene {
   const root = mkdtempSync(join(tmpdir(), 'maws-attention-e2e-'));
   const [home, userData, config] = ['home', 'profile', 'claude'].map((name) => join(root, name)) as [string, string, string];
   for (const folder of [home, userData, config]) mkdirSync(folder);
-  const profile = seedAttentionProfile({ home, config, sessions: SESSIONS });
+  const profile = seedAttentionProfile({ home, config, sessions });
   return {
     userData, config, profile,
     launch: () => launchMaws({ userData, env: { HOME: home, PATH, CLAUDE_CONFIG_DIR: config, MAWS_HARNESS: '0', MAWS_SESSION_SOURCE: 'index', MAWS_ENGINE_REPLAY: '1' } }),
@@ -205,6 +206,37 @@ test('what a terminal did, and what failed, while MAWS was closed', async () => 
       expect(second.consoleErrors(), 'the relaunched console stays free of errors').toEqual([]);
     } finally {
       await second.cleanup();
+    }
+  } finally {
+    s.end();
+  }
+});
+
+// Counted in the page, not timed: a mark that Chromium cannot turn on its compositor has the page's styles read and its
+// layers made again at every frame of the display, for as long as any session runs
+test('a session that runs turns its mark without the page drawing', async () => {
+  test.setTimeout(120_000);
+  const s = scene([...SESSIONS, { project: 'orchard', title: 'runs-on', standing: 'runs', ago: MIN }]);
+  try {
+    const maws = await s.launch();
+    try {
+      const { page } = maws;
+      await ready(page, s.profile);
+      await open(page, 'Working');
+      const mark = row(page, 'runs-on').getByRole('img', { name: 'Running', exact: true });
+      await expect(mark).toBeVisible();
+      await page.mouse.move(700, 400);
+      const turned = () => mark.evaluate((node) => Number(node.getAnimations({ subtree: true })[0]?.currentTime));
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Performance.enable');
+      const styles = async () => (await cdp.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'RecalcStyleCount')!.value;
+      await expect.poll(async () => {
+        const [from, before] = [await turned(), await styles()];
+        await expect.poll(turned).toBeGreaterThan(from + 1_000);
+        return (await styles()) - before;
+      }, { timeout: 60_000, message: 'how often the page read its styles while the mark turned once' }).toBeLessThan(10);
+    } finally {
+      await maws.cleanup();
     }
   } finally {
     s.end();
