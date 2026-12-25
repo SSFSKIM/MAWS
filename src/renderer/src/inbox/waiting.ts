@@ -36,6 +36,7 @@ import { useOtherMacs, type OtherMacs } from '../task-board-app/other-macs';
 import { sessionOfEngine } from '../task-board-app/host';
 import { askerName } from '../task-board/words';
 import { inputOf, placesStore, type Places } from '../triage/places';
+import { followAsks } from './ask-fates';
 import { INBOX } from './copy';
 import { byWait, filerFor, type Filer, type InboxProject, type OnMac, type StoppedItem, type TaskItem, type WaitingItem } from './model';
 
@@ -244,7 +245,7 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
   };
   const soon = () => void (timer ??= setTimeout(read, SETTLE_MS));
   const offs = [useAttention, useSessions, useTaskBoard, useOtherMacs, useSheets, useMachines].map((store) => (store as { subscribe(listener: () => void): () => void }).subscribe(soon));
-  offs.push(placesStore.subscribe(soon));
+  offs.push(placesStore.subscribe(soon), followAsks());
   read();
   return () => {
     for (const off of offs) off();

@@ -1,8 +1,9 @@
 // A question a session asked by another way than its sheet, answered where it stands: the older tool's over its terminal's
 // bridge, and the engine's own in a session the app runs (docs/doperpowers/specs/2026-12-25-inbox-design.md). The card is
-// the local page's (../sheet/AskCard.tsx). What is written in it and what became of an answer are the attention store's,
-// kept by the request, so the form in the session's chat shows the same draft and the first Send of the two stands.
-import { useMemo, useState, type ReactNode } from 'react';
+// the local page's (../sheet/AskCard.tsx). Its draft and its delivery are the attention store's, so the form in the
+// session's chat shows the same draft and the first Send of the two stands; what is known once the request has left its
+// session's list is ./ask-fates.ts's.
+import { useMemo, type ReactNode } from 'react';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { Question } from '@shared/graph/events';
 import { answersOf, type AskDraft, type OpenAsk } from '@shared/sheet/asks';
@@ -15,6 +16,7 @@ import { AskCard, SHEET_WORDS, type AskStanding } from '../sheet';
 import { selectPendingOf, useAttention, type Delivery } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { appSheetHost } from '../tools/sheet/host';
+import { fateOf, giveAsk, useAskFates, type AskFate } from './ask-fates';
 import { INBOX } from './copy';
 import type { AskItem, QuestionsAsked } from './model';
 
@@ -25,18 +27,15 @@ const kept = (questions: readonly Question[], draft: AskDraft, held: QuestionDra
   other: Object.fromEntries(questions.flatMap(({ question }, i) => (draft[i]!.text === '' ? [] : [[question, draft[i]!.text]]))),
 });
 
-/** An answer or a dismissal given here. `known`: whether the session took it; null until that is told, false where nobody can say. */
-interface Given { as: 'sent' | 'dismissed'; known: boolean | null }
-
-// While the request waits. `back`: it had left the list since the answer from here, so the session did not confirm it
-function standingOf(entry: Delivery | undefined, given: Given | null, back: boolean): AskStanding {
+// While the request waits. With no delivery, an answer that was taken is not confirmed after all: it left the list and is asked again
+function standingOf(entry: Delivery | undefined, tried: AskFate['tried']): AskStanding {
   switch (entry?.phase) {
     case undefined:
-      return { is: back && given !== null ? 'unsure' : 'open' };
+      return { is: tried === null ? 'open' : 'unsure' };
     case 'answering':
       return { is: 'sending' };
     case 'sent':
-      return { is: given?.as ?? 'sent' };
+      return { is: tried?.as ?? 'sent' };
     case 'failed':
       return entry.detail === LANE_A_WORDS.unknownAnswer ? { is: 'unsure' } : { is: 'refused', why: entry.detail ?? INBOX.notTaken };
     default:
@@ -60,29 +59,17 @@ export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
   const { terminalOnly } = useRace(asked);
   const held = useSessions((s) => s.records.has(session));
   const host = useMemo(() => appSheetHost(session, undefined, held), [session, held]);
-  // the store lets a request's draft go with the request; this card may still have to say what became of the words
-  const [last, setLast] = useState(stored);
-  if (stored !== undefined && stored !== last) setLast(stored);
-  const [given, setGiven] = useState<Given | null>(null);
+  const fate = useAskFates((s) => fateOf(s, asked));
+  const tried = fate?.tried ?? null;
   // whether the request still waits: an answer taken takes it off its session's list at once, and one that is off this list
   // alone (its Mac went offline, its session was put away) has not been answered
   const waiting = useAttention((s) => selectPendingOf(s, asked.appSessionId).some((one) => one.id === asked.id));
-  const [away, setAway] = useState(false);
-  if (!waiting && !away) setAway(true);
   const ask = useMemo((): OpenAsk => ({ id: asked.id, session: asked.sessionId ?? session, title, subagent: asked.request.agentId, askedAt: asked.createdAt, waits: asked.kind === 'question', questions: [...questions] }), [asked, session, title, questions]);
-  const now = stored ?? last ?? EMPTY_DRAFT;
+  const now = stored ?? fate?.draft ?? EMPTY_DRAFT;
   const draft = drawn(questions, now);
   const answers = answersOf(ask, draft);
 
-  const give = (answer: RequestAnswer, as: Given['as']) => {
-    setGiven({ as, known: null });
-    setAway(false);
-    void useAttention.getState().deliver(asked, answer, asks.id).then((outcome) => {
-      const entry = useAttention.getState().deliveries.get(asked.id);
-      const unknown = outcome === 'unconfirmed' || (outcome === 'write_failed' && (entry === undefined || (entry.phase === 'failed' && entry.detail === LANE_A_WORDS.unknownAnswer)));
-      setGiven(outcome === 'delivered' ? { as, known: true } : unknown ? { as, known: false } : null);
-    });
-  };
+  const give = (answer: RequestAnswer, as: 'sent' | 'dismissed') => giveAsk(asked, answer, asks.id, as);
   const card = (standing: AskStanding) => (
     <AskCard
       ask={ask}
@@ -99,11 +86,12 @@ export function AskWaiting({ item, settled, aside, line }: AskWaitingProps) {
   if (waiting) {
     if (settled) return line('');
     // one only its terminal takes now, or whose answer on another Mac is not known to have arrived, is settled in its session
-    return terminalOnly || entry?.phase === 'unconfirmed' ? line(null) : card(standingOf(entry, given, away));
+    return terminalOnly || entry?.phase === 'unconfirmed' ? line(null) : card(standingOf(entry, tried));
   }
-  if (given?.known === false) return card({ is: 'closed-unsure' });
-  if (given !== null) return settled ? line(given.as === 'sent' ? INBOX.settled.questions : SHEET_WORDS.dismissed) : card({ is: given.known === null ? 'sending' : given.as });
-  if (receipt !== undefined && 'answers' in receipt) return line(INBOX.settled.questions); // from its form in the chat
-  if (answers.some((answer) => answer !== null)) return card({ is: 'gone' });
-  return line(receipt === undefined ? INBOX.settled.stopped : 'dismissed' in receipt ? SHEET_WORDS.dismissed : INBOX.settled.questions);
+  const dismissed = receipt !== undefined && 'dismissed' in receipt;
+  const ended = line(dismissed || tried?.as === 'dismissed' ? SHEET_WORDS.dismissed : receipt === undefined && tried === null ? INBOX.settled.stopped : INBOX.settled.questions);
+  // a receipt can say later what the answer's own outcome could not
+  if (tried?.known === true || (receipt !== undefined && 'answers' in receipt) || (dismissed && (tried?.as === 'dismissed' || tried?.known === null))) return ended;
+  if (tried !== null) return card({ is: tried.known === null ? 'sending' : 'closed-unsure' });
+  return answers.some((answer) => answer !== null) ? card({ is: 'gone' }) : ended;
 }

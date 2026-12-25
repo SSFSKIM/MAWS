@@ -12,6 +12,7 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { digest, item, project, record } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { DestinationPage } from '../destination/DestinationPage';
+import { LANE_A_WORDS } from '../session/controls/lane-a';
 import { SessionSheet } from '../sheet';
 import { CLASH, sheetOf } from '../sheet/test-support/questions';
 import { connectAnswers, useAttention } from '../stores/attention';
@@ -38,6 +39,9 @@ const MODEL = sheetOf([CLASH]);
 const told: FiledMessage = { id: '7', project: 'sm-orchard', kind: 'message', session: { id: 'eng', app: ASKS, title: 'asks' }, at: T, text: 'The crop is in.', choices: [], unread: true, answer: null, open: null };
 const KEPT: InboxPlace = { id: 'sm-orchard', name: 'orchard', folder: null, unread: 1, lastAt: T, stamp: '1' };
 
+const option = (label: string) => ({ label, description: null, preview: null });
+const REQUEST = { kind: 'question.requested', id: 'e1', sessionId: 's1', at: T, seq: null, agentId: null, parentToolUseId: null, requestId: 'r1', toolUseId: 'toolu_1', questions: [{ question: 'Which crates?', header: 'Crates', options: [option('Wood'), option('Card')], multiSelect: true }, { question: 'What goes on them?', header: 'Label', options: [], multiSelect: false }] };
+
 let fake: FakeClient;
 let offs: (() => void)[];
 const questions = () => sheetItemsOf(ASKS, MODEL).map((one) => ({ ...one, id: addressOf(TEST_MACHINE, one.id) }));
@@ -62,6 +66,7 @@ beforeEach(() => {
   fake = fakeClient({
     'sheet.list': { sessions: [{ session: MODEL.session, appSessionId: ASKS, title: null, live: true, seq: 1, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: T, unreadable: false }], door: { known: false } },
     'sheet.read': { model: MODEL, door: { known: false } },
+    'attention.request': { event: REQUEST },
     'messages.overview': { projects: [KEPT] },
     'messages.list': ({ of }: { of: string }) => ({ messages: of === 'unread' ? [told] : [], more: false }),
   });
@@ -135,13 +140,14 @@ describe('the list', () => {
 
   describe('a question on no sheet', () => {
     const ASKED = item(ASKS, 'async_input', T, { id: at('lane-a:1' as never), summary: 'Which crates?', request: { requestId: 'r1' as RequestId, toolUseId: 'toolu_1' as ToolUseId, taskId: null, agentId: null } });
-    const option = (label: string) => ({ label, description: null, preview: null });
     const card = () => document.querySelector<HTMLElement>('[data-ask]')!;
     const words = () => within(card()).getByRole<HTMLTextAreaElement>('textbox', { name: 'Your answer to Label' });
     const settle = async () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
     let sent: unknown[];
+    let answered: Awaited<ReturnType<Parameters<typeof connectAnswers>[0]['send']>>;
     beforeEach(async () => {
       sent = [];
+      answered = { ok: true, value: { outcome: 'delivered' } };
       // what is drawn is in sight
       vi.stubGlobal('IntersectionObserver', class {
         constructor(private readonly told: IntersectionObserverCallback) {}
@@ -150,10 +156,11 @@ describe('the list', () => {
         disconnect() {}
       });
       offs.push(() => vi.unstubAllGlobals());
-      offs.push(connectAnswers({ send: (_item, answer) => (sent.push(answer), Promise.resolve({ ok: true, value: { outcome: 'delivered' } })), terminalOnly: () => false, reload: () => {}, unconfirmedWords: () => null }));
-      act(() => useAttention.setState({ receipts: new Map(), requests: new Map([[ASKED.id, { kind: 'question.requested', id: 'e1', questions: [{ question: 'Which crates?', header: 'Crates', options: [option('Wood'), option('Card')], multiSelect: true }, { question: 'What goes on them?', header: 'Label', options: [], multiSelect: false }] } as never]]) }));
+      offs.push(connectAnswers({ send: (_item, answer) => (sent.push(answer), Promise.resolve(answered)), terminalOnly: () => false, reload: () => {}, unconfirmedWords: () => null }));
+      act(() => useAttention.setState({ receipts: new Map() }));
       attention(ASKED);
       await opened();
+      await waitFor(() => expect(card()).not.toBeNull());
       fireEvent.change(words(), { target: { value: 'The year' } });
     });
 
@@ -169,6 +176,26 @@ describe('the list', () => {
       await settle();
       expect(document.querySelector('[data-settled]')!.textContent).toContain('Answered');
       expect(sent).toEqual([{ kind: 'question', answers: { 'Which crates?': 'Wood, Card', 'What goes on them?': 'The year' } }]);
+    });
+
+    it('says of an answer that was not confirmed, asked again, that it was not, with its words', async () => {
+      press('Send answer');
+      attention();
+      await settle();
+      attention(ASKED);
+      await waitFor(() => expect(card()?.getAttribute('data-ask-standing')).toBe('unsure'));
+      expect(words().value).toBe('The year');
+    });
+
+    it('does not say that an answer was not sent which the session may have taken, on a card drawn anew', async () => {
+      answered = { ok: false, error: { code: 'internal', message: LANE_A_WORDS.unknownAnswer } } as never;
+      press('Send answer');
+      await settle();
+      press(/^Messages/);
+      press(/^Questions/);
+      attention();
+      await settle();
+      expect(card().getAttribute('data-ask-standing')).toBe('closed-unsure');
     });
 
     it('says that what was written was not sent, where it was answered in its terminal', async () => {
