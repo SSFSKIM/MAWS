@@ -92,6 +92,7 @@ export interface OneBoardProps {
   // that lands under another is written nowhere, since the memory it would change is no longer the one it was sent from
   pairing?(): number;
   left?: LeftStore; // as `BoardPartsProps.left`
+  wideFrom?: number; // as `BoardPartsProps.wideFrom`
   // never given: it tells the union's two members apart, so a mount of one board, which names no `parts`, types its
   // callbacks (`onChoose`, `hrefOf`) as this member's without an annotation of its own
   parts?: never;
@@ -119,7 +120,7 @@ const isStore = (host: TaskBoardHost | StoreBoardHost): host is StoreBoardHost =
 type Part = Omit<BoardPart, 'machine' | 'trouble' | 'closedTrouble' | 'unread'> & { machine: StoreMachine | null; trouble: 'unavailable' | 'failed' | null; closedTrouble: 'unavailable' | 'failed' | null; unread: number };
 
 // The board's own width, measured where it lays out; wide until measured
-function useWide(): [RefObject<HTMLDivElement | null>, boolean] {
+function useWide(from: number): [RefObject<HTMLDivElement | null>, boolean] {
   const ref = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -132,7 +133,7 @@ function useWide(): [RefObject<HTMLDivElement | null>, boolean] {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, width === null || width >= BOARD_WIDE_PX];
+  return [ref, width === null || width >= from];
 }
 
 function useNow(): number {
@@ -172,7 +173,7 @@ export function TaskBoard(props: TaskBoardProps) {
   };
   const idOf = (key: string) => refOfKey(key).task;
 
-  const [ref, wide] = useWide();
+  const [ref, wide] = useWide(props.wideFrom ?? BOARD_WIDE_PX);
   const now = useNow();
   // the tab as the person last picked it, and the chosen task it was picked with: a task chosen by an address and not
   // open is shown under the Closed tab (P17), and a task that closes while its card is open keeps the tab it was chosen

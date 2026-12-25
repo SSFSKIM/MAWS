@@ -75,6 +75,7 @@ function reachableOf(entry: MachineState | undefined, now: number, copy: PartCop
   return { reachable: { since: copy.unread !== undefined ? unreadSince(copy) : entry.generation > 0 ? entry.since : copy.heard } };
 }
 
+const WIDE_FROM = 780; // beside the Inbox's projects, so that a window of the size MAWS opens at still has the card beside the list
 const asOf = (since: string, now: number) => (new Date(since).toDateString() === new Date(now).toDateString() ? formatClock(Date.parse(since)) : formatDayTime(Date.parse(since)));
 
 /** What the page says while the hub cannot be used: how old other Macs' tasks are, or, where none is shown and some Mac
@@ -175,7 +176,7 @@ export function TaskBoardPage({ task: named, machine: ref, only = null }: { task
     card: (id) => (id === task ? chosenCard : chosenOf(useTaskBoard.getState(), id)),
     host,
   };
-  const kept = { view: tab === null ? view : tabView, onView: tab === null ? taskBoard.setView : ownView.setState, left, memory, onMemory: taskBoard.remember, onClosedShown: taskBoard.showClosed };
+  const kept = { view: tab === null ? view : tabView, onView: tab === null ? taskBoard.setView : ownView.setState, left, memory, onMemory: taskBoard.remember, onClosedShown: taskBoard.showClosed, wideFrom: WIDE_FROM };
   if (others.length === 0 && hub === null) return <TaskBoard {...own} {...kept} chosen={task} onChoose={(chosen) => place.go({ kind: 'taskBoard', task: chosen })} onActed={taskBoard.acted} />;
 
   const local = ipc.localMachine;

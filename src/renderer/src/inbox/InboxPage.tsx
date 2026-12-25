@@ -82,7 +82,7 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
         <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-border px-3 py-1.5 @min-[560px]/list:px-4">
           {task !== null && (
             // beside its own list a card needs none; opened from another kind, that list is what it goes back to
-            <button type="button" data-inbox-back="" onClick={() => place.go(LIST)} className={`${BACK} mr-1 text-fg-muted hover:text-fg ${listed === 'tasks' ? '@min-[900px]/list:hidden' : ''}`}>
+            <button type="button" data-inbox-back="" onClick={() => place.go(LIST)} className={`${BACK} mr-1 text-fg-muted hover:text-fg ${listed === 'tasks' ? '@min-[780px]/list:hidden' : ''}`}>
               <ChevronLeftIcon className="size-4" />
               {listed === 'tasks' ? INBOX.allTasks : INBOX.back}
             </button>
