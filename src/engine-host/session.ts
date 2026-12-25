@@ -87,7 +87,7 @@ import type { Stage, StagedJournal, StagingStore } from './prestart'; // ticket 
 import type { Promotion } from './transport'; // ticket 851, M2
 import { realClock, SheetRingFold, SheetRinger, type RingerClock, type SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
-import { count, lineEntry, probing, sessionTag, timed } from '@shared/perf/load-probe'; // perf-under-load M0
+import { lineEntry, probing, timed } from '@shared/perf/load-probe'; // perf-under-load M0
 import { countInboundFrame, countStatusOut, sizeBucketMiB } from './load-counts'; // perf-under-load M0
 
 export { HostHookRegistry } from './host-hooks';

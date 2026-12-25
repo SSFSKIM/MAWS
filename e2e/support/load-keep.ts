@@ -1,4 +1,4 @@
-// The load diagnostics' lines kept past the scene root's removal: each launch's probe lines (numbers, counter names and
+// The load diagnostics' and the counted scene's lines kept past the scene root's removal: each launch's probe lines (numbers, counter names and
 // session tags only, DL-12) and, off GitHub Actions, its engine host's and mawsd's logs, copied into the run's output
 // before the root goes, so a reading the summaries cannot place (which read waited, and on what) can be placed from the
 // lines themselves.

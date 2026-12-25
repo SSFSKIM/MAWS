@@ -13,6 +13,7 @@ import {
   collectedMetrics,
   countEdge,
   countReadings,
+  statusLine,
   cpuVoid,
   gitPassCheck,
   gitStatusCheck,
@@ -26,6 +27,7 @@ import {
   windowMetrics,
   windowStreamCheck,
   type ProbeLine,
+  type StatusSent,
   type Sample,
   type StubCounts,
   type StubDirective,
@@ -134,6 +136,18 @@ describe('the probe’s counters in a window', () => {
     expect(delta.counters['mawsd:socket.out.session.eventBatch#s1']).toBe(80);
     expect(delta.seconds).toBe(60);
   });
+  test('the statuses of a window are those on the lines its counts are read from', () => {
+    const sent = (session: string, at: number): StatusSent => ({ session, at, moved: ['memory'], rssKiB: [100, 110], treeRssKiB: [100, 110] });
+    const lines = [
+      { ...line('engine-host', 10, 'a:1', 5_000, { 'status.out#s1': 1 }), statuses: [sent('s1', 4_500)] }, // counted before the window
+      { ...line('engine-host', 10, 'a:1', 10_000, { 'status.out#s1': 2 }), statuses: [sent('s1', 9_000)] },
+      line('engine-host', 10, 'a:1', 15_000, { 'status.out#s1': 2 }),
+      { ...line('engine-host', 10, 'a:1', 20_000, { 'status.out#s1': 3 }), statuses: [sent('s1', 19_000)] }, // after the end
+    ];
+    const delta = probeDelta(lines, 6_000, 16_000);
+    expect(delta.counters['engine-host:status.out#s1']).toBe(1);
+    expect(delta.statuses.map(({ at }) => at)).toEqual([9_000]);
+  });
   test('a role a window needs is covered only by lines near both its edges; one that reported once and stopped is a gap, never a low count', () => {
     const every = (role: ProbeLine['role'], pid: number, from: number, to: number) => Array.from({ length: (to - from) / 5_000 + 1 }, (_, i) => line(role, pid, `${role}:1`, from + i * 5_000, {}));
     const lines = [
@@ -172,6 +186,26 @@ describe('the counted readings and their budget', () => {
     const r = countReadings({ counters: { ...counters, 'engine-host:status.out#s1': 7 }, bytes: {}, renderer: null, seconds: 30, sessions, idle: ['s4'], gaps: [], roots: 1 });
     expect(r.readings['status.out.unchanged']).toBe(2); // a count; the shown session, not idle, sent its own seven
     expect(r.readings['files.list']).toBe(12); // six in half a minute
+  });
+  // DL-68: the figures are e2e:load-counts' own, a hosted Mac's idle window: the two resumed engines' first collection of
+  // their garbage, a machine short of memory giving an engine's pages back, and the rise between two samples of one at rest
+  test('a status owed to an idle engine’s own memory is counted apart; one for anything else, or for less than the rule’s step, is not owed', () => {
+    const memory = (session: string, before: number, after: number, children = [0, 0]): StatusSent => ({ session, at: 0, moved: ['memory'], rssKiB: [before, after], treeRssKiB: [before + children[0]!, after + children[1]!] });
+    const read = (statuses: StatusSent[]) => {
+      const { readings } = countReadings({ counters: { 'engine-host:status.out#s4': statuses.length, 'engine-host:status.out#s1': 3 }, bytes: {}, statuses: [...statuses, memory('s1', 50_000, 60_000)], renderer: null, seconds: 60, sessions, idle: ['s4'], gaps: [], roots: 1 });
+      return [readings['status.out.unchanged'], readings['status.out.memory']];
+    };
+    expect(read([memory('s4', 55_568, 59_744), memory('s4', 62_000, 46_976), memory('s4', 44_096, 48_672)])).toEqual([0, 3]);
+    // every sample published, as before M10: the rise is 32 KiB in ten seconds
+    expect(read(Array.from({ length: 6 }, (_, i) => memory('s4', 55_504 + i * 32, 55_536 + i * 32)))).toEqual([6, 0]);
+    expect(read([{ ...memory('s4', 55_568, 55_568), moved: ['memory'] }])).toEqual([1, 0]); // its sample's time alone
+    expect(read([{ ...memory('s4', 55_568, 55_568), moved: ['lastUsedAt'] }])).toEqual([1, 0]);
+    expect(read([{ ...memory('s4', 55_568, 59_744), moved: ['memory', 'lastUsedAt'] }])).toEqual([1, 0]);
+    expect(read([memory('s4', 55_568, 55_568, [0, 4_000])])).toEqual([1, 0]); // a process MAWS put under an idle engine
+    // a count with no entry for it (a line lost, or a host that writes none) is owed to nothing
+    expect(countReadings({ counters: { 'engine-host:status.out#s4': 2 }, bytes: {}, renderer: null, seconds: 60, sessions, idle: ['s4'], gaps: [], roots: 1 }).readings['status.out.unchanged']).toBe(2);
+    expect(statusLine(memory('s4', 55_568, 59_744))).toBe('s4 moved memory (55568 to 59744 KiB, +7.5%): owed, the engine’s own memory by the 2% rule');
+    expect(statusLine({ ...memory('s4', 1, 1), moved: ['lastUsedAt'] })).toBe('s4 moved lastUsedAt: not owed');
   });
   // perf-under-load M3 (Acceptance 4, H4): the page's counts by session and by declared kind
   test('H4: what the unshown streams’ batches of deltas alone cost past their pre-scan, and the prompt asks heard other than once', () => {
