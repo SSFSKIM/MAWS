@@ -13,7 +13,7 @@ import { isEmptyDraft } from '../sessions/setup-actions';
 import { NEW_CHAT } from '../sessions/title';
 import { useSetup } from '../sessions/store';
 import { useLayout } from '../stores/layout';
-import { selectListRecords, useSessions } from '../stores/sessions';
+import { selectRowRecords, useSessions } from '../stores/sessions';
 import { CHATS, type GroupKey } from '../triage/places';
 
 const sessionsStore = readable(useSessions);
@@ -33,7 +33,7 @@ const own = (intent: SetupIntent): boolean => intent.kind === 'create' && intent
 /** Every such chat, the one touched last first. */
 export function useDrafts(): readonly DraftAt[] {
   const intents = useSetup((s) => s.intents);
-  const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // the list's records, which no append moves
+  const records = useWhileShown(sessionsStore, selectRowRecords); // which session has a record, which no append moves
   const beside = useLayout((s) => [...intents.values()].flatMap((intent) => (own(intent) && workOf(intent.appSessionId, s).length > 0 ? [intent.appSessionId] : [])).join('\n'));
   const revision = useUnstartedRevision();
   return useMemo(() => {

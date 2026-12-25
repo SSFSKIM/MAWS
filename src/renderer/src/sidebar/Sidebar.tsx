@@ -15,7 +15,9 @@
 // folder is gone or a temporary one.
 //
 // The list renders for a change of what it lists or orders, never for a session that streams: it reads the records and
-// digests as lists read them (stores/sessions.ts, `selectListRecords`), and each row reads its own session.
+// digests as lists read them (stores/sessions.ts, `selectListRecords`), and each row reads its own session. What only the
+// projects are ranked and counted by is read while they are drawn: the Attention view is arranged by the places alone,
+// and a window left on it does nothing for the lines that forty terminals write.
 import { ContextMenu, DropdownMenu } from 'radix-ui';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
@@ -40,7 +42,7 @@ import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
 import { useMachines } from '../stores/machines';
 import { machineName, selectOrgIndex } from '../stores/org-projects';
 import { usePeople } from '../stores/people';
-import { selectHiddenProjects, selectListDigests, selectListRecords, selectProjectOrder, useSessions } from '../stores/sessions';
+import { selectHiddenProjects, selectListDigests, selectListRecords, selectProjectOrder, selectRowRecords, useSessions } from '../stores/sessions';
 import { TasksRow } from '../task-board-app/TasksRow'; // the Task Board's B3 M2
 import { NO_PROJECT_WORDS } from '../triage/copy';
 import { countsOf, nextWake, placements, type PlacementKey } from '../triage/groups';
@@ -129,18 +131,28 @@ function projectNodes(id: string, lists: ProjectLists, folds: ReadonlySet<Projec
   ];
 }
 
+// What the projects are read from, and what comes of it, while the Attention view is drawn instead
+const NONE: ReadonlyMap<AppSessionId, never> = new Map<AppSessionId, never>();
+const NO_ENTRIES: ProjectEntry[] = [];
+const NO_ROLLUPS: Record<string, Rollup> = {};
+
 function SidebarBody() {
   const searchChord = useChordHint('palette.open');
-  const { records } = useWhileShown(sessionsStore, selectListRecords);
-  const digests = useWhileShown(sessionsStore, selectListDigests);
-  const listedSessions = useWhileShown(sessionsStore, (s) => s.listed);
-  const turnsSeen = useWhileShown(sessionsStore, (s) => s.turnsSeen);
+  const left = useSidebarView((s) => s.state);
+  const [query, setQuery] = useState('');
+  const searching = query.trim() !== '';
+  const inProjects = searching || left.view === 'projects';
+  const rowRecords = useWhileShown(sessionsStore, selectRowRecords);
+  const records = useWhileShown(sessionsStore, (s) => (inProjects ? selectListRecords(s).records : NONE));
+  const digests = useWhileShown(sessionsStore, (s) => (inProjects ? selectListDigests(s) : NONE));
+  const listedSessions = useWhileShown(sessionsStore, (s) => (inProjects ? s.listed : NONE));
+  const turnsSeen = useWhileShown(sessionsStore, (s) => (inProjects ? s.turnsSeen : NONE));
   const reconnecting = useWhileShown(sessionsStore, (s) => s.reconnecting); // a read of this Mac's sessions is refused
   const projects = useWhileShown(sessionsStore, (s) => s.projects);
   const registry = useWhileShown(sessionsStore, (s) => s.registry);
   const allKnownProjects = useWhileShown(sessionsStore, selectProjectOrder);
   const hiddenProjects = useWhileShown(sessionsStore, selectHiddenProjects);
-  const items = useWhileShown(attentionStore, (s) => s.bySession);
+  const items = useWhileShown(attentionStore, (s) => (inProjects ? s.bySession : NONE));
   const local = ipc.localMachine;
   const index = useWhileShown(sessionsStore, (s) => selectOrgIndex(s, local));
   const machines = useMachines((s) => s.machines);
@@ -149,8 +161,7 @@ function SidebarBody() {
   const sort = useLayout((s) => s.regions.sidebar.sort);
   const filing = useFiling();
   const nameOf = useGroupNames();
-  const places = usePlaces();
-  const left = useSidebarView((s) => s.state);
+  const places = usePlaces(inProjects);
 
   // ---- what is selected ----
   // The session whose space is shown, never one that is a tab in it. Under a page no row is: what is behind it is not on screen
@@ -163,8 +174,6 @@ function SidebarBody() {
   const page = useLayout(pageOpen);
   const selected = page ? null : picked !== null && picked.over === selectedTab ? picked.id : selectedTab;
 
-  const [query, setQuery] = useState('');
-  const searching = query.trim() !== '';
   const [projectFilter, setProjectFilter] = useState<ReadonlySet<ProjectKey> | null>(null);
   const [allProjects, setAllProjects] = useState(false); // the projects' own "Show more", for this run
   const [limits, setLimits] = useState<ReadonlyMap<string, number>>(new Map()); // each long list's, for this run
@@ -258,7 +267,7 @@ function SidebarBody() {
   const openLists = useMemo(() => new Set<PlacementKey>(left.open), [left.open]);
   const [keepLists] = useState(() => keepDrawn<AttentionLists>());
   const [keepTally] = useState(() => keepSame<Tally>());
-  const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records, leading, drafts, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, records, leading, drafts, openLists, limits, holding, keepLists]);
+  const lists = useMemo(() => keepLists((drawn) => attentionLists(arranged.values(), { records: rowRecords, leading, drafts, open: openLists, limits, drawn: holding ? drawn : null })), [arranged, rowRecords, leading, drafts, openLists, limits, holding, keepLists]);
   const tally = useMemo(() => {
     const now = placements([...places.values()].filter((listing) => listing.inAttention));
     const counts = countsOf(now);
@@ -271,10 +280,10 @@ function SidebarBody() {
   // project here as in the map of places
   const ranked = useMemo(
     () =>
-      projectList({ records, digests, projects, local, machineName: (m) => machineName(machines, m, local), alsoListed: filing.all, listed: listedSessions, people, seen, registry }).map((entry) =>
+      !inProjects ? NO_ENTRIES : projectList({ records, digests, projects, local, machineName: (m) => machineName(machines, m, local), alsoListed: filing.all, listed: listedSessions, people, seen, registry }).map((entry) =>
         entry.machine === local ? { ...entry, name: NO_PROJECT_WORDS } : entry,
       ),
-    [records, digests, projects, local, machines, filing, listedSessions, people, seen, registry],
+    [inProjects, records, digests, projects, local, machines, filing, listedSessions, people, seen, registry],
   );
   const order = useHeldOrder(useMemo(() => ranked.map((entry) => entry.key), [ranked]), holding, sort);
   const entries = useMemo(() => holdOrder(ranked, order, (entry) => entry.key), [ranked, order]);
@@ -282,6 +291,7 @@ function SidebarBody() {
   // What each project's row counts: yours alone, and as the sessions stand now
   const [keepRollups] = useState(() => keepSame<Record<string, Rollup>>());
   const rollups = useMemo(() => {
+    if (!inProjects) return NO_ROLLUPS;
     const byGroup = new Map<GroupKey, Listing[]>();
     for (const listing of places.values()) if (listing.inProject && listing.mine) byGroup.set(listing.group, [...(byGroup.get(listing.group) ?? []), listing]);
     return keepRollups(Object.fromEntries([...byGroup].map(([key, rows]): [string, Rollup] => {
@@ -289,12 +299,12 @@ function SidebarBody() {
       const calm = (listing: Listing) => (listing.placed.why === 'blocked' && calmWaiting(items.get(listing.id) ?? []) ? { calm: true as const } : {});
       return [key, { waiting: at.attention.length, working: countsOf(at).running, tone: waitingTone(at.attention.map(calm)) }];
     })));
-  }, [places, items, keepRollups]);
+  }, [inProjects, places, items, keepRollups]);
   const rollupOf = (entry: ProjectEntry): Rollup => rollups[groupOf(entry)] ?? NO_ROLLUP;
 
   // A session of no project in a folder MAWS lists nothing of is in the Attention view alone, so this Mac's own row stands
   // for the chats, and only while there is one
-  const chats = useMemo(() => [...places.values()].some((listing) => listing.inProject && listing.group === CHATS), [places]);
+  const chats = useMemo(() => inProjects && [...places.values()].some((listing) => listing.inProject && listing.group === CHATS), [inProjects, places]);
   const listable = useMemo(
     () =>
       entries.filter((entry) => {
@@ -325,27 +335,26 @@ function SidebarBody() {
   const openGroup = searching || openKey === null ? null : (entries.find((entry) => entry.key === openKey) ?? null);
   const openLocal = openGroup?.machine === local;
   const projectAt = useMemo(() => {
-    if (openKey === null) return keepProject(() => null);
+    if (openKey === null || !inProjects) return keepProject(() => null);
     const group: string = openLocal ? CHATS : openKey;
     const rows = [...arranged.values()].filter((listing) => listing.inProject && listing.group === group && (listing.mine || people.has(openKey as ProjectKey)));
-    return keepProject((drawn) => projectLists(rows, { records, leading, drafts: drafts.filter((draft) => draft.group === group), sort, open: folds, limits, drawn: holding ? drawn : null }));
-  }, [arranged, openKey, openLocal, people, records, leading, drafts, sort, folds, limits, holding, keepProject]);
+    return keepProject((drawn) => projectLists(rows, { records: rowRecords, leading, drafts: drafts.filter((draft) => draft.group === group), sort, open: folds, limits, drawn: holding ? drawn : null }));
+  }, [inProjects, arranged, openKey, openLocal, people, rowRecords, leading, drafts, sort, folds, limits, holding, keepProject]);
 
   const matches = useMemo(() => ({ record: sessionMatcher(query, projects), listed: listedMatcher(query) }), [query, projects]);
   // Read only by a search, so a session's place moving draws no project again
   const found = useMemo(
     () =>
       searching
-        ? new Map(listed.map((entry) => [entry.key, foundRows([...entry.sessions.filter(matches.record).map((record) => record.appId), ...entry.listed.filter(matches.listed).map((session) => session.appId)], arranged, records)]))
+        ? new Map(listed.map((entry) => [entry.key, foundRows([...entry.sessions.filter(matches.record).map((record) => record.appId), ...entry.listed.filter(matches.listed).map((session) => session.appId)], arranged, rowRecords)]))
         : null,
-    [searching, listed, matches, arranged, records],
+    [searching, listed, matches, arranged, rowRecords],
   );
   const shown: ShownProject[] = useMemo(
     () => listed.map((entry) => (found === null ? { entry, open: entry.key === openKey } : { entry, open: true, found: found.get(entry.key)! })),
     [listed, found, openKey],
   );
   const moreAt = folded ? shown.filter(({ entry }) => entry.machine === null).length : -1; // before the machines' rows
-  const inProjects = searching || left.view === 'projects';
 
   // ---- the keyboard ----
   // The items on screen, in order: what the arrow keys walk
