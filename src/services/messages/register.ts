@@ -11,11 +11,11 @@ export function startMessages({ index, register, emit }: { index: Index; registe
     if (service === null) throw new Error(`The session index is unavailable: ${index.unavailable}`);
     return service;
   };
-  register('messages.overview', () => served().overview());
+  register('messages.overview', () => served().filed());
   register('messages.list', (asked) => served().list(asked));
   register('messages.read', (mark) => {
     served().read(mark);
-    return served().overview();
+    return served().filed();
   });
   return service;
 }

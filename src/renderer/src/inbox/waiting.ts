@@ -36,11 +36,13 @@ import { sessionOfEngine } from '../task-board-app/host';
 import { askerName } from '../task-board/words';
 import { inputOf, placesStore, type Places } from '../triage/places';
 import { INBOX } from './copy';
-import { byWait, filerOf, type Filer, type OnMac, type StoppedItem, type WaitingItem } from './model';
+import { byWait, filerFor, type Filer, type InboxProject, type OnMac, type StoppedItem, type TaskItem, type WaitingItem } from './model';
 
 /** Requests only a Mac that is offline could take: on no list and in no count, and said in one line. */
 export interface Away { mac: string; n: number }
-export interface InboxWaiting { items: readonly WaitingItem[]; away: readonly Away[]; filer: Filer }
+/** A task's project: the one it was assigned in, else its session's. Null, one whose words did not come here, names neither. */
+export type TaskFiler = (task: BoardTask | null, on: MachineRef) => InboxProject;
+export interface InboxWaiting { items: readonly WaitingItem[]; away: readonly Away[]; filer: Filer; ofTask: TaskFiler }
 
 export interface Sources {
   local: MachineRef;
@@ -74,9 +76,29 @@ export function onlyInSession(items: readonly AttentionItem[], isListed: (item: 
   return askedOnce(own.filter((item) => !apart.has(item.id))).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
 }
 
+/** A session's project, as the sidebar files it. */
+function projectOfSession(id: AppSessionId, sessions: SessionsState, local: MachineRef): InboxProject {
+  const index = selectOrgIndex(sessions, local);
+  const filer = filerFor(index);
+  const record = sessions.records.get(id);
+  const listed = sessions.listed.get(id);
+  const project = record?.projectId == null ? undefined : sessions.projects.get(record.projectId);
+  const here = !isAddress(id) || machineOf(id) === local;
+  if (listed?.orgKey != null && (!here || project === undefined)) return filer.ofRow(listed.orgKey);
+  return filer.ofRow(project === undefined ? null : index.keyOf(project));
+}
+
+const taskFiler = (sessions: SessionsState, local: MachineRef, filer: Filer): TaskFiler => (task, on) => {
+  if (task === null) return filer.ofRow(null);
+  if (task.project !== null && filer.knows(task.project)) return filer.ofSminos(task.project, null);
+  const session = sessionOfEngine(task.target.session, sessions.records, on);
+  return session === null ? filer.ofSminos(task.project, task.project_name ?? null) : projectOfSession(session, sessions, local);
+};
+
 export function waitingFrom({ local, attention, sessions, board, others, sheets, places, machines, waitsOf }: Sources): InboxWaiting {
   const index = selectOrgIndex(sessions, local);
-  const filer = filerOf(index);
+  const filer = filerFor(index);
+  const ofTask = taskFiler(sessions, local, filer);
   const items: WaitingItem[] = [];
   const away = new Map<MachineRef, number>();
   const refOf = (id: string): MachineRef => (isAddress(id) ? machineOf(id) : local);
@@ -86,13 +108,7 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     const listed = sessions.listed.get(id);
     return record !== undefined ? displayTitle(record) : listed !== undefined ? listedTitle(listed) : INBOX.session;
   };
-  const projectOf = (id: AppSessionId) => {
-    const record = sessions.records.get(id);
-    const listed = sessions.listed.get(id);
-    const project = record?.projectId == null ? undefined : sessions.projects.get(record.projectId);
-    if (listed?.orgKey != null && (refOf(id) !== local || project === undefined)) return filer.ofRow(listed.orgKey);
-    return filer.ofRow(project === undefined ? null : index.keyOf(project));
-  };
+  const projectOf = (id: AppSessionId): InboxProject => projectOfSession(id, sessions, local);
 
   // ---- the questions on the sheets
   for (const [id, waiting] of attention.bySession) {
@@ -115,16 +131,17 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
   }
 
   // ---- the tasks
-  const fileTask = (task: BoardTask, ref: MachineRef) => {
-    if (task.project !== null) return filer.ofSminos(task.project, task.project_name ?? null);
-    const session = sessionOfEngine(task.target.session, sessions.records, ref);
-    return session === null ? filer.ofRow(null) : projectOf(session);
+  // sminos has a name for a session that joined a project; any other is called what the sidebar calls it
+  const askerOf = (task: BoardTask, ref: MachineRef): Pick<TaskItem, 'session' | 'asker'> => {
+    const [{ session: engine, alias }] = task.askers as [BoardTask['askers'][number]];
+    const session = sessionOfEngine(engine, sessions.records, ref);
+    return { session, asker: alias === null && session !== null ? titleOf(session) : askerName(task) };
   };
   const addTasks = (tasks: readonly BoardTask[], ref: MachineRef, closing: ReadonlySet<string>) => {
     for (const task of tasks) {
       if (boardCounts([task], closing).open === 0) continue;
       const key = taskKey(ref === local ? null : ref, task.id);
-      items.push({ kind: 'task', id: `task:${key}`, project: fileTask(task, ref), since: ms(task.createdAt), holds: task.class === 'blocking', count: 1, mac: onMac(ref), task, stub: null, key, title: task.title, asker: askerName(task), blocking: task.class === 'blocking' });
+      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(task, ref), since: ms(task.createdAt), holds: task.class === 'blocking', count: 1, mac: onMac(ref), task, stub: null, key, title: task.title, ...askerOf(task, ref), blocking: task.class === 'blocking' });
     }
   };
   if (boardOnOf(board)) addTasks(board.open, local, new Set());
@@ -138,7 +155,7 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     for (const stub of mac.read.stubs) {
       if (!stub.blocking && stub.state !== 'open') continue;
       const key = taskKey(ref, stub.id);
-      items.push({ kind: 'task', id: `task:${key}`, project: filer.ofRow(null), since: 0, holds: stub.blocking, count: 1, mac: { ref, name: mac.name }, task: null, stub, key, title: stub.title, asker: null, blocking: stub.blocking });
+      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(null, ref), since: 0, holds: stub.blocking, count: 1, mac: { ref, name: mac.name }, session: null, task: null, stub, key, title: stub.title, asker: null, blocking: stub.blocking });
     }
   }
 
@@ -167,10 +184,10 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     return { kind: 'stopped', id: `stopped:${id}`, project: projectOf(id), holds: true, count: 1, mac: onMac(refOf(id)), session: id, title: titleOf(id) };
   }
 
-  return { items: items.sort(byWait), away: [...away].map(([ref, n]) => ({ mac: machineName(machines, ref, local), n })), filer };
+  return { items: items.sort(byWait), away: [...away].map(([ref, n]) => ({ mac: machineName(machines, ref, local), n })), filer, ofTask };
 }
 
-const EMPTY: InboxWaiting = { items: [], away: [], filer: { ofRow: () => 'chats', ofSminos: () => 'chats' } };
+const EMPTY: InboxWaiting = { items: [], away: [], filer: { ofRow: () => 'chats', ofSminos: () => 'chats', knows: () => false, ofPlace: () => 'chats' }, ofTask: () => 'chats' };
 export const useInboxWaiting = create<InboxWaiting>()(() => EMPTY);
 
 const SETTLE_MS = 80; // several stores move for one event: they are read once
@@ -184,21 +201,22 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
     timer = null;
     const [attention, sessions, board, others, sheets, places, { machines }] = [useAttention.getState(), useSessions.getState(), useTaskBoard.getState(), useOtherMacs.getState(), useSheets.getState(), placesStore.getState(), useMachines.getState()] as const;
     const about = [...known].flatMap((id) => [sessions.records.get(id)?.title, sessions.records.get(id)?.projectId, sessions.records.get(id)?.archived, sessions.listed.get(id)]);
-    const now = [attention.bySession, attention.greyed, attention.answerable, sessions.projects, sessions.registry, board.state, board.open, others.macs, sheets.summaries, places.of, machines, ...about];
+    const blocked = [...places.of.values()].flatMap(({ id, inAttention, placed }) => (inAttention && placed.place === 'attention' && placed.why === 'blocked' ? [id, placed.since] : [])); // the map is a new one with each transcript's growth
+    const now = [...blocked, attention.bySession, attention.greyed, attention.answerable, sessions.projects, sessions.registry, sessions.records.size, sessions.listed.size, board.state, board.open, others.macs, sheets.summaries, machines, ...about];
     if (now.length === inputs.length && now.every((value, i) => value === inputs[i])) return;
     inputs = now;
     const held = useInboxWaiting.getState();
     const next = waitingFrom({ local, attention, sessions, board, others, sheets, places, machines, waitsOf: (id) => inputOf(id)?.waits ?? [] });
-    known = new Set(next.items.flatMap((item) => (item.kind === 'task' || item.session === null ? [] : [item.session])));
+    known = new Set(next.items.flatMap((item) => (item.session === null ? [] : [item.session])));
     const before = new Map(held.items.map((item) => [item.id, item]));
     const items = next.items.map((item) => (sameValue(before.get(item.id), item) ? before.get(item.id)! : item));
     const same = items.length === held.items.length && items.every((item, i) => item === held.items[i]);
     const filed = projectsMoved(sessions);
-    if (!same || filed || !sameValue(held.away, next.away)) useInboxWaiting.setState({ items: same ? held.items : items, away: sameValue(held.away, next.away) ? held.away : next.away, filer: filed ? next.filer : held.filer });
+    if (!same || filed || !sameValue(held.away, next.away)) useInboxWaiting.setState({ items: same ? held.items : items, away: sameValue(held.away, next.away) ? held.away : next.away, filer: filed ? next.filer : held.filer, ofTask: filed ? next.ofTask : held.ofTask });
   };
   let projects: readonly unknown[] = [];
   const projectsMoved = (sessions: SessionsState): boolean => {
-    const now = [sessions.projects, sessions.registry];
+    const now = [sessions.projects, sessions.registry, sessions.records.size, sessions.listed.size]; // the last two: a task is filed by its session where nothing else says
     const moved = now.some((value, i) => value !== projects[i]);
     projects = now;
     return moved;

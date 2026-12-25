@@ -1,5 +1,6 @@
 // The Messages page's read state (docs/doperpowers/specs/2026-12-24-messages-page-design.md) over a real index: what
 // counts as unread, and what a mark made on the page does to the record every surface of the app reads.
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sheetSrc } from '@shared/ipc/schema/channel';
@@ -193,7 +194,7 @@ it('lists every project’s unread messages as one, then those read, and marks a
   expect(all.map((message) => message.at)).toEqual(all.map((message) => message.at).sort().reverse());
   expect(service.list({ projects: null, of: 'read', before: null }).messages).toEqual([]);
 
-  service.read({ projects: ['project-1', 'project-2'], through: at(-60) });
+  service.read({ projects: ['project-1', 'project-2'].map((id) => ({ id, through: at(-60) })) });
   const left = service.list({ projects: null, of: 'unread', before: null }).messages;
   expect(left.filter((message) => message.project !== 'project-3').every((message) => message.at > at(-60))).toBe(true);
   expect(left.filter((message) => message.project === 'project-3')).toHaveLength(15);
@@ -202,6 +203,24 @@ it('lists every project’s unread messages as one, then those read, and marks a
   // a page of what is unread goes on from a message read meanwhile
   service.read({ ids: [left[0]!.id] });
   expect(service.list({ projects: null, of: 'unread', before: left[0]!.id }).messages.map((message) => message.id)).toEqual(left.slice(1).map((message) => message.id));
+});
+
+it('files for the Inbox the messages of folders sminos has one project for by each session’s own folder', () => {
+  const folders = ['one', 'two'].map((name) => {
+    const directory = join(dir.path, name);
+    mkdirSync(directory);
+    return index.projects.add(directory);
+  });
+  folders.forEach(({ directory }, i) => {
+    index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(i + 1), directory, lastRecordAt: at(-1), person: { v: PERSON_FACTS_VERSION, promptAt: at(-120), presentAt: null, addressed: null, error: null, unsure: null, script: false } }));
+    said(i + 1, -20 + i);
+  });
+  expect(service.overview().projects.map(({ id, unread }) => [id, unread]), 'the Messages page keeps sminos’s').toEqual([[P, 2]]);
+  const { projects } = service.filed();
+  expect(projects.map(({ folder, name, unread }) => [folder, name, unread])).toEqual([[folders[1]!.id, 'two', 1], [folders[0]!.id, 'one', 1]]);
+  expect(service.list({ projects: [projects[1]!.id], of: 'unread', before: null }).messages.map(({ project }) => project)).toEqual([projects[1]!.id]);
+  service.read({ projects: [{ id: projects[1]!.id, through: projects[1]!.lastAt }] });
+  expect(service.filed().projects.map(({ unread }) => unread)).toEqual([1, 0]);
 });
 
 it('answers a question in each project of one list from that project’s own words', () => {

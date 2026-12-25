@@ -161,7 +161,7 @@ function LooseQuestions({ item, settled, project }: CardProps<QuestionsItem>) {
 function Task({ item, settled, project }: CardProps<TaskItem>) {
   const block = useRef<HTMLDivElement>(null);
   const place = usePagePlace();
-  const { mac, task, stub } = item;
+  const { mac, task, stub, session: asker } = item;
   // Done goes to another Mac's copy while the hub takes it; without it, its card says why
   const reached = useOtherMacs((s) => {
     const copy = mac === null ? null : s.macs.find((one) => one.ref === mac.ref)?.copy;
@@ -182,7 +182,7 @@ function Task({ item, settled, project }: CardProps<TaskItem>) {
         }
         settled={settled ? INBOX.settled.task : null}
       >
-        <Whose item={item} name={item.asker} project={project} />
+        <Whose item={item} name={item.asker} onOpen={asker === null ? undefined : () => openSessionTab(asker)} project={project} />
         {!settled && (
           <span className="flex shrink-0 items-center gap-1.5">
             <CardButton className="text-ui-sm" aria-label={INBOX.openTask(item.title)} onClick={open}>{INBOX.open}</CardButton>

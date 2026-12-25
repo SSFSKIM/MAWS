@@ -48,10 +48,11 @@ describe('the project something is filed under', () => {
     expect(row).not.toBe(NO_PROJECT);
     expect([filer.ofSminos('p-chat', 'chat'), filer.ofSminos(null, null), filer.ofSminos('p-unknown', null)]).toEqual([NO_PROJECT, NO_PROJECT, NO_PROJECT]);
     expect(filer.ofSminos('p-unknown', 'Elsewhere')).toBe('sminos:p-unknown');
+    expect(filer.ofPlace({ id: 'folder:one', name: 'orchard', folder: at('one') as ProjectId }), 'messages filed by their session’s folder').toBe(row);
   });
 
   it('stands first while it owes something, else by its last word, two of sminos’s in one row', () => {
-    const told = (id: string, name: string | null, unread: number, lastAt: string) => ({ id, name, unread, lastAt, stamp: lastAt });
+    const told = (id: string, name: string | null, unread: number, lastAt: string) => ({ id, name, folder: null, unread, lastAt, stamp: lastAt });
     const rows = projectRows(
       [item('q', 5, { project: 'sminos:p-late', count: 3 })],
       [told('p-new', 'New', 0, '2026-12-25T10:00:00.000Z'), told(SMINOS, 'orchard', 2, '2026-12-24T10:00:00.000Z'), told('p-chat', 'chat', 1, '2026-12-23T10:00:00.000Z'), told('none', null, 1, '2026-12-22T10:00:00.000Z')],

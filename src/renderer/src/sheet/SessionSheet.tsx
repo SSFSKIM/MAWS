@@ -335,6 +335,11 @@ export function SessionSheet(props: SessionSheetProps) {
     </div>
   );
 
+  // In a list of cards the Send stands on the last question's own last line, where that is the last thing here and is being
+  // answered; else on a line of its own
+  const end = open.at(-1);
+  const footAt = inline && takes.takes && end !== undefined && end.queued === undefined && !pressed?.has(end.id) && !tooLarge.questions.has(end.id) && beside.length + hiddenRows.length === 0 ? end.id : null;
+
   const content = (
     <>
       {behind !== null && <CopyAge text={behind.text} exact={behind.exact} className={compact ? 'pb-1.5' : inline ? '' : 'px-3 pt-3'} />}
@@ -354,6 +359,7 @@ export function SessionSheet(props: SessionSheetProps) {
               host={host}
               density={density}
               aside={i === 0 ? aside : undefined}
+              foot={footAt === question.id ? foot : undefined}
               live={live}
               tooLarge={tooLarge.questions.has(question.id)}
               inView={inView}
@@ -421,7 +427,7 @@ export function SessionSheet(props: SessionSheetProps) {
     return (
       <OwnPart as="section" ref={root} data-sheet-session={model.session} data-density="inline" className="flex min-w-0 flex-col gap-3 text-ui text-fg">
         {content}
-        {(!nothing || !takes.takes) && <div className="flex items-center justify-end gap-2">{foot}</div>}
+        {footAt === null && (!nothing || !takes.takes) && <div className="flex items-center justify-end gap-2">{foot}</div>}
       </OwnPart>
     );
   }

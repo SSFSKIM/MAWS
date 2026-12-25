@@ -10,7 +10,7 @@ import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { daemonLink } from '../test-support/daemon-link';
 import { pinTask } from '../task-board/test-support/pin';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
-import { BOARD_SHOWN_MS, chosenOf, connectTaskBoard, resetTaskBoardStore, taskBoard, useTaskBoard } from './task-board';
+import { AGAIN_MS, BOARD_SHOWN_MS, chosenOf, connectTaskBoard, resetTaskBoardStore, taskBoard, useTaskBoard } from './task-board';
 
 const ON = (seq: number, counts = { open: 2, blocking: 1 }, wakesMaws = false): BoardState => ({ on: true, seq, counts, why: null, wakesMaws });
 const OFF: BoardState = { on: false };
@@ -394,6 +394,20 @@ describe('a session’s surfaces, watching with the page closed', () => {
     expect(fake.pending('taskBoard.board'), 'nobody watches').toBe(0);
     taskBoard.watch();
     expect(fake.pending('taskBoard.board'), 'stale since').toBe(1);
+  });
+
+  it('tries a read that failed again, with no page open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    taskBoard.watch();
+    const link = linked();
+    await vi.advanceTimersByTimeAsync(0);
+    await link;
+    const failed = fake.fail('taskBoard.board');
+    await vi.advanceTimersByTimeAsync(0);
+    await failed;
+    expect(s().trouble).toBe('failed');
+    await vi.advanceTimersByTimeAsync(AGAIN_MS[0]);
+    expect(fake.pending('taskBoard.board')).toBe(1);
   });
 
   it('reads nothing while the window is hidden, and once when it is shown', async () => {

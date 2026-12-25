@@ -10,7 +10,7 @@
 // from this store and not from the list, so a list left at once loses none; those that did not arrive go again.
 import { create, createStore, type StoreApi } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { READ_MAX, type FiledMessage, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesProject } from '@shared/messages/model';
+import { READ_MAX, type FiledMessage, type InboxOverview, type InboxPlace, type MessagesList, type MessagesMark } from '@shared/messages/model';
 import { sameValue } from '../stores/same';
 import { useShownHolds } from '../triage/shown';
 
@@ -20,13 +20,13 @@ export const LOOKED_MS = 1_500;
 export const MARK_AFTER_MS = 600;
 
 export interface InboxMessages {
-  projects: readonly MessagesProject[] | null; // null until the first answer
+  projects: readonly InboxPlace[] | null; // null until the first answer
   trouble: boolean; // the last read was not had; what is known stays
 }
 export const useInboxMessages = create<InboxMessages>()(() => ({ projects: null, trouble: false }));
-export const unreadIn = (projects: readonly MessagesProject[] | null): number => (projects ?? []).reduce((n, project) => n + project.unread, 0);
+export const unreadIn = (projects: readonly InboxPlace[] | null): number => (projects ?? []).reduce((n, project) => n + project.unread, 0);
 
-type Ids = readonly string[] | null; // sminos's projects; null, every one
+type Ids = readonly string[] | null; // the places asked for; null, every one
 
 export interface ListState {
   unread: readonly FiledMessage[] | null; // drawn whole: those not read when they came, newest first
@@ -47,7 +47,7 @@ interface Controller {
   owe(ids: readonly string[]): void;
 }
 let controller: Controller | null = null;
-const lists = new Set<{ ids: Ids; refresh(): void; readThrough(ids: Ids, at: number): void }>();
+const lists = new Set<{ ids: Ids; refresh(): void; readThrough(through: ReadonlyMap<string, number>): void }>();
 const marked = new Set<string>(); // read in this window, whatever an answer on its way says
 
 const newestFirst = (a: FiledMessage, b: FiledMessage) => Date.parse(b.at) - Date.parse(a.at) || Number(b.id) - Number(a.id);
@@ -69,6 +69,7 @@ export function openMessages(ids: Ids): MessageList {
   const store = createStore<ListState>()(() => ({ unread: null, read: null, more: false, loading: false, trouble: false }));
   let live = false;
   let stamp: string | null = null;
+  let last: FiledMessage | null = null; // the oldest one the pages of the read ones reached, drawn among them or still among the unread
   let turn: Promise<void> = Promise.resolve(); // one read at a time
   const ask = async (of: 'unread' | 'read', before: string | null): Promise<MessagesList | null> => {
     const result = await controller?.client.invoke('messages.list', { projects: ids === null ? null : [...ids], of, before }).catch(() => null);
@@ -91,8 +92,8 @@ export function openMessages(ids: Ids): MessageList {
     if (page === null) return failed();
     const before = store.getState();
     const fresh = overUnread(before.unread ?? [], page);
-    // more came than one page holds, with none on screen among it: those between are not known, so the list starts anew
-    const anew = page.more && before.unread !== null && before.unread.length > 0 && fresh.length === page.messages.length + before.unread.length;
+    // more is unread than one page holds, with none on screen among it: those between are not known, so the list starts anew
+    const anew = page.more && before.unread !== null && fresh.length === page.messages.length + before.unread.length;
     const unread = anew ? page.messages : fresh;
     const pages = anew || before.unread === null || before.read === null;
     if (pages && page.more) {
@@ -104,16 +105,21 @@ export function openMessages(ids: Ids): MessageList {
     if (rest === null) return failed();
     stamp = at;
     const held = store.getState();
-    const known = held.read !== null && rest.messages.some((message) => held.read!.some((other) => other.id === message.id)) ? held.read : [];
-    const read = [...rest.messages, ...only(known, rest.messages)].sort(newestFirst);
-    store.setState({ unread, read: only(read, unread), more: known.length > rest.messages.length ? held.more : rest.more, trouble: false });
+    // the pages held go on from this one where it reaches one of the messages on screen; else those between are not known
+    const there = new Set([...(held.read ?? []), ...(before.unread ?? [])].map((message) => message.id));
+    const known = !anew && held.read !== null && rest.messages.some((message) => there.has(message.id)) ? held.read : null;
+    const end = rest.messages.at(-1) ?? null;
+    const further = known !== null && last !== null && (end === null || newestFirst(last, end) > 0);
+    if (!further) last = end;
+    const read = [...rest.messages, ...only(known ?? [], rest.messages)].sort(newestFirst);
+    store.setState({ unread, read: only(read, unread), more: further ? held.more : rest.more, trouble: false });
   }
   const refresh = () => void (turn = turn.then(take, take));
   const setRead = (which: (message: FiledMessage) => boolean) => {
     const now = (messages: readonly FiledMessage[] | null) => messages?.map((message) => (message.unread && which(message) ? { ...message, unread: false } : message)) ?? null;
     store.setState((state) => ({ unread: now(state.unread), read: state.read }));
   };
-  const entry = { ids, refresh, readThrough: (of: Ids, at: number) => setRead((message) => (of === null || of.includes(message.project)) && Date.parse(message.at) <= at) };
+  const entry: { ids: Ids; refresh(): void; readThrough(through: ReadonlyMap<string, number>): void } = { ids, refresh, readThrough: (through) => setRead((message) => Date.parse(message.at) <= (through.get(message.project) ?? Number.NEGATIVE_INFINITY)) };
   return {
     ...store,
     older() {
@@ -130,11 +136,13 @@ export function openMessages(ids: Ids): MessageList {
           const rest = await ask('read', null);
           if (!live) return;
           if (rest === null) return failed();
+          last = rest.messages.at(-1) ?? null;
           return store.setState({ unread: all, read: only(rest.messages, all), more: rest.more, loading: false, trouble: false });
         }
-        const page = await ask('read', read.at(-1)?.id ?? null);
+        const page = await ask('read', last?.id ?? null);
         if (!live) return;
         if (page === null) return failed();
+        last = page.messages.at(-1) ?? last;
         store.setState((state) => ({ read: [...(state.read ?? []), ...only(page.messages, [...(state.read ?? []), ...(state.unread ?? [])])], more: page.more, loading: false, trouble: false }));
       });
     },
@@ -157,13 +165,13 @@ export function openMessages(ids: Ids): MessageList {
   };
 }
 
-/** Every message of the projects that the person has been shown the count of; one that comes meanwhile is not among them. */
+/** Every message of these places that the person has been shown the count of; one that comes meanwhile is not among them. */
 export function readAllMessages(ids: Ids): void {
-  const last = (useInboxMessages.getState().projects ?? []).flatMap((project) => (ids === null || ids.includes(project.id) ? [Date.parse(project.lastAt)] : []));
-  if (last.length === 0) return;
-  const through = Math.max(...last);
-  for (const list of lists) list.readThrough(ids, through);
-  controller?.mark({ projects: ids === null ? null : [...ids], through: new Date(through).toISOString() });
+  const owing = (useInboxMessages.getState().projects ?? []).filter((project) => project.unread > 0 && (ids === null || ids.includes(project.id)));
+  if (owing.length === 0) return;
+  const through = new Map(owing.map(({ id, lastAt }) => [id, Date.parse(lastAt)]));
+  for (const list of lists) list.readThrough(through);
+  controller?.mark({ projects: owing.map(({ id, lastAt }) => ({ id, through: lastAt })) });
 }
 
 /** Follows the service for the window's life. */
@@ -177,7 +185,7 @@ export function connectInboxMessages(client: MawsBridge, visible: () => boolean 
   let marking: ReturnType<typeof setTimeout> | null = null;
   let failed: MessagesMark[] = [];
 
-  const took = (overview: MessagesOverview) => {
+  const took = (overview: InboxOverview) => {
     const held = useInboxMessages.getState();
     const same = sameValue(held.projects, overview.projects);
     if (held.trouble || !same) useInboxMessages.setState({ projects: same ? held.projects : overview.projects, trouble: false });

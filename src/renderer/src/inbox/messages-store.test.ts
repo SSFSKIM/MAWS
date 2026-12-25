@@ -1,6 +1,6 @@
 // The window's messages: what stays where it is while it is read, and what becomes of a mark that did not arrive.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FiledMessage, MessagesList, MessagesMark, MessagesProject } from '@shared/messages/model';
+import type { FiledMessage, MessagesList, InboxPlace, MessagesMark } from '@shared/messages/model';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { connectInboxMessages, EVERY_MS, MARK_AFTER_MS, openMessages, readAllMessages, SOON_MS, unreadIn, useInboxMessages, type MessageList } from './messages-store';
 
@@ -17,10 +17,10 @@ let list: MessageList;
 let release: () => void;
 
 const message = ({ id, project, unread }: (typeof told)[number]): FiledMessage => ({ id: String(id), project, unread, kind: 'message', session: { id: `s${id}`, app: null, title: `Session ${id}` }, at: at(id), text: `Message ${id}`, choices: [], answer: null, open: null });
-const overview = (): { projects: MessagesProject[] } => ({
+const overview = (): { projects: InboxPlace[] } => ({
   projects: [...new Set(told.map(({ project }) => project))].map((id) => {
     const own = told.filter(({ project }) => project === id);
-    return { id, name: id, unread: own.filter(({ unread }) => unread).length, lastAt: at(Math.max(...own.map((one) => one.id))), stamp: JSON.stringify(own) };
+    return { id, name: id, folder: null, unread: own.filter(({ unread }) => unread).length, lastAt: at(Math.max(...own.map((one) => one.id))), stamp: JSON.stringify(own) };
   }),
 });
 const drawn = () => {
@@ -43,7 +43,7 @@ beforeEach(async () => {
     },
     'messages.read': (mark: MessagesMark) => {
       marks.push(mark);
-      for (const one of told) if ('ids' in mark ? mark.ids.includes(String(one.id)) : (mark.projects === null || mark.projects.includes(one.project)) && at(one.id) <= mark.through) one.unread = false;
+      for (const one of told) if ('ids' in mark ? mark.ids.includes(String(one.id)) : mark.projects.some(({ id, through }) => id === one.project && at(one.id) <= through)) one.unread = false;
       return overview();
     },
   });
@@ -100,6 +100,52 @@ describe('the list', () => {
     await pass(0);
     expect(told.filter(({ unread }) => unread).map(({ id }) => id)).toEqual([6]);
     expect(drawn()[0]).toEqual(['6*', '4', '3']);
+  });
+
+  it('marks each project no further than its own count told', async () => {
+    told.push({ id: 5, project: 'a', unread: true }, { id: 9, project: 'b', unread: true });
+    fake.event('messages.changed', {});
+    await pass(SOON_MS);
+    told.push({ id: 8, project: 'a', unread: true }); // written down late: before b's last, and in no count yet
+    readAllMessages(null);
+    await pass(0);
+    expect(told.filter(({ unread }) => unread).map(({ id }) => id)).toEqual([8]);
+  });
+
+  it('reaches the older ones when all it drew was read at once', async () => {
+    told = Array.from({ length: 9 }, (_, i) => ({ id: i + 1, project: 'a', unread: i >= 6 }));
+    fake.event('messages.changed', {});
+    await pass(SOON_MS);
+    release();
+    list = openMessages(null);
+    release = list.hold();
+    await pass(0);
+    readAllMessages(null);
+    await pass(0);
+    for (let n = 0; n < 4 && list.getState().more; n += 1) {
+      list.older();
+      await pass(0);
+    }
+    expect(drawn()).toEqual([['9', '8', '7'], ['6', '5', '4', '3', '2', '1']]);
+    told.push({ id: 10, project: 'a', unread: true });
+    fake.event('messages.changed', {});
+    await pass(SOON_MS);
+    expect(drawn(), 'and keeps them when one more comes').toEqual([['10*', '9', '8', '7'], ['6', '5', '4', '3', '2', '1']]);
+  });
+
+  it('starts anew where more came at once than a page holds, with nothing unread before', async () => {
+    for (const one of told) one.unread = false;
+    release();
+    list = openMessages(null);
+    release = list.hold();
+    await pass(0);
+    expect(drawn()[0]).toEqual([]);
+    for (let id = 10; id < 15; id += 1) told.push({ id, project: 'a', unread: true });
+    fake.event('messages.changed', {});
+    await pass(SOON_MS);
+    list.older();
+    await pass(0);
+    expect(drawn()[0]).toEqual(['14*', '13*', '12*', '11*', '10*']);
   });
 });
 

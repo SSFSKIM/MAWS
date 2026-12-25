@@ -75,7 +75,7 @@ function reachableOf(entry: MachineState | undefined, now: number, copy: PartCop
   return { reachable: { since: copy.unread !== undefined ? unreadSince(copy) : entry.generation > 0 ? entry.since : copy.heard } };
 }
 
-const WIDE_FROM = 780; // beside the Inbox's projects, so that a window of the size MAWS opens at still has the card beside the list
+const WIDE_FROM = 680; // beside the Inbox's projects: where the board alone had room for the card beside the list, it still has
 const asOf = (since: string, now: number) => (new Date(since).toDateString() === new Date(now).toDateString() ? formatClock(Date.parse(since)) : formatDayTime(Date.parse(since)));
 
 /** What the page says while the hub cannot be used: how old other Macs' tasks are, or, where none is shown and some Mac
@@ -91,23 +91,26 @@ function hubOf(connection: StoreConnection, others: boolean): BoardPartsProps['h
   return { list: W.hubDown(why, at), card: W.hubDownCard(why, at), acts };
 }
 
+/** Whether the lists hold a task of a Mac's; null, one whose words did not come here, which names no project. */
+type Only = (task: BoardTask | null, on: MachineRef) => boolean;
+
 /** A list of the board with the tasks of one project alone; the same object while neither it nor the project changed. */
-function onlyOf(read: BoardRead | null, only: ((task: BoardTask) => boolean) | null): BoardRead | null {
-  return only === null || read === null || !read.ok ? read : { ...read, board: { ...read.board, tasks: read.board.tasks.filter(only) } };
+function onlyOf(read: BoardRead | null, only: Only | null, on: MachineRef): BoardRead | null {
+  return only === null || read === null || !read.ok ? read : { ...read, board: { ...read.board, tasks: read.board.tasks.filter((task) => only(task, on)) } };
 }
 
 /** `only`: the tasks the lists hold, where the Inbox shows one project's (../inbox/InboxPage.tsx); a card is any task's. */
-export function TaskBoardPage({ task: named, machine: ref, only = null }: { task: string | null; machine?: MachineRef; only?: ((task: BoardTask) => boolean) | null }) {
+export function TaskBoardPage({ task: named, machine: ref, only = null }: { task: string | null; machine?: MachineRef; only?: Only | null }) {
   const elsewhere = ref !== undefined && ref !== ipc.localMachine;
   const task = elsewhere ? null : named; // this Mac's task: its board is never asked for another's
   // perf-under-load M7 (board 951): each value the page draws, apart, so a read that changes none of them (the read
   // marks move with every read) commits nothing; the chosen task's card by its parts, which an equal board keeps
   const on = useTaskBoard((s) => s.state?.on);
   const whole = useTaskBoard((s) => s.board);
-  const board = useMemo(() => onlyOf(whole, only), [whole, only]);
+  const board = useMemo(() => onlyOf(whole, only, ipc.localMachine), [whole, only]);
   const trouble = useTaskBoard((s) => s.trouble ?? (s.board === null ? s.stateTrouble : null));
   const wholeClosed = useTaskBoard((s) => s.closed);
-  const closed = useMemo(() => onlyOf(wholeClosed, only), [wholeClosed, only]);
+  const closed = useMemo(() => onlyOf(wholeClosed, only, ipc.localMachine), [wholeClosed, only]);
   const closedTrouble = useTaskBoard((s) => s.closedTrouble);
   const memory = useTaskBoard((s) => s.memory);
   const chosenCard = useTaskBoard(useShallow((s) => (task === null ? null : chosenOf(s, task))));
@@ -147,7 +150,7 @@ export function TaskBoardPage({ task: named, machine: ref, only = null }: { task
         const entry = machines.get(mac.ref as MachineRef);
         const here = (session: string) => sessionOfEngine(session, records, mac.ref as MachineRef) !== null;
         const part = otherPart(mac, entry, phaseAt, here);
-        return only === null ? part : { ...part, board: onlyOf(part.board, only), closed: onlyOf(part.closed, only), stubs: [] }; // a stub names no project
+        return only === null ? part : { ...part, board: onlyOf(part.board, only, mac.ref as MachineRef), closed: onlyOf(part.closed, only, mac.ref as MachineRef), stubs: only(null, mac.ref as MachineRef) ? part.stubs : [] };
       }),
     [macs, machines, phaseAt, records, only],
   );

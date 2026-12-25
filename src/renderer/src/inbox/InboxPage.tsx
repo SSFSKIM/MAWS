@@ -22,7 +22,7 @@ import { Projects } from './Projects';
 import { InboxList } from './InboxList';
 import { useInboxLeft, useInboxLeftHere, type InboxLeft } from './left';
 import { readAllMessages, unreadIn, useInboxMessages } from './messages-store';
-import { countOf, kindOf, KINDS, projectRows, type Kind, type ProjectRow } from './model';
+import { countOf, kindOf, KINDS, NO_PROJECT, projectRows, type Kind, type ProjectRow } from './model';
 import { useInboxWaiting } from './waiting';
 
 const LIST = { kind: 'taskBoard', task: null } as const;
@@ -45,6 +45,7 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
   const store = useInboxLeftHere();
   const items = useInboxWaiting((s) => s.items);
   const filer = useInboxWaiting((s) => s.filer);
+  const ofTask = useInboxWaiting((s) => s.ofTask);
   const told = useInboxMessages((s) => s.projects);
   const boards = useTaskBoard((s) => s.state === null || boardOnOf(s));
   const others = useOtherMacs((s) => s.counts !== null);
@@ -53,7 +54,7 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
 
   // a task opened from elsewhere is shown whatever project the page was left at
   const shownTask = useTaskOf(task, machine);
-  const filed = shownTask === undefined || left.project === null ? left.project : filer.ofSminos(shownTask.project, shownTask.project_name ?? null);
+  const filed = shownTask === undefined || left.project === null ? left.project : ofTask(shownTask, machine ?? ipc.localMachine);
   const project = task !== null && filed !== left.project ? null : left.project;
   const tasks = boards || others || task !== null;
   const listed: Kind = left.kind === 'tasks' && !tasks ? 'all' : left.kind; // with no board to choose any more
@@ -72,7 +73,7 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
     store.setState({ project, ...next });
     if (task !== null) place.go(LIST);
   };
-  const only = useMemo(() => (project === null ? null : (each: BoardTask) => filer.ofSminos(each.project, each.project_name ?? null) === project), [project, filer]);
+  const only = useMemo(() => (project === null ? null : (each: BoardTask | null, on: MachineRef) => ofTask(each, on) === project), [project, ofTask]);
   const ids = project === null ? null : (row?.ids ?? []);
 
   return (
@@ -82,7 +83,7 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
         <div className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-border px-3 py-1.5 @min-[560px]/list:px-4">
           {task !== null && (
             // beside its own list a card needs none; opened from another kind, that list is what it goes back to
-            <button type="button" data-inbox-back="" onClick={() => place.go(LIST)} className={`${BACK} mr-1 text-fg-muted hover:text-fg ${listed === 'tasks' ? '@min-[780px]/list:hidden' : ''}`}>
+            <button type="button" data-inbox-back="" onClick={() => place.go(LIST)} className={`${BACK} mr-1 text-fg-muted hover:text-fg ${listed === 'tasks' ? '@min-[680px]/list:hidden' : ''}`}>
               <ChevronLeftIcon className="size-4" />
               {listed === 'tasks' ? INBOX.allTasks : INBOX.back}
             </button>
@@ -118,7 +119,7 @@ export function InboxPage({ task, machine }: { task: string | null; machine?: Ma
         {/* opened from the list, a card comes over it: the list stands as it was left */}
         {listed !== 'tasks' && (
           <ShownProvider shown={kind !== 'tasks'}>
-            <InboxList key={`${project} ${listed}`} hidden={kind === 'tasks'} project={project} ids={ids} kind={listed} nameOf={project === null ? (key) => nameOf(rows.find((each) => each.key === key) ?? { key, given: null }) : null} />
+            <InboxList key={`${project} ${listed}`} hidden={kind === 'tasks'} project={project} ids={ids} kind={listed} nameOf={project === null ? (key) => nameOf(rows.find((each) => each.key === key) ?? { key, given: null }) : null} placeOf={(id) => rows.find((each) => each.ids.includes(id))?.key ?? NO_PROJECT} />
           </ShownProvider>
         )}
       </section>

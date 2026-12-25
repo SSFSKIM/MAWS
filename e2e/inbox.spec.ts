@@ -39,8 +39,11 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       await asked.getByRole('button', { name: /^Send/ }).click();
       await expect.poll(() => scene.answers(ASKS), { timeout: 15_000 }).toMatchObject([{ kind: 'answer', id: 'q1', picks: ['The changed frame'] }]);
       await expect(waiting(page)).toHaveText('6', { timeout: 15_000 });
-      await cards(page).filter({ hasText: 'new disk' }).getByRole('button', { name: 'Done', exact: true }).click();
-      await expect.poll(() => scene.closed(), { timeout: 15_000 }).toEqual(['done t2']);
+      // the card has moved up under the pointer, where a press counts for nothing until it has stood still
+      await expect(async () => {
+        if (scene.closed().length === 0) await cards(page).filter({ hasText: 'new disk' }).getByRole('button', { name: 'Done', exact: true }).click({ timeout: 1_000 });
+        expect(scene.closed()).toEqual(['done t2']);
+      }).toPass({ timeout: 15_000 });
 
       // read here once its end has been before the person, in its place; and read elsewhere within five seconds
       const told = inbox(page).locator('[data-message]');
@@ -54,7 +57,7 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       const left = Number(await unread(page).textContent());
       const { projects } = value(await invoke(page, 'messages.overview', undefined));
       const other = projects.find(({ id }) => id === 'p-harbour')!;
-      value(await invoke(page, 'messages.read', { projects: [other.id], through: other.lastAt }));
+      value(await invoke(page, 'messages.read', { projects: [{ id: other.id, through: other.lastAt }] }));
       await expect(unread(page)).toHaveText(String(left - other.unread), { timeout: 5_000 });
 
       // a session stopped at its terminal opens there; the page comes back at its project

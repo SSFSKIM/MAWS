@@ -4,19 +4,20 @@
 //
 // A mark names each message read and never moves the person's look at the session, which may hold words the page does not.
 import { createHash } from 'node:crypto';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { summaryAnswers } from '@shared/owner/ask-summary';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
-import { PAGE, unreadOf, wordOf, type FiledMessage, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
+import { PAGE, unreadOf, wordOf, type FiledMessage, type InboxOverview, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
 import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
 
 export interface MessagesService {
   overview(): MessagesOverview;
+  filed(): InboxOverview; // the Inbox's: as the app files each session
   project(id: string, asked: { unread: boolean; before: string | null }): MessagesPage;
-  /** The Inbox's list: of the projects named (null: all), the unread ones or the read ones, newest first. */
+  /** The Inbox's list: of the places named (`InboxPlace.id`; null: all), the unread ones or the read ones, newest first. */
   list(asked: { projects: readonly string[] | null; of: 'unread' | 'read'; before: string | null }): MessagesList;
   read(mark: MessagesRead | MessagesMark): void;
   open(session: string): boolean; // asks the app to show it; false where MAWS has no record of it
@@ -32,7 +33,8 @@ export interface MessagesDeps {
 // The Messages page asks one project at a time, and its answers do not name it
 const unfiled = ({ project, ...message }: FiledMessage): ToldMessage => (void project, message);
 
-interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean }
+interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean; place: string }
+const FOLDER = 'folder:';
 
 // What an answer names its question by: the sheet's own question, else the call that asked, else where lane B read it; null
 // for one of lane A's kept before calls were
@@ -77,13 +79,15 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
       const record = entry.kind === 'answered' ? null : sessions(entry);
       if (record !== null) moved.set(record, Math.max(entry.at, moved.get(record) ?? index.sessions.movedAt(record.appId) ?? 0));
     }
+    const known = new Set(index.projects.list({ includeHidden: true }).flatMap((project) => project.org?.smnsId ?? []));
+    const placeOf = (entry: ToldEntry, record: SessionRecord | null) => (known.has(entry.project) || record === null || record.projectId === null ? entry.project : `${FOLDER}${record.projectId}`);
     const rules = new Map([...moved].map(([record, movedAt]) => [record, unreadOf(record, movedAt, at)]));
     const entries = told.flatMap<Counted>((entry) => {
       if (entry.kind === 'answered') return [];
       const record = sessions(entry);
-      if (record === null) return [{ entry, record, unread: false }]; // no record to keep a mark on yet: the next read has one
+      if (record === null) return [{ entry, record, unread: false, place: placeOf(entry, record) }]; // no record to keep a mark on yet: the next read has one
       const question = entry.kind === 'question' ? questionOf(entry) : null;
-      return [{ entry, record, unread: rules.get(record)!({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }) }];
+      return [{ entry, record, place: placeOf(entry, record), unread: rules.get(record)!({ key: keyOf(entry), kind: entry.kind, at: entry.at, answered: question !== null && answered.has(question) }) }];
     });
     return { told, entries };
   }
@@ -150,26 +154,37 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
     });
   }
 
+  function overviewBy(under: (counted: Counted) => string): MessagesOverview {
+    const { told, entries } = counted();
+    const hashes = new Map<string, ReturnType<typeof createHash>>();
+    const unread = new Map<string, number>();
+    const last = new Map<string, Counted>(); // oldest first: the newest stays
+    const within = new Map<string, Set<string>>(); // sminos's project to where its messages stand
+    for (const each of entries) {
+      const id = under(each);
+      last.set(id, each);
+      within.set(each.entry.project, (within.get(each.entry.project) ?? new Set()).add(id));
+    }
+    const say = (id: string, words: string) => {
+      if (!hashes.has(id)) hashes.set(id, createHash('sha1'));
+      hashes.get(id)!.update(`${words}\n`);
+    };
+    for (const { project, id, kind } of told) if (kind === 'answered') for (const place of within.get(project) ?? []) say(place, `${id}`);
+    for (const each of entries) {
+      const { entry, record, unread: owed } = each;
+      const id = under(each);
+      say(id, `${entry.id} ${owed ? 1 : 0} ${record?.appId ?? ''} ${record?.title.text ?? ''}`);
+      if (owed) unread.set(id, (unread.get(id) ?? 0) + 1);
+    }
+    const named = names(new Map([...last].map(([id, { record }]) => [id, record])));
+    return {
+      projects: [...last].map(([id, { entry }]) => [id, entry.at] as const).sort(([, a], [, b]) => b - a).map(([id, at]) => ({ id, name: named.get(id) ?? null, unread: unread.get(id) ?? 0, lastAt: new Date(at).toISOString(), stamp: `${at} ${hashes.get(id)?.digest('base64url') ?? ''}` })),
+    };
+  }
+
   return {
-    overview() {
-      const { told, entries } = counted();
-      const hashes = new Map<string, ReturnType<typeof createHash>>();
-      const unread = new Map<string, number>();
-      const say = (project: string, words: string) => {
-        if (!hashes.has(project)) hashes.set(project, createHash('sha1'));
-        hashes.get(project)!.update(`${words}\n`);
-      };
-      for (const { project, id, kind } of told) if (kind === 'answered') say(project, `${id}`);
-      for (const { entry, record, unread: owed } of entries) {
-        say(entry.project, `${entry.id} ${owed ? 1 : 0} ${record?.appId ?? ''} ${record?.title.text ?? ''}`);
-        if (owed) unread.set(entry.project, (unread.get(entry.project) ?? 0) + 1);
-      }
-      const last = new Map(entries.map(({ entry }) => [entry.project, entry.at])); // oldest first: the newest stays
-      const named = names(new Map(entries.map(({ entry, record }) => [entry.project, record])));
-      return {
-        projects: [...last].sort(([, a], [, b]) => b - a).map(([project, at]) => ({ id: project, name: named.get(project) ?? null, unread: unread.get(project) ?? 0, lastAt: new Date(at).toISOString(), stamp: `${at} ${hashes.get(project)?.digest('base64url') ?? ''}` })),
-      };
-    },
+    overview: () => overviewBy(({ entry }) => entry.project),
+    filed: () => ({ projects: overviewBy(({ place }) => place).projects.map((project) => ({ ...project, folder: project.id.startsWith(FOLDER) ? (project.id.slice(FOLDER.length) as ProjectId) : null })) }),
 
     project(id, { unread: only, before }) {
       const owed = counted().entries.filter(({ entry, unread }) => unread && entry.project === id);
@@ -187,22 +202,27 @@ export function createMessagesService({ index, show, marked, now = Date.now }: M
 
     list({ projects, of, before }) {
       const wanted = projects === null ? null : new Set(projects);
-      const asked = counted().entries.filter(({ entry }) => wanted === null || wanted.has(entry.project)).reverse(); // newest first
+      const asked = counted().entries.filter(({ place }) => wanted === null || wanted.has(place)).reverse(); // newest first
       const from = before === null ? 0 : asked.findIndex(({ entry }) => entry.id === Number(before)) + 1;
       if (before !== null && from === 0) return { messages: [], more: false }; // let go since, with all before it
       const rest = asked.slice(from).filter(({ unread }) => unread === (of === 'unread'));
-      const ids = rest.slice(0, PAGE).map(({ entry }) => entry.id);
-      return { messages: messagesOf(index.channel.spoken(ids), new Set(of === 'unread' ? ids : [])), more: rest.length > PAGE };
+      const places = new Map(rest.slice(0, PAGE).map(({ entry, place }) => [entry.id, place]));
+      const ids = [...places.keys()];
+      return { messages: messagesOf(index.channel.spoken(ids), new Set(of === 'unread' ? ids : [])).map((message) => ({ ...message, project: places.get(Number(message.id)) ?? message.project })), more: rest.length > PAGE };
     },
 
     read(mark) {
-      const only = 'project' in mark ? new Set([mark.project]) : 'projects' in mark && mark.projects !== null ? new Set(mark.projects) : null;
       const named = 'ids' in mark ? new Set(mark.ids.map(Number)) : null;
-      const through = 'through' in mark ? Date.parse(mark.through) : 0;
+      const through = 'projects' in mark ? new Map(mark.projects.map(({ id, through }) => [id, Date.parse(through)])) : null;
+      const until = 'through' in mark ? Date.parse(mark.through) : 0;
+      const wanted = ({ entry, place }: Counted): boolean =>
+        through !== null ? entry.at <= (through.get(place) ?? Number.NEGATIVE_INFINITY) : (!('project' in mark) || entry.project === mark.project) && (named === null ? entry.at <= until : named.has(entry.id));
       const { entries } = counted();
       const read = new Map<SessionRecord, string[]>();
-      for (const { entry, record, unread } of entries)
-        if (unread && record !== null && (only === null || only.has(entry.project)) && (named === null ? entry.at <= through : named.has(entry.id))) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
+      for (const each of entries) {
+        const { entry, record, unread } = each;
+        if (unread && record !== null && wanted(each)) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
+      }
       if (read.size === 0) return;
       const since = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // said since the person's last prompt, which itself reads all before it
       const rest = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // the replies of which a message is still unread

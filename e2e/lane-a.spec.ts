@@ -2765,6 +2765,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const again = c.relaunched.page;
     await wideWindows({ ...c, maws: c.relaunched });
     await expect(boardPage(again), 'the stored page reopens').toBeVisible({ timeout: 60_000 });
+    await openBoard(again);
     await expect(viewControl(again, 'sort')).toHaveText('Sort: Oldest', { timeout: 30_000 });
     await expect(viewControl(again, 'project')).toHaveText('quayside');
     await expect(viewControl(again, 'class')).toHaveText('Needed');
@@ -4040,7 +4041,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveText('1', { timeout: 30_000 });
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveText('2', { timeout: 30_000 });
     await openBoard(page);
     await expect.poll(() => boardTabs(page), { timeout: 10_000 }).toEqual(['Open2', 'Later0', 'Closed']);
     await boardTab(page, 'Later').click();

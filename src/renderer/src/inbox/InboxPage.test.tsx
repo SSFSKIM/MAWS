@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
-import type { FiledMessage, MessagesProject } from '@shared/messages/model';
+import type { FiledMessage, InboxPlace } from '@shared/messages/model';
 import { sheetItemsOf } from '@shared/attention/sheet-item';
 import { addressOf } from '@shared/machine/address';
 import type { OrgKey } from '@shared/machine/org-key';
@@ -36,7 +36,7 @@ const ORCHARD = at('p-orchard' as ProjectId);
 const T = new Date(Date.now() - 3_600_000).toISOString();
 const MODEL = sheetOf([CLASH]);
 const told: FiledMessage = { id: '7', project: 'sm-orchard', kind: 'message', session: { id: 'eng', app: ASKS, title: 'asks' }, at: T, text: 'The crop is in.', choices: [], unread: true, answer: null, open: null };
-const KEPT: MessagesProject = { id: 'sm-orchard', name: 'orchard', unread: 1, lastAt: T, stamp: '1' };
+const KEPT: InboxPlace = { id: 'sm-orchard', name: 'orchard', folder: null, unread: 1, lastAt: T, stamp: '1' };
 
 let fake: FakeClient;
 let offs: (() => void)[];
@@ -141,6 +141,16 @@ describe('the board in it', () => {
     expect(taskLine('t1')).not.toBeNull();
   });
 
+  it('lists a task that names no project under its session’s, as the count has it', async () => {
+    const own = pinTask({ id: 't1', title: 'Pay the invoice', class: 'blocking', deferred: null, updated: false, project: null });
+    board([{ ...own, target: { ...own.target, session: useSessions.getState().records.get(ASKS)!.engineSessionId! } }]);
+    await opened();
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
+    press(/^orchard/);
+    press(/^Tasks/);
+    expect(document.querySelector('[data-task-row="t1"]')).not.toBeNull();
+  });
+
   it('offers no Tasks where the board is off and no other Mac has any', async () => {
     act(() => useTaskBoard.setState({ state: { on: false } }));
     act(() => useInboxLeft.setState({ kind: 'tasks' }));
@@ -148,6 +158,17 @@ describe('the board in it', () => {
     expect(screen.queryByRole('button', { name: /^Tasks/ })).toBeNull();
     expect(page().textContent).toContain('The crop is in.');
   });
+});
+
+it('does not say that nothing waits before it was read what does', async () => {
+  for (const off of offs.splice(2)) off();
+  fake = fakeClient({ 'messages.overview': { projects: [] }, 'messages.list': { messages: [], more: false } });
+  offs.push(connectInboxMessages(fake.client, () => true));
+  act(() => useTaskBoard.setState({ state: { on: false } }));
+  await opened();
+  expect(page().textContent).toContain('Still reading');
+  attention();
+  expect(page().textContent).toContain('Nothing waits');
 });
 
 it('says that the messages could not be read, and still has what waits', async () => {

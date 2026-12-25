@@ -1,11 +1,11 @@
 // X2 `messages.*` (docs/doperpowers/specs/2026-12-25-inbox-design.md): the Inbox's messages, from the service that answers
 // the Messages page too (src/services/messages/service.ts), so one rule says what is unread and one count is told.
 import * as z from 'zod';
-import { MessagesMarkSchema, MessagesOverviewSchema, MessagesProjectsSchema, ToldMessageSchema } from '../../messages/model';
+import { InboxOverviewSchema, MessagesMarkSchema, MessagesProjectsSchema, ToldMessageSchema } from '../../messages/model';
 import type { CommandSpec } from './common';
 
 export const commands = {
-  'messages.overview': { input: z.void(), output: MessagesOverviewSchema, owner: 'machine' },
+  'messages.overview': { input: z.void(), output: InboxOverviewSchema, owner: 'machine' },
   // `before`: the last message the caller has of this list
   'messages.list': {
     input: z.strictObject({ projects: MessagesProjectsSchema, of: z.enum(['unread', 'read']), before: z.string().min(1).nullable() }),
@@ -13,7 +13,7 @@ export const commands = {
     owner: 'machine',
   },
   // Answers with the counts after the mark
-  'messages.read': { input: MessagesMarkSchema, output: MessagesOverviewSchema, owner: 'machine' },
+  'messages.read': { input: MessagesMarkSchema, output: InboxOverviewSchema, owner: 'machine' },
 } as const satisfies Record<`messages.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

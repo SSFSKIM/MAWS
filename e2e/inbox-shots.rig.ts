@@ -23,7 +23,7 @@ const project = async (page: Page, name: string) => {
   await row.click();
 };
 const away = async (page: Page) => {
-  await page.mouse.move(120, 20);
+  await page.mouse.move(700, 22);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 };
 const top = (page: Page) => page.evaluate(() => document.querySelectorAll('[data-inbox-list]').forEach((list) => list.scrollTo(0, 0)));
@@ -82,9 +82,9 @@ test('the Inbox', async () => {
       }
     };
     try {
-      await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setFocusable(false)); // unfocused, nothing is read by being looked at
       await scene.open(maws);
       await clearToasts(page);
+      await page.evaluate(() => void (document.hasFocus = () => false)); // a window behind another: nothing is read by being drawn
       await resize(maws, [1380, 860]);
       for (const { name, size, draw } of SCENES) {
         if (size) await resize(maws, size);

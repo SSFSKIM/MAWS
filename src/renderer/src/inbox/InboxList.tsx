@@ -12,8 +12,10 @@ import { ipc } from '../ipc/client';
 import { Message } from '../messages/Message';
 import { useSeen } from '../messages/use-seen';
 import { openSessionTab } from '../projects/open';
+import { useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { boardOnOf, useTaskBoard } from '../stores/task-board';
+import { useOtherMacs } from '../task-board-app/other-macs';
 import { ageOf } from '../task-board/words';
 import { INBOX } from './copy';
 import { openMessages, unreadIn, useInboxMessages } from './messages-store';
@@ -27,15 +29,20 @@ const waitingStore = readable(useInboxWaiting);
 /** Whether the board of this Mac could not be read: its tasks are then missing, and not said to be none. */
 const boardLost = (s: ReturnType<typeof useTaskBoard.getState>): boolean => s.stateTrouble !== null || (boardOnOf(s) && (s.trouble !== null || (s.board !== null && !s.board.ok)));
 
+/** Whether what waits has been read at all: until it has, the list does not say that nothing does. */
+const boardRead = (s: ReturnType<typeof useTaskBoard.getState>): boolean => s.state !== null && (!s.state.on || s.board !== null);
+const othersRead = (s: ReturnType<typeof useOtherMacs.getState>): boolean => !s.macs.some((mac) => mac.copy.on && !mac.copy.gone && mac.loading);
+
 interface Props {
   hidden: boolean;
   project: InboxProject | null;
   ids: readonly string[] | null;
   kind: Exclude<Kind, 'tasks'>;
   nameOf: ((project: InboxProject) => string) | null; // where the list holds several projects
+  placeOf(id: string): InboxProject; // where a message's place stands
 }
 
-export function InboxList({ hidden, project, ids, kind, nameOf }: Props) {
+export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const wanted = (item: WaitingItem) => (project === null || item.project === project) && (kind === 'all' || kindOf(item) === kind);
   const [standing] = useState(() => standingList(wanted));
@@ -45,6 +52,10 @@ export function InboxList({ hidden, project, ids, kind, nameOf }: Props) {
   const waiting = countOf(items.flatMap(({ item, settled }) => (settled ? [] : [item])));
   const away = useWhileShown(waitingStore, (s) => s.away);
   const noTasks = useTaskBoard(boardLost);
+  const asked = useAttention((s) => s.loaded);
+  const tasksRead = useTaskBoard(boardRead);
+  const macsRead = useOtherMacs(othersRead);
+  const known = asked && (kind === 'questions' || ((tasksRead || noTasks) && macsRead));
   const asking = useMemo(() => new Set(items.flatMap(({ item }) => (item.kind === 'questions' && item.session !== null ? [item.session] : []))), [items]);
   const answer = (session: AppSessionId) => {
     const card = [...(scroller.current?.querySelectorAll<HTMLElement>('[data-inbox-session]') ?? [])].find((each) => each.dataset.inboxSession === session);
@@ -69,10 +80,11 @@ export function InboxList({ hidden, project, ids, kind, nameOf }: Props) {
             {away.map(({ mac, n }) => (
               <Note key={mac}>{INBOX.away(n, mac)}</Note>
             ))}
-            {kind === 'questions' && items.length === 0 && <Nothing>{INBOX.noQuestions}</Nothing>}
+            {!known && <Note>{INBOX.reading}</Note>}
+            {kind === 'questions' && known && items.length === 0 && <Nothing>{INBOX.noQuestions}</Nothing>}
           </>
         )}
-        {kind !== 'questions' && <Told key={ids === null ? '' : ids.join('\n')} scroller={scroller} ids={ids} alone={kind === 'messages'} settled={kind === 'all' && waiting === 0 && !noTasks && away.length === 0} nameOf={nameOf} asking={asking} onAnswer={kind === 'all' ? answer : null} />}
+        {kind !== 'questions' && <Told key={ids === null ? '' : ids.join('\n')} scroller={scroller} ids={ids} alone={kind === 'messages'} settled={kind === 'all' && known && waiting === 0 && !noTasks && away.length === 0} nameOf={nameOf} placeOf={placeOf} asking={asking} onAnswer={kind === 'all' ? answer : null} />}
       </div>
     </div>
   );
@@ -92,12 +104,13 @@ interface ToldProps {
   alone: boolean; // the list shows messages and nothing else
   settled: boolean; // nothing waits above
   nameOf: Props['nameOf'];
+  placeOf: Props['placeOf'];
   asking: ReadonlySet<AppSessionId>;
   onAnswer: ((session: AppSessionId) => void) | null;
 }
 
 /** What the sessions said: the unread whole, then those read, one line each. */
-function Told({ scroller, ids, alone, settled, nameOf, asking, onAnswer }: ToldProps) {
+function Told({ scroller, ids, alone, settled, nameOf, placeOf, asking, onAnswer }: ToldProps) {
   const [list] = useState(() => openMessages(ids));
   const { unread, read, more, loading, trouble } = useStore(list);
   const count = useInboxMessages((s) => unreadIn(ids === null ? s.projects : (s.projects ?? []).filter((project) => ids.includes(project.id))));
@@ -108,7 +121,7 @@ function Told({ scroller, ids, alone, settled, nameOf, asking, onAnswer }: ToldP
   const all = useMemo(() => (unread === null ? null : [...unread, ...(read ?? [])]), [unread, read]);
   useSeen(scroller, all, list.seen, covered || !shown);
   const now = useNow();
-  const row = (message: FiledMessage, whole: boolean) => <Line key={message.id} message={message} whole={whole} now={now} project={nameOf === null ? null : message.project} nameOf={nameOf} asking={asking} onAnswer={onAnswer} />;
+  const row = (message: FiledMessage, whole: boolean) => <Line key={message.id} message={message} whole={whole} now={now} project={nameOf?.(placeOf(message.project)) ?? null} asking={asking} onAnswer={onAnswer} />;
   return (
     <>
       {settled && !lost && !trouble && count === 0 && unread !== null && !unread.some((message) => message.unread) && <Nothing>{INBOX.nothing}</Nothing>}
@@ -126,13 +139,11 @@ function Told({ scroller, ids, alone, settled, nameOf, asking, onAnswer }: ToldP
   );
 }
 
-function Line({ message, whole, now, project, nameOf, asking, onAnswer }: { message: FiledMessage; whole: boolean; now: number; project: string | null; nameOf: Props['nameOf']; asking: ReadonlySet<AppSessionId>; onAnswer: ToldProps['onAnswer'] }) {
+function Line({ message, whole, now, project, asking, onAnswer }: { message: FiledMessage; whole: boolean; now: number; project: string | null; asking: ReadonlySet<AppSessionId>; onAnswer: ToldProps['onAnswer'] }) {
   const [unknown, setUnknown] = useState(false);
-  const filer = useInboxWaiting((s) => s.filer);
   const { app, title } = message.session;
   const id = app === null ? null : ((isAddress(app) ? app : addressOf(ipc.localMachine, app)) as AppSessionId);
   const above = message.open === 'sheet' && id !== null && asking.has(id);
-  const filed = project === null ? null : (nameOf?.(filer.ofSminos(project, '')) ?? null);
   return (
     <Message
       message={message}
@@ -140,7 +151,7 @@ function Line({ message, whole, now, project, nameOf, asking, onAnswer }: { mess
       time={ageOf(message.at, now)}
       openTitle={INBOX.openSession(title || INBOX.session)}
       onOpenSession={() => (id === null ? setUnknown(true) : openSessionTab(id))}
-      beside={filed !== null && <span className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{filed}</span>}
+      beside={project !== null && <span className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{project}</span>}
       note={unknown ? INBOX.noRecord : undefined}
       asked={above && onAnswer !== null}
       foot={

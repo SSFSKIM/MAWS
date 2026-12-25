@@ -61,6 +61,7 @@ const SPINE_REFUSED_COMMANDS = [
   'library.fileLinkedPaths', 'library.get', 'library.list', 'library.spaces',
   'machine.folders.list', // P5 O7 M9: the home's folders hold no spine file
   'machineSettings.get', 'machineSettings.set', // P5 O3-D M5b: read, and a set refused (the machine half is read-only)
+  'messages.list', 'messages.overview', 'messages.read', // the Inbox: each says why the index is not to be had
   'session.appEvents', 'session.digests', 'session.drafts.get', 'session.drafts.set', 'session.engineStatuses', 'session.get', 'session.launchMode', 'session.list', 'session.observedFacts',
   'session.projects.add', 'session.projects.addFolder', 'session.projects.link' /* the project registry */, 'session.projects.list', 'session.projects.relocate', 'session.projects.remove', 'session.projects.resolve', 'session.projects.update',
   'session.reader.update' /* P5 O8 M6a */, 'session.recentTurns', 'session.search', 'session.setVisible', 'session.terminalRecord', 'session.update', 'session.visible',

@@ -35,6 +35,7 @@ export const INBOX = {
   noMessages: 'No messages in the last 30 days.',
   noQuestions: 'No question waits for you.',
   // what could not be read
+  reading: 'Still reading what waits for you.',
   unreadMessages: 'Messages could not be read. Trying again.',
   unreadTasks: 'Tasks could not be read. Trying again.',
   away: (n: number, mac: string) => `${n} more ${counted(n, 'waits', 'wait')} on ${mac}, which is offline.`,
