@@ -77,7 +77,7 @@ function mount(appSessionId: AppSessionId) {
 const cardOf = () => document.querySelector<HTMLElement>(`[data-sheet-question="${QUESTION.id}"]`)!;
 const contextOf = () => cardOf().querySelector<HTMLElement>('[data-sheet-markdown]')!;
 const cannotOf = (scope: HTMLElement, video: SheetVideo) => scope.querySelector(`[data-attached-file="${video.sha256}"] [data-attached-cannot]`)?.textContent;
-const shownAsName = (video: SheetVideo) => `${nameOf(video)}${SHEET_WORDS.files.cannotShow}${SHEET_WORDS.files.again}`;
+const shownAsName = (video: SheetVideo) => `${nameOf(video)}${SHEET_WORDS.files.cannotShow}`;
 const bodiesOfVideos = () => fake.invoked('sheet.body').filter((input) => VIDEO_HASHES.has((input as { of: { ref?: string } }).of.ref ?? ''));
 
 describe('the side sheet of a session on another machine whose recordings it cannot read (§I6 row 23)', () => {
@@ -128,7 +128,7 @@ describe('the side sheet of this Mac’s session, its service of the build befor
     await waitFor(() => expect(fake.invoked('sheet.file')).toEqual([{ session: EARLIER.session, video: video.sha256, offset: 0, length: ATTACHED_PAGE_BYTES }]));
     expect(fake.machines('sheet.file')).not.toContain(OTHER_MACHINE);
     await act(() => fake.fail('sheet.file', 'no such command', 'unknown_command'));
-    await waitFor(() => expect(cannotOf(contextOf(), video)).toBe(shownAsName(video)));
+    await waitFor(() => expect(cannotOf(contextOf(), video)).toBe(`${shownAsName(video)}${SHEET_WORDS.files.again}`));
     expect(contextOf().querySelector('video')).toBeNull();
     expect(fake.invoked('sheet.file'), 'and asked once').toHaveLength(1);
     expect(bodiesOfVideos()).toEqual([]);
