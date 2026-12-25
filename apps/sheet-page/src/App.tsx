@@ -17,6 +17,7 @@
 // (messages/store.ts; docs/doperpowers/specs/2026-12-24-messages-page-design.md), which reads only at `/messages`.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createApi } from './api';
+import { createAsksStore } from './asks';
 import { BAND_AFTER_MS, bandOf } from './availability';
 import { pageBoardHost } from './board/host';
 import { createBoardStore, wakesMawsOf } from './board/store';
@@ -56,6 +57,7 @@ const api = createApi({ proven: () => current.live?.proven() ?? null, leaving: (
 const chunks = createChunkGate({ proven: () => (current.live?.proven() ?? null) !== null, importer: (url) => import(/* @vite-ignore */ url) });
 installChunkGate(chunks);
 const store = createStore({ read: api.read, onMemory, baseline: (session) => readBaseline(session) });
+const asks = createAsksStore({ send: api.ask });
 const board = createBoardStore({ api });
 const messages = createMessagesStore({ api: api.inbox });
 // the board's host, one for the page's life, so a line it sent goes again as it was whatever the frame did meanwhile
@@ -113,6 +115,7 @@ export function App() {
   }, []);
   useEffect(() => {
     store.show(place.at === 'sheet' ? place.session : null);
+    asks.moved(); // another place: what was answered on the one before is gone from it
     board.show(place.at === 'board' ? { task: place.task } : null);
     messages.show(place.at === 'messages' ? { project: place.project } : null);
   }, [place]);
@@ -142,6 +145,7 @@ export function App() {
     if (key === storeFor.current) return;
     storeFor.current = key;
     store.reset();
+    asks.reset();
     board.reset();
     messages.reset();
   }, [pairing]);
@@ -154,6 +158,7 @@ export function App() {
       pairing: readPairing, // read as each socket opens: what is stored now
       ...pageLive({
         store,
+        asks,
         board,
         messages,
         chunks,
@@ -225,7 +230,7 @@ export function App() {
       navigate={navigate}
       unpair={unpair}
     >
-      {screen === 'frame' && <Workspace place={place} store={store} board={boarded} messages={messages} api={api} connection={connection.state} outline={outline} navigate={navigate} setBar={setBar} />}
+      {screen === 'frame' && <Workspace place={place} store={store} asks={asks} board={boarded} messages={messages} api={api} connection={connection.state} outline={outline} navigate={navigate} setBar={setBar} />}
     </Frame>
   );
 }

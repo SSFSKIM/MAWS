@@ -11,7 +11,9 @@
 // beside the sheet's: `paired` opens its generation, each `board` message is its to read, every end of the connection
 // ends the generation (P21), a return from `unavailable` starts the next, and a revocation lets go of it whole.
 import type { DoorState } from '@shared/ipc/schema/sheet';
+import type { OpenAsk } from '@shared/sheet/asks';
 import type { SheetSummary } from '@shared/sheet/model';
+import type { AsksStore } from './asks';
 import type { Connection, LiveDeps } from './live';
 import type { SheetStore } from './store';
 import type { BoardStore } from './board/store';
@@ -19,6 +21,7 @@ import type { MessagesStore } from './messages/store';
 
 export interface PageLiveDeps {
   store: SheetStore;
+  asks?: Pick<AsksStore, 'heard' | 'reset'>;
   board?: BoardStore;
   messages?: Pick<MessagesStore, 'opened' | 'ended' | 'reset'>;
   chunks: { opened(): void };
@@ -26,7 +29,7 @@ export interface PageLiveDeps {
   state(state: Connection): void; // the band, and the pairing screen at `unpaired`
 }
 
-export function pageLive({ store, board, messages, chunks, paired, state }: PageLiveDeps): Pick<LiveDeps, 'onPaired' | 'onReady' | 'onChanged' | 'onBoard' | 'onState' | 'onRevoked'> {
+export function pageLive({ store, asks, board, messages, chunks, paired, state }: PageLiveDeps): Pick<LiveDeps, 'onPaired' | 'onReady' | 'onChanged' | 'onAsks' | 'onBoard' | 'onState' | 'onRevoked'> {
   let was: Connection | null = null;
   return {
     onPaired: () => {
@@ -38,6 +41,7 @@ export function pageLive({ store, board, messages, chunks, paired, state }: Page
     },
     onReady: (sessions: SheetSummary[], door: DoorState) => store.ready(sessions, door),
     onChanged: (session: string, summary: SheetSummary | null) => store.changed(session, summary),
+    onAsks: (open: OpenAsk[]) => asks?.heard(open),
     onBoard: (stamp: string) => board?.board(stamp),
     onState: (next: Connection) => {
       if (next !== 'connected') {
@@ -53,6 +57,7 @@ export function pageLive({ store, board, messages, chunks, paired, state }: Page
     },
     onRevoked: () => {
       store.reset();
+      asks?.reset();
       board?.reset();
       messages?.reset();
     },

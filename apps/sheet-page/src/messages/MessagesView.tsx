@@ -2,8 +2,9 @@
 // unread counts, and beside them the one chosen, its messages newest first. Below 900 px one or the other, the bar holding
 // the way back, as the Task Board's list and card stand. An unread message is drawn whole; one read before the project was
 // opened is one line that opens.
-import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import type { MessagesProject, ToldMessage } from '@shared/messages/model';
+import type { OpenAsk } from '@shared/sheet/asks';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { ageOf, fullOf, whenOf } from '../../../../src/renderer/src/task-board/words';
@@ -28,8 +29,16 @@ function useNow(): number {
   return now;
 }
 
-export function MessagesView({ store, project, navigate }: { store: MessagesStore; project: string | null; navigate(place: Place): void }) {
-  const { projects, trouble, shown, closedApp } = useSyncExternalStore(store.subscribe, store.state);
+const NO_ASKS: readonly OpenAsk[] = [];
+
+/** `asks`: the open questions the sheet's page answers for a session whose sheet holds none of them. */
+export function MessagesView({ store, asks = NO_ASKS, project, navigate }: { store: MessagesStore; asks?: readonly OpenAsk[]; project: string | null; navigate(place: Place): void }) {
+  const { projects, trouble, shown: read, closedApp } = useSyncExternalStore(store.subscribe, store.state);
+  const shown = useMemo(() => {
+    if (read === null || read.messages === null || asks.length === 0) return read;
+    const answered = ({ open, session, text }: ToldMessage) => open === 'session' && asks.some((ask) => ask.session === session.id && text.includes(ask.questions[0]!.question));
+    return { ...read, messages: read.messages.map((message) => (answered(message) ? { ...message, open: 'sheet' as const } : message)) };
+  }, [read, asks]);
   const now = useNow();
   if (projects === null) return trouble === null ? null : <p className={NOTE}>{W[trouble]}</p>;
   if (projects.length === 0)

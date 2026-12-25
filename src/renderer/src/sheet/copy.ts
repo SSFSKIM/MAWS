@@ -34,6 +34,21 @@ export const SHEET_WORDS = {
     unreadOne: 'This question could not be read.',
     again: 'Try again', // beside either
   },
+  // A question asked with the tool before the sheet (docs/doperpowers/specs/2026-12-25-other-questions-design.md)
+  ask: {
+    mark: 'Not a sheet question', // the owner: "we can mark those from previous ask tool that they're not sheet tool"
+    waits: 'The session is waiting for this answer.',
+    subagent: 'from a subagent',
+    send: 'Send answer',
+    answerName: (header: string) => `Your answer to ${header}`,
+    skipped: 'Left unanswered', // one of several, in an answer that was sent
+    sent: 'Sent to the session.',
+    gone: 'This question is no longer waiting in its session.',
+    goneAnswer: 'Your answer was not sent.',
+    unsure: 'The session has not confirmed this answer. If the question stays here, send it again.',
+    closedUnsure: 'The question closed, but it is not known whether the session took your answer.',
+    back: 'The session did not take this answer. Send it again.',
+  },
   answerName: (id: string) => `Your answer to ${id}`, // the text field's accessible name
   recommended: 'Recommended',
   dismiss: 'Dismiss',

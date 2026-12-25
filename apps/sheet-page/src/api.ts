@@ -19,6 +19,7 @@
 // image that one captured, asked under the question that names it.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetClosedLineSchema, SheetClosedQuestionSchema, type SheetClosedLine, type SheetClosedQuestion } from '@shared/sheet/closed';
+import { AskAnsweredSchema, type AskAnswered, type AskGiven } from '@shared/sheet/asks';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import * as z from 'zod';
 import { MessageFileSchema, MessagesOverviewSchema, MessagesPageSchema, type MessageFile, type MessagesOverview, type MessagesPage, type MessagesRead } from '@shared/messages/model';
@@ -91,6 +92,11 @@ export interface Api extends FrameApi {
   previousBytes(session: string, id: string, ref: string, signal: AbortSignal): Promise<BytesAnswer>; // the same image, whole, as `bodyBytes` has one
 }
 
+// An answer to a question asked with the tool before the sheet, or its dismissal; one with no answer in time is `unsure`
+export interface AskApi {
+  ask(given: AskGiven): Promise<AskAnswered>;
+}
+
 // The Task Board's requests, made by the same createApi
 export interface BoardApi extends FrameApi {
   board(): Promise<BoardAnswer>; // the open tasks
@@ -137,7 +143,7 @@ export interface ApiDeps {
 
 const REFUSED_CODE = new Set(['expired', 'none']);
 
-export function createApi(deps: ApiDeps): Api & BoardApi & { inbox: MessagesApi } {
+export function createApi(deps: ApiDeps): Api & BoardApi & AskApi & { inbox: MessagesApi } {
   const send = (url: string, init: RequestInit) => (deps.fetch ?? fetch)(url, { ...init, credentials: 'omit', cache: 'no-store' });
   const read = async (response: Response): Promise<Record<string, unknown>> => {
     try {
@@ -292,6 +298,18 @@ export function createApi(deps: ApiDeps): Api & BoardApi & { inbox: MessagesApi 
       if (response.status !== 200) return failed(SEND.noAnswer);
       const result = SheetPutResultSchema.safeParse(await read(response));
       return result.success ? result.data : failed(SEND.noAnswer);
+    },
+
+    async ask(given) {
+      try {
+        const response = await authorized('/api/asks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(given), signal: AbortSignal.timeout(PUT_WAIT_MS) });
+        if (response === 'unproven') return { ok: false, why: 'refused', message: SEND.notConnected };
+        if (response.status === 503) return { ok: false, why: 'refused', message: SEND.servicesDown };
+        const answered = AskAnsweredSchema.safeParse(response.status === 200 ? await read(response) : null);
+        return answered.success ? answered.data : { ok: false, why: 'unsure' };
+      } catch {
+        return { ok: false, why: 'unsure' }; // it left, and no answer came
+      }
     },
 
     body: (session, of) => bodyAt(`${sheetPath(session)}/body?${bodyQuery(of)}`),

@@ -22,6 +22,7 @@
 // seconds until one comes. The Task Board's one message (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md
 // §9), `board`, tells the tab to read the board, and is handed on, in this open step only, to a page that reads it.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
+import { OpenAskSchema, type OpenAsk } from '@shared/sheet/asks';
 import { SheetSummarySchema, type SheetSummary } from '@shared/sheet/model';
 import type { StoredPairing } from './credential';
 import { freshNonce, macOf, macsEqual, proofKeyOf } from './proof';
@@ -51,6 +52,7 @@ export const RETRY_MS = [1_000, 2_000, 5_000, 10_000] as const; // then every 10
 export const ASK_MS = [5_000, 10_000] as const; // after `unavailable`: then every 10 s
 const SummariesSchema = SheetSummarySchema.array();
 const SummarySchema = SheetSummarySchema.nullable();
+const AsksSchema = OpenAskSchema.array();
 const OPEN = 1;
 const REFUSED = new Set([4401, 4403]); // not known, refused or late; unpaired while connected
 
@@ -61,6 +63,7 @@ export interface LiveDeps {
   onPaired(): void;
   onReady?(sessions: SheetSummary[], door: DoorState): void; // a snapshot
   onChanged?(session: string, summary: SheetSummary | null): void; // one change, after a snapshot
+  onAsks?(asks: OpenAsk[]): void; // the open questions asked with the tool before the sheet, whole: with each snapshot, and as they change
   onBoard?(stamp: string): void; // the board's store moved, or the board is on: the tab reads it (§9)
   onState(state: Connection): void;
   // the server this socket proved refused or unpaired the browser (4401 or 4403 after the proof matched): an authenticated
@@ -79,6 +82,10 @@ export function connect(deps: LiveDeps): Live {
   let asking: ReturnType<typeof setTimeout> | null = null; // the next ask for a snapshot, while unavailable
   let closed = false;
 
+  const heardAsks = (given: unknown) => {
+    const asks = AsksSchema.safeParse(given);
+    if (asks.success) deps.onAsks?.(asks.data);
+  };
   const become = (next: Connection) => {
     if (state === next) return;
     state = next;
@@ -136,9 +143,12 @@ export function connect(deps: LiveDeps): Live {
         asking = null;
         become('connected');
         deps.onReady?.(sessions.data, door.data);
+        heardAsks(message.asks);
       } else if (message.t === 'changed') {
         const summary = SummarySchema.safeParse(message.summary);
         if (typeof message.session === 'string' && summary.success) deps.onChanged?.(message.session, summary.data);
+      } else if (message.t === 'asks') {
+        heardAsks(message.asks);
       } else if (message.t === 'board') {
         if (typeof message.stamp === 'string') deps.onBoard?.(message.stamp);
       } else if (message.t === 'unavailable') {

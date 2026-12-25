@@ -1,0 +1,60 @@
+// The questions asked with the tool before the sheet, as the local page lists and answers them
+// (docs/doperpowers/specs/2026-12-25-other-questions-design.md).
+import { describe, expect, it } from 'vitest';
+import type { RequestAnswer } from '@shared/engine/answers';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { LaneAAnswerOutput, LaneARaised } from '@shared/ipc/schema/lane-a';
+import { laneAEntryOf } from '@shared/lane-a/attention-entry';
+import { createAsks } from './asks';
+
+const APP = 'app-1' as AppSessionId;
+const ENGINE = 'e5b1c0de-0000-4000-8000-000000000001';
+const question = (text: string, multiSelect = false) => ({ question: text, header: text, options: [{ label: 'Red' }, { label: 'Blue' }], multiSelect });
+const raised = (request: string, questions: unknown[], more: Partial<LaneARaised> = {}): LaneARaised => ({ request, session: ENGINE, tool: 'mcp__sminos__AskUserQuestion', input: { questions }, async: true, ...more });
+
+function started(said: LaneAAnswerOutput = { outcome: 'delivered' }) {
+  const given: { request: string; answer: RequestAnswer }[] = [];
+  const asks = createAsks({ title: () => 'Timetable', answer: async (_app, request, answer) => (given.push({ request, answer }), said) });
+  const at = (raise: LaneARaised, minute: number) => laneAEntryOf(APP, raise, `2026-12-25T10:0${minute}:00.000Z`);
+  asks.set(APP, [
+    at(raised('r2', [question('Colour?'), question('Shades?', true), question('Name?')]), 2),
+    at(raised('r1', [question('Ship it?')], { async: undefined, tool: 'AskUserQuestion' }), 1),
+    at({ request: 'r0', session: ENGINE, tool: 'Bash', input: { command: 'ls' } }, 0),
+  ]);
+  return { asks, given };
+}
+const idOf = (request: string) => `lane-a:${ENGINE}:${request}`;
+
+describe('the questions asked with the tool before the sheet', () => {
+  it('lists questions alone, oldest first, and says which one its session waits on', () => {
+    const { asks } = started();
+    expect(asks.list().map(({ id, session, title, waits, questions }) => [id, session, title, waits, questions.length])).toEqual([
+      [idOf('r1'), ENGINE, 'Timetable', true, 1],
+      [idOf('r2'), ENGINE, 'Timetable', false, 3],
+    ]);
+    asks.set(APP, []);
+    expect(asks.list()).toEqual([]);
+  });
+
+  it('answers the questions that were answered, by their own words, and leaves the rest out', async () => {
+    const { asks, given } = started();
+    expect(await asks.answer({ id: idOf('r2'), answers: ['Red', null, 'Fern'] })).toEqual({ ok: true });
+    expect(given).toEqual([{ request: 'r2', answer: { kind: 'question', answers: { 'Colour?': 'Red', 'Name?': 'Fern' } } }]);
+  });
+
+  it('dismisses one its session goes on without, never one it waits on', async () => {
+    const { asks, given } = started();
+    expect(await asks.answer({ id: idOf('r2'), dismiss: true })).toEqual({ ok: true });
+    expect(given).toEqual([{ request: 'r2', answer: { kind: 'permission', decision: 'deny' } }]);
+    expect(await asks.answer({ id: idOf('r1'), dismiss: true })).toMatchObject({ ok: false, why: 'refused' });
+    expect(given).toHaveLength(1);
+  });
+
+  it('says what became of an answer that did not land', async () => {
+    const answer = { id: idOf('r1'), answers: ['Red'] };
+    expect(await started().asks.answer({ ...answer, id: idOf('gone') })).toEqual({ ok: false, why: 'gone' });
+    expect(await started({ outcome: 'not_pending', settled: null, message: 'already answered' }).asks.answer(answer)).toEqual({ ok: false, why: 'gone' });
+    expect(await started({ outcome: 'not_pending', settled: null, terminalOnly: true, message: 'answer it there' }).asks.answer(answer)).toEqual({ ok: false, why: 'refused', message: 'answer it there' });
+    expect(await started({ outcome: 'unknown', why: 'timeout' }).asks.answer(answer)).toEqual({ ok: false, why: 'unsure' });
+  });
+});

@@ -37,7 +37,7 @@
 // link never confirmed is offered again here as one press of the same lines, where the copy holds what they answer, and
 // a Take back of that press also withdraws each line tried over the link. Once the sheet is the link's again, what still
 // stands at the hub is drawn on its card (`carried`), with Send again over the link under the same keys.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import { sheetTakes, type SheetShown } from '@shared/sheet/store-host';
 import type { SheetTooLarge } from '@shared/sheet/view';
@@ -71,6 +71,7 @@ interface SheetProps {
   elsewhere?: ReadonlySet<string>; // H8: the questions the Mac's other road lists, whose drafts are kept though this model does not
   aged?: boolean; // H8: false where what is around a sheet says itself how old its Mac's copy is, and the sheet does not; absent: it does
   inView?: boolean; // C9's E11: false while the surface stays mounted unseen, which unmounts each running preview; absent: in view
+  lead?: ReactNode; // what stands above the sheet's own cards, in their column: the session's questions no sheet holds
 }
 
 /** A sheet a door answers: as every mount of before H7. */
@@ -105,7 +106,7 @@ const NONE_SETTLING: ReadonlyMap<string, 'applied' | 'other'> = new Map();
 const S = SHEET_WORDS.store;
 
 export function SessionSheet(props: SessionSheetProps) {
-  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere, aged = true } = props;
+  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere, aged = true, lead = null } = props;
   const stored = isStoreSheet(props) ? props : null;
   const machine = stored?.machine;
   const presses = stored?.presses ?? NO_PRESSES;
@@ -333,7 +334,8 @@ export function SessionSheet(props: SessionSheetProps) {
     <>
       {behind !== null && <CopyAge text={behind.text} exact={behind.exact} className={compact ? 'pb-1.5' : 'px-3 pt-3'} />}
       {!pinned && notices}
-      {nothing ? (
+      {lead}
+      {nothing && lead !== null ? null : nothing ? (
         <p className={`m-0 text-center text-fg-muted ${compact ? 'py-2' : `flex min-h-42 items-center justify-center p-6 ${previous ? '' : 'flex-1'}`}`}>{SHEET_WORDS.empty}</p>
       ) : (
         <div className={`flex min-w-0 flex-col ${compact ? '' : 'gap-2 p-3'}`}>
