@@ -60,7 +60,7 @@ export function createAsksStore({ send: ask }: { send(given: AskGiven): Promise<
       const was = shown(id);
       if (was === undefined) return;
       const reached = answered.ok || answered.why === 'unsure';
-      const each: ShownAsk = reached ? { ...was, tried: { draft: sent.draft, ends: answered.ok ? done : { is: 'closed-unsure' } } } : was;
+      const each: ShownAsk = reached ? { ...was, tried: { draft: sent.draft, ends: answered.ok ? done : { is: 'closed-unsure' as const } } } : was;
       const standing: AskStanding = answered.ok ? done : answered.why === 'refused' ? { is: 'refused', why: answered.message } : { is: answered.why };
       const next = !listed.has(id) || standing.is === 'gone' ? gone({ ...each, standing }) : { ...each, standing };
       set(state.flatMap((entry) => (entry.ask.id !== id ? [entry] : next === null ? [] : [next])));

@@ -29,7 +29,7 @@ const idOf = (request: string) => `lane-a:${ENGINE}:${request}`;
 describe('the questions asked with the tool before the sheet', () => {
   it('lists questions alone, oldest first, and says which one its session waits on', async () => {
     const { asks } = await started();
-    expect(asks.list().map(({ id, session, title, waits, questions }) => [id, session, title, waits, questions.length])).toEqual([
+    expect(asks.list()!.map(({ id, session, title, waits, questions }) => [id, session, title, waits, questions.length])).toEqual([
       [idOf('r1'), ENGINE, 'Timetable', true, 1],
       [idOf('r2'), ENGINE, 'Timetable', false, 3],
     ]);
