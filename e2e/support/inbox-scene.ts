@@ -11,6 +11,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, 
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
+import { FULL_CAPABILITIES, startFakeBridge, type FakeBridge } from '../../test/support/fake-bridge';
 import { FAKE_SMINOS, SHEET_FIXTURES, fixtureSession } from '../../test/support/sheet-records';
 import { installedStandIn } from '../../test/support/task-board-records';
 import { addProjects, seedAttentionProfile, type AttentionProfile, type SeedSession, type Standing } from './attention-profile';
@@ -26,12 +27,13 @@ const s = (project: string, title: string, standing: Standing, ago: number): See
 export const ASKS = 'first-view';
 export const ASKS_TWO = 'orchard-harvest-planner-for-the-long-winter-and-everything-after-it';
 export const STOPPED = 'deploy-check';
+export const ASKS_OLD = 'tide-table'; // asks with the tool before the sheet, over its terminal's bridge
 export const TIMES = 'Before: 19 minutes'; // in the file faster-export's message links
 const SESSIONS: SeedSession[] = [
   s('atlas', ASKS, 'open', 2 * HOUR), s('atlas', 'map-tiles', 'answered', 12 * MIN), s('atlas', 'faster-export', 'answered', 41 * MIN),
   s('atlas', 'coast-path', 'open', 3 * HOUR), s('atlas', 'field-check', 'open', 26 * HOUR), s('atlas', 'new-disk', 'open', 3 * HOUR),
   s('orchard', ASKS_TWO, 'open', 5 * HOUR), s('orchard', 'new-layout', 'answered', 90 * MIN),
-  s('harbour', STOPPED, 'asks', 58 * MIN), s('harbour', '지도 타일 캐시 만료 시간 비교', 'answered', 4 * HOUR),
+  s('harbour', STOPPED, 'asks', 58 * MIN), s('harbour', ASKS_OLD, 'runs', 6 * MIN), s('harbour', '지도 타일 캐시 만료 시간 비교', 'answered', 4 * HOUR),
   s('relay', 'release-notes', 'open', 26 * HOUR), s('journal', 'offline-bookmarks', 'open', 4 * DAY),
   s('', 'Name ideas for the boat', 'answered', 3 * HOUR),
 ];
@@ -71,6 +73,7 @@ export interface InboxScene {
   open(maws: MawsLaunch): Promise<void>;
   engine(title: string): string;
   answers(title: string): Record<string, unknown>[]; // the lines the door appended to a session's sheet
+  decided(): unknown[]; // the answers the older tool's bridge was handed
   closed(): string[]; // the acts the board's door was handed, `act task`
   stop(): void;
 }
@@ -86,12 +89,14 @@ export function inboxScene(): InboxScene {
   writeFileSync(boardCli, `#!/bin/sh\nif [ "$1" = sheet ]; then exec '${process.execPath}' '${FAKE_SMINOS}' "$@"; fi\nexec '${standIn}' "$@"\n`);
   chmodSync(boardCli, 0o755);
   let profile: AttentionProfile | undefined;
+  let bridge: FakeBridge | undefined;
   const engine = (title: string) => profile!.ids.get(title)!;
   const times = () => join(profile!.directories.find((directory) => directory.endsWith('/atlas'))!, 'times.txt');
   const lines = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as Record<string, unknown>) : []);
   return {
     engine,
     answers: (title) => lines(join(sminos, 'sheet', engine(title), 'inbox.jsonl')),
+    decided: () => bridge?.decisions ?? [],
     closed: () => lines(join(board, 'heard.jsonl')).filter(({ argv }) => (argv as string[]).join(' ') === 'task act').flatMap(({ stdin }) => String(stdin).split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as { act: string; task: string })).map(({ act, task: id }) => `${act} ${id}`),
     env: {
       HOME: home, PATH, MAWS_MACHINE_NAME: 'workbench', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_FOREGROUND: '0',
@@ -113,8 +118,12 @@ export function inboxScene(): InboxScene {
         task(1, 'Look at the new water color on your phone', 'Open the sheet “Harbour” on your phone.\n\nDone when you have said whether the water is too dark.', engine('field-check'), DAY, { class: 'blocking', project: 'p-atlas' }),
         task(2, 'Approve the map server’s new disk', 'The order waits in the shop. Done when it is approved.', engine('new-disk'), 3 * HOUR, { project: 'p-atlas' }),
         task(3, 'Renew the certificate the harbour’s timetable is signed with, before it stops being read on the boards at the two far piers', 'It expires on Friday.', engine(STOPPED), 50 * MIN, { project: 'p-harbour' }),
+        task(4, 'Say which of the two ladders stays in the south shed', 'Both are in the way of the crates.', engine(ASKS_TWO), 6 * DAY, { project: 'p-orchard' }),
+        task(5, 'Read the first paragraph of the release notes', 'Done when it says what you would say.', engine('release-notes'), 9 * DAY, { project: 'p-relay' }),
+        task(6, 'Pick the picture for the top of the release page', 'Three are attached to the pull request.', engine('release-notes'), 12 * DAY, { project: 'p-relay' }),
+        task(7, 'Order more labels for the crates', 'Forty are left.', engine(ASKS_TWO), 13 * DAY, { project: 'p-orchard' }),
       ];
-      writeFileSync(join(sminos, 'tasks', 'state.json'), JSON.stringify({ v: 1, version: 1, nextId: 4, seq: 3, successors: {}, applied: {}, tasks: Object.fromEntries(tasks.map((one) => [one.id, one])) }));
+      writeFileSync(join(sminos, 'tasks', 'state.json'), JSON.stringify({ v: 1, version: 1, nextId: 8, seq: 7, successors: {}, applied: {}, tasks: Object.fromEntries(tasks.map((one) => [one.id, one])) }));
       writeFileSync(join(board, 'targets.json'), JSON.stringify(Object.fromEntries(tasks.map((one) => [one.askers[0]!.session, { state: 'running', alias: SESSIONS.find(({ title }) => engine(title) === one.askers[0]!.session)!.title, project_name: String(one.project).slice(2) }]))));
     },
     async open(maws) {
@@ -130,11 +139,25 @@ export function inboxScene(): InboxScene {
       });
       db.close();
       await expect.poll(async () => value(await invoke(page, 'messages.overview', undefined)).projects.reduce((n, { unread }) => n + unread, 0), { timeout: 40_000 }).toBe(5);
+      const capabilities = { ...FULL_CAPABILITIES, controls: { ...FULL_CAPABILITIES.controls, 'decide.dismiss': { available: true } } };
+      const asking = (bridge = await startFakeBridge({ home: sminos, session: engine(ASKS_OLD), capabilities }));
+      asking.answer('decision', () => {
+        setTimeout(() => asking.settle('toolu_tides', 'web', 'answered'), 50); // the session takes it and says so a moment later
+        return { status: 200, body: { accepted: true } };
+      });
+      asking.raise({
+        request: 'toolu_tides', tool: 'mcp__sminos__AskUserQuestion', async: true,
+        input: { questions: [
+          { question: 'Which piers should the tide table cover?', header: 'Piers', multiSelect: true, options: [{ label: 'The two far piers', description: 'The ones the timetable already names' }, { label: 'The fish pier', description: 'Only in summer' }] },
+          { question: 'What should the table say on a day with no low tide?', header: 'No low tide', multiSelect: false, options: [{ label: 'Leave the row empty' }, { label: 'Name the next one' }] },
+        ] },
+      });
       expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
       await expect(rowOf(page).locator('[data-inbox-unread]')).toHaveText('5', { timeout: 40_000 });
-      await expect(rowOf(page).locator('[data-inbox-waiting]')).toHaveText('7', { timeout: 40_000 });
+      await expect(rowOf(page).locator('[data-inbox-waiting]')).toHaveText('13', { timeout: 40_000 });
     },
     stop() {
+      void bridge?.close();
       profile?.stop();
       rmSync(root, { recursive: true, force: true });
     },

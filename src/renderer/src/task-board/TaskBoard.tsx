@@ -119,6 +119,8 @@ const isStore = (host: TaskBoardHost | StoreBoardHost): host is StoreBoardHost =
 // One machine's board as the board works with it: a mount of one board is one part with no machine
 type Part = Omit<BoardPart, 'machine' | 'trouble' | 'closedTrouble' | 'unread'> & { machine: StoreMachine | null; trouble: 'unavailable' | 'failed' | null; closedTrouble: 'unavailable' | 'failed' | null; unread: number };
 
+const holdsAny = ({ board, closed, stubs }: Part): boolean => (board?.ok === true && board.board.tasks.length > 0) || (closed?.ok === true && closed.board.tasks.length > 0) || stubs.length > 0;
+
 // The board's own width, measured where it lays out; wide until measured
 function useWide(from: number): [RefObject<HTMLDivElement | null>, boolean] {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -626,7 +628,8 @@ export function TaskBoard(props: TaskBoardProps) {
       {(wide || chosen === null) && <div className={wide ? 'flex min-h-0 w-[340px] flex-none flex-col border-r border-border' : 'flex min-h-0 min-w-0 flex-1 flex-col'}>{list}</div>}
       {(wide || chosen !== null) && (
         <div className={wide ? 'flex min-h-0 min-w-0 flex-1 justify-center overflow-y-auto px-6 pt-4 pb-6' : 'min-h-0 min-w-0 flex-1 overflow-y-auto p-3'}>
-          <div className={wide ? 'w-full max-w-[640px] self-start' : 'min-w-0'}>{cardView()}</div>
+          {chosen === null && parts.some(holdsAny) && <p className="m-auto text-fg-muted">{W.choose}</p>}
+          <div className={chosen === null ? 'hidden' : wide ? 'w-full max-w-[640px] self-start' : 'min-w-0'}>{cardView()}</div>
         </div>
       )}
     </div>

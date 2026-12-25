@@ -5,6 +5,8 @@
 // Filing has one answer. A session's project is the app's (its record's checkout, or its listing's); a message and a task
 // name sminos's, which is looked up among the same projects. What no project here answers for goes by the session that said
 // or asked it, and with none known, by sminos's own id where that has a name, else under "No project".
+import type { AttentionItem } from '@shared/graph/attention';
+import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import { inChatFolder } from '@shared/machine/chat-folder';
@@ -26,25 +28,31 @@ interface Item {
   id: string;
   project: InboxProject;
   since: number; // when it began to wait
-  holds: boolean; // a session goes no further, or waits for an answer, until it is settled
-  count: number; // what it counts for: a sheet, its questions; anything else, one
+  count: number; // what it counts for: a sheet or another question asked, its questions; anything else, one
   mac: OnMac;
 }
 /** The questions that wait on one session's sheet, answered together as the sheet sends them. */
 export interface QuestionsItem extends Item { kind: 'questions'; session: AppSessionId | null; sheet: string; title: string; asks: string }
 /** A session stopped at something only it can settle. */
 export interface StoppedItem extends Item { kind: 'stopped'; session: AppSessionId; title: string; request: string | null; says: string; heading: string; char: string; tone: AttentionTone; more: number }
+/** A question a session asked by another way than its sheet, over its terminal's bridge or in a session the app runs: one
+ * call, answered together. `asks`: null until it is read, and where it is none that can be answered here; the card is then
+ * the line of a stopped session. */
+export interface AskItem extends Omit<StoppedItem, 'kind'> { kind: 'ask'; asked: AttentionItem; asks: QuestionsAsked | null }
+export type QuestionsAsked = Extract<SessionEvent, { kind: 'question.requested' }>;
 /** `session`: the one that asked, where the app has it. */
 export interface TaskItem extends Item { kind: 'task'; session: AppSessionId | null; task: BoardTask | null; stub: BoardStub | null; key: string; title: string; asker: string | null; blocking: boolean }
-export type WaitingItem = QuestionsItem | StoppedItem | TaskItem;
+export type WaitingItem = QuestionsItem | StoppedItem | AskItem | TaskItem;
 
 /** The list's kinds. A session stopped at a request asks the person something, so it stands with the questions. */
 export type Kind = 'all' | 'messages' | 'questions' | 'tasks';
 export const KINDS: readonly Kind[] = ['all', 'messages', 'questions', 'tasks'];
 export const kindOf = (item: WaitingItem): Exclude<Kind, 'all' | 'messages'> => (item.kind === 'task' ? 'tasks' : 'questions');
 
-/** What holds a session up first, then the rest, each the longest wait first. */
-export const byWait = (a: WaitingItem, b: WaitingItem): number => Number(b.holds) - Number(a.holds) || a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const holdsNothing = (item: WaitingItem): boolean => item.kind === 'task' && !item.blocking;
+const rank = (item: WaitingItem): number => (item.kind !== 'task' ? 1 : item.blocking ? 0 : 2);
+/** The tasks a session is stopped by, then the questions and the stopped sessions, each the longest wait first; then the tasks that hold nothing up, the newest first. */
+export const byWait = (a: WaitingItem, b: WaitingItem): number => rank(a) - rank(b) || (holdsNothing(a) ? b.since - a.since : a.since - b.since) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export const countOf = (items: readonly WaitingItem[]): number => items.reduce((n, item) => n + item.count, 0);
 
@@ -149,4 +157,19 @@ export function stand(before: readonly Standing[], now: readonly WaitingItem[], 
     list.splice(at === -1 ? list.length : at, 0, { item, settled: false });
   }
   return list;
+}
+
+const FIRST = 3;
+/**
+ * How many of a list are drawn, the rest standing behind one line: of the tasks that hold nothing up, the first three and
+ * every one already `drawn`, so that one which comes puts none out of sight. Never one alone behind the line.
+ */
+export function foldAt(list: readonly Standing[], drawn: ReadonlySet<string>): number {
+  let tasks = 0;
+  let at = 0;
+  list.forEach(({ item }, i) => {
+    if (!holdsNothing(item) || drawn.has(item.id) || tasks < FIRST) at = i + 1;
+    if (holdsNothing(item)) tasks += 1;
+  });
+  return list.length - at < 2 ? list.length : at;
 }

@@ -7,7 +7,8 @@
 //   record of, from its sheet's summary.
 // - The board's open tasks, this Mac's and the other Macs' as their copies have them, less those put off to a later day and
 //   those a press under way already closed.
-// - The sessions the sidebar has as blocked, by whatever holds them that is neither of the two: one the person put away
+// - The sessions the sidebar has as blocked, by whatever holds them that is neither of the two, a question asked by
+//   another way than the sheet an item of its own, read here once for its questions: one the person put away
 //   with what it waited for is not among them until it comes back, as in the sidebar.
 import { create } from 'zustand';
 import { isBoardItem } from '@shared/attention/board-item';
@@ -46,7 +47,7 @@ export interface InboxWaiting { items: readonly WaitingItem[]; away: readonly Aw
 
 export interface Sources {
   local: MachineRef;
-  attention: Pick<AttentionState, 'bySession' | 'greyed' | 'answerable'>;
+  attention: Pick<AttentionState, 'bySession' | 'greyed' | 'answerable' | 'requests'>;
   sessions: SessionsState;
   board: Pick<TaskBoardState, 'state' | 'open'>;
   others: Pick<OtherMacs, 'macs'>;
@@ -75,6 +76,13 @@ export function onlyInSession(items: readonly AttentionItem[], isListed: (item: 
   }
   return askedOnce(own.filter((item) => !apart.has(item.id))).sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
 }
+
+// A question that came to the app as a request, which its card can answer once it is read (`attention.request`)
+const isQuestion = (item: AttentionItem): boolean => (item.kind === 'question' || item.kind === 'async_input') && item.request.requestId !== null;
+const requestOf = (item: AttentionItem): Pick<StoppedItem, 'since' | 'request' | 'says' | 'heading' | 'char' | 'tone'> => {
+  const { text, char, tone } = headingOf(item);
+  return { since: ms(item.createdAt), request: item.id, says: item.summary, heading: text, char, tone };
+};
 
 /** A session's project, as the sidebar files it. */
 function projectOfSession(id: AppSessionId, sessions: SessionsState, local: MachineRef): InboxProject {
@@ -122,12 +130,12 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     }
     for (const [session, asked] of bySheet) {
       const first = asked.reduce((a, b) => (ms(b.createdAt) < ms(a.createdAt) ? b : a));
-      items.push({ kind: 'questions', id: `sheet:${sheetKey(refOf(id), session, local)}`, project: projectOf(id), since: ms(first.createdAt), holds: true, count: asked.length, mac: onMac(refOf(id)), session: id, sheet: sheetKey(refOf(id), session, local), title: titleOf(id), asks: first.summary });
+      items.push({ kind: 'questions', id: `sheet:${sheetKey(refOf(id), session, local)}`, project: projectOf(id), since: ms(first.createdAt), count: asked.length, mac: onMac(refOf(id)), session: id, sheet: sheetKey(refOf(id), session, local), title: titleOf(id), asks: first.summary });
     }
   }
   for (const summary of sheets.summaries.values()) {
     if (summary.appSessionId !== null || summary.open === 0 || summary.movedTo !== undefined) continue;
-    items.push({ kind: 'questions', id: `sheet:${summary.session}`, project: filer.ofRow(null), since: ms(summary.oldestAskedAt ?? ''), holds: true, count: summary.open, mac: null, session: null, sheet: summary.session, title: summary.title ?? INBOX.session, asks: '' });
+    items.push({ kind: 'questions', id: `sheet:${summary.session}`, project: filer.ofRow(null), since: ms(summary.oldestAskedAt ?? ''), count: summary.open, mac: null, session: null, sheet: summary.session, title: summary.title ?? INBOX.session, asks: '' });
   }
 
   // ---- the tasks
@@ -141,7 +149,7 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     for (const task of tasks) {
       if (boardCounts([task], closing).open === 0) continue;
       const key = taskKey(ref === local ? null : ref, task.id);
-      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(task, ref), since: ms(task.createdAt), holds: task.class === 'blocking', count: 1, mac: onMac(ref), task, stub: null, key, title: task.title, ...askerOf(task, ref), blocking: task.class === 'blocking' });
+      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(task, ref), since: ms(task.createdAt), count: 1, mac: onMac(ref), task, stub: null, key, title: task.title, ...askerOf(task, ref), blocking: task.class === 'blocking' });
     }
   };
   if (boardOnOf(board)) addTasks(board.open, local, new Set());
@@ -155,7 +163,7 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     for (const stub of mac.read.stubs) {
       if (!stub.blocking && stub.state !== 'open') continue;
       const key = taskKey(ref, stub.id);
-      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(null, ref), since: 0, holds: stub.blocking, count: 1, mac: { ref, name: mac.name }, session: null, task: null, stub, key, title: stub.title, asker: null, blocking: stub.blocking });
+      items.push({ kind: 'task', id: `task:${key}`, project: ofTask(null, ref), since: 0, count: 1, mac: { ref, name: mac.name }, session: null, task: null, stub, key, title: stub.title, asker: null, blocking: stub.blocking });
     }
   }
 
@@ -175,13 +183,16 @@ export function waitingFrom({ local, attention, sessions, board, others, sheets,
     }
     const answerable = asks.filter((item) => !isGreyed(attention, item));
     if (answerable.length < asks.length) away.set(ref, (away.get(ref) ?? 0) + asks.length - answerable.length);
-    if (answerable.length === 0) continue;
-    const [shown] = answerable;
-    const heading = headingOf(shown!);
-    items.push({ ...stopOf(id), since: ms(shown!.createdAt), request: shown!.id, says: shown!.summary, heading: heading.text, char: heading.char, tone: heading.tone, more: answerable.length - 1 });
+    for (const asked of answerable.filter(isQuestion)) {
+      const read = attention.requests.get(asked.id) ?? null;
+      const questions = read?.kind === 'question.requested' && read.questions.length > 0 ? read : null;
+      items.push({ ...stopOf(id), ...requestOf(asked), kind: 'ask', id: `ask:${asked.id}`, count: questions?.questions.length ?? 1, more: 0, asked, asks: questions });
+    }
+    const others = answerable.filter((item) => !isQuestion(item));
+    if (others[0] !== undefined) items.push({ ...stopOf(id), ...requestOf(others[0]), more: others.length - 1 });
   }
-  function stopOf(id: AppSessionId): Pick<StoppedItem, 'kind' | 'id' | 'project' | 'holds' | 'count' | 'mac' | 'session' | 'title'> {
-    return { kind: 'stopped', id: `stopped:${id}`, project: projectOf(id), holds: true, count: 1, mac: onMac(refOf(id)), session: id, title: titleOf(id) };
+  function stopOf(id: AppSessionId): Pick<StoppedItem, 'kind' | 'id' | 'project' | 'count' | 'mac' | 'session' | 'title'> {
+    return { kind: 'stopped', id: `stopped:${id}`, project: projectOf(id), count: 1, mac: onMac(refOf(id)), session: id, title: titleOf(id) };
   }
 
   return { items: items.sort(byWait), away: [...away].map(([ref, n]) => ({ mac: machineName(machines, ref, local), n })), filer, ofTask };
@@ -211,12 +222,13 @@ export function connectInboxWaiting(local: MachineRef = ipc.localMachine): () =>
     const [attention, sessions, board, others, sheets, places, { machines }] = [useAttention.getState(), useSessions.getState(), useTaskBoard.getState(), useOtherMacs.getState(), useSheets.getState(), placesStore.getState(), useMachines.getState()] as const;
     const about = [...known].flatMap((id) => [sessions.records.get(id)?.title, sessions.records.get(id)?.projectId, sessions.records.get(id)?.archived, sessions.listed.get(id)]);
     const blocked = [...places.of.values()].flatMap(({ id, inAttention, placed }) => (inAttention && placed.place === 'attention' && placed.why === 'blocked' ? [id, placed.since] : [])); // the map is a new one with each transcript's growth
-    const now = [...blocked, attention.bySession, attention.greyed, attention.answerable, ...filedBy(sessions), board.state, board.open, others.macs, sheets.summaries, machines, ...about];
+    const now = [...blocked, attention.bySession, attention.greyed, attention.answerable, attention.requests, ...filedBy(sessions), board.state, board.open, others.macs, sheets.summaries, machines, ...about];
     if (now.length === inputs.length && now.every((value, i) => value === inputs[i])) return;
     inputs = now;
     const held = useInboxWaiting.getState();
     const next = waitingFrom({ local, attention, sessions, board, others, sheets, places, machines, waitsOf: (id) => inputOf(id)?.waits ?? [] });
     known = new Set(next.items.flatMap((item) => (item.session === null ? [] : [item.session])));
+    for (const item of next.items) if (item.kind === 'ask' && !attention.requests.has(item.asked.id)) void useAttention.getState().loadRequest(ipc, item.asked);
     const before = new Map(held.items.map((item) => [item.id, item]));
     const items = next.items.map((item) => (sameValue(before.get(item.id), item) ? before.get(item.id)! : item));
     const same = items.length === held.items.length && items.every((item, i) => item === held.items[i]);

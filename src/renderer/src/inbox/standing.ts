@@ -1,10 +1,14 @@
 // The waiting items as one list draws them while it is open: `stand` (./model.ts) over the window's store, told of what is
 // in sight and of what is typed in, so that nothing moves under the person's eyes or hands.
 import { createStore, type StoreApi } from 'zustand';
-import { stand, type Standing, type WaitingItem } from './model';
+import { foldAt, stand, type Standing, type WaitingItem } from './model';
 import { useInboxWaiting } from './waiting';
 
-export interface StandingList extends StoreApi<readonly Standing[]> {
+/** What is drawn of the list, and how many tasks stand behind its last line (`foldAt`). */
+export interface Drawn { items: readonly Standing[]; folded: number }
+export interface StandingList extends StoreApi<Drawn> {
+  /** Draws those too, for as long as the list stands. */
+  unfold(): void;
   /** Follows the store and what is in sight of `root`, until the returned function is called. */
   follow(root: HTMLElement): () => void;
 }
@@ -17,16 +21,29 @@ const typedIn = (root: HTMLElement): string | null => {
 
 export function standingList(wanted: (item: WaitingItem) => boolean): StandingList {
   const now = () => useInboxWaiting.getState().items.filter(wanted);
-  const store = createStore<readonly Standing[]>()(() => stand([], now(), { seen: new Set(), typing: null }));
+  const seen = new Set<string>();
+  let whole = false;
+  // one that is not drawn has no place to keep, so it is laid anew each time
+  const after = (before: readonly Standing[], typing: string | null): Drawn => {
+    const list = stand(before, now(), { seen, typing });
+    const at = whole ? list.length : foldAt(list, new Set(before.map(({ item }) => item.id)));
+    return { items: list.slice(0, at), folded: list.length - at };
+  };
+  const store = createStore<Drawn>()(() => after([], null));
   return {
     ...store,
+    unfold() {
+      whole = true;
+      store.setState(after(store.getState().items, null), true);
+    },
     follow(root) {
-      const seen = new Set<string>();
+      seen.clear();
       const watched = new Map<string, Element>();
       const change = () => {
-        const before = store.getState();
-        const next = stand(before, now(), { seen, typing: typedIn(root) });
-        if (next.length !== before.length || next.some(({ item, settled }, i) => item !== before[i]!.item || settled !== before[i]!.settled)) store.setState(next, true);
+        const { items: before, folded } = store.getState();
+        const next = after(before, typedIn(root));
+        const { items } = next;
+        if (next.folded !== folded || items.length !== before.length || items.some(({ item, settled }, i) => item !== before[i]!.item || settled !== before[i]!.settled)) store.setState(next, true);
       };
       const sight = new IntersectionObserver((entries) => {
         for (const { target, isIntersecting } of entries) {
@@ -34,7 +51,7 @@ export function standingList(wanted: (item: WaitingItem) => boolean): StandingLi
           if (isIntersecting) seen.add(id);
           else seen.delete(id);
         }
-        if (store.getState().some(({ item, settled }) => settled && !seen.has(item.id))) change();
+        if (store.getState().items.some(({ item, settled }) => settled && !seen.has(item.id))) change();
       }, { root });
       const watch = () => {
         for (const element of root.querySelectorAll('[data-inbox-item]')) {

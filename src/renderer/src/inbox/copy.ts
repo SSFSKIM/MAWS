@@ -24,6 +24,8 @@ export const INBOX = {
   session: 'Untitled session',
   inTerminal: 'It asks something in its terminal',
   more: (n: number) => `and ${n} more`,
+  moreTasks: (n: number) => `Show ${n} more tasks`, // never one
+  notTaken: 'The session did not take it.',
   settled: { questions: 'Answered', stopped: 'Settled', task: 'Closed' },
   answerAbove: 'Answer it above',
   stillOpen: 'Waiting for your answer', // a question told in a message that is not on the list to be answered

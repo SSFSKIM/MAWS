@@ -25,7 +25,8 @@ import { useSessionSheet } from '../tools/sheet/use-session-sheet';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { ChecklistIcon } from '../ui/icons';
 import { INBOX } from './copy';
-import type { QuestionsItem, StoppedItem, TaskItem, WaitingItem } from './model';
+import { AskWaiting } from './AskWaiting';
+import type { AskItem, QuestionsItem, StoppedItem, TaskItem, WaitingItem } from './model';
 
 interface CardProps<T extends WaitingItem = WaitingItem> {
   item: T;
@@ -37,11 +38,13 @@ export function WaitingCard({ item, settled, project }: CardProps) {
   const card = useRef<HTMLLIElement>(null);
   useFloor(card);
   return (
-    <li ref={card} data-inbox-item={item.id} data-inbox-kind={item.kind} data-inbox-session={item.kind === 'questions' ? (item.session ?? undefined) : undefined} data-settled={settled ? '' : undefined} className="min-w-0 rounded-lg border border-border bg-bg-raised px-3.5 py-2.5 data-settled:border-dashed data-settled:bg-transparent">
+    <li ref={card} data-inbox-item={item.id} data-inbox-kind={item.kind} data-inbox-session={item.kind === 'questions' || item.kind === 'ask' ? (item.session ?? undefined) : undefined} data-settled={settled ? '' : undefined} className="min-w-0 rounded-lg border border-border bg-bg-raised px-3.5 py-2.5 data-settled:border-dashed data-settled:bg-transparent">
       {item.kind === 'questions' ? (
         item.session === null ? <LooseQuestions item={item} settled={settled} project={project} /> : <Questions item={item as QuestionsItem & { session: AppSessionId }} settled={settled} project={project} />
       ) : item.kind === 'task' ? (
         <Task item={item} settled={settled} project={project} />
+      ) : item.kind === 'ask' ? (
+        <Ask item={item} settled={settled} project={project} />
       ) : (
         <Stopped item={item} settled={settled} project={project} />
       )}
@@ -198,7 +201,16 @@ function Task({ item, settled, project }: CardProps<TaskItem>) {
 
 // ---- a session that is stopped ------------------------------------------------------------------------------------------
 
-function Stopped({ item, settled, project }: CardProps<StoppedItem>) {
+/** A question that is not on the session's sheet: its card, or the line of a stopped session where this list cannot take its answer. */
+function Ask({ item, settled, project }: CardProps<AskItem>) {
+  const { asks } = item;
+  const line = (said: string | null) => <Stopped item={item} settled={settled} said={said} project={project} />;
+  if (asks === null) return line(null);
+  return <AskWaiting item={{ ...item, asks }} settled={settled} aside={<Whose item={item} name={item.title} onOpen={() => openAtRequest(item.session, item.asked.id)} project={project} />} line={line} />;
+}
+
+/** `said`: how it was settled, where that is known. */
+function Stopped({ item, settled, said = null, project }: CardProps<StoppedItem | AskItem> & { said?: string | null }) {
   const open = () => openAtRequest(item.session, item.request as AttentionId | null);
   return (
     <Head
@@ -208,7 +220,7 @@ function Stopped({ item, settled, project }: CardProps<StoppedItem>) {
           <span className="font-medium">{item.heading}</span> <span className="text-fg-muted">{item.says}{item.more > 0 && `, ${INBOX.more(item.more)}`}</span>
         </span>
       }
-      settled={settled ? INBOX.settled.stopped : null}
+      settled={settled ? (said ?? INBOX.settled.stopped) : null}
     >
       <Whose item={item} name={item.title} onOpen={open} project={project} />
       {!settled && <CardButton className="text-ui-sm" aria-label={INBOX.openSession(item.title)} onClick={open}>{INBOX.open}</CardButton>}

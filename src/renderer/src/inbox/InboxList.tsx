@@ -2,6 +2,7 @@
 // where it can be settled; what is settled keeps its place, said so, until it is out of sight (./standing.ts), and a
 // message its place once it is read (./messages-store.ts), so nothing moves under the eyes.
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { FiledMessage } from '@shared/messages/model';
@@ -47,21 +48,33 @@ export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props
   const scroller = useRef<HTMLDivElement>(null);
   const wanted = (item: WaitingItem) => (project === null || item.project === project) && (kind === 'all' || kindOf(item) === kind);
   const [standing] = useState(() => standingList(wanted));
-  const items = useStore(standing);
+  const { items, folded } = useStore(standing);
   const shown = useShown();
   useEffect(() => (shown && scroller.current !== null ? standing.follow(scroller.current) : undefined), [shown, standing]);
-  const waiting = countOf(items.flatMap(({ item, settled }) => (settled ? [] : [item])));
+  const waiting = countOf(items.flatMap(({ item, settled }) => (settled ? [] : [item]))) + folded;
   const away = useWhileShown(waitingStore, (s) => s.away);
   const noTasks = useTaskBoard(boardLost);
   const asked = useAttention((s) => s.loaded);
   const tasksRead = useTaskBoard(boardRead);
   const macsRead = useOtherMacs(othersRead);
   const known = asked && (kind === 'questions' || ((tasksRead || noTasks) && macsRead));
-  const asking = useMemo(() => new Set(items.flatMap(({ item }) => (item.kind === 'questions' && item.session !== null ? [item.session] : []))), [items]);
-  const answer = (session: AppSessionId) => {
-    const card = [...(scroller.current?.querySelectorAll<HTMLElement>('[data-inbox-session]') ?? [])].find((each) => each.dataset.inboxSession === session);
+  const above = useMemo(() => {
+    const asking = items.flatMap(({ item }) => (item.kind === 'questions' || (item.kind === 'ask' && item.asks !== null) ? [item] : []));
+    // a question on a sheet by its session; any other by its words too, since the message names no request
+    return (session: AppSessionId, { open, text }: FiledMessage): string | null =>
+      asking.find((item) => item.session === session && (item.kind === 'questions' ? open === 'sheet' : open === 'session' && text.includes(item.asks!.questions[0]!.question)))?.id ?? null;
+  }, [items]);
+  const cardOf = (id: string) => [...(scroller.current?.querySelectorAll<HTMLElement>('[data-inbox-item]') ?? [])].find((each) => each.dataset.inboxItem === id);
+  const answer = (id: string) => {
+    const card = cardOf(id);
     card?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    card?.querySelector<HTMLElement>('[data-sheet-question]')?.focus({ preventScroll: true });
+    card?.querySelector<HTMLElement>('[data-sheet-question], [data-ask] :is([role="radio"], [role="checkbox"], textarea)')?.focus({ preventScroll: true });
+  };
+  const unfold = () => {
+    const first = items.length;
+    flushSync(() => standing.unfold());
+    const next = standing.getState().items[first];
+    if (next !== undefined) cardOf(next.item.id)?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); // the line that was pressed is gone
   };
 
   return (
@@ -77,6 +90,11 @@ export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props
                 ))}
               </ul>
             )}
+            {folded > 0 && (
+              <button type="button" data-inbox-more="" onClick={unfold} className="mt-1 flex h-7 items-center self-start rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2">
+                {INBOX.moreTasks(folded)}
+              </button>
+            )}
             {kind === 'all' && noTasks && <Note>{INBOX.unreadTasks}</Note>}
             {away.map(({ mac, n }) => (
               <Note key={mac}>{INBOX.away(n, mac)}</Note>
@@ -85,7 +103,7 @@ export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props
             {kind === 'questions' && known && items.length === 0 && <Nothing>{INBOX.noQuestions}</Nothing>}
           </>
         )}
-        {kind !== 'questions' && <Told key={ids === null ? '' : [...ids].sort().join('\n')} scroller={scroller} ids={ids} alone={kind === 'messages'} settled={kind === 'all' && known && waiting === 0 && !noTasks && away.length === 0} nameOf={nameOf} placeOf={placeOf} asking={asking} onAnswer={kind === 'all' ? answer : null} />}
+        {kind !== 'questions' && <Told key={ids === null ? '' : [...ids].sort().join('\n')} scroller={scroller} ids={ids} alone={kind === 'messages'} settled={kind === 'all' && known && waiting === 0 && !noTasks && away.length === 0} nameOf={nameOf} placeOf={placeOf} above={kind === 'all' ? above : null} onAnswer={answer} />}
       </div>
     </div>
   );
@@ -106,12 +124,12 @@ interface ToldProps {
   settled: boolean; // nothing waits above
   nameOf: Props['nameOf'];
   placeOf: Props['placeOf'];
-  asking: ReadonlySet<AppSessionId>;
-  onAnswer: ((session: AppSessionId) => void) | null;
+  above: ((session: AppSessionId, message: FiledMessage) => string | null) | null; // the item of the list above that asks what a message told
+  onAnswer(item: string): void;
 }
 
 /** What the sessions said: the unread whole, then those read, one line each. */
-function Told({ scroller, ids, alone, settled, nameOf, placeOf, asking, onAnswer }: ToldProps) {
+function Told({ scroller, ids, alone, settled, nameOf, placeOf, above, onAnswer }: ToldProps) {
   const [list] = useState(() => openMessages(ids));
   const { unread, read, more, loading, trouble } = useStore(list);
   const count = useInboxMessages((s) => unreadIn(ids === null ? s.projects : (s.projects ?? []).filter((project) => ids.includes(project.id))));
@@ -122,7 +140,7 @@ function Told({ scroller, ids, alone, settled, nameOf, placeOf, asking, onAnswer
   const all = useMemo(() => (unread === null ? null : [...unread, ...(read ?? [])]), [unread, read]);
   useSeen(scroller, all, list.seen, covered || !shown);
   const now = useNow();
-  const row = (message: FiledMessage, whole: boolean) => <Line key={message.id} message={message} whole={whole} now={now} project={nameOf?.(placeOf(message.project)) ?? null} asking={asking} onAnswer={onAnswer} />;
+  const row = (message: FiledMessage, whole: boolean) => <Line key={message.id} message={message} whole={whole} now={now} project={nameOf?.(placeOf(message.project)) ?? null} above={above} onAnswer={onAnswer} />;
   return (
     <>
       {settled && !lost && !trouble && count === 0 && unread !== null && !unread.some((message) => message.unread) && <Nothing>{INBOX.nothing}</Nothing>}
@@ -140,11 +158,11 @@ function Told({ scroller, ids, alone, settled, nameOf, placeOf, asking, onAnswer
   );
 }
 
-function Line({ message, whole, now, project, asking, onAnswer }: { message: FiledMessage; whole: boolean; now: number; project: string | null; asking: ReadonlySet<AppSessionId>; onAnswer: ToldProps['onAnswer'] }) {
+function Line({ message, whole, now, project, above, onAnswer }: { message: FiledMessage; whole: boolean; now: number; project: string | null } & Pick<ToldProps, 'above' | 'onAnswer'>) {
   const [unknown, setUnknown] = useState(false);
   const { app, title } = message.session;
   const id = app === null ? null : ((isAddress(app) ? app : addressOf(ipc.localMachine, app)) as AppSessionId);
-  const above = message.open === 'sheet' && id !== null && asking.has(id);
+  const asks = id === null ? null : (above?.(id, message) ?? null);
   return (
     <Teller.Provider value={id}>
       <Message
@@ -156,10 +174,10 @@ function Line({ message, whole, now, project, asking, onAnswer }: { message: Fil
         beside={project !== null && <span className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{project}</span>}
         note={unknown ? INBOX.noRecord : undefined}
         fileLink={id === null ? null : FileLink}
-        asked={above && onAnswer !== null}
+        asked={asks !== null}
         foot={
-          message.open === null ? null : above && onAnswer !== null ? (
-            <button type="button" onClick={() => onAnswer(id)} className="mt-1.5 rounded-sm text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
+          message.open === null ? null : asks !== null ? (
+            <button type="button" onClick={() => onAnswer(asks)} className="mt-1.5 rounded-sm text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
               {INBOX.answerAbove}
             </button>
           ) : (

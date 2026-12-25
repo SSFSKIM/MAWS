@@ -35,10 +35,10 @@ import { useRef, useState, type ClipboardEvent, type FocusEvent, type ReactNode 
 import type { SheetImageType, SheetQuestion } from '@shared/sheet/model';
 import { confirmDraft, draftConflict, isConfirmed, isTooLong, questionSentence, type QuestionDraft } from '@shared/sheet/words';
 import { CardButton } from '../request-card/controls';
-import { CARD, CardHead, CardTitle, fromOf, OptionPreviews, OptionText, QueuedAnswer, ROW, ROW_PRESS, Upload, useCardSource, type OptionHover } from './card-parts';
+import { CARD, CardHead, CardTitle, fromOf, InlineHead, OptionPreviews, OptionText, QueuedAnswer, QUIET, ROW, ROW_PRESS, Upload, useCardSource, type OptionHover } from './card-parts';
 import { SHEET_WORDS } from './copy';
 import type { SheetHost } from './host';
-import { Chevron, QuestionMark } from './icons';
+import { Chevron } from './icons';
 import { standsOver, type CardPress } from './press-words';
 
 export interface QuestionCardProps {
@@ -71,29 +71,7 @@ export interface QuestionCardProps {
 
 const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] satisfies SheetImageType[];
 const MAX_IMAGES = 8; // an inbox line's bound (the composite's §4.1)
-const QUIET = 'rounded-sm text-ui-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:text-fg-faint';
 const isEmpty = (draft: QuestionDraft): boolean => draft.picks.length === 0 && draft.text === '' && draft.images.length === 0 && draft.replaces === undefined;
-
-// The question first, with what the surface says of it at the end of its line, and who asked under it. Its header is a
-// short name for the question, which stands whole right here
-function InlineHead({ question, from, updated, aside }: { question: SheetQuestion; from: string | null; updated: boolean; aside: ReactNode }) {
-  const under = from === null ? null : SHEET_WORDS.from(from);
-  return (
-    <div className="flex min-w-0 items-start gap-2">
-      <QuestionMark className="mt-0.5 size-4 flex-none text-warning" />
-      <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3">
-        <p className="m-0 max-w-full min-w-0 flex-[1_1_18rem] font-medium whitespace-pre-wrap [overflow-wrap:anywhere]">{question.question}</p>
-        {aside}
-        {(under !== null || updated) && (
-          <p className="m-0 flex basis-full items-center gap-1.5 text-ui-sm text-fg-muted">
-            {under}
-            {updated && <span className="transcript-badge">{SHEET_WORDS.updated}</span>}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
 
 // A dismissal a press carries, read back as the hidden row reads one (H7, KS11).
 function DismissedAnswer() {
@@ -415,7 +393,18 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
     return scoped(
       <article data-sheet-question={question.id} tabIndex={-1} {...ring} className={`@container min-w-0 rounded-md ${RING} [&+&]:rounded-t-none [&+&]:border-t [&+&]:border-border [&+&]:pt-3`}>
         <div className="flex min-w-0 flex-col gap-3">
-          <InlineHead question={question} from={from} updated={mark !== 'none'} aside={aside} />
+          <InlineHead
+            question={question.question}
+            aside={aside}
+            under={
+              (from !== null || mark !== 'none') && (
+                <>
+                  {from !== null && SHEET_WORDS.from(from)}
+                  {mark !== 'none' && <span className="transcript-badge">{SHEET_WORDS.updated}</span>}
+                </>
+              )
+            }
+          />
           {body}
         </div>
       </article>,

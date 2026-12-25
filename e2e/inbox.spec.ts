@@ -3,7 +3,7 @@
 // answered and a task closed where they stand, a message read here and one read elsewhere, and the page as it was left.
 import { expect, test, type Page } from '@playwright/test';
 import { invoke, value } from './support/c7-replay';
-import { ASKS, inboxScene, rowOf, STOPPED, TIMES } from './support/inbox-scene';
+import { ASKS, ASKS_OLD, inboxScene, rowOf, STOPPED, TIMES } from './support/inbox-scene';
 import { launchMaws } from './support/launch';
 import { pageRegion } from './support/shell';
 
@@ -28,9 +28,20 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       // the row, "All projects", the kinds and the list; and the longest wait of what holds a session up first
       await rowOf(page).click();
       await expect(project(page, 'All projects').locator('[data-inbox-waiting]')).toHaveText((await waiting(page).textContent())!);
-      await expect(kind(page, 'Questions').locator('[data-inbox-count]')).toHaveText('4');
-      await expect(kind(page, 'Tasks').locator('[data-inbox-count]')).toHaveText('3');
-      expect(await cards(page).evaluateAll((items) => items.map((item) => item.getAttribute('data-inbox-kind')))).toEqual(['task', 'questions', 'questions', 'stopped', 'task', 'task']);
+      await expect(kind(page, 'Questions').locator('[data-inbox-count]')).toHaveText('6');
+      await expect(kind(page, 'Tasks').locator('[data-inbox-count]')).toHaveText('7');
+      expect(await cards(page).evaluateAll((items) => items.map((item) => item.getAttribute('data-inbox-kind')))).toEqual(['task', 'questions', 'questions', 'stopped', 'ask', 'task', 'task', 'task']);
+      await inbox(page).getByRole('button', { name: 'Show 3 more tasks' }).click();
+      await expect(cards(page)).toHaveCount(11);
+
+      // the older tool's two questions are answered in one, over the session's bridge
+      const old = cards(page).filter({ hasText: 'Which piers' });
+      await expect(old).toContainText(ASKS_OLD);
+      await old.getByRole('checkbox', { name: 'The fish pier' }).click();
+      await old.getByRole('radio', { name: 'Name the next one' }).click();
+      await old.getByRole('button', { name: 'Send answer' }).click();
+      await expect.poll(() => scene.decided(), { timeout: 15_000 }).toMatchObject([{ request: 'toolu_tides', body: { behavior: 'allow', updatedInput: { answers: { 'Which piers should the tide table cover?': 'The fish pier', 'What should the table say on a day with no low tide?': 'Name the next one' } } } }]);
+      await expect(waiting(page)).toHaveText('11', { timeout: 15_000 });
       await project(page, 'atlas').click();
       await expect(cards(page)).toHaveCount(3);
 
@@ -39,7 +50,7 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       await asked.getByRole('radio', { name: 'The changed corner' }).click();
       await asked.getByRole('button', { name: /^Send/ }).click();
       await expect.poll(() => scene.answers(ASKS), { timeout: 15_000 }).toMatchObject([{ kind: 'answer', id: 'q1', picks: ['The changed corner'] }]);
-      await expect(waiting(page)).toHaveText('6', { timeout: 15_000 });
+      await expect(waiting(page)).toHaveText('10', { timeout: 15_000 });
       // the card has moved up under the pointer, where a press counts for nothing until it has stood still
       await expect(async () => {
         if (scene.closed().length === 0) await cards(page).filter({ hasText: 'new disk' }).getByRole('button', { name: 'Done', exact: true }).click({ timeout: 1_000 });

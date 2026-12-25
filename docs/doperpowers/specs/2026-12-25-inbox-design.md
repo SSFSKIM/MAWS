@@ -62,6 +62,14 @@ Verification: one architectural read of this document, and `doperpowers:review-c
 - [x] Built (2026-12-25), on `ux-inbox`.
 - [x] The web page's messages drawn by the shared component (2026-12-25), after #1274 landed.
 
+## After the first days (2026-12-25, for Staging 14)
+
+With the owner's real work in it, 16 of the 20 waiting things were tasks that hold nothing up, some two weeks old, and the first message lay some 15 cards down. The owner was told of the change in these terms.
+
+- **All is ordered and folded.** Blocking tasks first, then questions and stopped sessions, each the longest wait first; then the tasks that hold nothing up, the newest first: three of them, and one line, "Show 13 more tasks", that opens the rest in place for as long as the list stands. One alone is never behind the line. One that comes while the list stands puts none behind it, and the counts count everything. One project's All does the same; Questions and the board do not change.
+- **A question asked another way than on the sheet is answered in place**, with the local page's card (`2026-12-25-other-questions-design.md`): one a session asked with the older tool, and one of a session MAWS runs, whose answer takes the road of the form in its chat. It counts its questions. Its draft and its delivery are the attention store's, which that form uses too, so they are one draft; the page's own store (`apps/sheet-page/src/asks.ts`) stays the page's, which has no such store. One that only its terminal can take stays the line that opens the session.
+- **Tasks with none chosen** says "Select a task to read it", in the card's place, on the local page too.
+
 ## Outcomes & Retrospective
 
 Built as drawn: `src/renderer/src/inbox` (the row, the page, one store for what waits and one for the messages), `src/renderer/src/messages` (one message, and when it is read), and `messages.*` on the wire (106) over the service the Messages page uses. The stored kind stays `taskBoard`, which an older build reads; the project and the kind are how the page is left, kept in a tab.

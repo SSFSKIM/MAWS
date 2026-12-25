@@ -8,6 +8,7 @@ const onMac = (mac: string | null) => (mac === null ? '' : ` on ${mac}`);
 export const BOARD_WORDS = {
   open: 'Open', // K2: the list's first tab, with the count of open tasks
   closed: 'Closed', // K2
+  choose: 'Select a task to read it', // the card's place with none chosen, as the Overview says it of a session
   tabs: 'Tasks', // own: the tab list's accessible name
   classes: { blocking: 'Blocking', needed: 'Needed', optional: 'Optional' }, // K3, K7
   updated: 'Updated', // K4, K7, K11

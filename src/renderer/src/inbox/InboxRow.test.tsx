@@ -13,7 +13,7 @@ import type { WaitingItem } from './model';
 import { connectInboxMessages, EVERY_MS, useInboxMessages } from './messages-store';
 import { useInboxWaiting } from './waiting';
 
-const asked = (title: string): WaitingItem => ({ kind: 'questions', id: 'one', project: 'chats', since: 1, holds: true, count: 2, mac: null, session: 'one' as AppSessionId, sheet: 'one', title, asks: '' });
+const asked = (title: string): WaitingItem => ({ kind: 'questions', id: 'one', project: 'chats', since: 1, count: 2, mac: null, session: 'one' as AppSessionId, sheet: 'one', title, asks: '' });
 beforeEach(resetShellStores);
 afterEach(() => {
   cleanup();

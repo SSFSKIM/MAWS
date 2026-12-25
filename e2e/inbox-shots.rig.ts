@@ -5,7 +5,7 @@
 // INBOX_ONLY names scenes to take, comma-separated.
 import { mkdirSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { invoke, value } from './support/c7-replay';
 import { ASKS, inboxScene, rowOf, type InboxScene } from './support/inbox-scene';
 import { launchMaws, type MawsLaunch } from './support/launch';
@@ -26,12 +26,17 @@ const away = async (page: Page) => {
   await page.mouse.move(700, 22);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 };
+const at = (what: Locator) => what.filter({ visible: true }).evaluate((element) => (element.closest('[data-inbox-item]') ?? element).scrollIntoView({ block: 'start' }));
 const top = (page: Page) => page.evaluate(() => document.querySelectorAll('[data-inbox-list]').forEach((list) => list.scrollTo(0, 0)));
 
 const SCENES: { name: string; size?: [number, number]; draw(page: Page, scene: InboxScene): Promise<void> }[] = [
   { name: 'project', draw: async (page) => { await rowOf(page).click(); await project(page, 'atlas'); } },
   { name: 'project-chosen', draw: async (page) => void (await inbox(page).getByRole('radio', { name: 'The changed corner' }).click()) },
   { name: 'all', draw: async (page) => { await project(page, 'All projects'); } },
+  { name: 'ask', draw: async (page) => at(page.locator('[data-ask]')) },
+  { name: 'ask-written', draw: async (page) => { await page.locator('[data-ask]').getByRole('checkbox', { name: 'The two far piers' }).click(); await page.locator('[data-ask]').getByRole('radio', { name: 'Name the next one' }).click(); } },
+  { name: 'fold', draw: async (page) => { await project(page, 'atlas'); await project(page, 'All projects'); await at(page.locator('[data-inbox-kind="ask"]')); } },
+  { name: 'unfolded', draw: async (page) => { await page.locator('[data-inbox-more]').click(); await at(page.locator('[data-inbox-item="task:t3"]')); } },
   { name: 'all-preview', draw: async (page) => void (await inbox(page).locator('[data-inbox-kind="questions"]').filter({ hasText: 'picked first' }).evaluate((card) => card.scrollIntoView({ block: 'start' }))) },
   { name: 'messages', draw: async (page) => kind(page, 'Messages') },
   { name: 'long-message', draw: async (page) => { await project(page, 'orchard'); } },
@@ -45,6 +50,8 @@ const TAB: { name: string; draw(page: Page): Promise<void> }[] = [
   { name: 'tab', draw: async () => {} },
   { name: 'tab-projects', draw: async (page) => void (await inbox(page).getByRole('button', { name: /^Projects: / }).click()) },
   { name: 'tab-all', draw: async (page) => { await inbox(page).getByRole('navigation', { name: 'Projects', exact: true }).getByRole('button', { name: /^All projects/ }).click(); } },
+  { name: 'tab-ask', draw: async (page) => at(inbox(page).locator('[data-ask]')) },
+  { name: 'tab-fold', draw: async (page) => at(inbox(page).locator('[data-inbox-item="task:t3"]')) },
   { name: 'tab-preview', draw: async (page) => void (await inbox(page).locator('[data-inbox-kind="questions"]').filter({ hasText: 'picked first' }).evaluate((card) => card.scrollIntoView({ block: 'start' }))) },
   { name: 'tab-long-message', draw: async (page) => void (await inbox(page).locator('[data-message]').filter({ hasText: 'The new layout is ready' }).evaluate((message) => message.scrollIntoView({ block: 'start' }))) },
   { name: 'tab-task', draw: async (page) => { await top(page); await inbox(page).locator('[data-inbox-item^="task:"]').first().getByRole('button', { name: /^Open the task/ }).click(); await expect(inbox(page).locator('[data-task-card]')).toBeVisible(); } },

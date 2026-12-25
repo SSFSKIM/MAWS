@@ -6,15 +6,26 @@ import { project } from '../../../../test/support/builders';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { selectOrgIndex } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
-import { byWait, filerOf, NO_PROJECT, projectRows, stand, type QuestionsItem, type WaitingItem } from './model';
+import { byWait, filerOf, foldAt, NO_PROJECT, projectRows, stand, type QuestionsItem, type WaitingItem } from './model';
 
-const item = (id: string, since: number, over: Partial<QuestionsItem> = {}): WaitingItem => ({ kind: 'questions', id, project: NO_PROJECT, since, holds: true, count: 1, mac: null, session: id as AppSessionId, sheet: id, title: id, asks: id, ...over });
+const item = (id: string, since: number, over: Partial<QuestionsItem> = {}): WaitingItem => ({ kind: 'questions', id, project: NO_PROJECT, since, count: 1, mac: null, session: id as AppSessionId, sheet: id, title: id, asks: id, ...over });
+const task = (id: string, since: number, blocking = false): WaitingItem => ({ kind: 'task', id, project: NO_PROJECT, since, count: 1, mac: null, session: null, task: null, stub: null, key: id, title: id, asker: null, blocking });
 const drawn = (list: ReturnType<typeof stand>) => list.map((entry) => (entry.settled ? `(${entry.item.id})` : entry.item.id));
 const NOTHING = { seen: new Set<string>(), typing: null };
 
 describe('the list while it is read', () => {
-  it('has what holds a session up first, then the longest wait', () => {
-    expect([item('later', 3), item('a task', 1, { holds: false }), item('first', 2)].sort(byWait).map(({ id }) => id)).toEqual(['first', 'later', 'a task']);
+  it('has the blocking tasks first, then the questions, the longest wait first, then the other tasks, the newest first', () => {
+    expect([task('old', 1), item('later', 3), task('new', 9), item('first', 2), task('blocks', 8, true)].sort(byWait).map(({ id }) => id)).toEqual(['blocks', 'first', 'later', 'new', 'old']);
+  });
+
+  it('folds the tasks after the third, never one alone, and puts none that is drawn behind the line when another comes', () => {
+    const list = (...items: WaitingItem[]) => stand([], items, NOTHING);
+    const five = [item('q', 1), task('e', 5), task('d', 4), task('c', 3), task('b', 2), task('a', 1)];
+    const none = new Set<string>();
+    expect(foldAt(list(...five), none)).toBe(4);
+    expect(foldAt(list(...five.slice(0, 5)), none), 'the fourth, alone, is drawn').toBe(5);
+    expect(foldAt(list(task('f', 6), ...five), new Set(['q', 'e', 'd', 'c'])), 'a newer one stands above the three').toBe(5);
+    expect(foldAt(list(...five.filter(({ id }) => id !== 'd')), new Set(['q', 'e', 'c'])), 'one that left makes room').toBe(5);
   });
 
   it('keeps the place of what was settled in sight, and drops what was settled out of it', () => {

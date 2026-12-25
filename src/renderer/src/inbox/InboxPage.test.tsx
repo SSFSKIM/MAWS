@@ -2,7 +2,7 @@
 // board, a question answered where it stands, a task closed there, the kinds and the projects, and a service that is away.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { AppSessionId, ProjectId, RequestId, ToolUseId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { FiledMessage, InboxPlace } from '@shared/messages/model';
 import { sheetItemsOf } from '@shared/attention/sheet-item';
@@ -14,7 +14,7 @@ import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { DestinationPage } from '../destination/DestinationPage';
 import { SessionSheet } from '../sheet';
 import { CLASH, sheetOf } from '../sheet/test-support/questions';
-import { useAttention } from '../stores/attention';
+import { connectAnswers, useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { connectSheets, resetSheetStore } from '../stores/sheet';
@@ -118,6 +118,56 @@ describe('the list', () => {
     expect((fake.invoked('taskBoard.act') as { lines: string[] }[])[0]!.lines[0]).toContain('t2');
     board([tasks[0]!]);
     await waitFor(() => expect(document.querySelector('[data-inbox-row] [data-inbox-waiting]')!.textContent).toBe('1'));
+  });
+
+  it('draws three of the tasks that hold nothing up, and the rest for as long as the list stands', async () => {
+    board(['1', '2', '3', '4', '5'].map((n) => pinTask({ id: `t${n}`, title: `Task ${n}`, class: 'needed', createdAt: `2026-12-0${n}T10:00:00.000Z`, deferred: null, updated: false })));
+    await opened();
+    const lines = () => [...document.querySelectorAll('[data-inbox-item]')].map((card) => card.getAttribute('data-inbox-item'));
+    expect(lines()).toEqual(['task:t5', 'task:t4', 'task:t3']);
+    press('Show 2 more tasks');
+    expect(lines()).toEqual(['task:t5', 'task:t4', 'task:t3', 'task:t2', 'task:t1']);
+    expect(document.activeElement?.closest('[data-inbox-item]')?.getAttribute('data-inbox-item')).toBe('task:t2');
+    press(/^Questions/);
+    press(/^All$/);
+    expect(lines()).toHaveLength(3);
+  });
+
+  describe('a question on no sheet', () => {
+    const ASKED = item(ASKS, 'async_input', T, { id: at('lane-a:1' as never), summary: 'Which crates?', request: { requestId: 'r1' as RequestId, toolUseId: 'toolu_1' as ToolUseId, taskId: null, agentId: null } });
+    const option = (label: string) => ({ label, description: null, preview: null });
+    const card = () => document.querySelector<HTMLElement>('[data-ask]')!;
+    const words = () => within(card()).getByRole<HTMLTextAreaElement>('textbox', { name: 'Your answer to Label' });
+    const settle = async () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
+    let sent: unknown[];
+    beforeEach(async () => {
+      sent = [];
+      offs.push(connectAnswers({ send: (_item, answer) => (sent.push(answer), Promise.resolve({ ok: true, value: { outcome: 'delivered' } })), terminalOnly: () => false, reload: () => {}, unconfirmedWords: () => null }));
+      act(() => useAttention.setState({ requests: new Map([[ASKED.id, { kind: 'question.requested', id: 'e1', questions: [{ question: 'Which crates?', header: 'Crates', options: [option('Wood'), option('Card')], multiSelect: true }, { question: 'What goes on them?', header: 'Label', options: [], multiSelect: false }] } as never]]) }));
+      attention(ASKED);
+      await opened();
+      fireEvent.change(words(), { target: { value: 'The year' } });
+    });
+
+    it('counts its questions, keeps what was written while the page is away, and is answered in one', async () => {
+      expect(document.querySelector('[data-inbox-row] [data-inbox-waiting]')!.textContent).toBe('2');
+      press(/^Messages/);
+      press(/^Questions/);
+      expect(words().value).toBe('The year');
+      for (const name of ['Card', 'Wood']) fireEvent.click(within(card()).getByRole('checkbox', { name }));
+      press('Send answer');
+      attention();
+      await settle();
+      expect(sent).toEqual([{ kind: 'question', answers: { 'Which crates?': 'Wood, Card', 'What goes on them?': 'The year' } }]);
+    });
+
+    it('says that what was written was not sent, where it was answered in its terminal', async () => {
+      act(() => words().focus()); // nothing is in sight here: the card being typed in keeps its place
+      attention();
+      await settle();
+      expect(card().getAttribute('data-ask-standing')).toBe('gone');
+      expect(card().textContent).toContain('The year');
+    });
   });
 
   it('opens a stopped session at what it stopped at', async () => {
