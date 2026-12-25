@@ -1,5 +1,6 @@
 // The Messages page's read state (docs/doperpowers/specs/2026-12-24-messages-page-design.md) over a real index: what
 // counts as unread, and what a mark made on the page does to the record every surface of the app reads.
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sheetSrc } from '@shared/ipc/schema/channel';
@@ -181,4 +182,29 @@ it('pages through the older ones, and shows a session it has a record of', () =>
   expect(service.open(id)).toBe(true);
   expect(show).toHaveBeenCalledWith(id);
   expect(service.open('none')).toBe(false);
+});
+
+// A paired browser may read what a session showed the person, and no other file of the Mac's
+it('opens a file only where the message itself links it, by its bytes’ kind, and says a folder and a file gone', async () => {
+  session(1);
+  const file = (name: string) => join(dir.path, name);
+  writeFileSync(file('plan with spaces.md'), '# The plan\n');
+  writeFileSync(file('page.html'), '<script>alert(1)</script>');
+  writeFileSync(file('photo.txt'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]));
+  writeFileSync(file('secret'), 'x');
+  mkdirSync(file('folder'));
+  const id = String(said(1, -5, { text: `See [the plan](<${file('plan with spaces.md')}>), [line 3](${file('page.html')}#L3), ![shot](${file('photo.txt')}), [it](${file('folder')}), [old](${file('gone')}). Not \`${file('secret')}\`.` }));
+  const other = String(said(1, -4, { text: 'No link here.' }));
+  const asked = async (message: string, path: string) => {
+    const found = await service.file(message, path);
+    if (!found.ok) return found.why;
+    const { name, kind, bytes, read } = found.file;
+    const text = (await read(0, bytes))!.toString();
+    return [name, kind, text.slice(0, 10)];
+  };
+  expect(await asked(id, file('plan with spaces.md'))).toEqual(['plan with spaces.md', 'text/plain', '# The plan']);
+  expect(await asked(id, file('page.html'))).toEqual(['page.html', 'text/plain', '<script>al']);
+  expect((await asked(id, file('photo.txt')))[1]).toBe('image/png');
+  expect(await asked(id, file('folder'))).toBe('folder');
+  for (const [message, path] of [[id, file('gone')], [id, file('secret')], [id, `${file('folder')}/../secret`], [other, file('page.html')], ['999', file('page.html')]] as const) expect(await asked(message, path), path).toBe('gone');
 });

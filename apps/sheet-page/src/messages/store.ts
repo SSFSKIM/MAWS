@@ -5,7 +5,7 @@
 // What is on screen keeps its place: a message read, here or in the app, stays where it was and shows itself read, until
 // the project or its filter is chosen again. Marks go out together a moment after the reading, and those that did
 // not arrive go again before the overview is next read.
-import type { MessagesOverview, MessagesPage, MessagesProject, MessagesRead, ToldMessage } from '@shared/messages/model';
+import type { MessageFile, MessagesOverview, MessagesPage, MessagesProject, MessagesRead, ToldMessage } from '@shared/messages/model';
 import { READ_MAX } from '@shared/messages/model';
 import type { MessagesAnswer, MessagesApi } from '../api';
 
@@ -40,6 +40,7 @@ export interface MessagesStore {
   seen(ids: readonly string[]): void;
   readAll(): void;
   openSession(message: ToldMessage): void;
+  openFile(message: string, path: string): Promise<MessageFile>; // a file the message links
 }
 
 const newestFirst = (a: ToldMessage, b: ToldMessage) => Date.parse(b.at) - Date.parse(a.at) || Number(b.id) - Number(a.id);
@@ -245,6 +246,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
       set({ shown: { ...shown, messages: messages ?? null } });
       void send({ project: shown.id, through: project.lastAt });
     },
+    openFile: (message, path) => api.file(message, path),
     openSession(message) {
       const { app } = message.session;
       if (app === null) return set({ closedApp: message.id });

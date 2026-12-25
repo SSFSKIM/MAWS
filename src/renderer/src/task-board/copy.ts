@@ -134,6 +134,7 @@ export const BOARD_WORDS = {
     loading: 'Loading…', // own (K31): a video read after its press
     cannotPlay: 'This video can’t be played here.', // own (K31)
     cannotShow: 'This file can’t be shown here.', // own (K34)
+    again: 'Try again', // own
     close: 'Close', // own: the full size's close button
     play: (name: string) => `Play ${name}`, // own: a video's tile, its accessible name
     size: (bytes: number) => sizeOf(bytes), // own: as `sminos task show` prints a file's size
@@ -281,7 +282,7 @@ export const BOARD_WORDS = {
     failed: 'This copy couldn’t be read just now. Open it again to try again.', // own: a read that failed, not a copy gone
     loading: 'Loading…', // own: the reader while the copy is read
     close: 'Close', // own: the reader's close button, its accessible name
-    linkInside: 'Links inside a copy don’t open here.', // own (K66): the title of a link inside a copy's Markdown that is no web link
+    linkInside: 'Links inside a file don’t open here.', // own (K66): the title of a link inside a copy's Markdown that is no web link
   },
   // The Task Board's B10 (docs/doperpowers/plans/2026-12-06-task-board-b10-delivered.md, "The look", K68 to K72): the line
   // under an act once the reader says what became of its notice. "Delivered" is the owner's (R53); the rest is the plan's
