@@ -47,7 +47,9 @@ beforeEach(async () => {
       return overview();
     },
   });
-  off = connectInboxMessages({ ...fake.client, invoke: ((...asked: Parameters<typeof fake.client.invoke>) => (away ? Promise.reject(new Error('away')) : fake.client.invoke(...asked))) as typeof fake.client.invoke }, () => true);
+  const { invoke } = fake.client;
+  const orAway = ((name, input) => (away ? Promise.reject(new Error('away')) : (invoke as (name: string, input: unknown) => unknown)(name, input))) as typeof invoke;
+  off = connectInboxMessages({ ...fake.client, invoke: orAway }, () => true);
   list = openMessages(null);
   release = list.hold();
   await pass(0);

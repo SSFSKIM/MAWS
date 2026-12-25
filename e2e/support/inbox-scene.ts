@@ -112,7 +112,7 @@ export function inboxScene(): InboxScene {
         task(3, 'Renew the certificate the harbour’s timetable is signed with, before it stops being read on the boards at the two far piers', 'It expires on Friday.', engine(STOPPED), 50 * MIN, { project: 'p-harbour' }),
       ];
       writeFileSync(join(sminos, 'tasks', 'state.json'), JSON.stringify({ v: 1, version: 1, nextId: 4, seq: 3, successors: {}, applied: {}, tasks: Object.fromEntries(tasks.map((one) => [one.id, one])) }));
-      writeFileSync(join(board, 'targets.json'), JSON.stringify(Object.fromEntries(tasks.map((one) => [one.askers[0]!.session, { state: 'running', alias: SESSIONS.find(({ title }) => engine(title) === one.askers[0]!.session)!.title, project_name: one.project!.slice(2) }]))));
+      writeFileSync(join(board, 'targets.json'), JSON.stringify(Object.fromEntries(tasks.map((one) => [one.askers[0]!.session, { state: 'running', alias: SESSIONS.find(({ title }) => engine(title) === one.askers[0]!.session)!.title, project_name: String(one.project).slice(2) }]))));
     },
     async open(maws) {
       const { page } = maws;
@@ -127,7 +127,7 @@ export function inboxScene(): InboxScene {
       });
       db.close();
       await expect.poll(async () => value(await invoke(page, 'messages.overview', undefined)).projects.reduce((n, { unread }) => n + unread, 0), { timeout: 40_000 }).toBe(5);
-      await page.waitForTimeout(25_000); console.log('DEBUG', await page.evaluate(() => `${document.visibilityState} ${document.hidden} ${document.querySelector('[data-inbox-row]')?.outerHTML}`), maws.consoleErrors());
+      expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
       await expect(rowOf(page).locator('[data-inbox-unread]')).toHaveText('5', { timeout: 40_000 });
       await expect(rowOf(page).locator('[data-inbox-waiting]')).toHaveText('7', { timeout: 40_000 });
     },

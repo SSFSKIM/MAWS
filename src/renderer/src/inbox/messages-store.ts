@@ -1,8 +1,8 @@
 // The window's store of what this Mac's sessions told the person (docs/doperpowers/specs/2026-12-25-inbox-design.md), over
 // `messages.*`: the counts, which the sidebar's row draws all the time, and one list for each place that shows one.
 //
-// The counts are read again when a message was recorded or marked, wherever it was marked, and every so often besides,
-// since a session opened in the app reads its messages too and says nothing here; never while the window is hidden. The
+// The counts are read again when a message was marked, wherever it was marked, when a session on screen was looked at, and
+// every so often besides, since a message that is told says nothing to a window; never while the window is hidden. The
 // state is replaced only where an answer differs, so nothing draws for an answer that says the same.
 //
 // A list keeps what is on screen where it is: a message read, here or on the Messages page, stays among the unread ones it
@@ -14,7 +14,7 @@ import { READ_MAX, type FiledMessage, type MessagesList, type MessagesMark, type
 import { sameValue } from '../stores/same';
 import { useShownHolds } from '../triage/shown';
 
-export const EVERY_MS = { listed: 5_000, counted: 20_000 } as const; // while a list is on screen, and else
+export const EVERY_MS = { listed: 5_000, counted: 10_000 } as const; // while a list is on screen, and else
 export const SOON_MS = 400;
 export const LOOKED_MS = 1_500;
 export const MARK_AFTER_MS = 600;
@@ -237,7 +237,6 @@ export function connectInboxMessages(client: MawsBridge, visible: () => boolean 
   let looks: ReturnType<typeof setTimeout> | null = null;
   const offs = [
     client.on('messages.changed', readSoon),
-    client.on('channel.changed', readSoon),
     useShownHolds.subscribe(() => void (looks ??= setTimeout(() => {
       looks = null;
       void read();

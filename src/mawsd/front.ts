@@ -87,6 +87,7 @@ import type { ClientPort } from '@shared/client/port';
 import { endableClientRef, type ClientRef, type HandlerContext, type Reader } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import { HostClientGoneSchema, HostReadySchema, HostRequestSchema, type HostDoc, type HostResponse } from '@shared/ipc/host-protocol';
+import { commands as MESSAGES_COMMANDS, events as MESSAGES_EVENTS } from '@shared/ipc/names/messages';
 import { commands as TRIAGE_COMMANDS, events as TRIAGE_EVENTS } from '@shared/ipc/names/triage';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
@@ -121,8 +122,8 @@ const WINDOW_COMMANDS: ReadonlySet<string> = new Set(['sheet.file', 'sheet.close
 // did with their sessions is their own view of them, for the app they sit at. Its windows ask, and main's mirror with no
 // page asking, both on the app's connection, as WINDOW_COMMANDS is told apart; any other caller is refused before the
 // spine is asked, and the events go to that connection alone.
-const APP_COMMANDS: ReadonlySet<string> = new Set(TRIAGE_COMMANDS);
-const APP_EVENTS: ReadonlySet<string> = new Set(TRIAGE_EVENTS);
+const APP_COMMANDS: ReadonlySet<string> = new Set([...TRIAGE_COMMANDS, ...MESSAGES_COMMANDS]);
+const APP_EVENTS: ReadonlySet<string> = new Set([...TRIAGE_EVENTS, ...MESSAGES_EVENTS]);
 // P5 O5 M4: the engine host's render requests, which the render seam answers and no client hears; P5 O17 M3: and its
 // browser idle notice, which mawsd answers (M5)
 const DAEMON_EVENTS: ReadonlySet<string> = new Set(['maws.artifact.capture', 'maws.artifact.export', 'host.browserIdle']);

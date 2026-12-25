@@ -99,7 +99,7 @@ describe('the list', () => {
     attention(...questions());
     function Side() {
       const sheet = useSessionSheet(ASKS);
-      return <aside>{sheet.shown === 'sheet' && <SessionSheet {...sheet.mount} density="panel" />}</aside>;
+      return <aside>{sheet.shown === 'sheet' && <SessionSheet {...sheet.mount} density="full" />}</aside>;
     }
     await opened();
     render(<Side />);
