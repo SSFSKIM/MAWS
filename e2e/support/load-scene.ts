@@ -44,7 +44,7 @@ import { startSampler } from './load-sampler';
 import { probeLines, stubCounts, stubStarts } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
-import { showProjectList, sidebarOf, sidebarRow } from './sidebar';
+import { showProjectList, sidebarOf, sidebarRow, sidebarShows } from './sidebar';
 import { tmpSocketDirOf } from './supervisor-socket';
 import { wordsChannel } from './words-channel';
 
@@ -550,7 +550,9 @@ async function reopenStep(scene: Scene, sessions: readonly SceneSession[], recor
  */
 async function openTabOnce(page: Page, s: SceneSession): Promise<void> {
   const row = await sidebarRow(page, { appSessionId: s.id });
-  await expect(row).toBeVisible({ timeout: 30 * SEC });
+  await expect(row).toBeVisible({ timeout: 30 * SEC }).catch(async (error: unknown) => {
+    throw new Error(`the row of ${s.address} was not drawn in 30 s; ${await sidebarShows(page)}`, { cause: error });
+  });
   await row.click({ modifiers: ['Meta'], timeout: 30 * SEC });
   await expect(mainTabById(page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 60 * SEC });
   await page.mouse.move(700, 20); // off the sidebar: its hover card would cover what follows
