@@ -451,6 +451,40 @@ describe('a reading that begins inside the file', () => {
 describe('following a file', () => {
   const sdk = (r: Row): Row => ({ ...r, entrypoint: 'sdk-cli' });
 
+  // 25 December: each line written to a session that others drive, 70 to 250 MB of it, had 73 MB read again
+  it('reads only what was added to a file it once read as far back as it looks, and still hears the person', async () => {
+    const reader = new PersonFactsReader(Date.now, [100_000]);
+    const path = join(dir, `${ID}.jsonl`);
+    const rows = [typed('Start'), peer('Go'), ...filler(80)];
+    const taken = async (added: Row[]) => {
+      await writeFile(path, jsonl(rows.concat(added)));
+      const file = await open(path, 'r');
+      try {
+        const info = await file.stat();
+        const bytes = await readFile(path);
+        let count = 0;
+        const counted = { read: async (buffer: Buffer, offset: number, length: number, position: number) => {
+          const answer = await file.read(buffer, offset, length, position);
+          count += answer.bytesRead;
+          return answer;
+        } } as unknown as typeof file;
+        const facts = await reader.read(counted, { path, size: info.size, mtimeMs: info.mtimeMs, dev: info.dev, ino: info.ino, entrypoint: null, root: null }, bytes.subarray(0, HEAD_TAIL_BYTES), bytes.subarray(Math.max(0, info.size - HEAD_TAIL_BYTES)));
+        return { facts, count };
+      } finally {
+        await file.close();
+      }
+    };
+    const first = await taken([]);
+    expect(first).toMatchObject({ facts: { promptAt: null, cut: true } });
+    expect(first.count).toBeGreaterThan(90_000);
+    const more = said('Noted.');
+    const next = await taken([more]);
+    expect(next.facts).toMatchObject({ promptAt: null, cut: true });
+    expect(next.count).toBeLessThan(5_000);
+    const prompt = typed('And now?');
+    expect((await taken([more, prompt])).facts).toMatchObject({ promptAt: prompt.timestamp, unsure: null });
+  });
+
   it('knows a script’s first prompt though it read the file before it came', async () => {
     const reader = new PersonFactsReader();
     const path = join(dir, `${ID}.jsonl`);
