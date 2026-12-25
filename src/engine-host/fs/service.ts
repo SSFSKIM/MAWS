@@ -60,7 +60,8 @@ import { progressKey, WorkflowReader, workflowProgressEvent, workflowProgressId 
 export const PROGRESS_EVERY = 100;
 // The host's start-up pass lists and watches but summarises nothing until main's `fs.scan { known }` arrives, so an
 // unchanged store costs main one readdir pass; a host that hears nothing from main (driven alone: tests, diagnostics)
-// summarises on its own after this long (M4 fix wave).
+// summarises on its own after this long (M4 fix wave). A slow start can take mawsd past it too, so the pass it starts
+// gives way to main's scan the moment that arrives (`pass`).
 const START_SCAN_FALLBACK_MS = 3_000;
 // The floor under coalesced or dropped FSEvents for followed files (residue *Watcher mechanism*): each is poked.
 export const RECONCILE_MS = 30_000;
@@ -2110,7 +2111,15 @@ export class FsService {
     const first = todo.filter((file) => held.has(file.sessionId));
     const rest = todo.filter((file) => !held.has(file.sessionId));
     let scanned = 0;
+    let gaveWay = false;
     const visit = async (file: ListedTranscript) => {
+      // main's fs.scan arrived while a refresh reads: it says what main already holds and reads the rest itself, so what
+      // this pass has not begun is left to it. On a slow machine mawsd's first scan can come after the fallback has fired,
+      // and a store of thousands was then read again whole, each transcript told to a mawsd that held it.
+      if (mode === 'refresh' && this.commandsQueued > 0) {
+        gaveWay = true;
+        return;
+      }
       visited.push(file.sessionId);
       const cached = this.summaries.get(file.sessionId);
       if (cached && cached.transcriptPath === file.path && matchesKnown(file, cached)) {
@@ -2128,7 +2137,7 @@ export class FsService {
     // a transcript the listing held and its summary then found missing is decided by a look too, before the answer
     await Promise.all([...looked, ...visited.flatMap((sessionId) => this.settling.get(sessionId)?.promise ?? [])]);
     const result = { projects: countSlugs(this.listed.values()), sessions: this.listed.size, changed: todo.length, durationMs: Math.round(performance.now() - started) };
-    if (!summarising) return result;
+    if (!summarising || gaveWay) return result; // the scan behind it reports its own progress and end
     this.send('fs.scanProgress', { scanned, total: todo.length });
     this.lastScanAt = new Date().toISOString();
     this.lastScan = result;

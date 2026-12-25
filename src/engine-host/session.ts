@@ -88,7 +88,7 @@ import type { Promotion } from './transport'; // ticket 851, M2
 import { realClock, SheetRingFold, SheetRinger, type RingerClock, type SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
 import { count, lineEntry, probing, sessionTag, timed } from '@shared/perf/load-probe'; // perf-under-load M0
-import { countInboundFrame, sizeBucketMiB } from './load-counts'; // perf-under-load M0
+import { countInboundFrame, countStatusOut, sizeBucketMiB } from './load-counts'; // perf-under-load M0
 
 export { HostHookRegistry } from './host-hooks';
 export type { Catalog } from './session-status';
@@ -2819,8 +2819,8 @@ export class EngineSession {
     let status!: EngineSessionStatus;
     const signature = timed('status.sign', () => JSON.stringify({ ...(status = this.status()), lastEventSeq: 0 })); // perf-under-load M0
     if (signature === this.lastStatusSignature) return;
+    if (probing()) countStatusOut(this.spec.appSessionId, this.lastStatusSignature, signature); // perf-under-load M0
     this.lastStatusSignature = signature;
-    if (probing()) count(`status.out#${sessionTag(this.spec.appSessionId)}`); // perf-under-load M0
     this.emit('status', status);
   }
 

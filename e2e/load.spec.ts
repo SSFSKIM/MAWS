@@ -86,6 +86,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   const arms: Arm[] = [];
   const host: LoadSummary['host'] = [];
   const counts: Record<string, Record<string, number | null>>[] = [];
+  const spans: Record<string, { from: number; to: number }>[] = [];
   let shadow: ShadowReading | null = null;
   try {
     if (pinned !== null) {
@@ -106,6 +107,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
       arms.push(result.arm);
       host.push(...result.host);
       counts.push(result.readings);
+      spans.push(result.spans);
     }
     // the transcript index's shadow (its spec, Design §9): a launch of its own after the counted windows, so nothing
     // counted above ran with the check's second answer
@@ -122,6 +124,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     await pages.close();
     removeCheckout(checkout);
     if (productRoot !== null) removeProduct(productRoot);
+    if (counted) keepSceneLines(root, out); // each launch's probe lines, so a count that misses can be placed from them
     rmSync(root, { recursive: true, force: true });
   }
 
@@ -133,7 +136,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     baseline: 'pending' in LOAD_BASELINE ? null : { commit: LOAD_BASELINE.commit, spreads },
   };
   writeFileSync(join(out, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
-  writeFileSync(join(out, 'counts.json'), `${JSON.stringify({ driver, readings: counts }, null, 2)}\n`);
+  writeFileSync(join(out, 'counts.json'), `${JSON.stringify({ driver, readings: counts, spans }, null, 2)}\n`);
   for (const line of lines(summary)) console.log(line);
 
   for (const arm of arms) expect(arm.validity.filter((v) => !v.ok), `arm ${arm.order} (${arm.build}) ran the workload`).toEqual([]);

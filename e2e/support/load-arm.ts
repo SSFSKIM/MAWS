@@ -434,6 +434,7 @@ export interface ArmResult {
   arm: Arm;
   host: { at: number; load1: number }[];
   readings: Record<string, Record<string, number | null>>;
+  spans: Record<string, { from: number; to: number }>; // each recorded window's clock, which places a kept probe line in it
 }
 
 /** One arm: the scene launched and built, its windows played, its validity and numbers assembled, its processes ended. */
@@ -558,7 +559,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     // DL-65: the takes set aside, each with its directives' check, which no verdict reads
     const retakes: SetAside[] = (quiet?.setAside ?? []).map(({ run, take, cores }) => ({ window: run.name, take, from: run.from, to: run.to, cores, ...(run.streams.length > 0 && { streams: { ...windowStreamCheck(run, run.streams, expected), check: `streams in ${run.name}` } }) }));
     const arm: Arm = { build: o.build, product: o.product, ...(o.tree !== undefined && { tree: o.tree }), driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity), ...(quiet !== null && quiet.waits.length > 0 && { waits: quiet.waits }), ...(retakes.length > 0 && { retakes }), ...(collected !== null && { collection: collected.pass }) };
-    result = { arm, host: scene.sampler?.host ?? [], readings };
+    result = { arm, host: scene.sampler?.host ?? [], readings, spans: Object.fromEntries(recorded.map((r) => [r.name, { from: r.from, to: r.to }])) };
   } finally {
     leftover = await scene.close();
   }
