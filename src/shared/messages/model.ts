@@ -42,6 +42,17 @@ export const MessagesReadSchema = z.union([
   z.strictObject({ project: z.string().min(1).max(200), through: At }),
 ]);
 export type MessagesRead = z.infer<typeof MessagesReadSchema>;
+// The app's Inbox asks and marks over several projects at once (docs/doperpowers/specs/2026-12-25-inbox-design.md): two of
+// sminos's projects can be one row of the app's, and null is every one
+export const MessagesProjectsSchema = z.array(z.string().min(1).max(200)).max(1_000).nullable();
+export const MessagesMarkSchema = z.union([
+  z.strictObject({ ids: z.array(z.string().regex(/^[1-9]\d{0,15}$/)).min(1).max(READ_MAX) }),
+  z.strictObject({ projects: MessagesProjectsSchema, through: At }),
+]);
+export type MessagesMark = z.infer<typeof MessagesMarkSchema>;
+export type FiledMessage = ToldMessage & { project: string };
+export interface MessagesList { messages: FiledMessage[]; more: boolean } // newest first
+
 export const MessagesOpenSchema = z.strictObject({ session: z.string().min(1).max(200) });
 
 // ---- the rule ---------------------------------------------------------------------------------------------------------

@@ -90,7 +90,8 @@ import { registerFolders } from './machine/folders'; // P5 O7 M9
 import { registerSetupTrust, type SetupGuard } from './machine/setup'; // P5 O7 M9
 import { startOwnerChannel } from './owner/register';
 import { startChannel, type ChannelRecorder } from './channel/register'; // P5 O8 M7b
-import { createMessagesService, type MessagesService } from './messages/service';
+import { startMessages } from './messages/register';
+import type { MessagesService } from './messages/service';
 import { startTriage } from './triage/service'; // the attention sidebar
 import { TerminalMod, terminalModSource } from './triage/terminal-mod';
 import { startEngineConfigure } from './settings/engine-configure';
@@ -1087,6 +1088,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   parts.splice(parts.length - 1, 0, ['connectors', () => connectors.stop()], ['connector sign-in', () => signIn.stop()], ['delivery', () => delivery.stop()]);
   settling.push(connectors, signIn);
 
+  const messages = startMessages({ index, register: bus.register, emit: bus.emit });
   const root = allSettling(settling);
   return {
     view: spineView.view,
@@ -1099,7 +1101,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
     ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
-    ...(index.unavailable !== null ? {} : { messages: createMessagesService({ index, show: (appSessionId) => bus.emit('attention.showAsked', { appSessionId }) }) }),
+    ...(messages === null ? {} : { messages }),
     ...(taskBoardHome === undefined ? {} : { taskBoardHome }), // the hosted store's H3 M2
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
     ...(peers === undefined ? {} : { peers }), // the Peers spec's M1

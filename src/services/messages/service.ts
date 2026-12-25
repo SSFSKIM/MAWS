@@ -8,7 +8,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { summaryAnswers } from '@shared/owner/ask-summary';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
-import { PAGE, unreadOf, wordOf, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
+import { PAGE, unreadOf, wordOf, type FiledMessage, type MessagesList, type MessagesMark, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
 import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
@@ -16,15 +16,21 @@ import type { Index } from '../index/index';
 export interface MessagesService {
   overview(): MessagesOverview;
   project(id: string, asked: { unread: boolean; before: string | null }): MessagesPage;
-  read(mark: MessagesRead): void;
+  /** The Inbox's list: of the projects named (null: all), the unread ones or the read ones, newest first. */
+  list(asked: { projects: readonly string[] | null; of: 'unread' | 'read'; before: string | null }): MessagesList;
+  read(mark: MessagesRead | MessagesMark): void;
   open(session: string): boolean; // asks the app to show it; false where MAWS has no record of it
 }
 
 export interface MessagesDeps {
   index: Pick<Index, 'channel' | 'sessions' | 'projects' | 'transaction' | 'revision'>;
   show(appSessionId: AppSessionId): void;
+  marked?(): void; // messages were marked read
   now?(): number;
 }
+
+// The Messages page asks one project at a time, and its answers do not name it
+const unfiled = ({ project: _, ...message }: FiledMessage): ToldMessage => message;
 
 interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean }
 
@@ -47,7 +53,7 @@ function answerText(text: string, question: string): string {
   return text;
 }
 
-export function createMessagesService({ index, show, now = Date.now }: MessagesDeps): MessagesService {
+export function createMessagesService({ index, show, marked, now = Date.now }: MessagesDeps): MessagesService {
   let kept: ({ key: string } & ReturnType<typeof count>) | null = null;
   let journal: { key: string; told: ToldEntry[] } | null = null;
 
@@ -114,13 +120,13 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
     return found;
   }
 
-  function messagesOf(spoken: readonly SpokenEntry[], unread: ReadonlySet<number>): ToldMessage[] {
+  function messagesOf(spoken: readonly SpokenEntry[], unread: ReadonlySet<number>): FiledMessage[] {
     if (spoken.length === 0) return [];
     const sessions = recordsBy();
     const questions = spoken.filter((entry) => entry.kind === 'question');
     const answers = new Map<string, string>();
-    if (questions.length > 0)
-      for (const entry of index.channel.answersSince(spoken[0]!.project, Math.min(...questions.map(({ at }) => at)))) {
+    for (const project of new Set(questions.map((entry) => entry.project)))
+      for (const entry of index.channel.answersSince(project, Math.min(...questions.flatMap((asked) => (asked.project === project ? [asked.at] : []))))) {
         const question = questionOf(entry);
         if (question !== null && !answers.has(question)) answers.set(question, entry.text);
       }
@@ -131,6 +137,7 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
       const answer = told === undefined ? null : answerText(told, entry.text);
       return {
         id: String(entry.id),
+        project: entry.project,
         kind: entry.kind === 'question' ? 'question' : 'message',
         session: { id: entry.engineSessionId ?? entry.appSessionId ?? '-', app: record?.appId ?? null, title: record?.title.text ?? '' },
         at: new Date(entry.at).toISOString(),
@@ -170,21 +177,32 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
       const cursor = before === null ? null : Number(before);
       if (!only) {
         const spoken = index.channel.tellings(id, { before: cursor, limit: PAGE + 1 }, now());
-        return { messages: messagesOf(spoken.slice(0, PAGE), unread), more: spoken.length > PAGE };
+        return { messages: messagesOf(spoken.slice(0, PAGE), unread).map(unfiled), more: spoken.length > PAGE };
       }
       const newest = owed.map(({ entry }) => entry).sort((a, b) => b.at - a.at || b.id - a.id);
       const from = cursor === null ? null : index.channel.spoken([cursor])[0];
       const rest = cursor === null ? newest : from === undefined ? [] : newest.filter((entry) => entry.at < from!.at || (entry.at === from!.at && entry.id < from!.id));
-      return { messages: messagesOf(index.channel.spoken(rest.slice(0, PAGE).map((entry) => entry.id)), unread), more: rest.length > PAGE };
+      return { messages: messagesOf(index.channel.spoken(rest.slice(0, PAGE).map((entry) => entry.id)), unread).map(unfiled), more: rest.length > PAGE };
+    },
+
+    list({ projects, of, before }) {
+      const wanted = projects === null ? null : new Set(projects);
+      const asked = counted().entries.filter(({ entry }) => wanted === null || wanted.has(entry.project)).reverse(); // newest first
+      const from = before === null ? 0 : asked.findIndex(({ entry }) => entry.id === Number(before)) + 1;
+      if (before !== null && from === 0) return { messages: [], more: false }; // let go since, with all before it
+      const rest = asked.slice(from).filter(({ unread }) => unread === (of === 'unread'));
+      const ids = rest.slice(0, PAGE).map(({ entry }) => entry.id);
+      return { messages: messagesOf(index.channel.spoken(ids), new Set(of === 'unread' ? ids : [])), more: rest.length > PAGE };
     },
 
     read(mark) {
+      const only = 'project' in mark ? new Set([mark.project]) : 'projects' in mark && mark.projects !== null ? new Set(mark.projects) : null;
       const named = 'ids' in mark ? new Set(mark.ids.map(Number)) : null;
       const through = 'through' in mark ? Date.parse(mark.through) : 0;
       const { entries } = counted();
       const read = new Map<SessionRecord, string[]>();
       for (const { entry, record, unread } of entries)
-        if (unread && record !== null && entry.project === mark.project && (named === null ? entry.at <= through : named.has(entry.id))) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
+        if (unread && record !== null && (only === null || only.has(entry.project)) && (named === null ? entry.at <= through : named.has(entry.id))) read.set(record, [...(read.get(record) ?? []), keyOf(entry)]);
       if (read.size === 0) return;
       const since = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // said since the person's last prompt, which itself reads all before it
       const rest = new Map([...read.keys()].map((record) => [record, new Set<string>()])); // the replies of which a message is still unread
@@ -199,6 +217,7 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
       index.transaction(() => {
         for (const [record, ids] of read) index.sessions.readAhead(record.appId, ids, (id) => since.get(record)!.has(id));
       });
+      marked?.();
     },
 
     open(session) {

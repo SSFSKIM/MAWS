@@ -182,3 +182,36 @@ it('pages through the older ones, and shows a session it has a record of', () =>
   expect(show).toHaveBeenCalledWith(id);
   expect(service.open('none')).toBe(false);
 });
+
+it('lists every project’s unread messages as one, then those read, and marks a list of projects up to a moment', () => {
+  for (const n of [1, 2, 3]) session(n);
+  for (let n = 0; n < 45; n += 1) said(1 + (n % 3), -100 + n, { project: `project-${1 + (n % 3)}` });
+  const first = service.list({ projects: null, of: 'unread', before: null });
+  const second = service.list({ projects: null, of: 'unread', before: first.messages.at(-1)!.id });
+  const all = [...first.messages, ...second.messages];
+  expect([first.more, second.more, all.length]).toEqual([true, false, 45]);
+  expect(all.map((message) => message.at)).toEqual(all.map((message) => message.at).sort().reverse());
+  expect(service.list({ projects: null, of: 'read', before: null }).messages).toEqual([]);
+
+  service.read({ projects: ['project-1', 'project-2'], through: at(-60) });
+  const left = service.list({ projects: null, of: 'unread', before: null }).messages;
+  expect(left.filter((message) => message.project !== 'project-3').every((message) => message.at > at(-60))).toBe(true);
+  expect(left.filter((message) => message.project === 'project-3')).toHaveLength(15);
+  const read = service.list({ projects: ['project-1'], of: 'read', before: null }).messages;
+  expect(read.length + left.filter((message) => message.project === 'project-1').length).toBe(15);
+  // a page of what is unread goes on from a message read meanwhile
+  service.read({ ids: [left[0]!.id] });
+  expect(service.list({ projects: null, of: 'unread', before: left[0]!.id }).messages.map((message) => message.id)).toEqual(left.slice(1).map((message) => message.id));
+});
+
+it('answers a question in each project of one list from that project’s own words', () => {
+  session(1);
+  session(2);
+  const ask = (n: number, project: string, answer: string) => {
+    said(n, -20, { project, kind: 'question', src: sheetSrc(project, sessionIdFor(n), 'q1', 'question') });
+    said(n, -10, { project, kind: 'answered', src: sheetSrc(project, sessionIdFor(n), 'q1', 'answered'), text: answer });
+  };
+  ask(1, 'project-1', 'one');
+  ask(2, 'project-2', 'two');
+  expect(service.list({ projects: null, of: 'read', before: null }).messages.map(({ project, answer }) => [project, answer]).sort()).toEqual([['project-1', 'one'], ['project-2', 'two']]);
+});
