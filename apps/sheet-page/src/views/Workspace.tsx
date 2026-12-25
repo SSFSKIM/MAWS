@@ -2,7 +2,7 @@
 // Task Board at `/tasks` (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §12). It
 // reads the store, says the session's title and whether it is stopped to the bar and to the sheet (C3b's `live`), writes the browser tab's title (F8),
 // and sweeps the memory's old entries once when it first loads (T19).
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { boardCounts } from '@shared/task-board/counts';
 import type { Api } from '../api';
 import { isOpen, type AsksStore, type ShownAsk } from '../asks';
@@ -59,9 +59,16 @@ export default function Workspace({ place, store, asks, board, messages, api, co
   // C8 (N20): the address may be the record's keeper's; once a model is shown, its record's summary
   const storage = state.shown !== null && state.shown.session === session && state.shown.model ? state.shown.model.session : undefined;
   const summary = session === null ? undefined : summaryAt(sessions, session, storage);
+  const here = session === null ? NO_SHOWN : shownAsks.filter(({ ask }) => isAskAt(ask, session, summary));
+  // What ended while its session's page stood goes as the person leaves it, and not before they have seen it there
+  const stood = useRef<readonly string[]>([]);
+  useEffect(() => () => asks?.left(stood.current), [asks, session]);
+  useEffect(() => {
+    stood.current = here.map(({ ask }) => ask.id);
+  });
   const chosen = place.at === 'board' && place.task !== null && boardState !== null ? chosenOf(boardState, place.task) : null;
   const project = place.at === 'messages' && place.project !== null ? inbox?.projects?.find((each) => each.id === place.project) : undefined;
-  const title = project ? (project.name ?? MESSAGES.noProject) : summary ? titleNameOf(summary) : chosen !== null && chosen !== 'none' && 'task' in chosen ? chosen.task.title : null;
+  const title = project ? (project.name ?? MESSAGES.noProject) : summary ? titleNameOf(summary) : here.length > 0 ? here[0]!.ask.title : chosen !== null && chosen !== 'none' && 'task' in chosen ? chosen.task.title : null;
   const stopped = summary?.live === false;
   const tasks = boardState?.on === true;
   useEffect(() => setBar({ title, stopped, tasks }), [setBar, title, stopped, tasks]);
@@ -74,6 +81,5 @@ export default function Workspace({ place, store, asks, board, messages, api, co
   if (place.at === 'messages') return messages ? <MessagesView store={messages} asks={open} project={place.project} navigate={navigate} /> : null;
   if (place.at === 'overview') return <Overview sessions={sessions} open={(next) => navigate({ at: 'sheet', session: next })} />;
   if (state.shown === null || state.shown.session !== place.session) return null;
-  const here = shownAsks.filter(({ ask }) => isAskAt(ask, place.session, summary));
   return <SheetView asks={asks && here.length > 0 ? <Asks store={asks} asks={here} host={host} /> : null} shown={state.shown} live={summary?.live ?? null} door={state.door} connection={connection} host={host} outline={outline} navigate={navigate} adopted={store.adopted} />;
 }

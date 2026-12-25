@@ -115,7 +115,6 @@ export function App() {
   }, []);
   useEffect(() => {
     store.show(place.at === 'sheet' ? place.session : null);
-    asks.moved(); // another place: what was answered on the one before is gone from it
     board.show(place.at === 'board' ? { task: place.task } : null);
     messages.show(place.at === 'messages' ? { project: place.project } : null);
   }, [place]);

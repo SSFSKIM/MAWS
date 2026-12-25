@@ -47,7 +47,6 @@ export const SHEET_WORDS = {
     goneAnswer: 'Your answer was not sent.',
     unsure: 'The session has not confirmed this answer. If the question stays here, send it again.',
     closedUnsure: 'The question closed, but it is not known whether the session took your answer.',
-    back: 'The session did not take this answer. Send it again.',
   },
   answerName: (id: string) => `Your answer to ${id}`, // the text field's accessible name
   recommended: 'Recommended',

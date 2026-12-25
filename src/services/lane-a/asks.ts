@@ -8,7 +8,8 @@ import type { LaneAEntry } from '@shared/lane-a/attention-entry';
 import type { AskAnswered, AskGiven, OpenAsk } from '@shared/sheet/asks';
 
 export interface AsksService {
-  list(): OpenAsk[]; // oldest first; a change of it is an `attention.changed`
+  list(): OpenAsk[] | null; // oldest first; a change of it is an `attention.changed`. null: not known yet (`ready`)
+  readonly ready: Promise<void>; // each bridge found at the spine's load has said what it holds
   answer(given: AskGiven): Promise<AskAnswered>;
 }
 
@@ -17,11 +18,14 @@ export interface Asks extends AsksService {
 }
 
 export interface AsksDeps {
+  ready: Promise<void>;
   title(appId: AppSessionId): string | null;
   answer(appId: AppSessionId, request: string, answer: RequestAnswer): Promise<LaneAAnswerOutput>;
 }
 
-export function createAsks({ title, answer }: AsksDeps): Asks {
+export function createAsks({ ready, title, answer }: AsksDeps): Asks {
+  let known = false;
+  void ready.then(() => (known = true));
   const sessions = new Map<AppSessionId, readonly LaneAEntry[]>();
   const refused = (message: string): AskAnswered => ({ ok: false, why: 'refused', message });
 
@@ -31,8 +35,9 @@ export function createAsks({ title, answer }: AsksDeps): Asks {
       else sessions.set(appId, entries);
     },
 
+    ready,
     list: () =>
-      [...sessions]
+      !known ? null : [...sessions]
         .flatMap(([appId, entries]) =>
           entries.flatMap(({ item, request }) =>
             request.kind !== 'question.requested' || request.questions.length === 0

@@ -15,11 +15,11 @@ The page at `/` and `/s/<session>` lists the open questions of terminal and back
 - **On the session's page** they stand above the sheet's own cards: one card a call, since the tool takes one answer for the call's one to four questions. A choice and typed words may both be given; they go as the older tool joins them, `Zone fares, Season tickets, and …`. A question left alone in an answered card is left out.
 - **A question its session waits on** says "The session is waiting for this answer." and has no Dismiss: declining one ends the agent's turn, which a button of that name does not say. The others have it, and the agent is told quietly, as after the terminal's own dismiss.
 - **An answer** takes the road the app's card takes (`driver.answer`): refused if the terminal answered first or has the dialog up, its words then on the card.
-- **What stays on screen.** An answer sent from the page stands as sent until the person goes to another place. One answered in the terminal leaves, unless something was written for it here: then the card says it was not sent. An answer whose fate is not known says so, and says to send it again only if the question stays.
+- **What stays on screen.** An answer sent from the page stands as sent until the person goes to another place. One answered in the terminal leaves, unless something was written for it here: then the card says it was not sent. An answer whose fate is not known says so, and says to send it again only if the question stays. A card that ended while the person was elsewhere waits for them to have seen it on its session's page.
 
 ## On the page's server
 
-The live connection's `ready` carries `asks`, the whole list, and `{ t: 'asks', asks }` follows when it changes (each `attention.changed`, told only where the list differs). `POST /api/asks` takes one answer or dismissal, under the composite's §8.2: the page's Host, exactly its Origin, the credential, and the pairing asked again once the body has come. An agent's words are text and Markdown on the card, as on a sheet's.
+The live connection's `ready` carries `asks`, the whole list, and `{ t: 'asks', asks }` follows when it changes (each `attention.changed`, told only where the list differs). Just after the services load, before each bridge has said what it holds (15 s at most), `ready` goes without `asks` and the page keeps the cards it has: an empty list would close them. `POST /api/asks` takes one answer or dismissal, under the composite's §8.2: the page's Host, exactly its Origin, the credential, and the pairing asked again once the body has come. An agent's words are text and Markdown on the card, as on a sheet's.
 
 No wire version moves: the page server calls the service in process.
 

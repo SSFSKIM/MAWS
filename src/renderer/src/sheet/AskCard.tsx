@@ -14,7 +14,7 @@ const W = SHEET_WORDS.ask;
 
 /** Where an ask stands with the person: open to answer (with why the last try did not land), or ended, and how. */
 export type AskStanding =
-  | { is: 'open' | 'sending' | 'unsure' | 'back' }
+  | { is: 'open' | 'sending' | 'unsure' }
   | { is: 'refused'; why: string }
   | { is: 'sent' | 'dismissed' | 'gone' | 'closed-unsure' };
 
@@ -36,7 +36,7 @@ export function AskCard({ ask, draft, standing, host, onDraft, onSend, onDismiss
   const busy = standing.is === 'sending';
   const ended = standing.is === 'sent' || standing.is === 'dismissed' || standing.is === 'gone' || standing.is === 'closed-unsure';
   const said = {
-    open: null, sending: null, dismissed: null, sent: W.sent, unsure: W.unsure, back: W.back, 'closed-unsure': W.closedUnsure,
+    open: null, sending: null, dismissed: null, sent: W.sent, unsure: W.unsure, 'closed-unsure': W.closedUnsure,
     gone: written ? `${W.gone} ${W.goneAnswer}` : W.gone,
     refused: standing.is === 'refused' ? SHEET_WORDS.notSentNote(standing.why) : null,
   }[standing.is];
@@ -44,7 +44,7 @@ export function AskCard({ ask, draft, standing, host, onDraft, onSend, onDismiss
     <article data-ask={ask.id} data-ask-standing={standing.is} className="@container min-w-0 rounded-md">
       <div className={`${CARD} ${ended ? 'text-fg-muted' : ''}`}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-fg-muted">
-          <span className="transcript-badge shrink-0">{W.mark}</span>
+          <span className="shrink-0 rounded-full border border-border-strong px-1.5">{W.mark}</span>
           {ask.subagent !== null && <span className="shrink-0">{W.subagent}</span>}
           {ask.waits && !ended && <span className="min-w-0">{W.waits}</span>}
         </div>
@@ -110,7 +110,7 @@ function AskQuestion({ ask, at, part, answer, ended, dismissed, busy, host, onPa
       </RadioGroup.Root>
     );
   return scoped(
-    <div data-ask-question={at + 1} className="flex min-w-0 flex-col gap-3">
+    <div data-ask-question={at + 1} className={`flex min-w-0 flex-col gap-3 ${at > 0 ? 'border-t border-border pt-3' : ''}`}>
       <div className="flex min-w-0 flex-col gap-1">
         {question.header && <span className="min-w-0 truncate text-ui-sm text-fg-muted">{question.header}</span>}
         <p className="m-0 font-medium whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{question.question}</p>

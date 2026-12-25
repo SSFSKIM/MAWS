@@ -70,6 +70,7 @@ test('lists a session’s questions its sheet does not hold, marked, and hands t
     await expect(card.getByLabel('Your answer to Open rows')).toHaveValue('End the ones older than 2020.');
     await send.click();
     await expect(card.getByText('Sent to the session.')).toBeVisible();
+    await expect(page.getByRole(BAR)).toContainText('Fare table cleanup');
     await expect(card.getByText('Zone fares, Season tickets')).toBeVisible();
     expect(bridges[ALONE]!.decisions).toMatchObject([{ request: 'toolu_scope', body: { behavior: 'allow', by: 'maws', updatedInput: { answers: { 'Which fares should the cleanup cover?': 'Zone fares, Season tickets', 'What should happen to rows with no end date?': 'End the ones older than 2020.' } } } }]);
     await page.getByRole(BAR).getByRole('link', { name: 'All sessions' }).click();

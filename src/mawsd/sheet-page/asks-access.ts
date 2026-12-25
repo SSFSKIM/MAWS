@@ -10,7 +10,7 @@ export interface AsksAccess {
 }
 
 // The stand-in a page with no spine is given, and a root with no lane A's: nothing is open, and an answer finds it gone
-const NONE: AsksService = { list: () => [], answer: () => Promise.resolve({ ok: false, why: 'gone' }) };
+const NONE: AsksService = { ready: Promise.resolve(), list: () => [], answer: () => Promise.resolve({ ok: false, why: 'gone' }) };
 export const NO_ASKS: AsksAccess = { service: () => Promise.resolve(NONE) };
 
 export function asksOf(spine: Pick<LazySpine, 'ensure'>): AsksAccess {

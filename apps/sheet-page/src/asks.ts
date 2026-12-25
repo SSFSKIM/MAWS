@@ -9,6 +9,8 @@ export interface ShownAsk {
   ask: OpenAsk;
   draft: AskDraft;
   standing: AskStanding;
+  // the last try that reached the session, or may have: what it carried, and how the ask ends if it closes now
+  tried?: { draft: AskDraft; ends: Extract<AskStanding, { is: 'sent' | 'dismissed' | 'closed-unsure' }> };
 }
 
 export interface AsksStore {
@@ -18,7 +20,7 @@ export interface AsksStore {
   draft(id: string, draft: AskDraft): void;
   send(id: string): void;
   dismiss(id: string): void;
-  moved(): void; // the person went to another place: those that ended leave
+  left(ids: readonly string[]): void; // the person left the place these stood at: those that ended there were seen, and go
   reset(): void; // the pairing ended or changed
 }
 
@@ -44,19 +46,22 @@ export function createAsksStore({ send: ask }: { send(given: AskGiven): Promise<
   function gone(each: ShownAsk): ShownAsk | null {
     const { is } = each.standing;
     if (is === 'sending' || (ENDED.has(is) && is !== 'gone')) return each; // its answer says what became of it
-    if (is === 'unsure') return { ...each, standing: { is: 'closed-unsure' } };
+    if (each.tried !== undefined) return { ...each, draft: each.tried.draft, standing: each.tried.ends };
     return written(each) ? { ...each, standing: { is: 'gone' } } : null;
   }
 
-  function give(id: string, given: AskGiven, done: AskStanding): void {
-    if (shown(id)?.standing.is === 'sending') return;
+  function give(id: string, given: AskGiven, done: { is: 'sent' | 'dismissed' }): void {
+    const sent = shown(id);
+    if (sent === undefined || sent.standing.is === 'sending') return;
     const under = pairing;
     change(id, { standing: { is: 'sending' } });
     void ask(given).then((answered) => {
       if (under !== pairing) return;
-      const standing: AskStanding = answered.ok ? done : answered.why === 'refused' ? { is: 'refused', why: answered.message } : answered.why === 'gone' ? { is: 'gone' } : listed.has(id) ? { is: 'unsure' } : { is: 'closed-unsure' };
-      const each = shown(id);
-      if (each === undefined) return;
+      const was = shown(id);
+      if (was === undefined) return;
+      const reached = answered.ok || answered.why === 'unsure';
+      const each: ShownAsk = reached ? { ...was, tried: { draft: sent.draft, ends: answered.ok ? done : { is: 'closed-unsure' } } } : was;
+      const standing: AskStanding = answered.ok ? done : answered.why === 'refused' ? { is: 'refused', why: answered.message } : { is: answered.why };
       const next = !listed.has(id) || standing.is === 'gone' ? gone({ ...each, standing }) : { ...each, standing };
       set(state.flatMap((entry) => (entry.ask.id !== id ? [entry] : next === null ? [] : [next])));
     });
@@ -76,8 +81,8 @@ export function createAsksStore({ send: ask }: { send(given: AskGiven): Promise<
         if (was === undefined) return { ask: each, draft: emptyDraft(each), standing: { is: 'open' } };
         const { is } = was.standing;
         if (before.has(each.id) || !ENDED.has(is)) return { ...was, ask: each };
-        // back in the list after it had left it: open as before, and where an answer was sent the session did not take it
-        return { ...was, ask: each, standing: { is: is === 'gone' ? 'open' : 'back' } };
+        // back in the list after it had left it: open as before, and where an answer was sent, not confirmed after all
+        return { ...was, ask: each, standing: { is: was.tried === undefined ? 'open' : 'unsure' } };
       });
       const left = state.flatMap((each) => (listed.has(each.ask.id) ? [] : (gone(each) ?? [])));
       set([...next, ...left].sort((a, b) => a.ask.askedAt.localeCompare(b.ask.askedAt)));
@@ -88,8 +93,9 @@ export function createAsksStore({ send: ask }: { send(given: AskGiven): Promise<
       if (each !== undefined && written(each)) give(id, { id, answers: answersOf(each.ask, each.draft) }, { is: 'sent' });
     },
     dismiss: (id) => give(id, { id, dismiss: true }, { is: 'dismissed' }),
-    moved() {
-      if (state.some(({ standing }) => !isOpen(standing))) set(state.filter(({ standing }) => isOpen(standing)));
+    left(ids) {
+      const seen = (each: ShownAsk) => !isOpen(each.standing) && ids.includes(each.ask.id);
+      if (state.some(seen)) set(state.filter((each) => !seen(each)));
     },
     reset() {
       pairing += 1;

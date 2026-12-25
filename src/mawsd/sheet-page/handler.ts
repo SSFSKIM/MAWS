@@ -215,7 +215,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   const send = (connection: Live, message: object) => {
     if (connection.ws.readyState === connection.ws.OPEN) connection.ws.send(JSON.stringify(message));
   };
-  const toldOf = (sessions: { session: string }[], door: unknown, asks: unknown) => new Map([['', JSON.stringify(door)], [ASKS, JSON.stringify(asks)], ...sessions.map((each) => [each.session, JSON.stringify(each)] as [string, string])]);
+  const toldOf = (sessions: { session: string }[], door: unknown, asks: unknown) => new Map([['', JSON.stringify(door)], ...(asks === null ? [] : [[ASKS, JSON.stringify(asks)] as [string, string]]), ...sessions.map((each) => [each.session, JSON.stringify(each)] as [string, string])]);
   const sameAs = (told: Map<string, string> | null, now: Map<string, string>) => told !== null && told.size === now.size && [...now].every(([key, value]) => told.get(key) === value);
   // A change sent, and what the connection now holds
   const sendChange = (connection: Live, message: { t: string; session: string; summary: unknown }) => {
@@ -232,10 +232,12 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
     else if (connection.ready) sendChange(connection, message);
   };
   // The questions asked with the tool before the sheet, whole, where they are not what the connection last heard. While a
-  // snapshot is out nothing is said: it reads them as it is sent
+  // snapshot is out nothing is said: it reads them as it is sent. Nor before they are known (just after the spine's load,
+  // when an empty list would close every card of the page's): the snapshot goes without them, and they follow
   const asksMoved = (connection: Live) => {
     if (connection.held || !connection.ready || connection.asks === null) return;
     const asks = connection.asks.list();
+    if (asks === null) return;
     const now = JSON.stringify(asks);
     if (connection.told?.get(ASKS) === now) return;
     connection.told?.set(ASKS, now);
@@ -259,7 +261,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
     try {
       connection.release ??= deps.hold('the sheet page: a live connection', true);
       const service = await deps.sheets.service();
-      connection.asks = await deps.asks.service();
+      const asked = (connection.asks = await deps.asks.service());
       await deps.discovery();
       if (!current()) return;
       connection.unsubscribe ??= deps.onEvent((owner, message) => {
@@ -272,12 +274,13 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       if (!current()) return;
       const held = connection.held;
       connection.held = null;
-      const asks = connection.asks.list();
+      const asks = asked.list();
+      if (asks === null) void asked.ready.then(() => connection.asks === asked && asksMoved(connection));
       const now = toldOf(sessions, door, asks);
       if (!(connection.quiet && connection.ready && sameAs(connection.told, now))) {
         connection.ready = true;
         connection.told = now;
-        send(connection, { t: 'ready', v: 1, sessions, door, asks });
+        send(connection, { t: 'ready', v: 1, sessions, door, ...(asks !== null && { asks }) });
       }
       for (const message of held) sendChange(connection, message);
     } catch (error) {

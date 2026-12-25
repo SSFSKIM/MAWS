@@ -289,6 +289,8 @@ export interface SpineRoot {
   words?: WordsService;
 }
 
+const ASKS_KNOWN_MS = 15_000; // the open questions are told by then, whatever a bridge still owes
+
 export function startSpine(deps: SpineDeps): SpineRoot {
   const { profile, data, hosts, engineEnv } = deps;
   const machineSettings = data.machineSettings;
@@ -353,10 +355,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // renderer starts empty). Each session the index holds for a terminal or a `--bg` job is probed for its sminos bridge,
   // under the sminos home from the process's environment, else the login shell's.
   if (attention) {
+    const laneAHome = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const laneA = createLaneADriver({
       watchContext: !deps.packaged && deps.env.MAWS_E2E === '1' ? diagnosticChannel('maws.lane-a.watch') : undefined,
       machine: deps.machine,
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      home: laneAHome,
       userData: profile,
       // M5: a watched session's jobs are derived from its transcript: the path the index knows, else where the engine writes it
       transcript: async (appId, engineSessionId) => {
@@ -389,7 +392,12 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       if (view === undefined) return; // no current snapshot yet: the digest keeps what it had
       indexSource.setBridged(appId, { running: view.state.turn.running, pending: laneAItems.stopping(appId), tool: view.tool });
     };
+    // Each session the index holds is probed, and each bridge that answers sends what it holds, some moments after the load
+    const heardAll = () => indexSource.discoveryApplied() && indexSource.holdersFolded() && !laneA.probes.busy() && laneA.list().every(({ appSessionId, bridge }) => bridge !== 'live' || views.has(appSessionId as AppSessionId));
     const open = createAsks({
+      ready: laneAHome.then(() => undefined, () => undefined).then(async () => {
+        for (const end = Date.now() + ASKS_KNOWN_MS; Date.now() < end && !heardAll(); ) await new Promise<void>((wake) => void setTimeout(wake, 100).unref());
+      }),
       title: (appId) => (index.unavailable === null ? (index.sessions.get(appId)?.title.text ?? null) : null),
       answer: (appId, request, given) => laneA.answer(appId, request, given),
     });

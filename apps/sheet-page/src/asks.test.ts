@@ -28,7 +28,9 @@ describe('the page’s asks', () => {
     expect(standings()).toEqual([['a', 'sending'], ['b', 'open']]);
     await answer({ ok: true });
     expect(standings()).toEqual([['a', 'sent'], ['b', 'open']]);
-    store.moved();
+    store.left(['b']); // another session's page
+    expect(standings()).toEqual([['a', 'sent'], ['b', 'open']]);
+    store.left(['a', 'b']);
     expect(standings()).toEqual([['b', 'open']]);
   });
 
@@ -42,18 +44,22 @@ describe('the page’s asks', () => {
     expect(store.state()[0]!.draft[0]!.picks).toEqual(['Red']);
   });
 
-  it('offers an answer again where the session did not take it', async () => {
+  it('offers an answer again where the session has not confirmed it, and never says one it may have taken was not sent', async () => {
     const { store, standings, answer } = started();
     store.draft('a', [{ picks: ['Red'], text: '' }, { picks: [], text: '' }]);
     store.send('a');
     await answer({ ok: true });
     store.heard([]);
     store.heard([ask('a')]);
-    expect(standings()).toEqual([['a', 'back']]);
+    expect(standings()).toEqual([['a', 'unsure']]);
+    store.heard([]); // confirmed late
+    expect(standings()).toEqual([['a', 'sent']]);
+    store.heard([ask('a')]);
     store.send('a');
     await answer({ ok: false, why: 'unsure' });
     expect(standings()).toEqual([['a', 'unsure']]);
-    store.heard([]);
+    store.send('a');
+    await answer({ ok: false, why: 'gone' });
     expect(standings()).toEqual([['a', 'closed-unsure']]);
   });
 });
