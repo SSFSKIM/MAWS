@@ -142,6 +142,23 @@ describe('live thinking label', () => {
     expect(shimmer().dataset.warmth).toBe('1');
   });
 
+  // Chromium tells of an end again when a finished animation's start is moved past now
+  it('sweeps every four seconds: an end told twice moves the next sweep once', async () => {
+    const store = await storeWith(streaming().b.events);
+    renderRow(rowOf(store.rows(), 'thinking'), { storeKey: store.key });
+    const sweep = { startTime: 1_000, playState: 'finished' };
+    shimmer().getAnimations = () => [sweep as unknown as Animation];
+    Object.defineProperty(document, 'timeline', { configurable: true, value: { currentTime: 2_600 } });
+    try {
+      fireEvent.animationEnd(shimmer());
+      sweep.playState = 'running';
+      fireEvent.animationEnd(shimmer());
+      expect(sweep.startTime).toBe(5_000);
+    } finally {
+      delete (document as { timeline?: unknown }).timeline;
+    }
+  });
+
   it('without a live process follows the events, not the clock', async () => {
     const { b, delta } = streaming();
     const store = await storeWith(b.events);

@@ -30,14 +30,14 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
       await expect(kind(page, 'Questions').locator('[data-inbox-count]')).toHaveText('4');
       await expect(kind(page, 'Tasks').locator('[data-inbox-count]')).toHaveText('3');
       expect(await cards(page).evaluateAll((items) => items.map((item) => item.getAttribute('data-inbox-kind')))).toEqual(['task', 'questions', 'questions', 'stopped', 'task', 'task']);
-      await project(page, 'palladion').click();
+      await project(page, 'atlas').click();
       await expect(cards(page)).toHaveCount(3);
 
       // answered there, as from its sheet; closed there, as on the board
-      const asked = cards(page).filter({ hasText: 'Which preview should open first' });
-      await asked.getByRole('radio', { name: 'The changed frame' }).click();
+      const asked = cards(page).filter({ hasText: 'Which view should open first' });
+      await asked.getByRole('radio', { name: 'The changed corner' }).click();
       await asked.getByRole('button', { name: /^Send/ }).click();
-      await expect.poll(() => scene.answers(ASKS), { timeout: 15_000 }).toMatchObject([{ kind: 'answer', id: 'q1', picks: ['The changed frame'] }]);
+      await expect.poll(() => scene.answers(ASKS), { timeout: 15_000 }).toMatchObject([{ kind: 'answer', id: 'q1', picks: ['The changed corner'] }]);
       await expect(waiting(page)).toHaveText('6', { timeout: 15_000 });
       // the card has moved up under the pointer, where a press counts for nothing until it has stood still
       await expect(async () => {
@@ -47,7 +47,7 @@ test('the Inbox: the same counts on every surface, and what is settled or read i
 
       // read here once its end has been before the person, in its place; and read elsewhere within five seconds
       const told = inbox(page).locator('[data-message]');
-      const first = told.filter({ hasText: 'The shader package now builds' });
+      const first = told.filter({ hasText: 'The map tiles now build' });
       await expect(first).toHaveAttribute('data-unread', '');
       const order = await told.evaluateAll((all) => all.map((one) => one.getAttribute('data-message')));
       await inbox(page).locator('[data-inbox-list]').evaluate((list) => list.scrollTo(0, list.scrollHeight));

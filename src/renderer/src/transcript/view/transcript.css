@@ -370,13 +370,13 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: transcript-shimmer 4s steps(48, end) 0.6s infinite;
+  animation: transcript-shimmer 1s steps(48, end) 0.6s forwards;
 }
 /* A finished thought keeps the warmth it ended with, without the sweep. */
 .transcript-thought-warm { color: color-mix(in oklab, var(--thinking-warm) var(--thinking-warmth, 0%), currentColor); }
 @keyframes transcript-shimmer {
-  0% { background-position: -100% 0; }
-  25%, 100% { background-position: 250% 0; }
+  from { background-position: -100% 0; }
+  to { background-position: 250% 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .transcript-shimmer { animation: none; background-image: none; }
@@ -575,7 +575,8 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-button[aria-disabled="true"] { cursor: default; }
 .transcript-tooltip-trigger { display: inline-flex; }
 .transcript-tooltip { max-width: 280px; padding: 6px 9px; font-size: var(--text-ui-sm); }
-@keyframes transcript-spin { to { transform: rotate(360deg); } }
+/* A turn a second, as `--animate-spin` has it and for its reasons (styles/app.css); the pages that share this sheet have none. */
+@keyframes transcript-spin { to { transform: rotate(21600deg); } }
 
 /* An open run is a branch of the conversation, not a stack of cards. Keep
    its 16px status gutter and reserve the full frame for actual output. */
@@ -685,7 +686,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   border: 1.5px solid var(--border-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: transcript-spin 1s linear infinite;
+  animation: transcript-spin 60s steps(1800) infinite;
 }
 .transcript-cell[data-status="running"] > .transcript-cell-line::before, .transcript-run-line[data-line="running"]::before { margin: 0 -2px 0 -13px; } /* the 9 px ring at the slot's right edge */
 /* a held call (decision 21) is not running: an empty slot where its ring would be */

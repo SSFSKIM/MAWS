@@ -291,8 +291,9 @@ export interface FactsSource { path: string; size: number; mtimeMs: number; dev:
 
 // `first`: the first prompt's row, once the file's head holds one; `headRead`, how much of the head was searched for it.
 // `from` and `offset` bound the whole lines the fold read, and `mark` is the bytes just before `offset`: a file that no
-// longer holds them there was written anew, not added to.
-interface Kept { dev: number; ino: number; fold: FactFold; from: number; offset: number; mark: Buffer; first: string | null; headRead: number }
+// longer holds them there was written anew, not added to. `deep`: it was read as far back as the reader looks, so only what
+// is added to it is news, a prompt found or not.
+interface Kept { dev: number; ino: number; fold: FactFold; from: number; offset: number; mark: Buffer; first: string | null; headRead: number; deep: boolean }
 
 /** Reads each transcript's facts, and follows the ones that grow from where the last reading ended. */
 export class PersonFactsReader {
@@ -311,12 +312,12 @@ export class PersonFactsReader {
       known.offset = (await foldRange(file, known.fold, known.offset, size)).to;
       known.mark = markOf(known.offset, tail, size) ?? NO_MARK;
       this.keep(path, known);
-      if (known.fold.settled) return factsOf(source, known, head);
+      if (known.fold.settled || known.deep) return factsOf(source, known, head);
     }
     const start = size - tail.length;
     const fold = new FactFold(id, start === 0);
     const read = eachLine(tail, start > 0, (line) => readLine(fold, line));
-    const entry: Kept = { dev: source.dev, ino: source.ino, fold, from: start + read.from, offset: start + read.to, mark: NO_MARK, first: null, headRead: 0 };
+    const entry: Kept = { dev: source.dev, ino: source.ino, fold, from: start + read.from, offset: start + read.to, mark: NO_MARK, first: null, headRead: 0, deep: false };
     if (!entry.fold.settled && head.length >= start && this.windows.some((window) => window >= size)) {
       // the summary's two windows hold the whole file between them
       const whole = new FactFold(id, true);
@@ -329,7 +330,10 @@ export class PersonFactsReader {
       try {
         // Whose a session is does not go stale: a program's is left out of the person's lists at any age, and only its
         // newest prompt says that nobody took it up.
-        if (this.now() - source.mtimeMs < DEEP_READ_AGE_MS || scripted(source.entrypoint)) await this.toPrompt(file, id, size, tail.length, entry);
+        if (this.now() - source.mtimeMs < DEEP_READ_AGE_MS || scripted(source.entrypoint)) {
+          await this.toPrompt(file, id, size, tail.length, entry);
+          entry.deep = true;
+        }
       } finally {
         this.leave();
       }

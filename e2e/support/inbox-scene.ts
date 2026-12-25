@@ -23,12 +23,12 @@ const DAY = 24 * HOUR;
 const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 
 const s = (project: string, title: string, standing: Standing, ago: number): SeedSession => ({ project, title, standing, ago });
-export const ASKS = 'edit-preview';
+export const ASKS = 'first-view';
 export const ASKS_TWO = 'orchard-harvest-planner-for-the-long-winter-and-everything-after-it';
 export const STOPPED = 'deploy-check';
 const SESSIONS: SeedSession[] = [
-  s('palladion', ASKS, 'open', 2 * HOUR), s('palladion', 'package-shaders', 'answered', 12 * MIN), s('palladion', 'gpu-driven-rendering', 'answered', 41 * MIN),
-  s('palladion', '3d-content', 'open', 3 * HOUR), s('palladion', 'compute-manager', 'open', 26 * HOUR), s('palladion', 'frame-output', 'open', 3 * HOUR),
+  s('atlas', ASKS, 'open', 2 * HOUR), s('atlas', 'map-tiles', 'answered', 12 * MIN), s('atlas', 'faster-export', 'answered', 41 * MIN),
+  s('atlas', 'coast-path', 'open', 3 * HOUR), s('atlas', 'field-check', 'open', 26 * HOUR), s('atlas', 'new-disk', 'open', 3 * HOUR),
   s('orchard', ASKS_TWO, 'open', 5 * HOUR), s('orchard', 'new-layout', 'answered', 90 * MIN),
   s('harbour', STOPPED, 'asks', 58 * MIN), s('harbour', '지도 타일 캐시 만료 시간 비교', 'answered', 4 * HOUR),
   s('relay', 'release-notes', 'open', 26 * HOUR), s('journal', 'offline-bookmarks', 'open', 4 * DAY),
@@ -37,10 +37,10 @@ const SESSIONS: SeedSession[] = [
 
 /** What each told the person: how long ago (`read`: before the person was last there), and its words. */
 const TOLD: { from: string; ago: number; text: string; question?: string[] }[] = [
-  { from: 'package-shaders', ago: 12 * MIN, text: 'The shader package now builds on both machines, and the four scenes that were too dark match their references again.\n\nOne is still a shade off in the shadows. I left it, because fixing it would change the other three.' },
-  { from: 'gpu-driven-rendering', ago: 41 * MIN, text: 'A full film renders in 6 minutes instead of 19. It is on for this project only, until you say otherwise.' },
-  { from: '3d-content', ago: 3 * HOUR, text: 'The camera path now follows the curve you drew. Two old scenes needed new start frames, and I made them.' },
-  { from: 'frame-output', ago: 3.2 * HOUR, text: 'Soft shadows are in. They cost 8% more time a frame, within what you allowed.' },
+  { from: 'map-tiles', ago: 12 * MIN, text: 'The map tiles now build on both machines, and the four sheets that were too dark match the printed atlas again.\n\nOne is still a shade off in the north. I left it, because fixing it would change the other three.' },
+  { from: 'faster-export', ago: 41 * MIN, text: 'A full atlas exports in 6 minutes instead of 19. It is on for this project only, until you say otherwise.' },
+  { from: 'coast-path', ago: 3 * HOUR, text: 'The coast path now follows the line you drew. Two old sheets needed new corners, and I made them.' },
+  { from: 'new-disk', ago: 3.2 * HOUR, text: 'Hill shading is in. It costs 8% more time a sheet, within what you allowed.' },
   { from: 'new-layout', ago: 90 * MIN, text: ['The new layout is ready to try. What changed:', '', ...['The rows are 32 px high and keep their place while you scroll.', 'A long name gives way before its count does, so the count is always whole.', 'The list opens where you left it.', 'Search looks at names and at what the rows say.'].map((line) => `- ${line}`), '', '## What I measured', '', '| Rows | Before | After |', '| --- | --- | --- |', '| 100 | 14 ms | 5 ms |', '| 1,000 | 160 ms | 9 ms |', '| 10,000 | 1.9 s | 11 ms |', '', '```ts', 'const rows = visible(list, { from: scroller.scrollTop, height: scroller.clientHeight, over: 6, keep: (row) => row.focused });', '```', '', ...Array.from({ length: 7 }, (_, i) => `${i + 1}. ${['Open the list at 1,000 rows and scroll to its end.', 'Come back, and look whether it stands where it stood.', 'Type two letters into the search.'][i % 3]}`), '', 'I would keep the old one behind a switch for a week. Say so if you would rather not.'].join('\n') },
   { from: '지도 타일 캐시 만료 시간 비교', ago: 4 * HOUR, text: '세 가지 만료 시간을 비교했어요. 1시간이 가장 안정적이고, 10분은 요청이 여섯 배로 늘어납니다.' },
   { from: ASKS_TWO, ago: 5 * HOUR, text: 'Which rows should be picked first?', question: ['The south side', 'The old trees'] },
@@ -51,7 +51,7 @@ const TOLD: { from: string; ago: number; text: string; question?: string[] }[] =
 
 const question = (id: string, ago: number, over: Record<string, unknown>) => ({ askedAt: new Date(Date.now() - ago).toISOString(), asker: 'main', callId: `toolu_01Inbox${id}`, header: 'Preview', id, multiSelect: false, options: [], references: [], revision: 1, ...over });
 const SHEETS: Record<string, Record<string, unknown>[]> = {
-  [ASKS]: [question('q1', 2 * HOUR, { question: 'Which preview should open first when a scene is edited?', options: [{ label: 'The changed frame', description: 'Opens at the point you edited' }, { label: 'The whole clip', description: 'Plays from the start each time' }] })],
+  [ASKS]: [question('q1', 2 * HOUR, { question: 'Which view should open first when a sheet is edited?', options: [{ label: 'The changed corner', description: 'Opens at the point you edited' }, { label: 'The whole sheet', description: 'Opens as it is printed' }] })],
   [ASKS_TWO]: [
     question('q1', 5 * HOUR, { header: 'Order', question: 'Which rows should be picked first?', context: 'The south side ripens a week earlier. The old trees bruise when they are left.', options: [{ label: 'The south side', recommended: true, preview: 'South → north\n\n  day 1-3   rows 1 to 12\n  day 4-6   rows 13 to 30' }, { label: 'The old trees', preview: 'Old trees first\n\n  day 1-2   rows 7, 9 and 22\n  day 3-6   the rest' }] }),
     question('q2', 5 * HOUR - MIN, { header: 'Crates', question: 'What should the crates be labelled with, given that the market reads them from across the hall and the names have grown longer every year?' }),
@@ -107,8 +107,8 @@ export function inboxScene(): InboxScene {
         writeFileSync(join(record, 'state.json'), JSON.stringify({ calls: [], closed: {}, import: { calls: {}, never: false }, inbox: { offset: 0, skipped: 0 }, log: { next: 4, owed: [], projects: {} }, nextId: 4, pending: [], questions, seq: 4, session: engine(title), v: 1, verdicts: {} }));
       }
       const tasks = [
-        task(1, 'Look at the new water shader on your phone', 'Open the scene “Harbour” on your phone.\n\nDone when you have said whether the water flickers.', engine('compute-manager'), DAY, { class: 'blocking', project: 'p-palladion' }),
-        task(2, 'Approve the render server’s new disk', 'The order waits in the shop. Done when it is approved.', engine('frame-output'), 3 * HOUR, { project: 'p-palladion' }),
+        task(1, 'Look at the new water color on your phone', 'Open the sheet “Harbour” on your phone.\n\nDone when you have said whether the water is too dark.', engine('field-check'), DAY, { class: 'blocking', project: 'p-atlas' }),
+        task(2, 'Approve the map server’s new disk', 'The order waits in the shop. Done when it is approved.', engine('new-disk'), 3 * HOUR, { project: 'p-atlas' }),
         task(3, 'Renew the certificate the harbour’s timetable is signed with, before it stops being read on the boards at the two far piers', 'It expires on Friday.', engine(STOPPED), 50 * MIN, { project: 'p-harbour' }),
       ];
       writeFileSync(join(sminos, 'tasks', 'state.json'), JSON.stringify({ v: 1, version: 1, nextId: 4, seq: 3, successors: {}, applied: {}, tasks: Object.fromEntries(tasks.map((one) => [one.id, one])) }));

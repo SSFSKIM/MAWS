@@ -29,8 +29,8 @@ const away = async (page: Page) => {
 const top = (page: Page) => page.evaluate(() => document.querySelectorAll('[data-inbox-list]').forEach((list) => list.scrollTo(0, 0)));
 
 const SCENES: { name: string; size?: [number, number]; draw(page: Page, scene: InboxScene): Promise<void> }[] = [
-  { name: 'project', draw: async (page) => { await rowOf(page).click(); await project(page, 'palladion'); } },
-  { name: 'project-chosen', draw: async (page) => void (await inbox(page).getByRole('radio', { name: 'The changed frame' }).click()) },
+  { name: 'project', draw: async (page) => { await rowOf(page).click(); await project(page, 'atlas'); } },
+  { name: 'project-chosen', draw: async (page) => void (await inbox(page).getByRole('radio', { name: 'The changed corner' }).click()) },
   { name: 'all', draw: async (page) => { await project(page, 'All projects'); } },
   { name: 'all-preview', draw: async (page) => void (await inbox(page).locator('[data-inbox-kind="questions"]').filter({ hasText: 'picked first' }).evaluate((card) => card.scrollIntoView({ block: 'start' }))) },
   { name: 'messages', draw: async (page) => kind(page, 'Messages') },
@@ -39,7 +39,7 @@ const SCENES: { name: string; size?: [number, number]; draw(page: Page, scene: I
   { name: 'tasks', draw: async (page) => kind(page, 'Tasks') },
   { name: 'task-card', draw: async (page) => { await kind(page, 'All'); await inbox(page).locator('[data-inbox-item^="task:"]').first().getByRole('button', { name: /^Open the task/ }).click(); await expect(inbox(page).locator('[data-task-card]')).toBeVisible(); } },
   { name: 'empty', draw: async (page) => { await inbox(page).locator('[data-inbox-back]').click(); await project(page, 'journal'); } },
-  { name: 'narrow', size: [900, 720], draw: async (page) => { await project(page, 'palladion'); } },
+  { name: 'narrow', size: [900, 720], draw: async (page) => { await project(page, 'atlas'); } },
 ];
 const TAB: { name: string; draw(page: Page): Promise<void> }[] = [
   { name: 'tab', draw: async () => {} },
