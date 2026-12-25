@@ -2600,18 +2600,20 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board off: no Tasks row and no read of the board; its page, opened from the layout, says the board is off (Q2)', async () => {
+  test('the Task Board off: the Inbox has no Tasks and counts none, with no read of the board; at a task’s address it says the board is off (Q2)', async () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ on: false, store: 'done-current' }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    await expect(sidebarOf(page).getByRole('button', { name: 'Projects', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(inboxRow(page)).toBeVisible({ timeout: 30_000 });
+    await inboxRow(page).click();
+    await expect(kindButton(boardPage(page), 'Messages')).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(5_000);
-    await expect(inboxRow(page)).toHaveCount(0);
-    value(await invoke(page, 'layout.set', { key: 'destination', value: { version: 1, destination: { kind: 'taskBoard', task: null } } }));
+    await expect(kindButton(boardPage(page), 'Tasks')).toHaveCount(0);
+    await expect(inboxRow(page).locator('[data-inbox-waiting]')).toHaveCount(0);
+    value(await invoke(page, 'layout.set', { key: 'destination', value: { version: 1, destination: { kind: 'taskBoard', task: 't1' } } }));
     await reloaded(page);
     await expect(boardPage(page).getByText(TASKS.off, { exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect(inboxRow(page)).toHaveCount(0);
     expect(board.heard().filter((call) => call.argv[1] === 'list' || call.argv[1] === 'show' || call.argv[1] === 'act'), 'no read of the board, no act').toEqual([]);
     expect(c.maws.consoleErrors()).toEqual([]);
   });

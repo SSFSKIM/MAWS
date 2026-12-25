@@ -702,7 +702,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       await card.getByRole('button', { name: TASKS.openLineName(ids.console), exact: true }).click();
       await expect(taskCard(p, ids.console), 'Open shows the board at the task').toBeVisible({ timeout: 15_000 });
       // the page: its heading, the three tasks under their classes as the command lists them (C.a), at 1440 and 1200 px
-      await expect(pageTitle(p).getByRole('heading', { level: 1, name: TASKS.row, exact: true })).toBeVisible();
+      await expect(pageTitle(p).getByRole('heading', { level: 1, name: 'Inbox', exact: true })).toBeVisible();
       await expect(boardPage(p).locator('[data-task-group="blocking"] [data-task-row]')).toHaveCount(2, { timeout: 15_000 });
       await expect(boardPage(p).locator('[data-task-group="needed"] [data-task-row]')).toHaveCount(1);
       const tasks = await listed();

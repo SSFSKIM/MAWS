@@ -7,17 +7,17 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import { fakeClient } from '../../../../test/support/fake-client';
+import { InboxPage } from '../inbox/InboxPage';
+import { InboxRow } from '../inbox/InboxRow';
+import { useInboxLeft } from '../inbox/left';
 import { enabledActions, runAction } from '../keymap/actions-runtime';
 import { useShellView } from '../app/shell-view';
 import { AddTabMenu } from '../main/AddTabMenu';
 import { panelHost, registerPanelTool, resetPanelHost } from '../panel/host';
-import { SurfaceRow } from '../panel/SurfaceRow';
 import { ToolBody } from '../panel/ToolBody';
 import { useLayout } from '../stores/layout';
 import { placeOfTab, toolRefs } from '../stores/spaces';
 import { resetTaskBoardStore, useTaskBoard } from '../stores/task-board';
-import { TaskBoardPage } from '../task-board-app/TaskBoardPage';
-import { TasksRow } from '../task-board-app/TasksRow';
 import { pinTask } from '../task-board/test-support/pin';
 import { A, B, resetPanelStores } from '../test-support/panel';
 import { openPageTab, pageToolId } from './open';
@@ -42,6 +42,7 @@ beforeEach(() => {
   for (const tool of pageTools) registerPanelTool(tool);
   window.maws = fakeClient({}).client as unknown as PreloadBridge;
   board(task(1), task(2));
+  useInboxLeft.setState({ project: null, kind: 'tasks', projects: false });
 });
 afterEach(() => {
   cleanup();
@@ -51,8 +52,8 @@ afterEach(() => {
 describe('the ways in', () => {
   it('a press on the sidebar’s row opens the page, ⌘-click, a middle click and its menu a tab at the right of the session in front', async () => {
     const user = userEvent.setup();
-    render(<TasksRow />);
-    const row = screen.getByRole('button', { name: /^Tasks/ });
+    render(<InboxRow />);
+    const row = screen.getByRole('button', { name: /^Inbox/ });
     await user.click(row);
     expect([layout().destination, boards(A)]).toEqual([{ kind: 'taskBoard', task: null }, []]);
     fireEvent.click(row, { metaKey: true });
@@ -72,24 +73,25 @@ describe('the ways in', () => {
     render(<PageAsTab destination={layout().destination!} />);
     fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }));
     expect(layout().destination, 'the page gives way to it').toBeNull();
-    expect(paramsOf(A)).toEqual({ at: { kind: 'taskBoard', task: 't2' }, state: { view: { version: 1, ...view } } });
+    expect(paramsOf(A)).toEqual({ at: { kind: 'taskBoard', task: 't2' }, state: { view: { version: 1, ...view }, inbox: { project: null, kind: 'tasks' } } });
   });
 
   it('the control on the page takes what is searched for there with it, over what the tab was left at', () => {
     const find = (words: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value: words } });
     open('taskBoard');
     const tab = render(<Tab />);
+    fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }));
     find('Task 1');
     tab.unmount();
     act(() => layout().openDestination({ kind: 'taskBoard', task: null }));
-    const page = render(<><TaskBoardPage task={null} /><PageAsTab destination={layout().destination!} /></>);
+    const page = render(<><InboxPage task={null} /><PageAsTab destination={layout().destination!} /></>);
     find('Task 2');
     fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }));
     page.unmount();
     render(<Tab />);
     expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('Task 2');
     cleanup();
-    render(<TaskBoardPage task={null} />);
+    render(<InboxPage task={null} />);
     expect(screen.getByRole<HTMLInputElement>('searchbox').value, 'the page starts again').toBe('');
   });
 
@@ -104,41 +106,21 @@ describe('the ways in', () => {
     expect(pageTools.filter(({ pinnable }) => pinnable)).toEqual([]);
   });
 
-  it('“More surfaces” asks as it opens whether the board is on', async () => {
-    const user = userEvent.setup();
-    act(() => useTaskBoard.setState({ state: { on: false } }));
-    render(<SurfaceRow />);
-    const listed = async () => {
-      await user.click(screen.getByRole('button', { name: 'More surfaces' }));
-      const has = screen.queryByRole('menuitem', { name: 'Tasks for you' }) !== null;
-      await user.keyboard('{Escape}');
-      return has;
-    };
-    expect(await listed()).toBe(false);
-    board();
-    expect(await listed()).toBe(true);
-    act(() => useTaskBoard.setState({ state: { on: false } }));
-    expect(await listed()).toBe(false);
-  });
-
   it('the “+” of either row lists it under the tools, apart, and not once the space has it', async () => {
     const user = userEvent.setup();
     render(<AddTabMenu place="main" pane={0} />);
     await user.click(screen.getByRole('button', { name: 'Add a tool' }));
-    await user.click(within(screen.getByRole('group', { name: 'Pages' })).getByRole('menuitem', { name: 'Tasks for you' }));
+    await user.click(within(screen.getByRole('group', { name: 'Pages' })).getByRole('menuitem', { name: 'Inbox' }));
     expect(placeOfTab(layout(), A, boards(A)[0]!.id)).toBe('main');
     await user.click(screen.getByRole('button', { name: 'Add a tool' }));
-    expect(screen.queryByRole('menuitem', { name: 'Tasks for you' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Inbox' })).toBeNull();
   });
 
-  it('the palette’s row is there while a session is in front and the board is on', () => {
+  it('the palette’s row is there while a session is in front', () => {
     const off = connectPageActions();
     expect(enabledActions()).toContain('page.taskBoard');
     act(() => runAction('page.taskBoard'));
     expect(boards(A)).toHaveLength(1);
-    act(() => useTaskBoard.setState({ state: { on: false } }));
-    expect(enabledActions()).not.toContain('page.taskBoard');
-    board();
     act(() => useLayout.setState({ shown: null }));
     expect(enabledActions()).not.toContain('page.taskBoard');
     off();
@@ -146,9 +128,9 @@ describe('the ways in', () => {
 
   it('with no session in front there is none, and ⌘-click opens the page', () => {
     useLayout.setState({ shown: null });
-    render(<><TasksRow /><PageAsTab destination={{ kind: 'taskBoard', task: null }} /></>);
+    render(<><InboxRow /><PageAsTab destination={{ kind: 'taskBoard', task: null }} /></>);
     expect(screen.queryByRole('button', { name: 'Open as a tab' })).toBeNull();
-    const row = screen.getByRole('button', { name: /^Tasks/ });
+    const row = screen.getByRole('button', { name: /^Inbox/ });
     fireEvent.contextMenu(row);
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(row, { metaKey: true });
@@ -158,20 +140,23 @@ describe('the ways in', () => {
 
 describe('the tab', () => {
   const card = (n: number) => screen.queryByRole('heading', { name: `Task ${n}` });
-  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+  const at = (task: string | null) => expect(paramsOf(A)).toMatchObject({ at: { kind: 'taskBoard', task } });
 
   it('goes to a task and back by itself: the page stays where it was, and so does another session’s tab', () => {
     open('taskBoard');
     render(<Tab />);
+    press(/^Tasks/);
     fireEvent.click(document.querySelector('[data-task-row="t1"] button')!);
     expect(card(1)).not.toBeNull();
-    expect([layout().destination, paramsOf(A)]).toEqual([null, { at: { kind: 'taskBoard', task: 't1' } }]);
+    expect(layout().destination).toBeNull();
+    at('t1');
     act(() => useLayout.setState({ shown: B }));
     open('taskBoard');
     expect(paramsOf(B)).toEqual({ at: { kind: 'taskBoard', task: null } });
-    expect(paramsOf(A)).toEqual({ at: { kind: 'taskBoard', task: 't1' } });
+    at('t1');
     press('All tasks');
-    expect(paramsOf(A)).toEqual({ at: { kind: 'taskBoard', task: null } });
+    at(null);
   });
 
   it('goes back by Esc, the keyboard with it', () => {
@@ -179,7 +164,7 @@ describe('the tab', () => {
     render(<Tab />);
     expect(document.activeElement).toBe(document.querySelector('[data-page-tab]'));
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-    expect(paramsOf(A)).toEqual({ at: { kind: 'taskBoard', task: null } });
+    at(null);
     expect(document.querySelector('[data-page-tab]')!.contains(document.activeElement)).toBe(true);
   });
 
@@ -203,6 +188,7 @@ describe('the tab', () => {
   it('keeps its search while it is behind another tab, and draws nothing while the page covers it', () => {
     open('taskBoard');
     const drawn = render(<Tab />);
+    press(/^Tasks/);
     fireEvent.change(document.querySelector('[data-page-tab] input')!, { target: { value: 'Task 2' } });
     expect(document.querySelectorAll('[data-task-row]')).toHaveLength(1);
     drawn.unmount();
@@ -210,7 +196,7 @@ describe('the tab', () => {
     expect(document.querySelectorAll('[data-task-row]')).toHaveLength(1);
     act(() => layout().openDestination({ kind: 'taskBoard', task: null }));
     expect(document.querySelector('[data-page-tab]')).toBeNull();
-    render(<TaskBoardPage task={null} />);
+    render(<InboxPage task={null} />);
     expect(document.querySelectorAll('[data-task-row]'), 'the page has its own search').toHaveLength(2);
   });
 });
