@@ -81,14 +81,19 @@ function sessionTrail(lines: readonly ReleaseLine[], session: string, since: num
 }
 
 type Phase = 'hydrating' | 'live' | 'failed';
-type PhasePage = { __maws_loadProbe?: { onTranscriptPhase?: (key: string, listener: (phase: Phase) => void) => () => void }; __shadowPhases?: Phase[] };
+type PhasePage = { __maws_loadProbe?: { transcriptPhase?: (key: string) => Phase | null; onTranscriptPhase?: (key: string, listener: (phase: Phase) => void) => () => void }; __shadowPhases?: Phase[] };
 
-/** Hears, from now on, each phase `key`'s transcript moves to in the page; the returned call reads those heard so far. */
+/**
+ * `key`'s transcript's phase in the page now, if it has one, then each phase it moves to; the returned call reads those so
+ * far. Only a change is told, and a tab left while its history was being read still stands at `hydrating`, so the read of
+ * its next show begins with no change.
+ */
 async function hearPhases(page: Page, key: string): Promise<() => Promise<Phase[]>> {
   await page.evaluate((k) => {
     const w = window as unknown as PhasePage;
-    if (typeof w.__maws_loadProbe?.onTranscriptPhase !== 'function') throw new Error('the page has no transcript phase reading');
-    const heard: Phase[] = [];
+    if (typeof w.__maws_loadProbe?.onTranscriptPhase !== 'function' || typeof w.__maws_loadProbe.transcriptPhase !== 'function') throw new Error('the page has no transcript phase reading');
+    const now = w.__maws_loadProbe.transcriptPhase(k);
+    const heard: Phase[] = now === null ? [] : [now];
     w.__shadowPhases = heard;
     w.__maws_loadProbe.onTranscriptPhase(k, (phase) => void heard.push(phase));
   }, key);
@@ -218,7 +223,7 @@ async function shadowStep(scene: Scene, o: { config: LoadConfig; pages: LoadPage
     heard = await phases();
     return complete && heard.includes('hydrating') && heard.at(-1) === 'live' ? true : null;
   };
-  await until(diskShown, 180 * SEC, () => `the session read from disk was not read complete and live within 180 s of its tab being shown (its phases since [${heard.join(', ')}]); ${sessionTrail(hostLines(), disk.id, diskAt)}`);
+  await until(diskShown, 180 * SEC, () => `the session read from disk was not read complete and live within 180 s of its tab being shown (its phase before the click and since [${heard.join(', ')}]); ${sessionTrail(hostLines(), disk.id, diskAt)}`);
   const diskPages = await scrollPages(2, disk);
   const diskReading: ShadowReading['disk'] = { firstReads: outcomes(completeReadsSince(hostLines(), disk.id, diskAt, 'first')), olderPages: diskPages.length, shadow: outcomes(diskPages) };
   await sleep(2 * SEC); // two probe periods, so the engine host's last line holds the step's counts
