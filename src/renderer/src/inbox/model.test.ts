@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { OrgKey } from '@shared/machine/org-key';
 import { project } from '../../../../test/support/builders';
-import { TEST_MACHINE } from '../../../../test/support/machine';
+import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { selectOrgIndex } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
 import { byWait, filerOf, NO_PROJECT, projectRows, stand, type QuestionsItem, type WaitingItem } from './model';
@@ -36,9 +36,9 @@ describe('the list while it is read', () => {
 describe('the project something is filed under', () => {
   const SMINOS = 'p-orchard';
   const records = [
-    project('one', 0, { name: 'orchard', directory: '/work/orchard', org: { key: 'remote:example.org/orchard' as OrgKey, name: 'orchard', source: 'remote', smnsId: SMINOS } }),
-    project('two', 1, { name: 'orchard', directory: '/work/orchard-2', org: { key: 'remote:example.org/orchard' as OrgKey, name: 'orchard', source: 'remote', smnsId: SMINOS } }),
-    project('chat', 2, { name: 'chat', directory: '/Users/me/MAWS/2026-12-25-abcd', org: { key: 'folder:chat' as OrgKey, name: 'chat', source: 'folder', smnsId: 'p-chat' } }),
+    project(at('one'), 0, { name: 'orchard', directory: '/work/orchard', org: { key: 'remote:example.org/orchard' as OrgKey, name: 'orchard', source: 'remote', smnsId: SMINOS } }),
+    project(at('two'), 1, { name: 'orchard', directory: '/work/orchard-2', org: { key: 'remote:example.org/orchard' as OrgKey, name: 'orchard', source: 'remote', smnsId: SMINOS } }),
+    project(at('chat'), 2, { name: 'chat', directory: '/Users/me/MAWS/2026-12-25-abcd', org: { key: 'folder:chat' as OrgKey, name: 'chat', source: 'folder', smnsId: 'p-chat' } }),
   ];
   const filer = filerOf(selectOrgIndex({ ...useSessions.getState(), projects: new Map(records.map((one) => [one.id as ProjectId, one])) }, TEST_MACHINE));
 
