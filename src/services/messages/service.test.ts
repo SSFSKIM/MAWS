@@ -198,9 +198,8 @@ it('opens a file only where the message itself links it, by its bytes’ kind, a
   const asked = async (message: string, path: string) => {
     const found = await service.file(message, path);
     if (!found.ok) return found.why;
-    const { name, kind, bytes, read, close } = found.file;
+    const { name, kind, bytes, read } = found.file;
     const text = (await read(0, bytes))!.toString();
-    close();
     return [name, kind, text.slice(0, 10)];
   };
   expect(await asked(id, file('plan with spaces.md'))).toEqual(['plan with spaces.md', 'text/plain', '# The plan']);

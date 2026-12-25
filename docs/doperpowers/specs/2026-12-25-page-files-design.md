@@ -41,7 +41,8 @@ On `/messages` a link to a file, or an image by its path, opens on the page. Eve
 - **Which files.** `POST /api/messages/file` names a message of the journal and the link's path, and the service opens the file only if that message's own words link it, by the rule the app already has for the files a transcript names (`linkPaths`, `src/shared/files/named.ts`). A path only mentioned, or changed on the way, opens nothing. The path is absolute or begins with `~`.
 - **What opens.** A picture or a video at full size; text up to 1 MB in the reader the Task Board has for linked copies, a Markdown file drawn and any other as it stands, at the line the link names (`#L42`); for anything else, or longer text, a Download. A video of any size plays. An HTML file shows its source.
 - **As it is now.** A board's linked copy is the file as it was when the task was written; a message keeps none, so its link opens the file as it is at the press, and the reader says when it last changed. A file since deleted or moved says it is no longer there, and a folder that it is one.
-- It is read from the one descriptor it was opened by, a page at a time, never whole in memory.
+- It is read a page at a time, opened for each and closed again, and only while it is the very file the press found (its device and inode).
+- A link written as a `file:` address stays its plain name on the page, whose Markdown reads none as a path (2 of the 7,921 entries in the owner's journal have one; 1,623 link a path).
 
 ## Acceptance
 

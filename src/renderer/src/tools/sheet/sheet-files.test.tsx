@@ -77,7 +77,7 @@ function mount(appSessionId: AppSessionId) {
 const cardOf = () => document.querySelector<HTMLElement>(`[data-sheet-question="${QUESTION.id}"]`)!;
 const contextOf = () => cardOf().querySelector<HTMLElement>('[data-sheet-markdown]')!;
 const cannotOf = (scope: HTMLElement, video: SheetVideo) => scope.querySelector(`[data-attached-file="${video.sha256}"] [data-attached-cannot]`)?.textContent;
-const shownAsName = (video: SheetVideo) => `${nameOf(video)}${SHEET_WORDS.files.cannotShow}`;
+const shownAsName = (video: SheetVideo) => `${nameOf(video)}${SHEET_WORDS.files.cannotShow}${SHEET_WORDS.files.again}`;
 const bodiesOfVideos = () => fake.invoked('sheet.body').filter((input) => VIDEO_HASHES.has((input as { of: { ref?: string } }).of.ref ?? ''));
 
 describe('the side sheet of a session on another machine whose recordings it cannot read (§I6 row 23)', () => {

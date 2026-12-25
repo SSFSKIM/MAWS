@@ -102,7 +102,7 @@ function OneFile({ file, host, as, alt, caption, gone, words }: AttachedFileProp
     if (host === null) return;
     setPlaying(video);
     setUnplayable(false);
-    loads.load(host, file);
+    loads.press(host, file);
   };
 
   const kept = { 'data-attached-file': file.id, 'data-attached-as': as, 'data-attached-kind': file.kind } as const;

@@ -35,12 +35,10 @@ export class FileLoads {
     return () => void this.listeners.delete(listener);
   };
 
-  /** Asks the host for the file's bytes as its kind, once for the scope, and again where that failed for now or did not play. */
+  /** Asks the host for the file's bytes as its kind, once for the scope: a file already asked for as that kind is not asked again. */
   load(host: AttachedFileHost, file: AttachedFile): void {
     const key = keyOf(file);
-    const before = this.entries.get(key);
-    if (before !== undefined && !before.broken && !(before.load.state === 'failed' && before.load.why === 'failed')) return;
-    before?.release?.();
+    if (this.entries.has(key)) return;
     const controller = new AbortController();
     const entry: Entry = { load: { state: 'loading' }, controller, release: null };
     this.set(key, entry);
@@ -53,6 +51,16 @@ export class FileLoads {
     };
     const read = isVideo(file.kind) && host.stream !== undefined ? host.stream(file.id, file.kind, controller.signal) : host.file(file.id, file.kind, controller.signal);
     read.then(settle, () => settle({ ok: false, why: 'failed' }));
+  }
+
+  /** The person's press for the file: asked for as `load` does, and anew where the last asking failed for now or did not play. */
+  press(host: AttachedFileHost, file: AttachedFile): void {
+    const before = this.entries.get(keyOf(file));
+    if (before !== undefined && (before.broken || (before.load.state === 'failed' && before.load.why === 'failed'))) {
+      this.entries.delete(keyOf(file));
+      before.release?.();
+    }
+    this.load(host, file);
   }
 
   /** The engine could not play the file's video: the next press asks for it anew, as its address may have ended. */

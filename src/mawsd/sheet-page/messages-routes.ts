@@ -73,9 +73,9 @@ export function createMessagesRoutes(deps: MessagesRoutesDeps): (route: Messages
         const service = await messages.service();
         const found = await service.file(asked.message, asked.path);
         if (!found.ok) return json(res, 200, found satisfies MessageFile);
-        const { name, kind, bytes, changedAt, read, close } = found.file;
-        if (!paired()) return close(), refuse(res, refusal(401)); // unpaired while the file was had
-        const url = deps.media.mint(browser, { name, kind, bytes, read, close });
+        const { name, kind, bytes, changedAt, read } = found.file;
+        if (!paired()) return refuse(res, refusal(401)); // unpaired while the file was had
+        const url = deps.media.mint(browser, { name, kind, bytes, read });
         return json(res, 200, { ok: true, name, kind, bytes, changedAt, url } satisfies MessageFile);
       }
     }

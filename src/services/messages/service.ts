@@ -14,7 +14,7 @@ import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
 import { machineHome } from '@shared/machine/machine-home';
-import { openFile, type FileTrouble, type OpenedFile } from './file';
+import { findFile, type FileTrouble, type FoundFile } from './file';
 
 export interface MessagesService {
   overview(): MessagesOverview;
@@ -22,7 +22,7 @@ export interface MessagesService {
   read(mark: MessagesRead): void;
   open(session: string): boolean; // asks the app to show it; false where MAWS has no record of it
   // The file `path` names, where the message's own words link it by that path (as a press reads the link); 'gone' otherwise
-  file(message: string, path: string): Promise<{ ok: true; file: OpenedFile } | { ok: false; why: FileTrouble }>;
+  file(message: string, path: string): Promise<{ ok: true; file: FoundFile } | { ok: false; why: FileTrouble }>;
 }
 
 export interface MessagesDeps {
@@ -218,7 +218,7 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
       const linked = clickTarget(path, null, null); // as `linkPaths` gives each: lexically normal, a `~` as it was written
       if (words === undefined || !linkPaths(words).includes(linked)) return { ok: false, why: 'gone' };
       const target = clickTarget(linked, null, machineHome());
-      return target.startsWith('/') ? openFile(target) : { ok: false, why: 'gone' };
+      return target.startsWith('/') ? findFile(target) : { ok: false, why: 'gone' };
     },
   };
 }

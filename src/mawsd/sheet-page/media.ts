@@ -23,7 +23,6 @@ export interface MediaFile {
   bytes: number;
   name: string; // what a saved copy is called
   read(offset: number, length: number): Promise<Buffer | null>; // at most ATTACHED_PAGE_BYTES; null where it cannot be read, or is no longer the same
-  close?(): void;
 }
 
 export interface Media {
@@ -46,16 +45,13 @@ export function rangeOf(header: string | undefined, size: number): [number, numb
 
 const typeOf = (kind: LinkedKind): string => (kind === 'text/plain' ? 'text/plain; charset=utf-8' : kind);
 // The name a browser saves the bytes under, in the form that holds any letter
-const attachment = (name: string): string => `attachment; filename*=UTF-8''${encodeURIComponent(name.toWellFormed()).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
+const attachment = (name: string): string => `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`;
 
 export function createMedia(deps: { port(): number; refuse(res: ServerResponse, refused: Refusal): void; hold(reason: string): () => void; paired(browser: string): boolean }): Media {
   const byBrowser = new Map<string, Map<string, MediaFile>>(); // a browser's files by ticket, the least lately read first
   let stopped = false;
 
-  const forget = (browser: string) => {
-    for (const file of byBrowser.get(browser)?.values() ?? []) file.close?.();
-    byBrowser.delete(browser);
-  };
+  const forget = (browser: string) => void byBrowser.delete(browser);
   const sweep = () => {
     for (const browser of [...byBrowser.keys()]) if (!deps.paired(browser)) forget(browser);
   };
@@ -74,14 +70,12 @@ export function createMedia(deps: { port(): number; refuse(res: ServerResponse, 
     mint(browser, file) {
       sweep();
       const ticket = randomBytes(32).toString('base64url');
-      if (stopped) file.close?.();
-      else {
+      if (!stopped) {
         const files = byBrowser.get(browser) ?? new Map<string, MediaFile>();
         byBrowser.set(browser, files.set(ticket, file));
-        for (const [oldest, { close }] of files) {
+        for (const oldest of files.keys()) {
           if (files.size <= MEDIA_TICKETS_MAX) break;
           files.delete(oldest);
-          close?.();
         }
       }
       return `/media/${ticket}`;
@@ -120,7 +114,7 @@ export function createMedia(deps: { port(): number; refuse(res: ServerResponse, 
 
     stop() {
       stopped = true;
-      for (const browser of [...byBrowser.keys()]) forget(browser);
+      byBrowser.clear();
     },
   };
 }

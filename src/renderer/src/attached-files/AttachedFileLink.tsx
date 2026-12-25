@@ -35,7 +35,7 @@ function OneLink({ file, host, words, children }: AttachedFileLinkProps) {
       file={file}
       words={words}
       onOpenChange={(open) => {
-        if (open && host !== null) loads.load(host, file);
+        if (open && host !== null) loads.press(host, file);
       }}
       trigger={
         <button type="button" data-attached-link={file.id} className={LINK}>

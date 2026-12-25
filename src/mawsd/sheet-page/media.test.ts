@@ -12,11 +12,9 @@ let server: Server;
 let media: Media;
 let base: string;
 let paired: Set<string>;
-let closed: string[];
 
 beforeEach(async () => {
   paired = new Set(['a', 'b']);
-  closed = [];
   media = createMedia({ port: () => 1, hold: () => () => {}, paired: (browser) => paired.has(browser), refuse: (res, refused) => void res.writeHead(refused.status, refusalHeaders(1, refused)).end(refused.body) });
   server = createServer((req, res) => void media.serve(req, res, req.url!.slice('/media/'.length)));
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -24,7 +22,7 @@ beforeEach(async () => {
 });
 afterEach(() => void server.close());
 
-const file = (content: Buffer, kind: LinkedKind, name = 'file') => ({ kind, bytes: content.length, name, read: async (offset: number, length: number) => content.subarray(offset, offset + length), close: () => void closed.push(name) });
+const file = (content: Buffer, kind: LinkedKind, name = 'file') => ({ kind, bytes: content.length, name, read: async (offset: number, length: number) => content.subarray(offset, offset + length) });
 const get = async (address: string, range?: string) => {
   const response = await fetch(`${base}${address}`, { headers: range === undefined ? {} : { Range: range } });
   return { status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer()) };
@@ -53,16 +51,14 @@ it('sends text as plain text and any other kind as bytes to save, neither to be 
   expect(await get(media.mint('a', file(Buffer.alloc(0), 'text/plain')))).toMatchObject({ status: 200, body: Buffer.alloc(0) });
 });
 
-it('answers no ticket of a browser no longer paired, and closes the files let go: a browser’s at its unpair, its least lately read past the bound', async () => {
+it('answers no ticket of a browser no longer paired, nor its least lately read past the bound', async () => {
   const content = Buffer.from('x');
-  const kept = media.mint('b', file(content, 'text/plain', 'kept'));
-  const mine = Array.from({ length: MEDIA_TICKETS_MAX }, (_, i) => media.mint('a', file(content, 'text/plain', `${i}`)));
+  const kept = media.mint('b', file(content, 'text/plain'));
+  const mine = Array.from({ length: MEDIA_TICKETS_MAX }, () => media.mint('a', file(content, 'text/plain')));
   await get(mine[0]!);
-  media.mint('a', file(content, 'text/plain', 'one more'));
-  expect(closed).toEqual(['1']);
+  media.mint('a', file(content, 'text/plain'));
   expect([(await get(mine[0]!)).status, (await get(mine[1]!)).status]).toEqual([200, 404]);
   paired.delete('a');
   expect((await get(mine[0]!)).status).toBe(404);
-  expect(closed).toHaveLength(MEDIA_TICKETS_MAX + 1);
   expect((await get(kept)).status).toBe(200);
 });

@@ -263,7 +263,7 @@ function CopyOpening({ link, made, copyHost, fileHost, openLink, trigger }: { li
   // that kind, the copy is read whole and shown as its bytes are
   const throughFiles = (file: AttachedFileRecord, host: AttachedFileHost) => {
     setShown({ as: 'files' });
-    loads.load(host, file);
+    loads.press(host, file);
     const check = () => {
       const now = loads.loadOf(file);
       if (now.state !== 'failed' && now.state !== 'ready') return;

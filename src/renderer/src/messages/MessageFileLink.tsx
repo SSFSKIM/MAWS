@@ -3,7 +3,7 @@
 // Markdown file drawn, any other at the line the link names), and for any other kind the same reader's Download. Nothing is
 // asked for before the press, and each press asks anew. The surface says how a file is had (`MessageFiles`); where it says
 // nothing, the message draws the link as its plain name.
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { formatDayTime } from '@shared/app/date-format';
 import { isAttachedKind } from '@shared/attached-files/linked';
 import type { MessageFile } from '@shared/messages/model';
@@ -61,9 +61,17 @@ export function MessageFileLink({ path, line, children }: MessageFileLinkProps) 
         setStanding(true);
       });
   };
-  const onOpenChange = (next: boolean) => (next ? press() : setStanding(false));
+  // a picture may stand inside another link, which its own press must not follow; the dialog opens once the file is had
+  const onClick = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    press();
+  };
+  const onOpenChange = (next: boolean) => {
+    if (!next) setStanding(false);
+  };
   const trigger = (
-    <button type="button" data-message-file={path} title={W.open(path)} aria-busy={asking || undefined} onClick={shown === null ? press : undefined} className={LINK}>
+    <button type="button" data-message-file={path} title={W.open(path)} aria-busy={asking || undefined} onClick={onClick} className={LINK}>
       {children}
     </button>
   );
