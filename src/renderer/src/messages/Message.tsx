@@ -10,7 +10,7 @@ import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { fullOf } from '../task-board/words';
 import { PlainMessage } from '../transcript/view/markdown/PlainMessage';
-import { MESSAGE as W } from './copy';
+import { MESSAGE as W } from './words';
 
 export interface MessageProps {
   message: ToldMessage;

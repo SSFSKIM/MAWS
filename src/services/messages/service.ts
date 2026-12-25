@@ -30,7 +30,7 @@ export interface MessagesDeps {
 }
 
 // The Messages page asks one project at a time, and its answers do not name it
-const unfiled = ({ project: _, ...message }: FiledMessage): ToldMessage => message;
+const unfiled = ({ project, ...message }: FiledMessage): ToldMessage => (void project, message);
 
 interface Counted { entry: ToldEntry; record: SessionRecord | null; unread: boolean }
 
