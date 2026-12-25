@@ -50,6 +50,7 @@ import {
   type SceneSessions,
   type SentDirective,
   type SetAside,
+  type StatusSent,
   type StubCounts,
   type Validity,
 } from '../../test/support/load';
@@ -434,6 +435,7 @@ export interface ArmResult {
   arm: Arm;
   host: { at: number; load1: number }[];
   readings: Record<string, Record<string, number | null>>;
+  statuses: Record<string, StatusSent[]>; // each window's statuses of the sessions idle throughout it
 }
 
 /** One arm: the scene launched and built, its windows played, its validity and numbers assembled, its processes ended. */
@@ -505,6 +507,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
 
     // the numbers, window by window
     const readings: Record<string, Record<string, number | null>> = {};
+    const statuses: Record<string, StatusSent[]> = {};
     const windows: Record<string, { metrics: Record<string, Metric>; load: string | null }> = {};
     for (const run of recorded) {
       const inWindow = scene.sampler ? samplesIn(scene.sampler.samples, run.from, run.to) : [];
@@ -525,9 +528,10 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
       if (run.switches.length > 0) metrics['switch.median'] = { value: median(run.switches), unit: 'ms' };
       if (probe) {
         const delta = probeDelta(lines, countFrom(run), run.to);
-        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, gauges: run.gauges, seconds: delta.seconds || (run.to - countFrom(run)) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
+        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, statuses: delta.statuses, renderer: run.renderer, gauges: run.gauges, seconds: delta.seconds || (run.to - countFrom(run)) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
         Object.assign(metrics, counted.metrics);
         readings[run.name] = counted.readings;
+        statuses[run.name] = delta.statuses.filter((status) => run.idle.includes(status.session));
         // perf-under-load M19: the file events mawsd's git watcher missed from the arm's start to this window's end, which
         // decide its git status bound (gitStatusCheck); unknown, never zero, where a role's probe is missing
         readings[run.name]['git.missed.run'] = gapsOf(run).length > 0 ? null : (probeDelta(lines, started - 1, run.to).counters['mawsd:git.missed'] ?? 0);
@@ -558,7 +562,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     // DL-65: the takes set aside, each with its directives' check, which no verdict reads
     const retakes: SetAside[] = (quiet?.setAside ?? []).map(({ run, take, cores }) => ({ window: run.name, take, from: run.from, to: run.to, cores, ...(run.streams.length > 0 && { streams: { ...windowStreamCheck(run, run.streams, expected), check: `streams in ${run.name}` } }) }));
     const arm: Arm = { build: o.build, product: o.product, ...(o.tree !== undefined && { tree: o.tree }), driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity), ...(quiet !== null && quiet.waits.length > 0 && { waits: quiet.waits }), ...(retakes.length > 0 && { retakes }), ...(collected !== null && { collection: collected.pass }) };
-    result = { arm, host: scene.sampler?.host ?? [], readings };
+    result = { arm, host: scene.sampler?.host ?? [], readings, statuses };
   } finally {
     leftover = await scene.close();
   }

@@ -7,7 +7,7 @@ import type { AgentId, AppSessionId, SessionId } from '@shared/graph/ids';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { StoreFixture } from '../../../test/support/store-fixture';
-import { Discovery, type ListedTranscript } from './discovery';
+import { Discovery, SUMMARY_CONCURRENCY, type ListedTranscript } from './discovery';
 import { AGENT_SETTLE_MS, FsService, type InterestSource } from './service';
 import { SubagentReader } from './subagents';
 import { WorkflowReader } from './workflows';
@@ -602,6 +602,31 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       expect(await scanning).toMatchObject({ sessions: 3, changed: 3 });
       expect(events('fs.sessionChanged').map((e) => e.summary.sessionId).sort()).toEqual([S1, S2, S3].sort());
       expect(reads).toHaveBeenCalledTimes(3);
+    });
+
+    // A slow start: the fallback's own pass had begun when main's scan came, and read the whole store again for a main
+    // that held it (e2e:load-counts, 2026-12-25: 5,000 transcripts read and told again).
+    it('main\'s fs.scan arriving while the fallback\'s pass reads leaves it only the reads already begun', async () => {
+      const sessions = Array.from({ length: 3 * SUMMARY_CONCURRENCY }, (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}` as SessionId);
+      for (const sessionId of sessions) await fixture.addTranscript('/work/a', sessionId, [user('u1', null, '/work/a', 'first')]);
+      const known = await Promise.all(sessions.map(async (sessionId, i) => {
+        const { size, mtimeMs } = await stat(fixture.transcriptPath(sessionId));
+        return { sessionId, appSessionId: `app-${i}` as AppSessionId, size, mtimeMs };
+      }));
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const read = vi.spyOn(Discovery.prototype, 'summarizeOne');
+      service = new FsService({ paths: fixture.paths, hooks: { at: async (stage) => (stage === 'summary' ? held : undefined) }, emit: (name, payload) => {
+        emitted.push({ name, payload } as Emitted);
+        return true;
+      }, watch: deafWatch });
+      await service.start();
+      await expect.poll(() => events('fs.scanProgress'), { timeout: 5_000 }).toEqual([{ scanned: 0, total: sessions.length }]); // the fallback has fired
+      const scanning = service.scan(known);
+      release();
+      expect(await scanning).toMatchObject({ sessions: sessions.length, changed: 0 });
+      expect(read.mock.calls.length).toBeLessThanOrEqual(SUMMARY_CONCURRENCY);
+      expect(service.state().lastScan).toMatchObject({ changed: 0 });
     });
   });
 
