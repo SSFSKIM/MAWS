@@ -43,7 +43,7 @@ function OneLink({ file, host, words, children }: AttachedFileLinkProps) {
         </button>
       }
     >
-      <FullSizeHeld file={file} holds={holds} words={words} />
+      <FullSizeHeld key={holds.state === 'ready' ? holds.url : holds.state} file={file} holds={holds} words={words} onBroken={() => loads.broke(file)} />
     </FullSizeDialog>
   );
 }

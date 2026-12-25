@@ -53,6 +53,7 @@ import { createBoardRoutes, isBoardRoute } from './board-routes';
 import { admit } from './checks';
 import { createFrames } from './frames';
 import { isRefusal, pageOrigin, refusal, refusalBytes, refusalHeaders, STANDING_HEADERS, type Refusal } from './headers';
+import { createMedia } from './media';
 import type { MessagesAccess } from './messages-access';
 import { createMessagesRoutes, isMessagesRoute } from './messages-routes';
 import { createPairing, type BrowserList } from './pairing';
@@ -143,8 +144,9 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   const live = new Set<Live>();
   let spine = deps.spine;
   const sheetRoutes = createSheetRoutes({ port: deps.port, sheets: deps.sheets, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
-  const boardRoutes = createBoardRoutes({ port: deps.port, board: deps.board, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
-  const messagesRoutes = createMessagesRoutes({ messages: deps.messages, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const media = createMedia({ port: deps.port, hold: deps.hold, refuse: (res, refused) => refuse(res, refused), paired: (browser) => pairing.valid(browser) }); // valid, not seen, as a frame's ticket
+  const boardRoutes = createBoardRoutes({ port: deps.port, board: deps.board, media, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
+  const messagesRoutes = createMessagesRoutes({ messages: deps.messages, media, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
   const frames = createFrames({ port: deps.port, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused), paired: (browser) => pairing.valid(browser) }); // valid, not seen: a ticket's load is no use of the pairing
   const boardLive = createBoardLive({ boardOn: deps.boardOn, home: deps.home });
   const wss = new WebSocketServer({ noServer: true, maxPayload: FRAME_MAX, perMessageDeflate: false, clientTracking: false });
@@ -154,6 +156,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   pairing.onRevoked((id) => {
     for (const connection of live) if (connection.browser === id && connection.step === 'paired') closeWith(connection.ws, CLOSE.unpaired, 'unpaired');
     frames.forget(id);
+    media.forget(id);
   });
 
   const refuse = (res: ServerResponse, refused: Refusal) => void res.writeHead(refused.status, refusalHeaders(deps.port(), refused)).end(refused.body);
@@ -379,6 +382,8 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
           return refuse(res, refusal(400)); // admit refuses it first: a live connection arrives as an upgrade
         case 'frame':
           return frames.serve(res, route.ticket);
+        case 'media':
+          return void media.serve(req, res, route.ticket).catch(failed);
         case 'frameMint': {
           const browser = pairing.check(credential!);
           if (browser === null) return refuse(res, refusal(401));
@@ -393,8 +398,9 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
         return void boardRoutes(route, req, res, () => pairing.check(credential!) !== null, browser.id).catch(failed); // the act and a staging ask again before the command
       }
       if (isMessagesRoute(route)) {
-        if (pairing.check(credential!) === null) return refuse(res, refusal(401));
-        return void messagesRoutes(route, req, res, () => pairing.check(credential!) !== null).catch(failed);
+        const browser = pairing.check(credential!);
+        if (browser === null) return refuse(res, refusal(401));
+        return void messagesRoutes(route, req, res, () => pairing.check(credential!) !== null, browser.id).catch(failed);
       }
       if (!isSheetRoute(route)) return;
       // rule 1: everything that reads or changes a sheet requires a credential this server knows, and nothing of the
@@ -438,6 +444,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       refreshing();
       boardLive.close();
       frames.stop();
+      media.stop();
       for (const connection of live) closeWith(connection.ws, CLOSE.stopping, 'mawsd is stopping');
     },
   };

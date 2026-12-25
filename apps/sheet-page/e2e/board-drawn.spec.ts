@@ -11,7 +11,7 @@ import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import type { Locator, Page, Route } from '@playwright/test';
 import { storeOf } from '../../../test/support/task-board-records';
-import { HOSTILE, holdLinked, LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkRecordOf, media, PLACING_BODY, pinStaged, recordOf, storeWithFiles } from '../../../test/support/task-board-files';
+import { HOSTILE, holdLinked, LINKED_LOG, LINKED_PDF, LINKED_REPORT, linkedCopy, linkRecordOf, longVideo, media, PLACING_BODY, pinStaged, recordOf, storeWithFiles } from '../../../test/support/task-board-files';
 import { GROWING_BLOCK, reportingBlock } from '../../../test/support/task-board-html';
 import { deliveredTo, DELIVERY_STEP, PIN_WHO, pinDeliveries, waitingLine } from '../../../test/support/task-board-delivery';
 import { BAR } from './fixtures';
@@ -282,20 +282,22 @@ test.describe('the kept view (B6: W17)', () => {
 
 // The Task Board's B7 M5 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M5's Proves; Z.g, K29, K31, Y8,
 // Y18): a task's files drawn on the card from the stand-in's store at the set's version 7, their bytes the generated media
-// under its `tasks/files/` (test/support/task-board-files.ts), fetched with the credential and drawn from memory. The
-// browser suite's Chromium plays the WebM (it has no H.264).
+// under its `tasks/files/` (test/support/task-board-files.ts), fetched with the credential and drawn from memory, a
+// video by an address of its own as it plays (docs/doperpowers/specs/2026-12-25-page-files-design.md). The browser suite's Chromium plays the WebM (it has no H.264).
 test.describe('files on a card (B7 M5)', () => {
   test.use({ boardSet: 7, boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
   const CONSOLE = media('console.png');
-  const RUN = media('run.webm');
+  const RUN = longVideo();
 
-  test('a picture is drawn where the body places it, inside the list and in a paragraph, at its size; the video it does not place stands under Attached, asks for nothing before its press, then is read once and plays in its place (K31)', async ({ page, board }) => {
+  test('a picture is drawn where the body places it, inside the list and in a paragraph, at its size; the video it does not place stands under Attached, asks for nothing before its press, then plays in its place as it loads (K31)', async ({ page, board }) => {
     storeWithFiles(board.home, [CONSOLE, RUN], (tasks) => void Object.assign(tasks.t1!, { body: PLACING_BODY, files: [recordOf(CONSOLE), recordOf(RUN)] }));
     const asked: string[] = [];
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
       if (path.startsWith('/api/tasks/files/')) asked.push(path.slice('/api/tasks/files/'.length));
     });
+    const parts: number[] = [];
+    page.on('response', (response) => void (new URL(response.url()).pathname.startsWith('/media/') && parts.push(response.status())));
     const placed = card(page, 't1').locator('[data-task-markdown] [data-attached-as="placed"]');
     const attached = card(page, 't1').getByRole('group', { name: 'Attached' });
     await page.setViewportSize({ width: 1280, height: 860 });
@@ -308,15 +310,17 @@ test.describe('files on a card (B7 M5)', () => {
     await expect(placed.nth(1).locator('img')).toHaveAttribute('alt', 'again');
     await expect(attached.locator('[data-attached-file]')).toHaveCount(1);
 
-    const tile = attached.getByRole('button', { name: 'Play run.webm' });
+    const tile = attached.getByRole('button', { name: 'Play long.webm' });
     await expect(tile).toBeVisible();
     expect(asked).toContain(CONSOLE.id); // the pictures were read: the board is drawn
-    expect(asked).not.toContain(RUN.id);
+    expect(asked.filter((path) => path.startsWith(RUN.id))).toEqual([]);
     await tile.click();
     const video = attached.locator('video');
-    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
-    expect(asked.filter((id) => id === RUN.id)).toHaveLength(1);
+    await expect(video).toHaveAttribute('src', /^\/media\//, { timeout: 15_000 });
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(asked.filter((path) => path.startsWith(RUN.id))).toEqual([`${RUN.id}/play`]); // never read whole
+    expect(parts.length).toBeGreaterThan(1); // it went on past the first part's end
+    expect(new Set(parts)).toEqual(new Set([206]));
   });
 });
 
@@ -597,8 +601,8 @@ test.describe('linked copies on a card (B9 M3)', () => {
     expect(await notes.locator('img, iframe, script, [onclick]').count()).toBe(0);
     expect(await notes.locator('[data-copy-image]').allTextContents()).toEqual(['the chart', 'a dot']);
     expect(await notes.locator('[data-link-refused]').evaluateAll((links) => links.map((link) => [link.textContent, link.getAttribute('title')]))).toEqual([
-      ['the plan', 'Links inside a copy don’t open here.'],
-      ['write', 'Links inside a copy don’t open here.'],
+      ['the plan', 'Links inside a file don’t open here.'],
+      ['write', 'Links inside a file don’t open here.'],
     ]);
     // the diagram is its code: nothing of it drawn, loaded or linked
     const fence = notes.locator('[data-streamdown="code-block"][data-language="mermaid"]');

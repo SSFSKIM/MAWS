@@ -6,12 +6,12 @@
 // - A picture placed: at its own size, at most its box's width and 480 px tall, its alternative text its name; the
 //   pointer over it says it opens; a press opens it at full size (K29, K30).
 // - A video: a 16:9 tile with a play mark, its name and its size (in a row, a small one with its name beneath); pressed,
-//   it is read ("Loading…" on it) and plays in its place with the engine's own controls, at a placed picture's width
-//   (K31, K32). One the engine cannot play says so.
+//   it is asked for ("Loading…" on it) and plays in its place with the engine's own controls, at a placed picture's width
+//   (K31, K32). One the engine cannot play says so, and a press tries again.
 // - A picture in a row: a thumbnail 96 px tall, its name beneath, cut in the middle where it is long (K32).
 // - A file that cannot be shown (its bytes gone, of another kind, past its bound, a picture the engine cannot decode, or a
 //   surface with no host): a tile with its name and the sentence (K34), or the caller's own where the surface holds no
-//   such bytes (B9's K65, a linked copy no longer held).
+//   such bytes (B9's K65, a linked copy no longer held). Where it could not be had just now, a press tries again.
 // - B9's K64: a caller's caption is drawn in a picture's full size's head, and under a placed video as it plays.
 import { useEffect, useRef, useState } from 'react';
 import type { AttachedFileHost } from '@shared/attached-files/host';
@@ -54,13 +54,18 @@ function NameBeneath({ name }: { name: string }) {
 
 // K34: the name, and that it cannot be shown
 // (the sentence's default read in the body: the React Compiler compiles no parameter default that reads a member)
-function CannotShow({ file, as, words, sentence }: Pick<AttachedFileProps, 'file' | 'as' | 'words'> & { sentence?: string }) {
+function CannotShow({ file, as, words, sentence, again }: Pick<AttachedFileProps, 'file' | 'as' | 'words'> & { sentence?: string; again?: () => void }) {
   return (
     <span data-attached-cannot="" className={`${TILE} ${as === 'placed' ? 'min-h-24 w-full max-w-[360px] py-4' : 'h-24 w-[171px]'} flex-col gap-1 px-3 text-center text-ui-sm`}>
       <span title={file.name} className="block max-w-full truncate font-medium text-fg">
         {middleCut(file.name)}
       </span>
       <span className="block">{sentence ?? words.cannotShow}</span>
+      {again !== undefined && (
+        <button type="button" onClick={again} className={`${PRESS} text-accent underline underline-offset-2`}>
+          {words.again}
+        </button>
+      )}
     </span>
   );
 }
@@ -89,11 +94,22 @@ function OneFile({ file, host, as, alt, caption, gone, words }: AttachedFileProp
     return whenNear(place.current, () => loads.load(host, file));
   }, [video, host, loads, file]);
 
+  const cannotPlay = () => {
+    loads.broke(file);
+    setUnplayable(true);
+  };
+  const ask = () => {
+    if (host === null) return;
+    setPlaying(video);
+    setUnplayable(false);
+    loads.load(host, file);
+  };
+
   const kept = { 'data-attached-file': file.id, 'data-attached-as': as, 'data-attached-kind': file.kind } as const;
   if (host === null || load.state === 'failed' || undrawable) {
     return (
       <span {...kept} ref={place} className={as === 'placed' ? 'my-1 block max-w-full' : 'inline-flex'}>
-        <CannotShow file={file} as={as} words={words} sentence={load.state === 'failed' && load.why === 'gone' ? gone : undefined} />
+        <CannotShow file={file} as={as} words={words} sentence={load.state === 'failed' && load.why === 'gone' ? gone : undefined} again={load.state === 'failed' && load.why === 'failed' ? ask : undefined} />
       </span>
     );
   }
@@ -104,7 +120,7 @@ function OneFile({ file, host, as, alt, caption, gone, words }: AttachedFileProp
       <span {...kept} ref={place} data-attached-playing={playable ? '' : undefined} className={as === 'placed' || playing ? 'my-1 block w-full max-w-full basis-full' : 'inline-flex flex-col gap-1'}>
         {playable ? (
           <>
-            <video src={load.url} controls autoPlay playsInline aria-label={name} onError={() => setUnplayable(true)} className="block aspect-video w-full max-w-full rounded-sm bg-bg" />
+            <video src={load.url} controls autoPlay playsInline aria-label={name} onError={cannotPlay} className="block aspect-video w-full max-w-full rounded-sm bg-bg" />
             {caption !== undefined && as === 'placed' && (
               <span data-attached-caption="" className="mt-1 block text-ui-sm text-fg-muted tabular-nums">
                 {caption}
@@ -112,16 +128,13 @@ function OneFile({ file, host, as, alt, caption, gone, words }: AttachedFileProp
             )}
           </>
         ) : unplayable ? (
-          <CannotShow file={file} as={as} words={words} sentence={words.cannotPlay} />
+          <CannotShow file={file} as={as} words={words} sentence={words.cannotPlay} again={ask} />
         ) : (
           <button
             type="button"
             aria-label={words.play(name)}
             aria-busy={playing || undefined}
-            onClick={() => {
-              setPlaying(true);
-              loads.load(host, file);
-            }}
+            onClick={ask}
             className={`${PRESS} ${TILE} ${as === 'placed' || playing ? 'aspect-video w-full max-w-full flex-col gap-1.5' : 'h-24 w-[171px]'} hover:text-fg`}
           >
             {playing ? (

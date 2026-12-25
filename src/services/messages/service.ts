@@ -7,17 +7,22 @@ import { createHash } from 'node:crypto';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { summaryAnswers } from '@shared/owner/ask-summary';
+import { clickTarget, linkPaths } from '@shared/files/named';
 import { sheetOfSrc } from '@shared/ipc/schema/channel';
 import { PAGE, unreadOf, wordOf, type MessagesOverview, type MessagesPage, type MessagesRead, type ToldMessage } from '@shared/messages/model';
 import { laneBQuestionOf } from '../channel/lane-b';
 import type { SpokenEntry, ToldEntry } from '../channel/journal';
 import type { Index } from '../index/index';
+import { machineHome } from '@shared/machine/machine-home';
+import { openFile, type FileTrouble, type OpenedFile } from './file';
 
 export interface MessagesService {
   overview(): MessagesOverview;
   project(id: string, asked: { unread: boolean; before: string | null }): MessagesPage;
   read(mark: MessagesRead): void;
   open(session: string): boolean; // asks the app to show it; false where MAWS has no record of it
+  // The file `path` names, where the message's own words link it by that path (as a press reads the link); 'gone' otherwise
+  file(message: string, path: string): Promise<{ ok: true; file: OpenedFile } | { ok: false; why: FileTrouble }>;
 }
 
 export interface MessagesDeps {
@@ -206,6 +211,14 @@ export function createMessagesService({ index, show, now = Date.now }: MessagesD
       if (record === null) return false;
       show(record.appId);
       return true;
+    },
+
+    async file(message, path) {
+      const words = index.channel.spoken([Number(message)])[0]?.text;
+      const linked = clickTarget(path, null, null); // as `linkPaths` gives each: lexically normal, a `~` as it was written
+      if (words === undefined || !linkPaths(words).includes(linked)) return { ok: false, why: 'gone' };
+      const target = clickTarget(linked, null, machineHome());
+      return target.startsWith('/') ? openFile(target) : { ok: false, why: 'gone' };
     },
   };
 }

@@ -23,7 +23,8 @@
 // read and task read says the service reads and stages files (`files: true`). A file's bytes are read once through
 // `sminos task file` into a nameless copy of the service's own and answered in pages from it (./files.ts); a staging is
 // an upload in pieces, handed whole to `sminos task stage -`. Both copies live under the daemon's own directory
-// (`copies`), never under the sminos home, which nothing here opens. A line's files go to the door as the bytes given,
+// (`copies`). A file is read where sminos keeps it, by the place its published set gives, and through the command where it
+// is not found there (./files.ts, since 2026-12-25); nothing else under the sminos home is opened, and nothing written. A line's files go to the door as the bytes given,
 // like any line, and a `file-missing` verdict is read under its own schema and answered by its key in `fileMissing`.
 //
 // The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41, L14 to L16): a `defer` and an
@@ -56,9 +57,10 @@
 // `sminos task list --all --json`, each task handed on as the parsed object the reader printed, never under the
 // model, which drops what it does not know and is pinned at an older version of the set than an installed sminos prints.
 // `handLine` is one run of the door with one line, never sent again and unread: its exit and what it printed.
-import { readFile, realpath, type FileHandle } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readFile, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { ATTACHED_PAGE_BYTES, VIDEO_MAX } from '@shared/attached-files/kinds';
+import { ATTACHED_KINDS, ATTACHED_PAGE_BYTES, extensionOf, VIDEO_MAX } from '@shared/attached-files/kinds';
 import { isAttachedKind } from '@shared/attached-files/linked';
 import { BOARD_ACT_MAX, readLine, readTellLine } from '@shared/task-board/lines';
 import { BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStagedSchema, BoardUndeferStaleSchema, BoardVerdictSchema, BoardWaitingSchema, isFileId, isTaskId, setTakesDefer, type BoardActLine, type BoardActResult, type BoardDeferVerdict, type BoardDismissVerdict, type BoardFileRead, type BoardLinkedRead, type BoardRead, type BoardReopenVerdict, type BoardStageRefusal, type BoardStaged, type BoardUnreadable, type BoardUndeferStale, type BoardVerdict, type BoardTellResult, type TaskRead, type WaitingRead } from '@shared/task-board/model';
@@ -466,13 +468,25 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   // B7 (Y19): a file's bytes as `sminos task file` prints them, written into the copy as they come, at most VIDEO_MAX. A
   // file the store does not hold (3), a sminos that knows no `file` (2) and bytes past every bound are `gone`
   async function fetchFile(id: string, into: FileHandle): Promise<Fetched> {
-    const ran = await run(['task', 'file', id], '', timing.readMs, undefined, { max: VIDEO_MAX, write: (piece, at) => writeAll(into, piece, at) });
+    const ran = await run(['task', 'file', id], '', timing.fileMs, undefined, { max: VIDEO_MAX, write: (piece, at) => writeAll(into, piece, at) });
     if (ran === 'not-allowed' || 'ok' in ran || ran.timedOut) return { ok: false, why: 'failed' };
     if (ran.overflowed) return { ok: false, why: 'gone' };
     if (ran.code === 0) return { ok: true, bytes: ran.written ?? 0 };
     return ran.code === 2 || ran.code === 3 ? { ok: false, why: 'gone' } : { ok: false, why: 'failed' };
   }
-  const held = createHeldCopies({ dir: deps.copies, idleMs: timing.heldIdleMs, fetch: fetchFile, waitMs: timing.fillWaitMs, ...(deps.openCopy && { open: deps.openCopy }) });
+  // The file where sminos keeps it, by its published set: `tasks/files/<id>.<extension>`, a linked copy's `<id>.linked`,
+  // each written once and never changed. A link in its place, or anything but a regular file, is none
+  async function openStored(id: string): Promise<FileHandle | null> {
+    const files = join(await deps.home, 'tasks', 'files');
+    for (const extension of [...ATTACHED_KINDS.map(extensionOf), 'linked']) {
+      const handle = await open(join(files, `${id}.${extension}`), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+      if (handle === null) continue;
+      if ((await handle.stat()).isFile()) return handle;
+      await handle.close();
+    }
+    return null;
+  }
+  const held = createHeldCopies({ dir: deps.copies, idleMs: timing.heldIdleMs, stored: openStored, fetch: fetchFile, waitMs: timing.fillWaitMs, ...(deps.openCopy && { open: deps.openCopy }) });
   // A page of a held copy, a file's or a linked copy's: an id that is not 64 hex runs nothing and is `gone`
   async function heldPage(id: string, offset: number, length: number): Promise<BoardLinkedRead> {
     if (!isFileId(id)) return { ok: false, why: 'gone' };

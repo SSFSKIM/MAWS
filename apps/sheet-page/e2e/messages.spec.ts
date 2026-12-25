@@ -1,10 +1,11 @@
 // Messages on the page (docs/doperpowers/specs/2026-12-24-messages-page-design.md) over the built daemon: two terminal
 // sessions whose transcripts hold what they told the person, and the project channel's journal as the endpoint fills it,
 // its rows written into the daemon's own index, since no endpoint is enrolled here.
-import { appendFileSync, existsSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Page } from '@playwright/test';
+import { longVideo, media } from '../../../test/support/task-board-files';
 import { expect, test } from './fixtures';
 import { startMawsd, until, type Mawsd } from './rig';
 
@@ -47,16 +48,16 @@ async function seeded(): Promise<Mawsd> {
   return mawsd;
 }
 
-function journal(mawsd: Mawsd): void {
+function journal(mawsd: Mawsd, said: Said[]): void {
   const db = new DatabaseSync(join(mawsd.profile, 'index.sqlite'));
   db.exec('PRAGMA busy_timeout = 5000');
   const insert = db.prepare("INSERT INTO channel_entries (project, engine_session_id, lane, kind, text, choices, at, src, call) VALUES (?, ?, 'A', ?, ?, ?, ?, ?, ?)");
-  SAID.forEach(({ session, id, minutes, text, kind = 'message', choices, project = PROJECT }, i) => insert.run(project, session, kind, text, choices ? JSON.stringify(choices) : null, Date.parse(minutesAgo(minutes)), `${project}/w/${i}`, id));
+  said.forEach(({ session, id, minutes, text, kind = 'message', choices, project = PROJECT }, i) => insert.run(project, session, kind, text, choices ? JSON.stringify(choices) : null, Date.parse(minutesAgo(minutes)), `${project}/w/${i}`, id));
   db.close();
 }
 
 // Paired, with the index holding both sessions and the journal their words
-async function opened(page: Page, mawsd: Mawsd): Promise<void> {
+async function opened(page: Page, mawsd: Mawsd, said = SAID): Promise<void> {
   await page.goto(`${mawsd.url}/messages`);
   await mawsd.pair(page);
   await until(() => {
@@ -69,7 +70,7 @@ async function opened(page: Page, mawsd: Mawsd): Promise<void> {
       db.close();
     }
   }, 40_000, 'both sessions in the index');
-  journal(mawsd);
+  journal(mawsd, said);
   await expect(page.locator(`[data-messages-project="${PROJECT}"]`)).toBeVisible({ timeout: 20_000 });
 }
 const shot = async (page: Page, name: string) => void (process.env.MESSAGES_SHOTS && (await page.screenshot({ path: join(process.env.MESSAGES_SHOTS, `${name}.png`) })));
@@ -105,7 +106,9 @@ test('lists the projects with their unread counts, draws a project’s messages 
     await expect(hostile).toContainText('<script>document.title = "pwned"</script>');
     await expect(hostile.locator('script, img, b, a[href^="javascript"]')).toHaveCount(0);
     await expect(hostile.locator('a')).toHaveCount(1);
-    await expect(hostile.getByText('the plan')).toBeVisible();
+    await hostile.getByRole('button', { name: 'the plan' }).click();
+    await expect(page.getByRole('dialog')).toContainText('This file is no longer there.');
+    await page.keyboard.press('Escape');
 
     await messages.last().scrollIntoViewIfNeeded();
     await expect(row.locator('[data-messages-unread]')).toHaveCount(0, { timeout: 15_000 });
@@ -138,6 +141,60 @@ test('marks a whole project read at once', async ({ page }) => {
     await page.getByRole('button', { name: 'Mark all read' }).click();
     await expect(page.locator(`[data-messages-project="${PROJECT}"] [data-messages-unread]`)).toHaveCount(0);
     await expect(page.locator(`[data-messages-project="${OTHER}"] [data-messages-unread]`)).toHaveText('1');
+  } finally {
+    await mawsd.dispose();
+  }
+});
+
+test('opens the files a message links: a Markdown file drawn, a source file at its line, a picture, a video that plays, and any other to save', async ({ page }) => {
+  test.setTimeout(120_000);
+  const mawsd = await seeded();
+  try {
+    const dir = join(mawsd.scratch, 'made by the session');
+    mkdirSync(dir);
+    const put = (name: string, content: string | Buffer) => (writeFileSync(join(dir, name), content), join(dir, name));
+    const plan = put('winter plan.md', '# The winter plan\n\nMeasure **first**. <img src=x onerror="document.title=1">\n\n| Step | State |\n| --- | --- |\n| Parser | done |\n| Fares | next |\n');
+    const source = put('import.ts', Array.from({ length: 400 }, (_, i) => `const row${i + 1} = read(${i + 1});`).join('\n'));
+    const picture = put('timetable.png', media('console.png').data);
+    const video = put('run.webm', longVideo().data);
+    const archive = put('rows.bin', Buffer.from([0, 1, 2, 3]));
+    const text = `The import is ready to look at.\n\n- [The winter plan](<${plan}>) has what is left.\n- The parser reads each row once now, in [import.ts, line 300](<${source}#L300>).\n- [The timetable as it draws](<${picture}>), and [a run of it](<${video}>).\n- [The rows](<${archive}>), if you want them.`;
+    await opened(page, mawsd, [{ session: A, id: 'toolu_f1', minutes: 3, text }]);
+    await page.goto(`${mawsd.url}/messages/${PROJECT}`);
+    const dialog = page.getByRole('dialog');
+    const press = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByRole('button', { name: 'The winter plan', exact: true })).toBeVisible();
+    await shot(page, '5-links');
+
+    await press('The winter plan');
+    await expect(dialog.getByRole('heading', { name: 'The winter plan', level: 1 })).toBeVisible();
+    await expect(dialog.locator('td')).toHaveText(['Parser', 'done', 'Fares', 'next']);
+    await expect(dialog.locator('img')).toHaveCount(0);
+    await shot(page, '6-markdown');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'The winter plan', exact: true })).toBeFocused();
+
+    await press('import.ts, line 300');
+    await expect(dialog.locator('[data-copy-line="300"]')).toHaveText('const row300 = read(300);');
+    await expect(dialog.locator('[data-copy-line="300"]')).toBeInViewport();
+    await shot(page, '7-source');
+    await page.keyboard.press('Escape');
+
+    await press('The timetable as it draws');
+    await expect.poll(() => dialog.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(160);
+    await page.keyboard.press('Escape');
+
+    await press('a run of it');
+    await expect.poll(() => dialog.locator('video').evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 15_000 }).toBeGreaterThan(0);
+    await shot(page, '8-video');
+    await page.keyboard.press('Escape');
+
+    await press('The rows');
+    const saving = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download' }).click();
+    const saved = await saving;
+    expect(saved.suggestedFilename()).toBe('rows.bin');
+    expect(readFileSync(await saved.path()).equals(readFileSync(archive))).toBe(true);
   } finally {
     await mawsd.dispose();
   }

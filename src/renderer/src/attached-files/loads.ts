@@ -2,11 +2,12 @@
 // files-html.md §35, Y18, Y31): one read a file, its object URL shared by every place that draws the file in the scope
 // (a placed picture, its tile, its full size), and all of them released together when the scope ends, a read still out
 // ended with it. Kept for the scope's life and no longer, so the bytes held are one card's: a scope made again reads its
-// files again. A failed read stays failed for the scope's life; the next scope asks again. A read is the file's by its id
+// files again. A read that failed for now, and a video that would not play, are asked for again at the next
+// press; bytes that are gone stay so for the scope's life. A read is the file's by its id
 // and the kind it is asked as (the Task Board's B9: two records may name one id under two kinds, and the host judges the
 // bytes against the kind asked), so bytes read as one kind are never handed out as another's.
 import type { AttachedFileHost, AttachedFileTrouble } from '@shared/attached-files/host';
-import type { AttachedFile } from '@shared/attached-files/kinds';
+import { isVideo, type AttachedFile } from '@shared/attached-files/kinds';
 
 export type FileLoad = { state: 'idle' } | { state: 'loading' } | { state: 'ready'; url: string } | { state: 'failed'; why: AttachedFileTrouble };
 
@@ -19,6 +20,7 @@ interface Entry {
   load: FileLoad;
   controller: AbortController | null;
   release: (() => void) | null;
+  broken?: true; // its video did not play
 }
 
 export class FileLoads {
@@ -33,10 +35,12 @@ export class FileLoads {
     return () => void this.listeners.delete(listener);
   };
 
-  /** Asks the host for the file's bytes as its kind, once for the scope: a file already asked for as that kind is not asked again. */
+  /** Asks the host for the file's bytes as its kind, once for the scope, and again where that failed for now or did not play. */
   load(host: AttachedFileHost, file: AttachedFile): void {
     const key = keyOf(file);
-    if (this.entries.has(key)) return;
+    const before = this.entries.get(key);
+    if (before !== undefined && !before.broken && !(before.load.state === 'failed' && before.load.why === 'failed')) return;
+    before?.release?.();
     const controller = new AbortController();
     const entry: Entry = { load: { state: 'loading' }, controller, release: null };
     this.set(key, entry);
@@ -47,7 +51,14 @@ export class FileLoads {
       }
       this.set(key, next.ok ? { load: { state: 'ready', url: next.url }, controller: null, release: next.release } : { load: { state: 'failed', why: next.why }, controller: null, release: null });
     };
-    host.file(file.id, file.kind, controller.signal).then(settle, () => settle({ ok: false, why: 'failed' }));
+    const read = isVideo(file.kind) && host.stream !== undefined ? host.stream(file.id, file.kind, controller.signal) : host.file(file.id, file.kind, controller.signal);
+    read.then(settle, () => settle({ ok: false, why: 'failed' }));
+  }
+
+  /** The engine could not play the file's video: the next press asks for it anew, as its address may have ended. */
+  broke(file: Pick<AttachedFile, 'id' | 'kind'>): void {
+    const entry = this.entries.get(keyOf(file));
+    if (entry !== undefined) entry.broken = true;
   }
 
   /** Every URL revoked and every read still out ended; what is asked for after it is asked anew. */
