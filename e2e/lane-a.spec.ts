@@ -2696,12 +2696,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // The Task Board's B7, M5 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M5's Proves; Z.g, K29 to K34,
   // Y18, Y31): a task's files drawn on the app's card over the stand-in at the set's version 7, their bytes the generated
   // media under its store's `tasks/files/` (test/support/task-board-files.ts), read in pages over the wire and drawn from
-  // memory. Electron plays the MP4. A file's read is one `task file` of the stand-in's, the service answering every page
-  // from the copy it holds, so the stand-in's record of its calls says which files were read.
+  // memory. Electron plays the MP4. The service reads each where the store
+  // keeps it (docs/doperpowers/specs/2026-12-25-page-files-design.md), so no command says which were read.
   test('the Task Board’s files: a picture placed inside a list and in a paragraph at its size, the file not placed under Attached, a picture at full size, a video read at its press and played, a comment’s file under its words (B7: Z.g)', async () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', set: 7 }) });
     const { page } = c;
-    const board = boardOf(c);
     await wideWindows(c);
     const picture = media('console.png');
     const run = media('run.mp4');
@@ -2712,7 +2711,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
         comments: [{ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [fileRecordOf(picture)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
       });
     });
-    const read = (id: string) => board.heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
     await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
@@ -2728,7 +2726,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // B7c: an image of no file, its source a relative path whose asker's session this window holds no record of: refused
     await expect(card.locator('[data-task-markdown] [data-link-refused]', { hasText: 'elsewhere' })).toHaveAttribute('title', 'Its session isn’t on this Mac');
     await expect(card.locator(`[data-task-event="agent"] [data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/);
-    expect(read(picture.id)).toBe(1);
     // K30: at full size, closed by Escape with the keyboard back on the picture
     const opener = card.locator('[data-task-markdown] li').first().getByRole('button', { name: 'the console' });
     await opener.click();
@@ -2736,13 +2733,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(opener).toBeFocused();
-    // K31: nothing of the video read before its press; pressed, it is read and plays in its place
-    expect(read(run.id)).toBe(0);
+    // K31: pressed, the video is read and plays in its place
     await attached.getByRole('button', { name: 'Play run.mp4' }).click();
     const video = attached.locator('video');
     await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
-    expect(read(run.id)).toBe(1);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
@@ -4765,7 +4760,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // N17, N22): a link's copy in the app, over the stand-in at the set's version 11. The case's session is the body's asker,
   // so a relative path link opens the file itself in the transcript's viewer, as it is now, and K61's control beside it
   // opens the copy, as it was; a task another session asked, which this window holds no record of, opens its relative
-  // link's copy on the link's own press. A copy's bytes are one `task file` of the stand-in's, which the service holds.
+  // link's copy on the link's own press.
   const B9_OTHER = '5eed0000-0000-4000-8000-0000000000b9'; // an asker this window holds no session of
   const b9Copies = () => {
     const pictureOf = (tail: string) => Buffer.concat([media('console.png').data, Buffer.from(tail)]);
@@ -4795,7 +4790,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     });
     return copies;
   };
-  const copyReads = (c: Case, id: string) => boardOf(c).heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
 
   test('the Task Board’s linked copies: a relative link opens the file as it is now and its control the copy as it was; a picture’s copy placed and a recording’s playing through the files’ road; another kind saved; a writer not here opens the copy on the link’s own press (B9: Q.k)', async () => {
     test.setTimeout(180_000);
@@ -4821,7 +4815,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const placed = body.locator(`[data-attached-as="placed"][data-attached-file="${TODAY.id}"] img`);
     await expect(placed).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     expect(await placed.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([160, 90]);
-    expect(copyReads(c, REPORT.id), 'no copy read before a press').toBe(0);
     // K61's control: the copy, as it was
     const control = taskCard(page, 't1').locator('[data-task-markdown] [data-linked-copy-control]').first();
     await expect(control).toHaveAttribute('aria-label', /^Open the copy made /, { timeout: 15_000 });
@@ -4830,7 +4823,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
     await expect(dialog).not.toContainText('A line added after the copy.');
     await expect(dialog).toContainText(/Copied Dec [67], /);
-    expect(copyReads(c, REPORT.id)).toBe(1);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     // another kind, through its control: saved, main's download of its name started
@@ -4866,11 +4858,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board’s linked copies over the stand-in at the set’s version 10: every link drawn as before B9, and no copy read (B9: Q.m, N17)', async () => {
+  test('the Task Board’s linked copies over the stand-in at the set’s version 10: every link drawn as before B9 (B9: Q.m, N17)', async () => {
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 10 }) });
     const { page } = c;
     await wideWindows(c);
-    const { REPORT, PAPER, TODAY } = b9Seed(c);
+    b9Seed(c);
     await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
@@ -4879,18 +4871,16 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1').locator('[data-linked-copy]')).toHaveCount(0);
     await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
     await page.waitForTimeout(1_000);
-    for (const copy of [REPORT, PAPER, TODAY]) expect(copyReads(c, copy.id), copy.path).toBe(0);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  test('the Task Board’s linked copies on a card kept across a reconnection to a service that gives none: its open reader closed, no link offering a copy, nothing placed from one, and no copy read from before the drop through the new connection’s reads (B9: N17)', async () => {
+  test('the Task Board’s linked copies on a card kept across a reconnection to a service that gives none: its open reader closed, no link offering a copy, and nothing placed from one through the new connection’s reads (B9: N17)', async () => {
     test.setTimeout(240_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current', set: 11, held: true }) });
     const { page } = c;
     const board = boardOf(c);
     await wideWindows(c);
-    const copies = b9Seed(c);
-    const { REPORT, TODAY } = copies;
+    const { REPORT, TODAY } = b9Seed(c);
     await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
     await openBoard(page);
     await taskRow(page, 't1').getByRole('button').first().click();
@@ -4900,9 +4890,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await body.locator(`[data-linked-copy="${REPORT.id}"]`).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('[data-copy-markdown] h1')).toHaveText('The report', { timeout: 15_000 });
-    // every copy's reads (a linked one's and the files' road's are both one `task file` of the stand-in's), before the drop
-    const reads = () => Object.values(copies).map((copy) => `${copy.path} ${copyReads(c, copy.id)}`);
-    const before = reads();
 
     // dropped and made again over the stand-in at the set's version before B9's, its first read held: the card kept as it was
     // drawn, its reader closed and nothing of a copy offered
@@ -4918,14 +4905,13 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const RETITLED = 'Log in to the backup console';
     board.edit((tasks) => void (tasks.t1!.title = RETITLED));
     await expect(card).not.toContainText(RETITLED);
-    // released: the new connection's reads land on the same card, and still no copy is offered or read
+    // released: the new connection's reads land on the same card, and still no copy is offered
     board.hold(false);
     await expect(card, 'the change read on the new connection, on the same card').toContainText(RETITLED, { timeout: 20_000 });
     await expect(body.locator('[data-chip="path"][data-path="docs/report.md"]')).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(1_500);
     await expect(card.locator('[data-linked-copy]')).toHaveCount(0);
     await expect(body.locator('[data-attached-as="placed"]')).toHaveCount(0);
-    expect(reads(), 'no copy read from before the drop').toEqual(before);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
