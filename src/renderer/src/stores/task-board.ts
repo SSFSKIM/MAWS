@@ -1,5 +1,5 @@
 // The window's store of this machine's Task Board (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18; Q4,
-// Q5), over the wire's `taskBoard.*` (§16): the board's state, which the sidebar's Tasks row draws from; and, while the
+// Q5), over the wire's `taskBoard.*` (§16): the board's state, which the Inbox's row counts from; and, while the
 // board's page is open, the snapshot, the closed tasks, one task's reads and the board's memory, which the page hands
 // B2's components. It is the local page's store (apps/sheet-page/src/board/store.ts) in the app's terms: its connection
 // is the window's link to its own machine, and its clock while the page shows.

@@ -213,7 +213,7 @@ export function App() {
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
-  useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Tasks row and the page
+  useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Inbox and its board
   useEffect(() => connectInboxWaiting(), []); // the Inbox: what waits, and what was said, for its row and its page
   useEffect(() => connectInboxMessages(ipc), []);
   useEffect(() => connectOtherMacs(ipc), []); // the hosted store's H8: the tasks of the person's other Macs, for the same two
