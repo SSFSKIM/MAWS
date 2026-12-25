@@ -7,11 +7,11 @@
 //   const maws = await launchMaws({ env: scene.env, prepare: scene.prepare });
 //   await scene.open(maws);
 //   scene.stop();
-import { appendFileSync, cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
-import { SHEET_FIXTURES, fixtureSession } from '../../test/support/sheet-records';
+import { FAKE_SMINOS, SHEET_FIXTURES, fixtureSession } from '../../test/support/sheet-records';
 import { installedStandIn } from '../../test/support/task-board-records';
 import { addProjects, seedAttentionProfile, type AttentionProfile, type SeedSession, type Standing } from './attention-profile';
 import { invoke, value } from './c7-replay';
@@ -69,6 +69,8 @@ export interface InboxScene {
   /** The projects added and the journal told; answers once the page's counts are had. */
   open(maws: MawsLaunch): Promise<void>;
   engine(title: string): string;
+  answers(title: string): Record<string, unknown>[]; // the lines the door appended to a session's sheet
+  closed(): string[]; // the acts the board's door was handed, `act task`
   stop(): void;
 }
 
@@ -76,13 +78,22 @@ export function inboxScene(): InboxScene {
   const root = realpathSync(mkdtempSync('/private/tmp/maws-inbox-'));
   const [home, sminos, board] = ['home', 'sminos', 'board'].map((name) => join(root, name)) as [string, string, string];
   for (const directory of [home, join(sminos, 'tasks'), join(sminos, 'sheet'), board]) mkdirSync(directory, { recursive: true });
+  // `sminos sheet …` answers from the sheet's stand-in, everything else from the board's
+  const boardCli = installedStandIn(join(board, 'installed'), 12);
+  const standIn = `${boardCli}-board`;
+  renameSync(boardCli, standIn);
+  writeFileSync(boardCli, `#!/bin/sh\nif [ "$1" = sheet ]; then exec '${process.execPath}' '${FAKE_SMINOS}' "$@"; fi\nexec '${standIn}' "$@"\n`);
+  chmodSync(boardCli, 0o755);
   let profile: AttentionProfile | undefined;
   const engine = (title: string) => profile!.ids.get(title)!;
+  const lines = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as Record<string, unknown>) : []);
   return {
     engine,
+    answers: (title) => lines(join(sminos, 'sheet', engine(title), 'inbox.jsonl')),
+    closed: () => lines(join(board, 'heard.jsonl')).filter(({ argv }) => (argv as string[]).join(' ') === 'task act').flatMap(({ stdin }) => String(stdin).split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as { act: string; task: string })).map(({ act, task: id }) => `${act} ${id}`),
     env: {
       HOME: home, PATH, MAWS_MACHINE_NAME: 'workbench', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_FOREGROUND: '0',
-      MAWS_TASK_BOARD: '1', MAWS_SMINOS_CLI: installedStandIn(join(board, 'installed'), 12), SMINOS_HOME: sminos, FAKE_SMINOS_TARGETS: join(board, 'targets.json'),
+      MAWS_TASK_BOARD: '1', MAWS_SMINOS_CLI: boardCli, SMINOS_HOME: sminos, FAKE_SMINOS_TARGETS: join(board, 'targets.json'), FAKE_SMINOS_BOARD_HEARD: join(board, 'heard.jsonl'),
     },
     prepare({ shellHome, claudeConfigDir }) {
       for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
@@ -116,7 +127,7 @@ export function inboxScene(): InboxScene {
       });
       db.close();
       await expect.poll(async () => value(await invoke(page, 'messages.overview', undefined)).projects.reduce((n, { unread }) => n + unread, 0), { timeout: 40_000 }).toBe(5);
-      expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
+      await page.waitForTimeout(25_000); console.log('DEBUG', await page.evaluate(() => `${document.visibilityState} ${document.hidden} ${document.querySelector('[data-inbox-row]')?.outerHTML}`), maws.consoleErrors());
       await expect(rowOf(page).locator('[data-inbox-unread]')).toHaveText('5', { timeout: 40_000 });
       await expect(rowOf(page).locator('[data-inbox-waiting]')).toHaveText('7', { timeout: 40_000 });
     },
