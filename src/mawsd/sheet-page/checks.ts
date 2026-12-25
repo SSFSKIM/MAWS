@@ -64,6 +64,7 @@ export type Route =
   | { kind: 'closedBody'; session: string; id: string; ref: string | null }
   | { kind: 'put'; session: string }
   | { kind: 'upload'; session: string }
+  | { kind: 'ask' }
   | { kind: 'boardShell' }
   | { kind: 'board' }
   | { kind: 'boardClosed' }
@@ -140,6 +141,7 @@ export function routeOf(method: string, target: string): Route | Refusal {
   if (path === '/api/unpair') return only('POST', { kind: 'unpair' });
   if (path === '/live') return only('GET', { kind: 'live' });
   if (path === '/api/frames') return only('POST', { kind: 'frameMint' });
+  if (path === '/api/asks') return only('POST', { kind: 'ask' }); // a question asked with the tool before the sheet, answered
   if (path.startsWith('/api/sheets/')) return sheetRouteOf(method, path.slice('/api/sheets/'.length), target);
   if (path === '/api/tasks' || path.startsWith('/api/tasks/')) return boardRouteOf(method, path.slice('/api/tasks'.length));
   if (path === '/api/messages' || path.startsWith('/api/messages/')) return messagesRouteOf(method, path.slice('/api/messages'.length), target);
@@ -236,9 +238,9 @@ export function frameRouteOf(method: string, target: string): Route | Refusal {
   return method === 'GET' && path.startsWith('/') && TICKET.test(ticket) ? { kind: 'frame', ticket } : refusal(404);
 }
 
-const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'boardAct', 'boardStage', 'boardPlay', 'messagesRead', 'messagesOpen', 'messagesFile', 'frameMint']);
+const ORIGIN_REQUIRED: ReadonlySet<Route['kind']> = new Set(['pair', 'unpair', 'live', 'put', 'upload', 'ask', 'boardAct', 'boardStage', 'boardPlay', 'messagesRead', 'messagesOpen', 'messagesFile', 'frameMint']);
 const ORIGIN_REFUSED_IF_OTHER: ReadonlySet<Route['kind']> = new Set(['read', 'body', 'closed', 'closedQuestion', 'closedBody', 'board', 'boardClosed', 'boardTask', 'boardFile', 'boardLinked', 'messages', 'messagesProject', 'media']); // a browser sends none on a same-origin GET
-const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'closed', 'closedQuestion', 'closedBody', 'put', 'upload', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardPlay', 'boardLinked', 'messages', 'messagesProject', 'messagesRead', 'messagesOpen', 'messagesFile', 'frameMint']);
+const CREDENTIAL_REQUIRED: ReadonlySet<Route['kind']> = new Set(['unpair', 'read', 'body', 'closed', 'closedQuestion', 'closedBody', 'put', 'upload', 'ask', 'board', 'boardClosed', 'boardTask', 'boardAct', 'boardFile', 'boardStage', 'boardPlay', 'boardLinked', 'messages', 'messagesProject', 'messagesRead', 'messagesOpen', 'messagesFile', 'frameMint']);
 
 export function admit(asked: Asked, port: number): Admitted | Refusal {
   if (asked.rawHeaders.length / 2 > HEADERS_MAX) return refusal(431);

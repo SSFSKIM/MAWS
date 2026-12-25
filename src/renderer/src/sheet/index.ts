@@ -2,6 +2,7 @@
 // module and `src/shared/sheet/`, and nothing else of the sheet; it supplies a `SheetHost`, the model or the summaries,
 // a place to keep each session's memory, and for styles the app's tokens (R/styles/app.css), the Markdown's two
 // stylesheets (R/transcript/view/transcript.css, streamdown/styles.css) and a Tailwind `@source` naming this directory.
+export { AskCard, type AskCardProps, type AskStanding } from './AskCard'; // a question asked with the tool before the sheet
 export { QuestionCard, type QuestionCardProps } from './QuestionCard';
 export { OutcomeCard, type OutcomeCardProps } from './OutcomeCard';
 export { SessionSheet, type DoorSessionSheetProps, type SessionSheetProps, type StoreSessionSheetProps } from './SessionSheet';

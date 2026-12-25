@@ -49,6 +49,7 @@ import { sminosHome } from '../../services/lane-a/discovery';
 import { boardOn } from '../../services/task-board/on';
 import type { SpineState } from '../spine-seam';
 import { boardUrl } from './board';
+import { NO_ASKS, type AsksAccess } from './asks-access';
 import { NO_BOARD, type BoardAccess } from './board-access';
 import { removeBoardRegistration, writeBoardRegistration } from './board-registration';
 import type { SheetPageChunk, SheetPageHandler } from './handler';
@@ -79,6 +80,7 @@ export interface SheetPageOptions {
   sheets: SheetAccess; // §N: C3's service through the spine (sheets.ts)
   board?: BoardAccess; // the Task Board's service through the spine (board-access.ts); a page given none serves no board and asks no switch
   messages?: MessagesAccess; // the Messages page's service through the spine (messages-access.ts)
+  asks?: AsksAccess; // the questions asked with the tool before the sheet, through the spine (asks-access.ts)
   discovery(): Promise<void>; // T29: the daemon's discovery wake, as for a session.list that is not the app's
   onEvent(listener: (owner: 'engine-host' | 'pty-host' | 'machine', message: { name: string; payload: unknown }) => void): () => void; // DaemonServices.onEvent
   hold(reason: string, standing?: boolean): () => void; // DaemonServices.hold (T15)
@@ -377,6 +379,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
           sheets: options.sheets,
           board: options.board ?? NO_BOARD,
           messages: options.messages ?? NO_MESSAGES,
+          asks: options.asks ?? NO_ASKS,
           boardOn: () => (state !== 'listening' ? false : (board ?? (options.board ? null : false))), // read at each use; null while it is being asked (§11)
           home: () => (state === 'listening' ? (home ?? null) : null),
           discovery: options.discovery,
