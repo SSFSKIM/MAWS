@@ -18,6 +18,7 @@ const SWEEP_DELAY_MS = 600; // transcript.css's, inside the animation
 // The next sweep starts 4 s after this one did, or at once where the page was hidden past that
 const sweepAgain = ({ currentTarget }: AnimationEvent<HTMLElement>) => {
   for (const sweep of currentTarget.getAnimations()) {
+    if (sweep.playState !== 'finished') continue; // told again as its start is moved on: it waits for the next by then
     sweep.startTime = Math.max(Number(sweep.startTime) + SWEEP_EVERY_MS, Number(document.timeline.currentTime) - SWEEP_DELAY_MS);
   }
 };
