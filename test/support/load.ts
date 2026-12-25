@@ -513,7 +513,7 @@ export interface StatusSent {
 
 // Design §5's rule for a memory sample: published once the tree has moved by this fraction of the last figure published.
 // The scene's own copy, not the product's constant, so a product that publishes at less is seen to.
-export const MEMORY_STEP = 0.02;
+const MEMORY_STEP = 0.02;
 
 /**
  * Whether a status of an idle session was owed to it: nothing moved in it but the memory figure, by the rule's fraction or

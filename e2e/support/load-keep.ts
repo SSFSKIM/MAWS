@@ -1,7 +1,7 @@
-// The load diagnostics' and the counted scene's lines kept past the scene root's removal: each launch's probe lines (numbers, counter names and
-// session tags only, DL-12) and, off GitHub Actions, its engine host's and mawsd's logs, copied into the run's output
-// before the root goes, so a reading the summaries cannot place (which read waited, and on what) can be placed from the
-// lines themselves.
+// The load diagnostics' and the counted scene's lines kept past the scene root's removal: each launch's probe lines
+// (numbers, counter names and session tags only, DL-12) and, off GitHub Actions, its engine host's and mawsd's logs,
+// copied into the run's output before the root goes, so a reading the summaries cannot place (which read waited, and on
+// what) can be placed from the lines themselves.
 // Of the probe directory only the line files are kept, by name (an allowlist): it also holds what a process's heap,
 // profile and memory requests wrote (src/shared/perf/load-probe.ts: `<role>-<pid>-<n>.heapsnapshot`, `.cpuprofile`,
 // `.memory.json`, each first a `.partial`, which a capture cut short can leave behind) and the request files, and a
