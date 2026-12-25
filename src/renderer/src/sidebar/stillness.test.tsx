@@ -127,6 +127,15 @@ describe('the pointer that comes to a list the keyboard was left in', () => {
   });
 });
 
+it('the projects opened from elsewhere, the pointer at rest on the list, are all there and in their order', () => {
+  const projects = Array.from({ length: 18 }, (_, n) => project(`plot-${pad(n)}`, n, { createdAt: hoursAgo(100 + n) }));
+  start(projects.map((one, n) => record(`in-${n}`, { projectId: one.id, createdAt: hoursAgo(300), updatedAt: hoursAgo(1 + n) })), projects);
+  asks('in-17');
+  fireEvent.pointerOver(screen.getByTestId('sidebar-tree')); // below its rows, where nothing goes with the view
+  act(() => openInSidebar(null));
+  expect(projectRows()).toEqual([...projects.slice(0, 15).map((one) => one.name), 'plot-17']);
+});
+
 describe('the row the keyboard is on', () => {
   it('stays in the list when it comes to need the person elsewhere and the keyboard goes to it there', () => {
     start([session('apple'), session('pear')]);

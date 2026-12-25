@@ -285,7 +285,11 @@ function SidebarBody() {
       ),
     [inProjects, records, digests, projects, local, machines, filing, listedSessions, people, seen, registry],
   );
-  const order = useHeldOrder(useMemo(() => ranked.map((entry) => entry.key), [ranked]), holding, sort);
+  // Held only once they are on screen: opened with the pointer at rest here, they are listed as they stand then
+  const [projectsDrawn, setProjectsDrawn] = useState(inProjects);
+  if (projectsDrawn !== inProjects) setProjectsDrawn(inProjects);
+  const holdingProjects = holding && projectsDrawn && inProjects;
+  const order = useHeldOrder(useMemo(() => ranked.map((entry) => entry.key), [ranked]), holdingProjects, sort);
   const entries = useMemo(() => holdOrder(ranked, order, (entry) => entry.key), [ranked, order]);
   const groupOf = (entry: ProjectEntry): GroupKey => (entry.machine === local ? CHATS : entry.key);
   // What each project's row counts: yours alone, and as the sessions stand now
@@ -321,7 +325,7 @@ function SidebarBody() {
     return project === undefined ? null : index.keyOf(project);
   })();
   // The projects listed past the first ones because something in them waits; under the pointer none comes and none goes
-  const raised = useHeldSet(useMemo(() => new Set(Object.keys(rollups).filter((key) => rollups[key].waiting > 0)), [rollups]), holding, over);
+  const raised = useHeldSet(useMemo(() => new Set(Object.keys(rollups).filter((key) => rollups[key].waiting > 0)), [rollups]), holdingProjects, over);
   const { listed, folded } = useMemo(() => {
     if (searching) return { listed: filterProjectList(entries, query, projects), folded: false };
     if (projectFilter !== null) return { listed: listable.filter((entry) => entry.machine === null && projectFilter.has(entry.key)), folded: false };
