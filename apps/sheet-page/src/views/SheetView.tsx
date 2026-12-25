@@ -11,7 +11,7 @@
 // `null` model (no record, or a path that names none) is the page's own empty state; until a read is applied nothing is
 // drawn. A draft too long for the browser's storage, held in this tab alone, is said once, at the sheet's head where its
 // notes stand, and there too a press the storage had no room to keep, which was therefore not sent.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { SheetModel } from '@shared/sheet/model';
 import { reconcile, SessionSheet, type SheetHost, type SheetMemory } from '../../../../src/renderer/src/sheet';
@@ -30,6 +30,7 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 const FIELDS = 'input, textarea, select, button, [contenteditable], [role="radio"], [role="checkbox"], [role="option"]';
 
 export interface SheetViewProps {
+  asks?: ReactNode; // the session's questions no sheet holds, as cards (Asks.tsx); null or absent: none
   shown: NonNullable<StoreState['shown']>;
   live: boolean | null; // whether a process holds the session, from its summary; null where the page does not know (X5's `live`)
   door: DoorState | null;
@@ -42,6 +43,14 @@ export interface SheetViewProps {
 
 export function SheetView({ shown, navigate, ...rest }: SheetViewProps) {
   if (shown.model === undefined) return null;
+  if (shown.model === null && rest.asks != null)
+    return (
+      <div data-sheet-page="" className="relative flex min-h-0 flex-1">
+        <div data-sheet-scroll="" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+          {rest.asks}
+        </div>
+      </div>
+    );
   if (shown.model === null) {
     const overview: Place = { at: 'overview' };
     return (
@@ -64,7 +73,7 @@ export function SheetView({ shown, navigate, ...rest }: SheetViewProps) {
   return <Sheet key={shown.model.session} model={shown.model} fresh={shown.fresh} settled={shown.settled} baseline={shown.baseline ?? null} {...rest} />;
 }
 
-function Sheet({ model, fresh, settled, baseline, live, door, connection, host, outline, adopted }: Omit<SheetViewProps, 'shown' | 'navigate'> & { model: SheetModel; fresh: boolean; settled: boolean; baseline: StoredBaseline | null }) {
+function Sheet({ asks = null, model, fresh, settled, baseline, live, door, connection, host, outline, adopted }: Omit<SheetViewProps, 'shown' | 'navigate'> & { model: SheetModel; fresh: boolean; settled: boolean; baseline: StoredBaseline | null }) {
   const { memory: stored, elsewhereSince, unkept, noRoom, update } = useSessionMemory(model.session);
   // What the tab shows is its own reconcile of the stored memory against its model, so SessionSheet's finds nothing to
   // do and every change it asks for is the person's or a Send's, applied to that view and written as what it changes;
@@ -138,7 +147,7 @@ function Sheet({ model, fresh, settled, baseline, live, door, connection, host, 
             </p>
           </div>
         )}
-        <SessionSheet model={model} memory={memory} onMemory={onMemory} host={host} focus={focus} unavailable={text} live={live} />
+        <SessionSheet model={model} memory={memory} onMemory={onMemory} host={host} focus={focus} unavailable={text} live={live} lead={asks} />
       </div>
       {drawer && (
         <>

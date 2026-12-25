@@ -62,6 +62,7 @@ import { registerReplayHandlers } from './index/replay';
 import { appRoot, seedReplayFixtures } from './index/replay-fixtures';
 import { IndexSessionSource } from './index/source';
 import type { SessionStore } from './index/sessions'; // board 940
+import { createAsks, type AsksService } from './lane-a/asks';
 import { laneAAttention } from './lane-a/attention';
 import { sminosHome } from './lane-a/discovery';
 import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/driver';
@@ -265,6 +266,9 @@ export interface SpineRoot {
   // The Messages page (docs/doperpowers/specs/2026-12-24-messages-page-design.md): what this Mac's sessions told the
   // person, which the page server calls in process; absent where the index is unavailable.
   messages?: MessagesService;
+  // The questions terminal sessions asked with the tool before the sheet (docs/doperpowers/specs/2026-12-25-other-questions-design.md),
+  // which the page server lists and answers in process; absent in a run refused the spine.
+  asks?: AsksService;
   // The hosted store's H3 (M2): the sminos home `taskBoard` runs every command under, fixed for this root; null where it
   // cannot be found. mawsd's seam holds the board kind's stamp to it (src/mawsd/task-store-seam.ts).
   taskBoardHome?: () => Promise<string | null>;
@@ -284,6 +288,8 @@ export interface SpineRoot {
   // refused the spine.
   words?: WordsService;
 }
+
+const ASKS_KNOWN_MS = 15_000; // the open questions are told by then, whatever a bridge still owes
 
 export function startSpine(deps: SpineDeps): SpineRoot {
   const { profile, data, hosts, engineEnv } = deps;
@@ -343,15 +349,17 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   if (attention) parts.push(['attention', () => attention.stop()]);
   if (attention) settling.push(attention.writing);
 
+  let asks: AsksService | undefined; // made with lane A's list, below
   // P5 O9 M2, M6 (O3 Decision Log 13): the local lane A driver, the spine's: it writes <profile>/lane-a/ and drives the
   // sessions the index holds, so a run refused the spine starts none and its laneA.* commands have no handler (the
   // renderer starts empty). Each session the index holds for a terminal or a `--bg` job is probed for its sminos bridge,
   // under the sminos home from the process's environment, else the login shell's.
   if (attention) {
+    const laneAHome = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
     const laneA = createLaneADriver({
       watchContext: !deps.packaged && deps.env.MAWS_E2E === '1' ? diagnosticChannel('maws.lane-a.watch') : undefined,
       machine: deps.machine,
-      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      home: laneAHome,
       userData: profile,
       // M5: a watched session's jobs are derived from its transcript: the path the index knows, else where the engine writes it
       transcript: async (appId, engineSessionId) => {
@@ -384,8 +392,19 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       if (view === undefined) return; // no current snapshot yet: the digest keeps what it had
       indexSource.setBridged(appId, { running: view.state.turn.running, pending: laneAItems.stopping(appId), tool: view.tool });
     };
+    // Each session the index holds is probed, and each bridge that answers sends what it holds, some moments after the load
+    const heardAll = () => indexSource.discoveryApplied() && indexSource.holdersFolded() && !laneA.probes.busy() && laneA.list().every(({ appSessionId, bridge }) => bridge !== 'live' || views.has(appSessionId as AppSessionId));
+    const open = createAsks({
+      ready: laneAHome.then(() => undefined, () => undefined).then(async () => {
+        for (const end = Date.now() + ASKS_KNOWN_MS; Date.now() < end && !heardAll(); ) await new Promise<void>((wake) => void setTimeout(wake, 100).unref());
+      }),
+      title: (appId) => (index.unavailable === null ? (index.sessions.get(appId)?.title.text ?? null) : null),
+      answer: (appId, request, given) => laneA.answer(appId, request, given),
+    });
+    asks = open;
     const laneAItems = laneAAttention({
       set: (appId, entries) => {
+        open.set(appId, entries); // before the event that says it changed
         attention.setLaneAItems(appId, entries);
         bridged(appId); // an acceptance or a grace's end changes the list with no new view
       },
@@ -1081,6 +1100,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
     ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
     ...(index.unavailable !== null ? {} : { messages: createMessagesService({ index, show: (appSessionId) => bus.emit('attention.showAsked', { appSessionId }) }) }),
+    ...(asks === undefined ? {} : { asks }),
     ...(taskBoardHome === undefined ? {} : { taskBoardHome }), // the hosted store's H3 M2
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
     ...(peers === undefined ? {} : { peers }), // the Peers spec's M1

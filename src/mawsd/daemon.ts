@@ -182,6 +182,7 @@ import { createBrowserWork } from './browser-work'; // P5 O17 M3
 import { createBrowserRoute } from './browser-route'; // P5 O17 M5
 import type { BrowserFeedService } from './browser-feed'; // P5 O17 M6: types alone, the feed is a deferred chunk
 import { loadPeerAddon, peerAddonPath, type PeerAddon } from '../main/browser/cua/peer'; // P5 O5 M5: the app's policy, loaded here too
+import { asksOf } from './sheet-page/asks-access';
 import { messagesOf } from './sheet-page/messages-access';
 import { createSheetPage, loadSheetPageChunk, type SheetPage, type SheetPageOptions } from './sheet-page/serve'; // the question sheet's C4
 import { sheetsOf } from './sheet-page/sheets'; // the question sheet's C4 M3: C3's service through the spine
@@ -519,6 +520,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     sheets: sheetsOf({ ensure: (reason) => spine.ensure(reason) }),
     board: boardOf({ ensure: (reason) => spine.ensure(reason) }), // the Task Board's B2 M2 (§9), beside the sheets
     messages: messagesOf({ ensure: (reason) => spine.ensure(reason) }, () => appPresent()), // the Messages page, beside them
+    asks: asksOf({ ensure: (reason) => spine.ensure(reason) }), // the questions asked with the tool before the sheet
     discovery: () => wakeForDiscovery('session.list', false, Date.now()),
     onEvent: (listener) => services.onEvent(listener),
     hold: (reason, standing) => services.hold(reason, standing),
