@@ -1064,9 +1064,9 @@ async function assertToolbarPlacement(page: Page): Promise<void> {
   await expect(toolbar.locator('[data-toolbar-project]'), 'W4: no project chip').toHaveCount(0);
   await expect(wordmark).toHaveCount(0);
   const destinations = page.getByRole('navigation', { name: 'App destinations' });
-  const tasks = destinations.locator('[data-tasks-row]'); // the Task Board's row (B3's N1), on by default; its name may carry a count
-  await expect(tasks).toBeVisible({ timeout: 30_000 });
-  const ordered = [search, newChat, tasks, ...['Projects', 'Pull requests', 'Artifacts', 'Customize'].map((name) => destinations.getByRole('button', { name, exact: true }))];
+  const inbox = destinations.locator('[data-inbox-row]'); // its name may carry counts
+  await expect(inbox).toBeVisible({ timeout: 30_000 });
+  const ordered = [search, newChat, inbox, ...['Projects', 'Pull requests', 'Artifacts', 'Customize'].map((name) => destinations.getByRole('button', { name, exact: true }))];
   const boxes = await Promise.all(ordered.map((element) => element.boundingBox()));
   for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.y).toBeGreaterThanOrEqual(boxes[i - 1]!.y + boxes[i - 1]!.height);
   await expect(newChat.locator('svg')).toHaveCSS('color', await newChat.evaluate((el) => getComputedStyle(el).color));
@@ -1158,14 +1158,13 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     for (const list of ['Working', 'Snoozed', 'Completed'] as const) await expect(listHeading(page, list)).toHaveAttribute('aria-expanded', 'false');
     expect(await treeRows(tree)).toEqual([FIX, SIP, QUOTA]);
     expect(await rowGlyphs(tree)).toEqual({ [FIX]: 'Needs approval', [SIP]: 'Question', [QUOTA]: 'Plan review' });
-    // The Task Board's row (B3's N1, on by default) sits under New chat; it is drawn once the board's state is read, so
-    // it is waited for before the walk, and found by its mark, as its name may carry a count.
+    // The Inbox's row sits under New chat, found by its mark, as its name may carry counts.
     const destinations = sidebar.getByRole('navigation', { name: 'App destinations' });
-    await expect(destinations.locator('[data-tasks-row]')).toBeVisible({ timeout: 30_000 });
+    await expect(destinations.locator('[data-inbox-row]')).toBeVisible({ timeout: 30_000 });
     await sidebar.getByRole('searchbox').focus();
-    for (const destination of ['New chat', 'Tasks', 'Projects', 'Pull requests', 'Artifacts', 'Customize']) {
+    for (const destination of ['New chat', 'Inbox', 'Projects', 'Pull requests', 'Artifacts', 'Customize']) {
       await page.keyboard.press('Tab');
-      await expect(destination === 'Tasks' ? destinations.locator('[data-tasks-row]') : destinations.getByRole('button', { name: destination, exact: true })).toBeFocused();
+      await expect(destination === 'Inbox' ? destinations.locator('[data-inbox-row]') : destinations.getByRole('button', { name: destination, exact: true })).toBeFocused();
     }
     await page.keyboard.press('Tab');
     await expect(sidebar.getByRole('tab', { name: 'Attention', exact: true })).toBeFocused();

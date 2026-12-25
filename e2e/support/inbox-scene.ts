@@ -1,0 +1,143 @@
+// Invented work to try the Inbox on (docs/doperpowers/specs/2026-12-25-inbox-design.md): sessions over a few projects, what
+// they told the person in this Mac's journal, questions on their sheets, tasks on a stand-in board and a session stopped
+// at its terminal. Everything is written as sminos, the engine and the app's own index hold it, so what the page shows is
+// what its services make of them. Nothing here reaches an engine or a real sminos.
+//
+//   const scene = inboxScene();
+//   const maws = await launchMaws({ env: scene.env, prepare: scene.prepare });
+//   await scene.open(maws);
+//   scene.stop();
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { expect, type Page } from '@playwright/test';
+import { FAKE_SMINOS, SHEET_FIXTURES, fixtureSession } from '../../test/support/sheet-records';
+import { installedStandIn } from '../../test/support/task-board-records';
+import { addProjects, seedAttentionProfile, type AttentionProfile, type SeedSession, type Standing } from './attention-profile';
+import { invoke, value } from './c7-replay';
+import type { MawsLaunch } from './launch';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+
+const s = (project: string, title: string, standing: Standing, ago: number): SeedSession => ({ project, title, standing, ago });
+export const ASKS = 'first-view';
+export const ASKS_TWO = 'orchard-harvest-planner-for-the-long-winter-and-everything-after-it';
+export const STOPPED = 'deploy-check';
+export const TIMES = 'Before: 19 minutes'; // in the file faster-export's message links
+const SESSIONS: SeedSession[] = [
+  s('atlas', ASKS, 'open', 2 * HOUR), s('atlas', 'map-tiles', 'answered', 12 * MIN), s('atlas', 'faster-export', 'answered', 41 * MIN),
+  s('atlas', 'coast-path', 'open', 3 * HOUR), s('atlas', 'field-check', 'open', 26 * HOUR), s('atlas', 'new-disk', 'open', 3 * HOUR),
+  s('orchard', ASKS_TWO, 'open', 5 * HOUR), s('orchard', 'new-layout', 'answered', 90 * MIN),
+  s('harbour', STOPPED, 'asks', 58 * MIN), s('harbour', '지도 타일 캐시 만료 시간 비교', 'answered', 4 * HOUR),
+  s('relay', 'release-notes', 'open', 26 * HOUR), s('journal', 'offline-bookmarks', 'open', 4 * DAY),
+  s('', 'Name ideas for the boat', 'answered', 3 * HOUR),
+];
+
+/** What each told the person: how long ago (`read`: before the person was last there), and its words. */
+const TOLD: { from: string; ago: number; text: string; question?: string[] }[] = [
+  { from: 'map-tiles', ago: 12 * MIN, text: 'The map tiles now build on both machines, and the four sheets that were too dark match the printed atlas again.\n\nOne is still a shade off in the north. I left it, because fixing it would change the other three.' },
+  { from: 'faster-export', ago: 41 * MIN, text: 'A full atlas exports in 6 minutes instead of 19. It is on for this project only, until you say otherwise. What I measured is in [the times](times.txt).' },
+  { from: 'coast-path', ago: 3 * HOUR, text: 'The coast path now follows the line you drew. Two old sheets needed new corners, and I made them.' },
+  { from: 'new-disk', ago: 3.2 * HOUR, text: 'Hill shading is in. It costs 8% more time a sheet, within what you allowed.' },
+  { from: 'new-layout', ago: 90 * MIN, text: ['The new layout is ready to try. What changed:', '', ...['The rows are 32 px high and keep their place while you scroll.', 'A long name gives way before its count does, so the count is always whole.', 'The list opens where you left it.', 'Search looks at names and at what the rows say.'].map((line) => `- ${line}`), '', '## What I measured', '', '| Rows | Before | After |', '| --- | --- | --- |', '| 100 | 14 ms | 5 ms |', '| 1,000 | 160 ms | 9 ms |', '| 10,000 | 1.9 s | 11 ms |', '', '```ts', 'const rows = visible(list, { from: scroller.scrollTop, height: scroller.clientHeight, over: 6, keep: (row) => row.focused });', '```', '', ...Array.from({ length: 7 }, (_, i) => `${i + 1}. ${['Open the list at 1,000 rows and scroll to its end.', 'Come back, and look whether it stands where it stood.', 'Type two letters into the search.'][i % 3]}`), '', 'I would keep the old one behind a switch for a week. Say so if you would rather not.'].join('\n') },
+  { from: '지도 타일 캐시 만료 시간 비교', ago: 4 * HOUR, text: '세 가지 만료 시간을 비교했어요. 1시간이 가장 안정적이고, 10분은 요청이 여섯 배로 늘어납니다.' },
+  { from: ASKS_TWO, ago: 5 * HOUR, text: 'Which rows should be picked first?', question: ['The south side', 'The old trees'] },
+  { from: 'release-notes', ago: 26 * HOUR, text: 'The pull request is open. Approve it when you have read the first paragraph.' },
+  { from: 'offline-bookmarks', ago: 4 * DAY, text: 'Export finished.' },
+  { from: 'Name ideas for the boat', ago: 3 * HOUR, text: 'Ten names, the first three are my favourites.' },
+];
+
+const question = (id: string, ago: number, over: Record<string, unknown>) => ({ askedAt: new Date(Date.now() - ago).toISOString(), asker: 'main', callId: `toolu_01Inbox${id}`, header: 'Preview', id, multiSelect: false, options: [], references: [], revision: 1, ...over });
+const SHEETS: Record<string, Record<string, unknown>[]> = {
+  [ASKS]: [question('q1', 2 * HOUR, { question: 'Which view should open first when a sheet is edited?', options: [{ label: 'The changed corner', description: 'Opens at the point you edited' }, { label: 'The whole sheet', description: 'Opens as it is printed' }] })],
+  [ASKS_TWO]: [
+    question('q1', 5 * HOUR, { header: 'Order', question: 'Which rows should be picked first?', context: 'The south side ripens a week earlier. The old trees bruise when they are left.', options: [{ label: 'The south side', recommended: true, preview: 'South → north\n\n  day 1-3   rows 1 to 12\n  day 4-6   rows 13 to 30' }, { label: 'The old trees', preview: 'Old trees first\n\n  day 1-2   rows 7, 9 and 22\n  day 3-6   the rest' }] }),
+    question('q2', 5 * HOUR - MIN, { header: 'Crates', question: 'What should the crates be labelled with, given that the market reads them from across the hall and the names have grown longer every year?' }),
+  ],
+};
+
+const task = (n: number, title: string, body: string, asker: string, ago: number, over: Record<string, unknown> = {}) => {
+  const at = new Date(Date.now() - ago).toISOString();
+  return { id: `t${n}`, title, body, class: 'needed', state: 'open', acts: 0, agentSeq: n, seenSeq: n, born: n, revision: 1, createdAt: at, updatedAt: at, due: null, tags: [], project: null, comments: [], outcomes: [], closed: null, askers: [{ agent: null, alias: null, session: asker, thread: null }], ...over };
+};
+
+export interface InboxScene {
+  env: Record<string, string>;
+  prepare(paths: { shellHome: string; claudeConfigDir: string }): void;
+  /** The projects added and the journal told; answers once the page's counts are had. */
+  open(maws: MawsLaunch): Promise<void>;
+  engine(title: string): string;
+  answers(title: string): Record<string, unknown>[]; // the lines the door appended to a session's sheet
+  closed(): string[]; // the acts the board's door was handed, `act task`
+  stop(): void;
+}
+
+export function inboxScene(): InboxScene {
+  const root = realpathSync(mkdtempSync('/private/tmp/maws-inbox-'));
+  const [home, sminos, board] = ['home', 'sminos', 'board'].map((name) => join(root, name)) as [string, string, string];
+  for (const directory of [home, join(sminos, 'tasks'), join(sminos, 'sheet'), board]) mkdirSync(directory, { recursive: true });
+  // `sminos sheet …` answers from the sheet's stand-in, everything else from the board's
+  const boardCli = installedStandIn(join(board, 'installed'), 12);
+  const standIn = `${boardCli}-board`;
+  renameSync(boardCli, standIn);
+  writeFileSync(boardCli, `#!/bin/sh\nif [ "$1" = sheet ]; then exec '${process.execPath}' '${FAKE_SMINOS}' "$@"; fi\nexec '${standIn}' "$@"\n`);
+  chmodSync(boardCli, 0o755);
+  let profile: AttentionProfile | undefined;
+  const engine = (title: string) => profile!.ids.get(title)!;
+  const times = () => join(profile!.directories.find((directory) => directory.endsWith('/atlas'))!, 'times.txt');
+  const lines = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as Record<string, unknown>) : []);
+  return {
+    engine,
+    answers: (title) => lines(join(sminos, 'sheet', engine(title), 'inbox.jsonl')),
+    closed: () => lines(join(board, 'heard.jsonl')).filter(({ argv }) => (argv as string[]).join(' ') === 'task act').flatMap(({ stdin }) => String(stdin).split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as { act: string; task: string })).map(({ act, task: id }) => `${act} ${id}`),
+    env: {
+      HOME: home, PATH, MAWS_MACHINE_NAME: 'workbench', MAWS_SESSION_SOURCE: 'index', MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', MAWS_E2E_FOREGROUND: '0',
+      MAWS_TASK_BOARD: '1', MAWS_SMINOS_CLI: boardCli, SMINOS_HOME: sminos, FAKE_SMINOS_TARGETS: join(board, 'targets.json'), FAKE_SMINOS_BOARD_HEARD: join(board, 'heard.jsonl'),
+    },
+    prepare({ shellHome, claudeConfigDir }) {
+      for (const file of ['.zshrc', '.bash_profile']) appendFileSync(join(shellHome, file), `export PATH='${PATH}'\n`);
+      profile = seedAttentionProfile({ home, config: claudeConfigDir, sessions: SESSIONS });
+      for (const directory of profile.directories) writeFileSync(join(directory, '.smns'), JSON.stringify({ project: `p-${directory.split('/').at(-1)}`, name: directory.split('/').at(-1) }));
+      writeFileSync(times(), `${TIMES}\nAfter: 6 minutes\n`);
+      for (const [title, questions] of Object.entries(SHEETS)) {
+        const record = join(sminos, 'sheet', engine(title));
+        const from = join(SHEET_FIXTURES, 'batch', 'before', 'sheet', fixtureSession('batch'));
+        cpSync(from, record, { recursive: true });
+        writeFileSync(join(record, 'inbox.jsonl'), '');
+        writeFileSync(join(record, 'state.json'), JSON.stringify({ calls: [], closed: {}, import: { calls: {}, never: false }, inbox: { offset: 0, skipped: 0 }, log: { next: 4, owed: [], projects: {} }, nextId: 4, pending: [], questions, seq: 4, session: engine(title), v: 1, verdicts: {} }));
+      }
+      const tasks = [
+        task(1, 'Look at the new water color on your phone', 'Open the sheet “Harbour” on your phone.\n\nDone when you have said whether the water is too dark.', engine('field-check'), DAY, { class: 'blocking', project: 'p-atlas' }),
+        task(2, 'Approve the map server’s new disk', 'The order waits in the shop. Done when it is approved.', engine('new-disk'), 3 * HOUR, { project: 'p-atlas' }),
+        task(3, 'Renew the certificate the harbour’s timetable is signed with, before it stops being read on the boards at the two far piers', 'It expires on Friday.', engine(STOPPED), 50 * MIN, { project: 'p-harbour' }),
+      ];
+      writeFileSync(join(sminos, 'tasks', 'state.json'), JSON.stringify({ v: 1, version: 1, nextId: 4, seq: 3, successors: {}, applied: {}, tasks: Object.fromEntries(tasks.map((one) => [one.id, one])) }));
+      writeFileSync(join(board, 'targets.json'), JSON.stringify(Object.fromEntries(tasks.map((one) => [one.askers[0]!.session, { state: 'running', alias: SESSIONS.find(({ title }) => engine(title) === one.askers[0]!.session)!.title, project_name: String(one.project).slice(2) }]))));
+    },
+    async open(maws) {
+      const { page } = maws;
+      await expect.poll(async () => value(await invoke(page, 'session.list', {})).sessions.length, { timeout: 60_000 }).toBe(SESSIONS.length);
+      await addProjects(page, profile!);
+      const db = new DatabaseSync(join(maws.userData, 'index.sqlite'));
+      db.exec('PRAGMA busy_timeout = 5000');
+      const put = db.prepare('INSERT INTO channel_entries (project, app_session_id, engine_session_id, lane, kind, text, choices, at, src, call) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)');
+      TOLD.forEach(({ from, ago, text, question: choices }, i) => {
+        const { project } = SESSIONS.find(({ title }) => title === from)!;
+        put.run(project === '' ? 'p-none' : `p-${project}`, engine(from), 'A', choices === undefined ? 'message' : 'question', text, choices === undefined ? null : JSON.stringify(choices), Date.now() - ago, choices === undefined ? `inbox/${i}` : `sheet:${engine(from)}:q1`, `toolu_told${i}`);
+      });
+      db.close();
+      await expect.poll(async () => value(await invoke(page, 'messages.overview', undefined)).projects.reduce((n, { unread }) => n + unread, 0), { timeout: 40_000 }).toBe(5);
+      expect(await page.evaluate(() => document.visibilityState)).toBe('visible');
+      await expect(rowOf(page).locator('[data-inbox-unread]')).toHaveText('5', { timeout: 40_000 });
+      await expect(rowOf(page).locator('[data-inbox-waiting]')).toHaveText('7', { timeout: 40_000 });
+    },
+    stop() {
+      profile?.stop();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+export const rowOf = (page: Page) => page.locator('[data-region="sidebar"] [data-inbox-row]');

@@ -106,7 +106,7 @@ describe('shell frame', () => {
     expect(within(region('sidebar')).queryByText('MAWS')).toBeNull();
     const destinations = within(region('sidebar')).getByRole('navigation', { name: 'App destinations' });
     expect(within(destinations).getByRole('searchbox')).toBeTruthy();
-    expect(within(destinations).getAllByRole('button').map((button) => button.textContent?.replace('⌘N', '').trim())).toEqual(['New chat', 'Projects', 'Pull requests', 'Artifacts', 'Customize']);
+    expect(within(destinations).getAllByRole('button').map((button) => button.textContent?.replace('⌘N', '').trim())).toEqual(['New chat', 'Inbox', 'Projects', 'Pull requests', 'Artifacts', 'Customize']);
     act(() => useLayout.getState().setSidebar({ collapsed: true }));
     expect(region('sidebar').inert).toBe(true);
     for (const name of ['Toggle sidebar', 'Overview']) {

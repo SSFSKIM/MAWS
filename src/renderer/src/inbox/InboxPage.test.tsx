@@ -1,0 +1,181 @@
+// The Inbox as the window draws it, over the window's own stores and a client the test answers: an old address of the
+// board, a question answered where it stands, a task closed there, the kinds and the projects, and a service that is away.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { AttentionItem } from '@shared/graph/attention';
+import type { FiledMessage, InboxPlace } from '@shared/messages/model';
+import { sheetItemsOf } from '@shared/attention/sheet-item';
+import { addressOf } from '@shared/machine/address';
+import type { OrgKey } from '@shared/machine/org-key';
+import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { digest, item, project, record } from '../../../../test/support/builders';
+import { at, TEST_MACHINE } from '../../../../test/support/machine';
+import { DestinationPage } from '../destination/DestinationPage';
+import { SessionSheet } from '../sheet';
+import { CLASH, sheetOf } from '../sheet/test-support/questions';
+import { useAttention } from '../stores/attention';
+import { useLayout } from '../stores/layout';
+import { useSessions } from '../stores/sessions';
+import { connectSheets, resetSheetStore } from '../stores/sheet';
+import { resetTaskBoardStore, useTaskBoard } from '../stores/task-board';
+import { useSessionSheet } from '../tools/sheet/use-session-sheet';
+import { PIN_LIST, pinTask } from '../task-board/test-support/pin';
+import { preloadOf } from '../test-support/preload-of';
+import { resetShellStores } from '../test-support/shell-stores';
+import { InboxRow } from './InboxRow';
+import { useInboxLeft } from './left';
+import { connectInboxMessages } from './messages-store';
+import { connectInboxWaiting } from './waiting';
+
+vi.mock('../transcript/view/markdown/Markdown', () => ({ Markdown: ({ markdown }: { markdown: string }) => <div>{markdown}</div> }));
+
+const ASKS = at('asks' as AppSessionId);
+const STOPPED = at('stopped' as AppSessionId);
+const ORCHARD = at('p-orchard' as ProjectId);
+const T = new Date(Date.now() - 3_600_000).toISOString();
+const MODEL = sheetOf([CLASH]);
+const told: FiledMessage = { id: '7', project: 'sm-orchard', kind: 'message', session: { id: 'eng', app: ASKS, title: 'asks' }, at: T, text: 'The crop is in.', choices: [], unread: true, answer: null, open: null };
+const KEPT: InboxPlace = { id: 'sm-orchard', name: 'orchard', folder: null, unread: 1, lastAt: T, stamp: '1' };
+
+let fake: FakeClient;
+let offs: (() => void)[];
+const questions = () => sheetItemsOf(ASKS, MODEL).map((one) => ({ ...one, id: addressOf(TEST_MACHINE, one.id) }));
+const attention = (...items: AttentionItem[]) => act(() => useAttention.getState().applySnapshot(items, TEST_MACHINE));
+const tasks = [pinTask({ id: 't1', title: 'Pay the invoice', class: 'blocking', deferred: null, updated: false }), pinTask({ id: 't2', title: 'Water the trees', class: 'needed', deferred: null, updated: false })];
+const board = (open = tasks) => act(() => useTaskBoard.setState({ state: { on: true, seq: 1, counts: null, why: null, wakesMaws: false }, open, live: 1, board: { ok: true, board: { ...PIN_LIST, tasks: open } }, marks: { board: { at: 1, fresh: 1 }, closed: null, tasks: {} } }));
+const taskLine = (id: string) => document.querySelector<HTMLElement>(`[data-inbox-item="task:${id}"]`);
+const page = () => document.querySelector<HTMLElement>('[data-inbox]')!;
+const press = (name: string | RegExp, root = page()) => fireEvent.click(within(root).getByRole('button', { name }));
+
+beforeEach(() => {
+  resetShellStores();
+  resetTaskBoardStore();
+  resetSheetStore();
+  useInboxLeft.setState({ project: null, kind: 'all', projects: false });
+  useSessions.setState({
+    loaded: true,
+    projects: new Map([[ORCHARD, project(ORCHARD, 0, { name: 'orchard', directory: '/code/orchard', org: { key: 'remote:example.org/orchard' as OrgKey, name: 'orchard', source: 'remote', smnsId: 'sm-orchard' } })]]),
+    records: new Map([[ASKS, record(ASKS, { projectId: ORCHARD, title: { text: 'Plan the harvest', source: 'user' } })], [STOPPED, record(STOPPED, { title: { text: 'Fix the pump', source: 'user' } })]]),
+    digests: new Map([[ASKS, digest(ASKS)], [STOPPED, digest(STOPPED)]]),
+  });
+  fake = fakeClient({
+    'sheet.list': { sessions: [{ session: MODEL.session, appSessionId: ASKS, title: null, live: true, seq: 1, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: T, unreadable: false }], door: { known: false } },
+    'sheet.read': { model: MODEL, door: { known: false } },
+    'messages.overview': { projects: [KEPT] },
+    'messages.list': ({ of }: { of: string }) => ({ messages: of === 'unread' ? [told] : [], more: false }),
+  });
+  window.maws = preloadOf(fake);
+  offs = [connectSheets(fake.client), connectInboxWaiting(TEST_MACHINE), connectInboxMessages(fake.client, () => true)];
+});
+afterEach(() => {
+  cleanup();
+  for (const off of offs) off();
+  resetSheetStore();
+});
+
+async function opened(task: string | null = null) {
+  act(() => useLayout.getState().openDestination({ kind: 'taskBoard', task }));
+  render(<><InboxRow /><DestinationPage /></>);
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
+}
+
+describe('the list', () => {
+  it('has what waits over the messages, and the row the two counts of them', async () => {
+    attention(...questions(), item(STOPPED, 'permission', T, { summary: 'Run the pump test' }));
+    board();
+    await opened();
+    expect(document.querySelectorAll('[data-inbox-item]')).toHaveLength(4);
+    expect(document.querySelector('[data-inbox-row] [data-inbox-waiting]')!.textContent).toBe('4');
+    expect(document.querySelector('[data-inbox-row] [data-inbox-unread]')!.textContent).toBe('1');
+    expect(page().textContent).toContain('The crop is in.');
+    press(/^Questions/);
+    expect([...document.querySelectorAll('[data-inbox-kind]')].map((card) => card.getAttribute('data-inbox-kind')).sort()).toEqual(['questions', 'stopped']);
+    press(/^orchard/);
+    expect([...document.querySelectorAll('[data-inbox-kind]')].map((card) => card.getAttribute('data-inbox-kind')), 'the project’s alone, under the kind chosen').toEqual(['questions']);
+  });
+
+  it('shares a question’s draft with the session’s own sheet, both ways', async () => {
+    attention(...questions());
+    function Side() {
+      const sheet = useSessionSheet(ASKS);
+      return <aside>{sheet.shown === 'sheet' && <SessionSheet {...sheet.mount} density="full" />}</aside>;
+    }
+    await opened();
+    render(<Side />);
+    const field = (root: Element | null) => within(root as HTMLElement).getByRole<HTMLTextAreaElement>('textbox');
+    await waitFor(() => expect(field(document.querySelector('aside'))).not.toBeNull());
+    fireEvent.change(field(page()), { target: { value: 'the earlier' } });
+    expect(field(document.querySelector('aside')).value).toBe('the earlier');
+    fireEvent.change(field(document.querySelector('aside')), { target: { value: 'the earlier one' } });
+    expect(field(page()).value).toBe('the earlier one');
+  });
+
+  it('closes a task where it stands, and counts it no more', async () => {
+    board();
+    await opened();
+    press('Done', taskLine('t2')!);
+    expect((fake.invoked('taskBoard.act') as { lines: string[] }[])[0]!.lines[0]).toContain('t2');
+    board([tasks[0]!]);
+    await waitFor(() => expect(document.querySelector('[data-inbox-row] [data-inbox-waiting]')!.textContent).toBe('1'));
+  });
+
+  it('opens a stopped session at what it stopped at', async () => {
+    attention(item(STOPPED, 'permission', T, { summary: 'Run the pump test' }));
+    await opened();
+    const card = document.querySelector<HTMLElement>('[data-inbox-kind="stopped"]')!;
+    expect(card.textContent).toContain('Run the pump test');
+    fireEvent.click(within(card).getAllByRole('button', { name: 'Open Fix the pump' })[0]!);
+    expect(useLayout.getState().destination).toBeNull();
+  });
+});
+
+describe('the board in it', () => {
+  it('opens at the task of an address an earlier version stored, under Tasks, and goes back to the list it left', async () => {
+    board();
+    await opened('t2');
+    expect(within(page()).getByRole('button', { name: /^Tasks/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[data-task-card="t2"]')).not.toBeNull();
+    press('Back');
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
+    expect(taskLine('t1')).not.toBeNull();
+  });
+
+  it('lists a task that names no project under its session’s, as the count has it', async () => {
+    const own = pinTask({ id: 't1', title: 'Pay the invoice', class: 'blocking', deferred: null, updated: false, project: null });
+    board([{ ...own, target: { ...own.target, session: useSessions.getState().records.get(ASKS)!.engineSessionId! } }]);
+    await opened();
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
+    press(/^orchard/);
+    press(/^Tasks/);
+    expect(document.querySelector('[data-task-row="t1"]')).not.toBeNull();
+  });
+
+  it('offers no Tasks where the board is off and no other Mac has any', async () => {
+    act(() => useTaskBoard.setState({ state: { on: false } }));
+    act(() => useInboxLeft.setState({ kind: 'tasks' }));
+    await opened();
+    expect(screen.queryByRole('button', { name: /^Tasks/ })).toBeNull();
+    expect(page().textContent).toContain('The crop is in.');
+  });
+});
+
+it('does not say that nothing waits before it was read what does', async () => {
+  for (const off of offs.splice(2)) off();
+  fake = fakeClient({ 'messages.overview': { projects: [] }, 'messages.list': { messages: [], more: false } });
+  offs.push(connectInboxMessages(fake.client, () => true));
+  act(() => useTaskBoard.setState({ state: { on: false } }));
+  await opened();
+  expect(page().textContent).toContain('Still reading');
+  attention();
+  expect(page().textContent).toContain('Nothing waits');
+});
+
+it('says that the messages could not be read, and still has what waits', async () => {
+  for (const off of offs.splice(2)) off();
+  offs.push(connectInboxMessages({ ...fake.client, invoke: () => Promise.reject(new Error('no such command')) }, () => true));
+  attention(...questions());
+  await opened();
+  expect(page().textContent).toContain('Messages could not be read');
+  expect(document.querySelectorAll('[data-inbox-item]')).toHaveLength(1);
+});

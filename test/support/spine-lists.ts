@@ -28,6 +28,7 @@ export const SPINE_COMMANDS = [
   'machine.op', 'machine.opQuery', // P5 O3-D M4: the services' operation ledger, opened only while the run holds spine.lock
   'machine.setupTrust', // P5 O7 M9: its guarded trust read (src/services/machine/setup.ts), with the session service
   'machineSettings.get', 'machineSettings.set', // P5 O3-D M5b (Interfaces §G): the machine half, for main's settings mirror
+  'messages.list', 'messages.overview', 'messages.read', // the Inbox
   'mods.list', 'mods.setFoldSummaries' /* UX wave U2b M4 */, 'mods.setSessionOverride',
   'ownerChannel.answered', 'ownerChannel.cancel', 'ownerChannel.folds' /* UX wave U2b M4 */, 'ownerChannel.markRead', 'ownerChannel.state',
   'peers.dirty', 'peers.fresh', 'peers.history', 'peers.hold', 'peers.listing', // the Peers spec's M1: the machine's listing, only while the run holds spine.lock

@@ -59,8 +59,21 @@ Verification: one architectural read of this document, and `doperpowers:review-c
 ## Progress
 
 - [x] Design drawn and approved (2026-12-25).
-- [ ] Built.
+- [x] Built (2026-12-25), on `ux-inbox`.
+- [x] The web page's messages drawn by the shared component (2026-12-25), after #1274 landed.
 
 ## Outcomes & Retrospective
 
-(at the end)
+Built as drawn: `src/renderer/src/inbox` (the row, the page, one store for what waits and one for the messages), `src/renderer/src/messages` (one message, and when it is read), and `messages.*` on the wire (106) over the service the Messages page uses. The stored kind stays `taskBoard`, which an older build reads; the project and the kind are how the page is left, kept in a tab.
+
+What the drawing and this document left open, as it was settled:
+
+- What waits is counted by question and by task, so a card with two questions counts two, and all of a sheet's questions stand in one card with the sheet's one Send. Sessions stopped at a permission, a plan or their terminal stand under Questions.
+- A message is filed by sminos's project where a folder of the app is that project, else by its session's own folder. sminos has one project for all folders that are no repository, and filed by it a session's message and question stood apart. A task that names no known project goes by its session.
+- Requests that only an offline Mac could take are said in one line and not counted.
+- What is settled keeps its place, dimmed, until it is out of sight; what comes meanwhile never goes above what is being typed in.
+- The board stands list and card side by side from 680 px of its own width, not 900, since the projects take 216 px beside it.
+- The counts are read again every ten seconds, five with the list open. A told message has no event a window may hear.
+- A file a message links opens beside the chat of the session that said it, as from the chat, a path within that session's folder too; the web page keeps its own reader. Both draw a message with `src/renderer/src/messages/Message.tsx`, so on the web page too the name over a message already read is dimmed.
+
+What the work taught: the preload refuses a window any event that is main's alone and throws, so one such subscription kept the whole app from drawing, and no test with a permissive client saw it. The test client now refuses the same names. And a count and the list under it agree only if one function files both: two had grown here, for tasks, and the review found the case where they differed.

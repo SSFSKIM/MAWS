@@ -603,7 +603,8 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   scene.facts.channelRows = await channel.locator('[data-channel-entry]').count();
 
   // the board: its 50 tasks read once at setup, then left
-  await page.locator('[data-region="sidebar"] [data-tasks-row]').click();
+  await page.locator('[data-region="sidebar"] [data-inbox-row]').click();
+  await page.locator('[data-inbox]').getByRole('button', { name: /^Tasks/ }).click();
   const boardPage = page.locator('[data-region="page"][data-destination="taskBoard"]');
   await expect(boardPage.locator('[data-task-list]')).toBeVisible({ timeout: 30 * SEC });
   await expect.poll(() => boardPage.locator('[data-task-row]').count(), { timeout: 30 * SEC }).toBe(BOARD_TASKS);
