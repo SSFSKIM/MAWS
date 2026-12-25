@@ -413,7 +413,7 @@ export function QuestionCard({ session, question, draft, mark, busy, host, densi
   }
   if (density === 'inline') {
     return scoped(
-      <article data-sheet-question={question.id} tabIndex={-1} {...ring} className={`@container min-w-0 rounded-md ${RING} [&+&]:border-t [&+&]:border-border [&+&]:pt-3`}>
+      <article data-sheet-question={question.id} tabIndex={-1} {...ring} className={`@container min-w-0 rounded-md ${RING} [&+&]:rounded-t-none [&+&]:border-t [&+&]:border-border [&+&]:pt-3`}>
         <div className="flex min-w-0 flex-col gap-3">
           <InlineHead question={question} from={from} updated={mark !== 'none'} aside={aside} />
           {body}
