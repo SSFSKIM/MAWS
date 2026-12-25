@@ -39,6 +39,11 @@ function settle(was: Settled, next: Settled): Settled {
 const calls = (then: Listing | undefined, live: Listing): boolean =>
   live.placed.place === 'attention' && (then?.placed.place !== 'attention' || (live.inAttention && !then.inAttention));
 
+// Which project it is filed under is not held. The page can hear of a session in a new folder a moment before that folder's
+// project, and of the project before the key its machine derives for it: held as it was filed first, it would be in no
+// project's list for as long as someone is in the lists.
+const filed = (then: Listing, { group, inProject }: Listing): Listing => (then.group === group && then.inProject === inProject ? then : { ...then, group, inProject });
+
 /** What the lists show next, from what they showed last. Asked again with its own answer, it answers the same one. */
 export function heldPlaces(was: Settled, now: { of: Of; acts: Acts }, { pointer, focused, own }: Holding): Held {
   const of = new Map<AppSessionId, Listing>();
@@ -48,7 +53,7 @@ export function heldPlaces(was: Settled, now: { of: Of; acts: Acts }, { pointer,
     const acted = triageOf(now.acts, id) !== triageOf(was.acts, id) || (then === undefined && own.has(id));
     if (acted || (!pointer && (then === undefined || (calls(then, live) && id !== focused)))) of.set(id, live);
     else {
-      if (then !== undefined) of.set(id, then);
+      if (then !== undefined) of.set(id, filed(then, live));
       if (calls(then, live) && live.inAttention) unlisted += 1;
     }
   }
