@@ -24,7 +24,8 @@
 //   named, and once it is taken one notice says so (`clearedThere`). Another draft there stays as it is, and this
 //   window's words stand apart (`apart`): the box keeps them, the window's session storage too, over a reload, nothing is
 //   saved there, and one notice says so. That ends when they are sent or cleared here, which leaves the other version
-//   alone; the next box to open takes that one in. The two are never merged.
+//   alone (the next box to open takes that one in), or when a later save here finds that draft sent or cleared too. The
+//   two are never merged.
 // - Main answers a save still out at its pending bound `timeout`, and the act may yet land and make a newer one stale, so
 //   a `timeout` with nothing newer to send sends the newest again a while later, a few times (M6a's re-review).
 // - A save keeps the text there whatever its attachments weigh (M6a's branch review, F3; @shared/sessions/draft-fit.ts):
@@ -152,6 +153,7 @@ function heldApart(appSessionId: AppSessionId): Draft | undefined {
   if (kept === null) return undefined;
   const draft = JSON.parse(kept) as Draft; // the page was loaded again since
   apart.set(appSessionId, draft);
+  if (!bases.has(appSessionId)) bases.set(appSessionId, APART); // which it started from is forgotten, but not what is kept there
   return draft;
 }
 function endApart(appSessionId: AppSessionId): void {
@@ -168,8 +170,8 @@ function startedFrom(appSessionId: AppSessionId, kept: Kept): boolean {
 
 /** Whether this window holds words of the session that must not go over the draft kept there, as last read. */
 export function draftStandsApart(appSessionId: AppSessionId): boolean {
-  if (heldApart(appSessionId) !== undefined) return true;
   const kept = there.get(appSessionId);
+  if (heldApart(appSessionId) !== undefined) return kept?.none !== true;
   return kept !== undefined && !kept.none && unsavedRemoteDraft(appSessionId) !== undefined && !startedFrom(appSessionId, kept);
 }
 
@@ -188,6 +190,7 @@ function sending(appSessionId: AppSessionId, draft: Draft | null): void {
 /** A save of this window's was taken: what is kept there is its own, and no save sent before it can land any more. */
 function landed(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, whole: boolean): void {
   unsure.delete(appSessionId);
+  endApart(appSessionId);
   apartSaid.delete(appSessionId);
   unkeptSaid.delete(appSessionId);
   bases.set(appSessionId, draft?.updatedAt ?? null);
@@ -263,13 +266,14 @@ export async function loadRemoteDraft(client: MawsBridge, appSessionId: AppSessi
  */
 export function saveRemoteDraft(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, refused: (draft: Draft | null) => void): Promise<boolean> {
   if (heldApart(appSessionId) !== undefined) {
-    if (draft !== null) {
-      keepApart(appSessionId, draft);
-      return Promise.resolve(false);
+    if (draft !== null) keepApart(appSessionId, draft); // then tried: the other draft may be sent or cleared by now
+    else {
+      endApart(appSessionId); // sent or cleared here: the box starts from nothing, and the other version stays
+      if (!saves.has(appSessionId)) {
+        bases.set(appSessionId, null);
+        return Promise.resolve(true);
+      }
     }
-    endApart(appSessionId); // sent or cleared here: the box starts from nothing, and the other version stays
-    bases.set(appSessionId, null);
-    return Promise.resolve(true);
   }
   const held = saves.get(appSessionId);
   const queue = held ?? { latest: draft, out: false, waiting: false, refused, resent: 0, resend: null, handed: 0, heard: [] };
@@ -475,7 +479,6 @@ export async function saveRemoteDraftOnce(client: MawsBridge, appSessionId: AppS
     if (link) heardReaderRows(appSessionId, result);
     if (result.ok) {
       landed(client, appSessionId, draft, withheld.length === 0);
-      endApart(appSessionId);
       retireOlderSaves(appSessionId, ticket);
     } else there.delete(appSessionId);
     return result;

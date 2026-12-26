@@ -396,6 +396,21 @@ describe.each([['another machine', true], ['this Mac', false]] as const)('a draf
     expect(said()).toHaveLength(1);
   });
 
+  it('words that stood apart are saved by the next typing once the other draft is sent or cleared, after a reload too', async () => {
+    const { store, open, save } = setup();
+    store.put(doc('first'));
+    await open();
+    store.put(doc('theirs'));
+    await save(draft('first, and ours'));
+    reload();
+    await open();
+    store.put(null);
+    await save(draft('first, and more of ours'));
+    expect(said()).toEqual([REMOTE_DRAFT_WORDS.changedThere, REMOTE_DRAFT_WORDS.clearedThere]);
+    relaunch(); // a quit
+    expect(await open()).toBe('first, and more of ours');
+  });
+
   it('a draft that appears between the clear there and the save here is refused all the same, and stays', async () => {
     const { store, open, save, kept } = setup();
     store.put(doc('first'));
