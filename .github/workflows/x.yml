@@ -14,35 +14,35 @@ jobs:
       max-parallel: 6
       matrix:
         include:
+          - name: compiled
+            cmds: |
+              R cold --project renderer-compiled --project artifacts-dom-compiled
+              R warm --project renderer-compiled --project artifacts-dom-compiled
+              R shuf1 --project renderer-compiled --project artifacts-dom-compiled --sequence.shuffle.files --sequence.seed 11
+              R shuf2 --project renderer-compiled --project artifacts-dom-compiled --sequence.shuffle.files --sequence.seed 22
+              R mem --project renderer-compiled --project artifacts-dom-compiled --vmMemoryLimit 700MB
+          - name: plain
+            cmds: |
+              R cold --project renderer --project artifacts-dom
+              R warm --project renderer --project artifacts-dom
+              R shuf1 --project renderer --project artifacts-dom --sequence.shuffle.files --sequence.seed 11
+              R shuf2 --project renderer --project artifacts-dom --sequence.shuffle.files --sequence.seed 22
+              R shuf3 --project renderer --project artifacts-dom --sequence.shuffle.files --sequence.seed 33
+          - name: node
+            cmds: |
+              R prime --shard=2/4 --project node
+              R warm --shard=2/4 --project node
+              NODE_COMPILE_CACHE=$PWD/node_modules/.ncc R cc1 --shard=2/4 --project node
+              NODE_COMPILE_CACHE=$PWD/node_modules/.ncc R cc2 --shard=2/4 --project node
+              R warm-b --shard=2/4 --project node
+              DEBUG=vite:deps,vite:config pnpm exec vitest run --project node src/shared/redact.test.ts > ci-results/deps.log 2>&1
+              time pnpm exec vitest run src/shared/redact.test.ts
           - name: whole
             cmds: |
               R cold --shard=2/4
               R warm --shard=2/4
-              R warm-threads --shard=2/4 --pool threads
-          - name: renderer
-            cmds: &pools |
-              R cold --shard=2/4 $P
-              R forks --shard=2/4 $P
-              R threads --shard=2/4 $P --pool threads
-              R vmThreads --shard=2/4 $P --pool vmThreads
-              R vmForks --shard=2/4 $P --pool vmForks
-              R noiso --shard=2/4 $P --no-isolate
-              R noiso-threads --shard=2/4 $P --no-isolate --pool threads
-            p: --project renderer
-          - name: renderer-compiled
-            cmds: *pools
-            p: --project renderer-compiled
-          - name: node
-            cmds: *pools
-            p: --project node
-          - name: rest
-            cmds: *pools
-            p: --project artifacts --project artifacts-dom --project artifacts-dom-compiled --project desk-web --project sheet-page
-          - name: noncompiled-dropped
-            cmds: |
-              R cold --shard=2/4 --project '!renderer' --project '!artifacts-dom'
-              W=6 R warm6 --shard=2/4
-              W=3 R warm3 --shard=2/4
+              NODE_COMPILE_CACHE=$PWD/node_modules/.ncc R cc1 --shard=2/4
+              NODE_COMPILE_CACHE=$PWD/node_modules/.ncc R cc2 --shard=2/4
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
