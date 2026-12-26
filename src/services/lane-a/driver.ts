@@ -30,7 +30,10 @@
 //   own, as `/status` names it) than the probe found is ended unread and the session probed again.
 // - Controls post `POST /command?wait=10000` carrying the launch `/status` named. A 504 or a closed socket is `unknown`:
 //   the op may have run. Nothing is retried on its own but `deliver` (./deliveries.ts). Decisions are built from typed
-//   fields (./decisions.ts) after a fresh `GET /requests/<id>`, with `by: 'maws'`. `from` is never sent. A decision the
+//   fields (./decisions.ts) after a fresh `GET /requests/<id>`, with `by: 'maws'`. `from` is never sent. RW6: a Stop and
+//   an answer act on what the window showed (@shared/lane-a/presented): a launch or turn gone, or a request settled and
+//   raised again, is refused before anything is posted, and the turn's id or the request's appearance goes along where
+//   the sminos takes it, for its own check as it acts. A decision the
 //   bridge refuses with a 409 that names no winner is read again (UX wave U1a, decision 8; §G's result table).
 // - An answer the bridge took (UX wave U1's UC-1, U1a's Interfaces §B): the bridge says nothing on its stream until its
 //   `settled`, so the driver tells its `onAccepted` listeners (the lane A list) at its own decision's 200, and when this
@@ -59,9 +62,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandName, EventPayload } from '@shared/ipc/schema';
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
-import type { ControlResult, LaneAAnswerOutput, LaneACatalog, LaneASendOutput, LaneAState } from '@shared/ipc/schema/lane-a';
+import type { ControlResult, LaneAAnswerOutput, LaneACatalog, LaneAPresentedAnswer, LaneAPresentedStop, LaneASendOutput, LaneAState } from '@shared/ipc/schema/lane-a';
 import { holderOrigin } from '@shared/lane-a/agents';
 import { reportsMode } from '@shared/lane-a/mode';
+import { presentedAnswerOf, REQUEST_CHANGED_WORDS, sameRequestShown, staleStop, TURN_CONTROL, TURN_ENDED } from '@shared/lane-a/presented'; // RW6
 import type { ServiceHandler } from '@shared/spine/bus';
 import { createGitRunner, type GitRun } from '../git/runner';
 import { BridgeAgents } from './agents';
@@ -253,8 +257,8 @@ export interface LaneADriver {
   unwatch(appId: AppSessionId, watch: string): void;
   read(appId: AppSessionId, kind: ReadKind, args?: Record<string, unknown>): Promise<ReadOutput>;
   send(appId: AppSessionId, text: string): Promise<LaneASendOutput>;
-  interrupt(appId: AppSessionId): Promise<ControlResult>;
-  answer(appId: AppSessionId, request: string, answer: RequestAnswer): Promise<LaneAAnswerOutput>;
+  interrupt(appId: AppSessionId, presented?: LaneAPresentedStop): Promise<ControlResult>;
+  answer(appId: AppSessionId, request: string, answer: RequestAnswer, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput>;
   model(appId: AppSessionId, change: { model?: string | null; effort?: string | null }): Promise<ControlResult>;
   command(appId: AppSessionId, name: string, args: string): Promise<ControlResult>;
   btw(appId: AppSessionId, prompt: string): Promise<ControlResult>;
@@ -978,6 +982,20 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     return resultOf(await post(s, { op, ...body }, launchOf(s), s.engine));
   }
 
+  // RW6: a Stop on what the window showed. The bridge's launch fence and, where it says it compares the turn, its own check
+  // refuse one that ended after this; an sminos before `interrupt.turn` stops whatever main turn runs as the command lands.
+  async function interrupt(appId: AppSessionId, presented?: LaneAPresentedStop): Promise<ControlResult> {
+    const s = liveFor(appId, 'interrupt');
+    if (!('appId' in s)) return s;
+    if (presented === undefined) return control(appId, 'interrupt');
+    const stale = staleStop(presented, { launch: launchOf(s), turn: s.fold.view().turn });
+    if (stale !== null) return refused(stale.code, stale.message);
+    const compares = record(record(record(s.status?.capabilities)?.controls)?.[TURN_CONTROL])?.available === true;
+    const result = await control(appId, 'interrupt', compares && typeof presented.turn === 'string' ? { turn: presented.turn } : {});
+    return result.state === 'refused' && (result.code === 'turn-ended' || result.code === 'launch') ? refused(result.code, TURN_ENDED()) : result;
+  }
+
+  const requestChanged: LaneAAnswerOutput = { outcome: 'refused', code: 'request-changed', message: REQUEST_CHANGED_WORDS() };
   const notPending = (settled: Record<string, unknown> | null, message: string, terminalOnly?: boolean): LaneAAnswerOutput => ({
     outcome: 'not_pending',
     settled,
@@ -1005,7 +1023,9 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     return { outcome: 'unknown', why: 'gone' };
   }
 
-  async function answer(appId: AppSessionId, request: string, given: RequestAnswer): Promise<LaneAAnswerOutput> {
+  // `presented`: the request the window showed (RW6); without it (the local page, an older window), the one held here as
+  // the answer came, so a request raised again under the id while this reads it is not decided either.
+  async function answer(appId: AppSessionId, request: string, given: RequestAnswer, presented?: LaneAPresentedAnswer): Promise<LaneAAnswerOutput> {
     const s = sessions.get(appId);
     const not = notLive(s);
     if (not !== null || !s) return { outcome: 'refused', code: not?.code ?? 'no-bridge', message: not?.message ?? NO_BRIDGE };
@@ -1015,6 +1035,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     const engine = s.engine;
     const socket = s.socket.path;
     const path = `/requests/${encodeURIComponent(request)}`;
+    const held = s.fold.raised(request);
+    const shown = presented ?? (held === null ? null : await presentedAnswerOf(held, launch));
     let current: BridgeAnswer;
     try {
       current = await call(socket, 'GET', path, undefined, timing.requestMs);
@@ -1024,13 +1046,15 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     if (s.engine !== engine) return { outcome: 'refused', code: 'moved', message: RETARGETED }; // re-pointed during the read
     if (current.status === 410 || current.status === 404) return settledAnswer(s, request, current);
     if (current.status !== 200 || current.body === null) return { outcome: 'refused', code: 'failed', message: `the bridge answered ${current.status} for the request` };
+    const { appearance } = current.body;
+    if (shown !== null && !(await sameRequestShown(shown, { launch, input: current.body.input, appearance }))) return requestChanged;
     const controls = (record(record(s.status?.capabilities)?.controls) ?? {}) as Record<string, { available: boolean; reason?: string }>;
-    const decision = await decisionFor({ current: current.body, held: s.fold.raised(request), answer: given, controls });
+    const decision = await decisionFor({ current: current.body, shown: shown?.suggestionSha256 ?? null, answer: given, controls });
     if (!decision.ok) return { outcome: 'refused', code: decision.code, message: decision.message };
     if (s.engine !== engine) return { outcome: 'refused', code: 'moved', message: RETARGETED };
     let posted: BridgeAnswer;
     try {
-      posted = await call(socket, 'POST', `${path}/decision`, { ...decision.body, by: 'maws', ...(launch !== null && { launch }) }, timing.decisionMs);
+      posted = await call(socket, 'POST', `${path}/decision`, { ...decision.body, by: 'maws', ...(launch !== null && { launch }), ...(typeof appearance === 'string' && { appearance }) }, timing.decisionMs);
     } catch (error) {
       return { outcome: 'unknown', why: error instanceof BridgeUnreachable ? error.why : 'gone' };
     }
@@ -1040,6 +1064,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       tellAccepted(appId, request); // UC-1: the bridge took it; its settlement follows on the stream
       return { outcome: 'delivered' };
     }
+    if (posted.status === 409 && body.code === 'appearance') return requestChanged;
     if (posted.status === 409 && (body.code === 'launch' || body.code === 'lane-b')) return { outcome: 'refused', code: body.code, message };
     if (posted.status === 409) {
       // another answer won: its settlement, as the child names it (or follows)
@@ -1166,7 +1191,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       if (!('appId' in s)) return { key: null, state: 'refused', reason: s.state === 'refused' ? s.message : NO_BRIDGE, code: s.state === 'refused' ? s.code : 'no-bridge' };
       return s.lane.send(text);
     },
-    interrupt: (appId) => control(appId, 'interrupt'),
+    interrupt,
     answer,
     model,
     command: (appId, name, args) => control(appId, 'command', { name, args }),
@@ -1227,8 +1252,8 @@ export function registerLaneA(driver: LaneADriver, register: Register): void {
   register('laneA.catalog', ({ appSessionId }) => driver.catalog(id(appSessionId)));
   register('laneA.read', ({ appSessionId, kind, args }) => driver.read(id(appSessionId), kind, args));
   register('laneA.send', ({ appSessionId, text }) => driver.send(id(appSessionId), text));
-  register('laneA.interrupt', ({ appSessionId }) => driver.interrupt(id(appSessionId)));
-  register('laneA.answer', ({ appSessionId, request, answer }) => driver.answer(id(appSessionId), request, answer as RequestAnswer)) // validated: the schema's output;
+  register('laneA.interrupt', ({ appSessionId, presented }) => driver.interrupt(id(appSessionId), presented));
+  register('laneA.answer', ({ appSessionId, request, answer, presented }) => driver.answer(id(appSessionId), request, answer as RequestAnswer, presented)); // validated: the schema's output;
   register('laneA.model', ({ appSessionId, model, effort }) => driver.model(id(appSessionId), { ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) }));
   register('laneA.command', ({ appSessionId, name, args }) => driver.command(id(appSessionId), name, args));
   register('laneA.btw', ({ appSessionId, prompt }) => driver.btw(id(appSessionId), prompt));

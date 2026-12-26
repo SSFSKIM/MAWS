@@ -22,6 +22,8 @@ export type { ControlResult };
 // one main says each control's state by for a session on another machine (`remote.session`), so there is one source.
 export { CONTROL_KEYS, type ControlKey } from '@shared/ipc/schema/remote';
 
+// RW1: the refusal of an answer that names no request it was given on, sending nothing.
+export const UNBOUND_ANSWER = 'The request this answer was for could not be named, so it was not sent; open it again';
 export type Capability = { available: true } | { available: false; reason: string };
 
 export type Args<N extends CommandName> = Omit<CommandInput<N>, 'appSessionId'>;
@@ -31,8 +33,8 @@ export interface SessionControls {
   answerCapability(item: AttentionItem, answer: RequestAnswer): Capability; // per option on a card
   send(content: SendContent, options: HumanPromptOptions): Promise<HumanPromptResult>;
   interrupt(args: Args<'session.interrupt'>): Promise<CommandResult<'session.interrupt'>>; // Stop holds the engine's queue, Esc doesn't
-  // RW1: `presentedEventId`, the exact `*.requested` event the person answered (null: none shown); lane B on another
-  // machine sends it and refuses without one, every other port ignores it
+  // RW1, RW6: `presentedEventId`, the event of the request as the person was shown it (null: none shown). Every port holds
+  // the answer to it and, without one, refuses (`UNBOUND_ANSWER`), sending nothing
   answer(item: AttentionItem, answer: RequestAnswer, presentedEventId?: EventId | null): Promise<CommandResult<'session.answer'>>;
   bindings(): FrameBindings; // model, mode, directories: today's chips
   queue(): QueueControls | null; // lane B's queue; null on lane A (capability 'queue')

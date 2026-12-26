@@ -40,6 +40,7 @@ import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
 import { answerSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import type { Capability } from '../session/controls/types'; // P5 O9 M6
+import { restateRemoteRequest } from '../lane-a/remote-request'; // RW6
 import { RACE, settledWords, terminalOnlyNow, useRace } from '../lane-a/race'; // P5 O9 M6
 import { BUTTON_LIKE_INPUTS } from '../keymap/dispatcher';
 import { useKeyChord } from '../keymap/useKeyChord';
@@ -120,7 +121,9 @@ const CARRIED: Capability = { available: true }; // no port: today's delivery pa
 connectAnswers({
   send: (item, answer, presented) => answerSession(item, answer, undefined, presented),
   terminalOnly: terminalOnlyNow,
-  reload: (item) => void useAttention.getState().loadRequest(ipc, item),
+  reload: (item) => {
+    if (!restateRemoteRequest(item)) void useAttention.getState().loadRequest(ipc, item);
+  },
   unconfirmedWords: ({ appSessionId }) => (isRemoteLaneB(appSessionId) ? CARD_WORDS.unconfirmedOn(machineName(useMachines.getState().machines, machineOf(appSessionId), ipc.localMachine)) : null),
 });
 
