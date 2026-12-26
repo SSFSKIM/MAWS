@@ -10,6 +10,7 @@ import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { docOf, paragraph, textNode } from '../composer/editor/doc';
+import type { DraftPort } from '../composer/editor/controller';
 import { rememberingRemoteDrafts, rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { readerRowsOf, resetReaderRows } from './reader-rows';
 import { dropRemoteDraftSaves, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, unsavedRemoteDraft } from './remote-drafts';
@@ -142,6 +143,20 @@ describe('a machine that keeps each member’s draft', () => {
     const loaded = await load;
     expect([textOf(loaded), (loaded!.doc as { attrs: Record<string, unknown> }).attrs]).toEqual(['read this', { attachments: [] }]);
     expect(useNotices.getState().notices.map((n) => n.text)).toEqual([REMOTE_DRAFT_WORDS.leftThere(['paper.pdf'], 'mini')]);
+  });
+
+  it('says when a draft that could not be read may be read: each time the machine’s link opens', () => {
+    const link = (state: 'up' | 'down', generation: number) => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state, since: '2026-11-07T10:00:00.000Z', generation, carrier: 'relay' }]);
+    const again = vi.fn();
+    const off = (portOf(fakeClient()) as DraftPort).readable!(again);
+    link('down', 1);
+    expect(again).not.toHaveBeenCalled();
+    link('up', 2);
+    link('up', 2);
+    expect(again).toHaveBeenCalledOnce();
+    off();
+    link('up', 3);
+    expect(again).toHaveBeenCalledOnce();
   });
 
   it('loads first the document a spawn handed the session, which its first save replaces there', async () => {

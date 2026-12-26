@@ -124,6 +124,16 @@ export async function loadRemoteDraft(client: MawsBridge, appSessionId: AppSessi
   return UNREAD; // UX wave U6b-5a: not read, which is not none
 }
 
+/** `again` is called each time the session's machine's link opens, when a draft that could not be read may be. */
+export function whenMachineBack(appSessionId: AppSessionId, again: () => void): () => void {
+  if (!isAddress(appSessionId)) return () => {};
+  const machine = machineOf(appSessionId);
+  return useMachines.subscribe((now, then) => {
+    const [link, last] = [now.machines.get(machine), then.machines.get(machine)];
+    if (link?.state === 'up' && (last?.state !== 'up' || last.generation !== link.generation)) again();
+  });
+}
+
 /** The draft saved there after the session's saves before it; `refused` takes the newest if the machine offers none. */
 export function saveRemoteDraft(client: MawsBridge, appSessionId: AppSessionId, draft: Draft | null, refused: (draft: Draft | null) => void): void {
   const held = saves.get(appSessionId);

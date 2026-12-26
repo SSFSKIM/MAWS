@@ -559,12 +559,14 @@ describe('a stored draft that arrives after the person began', () => {
     let stored: Draft | null = kept(text);
     const saves: string[] = [];
     const reads: ((unread: boolean) => void)[] = [];
+    let again = () => {};
     const port: DraftPort = {
+      readable: (heard) => ((again = heard), () => {}),
       load: () => new Promise((resolve) => reads.push((unread) => resolve(unread ? UNREAD : stored))),
       save: async (draft) => (saves.push(textIn(draft)), (stored = draft), true),
     };
     const answer = (options: { unread?: boolean } = {}) => act(async () => reads.splice(0).forEach((read) => read(options.unread ?? false)));
-    return { port, saves, answer, stored: () => textIn(stored) };
+    return { port, saves, answer, stored: () => textIn(stored), back: () => act(() => again()) };
   }
   const textIn = (draft: Draft | null): string => (draft === null ? '' : ((draft.doc as ComposerDoc).content ?? []).map((p) => (p.content ?? []).map((n) => n.text ?? '').join('')).join('\n'));
   const mount = (port: DraftPort, onSubmit: (s: Serialized) => Promise<boolean> = async () => true) => {
@@ -617,12 +619,13 @@ describe('a stored draft that arrives after the person began', () => {
     expect(store.stored()).toBe(left);
   });
 
-  it('is read again before a save over a store that could not be read', async () => {
+  it.each(['next save', 'machine’s return'])('is read again at the %s where it could not be read', async (when) => {
     const store = slowStore('kept thought');
     const box = mount(store.port);
     await store.answer({ unread: true });
     box.type('typed');
-    await pause();
+    if (when === 'next save') await pause();
+    else store.back();
     await store.answer();
     expect(box.text()).toBe('kept thought\ntyped');
     await pause();

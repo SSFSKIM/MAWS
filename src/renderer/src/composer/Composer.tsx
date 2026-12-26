@@ -139,6 +139,7 @@ function useDraftPort(appSessionId: AppSessionId, hook: SetupIntentHook | null, 
     return {
       // While C10 holds an accepted first message its intent's draft may still be the sent text: nothing to restore.
       load: async () => (current.current ? (current.current.intent.message !== null ? null : current.current.intent.draft) : drafts.load()),
+      readable: drafts.readable,
       clearsOnSend: () => current.current === null, // C10 holds an accepted first message; its intent's draft is left alone
       save: async (draft: Draft | null, replaces?: string | null) => {
         const intent = current.current;
