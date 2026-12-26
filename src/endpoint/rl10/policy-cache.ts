@@ -37,8 +37,9 @@ export type Audience = string[] | null;
 
 export type CachedPolicy = { machine: string; audience: Audience; policyRev: number; created: string; owners: string[] };
 export type Snapshot = CachedPolicy & { session: string };
-/** A `moved`, as its session's log tells it: machine `from` handed the session to `to`, its `home`th home. */
-export type MoveTold = { from: string; to: string; home: number };
+/** A `moved`, as its session's log tells it: machine `from` handed the session to `to`, its `home`th home. `project`, on this machine's own
+ * alone: whose log it stands in, where what the session left here belongs. */
+export type MoveTold = { from: string; to: string; home: number; project?: string };
 type Policy = Omit<CachedPolicy, 'machine'>;
 /** A `moved` of this machine's own the hub has not answered for yet: its session, its place in the log, and the policy it was signed with (null: none held). */
 export type Offer = { session: string; move: MoveTold; policy: Policy | null; project: string; writer: string; seq: number; hash: string };
@@ -66,7 +67,7 @@ const isRev = (v: unknown): v is number => Number.isSafeInteger(v) && (v as numb
 
 const isText = (v: unknown): v is string => typeof v === 'string';
 const isPolicy = (v: unknown): v is Policy => isObject(v) && isAudienceValue(v.audience) && isRev(v.policyRev) && isText(v.created) && Array.isArray(v.owners) && v.owners.every(isText);
-const isMoveTold = (v: unknown): v is MoveTold => isObject(v) && isText(v.from) && isText(v.to) && isRev(v.home) && v.home > 0;
+const isMoveTold = (v: unknown): v is MoveTold => isObject(v) && isText(v.from) && isText(v.to) && isRev(v.home) && v.home > 0 && (v.project === undefined || isText(v.project));
 const isOffer = (v: unknown): v is Offer => isObject(v) && isText(v.session) && isMoveTold(v.move) && (v.policy === null || isPolicy(v.policy)) && isText(v.project) && isText(v.writer) && isRev(v.seq) && isText(v.hash);
 const policyOf = ({ audience, policyRev, created, owners }: Policy): Policy => ({ audience, policyRev, created, owners: [...owners] });
 
@@ -132,9 +133,9 @@ function settle(entry: Entry): Entry {
 export const newer = (a: { policyRev: number; created: string }, b: { policyRev: number; created: string }) => a.policyRev > b.policyRev || (a.policyRev === b.policyRev && a.created > b.created);
 
 /** Adds `move` to what `entry` was told, one of each machine and home (the hub takes no second). Whether it was news. */
-function tellMove(entry: Entry, { from, to, home }: MoveTold): boolean {
+function tellMove(entry: Entry, { from, to, home, project }: MoveTold): boolean {
   if (entry.moves.some((m) => m.from === from && m.home === home)) return false;
-  entry.moves = [...entry.moves, { from, to, home }];
+  entry.moves = [...entry.moves, { from, to, home, ...(project === undefined ? {} : { project }) }];
   return true;
 }
 
@@ -228,7 +229,7 @@ export class PolicyCache {
     const told = this.#offers.filter((o) => o.project === project).flatMap((offer) => ((verdict) => (verdict === null ? [] : [{ offer, verdict }]))(of(offer)));
     if (told.length === 0) return [];
     this.#offers = this.#offers.filter((o) => !told.some(({ offer }) => offer === o));
-    const moved = told.filter(({ offer: { session, move, policy }, verdict }) => verdict === 'taken' && this.#left(session, move, policy)).map(({ offer }) => offer.session);
+    const moved = told.filter(({ offer: { session, move, policy, project }, verdict }) => verdict === 'taken' && this.#left(session, { ...move, project }, policy)).map(({ offer }) => offer.session);
     this.#save();
     return moved;
   }
