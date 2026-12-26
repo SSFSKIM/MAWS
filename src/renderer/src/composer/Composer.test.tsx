@@ -172,6 +172,11 @@ function live(appSessionId: AppSessionId, over: { status?: Partial<EngineSession
     recordsVersion: s.recordsVersion + 1,
   });
 }
+// RW6: what a Stop pressed on `appSessionId` as it stands is bound to
+const shown = (appSessionId: AppSessionId) => {
+  const { launchId, turn } = useSessions.getState().engine.get(appSessionId)!;
+  return { launchId, turnId: turn!.id };
+};
 const busy = (appSessionId: AppSessionId) => live(appSessionId, { status: pageStatus(appSessionId, { engineState: 'running', turn: humanTurn }) });
 
 function Pane({ index, children }: { index: 0 | 1; children: ReactNode }) {
@@ -265,7 +270,7 @@ describe("composer DOM under C5's dispatcher", () => {
     expect(invoked('session.interrupt')).toEqual([]); // idle: not the composer's
     busy(A);
     await key(editorOf(), { key: 'Escape' });
-    await waitFor(() => expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true }])); // nothing waits: the square's stop
+    await waitFor(() => expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true, presented: shown(A) }])); // nothing waits: the square's stop
     const uncertain: QueueEntry = { queueId: 'q-0', appSessionId: A_ID, content: 'maybe sent', createdAt: '2026-09-29T10:00:00.000Z', state: 'queued', messageUuid: null, submittedAt: null, uncertain: true, steer: false };
     const held: QueueEntry = { ...uncertain, queueId: 'q-1', content: 'later', uncertain: false };
     act(() => fake.event('session.queue', { appSessionId: A_ID, entries: [uncertain, held], paused: false, pauseReason: null }));
@@ -304,7 +309,7 @@ describe("composer DOM under C5's dispatcher", () => {
     expect(invoked('session.steer.sendNow')).toHaveLength(1);
     expect(invoked('session.interrupt')).toEqual([]);
     await key(editorOf(), { key: 'Escape' });
-    await waitFor(() => expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true }]));
+    await waitFor(() => expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true, presented: shown(A) }]));
   });
 
   it('Edit with text in the box says the box holds a draft and takes nothing back', async () => {
@@ -783,13 +788,13 @@ describe('one Stop handler for every pane', () => {
     expect(bindingsOf('composer.stop')).toHaveLength(1);
     act(() => editorOf(1).focus());
     await key(editorOf(1), { key: '.', code: 'Period', metaKey: true });
-    expect(invoked('session.interrupt')).toEqual([{ appSessionId: B_ID, cancelEngineQueued: false, holdEngineQueued: true }]); // the plain stop holds waiting steers (W1)
+    expect(invoked('session.interrupt')).toEqual([{ appSessionId: B_ID, cancelEngineQueued: false, holdEngineQueued: true, presented: shown(B) }]); // the plain stop holds waiting steers (W1)
     act(() => editorOf(0).focus()); // focus moves to pane 0: C5's pane corrects focusedPane on focusin
     expect(currentSet(useLayout.getState().main).focusedPane).toBe(0);
     await key(editorOf(0), { key: '.', code: 'Period', metaKey: true });
     expect(invoked('session.interrupt')).toEqual([
-      { appSessionId: B_ID, cancelEngineQueued: false, holdEngineQueued: true },
-      { appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true },
+      { appSessionId: B_ID, cancelEngineQueued: false, holdEngineQueued: true, presented: shown(B) },
+      { appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true, presented: shown(A) },
     ]);
 
     live(A); // idle
@@ -811,7 +816,7 @@ describe('one Stop handler for every pane', () => {
     act(() => useLayout.getState().closeDestination());
     act(() => useLayout.getState().openSettings());
     await key(document.body, { key: '.', code: 'Period', metaKey: true });
-    expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true }]);
+    expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true, presented: shown(A) }]);
   });
 
   it('calls nothing for an unstarted focused session, and ⌘L focuses the focused pane’s editor', async () => {
@@ -2345,7 +2350,7 @@ describe('a Stop that fails says so (S-01)', () => {
     act(() => editorOf().focus());
     await key(editorOf(), { key: 'Escape' });
     await key(editorOf(), { key: '.', code: 'Period', metaKey: true });
-    expect(stops.invoked('session.interrupt'), 'the one Stop out, the button’s, which holds waiting steers (W10)').toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true }]);
+    expect(stops.invoked('session.interrupt'), 'the one Stop out, the button’s, which holds waiting steers (W10)').toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true, presented: shown(A) }]);
     await act(() => stops.reply('session.interrupt', { stillQueued: [], cancelled: [] }));
     await waitFor(() => expect(primary().textContent).toBe('Stop'));
     expect(greyed(primary())).toBe(false);

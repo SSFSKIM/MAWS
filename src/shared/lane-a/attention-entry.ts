@@ -40,6 +40,28 @@ function summaryOf(raised: LaneARaised, kind: ReturnType<typeof requestKind>): s
   return detail.length > 0 ? `${raised.tool}: ${detail.slice(0, 80)}` : raised.tool;
 }
 
+// cyrb53 (public domain): 53 bits of a text, read at once where a SHA-256 would have to be awaited
+function digestOf(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i);
+    a = Math.imul(a ^ unit, 2654435761);
+    b = Math.imul(b ^ unit, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+/**
+ * RW6: which request a card shows, as its request view's event id: the item's id with the raise's `appearance`, or, from
+ * an sminos that gives none, with a digest of what it asks. A request settled and raised again under its id is another by
+ * its appearance; without one, only where it asks something else. `t` tells nothing: a resync restamps the same raise.
+ */
+export const laneARequestId = (raised: LaneARaised): EventId =>
+  `${LANE_A_ITEM_PREFIX}${raised.session}:${raised.request}:${raised.appearance ?? `~${digestOf(JSON.stringify([raised.tool, raised.input, raised.suggestions ?? null]))}`}` as EventId;
+
 /** The request `raised` of session `appId` as an attention item and its request view, first seen at `createdAt`. */
 export function laneAEntryOf(appId: AppSessionId, raised: LaneARaised, createdAt: string): LaneAEntry {
   const kind = requestKind(raised); // the shape of the answer, and of the request view
@@ -59,7 +81,7 @@ export function laneAEntryOf(appId: AppSessionId, raised: LaneARaised, createdAt
     stateChangedAt: createdAt,
     expiresAt: raised.deadline ?? null,
   };
-  const base = { id: id as EventId, sessionId: raised.session as SessionId, at: createdAt, seq: null, agentId, parentToolUseId: null };
+  const base = { id: laneARequestId(raised), sessionId: raised.session as SessionId, at: createdAt, seq: null, agentId, parentToolUseId: null };
   const request: SessionEvent =
     kind === 'question'
       ? { ...base, kind: 'question.requested', requestId, toolUseId, questions: questionsOf(raised.input) }
