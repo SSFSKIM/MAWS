@@ -1,8 +1,7 @@
 // E6's scratch repository, fake `gh` and launch seam for `e2e/scm.spec.ts` (E6 execution document, Plan of Work T6.1 and
 // Interfaces *Harness and e2e*; UX wave U5b-2, M11: Source control is a page to read, and the scratch serves its scenes). Everything lives under one `mkdtemp` directory in /tmp (a realpath, `/private/tmp/…`,
 // which is also the repository's trust key): the repository `repo` on `main`, tracked to a local bare `origin.git` and
-// one commit ahead of it, with one unstaged, one staged and two untracked entries; a second bare `push.git` for the
-// several-destinations case; a `pre-commit` hook that leaves a marker; and `bin/gh`, a shell script answering the gh
+// one commit ahead of it, with one unstaged, one staged and two untracked entries; and `bin/gh`, a shell script answering the gh
 // calls MAWS makes from files under `gh/`. No remote command can reach a real forge: the remotes are local paths and the
 // only `gh` on the captured PATH is this one (the spec asserts `scm.status`'s `gh.path` before any PR case).
 //
@@ -33,24 +32,17 @@ const VIEW_JSON = {
 };
 const check = (name: string, bucket: 'pass' | 'pending', state: string) => ({ name, bucket, state, link: `https://github.com/o/r/actions/runs/1/job/${name}`, workflow: 'CI' });
 const CHECKS_MIXED = [check('typecheck', 'pass', 'SUCCESS'), check('lint', 'pass', 'SUCCESS'), check('test', 'pending', 'IN_PROGRESS')];
-export const CHECKS_PASSED = [check('typecheck', 'pass', 'SUCCESS'), check('lint', 'pass', 'SUCCESS'), check('test', 'pass', 'SUCCESS')];
 
 export interface ScmScratch {
   root: string; // the mkdtemp directory under /tmp (a realpath)
   dir: string; // the repository: the session's checkout and its trust key
   origin: string; // the bare `origin`
-  pushRepo: string; // a second bare repository, added as a push destination by a case
   appSessionId: string; // the *Charter + research* record's id
   ghPath: string; // `<root>/bin/gh`, the fake
-  marker: string; // what the pre-commit hook writes
   env: Record<string, string>; // the product launch's environment
   path(relative: string): string; // a path in the repository
   git(...args: string[]): string; // git in the repository, under an isolated environment
-  head(bare: string): string | null; // `refs/heads/main` of a bare repository, null when it has none
   gh(name: string, content: string | null): void; // writes (or, with null, removes) one of the fake's files under gh/
-  createLog(): string[]; // the arguments of every `gh pr create`, one per line
-  writeHook(script: string): void; // replaces the pre-commit hook's body (after its shebang)
-  slowGit(): void; // `bin/git`: a push says it waits and sleeps 3 s; every call then execs the real git (the reload case only)
   holdReads(): void; // before the launch: the services' git holds every `rev-list` until `releaseReads`
   releaseReads(): void;
   readsHeld(): boolean; // whether a `rev-list` was held since `holdReads`
@@ -58,7 +50,7 @@ export interface ScmScratch {
   cleanup(): void;
 }
 
-// The first executable `git` on this runner's PATH (absolute entries only), which the slow wrapper execs.
+// The first executable `git` on this runner's PATH (absolute entries only), which the holding wrapper execs.
 function realGit(): string {
   for (const entry of (process.env.PATH ?? '').split(':')) {
     if (!isAbsolute(entry)) continue;
@@ -117,13 +109,10 @@ export function buildScmScratch(): ScmScratch {
 function buildIn(root: string): ScmScratch {
   const dir = join(root, 'repo');
   const origin = join(root, 'origin.git');
-  const pushRepo = join(root, 'push.git');
   const bin = join(root, 'bin');
   const ghDir = join(root, 'gh');
-  const marker = join(root, 'hook-ran');
   const hold = join(root, 'hold-reads');
   const held = join(root, 'reads-held.log');
-  const hook = join(dir, '.git/hooks/pre-commit');
   const run = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: isolatedGitEnv(), encoding: 'utf8' }).trim();
   const write = (relative: string, content: string) => {
     const path = join(dir, relative);
@@ -131,13 +120,8 @@ function buildIn(root: string): ScmScratch {
     writeFileSync(path, content);
   };
   const lines = (list: readonly string[]) => `${list.join('\n')}\n`;
-  const writeHook = (script: string) => {
-    writeFileSync(hook, `#!/bin/sh\n${script}\n`);
-    chmodSync(hook, 0o755);
-  };
 
   run(root, 'init', '--quiet', '--bare', '-b', 'main', origin);
-  run(root, 'init', '--quiet', '--bare', '-b', 'main', pushRepo);
   mkdirSync(dir);
   run(dir, 'init', '--quiet', '-b', 'main');
   // The repository's own settings, so the owner's global ones (a hooks path, signing, an identity) cannot change what a
@@ -162,7 +146,6 @@ function buildIn(root: string): ScmScratch {
   run(dir, 'add', 'src/staged.ts'); // Staged
   write('untracked.txt', lines(UNTRACKED_TEXT)); // Untracked
   write('udir/x.txt', 'inside an untracked directory\n'); // Untracked, as `udir/`
-  writeHook(`touch ${sh(marker)}\nexit 0`);
 
   mkdirSync(bin);
   mkdirSync(ghDir);
@@ -187,45 +170,16 @@ function buildIn(root: string): ScmScratch {
     root,
     dir,
     origin,
-    pushRepo,
     appSessionId: record.appId,
     ghPath,
-    marker,
     env: scratchEnv,
     path: (relative) => join(dir, relative),
     git: (...args) => run(dir, ...args),
-    head: (bare) => {
-      try {
-        return execFileSync('git', ['--git-dir', bare, 'rev-parse', '--verify', '--quiet', 'refs/heads/main'], { env: isolatedGitEnv(), encoding: 'utf8' }).trim();
-      } catch {
-        return null;
-      }
-    },
     gh,
-    createLog: () => (existsSync(join(ghDir, 'create.log')) ? readFileSync(join(ghDir, 'create.log'), 'utf8').split('\n').filter((line) => line !== '') : []),
-    writeHook,
-    slowGit: () => {
-      const wrapper = join(bin, 'git');
-      // Only a push waits: a plan's own reads (`remote`, `for-each-ref`, `get-url`) run through the same git and go at
-      // once. The subcommand is the first word that is not an option (`-C <dir>` and `-c <key=value>` take a value).
-      const script = [
-        '#!/bin/sh',
-        'sub=; skip=',
-        'for arg in "$@"; do',
-        '  if [ -n "$skip" ]; then skip=; continue; fi',
-        '  case "$arg" in -C|-c) skip=1; continue ;; -*) continue ;; esac',
-        '  sub=$arg; break',
-        'done',
-        'if [ "$sub" = push ]; then echo "slow git: waiting 3 s" >&2; sleep 3; fi',
-        `exec ${sh(realGit())} "$@"`,
-        '',
-      ].join('\n');
-      writeFileSync(wrapper, script);
-      chmodSync(wrapper, 0o755);
-    },
     holdReads: () => {
       const wrapper = join(bin, 'hold-git');
-      // The subcommand found as slowGit finds it; a held `rev-list` is logged once, then waits for the file to go.
+      // The subcommand is the first word that is not an option (`-C <dir>` and `-c <key=value>` take a value); a held
+      // `rev-list` is logged once, then waits for the file to go.
       const script = [
         '#!/bin/sh',
         'sub=; skip=',
@@ -256,7 +210,7 @@ function buildIn(root: string): ScmScratch {
     },
     cleanup: () => {
       // The app's will-quit dispose stops its remote runs; this stops only a leftover process whose argv names the
-      // scratch (the slow-git wrapper, a receive-pack into a bare remote) before the files go.
+      // scratch (a held git, a receive-pack into the bare remote) before the files go.
       try {
         execFileSync('pkill', ['-f', root]);
       } catch {

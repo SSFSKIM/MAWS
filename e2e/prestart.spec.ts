@@ -12,8 +12,8 @@
 //   2. A chat emptied and closed: its engine ends and leaves no file, the first chat's engine still running (A4, D9).
 // A restored draft asking for nothing until it is edited (D10) is Composer.test.tsx's; a launch whose spec differs from
 // the prestart's taking no prestart, src/engine-host/prestart.test.ts's; a Tools choice still being written at Send,
-// e2e/sessions.spec.ts's. The machine menu's pick of another machine, which withdraws the prestart (D8), needs a second
-// machine: it is e2e/remote.spec.ts's scene "ticket 851: a New chat …", on e2e:remote's two profiles.
+// src/renderer/src/sessions/send-after-pick.test.ts's; the machine menu's pick of another machine, which withdraws the
+// prestart (D8), src/renderer/src/sessions/prestart.test.ts's.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

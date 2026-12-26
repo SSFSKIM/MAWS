@@ -243,8 +243,8 @@ test('a profile with X12 records and an index at version 9 launches into a libra
 
 // UX wave U7b, O-40 (the same document, M8; A7): a destination page keeps the transcript it covers where it was. A
 // replayed session whose one reply is long enough to scroll, scrolled up from its end; Customize opens as a page and
-// Back returns to the same tab at the same scroll offset. shell.spec.ts's "a page beside the sidebar" proves the rest
-// of the page's return on the nine-sessions stub, which draws no transcript today.
+// Back returns to the same tab at the same scroll offset. shell.spec.ts's "Settings and a page over a session…"
+// proves the rest of the page's return on the nine-sessions stub, which draws no transcript today.
 test('a replayed session’s transcript keeps its scroll offset across a page and Back', async () => {
   test.setTimeout(120_000);
   const paragraphs = Array.from({ length: 60 }, (_, n) => `Paragraph ${n + 1} of the long reply: the shell keeps each session’s place while the person moves between the pages beside the sidebar.`);

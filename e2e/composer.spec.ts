@@ -441,7 +441,7 @@ test('edit in place: Esc puts the bubble back; Send rewinds to the message and r
   const { page } = editor;
   const id = 'c7-edit-in-place';
   await openComposerPage(page);
-  await launchReady(page, id, rewindJournal(scratch, id, 'answered'));
+  await launchReady(page, id, rewindJournal(scratch, id));
   await showPanes(page, [{ composer: id, transcript: true }, null]);
   for (const text of ['turn one', 'turn two']) {
     await messageIn(page, 0).click();

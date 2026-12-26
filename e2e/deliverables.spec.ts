@@ -33,7 +33,7 @@ import {
 import type { MawsLaunch } from './support/launch';
 import { menu } from './support/menu'; // P3-G
 import { solidPng } from './support/side-replay';
-import { MARK_TOLERANCE, markPixels, minimalPdf, recordedWebm, silentWav } from './support/media-fixtures'; // P3-L M5b: shared with e2e/library.spec.ts
+import { MARK_TOLERANCE, markPixels, minimalPdf, recordedWebm, silentWav } from './support/media-fixtures';
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
 
 test.describe.configure({ timeout: 120_000 });
@@ -46,8 +46,8 @@ const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/';
 const pageOf = (text: string, background: string) =>
   `<!doctype html><html><head><meta charset="utf-8"><title>${text}</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:${background};color:#fff;font:600 28px system-ui"><h1 id="heading" style="margin:0;font-size:inherit">${text}</h1></body></html>`;
 
-// The window rect of an element, and what main paints there: how many black pixels (as `markPixels` reads its black
-// mark, within MARK_TOLERANCE, so the PDF viewer's own dark background is not one), and the centre of the widest
+// The window rect of an element, and what main paints there: how many black pixels (as `markPixels` reads the black
+// square, within MARK_TOLERANCE, so the PDF viewer's own dark background is not one), and the centre of the widest
 // run of columns holding them, in window coordinates (the PDF page's black square, which is its link; the viewer's
 // thumbnail of it, when its sidebar shows, is the narrower run).
 async function darkIn(s: Scene, element: Locator): Promise<{ dark: number; centre: { x: number; y: number } | null }> {

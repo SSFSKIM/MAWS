@@ -171,10 +171,6 @@ export async function hiddenBefore(page: Page, target: string): Promise<string[]
   return seen === null ? ['not drawn'] : seen.outside;
 }
 
-// The registered ranges of a highlight, by their text (`transcript-find` for every match, `transcript-find-current`).
-export const markedTexts = (page: Page, name: 'transcript-find' | 'transcript-find-current'): Promise<string[]> =>
-  page.evaluate((n) => [...((CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get(n) ?? [])].map((range) => range.toString()), name);
-
 // A transcript row picked from the menu with the pointer: a click (no accelerator), which goes to the focused window's
 // app page marked as picked and acts on the layout's active session pane wherever the focus sat.
 export async function pickTranscriptRow(app: ElectronApplication, id: TranscriptKey): Promise<void> {

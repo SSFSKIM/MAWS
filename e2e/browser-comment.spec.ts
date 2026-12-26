@@ -767,8 +767,8 @@ test('2. a pick sent to main writes [image, anchored text]; a pick sent as a Sid
       await expect(card.locator('[data-chip="anchor"][data-anchor-kind="browser-element"]')).toHaveText(INCREMENT_LABEL);
       await expect(card.getByText(THREAD_FIRST_REPLY)).toBeVisible({ timeout: 20_000 });
 
-      // Reply inside the browser card while the thread is idle (P2-F W-T; the card's shared code, as side.spec cases 9
-      // and 10 drive it under a deliverable): an ordinary prompt to the thread, drawn as its next user row in the card,
+      // Reply inside the browser card while the thread is idle (P2-F W-T; the card's shared code, whose states are
+      // src/renderer/src/side/card/CardThread.test.tsx's): an ordinary prompt to the thread, drawn as its next user row in the card,
       // nothing reaching the parent
       let child = '';
       await expect

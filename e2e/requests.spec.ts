@@ -848,7 +848,7 @@ test('a blocked command nobody approved: the column’s card lists it; its comma
       readFileSync(value(await invoke(page, 'session.status', { appSessionId: id })).journalPath, 'utf8').trim().split('\n')
         .map((line) => JSON.parse(line) as { direction: string; frame: { type?: string; message?: { content?: unknown } } })
         .filter((row) => row.direction === 'out' && row.frame.type === 'user' && row.frame.message?.content === consentMessage('command', BLOCKED_MARKER));
-    await launchReady(page, id, recordedBlockJournal(scratch, 'u703-side', 'u1-soft-seeded-1'), { cwd: scene.repo });
+    await launchReady(page, id, recordedBlockJournal(scratch, 'u703-side'), { cwd: scene.repo });
     await open(id);
     await left.getByRole('textbox', { name: 'Message' }).click();
     await page.keyboard.type('Run the marker command.');
@@ -995,7 +995,7 @@ test('the question sheet’s ring: an answer sent in the side sheet of an idle M
   const scene = await sheetScene(SHEET_RING_SESSION);
   try {
     const { page, appId, root, launch, status, journal } = scene;
-    const fixture = sheetRingJournal(root, 'c7-sheet-idle', { holdTurn: false });
+    const fixture = sheetRingJournal(root, 'c7-sheet-idle');
     await launch(fixture);
     await sendFirstPrompt(page, appId, fixture);
     await expect.poll(async () => (await journal()).some((r) => r.direction === 'in' && r.frame.type === 'command_lifecycle' && r.frame.state === 'completed'), { timeout: 15_000, message: 'the first turn completed' }).toBe(true);

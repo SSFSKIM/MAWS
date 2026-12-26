@@ -267,7 +267,7 @@ interface RecordingsOnB {
 }
 
 // Machine B, a private `mawsd` of this build holding a session MAWS runs on a replay, its door the stand-in and its record
-// the placed question's, seeded once the session is B's (as remote.spec.ts's case 7 seeds one); A, `aBuild`'s app,
+// the placed question's, seeded once the session is B's; A, `aBuild`'s app,
 // reaches it over RL2. B's log is attached for a failure; both machines' processes end on every way out.
 async function recordingsOnB(aBuild: Build, body: (scene: RecordingsOnB) => Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-xb-c9-')));
@@ -314,7 +314,7 @@ async function recordingsOnB(aBuild: Build, body: (scene: RecordingsOnB) => Prom
       }, { timeout: 60_000, message: 'B’s session ends its first turn' })
       .toBe(C9_PEER_SESSION);
     await expect.poll(async () => (await b.request<{ sessions: { engineSessionId: string | null }[] }>('session.list', {})).sessions.some((x) => x.engineSessionId === C9_PEER_SESSION), { timeout: 60_000, message: 'B’s index binds the session' }).toBe(true);
-    // the record, once the session it is of is B's (as remote.spec.ts's case 7 seeds one), its files' bytes in it
+    // the record, once the session it is of is B's, its files' bytes in it
     seedRecord(b.sminosHome, 'two-surfaces', 'before', C9_PEER_SESSION, (state) => ({ ...state, questions: [placedQuestion(1, 'run.mp4')], nextId: 2 }), placedFiles());
     await expect.poll(async () => (await b.request<{ id: string }[]>('attention.list')).map((item) => item.id), { timeout: 60_000, message: 'B’s attention holds the question' }).toContain(`sheet:${C9_PEER_SESSION}:q1`);
 
