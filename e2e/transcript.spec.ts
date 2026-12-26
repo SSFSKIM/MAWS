@@ -2024,8 +2024,7 @@ test('a long session opens at its latest work: what is above says it is loading,
       }).toPass();
 
       await scroller.hover();
-      await page.mouse.wheel(0, 200_000);
-      await large.getByRole('button', { name: 'Retry' }).click();
+      await page.mouse.wheel(0, 200_000); // the row, still open, reads its result again as it comes back into view
       await expect(large).toHaveCount(0);
       await expect(cell).toContainText(long.largeEnd);
     } catch (error) {

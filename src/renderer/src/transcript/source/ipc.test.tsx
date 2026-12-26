@@ -3212,7 +3212,7 @@ describe('a launch that opens light', () => {
 
     let appEvents!: () => void;
     const invoke = fake.client.invoke;
-    fake.client.invoke = ((name: CommandName, input: unknown) => (name === 'session.appEvents' ? new Promise((resolve) => (appEvents = () => resolve({ ok: true, value: { events: [] } }))) : invoke(name as never, input as never))) as never;
+    fake.client.invoke = ((name: CommandName, input: unknown) => (name === 'session.appEvents' ? new Promise<unknown>((resolve) => (appEvents = () => resolve({ ok: true, value: { events: [] } }))) : invoke(name as never, input as never))) as never;
     const hydrated = store.attach(APP, source);
     fake.emit('session.eventBatch', batch(pieces.slice(0, 1)));
     fake.calls.at(-1)!.answer(answer);

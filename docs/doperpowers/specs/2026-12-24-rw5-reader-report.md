@@ -29,7 +29,7 @@ Delivery 2 of [the current view of an app session](2026-12-24-rw5-current-view-d
 | "Review changes" (`tools/code/review`) | Reads the turn, and says it is not loaded until then. It never shows "no files changed" for a turn it holds in part. |
 | A turn's opened line (`rows/Divider`) | Reads the turn. |
 | A large result's detail (`LargeDetail`) | Reads the result. |
-| "Edit prompt" on a request, and jump to a prompt (`request-card/variants/Dialog`) | Finds the prompt in what is held, reads it, then edits. |
+| "Edit prompt" on a request, and jump to a prompt (`request-card/variants/Dialog`) | Finds the prompt in what is held, reads it, then edits. If it does not come, the request stays open and says that the prompt did not load. |
 | Take a waiting prompt back, or edit it (`composer/queue/stack-acts`) | Acts only on the whole text, which is read at once after the opening. |
 | Jump to a row, a message or a part of the summary panel (`jumpTo`, `reachMessage`) | Reads back to it, then goes there. |
 | Find | Reads earlier work step by step, as it reads older pages today. |
@@ -40,7 +40,7 @@ Delivery 2 of [the current view of an app session](2026-12-24-rw5-current-view-d
 | --- | --- |
 | A turn's line, and copies of it (`Divider`, `serialize`) | Its state, time, cost and usage. No counts, files, outcome or refusals. |
 | A run whose first calls are missing (`Group`) | The calls it has, with the last one's own words and no count. |
-| A large call's line (`CellLine`, `Films`, edits, `told.ts`) | No outcome, no changed lines, no picture, no grant. It says the size. |
+| A large call's line (`CellLine`, `Films`, edits, `told.ts`) | No outcome, no error words, no changed lines, no picture, no grant. It says the size. |
 | The summary panel's last turn (`panel/summary/last-turn`) | No failure count for a turn held in part. Words that are cut end with an ellipsis, and are redrawn when they come. |
 | "Review changes" for the latest turn | Skips nothing: a turn held in part offers it, and reads first. |
 | Plugins (`transcript/surface/adapters`) | Not asked to draw a large result or a run held in part, so none is given cut text. |
@@ -69,7 +69,10 @@ Export, fork, `/btw`, the unread preview, rename, the side card's delivery check
 
 `src/engine-host/light-launch.test.ts` now draws made-up launches while their content comes in any order between live events. It compares each drawn row with the whole launch's, and every row and the whole state once all is held.
 
-- **A row can have an earlier copy.** A block cut off in one turn and finished late, or an agent started again, has one id in two turns, and the transcript shows the first. The light view drew the later one and would have lost it when the first came. It now leaves it out, as the whole view does.
+- **A row can have an earlier copy.** A block cut off in one turn and finished late, or an agent started again, has one id in two turns, and the transcript shows the first. The light view drew the later one and would have lost it when the first came. It now leaves it out, as the whole view does (`shownAbove` in `derive.ts`).
+
+- **An event that streamed while the opening was made was applied twice**, found by the review: its text was doubled until the block ended.
+- **A line and its rows must come in the same frame.** Content is handed over with the word that its read is over; one frame apart, the row under the reader's eyes moved. The e2e scene found it.
 
 ## Decided here
 
@@ -78,13 +81,14 @@ Export, fork, `/btw`, the unread preview, rename, the side card's delivery check
 - **A read ahead that failed says nothing.** Nobody asked for it, and the person's own step asks again.
 - **An opening that cannot be had** (no launch, no light form, an error) opens as today.
 - **A key opened again** keeps what was read of the same launch.
-- **"Current" is the end of hydration**, as today. The host's ready mark comes with the one subscription in delivery 3.
+- **"Current" is the end of hydration**, as today: this read is not a stream, so RW4's ready mark (`ready`, behind `rl2.ready-mark`; `RemoteViewSchema` in `src/shared/ipc/schema/remote.ts`) does not reach it. It comes with the one subscription in delivery 3.
 
 ## For delivery 3
 
 - Feed `LaunchReads` from main's subscription: the opening's events, then content by range. `launchPages` in `launch.ts` is the only place that calls the two commands.
 - `opensLight` in `transcript/source/ipc.ts` is where to check the capability in place of the test switch.
 - The opening's answer has no `cronHistory`, as a live answer today, and `olderMessage` only when something precedes the launch.
+- The opening covers live events up to its `lastSeq`. Those that streamed while it was made must not be applied again (`untold` and `asRead` in `launch.ts`): text pieces would be drawn twice.
 - Never send content as `session.eventBatch`: sounds, toasts and panes would play it as new.
 - The agents panel's reducer takes light events (checked with the transcript's), so one subscription can feed both.
 
