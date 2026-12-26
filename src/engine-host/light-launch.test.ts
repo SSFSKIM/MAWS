@@ -103,7 +103,7 @@ describe('an opening of a made-up launch', () => {
       const { events: opened } = light.opening();
       const whole = read(events).state;
       expect(standingOf(read(opened).state), name).toEqual(standingOf(whole));
-      const called = (state: TranscriptState) => [...state.turns.values()].map((turn) => artifactTitlesOf(turn.events)); // which a later turn's rows read
+      const called = (state: TranscriptState) => [...state.turns.values()].map((turn) => [...artifactTitlesOf(turn.events)]); // which a later turn's rows read
       expect(called(read(opened).state), name).toEqual(called(whole));
 
       const cut = new Set(opened.filter(isLight).map((event) => event.id));
