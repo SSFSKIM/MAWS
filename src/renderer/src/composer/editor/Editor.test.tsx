@@ -19,9 +19,10 @@ import { prefillComposer, resetComposerStore, useComposerStore } from '../../sto
 import { useSettings } from '../../stores/settings';
 import { useNotices } from '../../stores/notices'; // E3
 import { useTranscriptStore } from '../../stores/transcript';
+import { draftStore, heldSends, mountComposer, settle, textOf } from '../../test-support/attach';
 import { registerSlashWidget } from '../mentions/widgets'; // C11
 import { attachmentsOf, docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode, type ComposerDoc } from './doc';
-import { DRAFT_DELAY_MS } from './drafts';
+import { DRAFT_DELAY_MS, resetRemoteDrafts } from './drafts';
 import { forgetSubmissions } from './controller';
 import { Editor, type DraftPort, type EditorHandle } from './Editor';
 import { DRAFT_REREAD_MS } from './late-draft';
@@ -1409,5 +1410,50 @@ describe('file references in the conversation draft', () => {
     const before = handle.current!.serialize();
     expect(handle.current!.addReference('test', 'body')).toBe(false);
     expect(handle.current!.serialize()).toEqual(before);
+  });
+});
+
+// RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md, "Two devices, one draft"): the version a save names is
+// the one the box took in, not the latest this window happened to read.
+describe('a draft another device wrote over, and this window’s boxes', () => {
+  const stored = (text: string) => docOf([paragraph(textNode(text))]);
+  beforeEach(resetRemoteDrafts);
+  afterEach(forgetSubmissions);
+
+  it('a box opened again takes the other device’s draft in and saves on top of it', async () => {
+    const store = draftStore(APP);
+    store.put(stored('first'));
+    const box = mountComposer(APP, store.client);
+    await box.restored();
+    box.unmount();
+    store.put(stored('theirs'));
+    const again = mountComposer(APP, store.client);
+    await again.restored();
+    await again.type(' and mine');
+    again.unmount();
+    await settle();
+    expect(textOf(store.doc())).toBe('theirs and mine');
+  });
+
+  it('a box opened while a send is out reads the draft past its own words, which come back beside it when the send is refused', async () => {
+    const store = draftStore(APP);
+    store.put(stored('first'));
+    const sends = heldSends();
+    const box = mountComposer(APP, store.client, { onSubmit: sends.onSubmit });
+    await box.restored();
+    box.send();
+    box.unmount();
+    store.put(stored('theirs'));
+    const again = mountComposer(APP, store.client);
+    await again.restored();
+    await sends.answer(false);
+    await settle();
+    expect(textOf(again.editor().doc())).toBe('first');
+    again.unmount();
+    await settle();
+    expect(textOf(store.doc())).toBe('theirs');
+    const later = mountComposer(APP, store.client);
+    await later.restored();
+    expect(textOf(later.editor().doc())).toBe('first');
   });
 });

@@ -8,11 +8,13 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { Draft } from '@shared/ipc/schema/session';
 import { addressOf } from '@shared/machine/address';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
-import { OTHER_MACHINE } from '../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { ipcDrafts, type DraftPort } from '../composer/editor/controller';
 import { docOf, paragraph, textNode } from '../composer/editor/doc';
 import { rememberingRemoteDrafts, rememberRemoteDraft, resetRemoteDrafts } from '../composer/editor/drafts';
 import { readerRowsOf, resetReaderRows } from './reader-rows';
-import { dropRemoteDraftSaves, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, unsavedRemoteDraft } from './remote-drafts';
+import { draftStore } from '../test-support/attach';
+import { dropRemoteDraftSaves, readRemoteDraft, REMOTE_DRAFT_RETRY_MS, REMOTE_DRAFT_WORDS, unsavedRemoteDraft } from './remote-drafts';
 import { WITHHELD_ATTACHMENTS } from '@shared/sessions/draft-fit';
 import { useNotices } from '../stores/notices';
 import { useMachines } from '../stores/machines';
@@ -325,5 +327,80 @@ describe('one queue for each session’s saves', () => {
     await machine.take();
     expect(textOf(machine.kept())).toBe('one two');
     expect(unsavedRemoteDraft(REMOTE)).toBeUndefined();
+  });
+});
+
+// RW6 (docs/doperpowers/specs/2026-12-27-rw6-operations-design.md, "Two devices, one draft"): a save names the version
+// its text started from and is never put over a newer one, whichever machine keeps the draft: this Mac's own row is the
+// machine's owners', which an owner's other Mac writes over the link.
+describe.each([['another machine', true], ['this Mac', false]] as const)('a draft another device changed meanwhile, kept on %s', (_where, overLink) => {
+  const id = overLink ? REMOTE : addressOf(TEST_MACHINE, 'app-h' as AppSessionId);
+  const doc = (text: string) => docOf([paragraph(textNode(text))]);
+  const setup = () => {
+    const store = draftStore(id, { overLink });
+    const port = (): DraftPort => (overLink ? rememberingRemoteDrafts(ipcDrafts(store.client, id), id, () => true, store.client) : ipcDrafts(store.client, id));
+    const open = async () => {
+      const loaded = (await port().load()) as Draft | null;
+      port().took?.(loaded); // as the box does with the draft it takes in
+      return textOf(loaded);
+    };
+    const save = async (d: Draft | null) => {
+      void port().save(d);
+      await flush();
+    };
+    return { store, open, save, kept: () => store.doc() && textOf({ doc: store.doc()!, attachments: [], updatedAt: '' }) };
+  };
+  const said = () => useNotices.getState().notices.map((n) => n.text);
+  const reload = () => {
+    const page = Object.keys(sessionStorage).map((key) => [key, sessionStorage.getItem(key)!] as const);
+    relaunch();
+    for (const [key, value] of page) sessionStorage.setItem(key, value);
+  };
+
+  it('keeps both whole: theirs there, this window’s here, over more typing and a reload, until this one is sent', async () => {
+    const { store, open, save, kept } = setup();
+    store.put(doc('first'));
+    expect(await open()).toBe('first');
+    store.put(doc('theirs'));
+    await save(draft('first, and ours'));
+    expect(kept()).toBe('theirs');
+    expect(said()).toEqual([REMOTE_DRAFT_WORDS.changedThere]);
+    expect(await open()).toBe('first, and ours'); // the box closed and opened again
+    await save(draft('first, and more of ours'));
+    expect(kept()).toBe('theirs');
+    expect(said()).toHaveLength(1);
+    reload();
+    expect(await open()).toBe('first, and more of ours');
+    await save(null); // sent from here
+    expect(kept()).toBe('theirs');
+    reload();
+    expect(await open()).toBe('theirs');
+    await save(draft('theirs, taken up'));
+    expect(kept()).toBe('theirs, taken up');
+  });
+
+  it('a draft sent or cleared there is not brought back, though something else here read what is kept meanwhile', async () => {
+    const { store, open, save, kept } = setup();
+    store.put(doc('first'));
+    await open();
+    store.put(null);
+    await readRemoteDraft(store.client, id);
+    await save(draft('first, and ours'));
+    expect(kept()).toBeNull();
+    expect(said()).toEqual([REMOTE_DRAFT_WORDS.clearedThere]);
+    expect(await open()).toBe('first, and ours');
+    await save(null);
+    await save(draft('the next message'));
+    expect(kept()).toBe('the next message');
+  });
+
+  it('a send from here does not clear what another device wrote over the draft it sent', async () => {
+    const { store, open, save, kept } = setup();
+    store.put(doc('first'));
+    await open();
+    store.put(doc('theirs'));
+    await save(null);
+    expect(kept()).toBe('theirs');
+    expect(said()).toEqual([]); // nothing of this window's is left to say it of
   });
 });
