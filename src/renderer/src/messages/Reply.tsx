@@ -1,6 +1,6 @@
 // Under a message, wherever it is listed: what the person replied, and where they write another.
 import { useEffect, useRef } from 'react';
-import { REPLY_MAX, type ToldMessage, type ToldReply } from '@shared/messages/model';
+import type { ToldMessage, ToldReply } from '@shared/messages/model';
 import type { Draft, ReplyDesk } from './reply-desk';
 import { MESSAGE as W } from './words';
 
@@ -10,13 +10,13 @@ export function Replies({ replies, when }: { replies: readonly ToldReply[]; when
       <p className="m-0 text-ui-sm text-fg-muted">
         {state === 'unsure' ? W.replyUnsure : W.replied} · <time dateTime={at}>{when(at)}</time>
       </p>
-      <p className="m-0 break-words whitespace-pre-wrap">{text}</p>
+      {text !== '' && <p className="m-0 break-words whitespace-pre-wrap">{text}</p>}
       {state === 'held' && why !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.held(why)}</p>}
     </div>
   ));
 }
 
-export function Reply({ message: { id, session }, draft, desk }: { message: ToldMessage; draft: Draft | null; desk: ReplyDesk }) {
+export function Reply({ message: { id, session }, max, draft, desk }: { message: ToldMessage; max: number; draft: Draft | null; desk: ReplyDesk }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const pressed = useRef(false); // the box opened, or closed, by a press here: only then does the focus follow it
@@ -53,7 +53,7 @@ export function Reply({ message: { id, session }, draft, desk }: { message: Told
         placeholder={W.replyPlaceholder}
         value={text}
         rows={3}
-        maxLength={REPLY_MAX}
+        maxLength={max}
         disabled={sending}
         onChange={(event) => desk.write(id, event.target.value)}
         onKeyDown={(event) => {

@@ -8,7 +8,7 @@
 // `whole`: drawn in full; else one line that opens where it stands. Its end is a mark of its own, by which `useSeen` knows
 // that the message was read to its end.
 import { useState, type ReactNode } from 'react';
-import { takesReply, type ToldMessage } from '@shared/messages/model';
+import { REPLY_MAX, takesReply, type ToldMessage } from '@shared/messages/model';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { fullOf } from '../task-board/words';
@@ -22,28 +22,37 @@ export interface MessageProps {
   whole: boolean;
   when(at: string): string; // how it says when something was said
   replies: ReplyDesk;
-  openTitle: string; // what a press of the session's name does
-  onOpenSession(): void;
+  onOpenSession?(): void; // a press of the session's name, which is plain words without one
+  openTitle?: string; // what that press does
   beside?: ReactNode; // after the session's name: its project, where the list holds several
   note?: ReactNode; // under the name
   foot?: ReactNode; // after its words
+  sent?: ReactNode; // after the replies it lists: those of the person's that it does not list yet
   fileLink?: FileLink | null; // opens a file its words link; without one the link is its plain name
+  diagrams?: boolean; // false: a diagram's fence is drawn as its code
+  coming?: boolean; // its words are not here yet: it holds its place, has no end to be read to, and takes no reply
+  replyMax?: number; // the longest reply it takes; 0: it takes none here
   asked?: boolean; // its question stands elsewhere on the same page to be answered: its choices are not drawn twice
 }
 
-export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, fileLink = null, asked = false }: MessageProps) {
+export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, sent, fileLink = null, diagrams, coming = false, replyMax = REPLY_MAX, asked = false }: MessageProps) {
   const [opened, setOpened] = useState(false);
   const { session, kind, unread } = message;
   const draft = useDraft(replies, message.id);
-  const open = whole || opened || draft !== null;
+  const open = !coming && (whole || opened || draft !== null);
+  const name = `min-w-0 truncate rounded-sm ${whole ? 'font-medium' : 'text-fg-muted'}`;
   return (
     <li data-message={message.id} data-unread={unread ? '' : undefined} className="flex min-w-0 flex-col gap-1.5 border-b border-border py-4 last:border-b-0">
       <div className="flex min-w-0 items-baseline gap-2">
         {/* its place is kept once the message is read, so the name beside it does not move */}
         <span role={unread ? 'img' : undefined} aria-label={unread ? W.unread : undefined} aria-hidden={unread ? undefined : true} className={`size-1.5 flex-none self-center rounded-full ${unread ? 'bg-accent' : 'bg-transparent'}`} />
-        <button type="button" title={openTitle} onClick={onOpenSession} className={`min-w-0 truncate rounded-sm outline-accent hover:underline focus-visible:outline-2 ${whole ? 'font-medium' : 'text-fg-muted'}`}>
-          {session.title || W.untitled}
-        </button>
+        {onOpenSession === undefined ? (
+          <span className={name}>{session.title || W.untitled}</span>
+        ) : (
+          <button type="button" title={openTitle} onClick={onOpenSession} className={`${name} outline-accent hover:underline focus-visible:outline-2`}>
+            {session.title || W.untitled}
+          </button>
+        )}
         {kind === 'question' && <span className="transcript-badge flex-none">{W.question}</span>}
         {beside}
         {!open && message.replies !== undefined && <span className="flex-none text-ui-sm text-fg-faint">{message.replies.some(({ state }) => state !== 'unsure') ? W.replied : W.replyUnsure}</span>}
@@ -53,9 +62,11 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
       </div>
       {note !== undefined && <div className="pl-3.5 text-ui-sm text-fg-muted">{note}</div>}
       <div className="min-w-0 pl-3.5">
-        {open ? (
+        {coming ? (
+          <span role="status" aria-label={W.coming} className={`block rounded-sm bg-bg-hover ${whole ? 'h-16' : 'h-5'}`} />
+        ) : open ? (
           <>
-            <PlainMessage text={message.text} fileLink={fileLink} />
+            <PlainMessage text={message.text} fileLink={fileLink} diagrams={diagrams} />
             {!asked && message.choices.length > 0 && (
               // read here, taken where the question is answered: a plain list, with nothing of a button about it
               <ul className="m-0 mt-2 flex list-disc flex-col gap-1 pl-5 marker:text-fg-faint">
@@ -78,9 +89,10 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
         )}
         {foot}
         {open && message.replies !== undefined && <Replies replies={message.replies} when={when} />}
-        {open && takesReply(message) && <Reply message={message} draft={draft} desk={replies} />}
+        {open && sent}
+        {open && replyMax > 0 && takesReply(message) && <Reply message={message} max={replyMax} draft={draft} desk={replies} />}
       </div>
-      <span data-message-end={message.id} aria-hidden className="block h-px" />
+      {!coming && <span data-message-end={message.id} aria-hidden className="block h-px" />}
     </li>
   );
 }
