@@ -29,7 +29,7 @@ import { captionParts, finishedLines, stepsOfTurn, turnOrder, type SentOutcome }
 import { markRepaired } from './repair';
 import { turnOutcome, type OtherFailure } from './run-line';
 import { cellId, rowId, turnId as turnIdOf } from './keys';
-import type { CutEvents } from './cut'; // RW5
+import { isShort, type CutEvents } from './cut'; // RW5
 import type { AgentWaits, LiveBlock, MemoEntry, TaskEnd, TranscriptState, TranscriptUi, TurnState, TurnWork } from './reduce';
 import { reasonOf } from './outcome';
 import { isEngineOrigin, originOf, runningTurn, taskEndArrived, type ReceiptUndo } from './reduce';
@@ -83,7 +83,7 @@ const flatMemo = new WeakMap<TranscriptState['memo'], { keys: unknown[]; rows: R
 
 export function rowsOf(state: TranscriptState): Row[] {
   const edge = edgeOf(state); // RW5
-  const drawn = [...drawnTurns(state), ...(edge === null ? (state.hidden?.turns ?? []) : (state.hidden?.turns ?? []).filter((id) => !holdsUnread(state, id)))];
+  const drawn = [...drawnTurns(state), ...(edge === null ? (state.hidden?.turns ?? []) : edge.hidden)];
   const turnRows = drawn.map((id) => rowsOfTurn(state, state.turns.get(id)!));
   const keys = [state.order, state.loose, state.hidden, state.ui.version, edge?.loose ?? null, ...turnRows];
   const previous = flatMemo.get(state.memo);
@@ -97,8 +97,9 @@ export function rowsOf(state: TranscriptState): Row[] {
 // RW5: where the rows begin while some of the history is unread (cut.ts): after the last event whose content has not
 // come. `turn` is the place in the order of the turn that holds it, or that it follows, -1 before the first; `loose`, that
 // event where it stands outside any turn, after that one's rows. Null for a history held whole. A prompt that waits for
-// the running turn to end stands after it and does not hide it: it is not drawn until its own text is there.
-interface Edge { turn: number; loose: EventId | null }
+// the running turn to end stands after it and does not hide it: it is not drawn until its own text is there. `hidden`, the
+// turns of rewound branches that hold no such event.
+interface Edge { turn: number; loose: EventId | null; hidden: readonly TurnId[] }
 const waits = (turn: TurnState): boolean => turn.state === 'open' && !turn.accepted;
 const holdsUnread = (state: TranscriptState, id: TurnId): boolean => {
   const turn = state.turns.get(id);
@@ -111,11 +112,14 @@ function edgeOf(state: TranscriptState): Edge | null {
   if (known !== undefined && known.order === state.order && known.loose === state.loose && known.hidden === state.hidden && known.waiting.every((id) => waits(state.turns.get(id)!))) return known.edge;
   const { unread } = state.cut;
   const waiting: TurnId[] = [];
-  const find = (): Edge | null => {
+  const find = (): Omit<Edge, 'hidden'> | null => {
     // a rewind whose hidden branch is not all read: its row tells what the branch opened with, and shows it
     const held = (event: SessionEvent) => unread.has(event.id) || (event.kind === 'boundary.rewind' && (state.hidden?.branches.get(rowId.boundary(event.id))?.turns ?? []).some((id) => holdsUnread(state, id)));
     const after = new Map<TurnId | null, EventId>(); // the last such event placed after each turn
-    for (const event of state.loose) if (held(event)) after.set(state.placement.get(event.id) ?? null, event.id);
+    for (const event of state.loose) {
+      const place = state.placement.get(event.id);
+      if (place !== undefined && held(event)) after.set(place, event.id); // one placed nowhere draws nothing (`flatten`)
+    }
     for (let turn = state.order.length - 1; turn >= -1; turn -= 1) {
       const id = turn < 0 ? null : state.order[turn]!;
       const loose = after.get(id);
@@ -126,7 +130,8 @@ function edgeOf(state: TranscriptState): Edge | null {
     }
     return null;
   };
-  const edge = find();
+  const found = find();
+  const edge = found === null ? null : { ...found, hidden: (state.hidden?.turns ?? []).filter((id) => !holdsUnread(state, id)) };
   edges.set(state.cut, { order: state.order, loose: state.loose, hidden: state.hidden, waiting, edge });
   return edge;
 }
@@ -228,7 +233,7 @@ function flatten(state: TranscriptState, before: Map<RowId, Row>, times: Map<Row
   };
   if (edge?.loose != null) { // RW5: what was placed after it alone
     const placed = edge.turn < 0 ? null : state.order[edge.turn]!;
-    const events = looseAfter.get(placed)!;
+    const events = looseAfter.get(placed) ?? [];
     looseAfter.set(placed, events.slice(events.findIndex((event) => event.id === edge.loose) + 1));
     emitLoose(placed);
   } else if (edge === null) emitLoose(null);
@@ -1278,8 +1283,9 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     };
   }
   // RW5: a file change or a command too large to have come whole says neither its lines nor what it made
-  const partial = state?.cut != null && (cutIn(turn, state.cut) || cells.some((cell) => cell.large !== undefined && (cell.detail.kind === 'edit' || cell.detail.kind === 'shell')));
-  if (line !== null && partial) line = withoutTotals(line, cells.some((cell) => cell.detail.kind === 'edit' && cell.status === 'done'));
+  const children = state?.cut == null ? [] : childEdits(turn);
+  const partial = state?.cut != null && (cutIn(turn, state.cut) || cells.some((cell) => cell.large !== undefined && (cell.detail.kind === 'edit' || cell.detail.kind === 'shell')) || children.some(({ use, result }) => state.cut!.heads.has(use.id) || state.cut!.heads.has(result.id)));
+  if (line !== null && partial) line = withoutTotals(line, children.length > 0 || cells.some((cell) => cell.detail.kind === 'edit' && cell.status === 'done'));
   const messages = [...rows, ...allRows].filter((row) => row.kind === 'agent_message' && !unreadRows.has(row.id));
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent
   if (line !== null) rows.push(line);
@@ -1440,8 +1446,8 @@ function changedFiles(cells: Cell[], turn: TurnState): ChangedFile[] {
 
 // The completed `files` calls of the turn's child agents, each with the edit detail its cell would carry (the
 // receipt's child entries and the activity projection's, so the two name the same files).
-function childEdits(turn: TurnState): { use: Event<'tool.use'>; edit: Extract<Cell['detail'], { kind: 'edit' }> }[] {
-  const out: { use: Event<'tool.use'>; edit: Extract<Cell['detail'], { kind: 'edit' }> }[] = [];
+function childEdits(turn: TurnState): { use: Event<'tool.use'>; result: Event<'tool.result'>; edit: Extract<Cell['detail'], { kind: 'edit' }> }[] {
+  const out: ReturnType<typeof childEdits> = [];
   for (const events of turn.children.values()) {
     const uses = new Map(events.filter((e): e is Event<'tool.use'> => e.kind === 'tool.use' && tableRowOf(e.toolName).category === 'files').map((e) => [e.toolUseId, e]));
     for (const event of events) {
@@ -1450,7 +1456,7 @@ function childEdits(turn: TurnState): { use: Event<'tool.use'>; edit: Extract<Ce
       if (!use) continue;
       const input = record(use.input);
       const { hunks, added, removed, change } = editCounts(use.toolName, input, event.structured);
-      out.push({ use, edit: { kind: 'edit', filePath: str(record(event.structured).filePath, filePathOf(input)), change, hunks, added, removed } });
+      out.push({ use, result: event, edit: { kind: 'edit', filePath: str(record(event.structured).filePath, filePathOf(input)), change, hunks, added, removed } });
     }
   }
   return out;

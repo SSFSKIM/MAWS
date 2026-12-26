@@ -14,11 +14,12 @@ import { createStore } from 'zustand/vanilla';
 import { CONTENT_MAX_BYTES, type ContentPage, type EventsSnapshot, type OpeningAnswer } from '@shared/ipc/schema/session';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
+import { liveEventIdOf } from '@shared/graph/event-id';
 import type { AppSessionId, EventId, MessageUuid, ToolUseId } from '@shared/graph/ids';
-import { isLight, isUndrawn, unmarked, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
+import { isLight, isUndrawn, type LightEvent, type OpeningEvent } from '@shared/graph/light-event';
 import { ofMessage } from '@shared/graph/history-window';
 import { presentationOf } from '../model/classify';
-import { asHead, cutLength, isHead } from '../model/cut';
+import { asHead, asShort, cutLength, isHead } from '../model/cut';
 import type { HistoryPager } from './older';
 import type { OlderPages, OlderPagesState, SeekResult, WholeResult } from './types';
 
@@ -37,6 +38,7 @@ const STALE = Symbol('the launch was opened again');
 export class LaunchPages implements OlderPages {
   readonly state = createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 }));
   private launchId: string | null = null; // null: the key was not opened light, and its pages are the pager's alone
+  private lastSeq = -1; // the last row of the launch its opening told
   private unread = new Map<EventId, LightEvent>(); // whose content is on its way, or will be, in order
   private heads = new Map<EventId, LightEvent>();
   private launch: readonly OpeningEvent[] = []; // as it was opened: where a message stands in it
@@ -45,7 +47,8 @@ export class LaunchPages implements OlderPages {
   private unreadable: string | null = null; // the launch whose journal could not be read: it opens as one with no light form
   private generation = 0;
   private reads: Promise<unknown> = Promise.resolve(); // one read at a time
-  private loading = 0; // the reads out that bring rows
+  private loading = 0; // the reads asked for that bring rows
+  private brought: SessionEvent[] = []; // what the read that runs has brought, given at its end
   private failed: string | null = null;
   private readonly listeners = new Set<(events: SessionEvent[]) => void>();
 
@@ -73,12 +76,28 @@ export class LaunchPages implements OlderPages {
     const events: OpeningEvent[] = [...opening.events];
     for (const { at, cuts } of light) if (events[at] !== undefined) events[at] = { ...events[at], light: cuts };
     if (launchId === this.unreadable || events.some((event) => isLight(event) && event.seq === null)) return null;
+    this.lastSeq = answer.lastSeq;
     return { ...answer, events: this.started(launchId, events, lightThrough, arrived), complete: true };
+  }
+
+  /**
+   * The live events the opening did not tell already. One that streamed while it was made comes again here, and what the
+   * opening leaves out of a finished block, its pieces, must not follow the block's end.
+   */
+  untold(events: readonly SessionEvent[]): SessionEvent[] {
+    return events.filter((event) => event.seq === null || event.seq > this.lastSeq || this.launchId === null || liveEventIdOf(event.id)?.launchId !== this.launchId);
+  }
+
+  /** The opening's events with what was read since in their place, for whoever keeps them after a wait of its own. */
+  asRead(events: readonly SessionEvent[]): SessionEvent[] {
+    return events.map((event) => (isLight(event) ? (this.kept?.events.get(event.id) ?? (this.heads.has(event.id) ? asHead(event) : event)) : event));
   }
 
   private forget(): void {
     this.generation += 1;
     this.launchId = null;
+    this.lastSeq = -1;
+    this.brought = [];
     this.unread = new Map();
     this.heads = new Map();
     this.launch = [];
@@ -115,18 +134,23 @@ export class LaunchPages implements OlderPages {
 
   loadOlder(): void {
     if (this.unread.size === 0) return this.pager.loadOlder();
-    if (!this.state.getState().loadingOlder) void this.bring(() => this.newest([...this.unread.values()]));
+    if (this.loading === 0) void this.bring(() => this.newest([...this.unread.values()]));
   }
 
-  /** What of `ids` is not whole, ahead of the reader: the newest step of it, a head that fits in it too. Its failure is not said: nobody asked, and the reader's own step asks again. */
+  /**
+   * What of `ids` is not whole, ahead of the reader: the newest of it that one step has room for, in one read, and the
+   * heads that fit in what it leaves. What is too large for that waits until it is asked for. Its failure is not said:
+   * nobody asked, and the reader's own step asks again.
+   */
   ahead(ids: ReadonlySet<EventId>): void {
-    const of = (events: ReadonlyMap<EventId, LightEvent>) => [...events.values()].filter((event) => ids.has(event.id));
     void this.bring(async () => {
-      const unread = of(this.unread);
-      await this.newest(unread);
-      let room = this.step - unread.reduce((sum, event) => sum + cutLength(event), 0);
-      for (const head of of(this.heads).reverse()) {
-        if ((room -= cutLength(head)) < 0) return;
+      const unread = [...this.unread.values()].filter((event) => ids.has(event.id));
+      let room = this.step * 0.8; // of a guess at their size; the read's own bound is the step
+      const fits = unread.slice(unread.findLastIndex((event) => (room -= bytesOf(event)) < 0) + 1);
+      if (fits.length > 0) this.take((await this.page(fits[0]!.seq! - 1, fits.at(-1)!.seq!, this.step)).events);
+      if (fits.length < unread.length) return;
+      for (const head of [...this.heads.values()].filter((event) => ids.has(event.id)).reverse()) {
+        if ((room -= bytesOf(head)) < 0) return;
         await this.alone(head);
       }
     }, false);
@@ -143,7 +167,7 @@ export class LaunchPages implements OlderPages {
         if (head !== undefined) await this.alone(head);
       }
     };
-    const outcome = rows ? await this.bring(read) : await this.next(read, false);
+    const outcome = rows ? await this.bring(read) : await this.next(read);
     if (outcome !== 'read') return outcome;
     return [...wanted].some((id) => this.heads.has(id)) ? 'too_large' : 'whole';
   }
@@ -172,31 +196,38 @@ export class LaunchPages implements OlderPages {
 
   // ---- Reading
 
-  /** Runs a read that brings rows, saying so while it runs, and how it failed. */
-  private async bring(read: () => Promise<void>, asked = true): Promise<'read' | 'failed' | 'stopped'> {
-    const generation = this.generation;
+  /** Runs a read that brings rows, saying so from now until its end, and how it failed where somebody `asked`. */
+  private bring(read: () => Promise<void>, asked = true): Promise<'read' | 'failed' | 'stopped'> {
     this.loading += 1;
     this.failed = null;
     this.tell();
-    const outcome = await this.next(read, asked);
-    if (generation !== this.generation) return 'stopped';
-    this.loading -= 1;
-    this.tell(); // after the content: who reads that it came finds its rows in the store
-    return outcome;
+    return this.next(read, { asked });
   }
 
-  private next(read: () => Promise<void>, asked = true): Promise<'read' | 'failed' | 'stopped'> {
+  // What a read brought is given at its end, and in the same step it is said to be over, though another waits: the list
+  // keeps the reader's place through rows that come with the word that they came (lane-a/view/keep-place.ts).
+  private next(read: () => Promise<void>, rows: { asked: boolean } | null = null): Promise<'read' | 'failed' | 'stopped'> {
     const generation = this.generation;
     const run = this.reads.then(async () => {
       if (generation !== this.generation) return 'stopped' as const;
+      if (rows !== null) this.tell();
+      let outcome: 'read' | 'failed' | 'stopped' = 'read';
+      let failed: string | null = null;
       try {
         await read();
-        return 'read' as const;
       } catch (error) {
-        if (error === STALE) return 'stopped' as const;
-        if (asked && this.loading > 0) this.failed = error instanceof Error ? error.message : String(error);
-        return 'failed' as const;
+        outcome = error === STALE ? 'stopped' : 'failed';
+        if (error !== STALE && rows?.asked === true) failed = error instanceof Error ? error.message : String(error);
       }
+      if (generation !== this.generation) return 'stopped' as const;
+      const brought = this.brought.splice(0);
+      if (brought.length > 0) for (const listener of [...this.listeners]) listener(brought);
+      if (rows !== null) {
+        this.loading -= 1;
+        this.failed = failed;
+        this.tell(true);
+      }
+      return outcome;
     });
     this.reads = run;
     return run;
@@ -231,7 +262,7 @@ export class LaunchPages implements OlderPages {
   private async alone(event: LightEvent): Promise<void> {
     const page = await this.page(event.seq! - 1, event.seq!, CONTENT_MAX_BYTES);
     this.take(page.events);
-    if (this.unread.has(event.id)) this.replace([ended(event)]);
+    if (this.unread.has(event.id)) this.replace([asShort(event)]);
   }
 
   private async page(after: number, through: number, maxBytes: number): Promise<ContentPage> {
@@ -260,7 +291,7 @@ export class LaunchPages implements OlderPages {
       this.kept?.events.set(event.id, event);
     }
     this.pager.replaced(events);
-    for (const listener of [...this.listeners]) listener(events);
+    this.brought.push(...events);
   }
 
   // ---- Heads
@@ -276,26 +307,19 @@ export class LaunchPages implements OlderPages {
     return asHead(event);
   }
 
-  private tell(): void {
+  private tell(over = false): void {
     const older = this.pager.state.getState();
     const next: OlderPagesState = this.launchId === null ? older : {
-      ...older, more: older.more || this.unread.size > 0, loadingOlder: older.loadingOlder || this.loading > 0, olderFailed: this.failed ?? older.olderFailed, ...(this.unread.size > 0 && { unread: true as const }),
+      ...older, more: older.more || this.unread.size > 0, loadingOlder: older.loadingOlder || (!over && this.loading > 0), olderFailed: this.failed ?? older.olderFailed, ...(this.unread.size > 0 && { unread: true as const }),
     };
     this.state.setState(next, true);
   }
 }
 
-// An event too large for any read, as far as it came: its text says where it was cut, and it is waited for no more.
-function ended(event: LightEvent): SessionEvent {
-  const whole = structuredClone(unmarked(event));
-  for (const [at, length] of event.light) {
-    const path = at.split('.');
-    const key = path.pop()!;
-    const holder = path.reduce<unknown>((value, part) => (value as Record<string, unknown> | undefined)?.[part], whole) as Record<string, unknown> | undefined;
-    const text = holder?.[key];
-    if (typeof text === 'string') holder![key] = `${text}\n\n… ${(length - text.length).toLocaleString('en-US')} more characters, too large to show`;
-  }
-  return whole;
+// About how many bytes the content of a light event is: what is held of it says how its characters weigh.
+function bytesOf(event: LightEvent): number {
+  const held = JSON.stringify(event);
+  return cutLength(event) * (new TextEncoder().encode(held).length / held.length);
 }
 
 /** The pages of a session of this Mac, whose engine host has its launch. */

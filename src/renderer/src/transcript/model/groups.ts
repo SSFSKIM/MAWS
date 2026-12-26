@@ -202,7 +202,7 @@ export const runKey = (first: CellId, turnId: TurnId | null): RowId => `${rowId.
 export const runOfOneId = (row: RowOf<'cell'>): RowId => runKey(row.id, row.turnId);
 // The disclosure key of a row that has one: a run's, or a call alone in its run's; null for any other row
 export const disclosureKeyOf = (row: Row): RowId | null =>
-  row.kind === 'group' ? runKey(row.cells.find((cell) => cell.toolName !== 'thinking')?.id ?? row.cells[0].id, row.turnId) : row.kind === 'cell' && aloneInRun(row) ? runOfOneId(row) : null;
+  row.kind === 'group' && row.partial === true ? (`${row.id}@${row.turnId ?? ''}` as RowId) /* RW5: its first call is not read yet; its id names it */ : row.kind === 'group' ? runKey(row.cells.find((cell) => cell.toolName !== 'thinking')?.id ?? row.cells[0].id, row.turnId) : row.kind === 'cell' && aloneInRun(row) ? runOfOneId(row) : null;
 // A run of one as a run's row: its call read where its own line is drawn, in its run opened (the tests' view of a call)
 export function runOfOne(row: RowOf<'cell'>): RowOf<'group'> {
   return runRow(row.id, row.turnId, [row], false, row.runExpanded === true);

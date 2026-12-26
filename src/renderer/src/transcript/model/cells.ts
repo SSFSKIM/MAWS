@@ -582,6 +582,7 @@ export function headCell(cell: Cell, rec: ToolRecord, heads: ReadonlySet<EventId
     detail: detail.kind === 'edit' ? { ...detail, hunks: [], added: 0, removed: 0 } : detail.kind === 'image' ? { ...detail, images: [] } : detail,
   };
   delete large.outcome;
+  delete large.error; // read from its text, whose end can say another thing; that the engine called it a failure stands
   delete large.blocked; // a grant names the whole call
   return large;
 }
