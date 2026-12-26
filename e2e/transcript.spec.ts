@@ -1990,7 +1990,14 @@ test('a long session opens at its latest work: what is above says it is loading,
       await toggle.click();
       await expect(large).toHaveAttribute('data-state', 'loading');
       await expect(large).toContainText('The beginning of 1.5 MB');
-      const heightOf = () => cell.evaluate((el) => el.getBoundingClientRect().height);
+      const heightOf = async () => { // once it stands: a detail opens over a few frames
+        let [last, now] = [-1, await cell.evaluate((el) => el.getBoundingClientRect().height)];
+        while (last !== now) {
+          await page.waitForTimeout(250);
+          [last, now] = [now, await cell.evaluate((el) => el.getBoundingClientRect().height)];
+        }
+        return now;
+      };
       const loadingHeight = await heightOf();
       await content('fail');
       await expect(large).toContainText('Couldn’t load the full result');
