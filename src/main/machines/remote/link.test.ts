@@ -233,8 +233,8 @@ type HarnessOptions = {
   directTarget?: RemoteLinkDeps['directTarget'];
   /** The fake reach's window opened (by another link, say) before the link is created. */
   openBeforeCreation?: boolean;
-  /** RW4: a direct address that takes a connection and ends it. */
-  bad?: string;
+  /** RW4: direct addresses that take a connection and end it. */
+  bad?: string[];
   /** RW4: the reach honours the links' own openings, and these targets' paths answer from the start. */
   races?: string[];
 };
@@ -327,7 +327,7 @@ async function harness(options: HarnessOptions = {}) {
         signal?.addEventListener('abort', () => later.reject(signal.reason), { once: true });
         await later.promise;
       }
-      if (!net.direct || url === options.bad) throw new Error(net.directError);
+      if (!net.direct || options.bad?.includes(url)) throw new Error(net.directError);
       return duplex('direct');
     },
     openRelay: async (_url, _headers, signal): Promise<RelaySocket> => {
@@ -1981,12 +1981,12 @@ describe('every connection races its routes', () => {
     expect(h.directDials()).toHaveLength(dials + 1);
   });
 
-  it('a cached address that takes connections and ends them holds up no other of the machine’s', async () => {
-    const [bad, good] = ['ws://100.64.1.1:47830', 'ws://100.64.1.2:47830'];
-    const h = await harness({ races: ['100.64.1.'], cached: [bad], addresses: [bad, good], bad, hub: false, timing: still });
-    await after(300);
+  it('cached addresses that take connections and end them hold up no other of the machine’s', async () => {
+    const [good, ...bad] = ['ws://100.64.1.3:47830', 'ws://100.64.1.1:47830', 'ws://100.64.1.2:47830'];
+    const h = await harness({ races: ['100.64.1.'], cached: bad, addresses: [...bad, good], bad, hub: false, timing: still });
+    await after(600);
     expect(h.link.carrier()).toBe('direct');
-    expect(h.dialled).toEqual([bad, good]);
+    expect(h.dialled).toEqual([...bad, good]);
   });
 
   it('a direct route that first answers past the floor with no handshake left is taken once the next has come', async () => {

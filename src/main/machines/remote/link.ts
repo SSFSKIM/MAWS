@@ -290,8 +290,8 @@ type Lane = {
   backoff: ReturnType<typeof setTimeout> | null;
   /** Row 2: a target that answered during the backoff. */
   kept: LaneTarget | null;
-  /** RW4: the last target attempted: a path can answer TCP and nothing above it, so another that answers goes before it. */
-  failed: LaneTarget | null;
+  /** RW4: the addresses attempted, until each was: a path can answer TCP and nothing above it, so an untried one goes first. */
+  readonly tried: Set<string>;
   /** RW4: the backoff is the direct lane's wait for the listener's next token. */
   tokenless: boolean;
 };
@@ -1203,7 +1203,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   // ---- The window: its opening, the lanes and the floor (P5 O15 M2b §F) ----------------------------------------------
 
-  const newLane = (laneName: Carrier): Lane => ({ name: laneName, running: false, spent: false, count: 0, targets: [], attempt: null, wait: null, backoff: null, kept: null, failed: null, tokenless: false });
+  const newLane = (laneName: Carrier): Lane => ({ name: laneName, running: false, spent: false, count: 0, targets: [], attempt: null, wait: null, backoff: null, kept: null, tried: new Set(), tokenless: false });
   const lanes: Record<Carrier, Lane> = { direct: newLane('direct'), relay: newLane('relay') };
   const bothLanes = () => [lanes.direct, lanes.relay];
   let phase: Phase = 'today';
@@ -1301,7 +1301,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       l.spent = false;
       if (!flapping) l.count = l.attempt === null ? 0 : 1; // an attempt in flight across the entry (row 12's other lane's) is its first
       l.targets = [];
-      l.failed = null;
+      l.tried.clear();
     }
     if (current !== null) return;
     armFloor(); // first, so a floor that row 4 brings at once counts from here
@@ -1388,8 +1388,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   /** A target's answer: true at its first connect, false when the window closed (a cancelled wait is no one's). */
   function onAnswer(l: Lane, wait: AbortController, target: LaneTarget, ok: boolean): void {
     if (l.wait !== wait) return;
-    if (ok && phase === 'lanes' && l.backoff !== null && target === l.failed && l.targets.length > 1) {
-      // the one that just failed: until the delay is over another's answer goes before it
+    if (ok && phase === 'lanes' && l.backoff !== null && l.tried.has(target.dial) && l.targets.some((t) => !l.tried.has(t.dial))) {
+      // tried already: until the delay is over an untried one's answer goes before it
       hadAnswer[l.name] = true;
       l.kept = target;
       return;
@@ -1442,7 +1442,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     }
     l.count += 1;
     l.attempt = attempt;
-    l.failed = target;
+    if (l.tried.has(target.dial)) l.tried.clear();
+    l.tried.add(target.dial);
     l.kept = null;
     void laneConnect(l.name, target, attempt).then(
       (result) => laneDone(l, attempt, result),

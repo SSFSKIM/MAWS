@@ -502,9 +502,9 @@ export class ActTable {
       this.#after(entry, this.#deps.timing.DONE_QUERY_MS, () => this.#query(entry));
       return;
     }
+    this.#left(entry);
     if (entry.ambiguous) return this.#query(entry);
     entry.outstanding = false;
-    this.#left(entry);
     if (refusal === 'step-up' && entry.mode === 'if-asked' && !entry.signed) return void this.#sign(entry);
     this.#settle(entry, { state: 'refused', reason: refusal });
   }
@@ -514,6 +514,7 @@ export class ActTable {
     if (terminal !== null && !(terminal.state === 'refused' && entry.ambiguous)) return this.#settle(entry, terminal);
     // in-progress, unknown, or a refusal of an act that may have run: the ledger says.
     this.#clearTimers(entry);
+    this.#left(entry);
     this.#query(entry);
   }
 
