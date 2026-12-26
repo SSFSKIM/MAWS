@@ -268,7 +268,7 @@ describe("composer DOM under C5's dispatcher", () => {
     act(() => editorOf().focus());
     await key(editorOf(), { key: 'Escape' });
     expect(invoked('session.interrupt')).toEqual([]); // idle: not the composer's
-    busy(A);
+    act(() => busy(A)); // drawn: a Stop is bound to the turn on screen (RW6)
     await key(editorOf(), { key: 'Escape' });
     await waitFor(() => expect(invoked('session.interrupt')).toEqual([{ appSessionId: A_ID, cancelEngineQueued: false, holdEngineQueued: true, presented: shown(A) }])); // nothing waits: the square's stop
     const uncertain: QueueEntry = { queueId: 'q-0', appSessionId: A_ID, content: 'maybe sent', createdAt: '2026-09-29T10:00:00.000Z', state: 'queued', messageUuid: null, submittedAt: null, uncertain: true, steer: false };
@@ -345,7 +345,7 @@ describe("composer DOM under C5's dispatcher", () => {
       await key(editorOf(), { key: 'Escape' });
       expect(useWidgetDialog.getState().open).toBeNull(); // the draft is not empty
       act(() => editorOf().editor.commands.clearContent());
-      busy(A);
+      act(() => busy(A));
       await key(editorOf(), { key: 'Escape' });
       await key(editorOf(), { key: 'Escape' });
       expect(useWidgetDialog.getState().open).toBeNull(); // a turn running: Esc interrupts (W1)
