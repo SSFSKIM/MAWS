@@ -166,6 +166,7 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'messages.overview': NO_RULE,
   'messages.list': NO_RULE,
   'messages.read': NO_RULE,
+  'messages.reply': NO_RULE,
   'triage.list': NO_RULE,
   'triage.act': NO_RULE,
   'triage.undo': NO_RULE,

@@ -7,6 +7,7 @@
 // not arrive go again before the overview is next read.
 import type { MessageFile, MessagesOverview, MessagesPage, MessagesProject, MessagesRead, ToldMessage } from '@shared/messages/model';
 import { READ_MAX } from '@shared/messages/model';
+import { createReplyDesk, withReply, type ReplyDesk } from '../../../../src/renderer/src/messages/reply-desk';
 import type { MessagesAnswer, MessagesApi } from '../api';
 
 export const MESSAGES_EVERY_MS = 5_000;
@@ -29,6 +30,7 @@ export interface MessagesState {
 }
 
 export interface MessagesStore {
+  replies: ReplyDesk; // the replies being written, kept whatever is on screen
   state(): MessagesState;
   subscribe(listener: () => void): () => void;
   opened(): void; // the connection is open: a first one, or back from a loss
@@ -72,6 +74,12 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
   const marked = new Set<string>(); // read in this tab, whatever an answer on its way says
   let owed: { project: string; ids: Set<string> } | null = null;
   let marking: ReturnType<typeof setTimeout> | null = null;
+  const replies = createReplyDesk(api.reply, (id, reply) => {
+    marked.add(id);
+    const { shown } = state;
+    if (shown?.messages == null) return;
+    set({ shown: { ...shown, messages: shown.messages.map((message) => (message.id === id ? withReply(message, reply) : message)) } });
+  });
   let failed: MessagesRead[] = []; // marks that did not arrive: sent again, one after another, at each read of the overview
 
   const set = (next: Partial<MessagesState>) => {
@@ -122,6 +130,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
     stamp = project.stamp;
     const { shown } = state;
     const page = asRead(answer.read);
+    replies.arrived(page.messages);
     const messages = merged(shown.messages ?? [], page, filter);
     // the older ones on screen keep the word of the page that read them, unless they were let go
     const more = shown.messages === null || shown.messages.length === 0 || messages.length === page.messages.length ? page.more : shown.more;
@@ -168,6 +177,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => void (visible() ? read() : flush()));
 
   return {
+    replies,
     state: () => state,
     subscribe(listener) {
       listeners.add(listener);
@@ -190,6 +200,7 @@ export function createMessagesStore({ api, visible = () => document.visibilitySt
       owed = null;
       failed = [];
       marked.clear();
+      replies.clear();
       set(EMPTY);
       void read();
     },

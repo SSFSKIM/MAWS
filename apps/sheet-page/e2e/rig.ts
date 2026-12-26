@@ -111,7 +111,7 @@ export interface BoardOptions {
   targets?: Record<string, Record<string, unknown>>;
 }
 
-export async function startMawsd(options: { records?: string[]; sessions?: SeededSession[]; barrier?: boolean; env?: Record<string, string>; board?: BoardOptions; ingress?: true } = {}): Promise<Mawsd> {
+export async function startMawsd(options: { records?: string[]; sessions?: SeededSession[]; barrier?: boolean; env?: Record<string, string>; board?: BoardOptions; sminos?: string; ingress?: true } = {}): Promise<Mawsd> {
   if (!existsSync(MAWSD)) throw new Error(`${MAWSD} is not built (pnpm -w run build:main-preload)`);
   if (!existsSync(join(ROOT, 'out/sheet-page/index.html'))) throw new Error('out/sheet-page is not built (vite build)');
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'sheet-rig-'))); // the index keeps a project's real directory
@@ -129,7 +129,7 @@ export async function startMawsd(options: { records?: string[]; sessions?: Seede
     MAWS_SHEET_PAGE: '1',
     MAWS_E2E: '1', // under which sminosHome refuses the real home, and the door's locator reads MAWS_SMINOS_CLI alone
     MAWS_ENGINE_REPLAY: '1', // no engine runs
-    MAWS_SMINOS_CLI: options.board ? FAKE_SMINOS_BOARD : FAKE_SMINOS, // C3's stand-in door (§E), or the board's in front of it: no test reaches an installed sminos
+    MAWS_SMINOS_CLI: options.sminos ?? (options.board ? FAKE_SMINOS_BOARD : FAKE_SMINOS), // C3's stand-in door (§E), or the board's in front of it, or a test's own: no test reaches an installed sminos
     ...(options.barrier && { FAKE_SMINOS_BARRIER: join(scratch, 'barrier') }), // a put waits until the file exists
     ...(options.ingress && { SHEET_RIG_INGRESS: join(scratch, 'ingress.jsonl') }),
     ...(options.board && {

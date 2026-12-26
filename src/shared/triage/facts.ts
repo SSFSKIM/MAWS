@@ -15,6 +15,9 @@ const MomentSchema = z.strictObject({ uuid: MessageUuidSchema, at: z.string() })
 export const PersonFactsSchema = z.strictObject({
   v: z.number().int(),
   promptAt: z.string().nullable(), // the person's newest prompt, a steer or a queued one included
+  // Present only where sminos delivered that prompt: its message's id. A reply sent from a list of messages is told by it,
+  // which read nothing else the session had said (src/services/messages/service.ts).
+  promptSent: z.string().min(1).optional(),
   presentAt: z.string().nullable(), // the newest local command typed at its terminal since (`/model`, `/exit`): they were there, and asked nothing
   addressed: MomentSchema.nullable(), // the newest message to the person since that prompt, or the answer that ended a turn of theirs
   // Every such word since that prompt, oldest first, `addressed` the last of them; absent when there is none. A message goes

@@ -17,6 +17,7 @@ import { basename } from 'node:path';
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import { sheetDeliveriesOf } from '@shared/engine/arrival-schema';
 import { isPullTell } from '@shared/engine/pull-tell';
+import { deliveredMessageIds } from '@shared/engine/sminos-delivery';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
 import { marksOf } from '@shared/owner/marks';
@@ -30,7 +31,7 @@ type FileHandle = Awaited<ReturnType<typeof open>>;
 type Moment = { uuid: MessageUuid; at: string };
 type Word = { id: string; at: string; told: boolean }; // `told`: a message, which addresses the person where a program prompted too
 interface Standing {
-  promptAt: string | null; promptUuid: string | null; addressed: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
+  promptAt: string | null; promptUuid: string | null; promptSent: string | null; addressed: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
   turn: 'person' | 'other' | 'unseen'; answer: Moment | null; stopped: boolean; unseenEnd: string | null; calls: ReadonlySet<string>;
 }
 
@@ -55,6 +56,7 @@ export class FactFold {
   private readonly ctx: BackfillContext;
   private promptAt: string | null = null;
   private promptUuid: string | null = null;
+  private promptSent: string | null = null; // the sminos message that prompt was
   private presentAt: string | null = null;
   private addressed: Moment | null = null;
   private told: Moment | null = null; // of what addressed them, the newest message: all there is where a program prompted
@@ -130,6 +132,7 @@ export class FactFold {
       v: PERSON_FACTS_VERSION, promptAt: this.promptAt, presentAt: this.presentAt, error: this.failure ?? this.error,
       addressed: script ? this.told : this.stopped && answer !== null ? answer : this.addressed,
       unsure: this.promptAt !== null ? null : (unseenEnd ?? before), script,
+      ...(this.promptSent !== null && { promptSent: this.promptSent }),
       ...(words.length > 0 && { words: words.map(({ id, at }) => ({ id, at })) }),
       ...(answer !== null && !this.stopped && { answer }),
       ...(before !== null && { cut: true as const }),
@@ -139,11 +142,11 @@ export class FactFold {
   private event(event: SessionEvent, record: TranscriptRecord): void {
     switch (event.kind) {
       case 'turn.started':
-        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, addressed: this.addressed, told: this.told, words: this.words, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
+        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, promptSent: this.promptSent, addressed: this.addressed, told: this.told, words: this.words, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
         this.calls = new Set();
         this.answerStands();
         this.failureStands();
-        if (startedByPerson(event, record)) this.prompted(event.at, event.userMessageUuid);
+        if (startedByPerson(event, record)) this.prompted(event.at, event.userMessageUuid, record);
         else this.turn = this.oriented ? 'other' : 'unseen';
         return;
       case 'user.message':
@@ -153,7 +156,7 @@ export class FactFold {
           this.calls = new Set();
         } else if ((event.origin === 'human' && !event.isSynthetic && !toldByMaws(record)) || event.arrival?.some((entry) => answersPerson(entry))) {
           // a prompt, or a steer, whose answer is the end of the turn it joined
-          this.prompted(event.at, event.messageUuid);
+          this.prompted(event.at, event.messageUuid, record);
         }
         return;
       case 'turn.ended':
@@ -205,13 +208,14 @@ export class FactFold {
   }
 
   // What was said to them before their prompt is settled by it, as a failure is, and it tells more than a command did.
-  private prompted(at: string, uuid: string | null): void {
+  private prompted(at: string, uuid: string | null, record: TranscriptRecord): void {
     if (!this.oriented) {
       this.turn = 'unseen';
       return;
     }
     this.promptAt = at;
     this.promptUuid = uuid;
+    this.promptSent = deliveredMessageIds(record).at(-1) ?? null;
     this.presentAt = null;
     this.addressed = this.told = this.error = this.failure = null;
     this.words = [];

@@ -39,11 +39,25 @@ The app decides unread from one mark a session, the person's last look, against 
 
 Decided after one adversarial read (2026-12-24), which broke the first form of this. That one moved the look to the newest message once the page's were all read, and held a message read when the app's facts showed nothing newer. It lost messages while the facts were behind the journal (seen live, with the app closed), buried a plain answer that a later message followed (68 of them in three days of the owner's sessions), and dropped messages at three days old in sessions still at work.
 
+## Replying
+
+**The owner's words** (2026-12-26): "for message page -- can we make 'reply' feature so that when I read message and have something for them I can send reply from the message page?" The app's Inbox has the same Reply, since both draw a message with one component; the owner was told so.
+
+- **Where.** Reply stands under each message drawn whole, and under a question once it is answered. A question that still waits is answered as a question and nowhere else: words sent beside it would leave it open.
+- **What the session gets** is the person's own words, by the guarded send the Peers tool wakes a thread with (`src/services/peers/send.ts`), so one road serves a session that runs, one that is stopped (sminos wakes it), and one MAWS released (sminos holds the words and MAWS starts it). Above them stand two lines that say which message is answered: its time and its first words. A session sends many, and may have compacted since.
+- **One press is one message.** The page gives each press a key, and the service keeps the reply under it before anything is sent. The same key again is answered with what became of the first. Where no answer came the box says so and keeps the words, and pressing Send again is safe.
+- **What is claimed.** "You replied" once sminos has it. Held, with sminos's reason, until the session runs again. "This may not have arrived" where the send's end is not known. Where nothing was sent the box stays, with the words and why.
+- **A reply reads the message it answers and no other** [binding]. It reaches the transcript as the person's newest prompt, and a prompt reads all that was said before it, since who types in a session has it in front of them. Who answers one message in a list does not. So the facts name the sminos message the newest prompt was (`PersonFacts.promptSent`), the service keeps with each reply when the person had spoken to the session before it, and where the newest prompt is such a reply that earlier time stands in the unread rule (`spokeAt`). In the app's sidebar the session goes back to Working, as after any word to it.
+
+Weighed and lost: the hosted store's reply door (`sminos words act`), which takes only a press a device signed; the app's `session.send`, which reaches the sessions MAWS runs alone; and leaving out the quote, which is a guess at what "yes, do it" answers.
+
+Not in it: images, a reply to a session of another Mac (the page lists none), and a draft kept across a reload of the page.
+
 ## The parts
 
 - `src/shared/messages/model.ts`: the shapes the page is answered, and the unread rule as one pure function.
-- `src/services/messages/service.ts`: `overview()`, `project(id, {unread, before})`, `read(project, …)` and `open(session)` over the index (counted again only when the journal or the index moved), on the spine's root as `messages`, in process as `taskBoard` is.
-- `src/mawsd/sheet-page/`: `messages-access.ts` and `messages-routes.ts`; five routes that meet the page's three checks in their order: `/messages` and under it (the shell), `GET /api/messages`, `GET /api/messages/project/<id>`, `POST /api/messages/read`, `POST /api/messages/open`. The reads refuse another's Origin, the writes require the page's, all four data routes require the credential, and each write asks again that the browser is paired once its body has come. Answers are JSON alone, so the fourth rule holds with nothing added.
+- `src/services/messages/service.ts`: `overview()`, `project(id, {unread, before})`, `read(project, …)`, `reply(…)` and `open(session)` over the index (counted again only when the journal or the index moved), on the spine's root as `messages`, in process as `taskBoard` is.
+- `src/mawsd/sheet-page/`: `messages-access.ts` and `messages-routes.ts`; routes that meet the page's three checks in their order: `/messages` and under it (the shell), `GET /api/messages`, `GET /api/messages/project/<id>`, `POST /api/messages/read`, `POST /api/messages/reply`, `POST /api/messages/open`. The reads refuse another's Origin, the writes require the page's, all the data routes require the credential, and each write asks again that the browser is paired once its body has come. Answers are JSON alone, so the fourth rule holds with nothing added.
 - `apps/sheet-page/src/messages/`: the store and the view.
 - `attention.showAsked`, one event of the spine to this machine's own app, which brings its window forward and shows the session by the road a pressed notification takes.
 
@@ -51,7 +65,7 @@ Decided after one adversarial read (2026-12-24), which broke the first form of t
 
 ## What it does not do
 
-No reply from the page (the owner opens the session, or answers a question on its sheet), no push or sound, no search, no other Mac's sessions.
+No push or sound, no search, no other Mac's sessions.
 
 ## Acceptance
 
@@ -60,3 +74,4 @@ No reply from the page (the owner opens the session, or answers a question on it
 3. Showing a session in the app clears its messages on the page within five seconds.
 4. Of three unread messages of one session, reading the newest alone leaves the other two unread on both surfaces, across a restart of `mawsd`; a plain answer the page never showed stays unread in the app whatever was read here.
 5. A request to any of the data routes with no credential, another Host or another Origin is refused. A message holding `<script>`, an `<img>` and a `javascript:` link draws text.
+6. A reply sent from the page is in the session's conversation as the person's words, under the message it answers, and stays under that message on the page across a reload. The session's other unread messages stay unread on both surfaces once the transcript holds the reply. A reply that is refused leaves the words in the box.

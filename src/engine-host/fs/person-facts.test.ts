@@ -143,6 +143,15 @@ describe('who a turn addresses', () => {
     expect(await read([peer('Go'), calls('Bash', { command: 'make' }, 't1'), result('t1'), taken, answer, ended()])).toMatchObject({ promptAt: taken.timestamp, addressed: { at: answer.timestamp } });
   });
 
+  it('names the sminos message its newest prompt was, by either way one comes in, and none for one typed after it', async () => {
+    const words = (id: string) => `[sminos message from human id=${id}]\nGo on`;
+    const submitted = user(words('aa11'), { origin: { kind: 'plugin', name: 'sminos', asUser: true } });
+    const woken = user(words('bb22'), { origin: { kind: 'human' }, promptSource: 'queued', queueSkipSlashCommands: true });
+    expect(await read([typed('Fix it'), said('Done.'), submitted, said('Going on.')])).toMatchObject({ promptAt: submitted.timestamp, promptSent: 'aa11' });
+    expect(await read([typed('Fix it'), said('Done.'), woken, said('Going on.')])).toMatchObject({ promptAt: woken.timestamp, promptSent: 'bb22' });
+    expect((await read([submitted, said('Going on.'), typed('And stop'), said('Stopped.')])).promptSent).toBeUndefined();
+  });
+
   it('takes a plugin’s row nobody claims for no prompt of the person’s', async () => {
     const prompt = typed('Start');
     const facts = await read([prompt, said('Started.'), user('Rebuilt the index.', { origin: { kind: 'plugin', name: 'indexer' } }), said('Noted.')]);

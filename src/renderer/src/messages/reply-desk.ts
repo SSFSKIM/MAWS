@@ -1,0 +1,87 @@
+// The replies the person is writing, by message (docs/doperpowers/specs/2026-12-24-messages-page-design.md, "Replying"):
+// kept beside the lists and not in them, since a list is drawn anew at each choice of project or filter. What a list sends
+// by is handed in, so the Messages page and the app's Inbox hold their own.
+//
+// One press is one message, whatever is lost on the way: its key stays with the same words until an answer comes, and the
+// service sends one key once. A reply no answer came for is also known by its key once a list shows it.
+import { useCallback, useSyncExternalStore } from 'react';
+import type { MessageReplied, MessageReply, ToldMessage, ToldReply } from '@shared/messages/model';
+
+export interface Draft {
+  readonly text: string;
+  readonly sending: boolean;
+  readonly trouble: { why: string } | 'unsure' | null; // of the last press: nothing was sent, or it is not known
+}
+interface Kept extends Draft { readonly pressed: { key: string; text: string } | null }
+
+export interface ReplyDesk {
+  subscribe(listener: () => void): () => void;
+  draft(message: string): Draft | null;
+  begin(message: string): void;
+  write(message: string, text: string): void;
+  cancel(message: string): void;
+  send(message: string): void;
+  arrived(messages: readonly ToldMessage[]): void; // as a list read them
+  clear(): void;
+}
+
+/** The message with this reply under it, and read. */
+export const withReply = <M extends ToldMessage>(message: M, reply: ToldReply): M => ({ ...message, unread: false, replies: [...(message.replies ?? []).filter(({ key }) => key !== reply.key), reply] });
+
+// A version 4 UUID in lower case. `crypto.randomUUID` is not there on a page served without TLS under a name of its own.
+const newKey = (): string =>
+  '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (Number(c) ^ (crypto.getRandomValues(new Uint8Array(1))[0]! & (15 >> (Number(c) / 4)))).toString(16));
+
+export function createReplyDesk(post: (asked: MessageReply) => Promise<MessageReplied | 'unsure'>, sent: (message: string, reply: ToldReply) => void): ReplyDesk {
+  const listeners = new Set<() => void>();
+  let drafts: ReadonlyMap<string, Kept> = new Map();
+  let era = 0;
+  const put = (message: string, draft: Kept | null) => {
+    const next = new Map(drafts);
+    if (draft === null) next.delete(message);
+    else next.set(message, draft);
+    drafts = next;
+    for (const listener of listeners) listener();
+  };
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    draft: (message) => drafts.get(message) ?? null,
+    begin: (message) => void (!drafts.has(message) && put(message, { text: '', sending: false, trouble: null, pressed: null })),
+    write(message, text) {
+      const draft = drafts.get(message);
+      if (draft !== undefined && !draft.sending) put(message, { ...draft, text });
+    },
+    cancel: (message) => void (drafts.get(message)?.sending === false && put(message, null)),
+    send(message) {
+      const draft = drafts.get(message);
+      if (draft === undefined || draft.sending || draft.text.trim() === '') return;
+      const pressed = draft.pressed?.text === draft.text ? draft.pressed : { key: newKey(), text: draft.text };
+      const at = era;
+      put(message, { ...draft, sending: true, trouble: null, pressed });
+      void post({ message, ...pressed }).catch((): 'unsure' => 'unsure').then((answer) => {
+        const now = drafts.get(message);
+        if (at !== era || now?.pressed?.key !== pressed.key) return; // a list showed it already
+        if (answer === 'unsure') return put(message, { ...now, sending: false, trouble: 'unsure' });
+        if (!answer.ok) return put(message, { ...now, sending: false, trouble: { why: answer.why }, pressed: null });
+        put(message, null);
+        sent(message, answer.reply);
+      });
+    },
+    arrived(messages) {
+      for (const { id, replies } of messages) {
+        const key = drafts.get(id)?.pressed?.key;
+        if (key !== undefined && replies?.some((reply) => reply.key === key && reply.state !== 'sending')) put(id, null);
+      }
+    },
+    clear() {
+      era += 1;
+      drafts = new Map();
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+export const useDraft = (desk: ReplyDesk, message: string): Draft | null => useSyncExternalStore(desk.subscribe, useCallback(() => desk.draft(message), [desk, message]));

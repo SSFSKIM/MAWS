@@ -10,7 +10,8 @@
 // from this store and not from the list, so a list left at once loses none; those that did not arrive go again.
 import { create, createStore, type StoreApi } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
-import { READ_MAX, type FiledMessage, type InboxOverview, type InboxPlace, type MessagesList, type MessagesMark } from '@shared/messages/model';
+import { READ_MAX, type ToldReply, type FiledMessage, type InboxOverview, type InboxPlace, type MessagesList, type MessagesMark } from '@shared/messages/model';
+import { createReplyDesk, withReply } from '../messages/reply-desk';
 import { sameValue } from '../stores/same';
 import { useShownHolds } from '../triage/shown';
 
@@ -47,8 +48,21 @@ interface Controller {
   owe(ids: readonly string[]): void;
 }
 let controller: Controller | null = null;
-const lists = new Set<{ ids: Ids; refresh(): void; readThrough(through: ReadonlyMap<string, number>): void }>();
+interface Listed { ids: Ids; refresh(): void; readThrough(through: ReadonlyMap<string, number>): void; replied(id: string, reply: ToldReply): void }
+const lists = new Set<Listed>();
 const marked = new Set<string>(); // read in this window, whatever an answer on its way says
+
+/** The replies being written, by message, for as long as the window follows the service. */
+export const inboxReplies = createReplyDesk(
+  async (asked) => {
+    const result = await controller?.client.invoke('messages.reply', asked).catch(() => null);
+    return result?.ok === true ? result.value : 'unsure';
+  },
+  (id, reply) => {
+    marked.add(id);
+    for (const list of lists) list.replied(id, reply);
+  },
+);
 
 const newestFirst = (a: FiledMessage, b: FiledMessage) => Date.parse(b.at) - Date.parse(a.at) || Number(b.id) - Number(a.id);
 const stampOf = (ids: Ids): string => (useInboxMessages.getState().projects ?? []).flatMap((project) => (ids === null || ids.includes(project.id) ? [`${project.id} ${project.stamp}`] : [])).sort().join('\n');
@@ -74,6 +88,7 @@ export function openMessages(ids: Ids): MessageList {
   const ask = async (of: 'unread' | 'read', before: string | null): Promise<MessagesList | null> => {
     const result = await controller?.client.invoke('messages.list', { projects: ids === null ? null : [...ids], of, before }).catch(() => null);
     if (result == null || !result.ok) return null;
+    inboxReplies.arrived(result.value.messages);
     return { ...result.value, messages: result.value.messages.map((message) => (marked.has(message.id) ? { ...message, unread: false } : message)) };
   };
   const only = (messages: readonly FiledMessage[], not: readonly FiledMessage[]): FiledMessage[] => {
@@ -119,7 +134,11 @@ export function openMessages(ids: Ids): MessageList {
     const now = (messages: readonly FiledMessage[] | null) => messages?.map((message) => (message.unread && which(message) ? { ...message, unread: false } : message)) ?? null;
     store.setState((state) => ({ unread: now(state.unread), read: state.read }));
   };
-  const entry: { ids: Ids; refresh(): void; readThrough(through: ReadonlyMap<string, number>): void } = { ids, refresh, readThrough: (through) => setRead((message) => Date.parse(message.at) <= (through.get(message.project) ?? Number.NEGATIVE_INFINITY)) };
+  const replied = (id: string, reply: ToldReply) => {
+    const now = (messages: readonly FiledMessage[] | null) => messages?.map((message) => (message.id === id ? withReply(message, reply) : message)) ?? null;
+    store.setState((state) => ({ unread: now(state.unread), read: now(state.read) }));
+  };
+  const entry: Listed = { ids, refresh, readThrough: (through) => setRead((message) => Date.parse(message.at) <= (through.get(message.project) ?? Number.NEGATIVE_INFINITY)), replied };
   return {
     ...store,
     older() {
@@ -263,6 +282,7 @@ export function connectInboxMessages(client: MawsBridge, visible: () => boolean 
     if (controller !== mine) return;
     controller = null;
     marked.clear();
+    inboxReplies.clear();
     useInboxMessages.setState({ projects: null, trouble: false });
   };
 }
