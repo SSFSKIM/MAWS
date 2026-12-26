@@ -26,52 +26,52 @@ afterEach(() => void vi.useRealTimers());
 describe('a view', () => {
   it('is current only on its mark, and last known the moment its channel, its service or its subscription goes', () => {
     const { link, view, changed, subscribe } = open();
-    expect(view.state()).toEqual({ state: 'unknown', reason: null });
+    expect(view.state()).toMatchObject({ state: 'unknown', reason: null });
     const sink = subscribe();
     sink.subbed('snapshot', AT);
     sink.snapshot(AT, {});
     sink.event(AT, {});
-    expect(view.state()).toEqual({ state: 'catching-up' });
+    expect(view.state()).toMatchObject({ state: 'catching-up' });
     sink.ready!(AT, ['catalog']);
-    expect(view.state()).toEqual({ state: 'current', missing: ['catalog'] });
+    expect(view.state()).toEqual({ state: 'current', reason: null, missing: ['catalog'], verifies: true });
     changed.mockClear();
     link.lose(); // within the grace: the link still reads up
     expect(link.state()).toBe('up');
-    expect(view.state()).toEqual({ state: 'last-known', reason: 'route' });
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: 'route' });
     expect(changed).toHaveBeenCalledTimes(1);
     link.relink();
     sink.subbed('replay', AT);
-    expect(view.state()).toEqual({ state: 'catching-up' });
+    expect(view.state()).toMatchObject({ state: 'catching-up' });
     sink.ready!(AT, []);
     sink.paused('service');
-    expect(view.state()).toEqual({ state: 'last-known', reason: 'service' });
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: 'service' });
     sink.ready!(AT, []); // the service is back: its mark says so
-    expect(view.state()).toEqual({ state: 'current', missing: [] });
+    expect(view.state()).toMatchObject({ state: 'current', missing: [] });
     sink.ended('unavailable', 'not-running');
-    expect(view.state()).toEqual({ state: 'last-known', reason: 'not-running' });
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: 'not-running' });
     // the next subscription: what the last one still says moves nothing
     const next = subscribe();
     sink.ready!(AT, []);
-    expect(view.state()).toEqual({ state: 'last-known', reason: 'not-running' });
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: 'not-running' });
     next.ended('removed');
-    expect(view.state()).toEqual({ state: 'last-known', reason: 'access' });
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: 'access' });
   });
 
   it('is unverified, never current, on a machine that sends no mark, and unknown while nothing of it came', () => {
     const { link, view, subscribe } = open([]);
     const sink = subscribe();
     link.lose();
-    expect(view.state()).toEqual({ state: 'unknown', reason: null });
+    expect(view.state()).toMatchObject({ state: 'unknown', reason: null });
     link.relink();
     sink.subbed('snapshot', AT);
     link.lose();
-    expect(view.state()).toEqual({ state: 'unknown', reason: 'route' });
+    expect(view.state()).toMatchObject({ state: 'unknown', reason: 'route' });
     link.relink();
     sink.subbed('snapshot', AT);
     sink.snapshot(AT, {});
-    expect(view.state()).toEqual({ state: 'unverified' });
+    expect(view.state()).toMatchObject({ state: 'unverified', verifies: false });
     sink.ended('unavailable');
-    expect(view.state()).toEqual({ state: 'last-known', reason: 'ended' });
+    expect(view.state()).toMatchObject({ state: 'last-known', reason: 'ended' });
   });
 });
 

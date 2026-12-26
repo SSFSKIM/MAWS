@@ -14,7 +14,7 @@ import { MemoryJournal, scriptedTransport, type ScriptedTransport } from '../../
 import { OPERATION_KEPT_MS, OperationTable } from '../../src/engine-host/operations';
 import { ControlClient } from '../../src/engine-host/rpc';
 import { mintRef } from './fake-services';
-import { act, cursorOf, done, drop, evs, HUB, item, makeOrg, of, openRemote, ORG, sleep, snapshot, snapshots, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Org, type Remote } from './sub-harness';
+import { act, cursorOf, done, drop, evs, HUB, item, makeOrg, of, openRemote, ORG, snapshot, snapshots, startEndpoint, stopAll, subscribe, until, waitFor, type Fixture, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];

@@ -448,14 +448,15 @@ export class Subscriptions {
 
   /**
    * The gate refused it: it ends with the reason. A `sub` already replaced by a newer one of its id, or unsubscribed,
-   * is answered nothing: an `ended` under its id would end the newer one at the device.
+   * is answered nothing: an `ended` under its id would end the newer one at the device. RW4: `unavailable` here is the
+   * machine's own service, which couldn't be asked who may read the session.
    */
   refused(channel: RemoteChannel, m: SubMessage, reason: string): void {
     const sub = this.#channels.get(channel)?.get(m.sub);
     if (sub === undefined || sub.message !== m) return;
     this.#channels.get(channel)?.delete(m.sub);
     sub.close();
-    if (!channel.closed) channel.send({ t: 'ended', sub: m.sub, reason });
+    if (!channel.closed) channel.send({ t: 'ended', sub: m.sub, reason, ...(sub.marked && reason === 'unavailable' ? { why: 'service' as const } : {}) });
   }
 
   /** The channel's subscription `sub`, or null. */
@@ -483,7 +484,7 @@ export class Subscriptions {
         // Uncertain until decided: what the session produces meanwhile waits, and goes only once a current check grants
         // it. One that can't be answered now (`unavailable`) stays held and is tried again; one never answered ends.
         sub.hold();
-        this.#check(sub, sub.message, sub.who, (verdict, target) => (verdict === 'granted' ? this.#regranted(sub, target) : verdict === 'refused' ? sub.end('removed') : sub.end('unavailable')));
+        this.#check(sub, sub.message, sub.who, (verdict, target) => (verdict === 'granted' ? this.#regranted(sub, target) : verdict === 'refused' ? sub.end('removed') : sub.end('unavailable', 'service')));
       }
     }
     for (const lane of ['A', 'B'] as const) {

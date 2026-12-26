@@ -7,7 +7,7 @@ import type { PipeRequest } from './loopback-pipe';
 import type { LogLine } from './main-log';
 import { CHECKPOINT_ROWS as STREAM_CHECKPOINT_ROWS } from '../../src/engine-host/session-stream';
 import { PAGE_EVENTS } from '../../src/shared/host/stream-catchup';
-import { besideOutcome, CHANNEL_CLOSED_WITHIN_MS, historySeen, historyReadsBeside, CHECKPOINT_ROWS, INJECT_AFTER_STALL_MS, PAST_RESUME_MARGIN_MS, PING_MS, RESUME_MS, RESUME_PAGE_EVENTS, readWake, wakeSubscriptions, VOID_LOAD, wakeVerdict, type LoadRead, type WakeInput, type WakeRecord } from './remote-wake';
+import { CHANNEL_CLOSED_WITHIN_MS, CHECKPOINT_ROWS, INJECT_AFTER_STALL_MS, PAST_RESUME_MARGIN_MS, PING_MS, RESUME_MS, RESUME_PAGE_EVENTS, readWake, wakeSubscriptions, VOID_LOAD, wakeVerdict, type LoadRead, type WakeInput, type WakeRecord } from './remote-wake';
 
 const REF = 'Bref0123456789abcdef';
 const APPS = ['app-1', 'app-2'];
@@ -119,49 +119,6 @@ describe('a run', () => {
       // after the session's own subbed, or before the restore (the launch's hydration, at 3 s): none
       expect(withReads(whole(82.5, 'app-1', 100), whole(82.4, 'app-2', 50), whole(81.9, 'app-2', 30))).toEqual([]);
     }
-  });
-});
-
-// A5 (UX wave U9 M5, #565): beside the live session's resume, a cold or idle tab's pane reads nothing; it reads at
-// main's settled word, which follows that resume's answer. Here app-1 is the live session (A heard its subbed at +250 ms,
-// B answered it at +240 ms) and app-2 the tab beside it. A's own start line of each history read (`asked`) is the read
-// whatever B answers it from (its ring, its journal or disk) and whether or not it has ended.
-describe('the reads beside a resume', () => {
-  const asked = (s: number, app: string) => line(s, `[lane-b] lane B: timing history B/${app}: asked`);
-  const read = (s: number, app: string, ms: number) => line(s, `[lane-b] lane B: timing history B/${app}: budgeted launch, 1 pages, 5469 bytes, ${ms} ms`);
-  // each pane's first read, at the launch: the start and end lines the check stands on
-  const opened = [asked(3, 'app-1'), read(3.1, 'app-1', 100), asked(3, 'app-2'), read(3.2, 'app-2', 200)];
-  const inputOf = (a: readonly LogLine[], first: readonly LogLine[] = opened) => {
-    const input = passing('direct');
-    return { carrier: 'direct' as const, ref: REF, live: 'app-1', sessions: APPS, main: [...input.main, ...first, ...a], endpoint: input.endpoint, host: input.host, launchedAt: input.launchedAt, stalledAt: input.stalledAt, restoredAt: input.restoredAt };
-  };
-
-  // M5's re-review, finding 1: with no start line to read the check would pass whatever was read, so it stands only on
-  // each pane's first read shown before the stall, its start paired with its end
-  it('fail without each session’s first read before the stall, its start and its end, whatever came after', () => {
-    expect(historyReadsBeside(inputOf([], [])).failures).toEqual([
-      "direct: main.log has no history read of session app-1 between the launch and the stall (an asked line and its end): the check would see no read",
-      "direct: main.log has no history read of session app-2 between the launch and the stall (an asked line and its end): the check would see no read",
-    ]);
-    expect(historyReadsBeside(inputOf([], [asked(3, 'app-1'), read(3.1, 'app-1', 100), asked(3, 'app-2')])).failures, 'a start with no end').toEqual(["direct: main.log has no history read of session app-2 between the launch and the stall (an asked line and its end): the check would see no read"]);
-    expect(historyReadsBeside(inputOf([], [read(3.1, 'app-1', 100), read(3.2, 'app-2', 200)])).failures, 'ends with no start (an older build)').toHaveLength(2);
-    expect(historySeen(opened, APPS, at(0), at(10))).toEqual([]);
-    expect(historySeen([], APPS, at(0), at(10))).toEqual(['app-1', 'app-2']);
-  });
-
-  // M5's re-review, finding 2: the case's bounded wait returns the last answered read when it gives up; that read may be
-  // an early empty one while every later read failed, and the observation never completed
-  it('stand only on a reading that completed: an early empty read, then failures until the wait gave up, fails', () => {
-    expect(besideOutcome({ done: true, last: { failures: [], inFlight: [] }, error: null }, 30_000)).toEqual([]);
-    expect(besideOutcome({ done: true, last: { failures: ['direct: a failure'], inFlight: [] }, error: null }, 30_000)).toEqual(['direct: a failure']);
-    expect(besideOutcome({ done: false, last: { failures: [], inFlight: [] }, error: 'ENOENT: no such file, main.log' }, 30_000)).toEqual(["the reading did not complete within 30000 ms: ENOENT: no such file, main.log"]);
-    expect(besideOutcome({ done: false, last: { failures: [], inFlight: ['app-2 (asked at +300 ms)'] }, error: null }, 30_000)).toEqual(['the reading did not complete within 30000 ms: still in flight: app-2 (asked at +300 ms)']);
-    expect(besideOutcome({ done: false, last: null, error: null }, 30_000)).toEqual(['the reading did not complete within 30000 ms: no answer']);
-  });
-
-  it('name a history read A asked before it heard the live session’s subbed, whatever B answered it from', () => {
-    // B answered from its ring: no journal line on B at all
-    expect(historyReadsBeside(inputOf([asked(82.1, 'app-2'), read(82.12, 'app-2', 20)])).failures).toEqual(["direct: A asked B for session app-2's history at +100 ms, before it heard B's subbed of the live session app-1 at +250 ms"]);
   });
 });
 

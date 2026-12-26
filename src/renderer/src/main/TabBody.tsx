@@ -4,13 +4,13 @@ import { useMemo } from 'react';
 import type { TabSet, MainTabRef, TabRef } from '@shared/ipc/schema/layout';
 import { sessionOfSpace, toSide, type SpaceKey } from '@shared/layout/spaces';
 import { Diagnostics } from '../app/Diagnostics';
-import { phaseWords, useMachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { IconButton, MaximizeIcon, RestoreIcon } from '../app/IconButton';
 import { ArtifactTab } from '../library/ArtifactTab'; // P3-L
 import { ChannelView } from '../channel/ChannelView'; // P5 O8 M7a
 import { useRemoteTranscriptHold } from '../lane-b/transcript-hold'; // P5 O15 M2b
-import { LinkMiddleWords, LinkStatusLine, usePaneToKeep } from '../lane-b/link-status'; // the UX wave, U9
+import { useRemoteView } from '../lane-b/remote-session'; // RW4
+import { LinkMiddleWords, LinkStatusLine, useLinkLine, usePaneToKeep } from '../lane-b/link-status'; // the UX wave, U9
 import { EditorHostScopeContext, useEditorHostRegistration, type EditorHostScope } from '../panel/editor-host'; // P3-G
 import { EditorHeader } from '../panel/PanelHeader'; // P3-G
 import { ToolBody } from '../panel/ToolBody';
@@ -129,16 +129,16 @@ function TabContent({ tab, scope, paneIndex }: { tab: MainTabRef; scope: EditorH
 // chat this window has read, or as the whole of the tab where it has read none.
 export function SessionTab({ tab, paneIndex }: { tab: Extract<MainTabRef, { kind: 'session' }>; paneIndex: PaneIndex }) {
   const inCard = useLayout((s) => cardSession(s) === tab.appSessionId);
-  const machine = useMachineMark(tab.appSessionId);
+  const line = useLinkLine(tab.appSessionId);
+  const view = useRemoteView(tab.appSessionId);
   useRemoteTranscriptHold(tab.appSessionId);
   const keeps = usePaneToKeep(tab.appSessionId);
-  const words = phaseWords(machine.phase, machine.name);
-  const { waits, onAt } = useWhatWaits(tab.appSessionId, machine.phase === 'offline'); // H8
-  if (words !== null && !keeps && waits === null) return <LinkMiddleWords phase={machine.phase} words={words} />;
+  const { waits, onAt } = useWhatWaits(tab.appSessionId, line.phase === 'offline'); // H8
+  if (line.phase !== 'up' && line.words !== null && !keeps && waits === null) return <LinkMiddleWords phase={line.phase} words={line.words} />;
   const page = waits?.page === true;
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {words !== null && !page && <LinkStatusLine phase={machine.phase} words={words} />}
+    <div data-view={view?.state} className="flex h-full min-h-0 flex-col">
+      {line.words !== null && !page && <LinkStatusLine phase={line.phase} words={line.words} />}
       {waits !== null && <WhatWaitsHere appSessionId={tab.appSessionId} waits={waits} onAt={onAt} />}
       {!page && <div className="min-h-0 flex-1">{inCard ? <div data-session-in-card className="h-full" /> : <SessionPane appSessionId={tab.appSessionId} paneIndex={paneIndex} />}</div>}
     </div>

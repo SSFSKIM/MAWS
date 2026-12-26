@@ -3,6 +3,7 @@
 // with the link up, so nothing the link says of itself shows it.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
+import { FakeLink } from '../../../test/lane-b/fake-link';
 import type { RemoteLink, SubscriptionSink } from '../machines/remote/link';
 import { createRemoteLaneA } from './remote';
 
@@ -24,7 +25,7 @@ it('says a session’s updates stopped when its machine ended the subscription a
   const act = vi.fn(() => new Promise(() => {}));
   const link = {
     name: 'mini', machine: 'm-mini', state: () => 'up', refusal: () => null, carrier: () => 'direct',
-    caps: () => ({ member: 'me', clientClass: 'app', machine: { grades: [] } }), onState: () => () => {}, onCaps: () => () => {},
+    caps: () => ({ member: 'me', clientClass: 'app', machine: { grades: [] } }), onState: () => () => {}, onCaps: () => () => {}, onChannel: () => () => {}, onProbed: () => () => {},
     peerCapabilities: () => null, call: () => new Promise(() => {}), act,
     subscribe: (_input: unknown, sink: SubscriptionSink) => (sinks.push(sink), down && queueMicrotask(() => sink.ended('unavailable')), { close: () => {} }),
   } as unknown as RemoteLink;
@@ -39,16 +40,10 @@ it('says a session’s updates stopped when its machine ended the subscription a
   expect(state).toMatchObject({ bridge: 'live' });
   expect(reason()).toBeNull();
 
-  // a restart the first retry rides out says nothing
-  sinks.at(-1)!.ended('unavailable');
-  await vi.advanceTimersByTimeAsync(1_000);
-  snap();
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(reason()).toBeNull();
-
-  // one that lasts: each retry is ended too
+  // at once, and through each retry that is ended too
   down = true;
   sinks.at(-1)!.ended('unavailable');
+  expect(reason()).toBe('mini stopped sending this session’s updates');
   await vi.advanceTimersByTimeAsync(2_500);
   expect(reason()).toBe('mini stopped sending this session’s updates');
   expect(await lane.dispatch(link, 'laneA.interrupt', { appSessionId: S }, ctx)).toMatchObject({ ok: true, value: { state: 'refused', message: 'mini stopped sending this session’s updates' } });
@@ -62,5 +57,27 @@ it('says a session’s updates stopped when its machine ended the subscription a
   expect(sinks.length).toBe(asked + 1);
   snap();
   expect(reason()).toBeNull();
+  lane.stop();
+});
+
+// RW4: on a machine that says when a view is current, a request seen before a loss may have been answered elsewhere
+it('refuses an answer while the session’s view is not known to be current, with nothing sent', async () => {
+  const link = new FakeLink();
+  link.peers = ['rl2.ready-mark'];
+  const views: unknown[] = [];
+  const lane = createRemoteLaneA({ local: 'm-here' as never, log: () => {}, emit: (_machine, name, payload) => void (name === 'remote.view' && views.push((payload as { view: { state: string } | null }).view?.state ?? null)) });
+  const ctx = { client: { onGone: () => () => {} } } as never;
+  await lane.dispatch(link, 'laneA.watch', { appSessionId: S }, ctx);
+  const [sub] = link.open();
+  sub.sink.subbed('snapshot', { epoch: 'e', seq: 1 });
+  sub.sink.snapshot({ epoch: 'e', seq: 1 }, snapshot);
+  const answer = () => lane.dispatch(link, 'laneA.answer', { appSessionId: S, request: 'rq-1', answer: { kind: 'permission', decision: 'allow' } }, ctx);
+  expect(await answer()).toMatchObject({ ok: true, value: { outcome: 'refused', message: 'Catching up with mini…' } });
+  sub.sink.ready!({ epoch: 'e', seq: 1 }, []);
+  expect(await answer(), 'current: the request itself is judged').toMatchObject({ ok: true, value: { outcome: 'not_pending' } });
+  link.lose();
+  expect(await answer()).toMatchObject({ ok: true, value: { outcome: 'refused', message: 'Reconnecting to mini…' } });
+  expect(views).toEqual(['unknown', 'catching-up', 'current', 'last-known']);
+  expect(link.acts).toEqual([]);
   lane.stop();
 });

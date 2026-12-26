@@ -39,6 +39,8 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { ipcError } from '@shared/ipc/errors';
 import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
+import type { RemoteView } from '@shared/ipc/schema/remote';
+import { answersClosed } from '@shared/machine/view-words';
 import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias, titleOf } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
@@ -294,7 +296,8 @@ export interface LaneAInputs {
   client: MawsBridge;
   // M9: the session runs on another machine, by its name; 2026-11-06: what its endpoint listed (MachineState's
   // `capabilities`), null while no channel says
-  remote?: { machine: string; capabilities?: readonly string[] | null };
+  // RW4: what main knows of its view, which its waiting requests are answered from (null: not said yet)
+  remote?: { machine: string; capabilities?: readonly string[] | null; view?: RemoteView | null };
 }
 
 export function laneAControls(state: LaneAState, record: SessionRecord | null, { appSessionId, client, remote }: LaneAInputs): SessionControls {
@@ -302,6 +305,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
   // M9: this device can't act on the session now (its link down or refused, no grades yet), said by main
   const linkReason = state.link?.reason ?? null;
   const live = linkReason !== null ? sentence(linkReason) : state.bridge === 'live' ? null : sentence(state.reason ?? LANE_A_WORDS.noBridge);
+  const unanswerable = remote?.view == null ? null : answersClosed(remote.view, here); // RW4: a request may have been answered elsewhere
   const moving = linkReason === null && state.moving === true; // board 940: its send alone is open, in `live`'s words for the rest
   // M9: a control's act still on its way, as its progress says it; null when none is
   const inFlight = (control: string, target?: string): Capability | null => {
@@ -330,6 +334,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     if (moving) return key === 'send' ? AVAILABLE : closed(live ?? sentence(LANE_A_WORDS.noBridge));
     if (key === 'take-over') return record && (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOver(record.holder) ? AVAILABLE : closed(LANE_A_WORDS.takeOver);
     if (live !== null) return closed(live);
+    if (unanswerable !== null && (key === 'answer' || key.startsWith('decide'))) return closed(unanswerable);
     if (key === 'answer') return AVAILABLE;
     const act = ACT_OF[key];
     const pending = act === undefined ? null : inFlight(act.control, act.target);
@@ -420,6 +425,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     capability,
     answerCapability: (item: AttentionItem, answer: RequestAnswer) => {
       if (live !== null) return closed(live);
+      if (unanswerable !== null) return closed(unanswerable);
       const requestId = item.request.requestId ?? undefined;
       const pending = requestId === undefined ? null : (inFlight('answer', requestId) ?? inFlight('decide', requestId)); // M9: its answer on its way
       if (pending !== null) return pending;

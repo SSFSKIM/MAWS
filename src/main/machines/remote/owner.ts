@@ -14,6 +14,7 @@
 //                  `missing` names, which the machine couldn't read
 //     unverified   the machine's endpoint sends no such mark (`rl2.ready-mark`): what it sends is drawn and acts as it did
 //                  before views had a state, and nothing says it is current
+//   (its shape and each reason: RemoteViewSchema, src/shared/ipc/schema/remote.ts)
 //   A lost channel, a pause and an end move it at once, whatever the link still reports in its grace.
 // - A retry: what a consumer asks again (a subscription ended, a read that failed). It waits on a backoff while the link
 //   carries, on nothing while it doesn't, and runs at once when a channel becomes current or a probe is answered, its
@@ -22,26 +23,19 @@
 // The order at a channel is the link's (subs.ts): what is on screen and what may wait for a person first, everything else
 // once those were served, failed or had their time (`turn`).
 import type { LinkPhase } from '@shared/ipc/remote-unavailable';
+import type { RemoteView, ViewReason } from '@shared/ipc/schema/remote';
 import { phaseOf } from '@shared/machine/link-phase';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import type { LinkState } from '../manager';
 import { peerLists } from './capabilities';
 import type { RemoteLink, Subscription, SubscribeRequest, SubscriptionSink } from './link';
 
-/** Why nothing vouches for a view: the channel went; the machine's service for the session did; its subscription ended. */
-export type ViewReason = 'route' | 'service' | 'ended' | 'not-running' | 'access';
-export type ViewState =
-  | { state: 'unknown'; reason: ViewReason | null }
-  | { state: 'last-known'; reason: ViewReason }
-  | { state: 'catching-up' }
-  | { state: 'current'; missing: readonly string[] }
-  | { state: 'unverified' };
-
+const READY = 'rl2.ready-mark';
 /** Ends that say the person may not see the session (any more). */
 const NO_ACCESS: ReadonlySet<string> = new Set(['removed', 'grade']);
 
 export interface View {
-  state(): ViewState;
+  state(): RemoteView;
   /** Its next subscription; what an earlier one still says moves nothing. */
   subscribe(request: SubscribeRequest, sink: SubscriptionSink): Subscription;
   /** The view is let go. */
@@ -90,7 +84,7 @@ function createOwner(link: RemoteLink): MachineOwner {
   let phase = phaseNow();
   let minute: ReturnType<typeof setTimeout> | null = null;
   const phaseListeners = new Set<(phase: LinkPhase) => void>();
-  const views = new Set<{ lost(): void }>();
+  const views = new Set<{ lost(): void; listed(): void }>();
   const retries = new Set<{ first(): boolean; readonly waiting: boolean; wake(): void }>();
 
   function moved(): void {
@@ -129,7 +123,10 @@ function createOwner(link: RemoteLink): MachineOwner {
     moved();
   });
   link.onChannel((event) => {
-    if (event === 'current') return wake();
+    if (event === 'current') {
+      for (const view of [...views]) view.listed();
+      return wake();
+    }
     for (const view of [...views]) view.lost();
   });
   link.onProbed(wake); // the link proved healthy with no change of state: what failed on the way is asked again
@@ -146,14 +143,28 @@ function createOwner(link: RemoteLink): MachineOwner {
 
     view({ first, changed }) {
       let held = false; // something of it was delivered here
-      let now: ViewState = { state: 'unknown', reason: null };
       let mine: object | null = null; // the latest subscription's
-      const lastKnown = (reason: ViewReason): ViewState => (held ? { state: 'last-known', reason } : { state: 'unknown', reason });
-      const answering = (): ViewState => (peerLists(link, 'rl2.ready-mark') ? { state: 'catching-up' } : { state: 'unverified' });
+      let verifies = peerLists(link, READY);
+      let now: RemoteView = { state: 'unknown', reason: null, missing: [], verifies };
+      const lastKnown = (reason: ViewReason): RemoteView => ({ state: held ? 'last-known' : 'unknown', reason, missing: [], verifies });
+      /** Whether this channel's machine says when a view is current; with none current, as the last one's did. */
+      const judge = () => {
+        if (link.peerCapabilities() !== null) verifies = peerLists(link, READY);
+      };
+      const answering = (): RemoteView => {
+        judge();
+        return { state: verifies ? 'catching-up' : 'unverified', reason: null, missing: [], verifies };
+      };
       const entry = {
         lost() {
           if (now.state === 'unknown' || now.state === 'last-known') return;
           now = lastKnown('route');
+          changed();
+        },
+        listed() {
+          judge();
+          if (now.verifies === verifies) return;
+          now = { ...now, verifies };
           changed();
         },
       };
@@ -163,7 +174,7 @@ function createOwner(link: RemoteLink): MachineOwner {
         subscribe(request, sink) {
           const token = {};
           mine = token;
-          const move = (next: ViewState) => {
+          const move = (next: RemoteView) => {
             if (mine === token) now = next;
           };
           return link.subscribe(
@@ -182,11 +193,12 @@ function createOwner(link: RemoteLink): MachineOwner {
                 sink.event(at, body);
               },
               ready(at, missing) {
-                move({ state: 'current', missing });
+                move({ state: 'current', reason: null, missing: [...missing], verifies: true });
                 sink.ready?.(at, missing);
                 if (mine === token) changed();
               },
               paused(reason) {
+                judge();
                 move(lastKnown(reason === 'offline' ? 'route' : 'service'));
                 sink.paused(reason);
               },
@@ -195,6 +207,7 @@ function createOwner(link: RemoteLink): MachineOwner {
                 sink.resumed();
               },
               ended(reason, why) {
+                judge();
                 move(lastKnown(NO_ACCESS.has(reason) ? 'access' : reason === 'closed' ? 'route' : (why ?? 'ended')));
                 sink.ended(reason, why);
               },

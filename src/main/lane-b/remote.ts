@@ -77,16 +77,12 @@
 //   with step-up (signed before its first copy goes; unasked on a machine the member owns, ../device/step-up.ts), not
 //   through the spawn table, so two forks from one tab are two forks; its answer comes once the fork is `launching` on
 //   the machine, waited for within the fork's command budget past the pending bound.
-// - The UX wave (U9, M5, "The settled word"; Interfaces §9): one round per machine and generation of its link. At each
-//   `up` the round settles, saying `remote.settled {machine, generation}` once, when none of the machine's lanes is
-//   placing or awaiting (./remote-session.ts' `standing`), evaluated at the `up` and at every change of a lane's
-//   standing, which the lane tells after what it said for it; at a `down` after `up` every subscription a lane keeps is
-//   marked awaiting and the round ends, unsaid if it had not settled. The generation is counted here as the roster counts
-//   it (src/main/machines/manager.ts: each reported `up`, per machine, never reset), a round attached at the roster's
-//   word of the link (as the attention feed's is), or with the machine's first lane. A page that just subscribed is told
-//   the settled generation again (`replay`), and every page at each probe the link answers while it stays settled
-//   (board 952). M5's three timing lines (./remote-timing.ts): a tab's open, here; a history read,
-//   ./remote-history.ts; New chat's chooser, its two reads timed where the router routes them (`routeLaneB`).
+// - RW4 (docs/doperpowers/specs/2026-12-24-rw4-remote-runtime-design.md): the order in which a machine's sessions are asked
+//   for at a new channel, and what is asked again and when, are its link's owner's (../machines/remote/owner.ts). A
+//   session's newest history waits its turn there (at once for one on screen) and is read again while the link carries
+//   and the read alone failed (`readHistory`); with the link down it answers at once, and the page reads at its return.
+// - The three timing lines (./remote-timing.ts): a tab's open, here; a history read, ./remote-history.ts; New chat's
+//   chooser, its two reads timed where the router routes them (`routeLaneB`).
 // - The UX wave (U4b, docs/doperpowers/plans/2026-11-15-ux-wave-U4b-composer-integrations.md, Interfaces C): sending a
 //   waiting message now is an engine-host act behind `rl2.send-now`, never behind a send; it, taking a waiting message
 //   back and a pane's answer act on a live launch alone and never resume a session (`LIVE_ONLY`); and a Send now the
@@ -128,7 +124,6 @@ import { OPERATION_COMMANDS, type OperationCommand } from '@shared/engine/operat
 import { listenLoopback, type LocalListener } from '../forwards';
 import type { MainContext, RemoteDispatch } from '../ipc/router';
 import type { LayoutFileStore } from '../layout/store';
-import type { LinkState } from '../machines/manager';
 import { budgetedMs } from '../machines/budgets'; // U9 (M2): a fork's answer within its command's budget
 import { REMOTE_TIMING } from '../machines/remote/timing'; // the UX wave (U6f): the link's hold of a carried call
 import { peerLists } from '../machines/remote/capabilities';
@@ -147,10 +142,11 @@ import { createRemotePort, type CallbackServer, type CallbackHandler, type Remot
 import { createRemoteWindows } from './remote-windows';
 import { createRemoteCheckout, FEED_EVENTS, WATCH_COMMANDS, type RemoteCheckout, type RemoteCheckoutTiming } from './remote-checkout';
 import { readEventsInPages } from './remote-history';
-import { createRemoteInterest } from './remote-interest';
+import { createRemoteInterest, shownSessions } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
 import { outcomeAsResult, pendingResult, refusalResult } from './remote-outcomes';
 import { RemoteSession, type RemoteSessionTiming } from './remote-session';
+import { ownerOf } from '../machines/remote/owner';
 import { chooserTimings, openTiming, type ChooserRead, type OpenTiming } from './remote-timing';
 import { createSpawnAttempts } from './remote-spawn';
 import { readFileInPages, readInPages } from './remote-files-read';
@@ -497,12 +493,18 @@ const failure = (code: IpcErrorCode, message: string, issues?: unknown): Command
 type Follows = { followed: Set<string>; reading: Map<Promise<unknown>, string> };
 const withoutUploads = (fields: Fields): Fields => Object.fromEntries(Object.entries(fields).filter(([key]) => key !== 'uploads'));
 
+/** RW4: a newest history window the link failed to carry is read again this often, and so many times. */
+const HISTORY_RETRY_MS: readonly [number, number] = [1_000, 30_000];
+const HISTORY_RETRIES = 6;
+const uncarried = (answer: CommandResult<CommandName>): boolean => !answer.ok && (answer.error.code === 'host_unavailable' || answer.error.code === 'timeout');
+
 export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   // 2026-12-23: what a machine says of a terminal session by its record's id reaches the windows under the session's own
   const deps: RemoteLaneBDeps = { ...given, emit: (machine, name, payload) => given.emit(machine, name, FEED_EVENTS.has(name) ? terminals.outward(machine, name, payload) : payload) };
   const timing: RemoteLaneBTiming = { ...REMOTE_LANE_B_TIMING, ...deps.timing };
   const now = deps.now ?? Date.now;
-  const machines = new Map<MachineRef, { link: RemoteLink; lanes: Map<string, Lane> }>();
+  const machines = new Map<MachineRef, { link: RemoteLink; lanes: Map<string, Lane>; off(): void }>();
+  const shown = shownSessions(deps.layout, deps.local);
   let revision = 0;
   const sessionOf = (machine: MachineRef, app: string) => machines.get(machine)?.lanes.get(app)?.session;
   const recordListeners = new Set<() => void>(); // the Peers spec's M1
@@ -654,89 +656,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (held !== undefined && held.link === link) return held.lanes;
     if (held !== undefined) for (const [app, lane] of held.lanes) end(link.machine, app, lane, 'closed');
     const lanes = new Map<string, Lane>();
-    machines.set(link.machine, { link, lanes });
-    roundOf(link, false); // the machine's first lane: the lane's start evaluates
-    return lanes;
-  }
-
-  // ---- The settled word (the UX wave, U9, M5) ------------------------------------------------------------------------------
-
-  /** One machine's round: its link, the state last read, and the generation settling or settled. */
-  type Round = { link: RemoteLink; state: LinkState | null; settling: number | null; settled: number | null; off(): void };
-  const rounds = new Map<MachineRef, Round>();
-  /** Each machine's `up`s in this run, by its ref and never reset, as the roster's `generation` counts them. */
-  const ups = new Map<MachineRef, number>();
-
-  /** The machine's round under `link`; a link made again goes on counting the machine's `up`s. */
-  function roundOf(link: RemoteLink, evaluateNow: boolean): Round {
-    const held = rounds.get(link.machine);
-    if (held?.link === link) return held;
+    const off = link.onState((state) => {
+      if (state === 'up') for (const app of lanes.keys()) opens.get(`${link.machine}/${app}`)?.up();
+    });
     held?.off();
-    const round: Round = { link, state: null, settling: null, settled: null, off: () => {} };
-    rounds.set(link.machine, round);
-    const offState = link.onState(() => roundMoved(round, true));
-    const offProbed = link.onProbed(() => probed(round)); // board 952
-    round.off = () => {
-      offState();
-      offProbed();
-    };
-    roundMoved(round, evaluateNow);
-    return round;
-  }
-
-  /**
-   * board 952: a probe the link answered while its generation stays settled says that generation's word again, the one
-   * word a page hears of a link that proved healthy with no change of state (a history read a transport failure left
-   * waiting reads again at it). A round not settled says its word when it settles.
-   */
-  function probed(round: Round): void {
-    if (rounds.get(round.link.machine) !== round || round.settled === null || round.link.state() !== 'up') return;
-    deps.emit(round.link.machine, 'remote.settled', { machine: round.link.machine, generation: round.settled });
-  }
-
-  function roundMoved(round: Round, evaluateNow: boolean): void {
-    const state = round.link.state();
-    if (state === round.state) return; // a carrier or a refusal moved: the same generation
-    const was = round.state;
-    round.state = state;
-    const machine = round.link.machine;
-    if (state === 'up') {
-      const generation = (ups.get(machine) ?? 0) + 1;
-      ups.set(machine, generation);
-      round.settling = generation;
-      round.settled = null;
-      for (const app of machines.get(machine)?.lanes.keys() ?? []) opens.get(`${machine}/${app}`)?.up();
-      if (evaluateNow) settleRound(round);
-      return;
-    }
-    if (was !== 'up') return;
-    // main's word of the loss: a subscription kept across it awaits its next answer, before any `up` can be evaluated
-    const held = machines.get(machine);
-    if (held?.link === round.link) for (const lane of held.lanes.values()) lane.session.lost();
-    round.settling = null;
-    round.settled = null;
-  }
-
-  /** The round settles once no lane of its machine is placing or awaiting: said once for its generation. */
-  function settleRound(round: Round): void {
-    if (round.settling === null || rounds.get(round.link.machine) !== round) return;
-    const held = machines.get(round.link.machine);
-    if (held?.link === round.link) {
-      for (const lane of held.lanes.values()) {
-        const standing = lane.session.standing();
-        if (standing === 'placing' || standing === 'awaiting') return;
-      }
-    }
-    round.settled = round.settling;
-    round.settling = null;
-    deps.emit(round.link.machine, 'remote.settled', { machine: round.link.machine, generation: round.settled });
-  }
-
-  /** A lane's standing changed (told after what it said for it): its record had, for the open's line; its machine's round. */
-  function standingChanged(machine: MachineRef, app: string): void {
-    if (sessionOf(machine, app)?.state.record != null) opens.get(`${machine}/${app}`)?.record();
-    const round = rounds.get(machine);
-    if (round !== undefined) settleRound(round);
+    machines.set(link.machine, { link, lanes, off });
+    return lanes;
   }
 
   /** The UX wave, U9 (M5): each remote tab's open, from the moment its interest opened the session, for its timing line. */
@@ -755,7 +680,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         link,
         emit: <N extends EventName>(on: MachineRef, name: N, payload: EventPayload<N>) => {
           deps.emit(on, name, payload);
-          if (name === 'session.changed') recordsChanged(); // the Peers spec's M1
+          if (name !== 'session.changed') return;
+          opens.get(`${machine}/${app}`)?.record();
+          recordsChanged(); // the Peers spec's M1
         },
         timing,
         revision: () => (revision = Math.max(revision + 1, now())),
@@ -765,7 +692,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         attentionChanged: () => attention.streamsChanged(machine, app), // fix wave 4: the badge and the notifier hear them
         othersSession: () => deps.othersOf?.(machine, app) ?? false, // board #525: a refused read is a reader's grade only there
         nextAnswer: () => countAnswer(machine, app), // P5 O15 M2b
-        standingChanged: () => standingChanged(machine, app), // the UX wave, U9 (M5): the settled word
+        shown: () => shown(machine, app), // RW4
         log: deps.log,
       });
       lanes.set(app, (lane = { session, open: false, sends: [], sending: false, acquiring: null }));
@@ -801,8 +728,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (lanes?.get(app) !== lane) return;
     lanes.delete(app);
     opens.delete(`${machine}/${app}`);
-    const round = rounds.get(machine);
-    if (round !== undefined) settleRound(round); // a lane let go waits for nothing
+    lane.session.release();
     if (lane.session.attentionItems().length > 0) attention.streamsChanged(machine, app); // fix wave 4: its items leave the streams'
     if (lane.session.state.record !== null) recordsChanged(); // the Peers spec's M1: its record goes with it
   }
@@ -816,25 +742,16 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     open,
     close,
   });
-  const offRemote = deps.onRemote((refs) => {
+  const offRemote = deps.onRemote(() => {
     for (const link of [...follows.keys()]) if (deps.remote(link.machine) !== link) follows.delete(link);
     spawns.linksChanged(deps.remote); // M4c fix wave 2: a spawn out on a link that ended can't be known
     ptys.linksChanged(); // P5 O7 M3: a terminal or a forward on a link that ended ends
     forwards.linksChanged();
-    for (const [machine, { link, lanes }] of [...machines]) {
+    for (const [machine, { link, lanes, off }] of [...machines]) {
       if (deps.remote(machine) === link) continue;
       for (const [app, lane] of lanes) end(machine, app, lane, 'closed');
+      off();
       machines.delete(machine);
-    }
-    // the UX wave, U9 (M5): a round per machine the roster lists, a machine with no lane at all included
-    for (const [machine, round] of [...rounds]) {
-      if (refs.includes(machine) && deps.remote(machine) !== null) continue; // its link, or the one made again below
-      round.off();
-      rounds.delete(machine);
-    }
-    for (const machine of refs) {
-      const link = deps.remote(machine);
-      if (link !== null) roundOf(link, true);
     }
     interest.refresh();
     terminals.refresh();
@@ -1235,8 +1152,50 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (answer.ok || (answer.error.issues as { refusal?: unknown } | undefined)?.refusal !== 'grade') return false;
     const held = machines.get(link.machine);
     const lane = held?.link === link ? held.lanes.get(app) : undefined;
-    if (lane === undefined || !lane.open || lane.session.standing() === null) return false;
+    if (lane === undefined || !lane.open || !lane.session.running) return false;
     return lane.session.state.readRefused !== true && lane.session.state.ended === null;
+  }
+
+  /** The next try of a read, after its wait, at the link's return, or (false) once the link is down or the tab let go. */
+  function tryAgain(link: RemoteLink, app: string, wait: (run: () => void) => void): Promise<boolean> {
+    return new Promise((resolve) => {
+      const settle = (again: boolean) => {
+        off();
+        resolve(again && followed(link, app));
+      };
+      const off = link.onState((state) => void (state !== 'up' && settle(false)));
+      wait(() => settle(true));
+    });
+  }
+  /** Whether a read of the session is still for someone: its lane, once made, is open. */
+  const followed = (link: RemoteLink, app: string): boolean => (machines.get(link.machine)?.link === link ? machines.get(link.machine)!.lanes.get(app)?.open !== false : deps.remote(link.machine) === link);
+
+  /**
+   * RW4: a session's history in its turn. A `newest` window the link failed to carry (`host_unavailable`, `timeout`) while
+   * it still reads up, as a brief change of network leaves it, is read again on a backoff, at the next channel or at an
+   * answered probe; one the machine refused while the session opens there, on the record read's steps. Any other answer
+   * stands, as the last failure does once the steps are spent.
+   */
+  async function readHistory(link: RemoteLink, app: string, read: () => Promise<CommandResult<CommandName>>, newest: boolean): Promise<CommandResult<CommandName>> {
+    const owner = ownerOf(link);
+    const first = () => shown(link.machine, app);
+    if (newest) await owner.turn(first());
+    const retry = owner.retry({ backoffMs: HISTORY_RETRY_MS, first });
+    let answer = await read();
+    let opening = 0;
+    for (let failed = 0; ; ) {
+      if (opening < timing.recordRetryMs.length && refusedWhileOpening(link, app, answer)) {
+        const delay = timing.recordRetryMs[opening++];
+        deps.log(`lane B: session.events of ${link.name}/${app} refused grade while the session opens there; read again in ${delay} ms`);
+        if (!(await tryAgain(link, app, (run) => retry.after(delay, run))) || !refusedWhileOpening(link, app, answer)) break; // the tab let it go, or the machine said the person can't read it
+      } else if (newest && failed < HISTORY_RETRIES && link.state() === 'up' && uncarried(answer)) {
+        failed += 1;
+        if (!(await tryAgain(link, app, (run) => retry.later(run)))) break;
+      } else break;
+      answer = await read();
+    }
+    retry.stop();
+    return answer;
   }
 
   async function run(link: RemoteLink, name: CommandName, fields: Fields, ctx: MainContext): Promise<CommandResult<CommandName>> {
@@ -1289,16 +1248,11 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
           tooLarge: (window) => deps.emit(link.machine, 'remote.historyTooLarge', { appSessionId: app as EventPayload<'remote.historyTooLarge'>['appSessionId'], window }),
           log: deps.log,
         });
-      let answer = await read();
-      for (let step = 0; step < timing.recordRetryMs.length && refusedWhileOpening(link, app, answer); step += 1) {
-        deps.log(`lane B: session.events of ${link.name}/${app} refused grade while the session opens there; read again in ${timing.recordRetryMs[step]} ms`);
-        await new Promise((resolve) => setTimeout(resolve, timing.recordRetryMs[step]));
-        if (!refusedWhileOpening(link, app, answer)) break; // the tab let it go, or the machine said the person can't read it
-        answer = await read();
-      }
+      const answer = await readHistory(link, app, read, fields.before === undefined && fields.seek === undefined);
       if (answer.ok) opened?.rows();
       return answer;
     }
+    if (name === 'session.appEvents') return readHistory(link, String(fields.appSessionId), () => dispatchOverLink(link, name, fields), true); // RW4: asked beside its history, in the same turn
     if (connectors.handles(name)) return connectors.dispatch(link, name, fields, ctx.client); // P5 O7 M5c
     if (MACHINE_CALLS.has(name)) return callOverLink(link, name, fields); // P5 O7 M9: the remote setup's two reads
     if (TARGETED_CALLS.has(name)) return targeted(link, name, fields, ctx); // P5 O7 M8
@@ -1322,7 +1276,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       recordListeners.add(listener);
       return () => void recordListeners.delete(listener);
     },
-    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name),
+    handles: (name) => ENGINE_HOST_ACTS.has(name) || MACHINE_ACTS.has(name) || PROJECT_CALLS.has(name) || SESSION_CALLS.has(name) || GIT_READ_CALLS.has(name) || MACHINE_CALLS.has(name) || SUBSTITUTES.has(name) || PAGED_READS.has(name) || name === 'session.appEvents' || TARGETED_CALLS.has(name) || WATCH_COMMANDS.has(name) || PTY_NAMES.has(name) || artifacts.handles(name) || SHEET_OVER_LINK.has(name),
     async dispatch(link, name, input, ctx) {
       try {
         return await run(link, name, record(input) ?? {}, ctx);
@@ -1366,9 +1320,6 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       const lane = machines.get(machine)?.lanes.get(app);
       if (lane?.open === true) lane.session.replay();
       attention.replay(machine, app); // fix waves 1, 5: the feed's items, which the stream's replay leaves out while it is fed
-      // the UX wave, U9 (M5): the generation settled, for the page that has just subscribed to a session held here
-      const round = rounds.get(machine);
-      if (lane?.open === true && round?.settled != null && round.link.state() === 'up') deps.emit(machine, 'remote.settled', { machine, generation: round.settled });
     },
     terminals,
     stop() {
@@ -1385,11 +1336,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       connectors.stop(); // P5 O7 M5c
       windows.stop();
       port.stop();
-      for (const { lanes } of machines.values()) for (const lane of lanes.values()) lane.session.stop();
+      for (const { lanes, off } of machines.values()) {
+        off();
+        for (const lane of lanes.values()) lane.session.stop();
+      }
       machines.clear();
       follows.clear();
-      for (const round of rounds.values()) round.off();
-      rounds.clear();
     },
   };
 }
