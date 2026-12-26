@@ -39,9 +39,9 @@ Terminal times fall in two groups exactly 0.5 s apart because the driver's own c
 
 **Cold open.** For an app session the host takes 375 ms to answer, waiting for the transcript to be read; #1261 removes that wait. For a terminal session the host spends 200 ms on its first reading of a transcript, which in real use happened on about 5% of opens.
 
-**Drafts.** 23 of 31 switches back to an app session found the message box without its draft (`lost-draft`). The draft is kept on the host, and the box is rebuilt empty and filled one round trip later, so the text is late, not gone. But the app fills it only if nothing was typed meanwhile (`mount`, `src/renderer/src/composer/editor/controller.ts`), and the next save replaces the draft on the host. A person who types at once loses the older text, more easily on a slow link. The loss itself is read from the code and not yet reproduced.
+**Drafts.** 23 of 31 switches back to an app session found the message box without its draft (`lost-draft`). The draft is kept on the host, and the box is rebuilt empty and filled one round trip later, so the text is late, not gone. But the app fills it only if nothing was typed meanwhile (`mount`, `src/renderer/src/composer/editor/controller.ts`), and the next save replaces the draft on the host. A person who types at once loses the older text, more easily on a slow link, and so does one who sends at once (the send clears the stored draft too) or who opens the session while its machine is away. A test shows each of these on master; the fix is held on branch `rw-lost-draft`: nothing is saved until the box has taken the stored draft in, which then goes before what was typed.
 
-**Not explained.** Stop on an app session shows its feedback 100 ms later than on a terminal session.
+**Stop.** The button acknowledges nothing by itself. It changes when the turn has ended, one round trip and the host's own work later, or reads "Stopping…" once 300 ms have passed (`STOPPING_AFTER_MS`, `src/renderer/src/lane-b/stop-act.ts`), so the figures here are the turn's end and miss the 100 ms target on any link. Showing the press at once would meet it without a faster link. The turn's end reaches the page 100 ms later for an app session than for a terminal one, on the same link and with the host's own part at 1 ms; that difference is not explained.
 
 ## Validity
 
