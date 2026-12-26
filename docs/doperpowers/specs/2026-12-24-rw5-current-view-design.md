@@ -1,6 +1,6 @@
 # The current view of an app session
 
-> **Parent:** RW5 of [One workstation across machines](2026-12-20-remote-workstation-design.md), the view half of contract X4. **Status:** DRAFT, not chosen and not approved; one architectural review folded in (2026-12-26). The owner decides, since this changes how every app session opens. **Evidence:** [the open study](../ledgers/2026-12-24-rw4-open-study.md). The [baseline](../ledgers/2026-12-26-rw3-small-baseline.md) does not price it: its sessions are short.
+> **Parent:** RW5 of [One workstation across machines](2026-12-20-remote-workstation-design.md), the view half of contract X4. **Status:** approved by the owner on 2026-12-26 ("Yes, everywhere": sessions on this Mac and on other machines) as of `0207a4817d`. One architectural review was folded in before; what it changed is read once more before building. **Evidence:** [the open study](../ledgers/2026-12-24-rw4-open-study.md). The [baseline](../ledgers/2026-12-26-rw3-small-baseline.md) does not price it: its sessions are short.
 
 ## Purpose
 

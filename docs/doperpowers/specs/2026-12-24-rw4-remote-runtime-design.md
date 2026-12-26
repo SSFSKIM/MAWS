@@ -1,6 +1,6 @@
 # One remote runtime
 
-> **Parent:** RW4 of [One workstation across machines](2026-12-20-remote-workstation-design.md), contract X3. **Status:** DRAFT, not chosen and not approved; one architectural review folded in (2026-12-26). **Evidence:** ["Connecting" in the open study](../ledgers/2026-12-24-rw4-open-study.md#connecting) and [RW3's baseline](../ledgers/2026-12-26-rw3-small-baseline.md).
+> **Parent:** RW4 of [One workstation across machines](2026-12-20-remote-workstation-design.md), contract X3. **Status:** approved by the owner on 2026-12-26 ("Build all of it") as of `0207a4817d`, with one architectural review folded in before. **Evidence:** ["Connecting" in the open study](../ledgers/2026-12-24-rw4-open-study.md#connecting) and [RW3's baseline](../ledgers/2026-12-26-rw3-small-baseline.md).
 
 ## Purpose
 
@@ -57,6 +57,17 @@ Priority between bulk and urgent traffic is RW7's. This gives it one place to pl
 9. Delayed callbacks from a replaced connection change nothing, in a background tab too.
 
 *Before 1 can be measured:* the harness counts a relay dial that lost the race as a switch of routes and fails the run (`afterCut`, `test/support/rw/route.ts`). It must count the channel that was adopted.
+
+## Delivery
+
+1. **The reconnect:** the race on every connection, its retry pace, and the winner that stays, together. The race alone would cut work that has just started. Useful without the rest.
+2. **The owner above the link:** view states, retries and reasons, for both kinds of session.
+
+Each lands on its own, after `doperpowers:review-code` at `high` and the hosted gates its change needs. The first also needs a before and after of the short drop on hosted Macs, stamped by the frame in the page (acceptance 1).
+
+## Progress
+
+- 2026-12-26: approved.
 
 ## Open questions
 
