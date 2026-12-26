@@ -26,7 +26,7 @@ import { codecOf } from '@shared/ipc/validate';
 import { LINK_REGISTRY } from '../machines/link-surface';
 import { refusalError } from '../machines/remote/dispatch';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
-import { answersClosed, isStopped, stoppedWords } from '@shared/machine/view-words';
+import { answersClosed, cantOpenWords, endedWords, isStopped } from '@shared/machine/view-words';
 import type { RemoteSessionState } from './remote-session';
 
 const codec = codecOf(LINK_REGISTRY);
@@ -141,12 +141,13 @@ export function sessionReason(state: Pick<RemoteSessionState, 'record' | 'stream
   if (link.refusal !== null) return `${machine} refused this device (${link.refusal})`;
   if (state.ended === 'closed') return `the link to ${machine} closed`;
   // The session's own right withdrawn (a share or grant taken back) while the device stays allowed on the machine.
-  if (state.ended === 'removed') return `${machine} no longer lets you open this session`;
+  // One it never let this person open says no more than that.
+  if (state.ended === 'removed' || state.ended === 'grade') return view?.reason === 'access' ? cantOpenWords(machine) : `${machine} no longer lets you open this session`;
   // board #525: the read refused at the member's grade, in the words the renderer knows (it names whom to ask)
   if (state.record === null && state.readRefused === true) return READ_REFUSED;
   if (state.record === null) return state.stream === 'ended' ? `${machine} can’t place this session` : `Opening on ${machine}…`;
   // RW4: the link is up and the machine stopped vouching for the session: a control may not promise what can't be seen
-  if (link.state === 'up' && view !== null && view.verifies && isStopped(view)) return stoppedWords(machine);
+  if (link.state === 'up' && view !== null && view.verifies && isStopped(view)) return endedWords(view, machine);
   return null;
 }
 

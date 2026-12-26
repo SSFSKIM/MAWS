@@ -168,24 +168,22 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
     entry.again.reset();
     if (entry.fed !== null && entry.fed !== record.appId) unfeed(entry);
     pair(machine, session, record.appId);
+    ownerOf(link).alias(record.appId, session); // RW4
     stand(entry, 'held', record);
     entry.fed = record.appId;
     deps.checkout.open(link, record.appId);
   }
 
-  /** What `machine` was last told to hold, by a link that ended: a link made again shows it until it answers. */
-  const last = new Map<string, SessionRecord>();
-
   function open(machine: MachineRef, session: string): void {
     const key = keyOf(machine, session);
     const link = deps.remote(machine);
     if (link === null || entries.has(key)) return;
-    const kept = last.get(key) ?? null;
-    last.delete(key);
-    const entry: Entry = { machine, session, link, standing: kept === null ? 'reading' : 'away', record: kept, fed: null, asks: 0, again: ownerOf(link).retry({ backoffMs: retryMs }), off: () => {} };
+    const entry: Entry = { machine, session, link, standing: 'reading', record: null, fed: null, asks: 0, again: ownerOf(link).retry({ backoffMs: retryMs }), off: () => {} };
     entries.set(key, entry);
     const offState = link.onState((state) => {
-      if (live(entry) && state !== 'up') stand(entry, 'away', entry.record);
+      if (!live(entry) || state === 'up') return;
+      if (link.ended() === 'removed') without(entry, 'no-access'); // RW4: this Mac's access there was taken away
+      else stand(entry, 'away', entry.record);
     });
     // A channel's peer may be another build than the last one's. While the record is held the feed, opened again on
     // the channel, reads it afresh.
@@ -195,9 +193,17 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
       entry.again.reset();
       void ask(entry);
     });
+    // RW4: the person's access to the session was taken away, as its conversation's own stream said (lane A's), or given back
+    const offBarred = ownerOf(link).onBarred((of, barred) => {
+      if (of !== session || !live(entry)) return;
+      entry.asks += 1; // what was asked is not taken
+      if (barred) without(entry, 'no-access');
+      else void ask(entry);
+    });
     entry.off = () => {
       offState();
       offChannel();
+      offBarred();
     };
     tell(entry);
     void ask(entry);
@@ -212,8 +218,9 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
     entry.again.stop();
     unfeed(entry);
     if (deps.remote(machine) === entry.link) return;
-    // the link went, not the tab: what is on screen stays, as last known
-    if (entry.record !== null) last.set(key, entry.record);
+    // RW4: its machine left the roster (signed out, or this Mac's access there ended): nothing of it is kept
+    unpair(machine, session);
+    entry.record = null;
     entry.standing = 'away';
     tell(entry);
   }
@@ -296,7 +303,6 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
       }
       entries.clear();
       pairs.clear();
-      last.clear();
     },
   };
 }

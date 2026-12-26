@@ -15,6 +15,11 @@
 //     unverified   the machine's endpoint sends no such mark (`rl2.ready-mark`): what it sends is drawn and acts as it did
 //                  before views had a state, and nothing says it is current
 //   (its shape and each reason: RemoteViewSchema, src/shared/ipc/schema/remote.ts)
+//   Access taken away (the subscription ended `removed`, or `grade` once it had been granted; the link's own refusal; the
+//   machine gone from the roster, which closes its link) leaves nothing: the view is unknown, `removed`, whoever drew it
+//   forgets it, and the session is `barred`, so an answer still on its way is not given out, until it is granted again.
+//   A `grade` to a subscription not yet granted may be a machine that can't place the session yet: GRADE_TRIES of them in
+//   a row are believed.
 //   A lost channel, a pause and an end move it at once, whatever the link still reports in its grace.
 // - A retry: what a consumer asks again (a subscription ended, a read that failed). It waits on a backoff while the link
 //   carries, on nothing while it doesn't, and runs at once when a channel becomes current or a probe is answered, its
@@ -32,13 +37,15 @@ import { peerLists } from './capabilities';
 import type { RemoteLink, Subscription, SubscribeRequest, SubscriptionSink } from './link';
 
 const READY = 'rl2.ready-mark';
-/** Ends that say the person may not see the session (any more). */
-const NO_ACCESS: ReadonlySet<string> = new Set(['removed', 'grade']);
+/** How many subscriptions in a row are refused `grade` before a view drawn here is taken as closed to the person. */
+export const GRADE_TRIES = 5;
 
 export interface View {
   state(): RemoteView;
   /** Its next subscription; what an earlier one still says moves nothing. */
   subscribe(request: SubscribeRequest, sink: SubscriptionSink): Subscription;
+  /** Its consumer gives the view up as closed to the person: access taken away, where any had been given (`given`: what its stream never delivered, its record or its feed). */
+  revoke(given?: boolean): void;
   /** The view is let go. */
   close(): void;
 }
@@ -61,8 +68,23 @@ export interface MachineOwner {
   ups(): number;
   /** Told at each move of the phase, the reconnecting minute's end included. */
   onPhase(listener: (phase: LinkPhase) => void): () => void;
-  /** `first`: read at each channel, whether it is on screen. `changed`: its state may have moved (told after its sink was). */
-  view(options: { first(): boolean; changed(): void }): View;
+  /**
+   * `session`: the bare id its windows name it by. `first`: read at each channel, whether it is on screen. `changed`: its
+   * state may have moved (told after its sink was).
+   */
+  view(options: { session: string; first(): boolean; changed(): void }): View;
+  /** Whether access to the session, or to the machine, was taken away and not given back: nothing read of it is given out. */
+  barred(session?: string): boolean;
+  /** The moment, for `closedSince`. */
+  mark(): number;
+  /** Whether the session is `barred`, or was at any time after `mark`: an answer asked for then is not given out, whatever stands now. */
+  closedSince(mark: number, session: string): boolean;
+  /** `other` is one more name the machine has for `session`: what is said of either is said of both. */
+  alias(other: string, session: string): void;
+  /** The session is to be asked for again: barred no more, until the machine says so again. */
+  unbar(session: string): void;
+  /** Told at each session's access taken away (`barred`) and given back. */
+  onBarred(listener: (session: string, barred: boolean) => void): () => void;
   retry(options: { backoffMs: readonly [number, number]; first?(): boolean }): Retry;
   /** When a read of a view may go: at once for one on screen, else after those. */
   turn(first: boolean): Promise<void>;
@@ -86,6 +108,19 @@ function createOwner(link: RemoteLink): MachineOwner {
   let minute: ReturnType<typeof setTimeout> | null = null;
   const phaseListeners = new Set<(phase: LinkPhase) => void>();
   const views = new Set<{ lost(): void; listed(): void }>();
+  const barred = new Set<string>();
+  const bars = new Map<string, number>(); // by session, the latest of the `barrings` that was its
+  let barrings = 0;
+  const names = new Map<string, string>(); // `alias`
+  const barredListeners = new Set<(session: string, barred: boolean) => void>();
+  function bar(session: string, on: boolean): void {
+    if (barred.has(session) === on) return;
+    if (on) {
+      barred.add(session);
+      bars.set(session, ++barrings);
+    } else barred.delete(session);
+    for (const listener of [...barredListeners]) listener(session, on);
+  }
   const retries = new Set<{ first(): boolean; readonly waiting: object | null; wake(): void }>();
 
   function moved(): void {
@@ -134,7 +169,7 @@ function createOwner(link: RemoteLink): MachineOwner {
   });
   link.onProbed(wake); // the link proved healthy with no change of state: what failed on the way is asked again
 
-  return {
+  const owner: MachineOwner = {
     link,
     phase: phaseNow,
     ups: () => ups,
@@ -144,11 +179,35 @@ function createOwner(link: RemoteLink): MachineOwner {
     },
     turn: (first) => (first ? undefined : link.turn?.(false)) ?? Promise.resolve(),
 
-    view({ first, changed }) {
+    barred: (session) => link.ended() !== null || (session !== undefined && (barred.has(session) || barred.has(names.get(session) ?? session))),
+    mark: () => barrings,
+    closedSince: (mark, session) => owner.barred(session) || [session, names.get(session) ?? session].some((name) => (bars.get(name) ?? 0) > mark),
+    alias: (other, session) => void (other !== session && names.set(other, session)),
+    unbar: (session) => bar(session, false),
+    onBarred(listener) {
+      barredListeners.add(listener);
+      return () => void barredListeners.delete(listener);
+    },
+
+    view({ session, first, changed }) {
       let held = false; // something of it was delivered here
       let mine: object | null = null; // the latest subscription's
       let verifies = peerLists(link, READY);
       let now: RemoteView = { state: 'unknown', reason: null, missing: [], verifies };
+      let granted = false; // on this channel: each one asks the machine anew
+      let refusals = 0; // subscriptions refused `grade` in a row, ungranted
+      const revoked = (): RemoteView => {
+        held = false;
+        bar(session, true);
+        return { state: 'unknown', reason: 'removed', missing: [], verifies };
+      };
+      const endedBy = (reason: string, why: ViewReason | undefined): RemoteView => {
+        if (reason === 'removed' || reason === 'closed' || (reason === 'grade' && granted)) return revoked();
+        if (reason !== 'grade') return lastKnown(why ?? 'ended');
+        refusals += 1;
+        if (!held) return lastKnown('access');
+        return refusals < GRADE_TRIES ? lastKnown(null) : revoked();
+      };
       const lastKnown = (reason: ViewReason | null): RemoteView => ({ state: held ? 'last-known' : 'unknown', reason, missing: [], verifies });
       /** Whether this channel's machine says when a view is current; with none current, as the last one's did. */
       const judge = () => {
@@ -166,6 +225,7 @@ function createOwner(link: RemoteLink): MachineOwner {
       };
       const entry = {
         lost() {
+          granted = false;
           if (now.state === 'unknown' || now.state === 'last-known') return;
           now = lastKnown('route');
           changed();
@@ -190,11 +250,17 @@ function createOwner(link: RemoteLink): MachineOwner {
             if (mine === token) changed();
           };
           letGo();
+          granted = false;
           let stopped = false; // it was, and the state that starts it again is still on its way
           const sub = link.subscribe(
             request,
             {
               subbed(mode, at) {
+                if (mine === token) {
+                  granted = true;
+                  refusals = 0;
+                  bar(session, false);
+                }
                 // A machine that had stopped the view vouches for it again only with the state it starts from
                 stopped = mode === 'snapshot' && isStopped(now);
                 move(stopped ? now : answering(), () => sink.subbed(mode, at));
@@ -221,7 +287,7 @@ function createOwner(link: RemoteLink): MachineOwner {
               },
               ended(reason, why) {
                 judge();
-                move(lastKnown(NO_ACCESS.has(reason) ? 'access' : reason === 'closed' ? 'route' : (why ?? 'ended')), () => sink.ended(reason, why));
+                move(mine === token ? endedBy(reason, why) : now, () => sink.ended(reason, why));
               },
             },
             { first },
@@ -233,6 +299,10 @@ function createOwner(link: RemoteLink): MachineOwner {
               if (mine === token) letGo();
             },
           };
+        },
+        revoke(given = false) {
+          mine = null;
+          now = given || held || link.ended() !== null ? revoked() : now.reason === 'removed' ? now : lastKnown('access');
         },
         close() {
           mine = null;
@@ -295,4 +365,5 @@ function createOwner(link: RemoteLink): MachineOwner {
       };
     },
   };
+  return owner;
 }

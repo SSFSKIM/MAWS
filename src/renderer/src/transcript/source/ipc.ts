@@ -15,7 +15,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
 import { useSessions } from '../../stores/sessions'; // board 913: whether the index holds the session's transcript
 import { selectOffline, useMachines } from '../../stores/machines'; // board 952: a machine the roster says is not up
-import { linkPhaseNow, phaseWords } from '../../app/machine-mark'; // board 952: the link's words for it
+import { linkWordsNow } from '../../app/machine-mark'; // board 952: the link's words for it
 import { turnId as turnIdOf } from '../model/keys';
 import { opensTurn } from '../model/head'; // UX wave U4a: promptOf, a joined message
 import type { TranscriptState } from '../model/reduce';
@@ -182,7 +182,7 @@ async function askedOfMachine<N extends CommandName>(appSessionId: AppSessionId,
   if (result !== null && (result.ok || !unreachable(result) || watch?.ended.signal.aborted)) return result;
   readAgainAtReturn(appSessionId, machine, asked);
   // the roster says the machine is not up: its phase's words (a phase that is not `up` always has them)
-  if (result === null || down()) return { ok: false, error: { code: result?.error.code ?? 'host_unavailable', message: phaseWords(linkPhaseNow(machine), remoteMachineName(appSessionId))! } };
+  if (result === null || down()) return { ok: false, error: { code: result?.error.code ?? 'host_unavailable', message: linkWordsNow(machine, remoteMachineName(appSessionId))! } };
   return result;
 }
 

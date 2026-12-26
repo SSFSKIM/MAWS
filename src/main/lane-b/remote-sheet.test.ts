@@ -14,6 +14,7 @@ import { FakeLink, MINI, type FakeAct, type FakeSub } from '../../../test/lane-b
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { CallResult } from '../machines/remote/link';
+import { ownerOf } from '../machines/remote/owner';
 import { createRemoteLaneB, routeLaneB } from './remote';
 import { putResultOf } from './remote-sheet';
 
@@ -81,6 +82,27 @@ function lab(peers: string[] = SERVES) {
     emitted,
   };
 }
+
+// RW4: the feed may go on naming a session closed to this person, and names it by its engine session
+it('says no sheet of a session closed to this person, nor gives one out, until it is open again', async () => {
+  const l = await opened();
+  l.snapshot([summary(S1, { seq: 1, appSessionId: 'app-1' as never }), summary(S2, { seq: 1 })]);
+  const owner = ownerOf(l.link);
+  const view = owner.view({ session: 'app-1', first: () => true, changed: () => {} });
+  view.subscribe({ session: { lane: 'B', id: 'app-1' }, view: 'full', cursor: null }, { subbed() {}, snapshot() {}, event() {}, paused() {}, resumed() {}, ended() {} });
+  const { sink } = l.link.open().at(-1)!;
+  sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
+  sink.snapshot({ epoch: 'L1', seq: 0 }, {});
+  sink.ended('grade');
+  await Promise.resolve();
+  l.change(S1, summary(S1, { seq: 2, appSessionId: 'app-1' as never }));
+  expect(l.said().slice(2)).toEqual([[S1, null]]);
+  expect(await l.cmd('sheet.list', {})).toMatchObject({ value: { sessions: [{ session: S2 }] } });
+  expect(await l.cmd('sheet.view', { session: S1, page: 0 })).toMatchObject({ ok: false, error: { issues: { refusal: 'removed' } } });
+  owner.unbar('app-1');
+  await Promise.resolve();
+  expect(l.said().at(-1)).toEqual([S1, 2]);
+});
 
 /** The lab with the roster said and the feed's first `sub` made. */
 async function opened(peers: string[] = SERVES) {

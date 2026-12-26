@@ -110,7 +110,7 @@ import { requestDigestOf } from '@shared/host/request-digest';
 import { liveEventIdOf } from '@shared/graph/event-id';
 import type { SessionEvent } from '@shared/graph/events';
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
-import type { CommandInput, CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
+import type { CommandInput, CommandName, CommandOutput, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import { PROJECT_ACTS_CAPABILITY, REQUEST_BOUND_ANSWER_CAPABILITY, RESUME_REFUSED, SPECULATIVE_ACQUIRE_CAPABILITY, STALE_STOP, TURN_BOUND_STOP_CAPABILITY, type PresentedStop, type Resume } from '@shared/ipc/schema/session';
 import { ENGINE_MODELS_CAPABILITY } from '@shared/ipc/schema/engine'; // the UX wave (obs 4)
 import { failureWords, REMOTE_NEEDS } from '@shared/ipc/remote-unavailable';
@@ -129,6 +129,7 @@ import { REMOTE_TIMING } from '../machines/remote/timing'; // the UX wave (U6f):
 import { peerLists } from '../machines/remote/capabilities';
 import { needsProjectActs } from '../machines/project-acts-peer';
 import { isSpeculativeAcquire } from '../machines/speculative-acquire-peer'; // board 951
+import { gradeOf } from '@shared/ipc/grades';
 import { callOverLink, dispatchOverLink, inTurn, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, RemoteLink } from '../machines/remote/link';
 import { ArtifactMachines } from '../artifacts/machines';
@@ -287,7 +288,7 @@ export interface RemoteLaneB {
   /** P5 O7 M6: every RL2 machine's attention, from its feed, for the badge and the notifier. */
   attention: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange' | 'sayAgain' | 'join'>;
   /** The hosted store's H8: each machine's word on its questions, from its `sheet` feed. */
-  sheetWords: Pick<RemoteSheets, 'words' | 'onWords'>;
+  sheetWords: Pick<RemoteSheets, 'words' | 'onWords' | 'names'>;
   /** P5 O7 M5a: `remote.openCopy` (main's handler's) and a remote artifact's files for Save As (src/main/library/files.ts). */
   artifacts: Pick<RemoteArtifacts, 'openCopy' | 'files' | 'scheme' | 'assets' | 'copyInto'>; // P5 O7 M5b: scheme, assets; UX wave U6b-2: copyInto
   /** 2026-12-23: the records of the sessions terminals hold on other machines (./remote-terminal.ts). */
@@ -427,6 +428,24 @@ const withoutResume = (input: unknown): unknown => {
   return rest;
 };
 
+/** RW4: what a page lets go of is the machine's to hear, whatever the person may still read there. */
+const LETS_GO: ReadonlySet<CommandName> = new Set<CommandName>(['files.unwatch', 'git.unwatch', 'fs.unfollow']);
+
+/** RW4: a machine's answer about many of its sessions, without those closed to this person. */
+function withoutBarred(name: CommandName, answer: CommandResult<CommandName>, barred: (session: string) => boolean): CommandResult<CommandName> {
+  if (!answer.ok) return answer;
+  if (name === 'session.search') {
+    const value = answer.value as CommandOutput<'session.search'>;
+    return { ok: true, value: { ...value, hits: value.hits.filter((hit) => !barred(hit.appSessionId)) } } as CommandResult<CommandName>;
+  }
+  if (name === 'session.list') {
+    const value = answer.value as CommandOutput<'session.list'>;
+    return { ok: true, value: { ...value, sessions: value.sessions.filter((record) => !barred(record.appId)) } } as CommandResult<CommandName>;
+  }
+  if (name === 'attention.list') return { ok: true, value: (answer.value as CommandOutput<'attention.list'>).filter((item) => !barred(item.appSessionId)) } as CommandResult<CommandName>;
+  return answer;
+}
+
 export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) => RemoteLink | null, laneB: RemoteLaneB): RemoteDispatch {
   const routed: RemoteDispatch = async (machine, name, input, ctx) => {
     const stood = machineStandIn?.(machine, name, input); // a harness build's fixture alone (above)
@@ -455,12 +474,30 @@ export function routeLaneB(base: RemoteDispatch, remote: (machine: MachineRef) =
   // 2026-12-23: a terminal session's record is main's to say: the page's read of it is answered from what is held here, as
   // is (null while there is none), and `remote.terminal` said again; what goes to the machine names it as the machine does
   const about: RemoteDispatch = async (machine, name, input, ctx) => {
-    if (remote(machine) === null) return routed(machine, name, input, ctx);
+    const link = remote(machine);
+    if (link === null) return routed(machine, name, input, ctx);
     const app = (input as { appSessionId?: unknown } | null | undefined)?.appSessionId;
+    // RW4: nothing read of a session, or a machine, this person's access to was taken away is given out, an answer that was
+    // on its way included. `laneA.*` reads only what its own watch holds, which ended with it
+    const grade = gradeOf(name);
+    const floor = typeof grade === 'object' ? grade.floor : grade;
+    const reads = !name.startsWith('laneA.') && !LETS_GO.has(name) && (floor === 'list' || floor === 'view');
+    const owner = ownerOf(link);
+    const sheet = name.startsWith('sheet.') ? (input as { session?: unknown } | null | undefined)?.session : undefined;
+    // a sheet is its keeper's, whichever session's storage holds it
+    const of = typeof app === 'string' ? [app] : typeof sheet === 'string' ? laneB.sheetWords.names(machine, sheet) : ctx.session === undefined ? [] : [ctx.session];
+    const mark = owner.mark();
+    const barred = () => reads && (owner.barred() || of.some((id) => owner.closedSince(mark, id)));
+    const refused = () => refusalError(name, link.name, { code: 'removed' });
+    if (barred()) {
+      if (name === 'session.get' && typeof app === 'string') laneB.replay(machine, app); // a page that just subscribed hears why
+      return refused();
+    }
     const held = name === 'session.get' && typeof app === 'string' ? laneB.terminals.held(machine, app) : undefined;
     if (held !== undefined) return { ok: true, value: held } as CommandResult<CommandName>;
     const asked = laneB.terminals.inward(machine, name, input, ctx);
-    return laneB.terminals.answer(machine, name, await routed(machine, name, asked.input, asked.ctx));
+    const answer = laneB.terminals.answer(machine, name, await routed(machine, name, asked.input, asked.ctx));
+    return barred() ? refused() : withoutBarred(name, answer, (id) => owner.closedSince(mark, id));
   };
   // the UX wave, U9 (M5): New chat's chooser reads a machine's projects and its home's first page together
   return async (machine, name, input, ctx) => {
@@ -484,7 +521,7 @@ function chooserReadOf(name: CommandName, input: unknown): ChooserRead | null {
 type Fields = Record<string, unknown>;
 type Send = { name: CommandName; fields: Fields; resolve(result: CommandResult<CommandName>): void };
 /** One session's lane: its fold, whether a tab holds it, its sends, and the resume out for it. */
-type Lane = { session: RemoteSession; open: boolean; sends: Send[]; sending: boolean; acquiring: Promise<CommandResult<CommandName>> | null };
+type Lane = { session: RemoteSession; open: boolean; /** RW4: a window showed it when its tabs were last read. */ shown: boolean; sends: Send[]; sending: boolean; acquiring: Promise<CommandResult<CommandName>> | null };
 type Context = { launchId: string; engineSessionId: string };
 
 const record = (value: unknown): Fields | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Fields) : null);
@@ -543,7 +580,12 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       terminals.following(machine, app);
       sessionOf(machine, app)?.kick();
     },
-    stopped: (machine, app) => void terminals.stopped(machine, app),
+    stopped(machine, app, reason, granted) {
+      terminals.stopped(machine, app);
+      // RW4: an idle session has no stream to say it. A tab may hold it beside its terminal's (`feedHolders`)
+      if (reason === 'removed') sessionOf(machine, app)?.stop('removed', true);
+      else if (granted) void sessionOf(machine, app)?.doubt();
+    },
     unfollowed: (machine, app) => sessionOf(machine, app)?.unfollowed(),
     log: deps.log,
   });
@@ -660,7 +702,16 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     if (held !== undefined) for (const [app, lane] of held.lanes) end(link.machine, app, lane, 'closed');
     const lanes = new Map<string, Lane>();
     const off = link.onState((state) => {
-      if (state === 'up') for (const app of lanes.keys()) opens.get(`${link.machine}/${app}`)?.up();
+      if (link.ended() === 'removed') {
+        // RW4: this Mac's access there was taken away: an idle session has no subscription to hear it on
+        for (const { session } of lanes.values()) if (session.state.ended !== 'removed') session.stop('removed');
+        return;
+      }
+      if (state !== 'up') return;
+      for (const [app, lane] of lanes) {
+        opens.get(`${link.machine}/${app}`)?.up();
+        if (lane.open && lane.session.state.ended !== null) lane.session.start(); // RW4: access may be back, or the session placed
+      }
     });
     held?.off();
     machines.set(link.machine, { link, lanes, off });
@@ -697,14 +748,24 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         othersSession: () => deps.othersOf?.(machine, app) ?? false, // board #525: a refused read is a reader's grade only there
         nextAnswer: () => countAnswer(machine, app), // P5 O15 M2b
         shown: () => shown(machine, app), // RW4
+        revoked() {
+          // RW4: what is followed and held beside the stream goes with it
+          streamFeed.close(machine, app);
+          attention.streamsChanged(machine, app);
+          recordsChanged();
+        },
         log: deps.log,
       });
-      lanes.set(app, (lane = { session, open: false, sends: [], sending: false, acquiring: null }));
+      lanes.set(app, (lane = { session, open: false, shown: false, sends: [], sending: false, acquiring: null }));
       opens.set(`${machine}/${app}`, openTiming(link.name, app, link.state() === 'up', now, deps.log));
     }
     const was = lane.open;
     lane.open = true;
-    lane.session.start();
+    // RW4: a session closed to this person is asked for again when it comes on screen (or the link returns, `lanesOf`), not
+    // at each move of any tab
+    const on = shown(machine, app);
+    if (!was || !ownerOf(link).barred(app) || (on && !lane.shown)) lane.session.start();
+    lane.shown = on;
     if (!was) attention.rowsChanged(); // C6.2 (Z9): a lane opened, or one a send kept opened again, places its sheet items
   }
 
@@ -745,6 +806,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     lingerMs: timing.unsubscribeLingerMs,
     open,
     close,
+    left: (machine, app) => void Object.assign(machines.get(machine)?.lanes.get(app) ?? {}, { shown: false }),
   });
   const offRemote = deps.onRemote(() => {
     for (const link of [...follows.keys()]) if (deps.remote(link.machine) !== link) follows.delete(link);
@@ -1186,7 +1248,9 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     const owner = ownerOf(link);
     const first = () => shown(link.machine, app);
     let held: Lane | undefined; // the open lane it is read for: none for a view no tab holds
+    const mark = owner.mark();
     const wanted = () => {
+      if (owner.closedSince(mark, app)) return false; // its access went meanwhile
       const lane = laneNow(link, app);
       if (lane?.open === true) held ??= lane;
       return held === undefined ? deps.remote(link.machine) === link : lane === held && held.open;
@@ -1334,7 +1398,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
       copyInto: (machine, source, ...rest) => artifacts.copyInto(machine, { ...source, appSessionId: terminals.machineId(machine, source.appSessionId) }, ...rest),
     },
     attention: { machines: () => attention.machines(), machine: (machine) => attention.machine(machine), onChange: (listener) => attention.onChange(listener), sayAgain: () => attention.sayAgain(), join: (waits) => attention.join(waits) },
-    sheetWords: { words: (machine) => sheets.words(machine), onWords: (listener) => sheets.onWords(listener) },
+    sheetWords: { names: (machine, session) => sheets.names(machine, session), words: (machine) => sheets.words(machine), onWords: (listener) => sheets.onWords(listener) },
     replay(machine, app) {
       const lane = machines.get(machine)?.lanes.get(app);
       if (lane?.open === true) lane.session.replay();

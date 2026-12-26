@@ -9,6 +9,7 @@ import { NEUTRAL_DOOR, SHEET_LOOKUP_MAX, type SheetViewItem, type SheetViewPage 
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { hostStatus } from '../test-support/host-status';
+import { applyRemoteView, resetRemoteLaneBStore } from '../lane-b/remote-session'; // RW4
 import { EMPTY_MEMORY, reconcile, type SentAct } from '../sheet/memory';
 import {
   connectSheets,
@@ -495,6 +496,12 @@ describe('another machine’s sheets', () => {
     expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
     expect(ids(other)).toEqual(['q2']);
     expect(selectSheetMemory(useSheets.getState(), other).drafts.get('q2')).toEqual(draft);
+    // RW4: said null because the session was closed to this person: what they wrote and did not send stays theirs
+    applyRemoteView({ appSessionId: other as AppSessionId, view: { state: 'unknown', reason: 'removed', missing: [], verifies: true } });
+    fake.event('sheet.changed', { session: T, summary: null }, OTHER_MACHINE);
+    expect(useSheets.getState().models.has(other)).toBe(false);
+    expect(selectSheetMemory(useSheets.getState(), other)).toEqual({ ...EMPTY_MEMORY, drafts: new Map([['q2', draft]]) });
+    resetRemoteLaneBStore();
     first();
     second();
     off();

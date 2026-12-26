@@ -2,7 +2,7 @@
 // asked again goes.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeLink } from '../../../../test/lane-b/fake-link';
-import { ownerOf } from './owner';
+import { GRADE_TRIES, ownerOf } from './owner';
 import type { SubscriptionSink } from './subs';
 
 const AT = { epoch: 'L1', seq: 1, idx: 0 };
@@ -12,7 +12,7 @@ function open(peers: string[] = ['rl2.ready-mark']) {
   const link = new FakeLink();
   link.peers = peers;
   const changed = vi.fn();
-  const view = ownerOf(link).view({ first: () => true, changed });
+  const view = ownerOf(link).view({ session: 'app-1', first: () => true, changed });
   const subscribe = () => {
     view.subscribe({ session: { lane: 'B', id: 'app-1' } }, silent);
     return link.subs.at(-1)!.sink;
@@ -50,11 +50,42 @@ describe('a view', () => {
     sink.ended('unavailable', 'not-running');
     expect(view.state()).toMatchObject({ state: 'last-known', reason: 'not-running' });
     // the next subscription: what the last one still says moves nothing
-    const next = subscribe();
+    subscribe();
     sink.ready!(AT, []);
     expect(view.state()).toMatchObject({ state: 'last-known', reason: 'not-running' });
-    next.ended('removed');
-    expect(view.state()).toMatchObject({ state: 'last-known', reason: 'access' });
+  });
+
+  it('holds nothing once access is taken away, and gives out no read of the session until it is granted again', () => {
+    const drawn = () => {
+      const o = open();
+      const sink = o.subscribe();
+      sink.subbed('snapshot', AT);
+      sink.snapshot(AT, {});
+      sink.ready!(AT, []);
+      return { ...o, sink, barred: () => ownerOf(o.link).barred('app-1') };
+    };
+    for (const reason of ['removed', 'grade', 'closed']) {
+      const { view, sink, barred, subscribe, link } = drawn();
+      sink.ended(reason);
+      expect([reason, view.state().state, view.state().reason, barred(), ownerOf(link).barred('app-2')]).toEqual([reason, 'unknown', 'removed', true, false]);
+      subscribe().subbed('snapshot', AT);
+      expect(barred()).toBe(false);
+    }
+    // refused before it is granted, the machine may only not place the session yet: what is drawn stands until it says so again and again
+    const { view, sink, barred, subscribe } = drawn();
+    sink.ended('unavailable');
+    for (let n = 1; n < GRADE_TRIES; n += 1) subscribe().ended('grade');
+    expect([view.state().state, barred()]).toEqual(['last-known', false]);
+    subscribe().ended('grade');
+    expect([view.state().state, view.state().reason, barred()]).toEqual(['unknown', 'removed', true]);
+    // never let in: there is nothing to take away
+    const other = open();
+    other.subscribe().ended('grade');
+    expect(other.view.state()).toMatchObject({ state: 'unknown', reason: 'access' });
+    // the link itself ended: every session of the machine, asked for or not
+    const lost = drawn();
+    lost.link.end('removed');
+    expect(ownerOf(lost.link).barred('app-2')).toBe(true);
   });
 
   it('stops being current when this app lets its subscription go or opens another, until that one’s mark', () => {

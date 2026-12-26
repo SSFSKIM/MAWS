@@ -235,6 +235,16 @@ function clip(text: string, cap: number): string {
   return `${text.slice(0, end)}…`;
 }
 
+/** RW4: access to these sessions was taken away: their questions and answers go. One the person has not asked yet stays. */
+export function forgetSideQuestions(of: (parent: AppSessionId) => boolean): void {
+  for (const parent of new Set([...useSidePane.getState().panes.keys(), ...locals.keys()])) {
+    if (!of(parent)) continue;
+    keepLocals(parent, () => false);
+    listings.set(parent, (listings.get(parent) ?? 0) + 1); // a listing on its way is not taken
+    if (sidePaneOf(useSidePane.getState(), parent).exchanges !== null) patch(parent, { exchanges: null });
+  }
+}
+
 /** Whether an exchange holds an answer with words in it: one with none reads "No answer", and nothing of it continues. */
 export const hasAnswer = (e: SideExchange): e is SideExchange & { response: string } => e.state === 'answered' && e.response !== null && e.response.trim() !== '';
 

@@ -55,6 +55,8 @@ export interface RemoteSheets {
   dispatch(link: RemoteLink, name: CommandName, input: unknown): Promise<CommandResult<CommandName>>;
   /** H8: the machine's last word on each record's questions, by its storage session; none for one never heard of. */
   words(machine: MachineRef): ReadonlyMap<string, LinkWord>;
+  /** RW4: the sessions whose standing decides who may read a sheet: its keeper and its app session, by the machine's last word on it. */
+  names(machine: MachineRef, session: string): string[];
   /** H8: some word of the machine's moved. */
   onWords(listener: (machine: MachineRef) => void): () => void;
   stop(): void;
@@ -158,8 +160,26 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   const words = new Map<MachineRef, Map<string, LinkWord>>();
   const wordListeners = new Set<(machine: MachineRef) => void>();
   let stopped = false;
+  /** RW4: the sessions held for the machine that are closed to this person: nothing is said of them. */
+  const closed = new Map<MachineRef, Set<string>>();
+  const namesOf = (session: string, summary: SheetSummary | undefined): string[] => (summary === undefined ? [session] : [summary.keeper ?? session, ...(summary.appSessionId === null ? [] : [summary.appSessionId])]);
+  const barred = (machine: MachineRef, session: string, summary = held.get(machine)?.get(session)) => {
+    const feed = feeds.get(machine);
+    return feed !== undefined && namesOf(session, summary).some((name) => ownerOf(feed.link).barred(name));
+  };
 
-  const say = (machine: MachineRef, session: string, summary: SheetSummary | null) => deps.emit(machine, 'sheet.changed', { session, summary });
+  function say(machine: MachineRef, session: string, summary: SheetSummary | null): void {
+    const hidden = summary !== null && barred(machine, session, summary);
+    const of = closed.get(machine) ?? new Set<string>();
+    if (hidden && of.has(session)) return; // said once: a window that has let the summary go can't tell the next from a record that went
+    if (hidden) closed.set(machine, of.add(session));
+    else of.delete(session);
+    deps.emit(machine, 'sheet.changed', { session, summary: hidden ? null : summary });
+  }
+  /** RW4: what a session's access taken away, or given back, changes in what is said. */
+  function judge(machine: MachineRef): void {
+    for (const [session, summary] of held.get(machine) ?? []) if (barred(machine, session) !== (closed.get(machine)?.has(session) ?? false)) say(machine, session, summary);
+  }
   const worded = (machine: MachineRef) => {
     for (const listener of [...wordListeners]) listener(machine);
   };
@@ -272,6 +292,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   }
 
   function moved(machine: MachineRef, feed: Feed): void {
+    if (feed.link.ended() === 'removed') return forget(machine); // RW4: this Mac's access there was taken away
     if (feed.link.peerCapabilities() === null) feed.refusedOn = null;
     ensure(machine, feed);
   }
@@ -298,7 +319,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
       if (link === null || feeds.has(machine)) continue;
       const feed: Feed = { link, sub: null, again: ownerOf(link).retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, off: () => {} };
       feeds.set(machine, feed);
-      const offs = [link.onState(() => moved(machine, feed)), link.onCaps(() => moved(machine, feed))];
+      const offs = [link.onState(() => moved(machine, feed)), link.onCaps(() => moved(machine, feed)), ownerOf(link).onBarred(() => queueMicrotask(() => void (feeds.get(machine) === feed && judge(machine))))]; // after the session's own word, on which a window keeps what the person wrote
       feed.off = () => offs.forEach((off) => off());
       moved(machine, feed);
     }
@@ -334,6 +355,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   }
 
   return {
+    names: (machine, session) => namesOf(session, held.get(machine)?.get(session)),
     words: (machine) => words.get(machine) ?? NO_WORDS,
     onWords(listener) {
       wordListeners.add(listener);
@@ -342,7 +364,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     async dispatch(link, name, input) {
       switch (name) {
         case 'sheet.list': {
-          const sessions = sheetOffered(link.peerCapabilities()) ? [...(held.get(link.machine)?.values() ?? [])] : [];
+          const sessions = sheetOffered(link.peerCapabilities()) ? [...(held.get(link.machine)?.values() ?? [])].filter(({ session }) => !barred(link.machine, session)) : [];
           return { ok: true, value: { sessions, door: NEUTRAL_DOOR } } as CommandResult<CommandName>;
         }
         case 'sheet.put':

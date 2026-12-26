@@ -273,7 +273,12 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   /** H8: the link stands and has said since it came up what waits, or its channel has no feed to say it. */
   const spoke = (feed: Feed): boolean => feed.link.state() === 'up' && (feed.heard || (feed.refusedOn !== null && feed.refusedOn === feed.link.peerCapabilities()));
   /** H8: what the machine's copy at the hub adds to what its link says; null for nothing. */
-  const over = (machine: MachineRef, feed: Feed): Waiting | null => waits?.over(machine, { greyed: feed.greyed, up: spoke(feed), sessions: effective(machine, feed), unplaced: feed.fed ? feed.unplaced : [] }) ?? null;
+  const over = (machine: MachineRef, feed: Feed): Waiting | null => {
+    const added = waits?.over(machine, { greyed: feed.greyed, up: spoke(feed), sessions: effective(machine, feed), unplaced: feed.fed ? feed.unplaced : [] }) ?? null;
+    if (added === null) return null;
+    const open = (row: string) => !feed.owner.barred(row); // RW4: the hub's copy says nothing of a session closed to this person
+    return { ...added, sessions: new Map([...added.sessions].filter(([row]) => open(row))), stored: added.stored.filter((sheet) => open(sheet.row)) };
+  };
   const viewOf = (machine: MachineRef, feed: Feed): RemoteMachineAttention => {
     const added = over(machine, feed);
     return {
@@ -319,21 +324,23 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   /**
    * C6.2 (Z9): what the feed says, derived from what the wire said: in the listed shape each sheet item under its row, in
    * the order each row first appears in the wire's, and the items no row places held back; in today's shape the wire
-   * groups as they are.
+   * groups as they are. RW4: nothing of a session closed to this person is said, or held back, while it is.
    */
   function place(machine: MachineRef, feed: Feed): void {
     feed.silent = new Set([...feed.quiet.values()].flatMap((ids) => [...ids]));
+    const groups = new Map([...feed.groups].filter(([group]) => !feed.owner.barred(group)));
     if (!feed.listed) {
-      feed.sessions = new Map(feed.groups);
+      feed.sessions = groups;
       feed.unplaced = [];
       return;
     }
     const placed = { laneOf: (session: string) => deps.laneOf(machine, session), holds: (app: string) => deps.holds(machine, app) };
     const sessions = new Map<string, AttentionItem[]>();
     const unplaced: AttentionItem[] = [];
-    for (const [group, items] of feed.groups) {
+    for (const [group, items] of groups) {
       for (const item of items) {
         const row = rowOfItem(item, group, placed);
+        if (row !== null && feed.owner.barred(row)) continue;
         if (row === null) unplaced.push(item);
         else sessions.set(row, [...(sessions.get(row) ?? []), row === item.appSessionId ? item : { ...item, appSessionId: row as AppSessionId }]);
       }
@@ -474,7 +481,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
             // today's shape: the wire group is the row, said as it came
             place(machine, feed);
             if (adds(machine, feed)) sayAll(machine, feed); // H8
-            else deps.emit(machine, 'attention.changed', { appSessionId: session.app as AppSessionId, items: session.items });
+            else deps.emit(machine, 'attention.changed', { appSessionId: session.app as AppSessionId, items: feed.sessions.get(session.app) ?? [] });
             changed({ machine, kind: 'session', app: session.app });
             return;
           }
@@ -488,6 +495,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
         ended: (reason) => {
           if (!mine()) return;
           feed.sub = null;
+          if (link.ended() !== null) return; // RW4: the link itself went (`moved`, `roster`): no stream speaks in its place
           if (REOPENS.has(reason)) {
             feed.here = false;
             feed.failed = reason !== 'behind';
@@ -515,6 +523,14 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   /** The link's phase or caps moved: greyed when its phase says offline, a channel gone forgets its refusal, and the feed opened if it can be. */
   function moved(machine: MachineRef, feed: Feed): void {
     if (stopped || feeds.get(machine) !== feed) return;
+    if (feed.link.ended() === 'removed') {
+      // RW4: this Mac's access there was taken away: nothing its feed said stays, greyed or not
+      const had = feed.said || feed.sessions.size > 0;
+      Object.assign(feed, { sessions: new Map(), groups: new Map(), quiet: new Map(), listed: false, unplaced: [], silent: NONE_SILENT, fed: false, greyed: true });
+      if (had) sayStreams(machine, feed);
+      changed({ machine, kind: 'greyed' });
+      return;
+    }
     if (feed.link.peerCapabilities() === null) feed.refusedOn = null;
     if (showsOffline(feed.owner.phase()) && !feed.greyed) {
       feed.greyed = true;
@@ -552,7 +568,14 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       moved(machine, feed);
     };
     const channel = () => void (feed.here = feed.failed = false);
-    const offs = [owner.onPhase(phased), link.onCaps(() => moved(machine, feed)), link.onChannel(channel)];
+    // RW4: a session closed to this person, or open again. Said after the session's own word (`remote.view`), on which a
+    // window keeps what the person wrote there and lets go of the rest
+    const barred = () => queueMicrotask(() => {
+      if (stopped || feeds.get(machine) !== feed) return;
+      if (feed.fed) placeAgain(machine, feed);
+      refresh(machine, feed);
+    });
+    const offs = [owner.onPhase(phased), link.onCaps(() => moved(machine, feed)), link.onChannel(channel), owner.onBarred(barred)];
     feed.off = () => offs.forEach((off) => off());
     // A link made again: what the old one said stands, greyed as it was, until the new one's snapshot; its phase greys it
     if (was !== undefined && (was.said || was.sessions.size > 0)) say(machine, feed);

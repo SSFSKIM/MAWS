@@ -6,7 +6,7 @@
 import { refusalWords as actRefusalWords } from '@shared/ipc/remote-unavailable';
 import type { ControlResult, LaneADelivery, LaneALink } from '@shared/ipc/schema/lane-a';
 import type { RemoteView } from '@shared/ipc/schema/remote';
-import { isStopped, stoppedWords } from '@shared/machine/view-words';
+import { cantOpenWords, endedWords, isStopped } from '@shared/machine/view-words';
 import type { ActOutcome, RemoteLink } from '../machines/remote/link';
 
 const record = (value: unknown): Record<string, unknown> | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
@@ -97,6 +97,7 @@ export function linkView(link: Pick<RemoteLink, 'name' | 'state' | 'refusal' | '
   else if (state === 'connecting') reason = `connecting to ${link.name}`;
   else if (caps === null) reason = `waiting for ${link.name} to say what this device may do`;
   else if (caps.clientClass === 'web-cards') reason = 'this device answers cards only';
-  else if (view !== null && (isStopped(view) || view.reason === 'not-running' || view.reason === 'access')) reason = stoppedWords(link.name);
+  else if (view?.reason === 'access') reason = cantOpenWords(link.name);
+  else if (view !== null && (isStopped(view) || view.reason === 'not-running')) reason = endedWords(view, link.name);
   return { state, refusal, carrier: link.carrier(), member: caps?.member ?? null, clientClass: caps?.clientClass ?? null, rights: [...(caps?.machine.grades ?? [])], reason };
 }
