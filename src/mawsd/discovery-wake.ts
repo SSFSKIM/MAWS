@@ -9,7 +9,7 @@
 // read wakes it again.
 
 // The reads whose answers come from discovery.
-export const DISCOVERY_READS: ReadonlySet<string> = new Set(['session.list', 'session.get', 'session.search', 'session.projects.list', 'session.digests']);
+export const DISCOVERY_READS: ReadonlySet<string> = new Set(['session.list', 'session.get', 'session.terminalRecord', 'session.search', 'session.projects.list', 'session.digests']);
 // How long after its arrival a read answers, the spine's load included, when the wake's pass has not come: then with
 // what the index holds (logged), and the wake goes on, so the read after its pass is fresh. It is the tightest caller
 // deadline that reaches these reads less DISCOVERY_ANSWER_MARGIN_MS: another profile's link (socket-link.ts), the CLI

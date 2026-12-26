@@ -441,7 +441,8 @@ describe('the asks a session holds', () => {
   it('a restored tab (no params) reads the host’s table and shows the pending ask: the reload path', async () => {
     mount(undefined);
     expect(fake.invoked('maws.asks.list')).toEqual([{ appSessionId: A }]);
-    expect(screen.getByText('No open questions')).toBeTruthy();
+    expect(screen.queryByText('No open questions')).toBeNull(); // not known yet
+    expect(document.querySelector('[data-standing="reading"]')).toBeTruthy();
     await fake.reply('maws.asks.list', { asks: [ASK] });
     expect(await screen.findByRole('heading', { name: 'Setup' })).toBeTruthy();
     expect(submitButton()).toBeTruthy();

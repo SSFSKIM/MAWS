@@ -1,6 +1,7 @@
 // Send and Stop sit on a filled button. The shortened shaft leaves a clear pause below the queue bar.
 import type { ReactNode } from 'react';
 import { Mark, type MarkSize } from '../../ui/Mark';
+import { Turning } from '../../ui/Turning';
 import type { SubmitGlyph } from './submit-state';
 
 export const SendGlyph = (props: MarkSize) => (
@@ -24,10 +25,12 @@ const PlayGlyph = () => (
   </Mark>
 );
 const SpinnerGlyph = () => (
-  <Mark className="size-4.5 animate-spin motion-reduce:animate-none">
-    <circle cx="10" cy="10" r="7" strokeWidth="2" opacity=".22" />
-    <path d="M10 3a7 7 0 0 1 7 7" strokeWidth="2" />
-  </Mark>
+  <Turning className="size-4.5">
+    <Mark>
+      <circle cx="10" cy="10" r="7" strokeWidth="2" opacity=".22" />
+      <path d="M10 3a7 7 0 0 1 7 7" strokeWidth="2" />
+    </Mark>
+  </Turning>
 );
 
 export const GLYPHS: Record<SubmitGlyph, () => ReactNode> = {

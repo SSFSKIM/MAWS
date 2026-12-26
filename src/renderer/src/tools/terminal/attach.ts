@@ -12,7 +12,7 @@ import { displayTitle } from '../../sessions/title';
 import { useMachines } from '../../stores/machines';
 import { toast } from '../../stores/notices';
 import { machineName } from '../../stores/org-projects';
-import { useSessions } from '../../stores/sessions';
+import { heldRecord } from '../../lane-a/terminal-records';
 import { terminals, type TerminalId } from '../../terminal/registry';
 import { ATTACH } from './copy';
 
@@ -23,7 +23,7 @@ export function sayAttached(appSessionId: AppSessionId, outcome: AttachOutcome):
   if (outcome.kind === 'taken') return; // the box on screen has it, and the keyboard
   const local = ipc.localMachine;
   const machine = isAddress(appSessionId) && machineOf(appSessionId) !== local ? machineName(useMachines.getState().machines, machineOf(appSessionId), local) : null;
-  const words = { title: displayTitle(useSessions.getState().records.get(appSessionId)), machine };
+  const words = { title: displayTitle(heldRecord(appSessionId)), machine };
   if (outcome.kind === 'added') line('info', ATTACH.added(words));
   else if (outcome.kind === 'unconfirmed') line('warning', ATTACH.unconfirmed(words));
   else line('warning', ATTACH.refused[outcome.why](words));

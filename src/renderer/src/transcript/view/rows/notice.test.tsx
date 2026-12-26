@@ -1,7 +1,9 @@
 // UX wave U3, first landing (docs/doperpowers/plans/2026-11-12-ux-wave-U3a-arrivals.md, M2; Interfaces D and I): the
 // notice line and the consent line, from rows the model made of hand-made events (every word invented).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ArrivalEntry } from '@shared/engine/arrival-schema';
 import { consentMessage } from '@shared/engine/arrival';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -41,6 +43,18 @@ describe('a notice', () => {
     expect(screen.queryByRole('button', { name: 'Open output' })).toBeNull(); // it names no output file
     fireEvent.click(line);
     await waitFor(() => expect(container.querySelector('.transcript-notice-detail')).toBeNull()); // board ticket 850: once its close has run
+  });
+
+  it('draws all of it once it is open: the two lines a message is cut to are a message’s alone', () => {
+    const style = document.createElement('style');
+    style.textContent = readFileSync(join(__dirname, '../transcript.css'), 'utf8');
+    document.head.append(style);
+    onTestFinished(() => style.remove());
+    const { container } = renderRow(taskEnd({ detail: 'one\ntwo\nthree' }), { storeKey: A });
+    fireEvent.click(screen.getByRole('button', { name: /^Background command/ }));
+    const parts = [...container.querySelectorAll('.transcript-notice-detail > p')];
+    expect(parts.map((part) => part.textContent)).toEqual(['Background command "count files" completed (exit code 0)', 'one\ntwo\nthree']);
+    for (const part of parts) expect([getComputedStyle(part).overflow === 'hidden', getComputedStyle(part).whiteSpace]).toEqual([false, 'pre-wrap']);
   });
 
   it('draws no “Open output” where the mount gives no act, and calls the act the mount gave with the path, the task and the line’s words', () => {

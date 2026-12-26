@@ -33,6 +33,7 @@ import { openSpineData, startSpine, type SpineData, type SpineRoot } from '../sp
 import { buildEnvironment } from '../../engine-host/launch';
 import { transcriptPathOf } from './context';
 import type { AutoFallback } from '@shared/ipc/schema/settings';
+import { knownShell } from '../../../test/support/known-shell';
 
 const MACHINE = 'TestMachineRef00000000' as MachineRef;
 const BUILD = '0.0.0+spawn-test';
@@ -117,7 +118,7 @@ describe('session.spawn on the spine', () => {
     const bus = fakeBus();
     const spine = startSpine({
       profile, machine: MACHINE, data, hosts: host, bus, clientPort: noClientPort, interest: () => new Set(), browserSocket: () => null,
-      trash: async () => {}, engineEnv: Promise.resolve({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: config }), env: { SMINOS_HOME: sminos },
+      trash: async () => {}, shell: knownShell({ HOME: join(dir.path, 'home'), CLAUDE_CONFIG_DIR: config }), env: { SMINOS_HOME: sminos },
       packaged: false, appPath: dir.path, devRoot: dir.path, home: join(dir.path, 'home'),
       ...(aboveCeiling === undefined ? {} : { aboveCeiling }), // U9 (M2): the machine's ceiling, as mawsd hands it
     });

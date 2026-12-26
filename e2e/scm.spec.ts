@@ -26,7 +26,7 @@ import { launchMaws, test, type MawsLaunch } from './support/launch';
 import { CHARTER } from './support/panel-support';
 import { buildScmScratch, CHECKS_PASSED, prepareScm, type ScmScratch } from './support/scm-scratch';
 import { sidebarRow } from './support/sidebar';
-import { mainTab, openSurface, sessionCard, sessionCards, showSessionCards, surface, unfoldSessionCard } from './support/shell';
+import { cardFold, cardHeading, mainTab, openSurface, sessionCard, sessionCards, showSessionCards, surface, unfoldSessionCard } from './support/shell';
 
 test.skip(process.env.MAWS_SCM_E2E !== '1', 'the source control e2e runs under pnpm e2e:scm (MAWS_SCM_E2E=1)');
 
@@ -55,9 +55,10 @@ async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Pr
     await (await sidebarRow(page, CHARTER)).click();
     await expect(mainTab(page, CHARTER)).toHaveAttribute('aria-selected', 'true');
     const p = { maws, page, scratch };
-    // UX wave U8b (A1): on a fresh profile Environment is open before anything unfolds it; its fold is then remembered.
+    // On a fresh profile Environment stands folded, saying where the session works; opened, it stays open.
     await showSessionCards(page);
-    await expect(sessionCard(page, 'Environment').getByRole('button').first()).toHaveAttribute('aria-expanded', 'true');
+    await expect(cardFold(sessionCard(page, 'Environment'))).toHaveAttribute('aria-expanded', 'false');
+    await expect(cardHeading(sessionCard(page, 'Environment'))).toHaveText(`This Mac · ${scratch.git('branch', '--show-current').trim()}`);
     await showEnvironment(p);
     await expectGh(p);
     await body(p);
@@ -553,7 +554,7 @@ test.describe('source control over a scratch repository', () => {
       await pr.getByRole('button', { name: 'Refresh PR state' }).click();
       await expect(pr.locator('[data-scm-checks]'), 'nothing listed: the folded line stands alone').toHaveCount(0, { timeout: 20_000 });
       await expect.poll(() => words(pr.locator('[data-scm-fold-line]'))).toBe('Checks › 3 passed');
-      // The card's line, read where it is drawn: Session cards in the side column, where the page stood
+      // The card's line, read where it is drawn: in Session cards
       await showEnvironment(p);
       await expect(line, 'nothing to say beyond the number (P44)').toHaveText('PR #7');
       await openPage(p);

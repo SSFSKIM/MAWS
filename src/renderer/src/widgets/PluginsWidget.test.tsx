@@ -252,7 +252,7 @@ describe('plugins library: Customize’s page and offline', () => {
     expect(invoked('settings.set')).toEqual([]);
     expect(sessionCalls()).toEqual([]);
     expect(document.querySelector('[data-dormant-gesture]')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Load now|Refresh|Reload plugins|Reload skills/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Start the session|Reload plugins|Reload skills/ })).toBeNull();
     expect(screen.getByText(/unavailable without a running session/)).toBeTruthy();
 
     fireEvent.click(within(section('my-items')).getByRole('button', { name: 'View E8 probe' }));
@@ -322,7 +322,7 @@ describe('plugins library: Customize’s page and offline', () => {
     act(() => useSessions.setState({ engine: new Map([[ID, { ...lifted(backend.status(BARE)), process: 'exited' }]]) }));
     await waitFor(() => expect(screen.getByText(/unavailable without a running session/)).toBeTruthy());
     expect(document.querySelector('[data-dormant-gesture]')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Load now|Refresh|Reload plugins/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Start the session|Reload plugins/ })).toBeNull();
     expect(sessionCalls().every((call) => call.command === 'session.reloadPlugins')).toBe(true);
     launcher.remove();
     off();
@@ -477,7 +477,7 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
     expect(loadedLine().getAttribute('data-loaded-freshness')).toBe('last');
     expect(loadedLine().textContent).toMatch(/^11 plugins loaded in this session·as of [^·]+$/); // the word cut (P522): Refresh is the glyph
-    expect(within(loadedLine()).getByRole('button', { name: 'Refresh' }).textContent).toBe('');
+    expect(within(loadedLine()).getByRole('button', { name: 'Start the session to refresh this' }).textContent).toBe('');
     expect(screen.queryByRole('button', { name: 'Reload plugins' })).toBeNull();
     expect(screen.queryByText(/not running/)).toBeNull();
     expect(menuItems('e8-probe@e8-scratch')).toEqual(['Update', 'Uninstall…']);
@@ -495,8 +495,8 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     });
     mount();
     await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    fireEvent.click(within(loadedLine()).getByRole('button', { name: 'Refresh' }));
-    expect(within(loadedLine()).queryByRole('button', { name: 'Refresh' })).toBeNull(); // the word cut (P523): the quiet spinner stands in its place
+    fireEvent.click(within(loadedLine()).getByRole('button', { name: 'Start the session to refresh this' }));
+    expect(within(loadedLine()).queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull(); // the word cut (P523): the quiet spinner stands in its place
     await waitFor(() => expect(backend.calls.filter((c) => c.subtype === 'reload_plugins')).toHaveLength(1));
     expect(invoked('session.acquire')).toEqual([{ appSessionId: BARE, reason: 'read' }]);
     await waitFor(() => expect(loadedLine().textContent).toContain('Loaded now'));
@@ -516,7 +516,7 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     });
     mount();
     await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    fireEvent.click(within(loadedLine()).getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(within(loadedLine()).getByRole('button', { name: 'Start the session to refresh this' }));
     await waitFor(() => expect(within(loadedLine()).getByRole('alert').textContent).toBe('The engine did not answer · showing the last value it reported'));
     cleanup();
     unscript();
@@ -525,7 +525,7 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     backend.scriptOutcome('session.reloadPlugins', () => ({ ok: false, error: { code: 'timeout', message: 'reload_plugins unanswered after 60 s', engineCode: null } }));
     mount();
     await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    fireEvent.click(within(loadedLine()).getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(within(loadedLine()).getByRole('button', { name: 'Start the session to refresh this' }));
     await waitFor(() => expect(within(loadedLine()).getByRole('alert').textContent).toBe('reload_plugins unanswered after 60 s · timeout'));
   });
 
@@ -536,7 +536,7 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     });
     mount();
     await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
-    fireEvent.click(within(loadedLine()).getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(within(loadedLine()).getByRole('button', { name: 'Start the session to refresh this' }));
     await waitFor(() => expect(loadedLine().textContent).toContain('the engine host is not running'));
     expect(backend.calls.filter((c) => c.subtype === 'reload_plugins')).toEqual([]);
   });
@@ -549,7 +549,7 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     expect(within(loadedLine()).getByText('Held by terminal · 4711')).toBeTruthy();
     expect(within(loadedLine()).getByRole('button', { name: 'Take over here' })).toBeTruthy();
     expect(within(loadedLine()).getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-    expect(within(loadedLine()).queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(within(loadedLine()).queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
     expect(starts()).toEqual([]);
   });
 
@@ -596,8 +596,8 @@ describe('plugins widget: loaded in this session and the reloads', () => {
     mount();
     await waitFor(() => expect(row('e8-probe@e8-scratch')).toBeTruthy());
     await waitFor(() => expect(invoked('session.observedFacts')).toEqual([{ appSessionId: BARE }]));
-    expect(loadedLine().textContent).toBe('Not observed yet'); // the word cut (P522): Refresh is the glyph
-    expect(within(loadedLine()).getByRole('button', { name: 'Refresh' })).toBeTruthy();
+    expect(loadedLine().textContent).toMatch(/^Not observed yet/); // the gesture is the glyph
+    expect(within(loadedLine()).getByRole('button', { name: 'Start the session to refresh this' })).toBeTruthy();
     expect(screen.queryByText(/not running|loaded no plugins/)).toBeNull();
     expect(starts()).toEqual([]);
   });

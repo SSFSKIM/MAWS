@@ -193,7 +193,7 @@ describe('a message tool’s call', () => {
 // P4-R7z (the P4 spec's Decision Log 92): the to-human plugin's tool is the one a MAWS session messages through; its
 // calls draw as MAWS's former tool's did, and a recorded session's calls of that tool still do.
 describe('a call of the to-human plugin’s message tool', () => {
-  it('draws as MAWS’s former tool’s did: the message where the call sits, its turn’s summary and caption without it', () => {
+  it('draws as MAWS’s former tool’s did: the message where the call sits, its turn’s summary and parts without it', () => {
     const plugin = reduce(stagesTurn(PLUGIN).events);
     const maws = reduce(stagesTurn(MAWS).events);
     const read = (state: TranscriptState) => expanded(state).map((row) => (row.kind === 'cell' ? `${row.kind}:${row.toolName}` : row.kind === 'to_human' ? `to_human:${row.text}` : row.kind));
@@ -201,7 +201,7 @@ describe('a call of the to-human plugin’s message tool', () => {
     expect(ofKind(expanded(plugin), 'to_human')).toMatchObject([{ toolUseId: 'm1', pending: false }]);
     expect(allCells(expanded(plugin)).map((cell) => cell.toolName)).toEqual(['Bash', 'Bash']);
     expect(turnSummary(plugin.turns.get(T1)!)).toEqual(turnSummary(maws.turns.get(T1)!));
-    const line = (state: TranscriptState) => ofKind(expanded(state), 'divider').map((row) => [row.caption, row.parts, row.counts]); // UX wave U2: the turn's caption
+    const line = (state: TranscriptState) => ofKind(expanded(state), 'divider').map((row) => [row.parts, row.counts]);
     expect(line(plugin)).toEqual(line(maws));
   });
 
@@ -349,5 +349,40 @@ describe('the recorded P4-R7 sessions', () => {
         expect.stringMatching(/^answer: <message>All four stages have run/),
       ]);
     }
+  });
+});
+
+// A subagent's message to the person, and their reply to it, where they reached the main conversation
+describe('a subagent’s message to the person', () => {
+  const between = (b: Builder, direction: 'from_child' | 'to_child', text: string) => b.emit('subagent.message', {
+    direction, text, task: 'Count the gauges', fromAgentId: direction === 'from_child' ? ('a1' as AgentId) : null, toAgentId: direction === 'to_child' ? ('a1' as AgentId) : null,
+  });
+
+  it('stands outside its turn’s folded work, before the reply to it, and leaves the turn its answer', () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('t1', 'Bash', { command: 'make' });
+    b.result('t1', 'ok', { structured: BASH_RESULT('ok') });
+    b.text('a1', 0, 'All done.');
+    const sent = between(b, 'from_child', 'Two are off.');
+    between(b, 'to_child', 'Leave them.');
+    b.end(['u1']);
+    const rows = folded(reduce(b.events));
+    expect(ofKind(rows, 'relayed')).toMatchObject([
+      { id: rowId.relayed(sent.id), direction: 'from', task: 'Count the gauges', agent: { agentId: 'a1' }, text: 'Two are off.' },
+      { direction: 'to', text: 'Leave them.' },
+    ]);
+    expect(ofKind(rows, 'assistant_text')).toMatchObject([{ markdown: 'All done.', phase: 'answer' }]);
+    expect(kinds(rows)).not.toContain('cell');
+  });
+
+  it('that comes while no turn runs is drawn where it came', () => {
+    const b = builder();
+    b.turn('u1');
+    b.text('a1', 0, 'Started an agent.');
+    b.end(['u1']);
+    between(b, 'from_child', 'Two are off.');
+    b.turn('u2');
+    expect(kinds(expanded(reduce(b.events)))).toEqual(['user', 'assistant_text', 'relayed', 'user', 'divider']);
   });
 });

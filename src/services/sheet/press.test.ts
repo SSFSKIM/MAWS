@@ -12,6 +12,7 @@ import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
 import { FAKE_SMINOS, readerModel, seedRecord } from '../../../test/support/sheet-records';
 import { UPLOAD_MAX_BYTES } from './files';
 import { createSheetPresses, keysOf } from './press';
+import { knownShell } from '../../../test/support/known-shell';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -40,7 +41,7 @@ function presses(options: { cli?: string | null; probeMs?: number; shell?: Recor
   const env: Record<string, string> = options.cli === null ? {} : { MAWS_SMINOS_CLI: options.cli ?? FAKE_SMINOS };
   const made = createSheetPresses({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_LOG: log, FAKE_SMINOS_DOOR: knobs, ...options.shell }),
+    shell: knownShell({ PATH: process.env.PATH ?? '', FAKE_SMINOS_LOG: log, FAKE_SMINOS_DOOR: knobs, ...options.shell }),
     env,
     configHome: Promise.resolve(join(root, 'config')),
     timing: { probeMs: options.probeMs ?? 5_000, putMs: 10_000 },

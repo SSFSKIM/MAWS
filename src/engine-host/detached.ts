@@ -63,7 +63,6 @@ export interface DetachedOptions {
   // session hosts' roster, holds a row for each live host it adopts and starts the adoptions; answers what the sweep must
   // leave (the live hosts' rows) and take (the dead hosts' live children)
   adopt?(): { liveHolders: ReadonlySet<string>; deadHostChildren: readonly LiveRow[] };
-  env?: NodeJS.ProcessEnv; // P5 O16 M3c: the e2e seam's reading (e2eWithoutHolder); process.env when absent
   activity?(): void; // P5 Decision Log 273: each line and document frame of the socket's client (the idle collection's quiet entry)
 }
 
@@ -109,7 +108,7 @@ export function runDetached(hostVersion: string, register: HostRegister, opts: D
 // be created).
 export async function startSupervisor(hostVersion: string, register: HostRegister, opts: DetachedOptions, proc: SupervisorProcess): Promise<RunningSupervisor | null> {
   const { dir, log } = opts;
-  const withoutHolder = e2eWithoutHolder(opts.env ?? process.env); // P5 O16 M3c
+  const withoutHolder = e2eWithoutHolder(process.env); // P5 O16 M3c
   const unlisted = (capabilities: readonly string[]) => (withoutHolder ? capabilities.filter((capability) => capability !== HOLDER_CAPABILITY) : capabilities);
   let self: { pid: number; procStart: string } | null = null; // P5 O16 panel fix: this process as its lock names it, once listening
   return startSocketHost(

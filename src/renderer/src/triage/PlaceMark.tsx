@@ -9,6 +9,7 @@ import { GlyphMark } from '../attention/GlyphMark';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { Mark } from '../ui/Mark';
+import { Turning } from '../ui/Turning';
 import type { Listing } from './places';
 
 const sessionsStore = readable(useSessions);
@@ -80,7 +81,7 @@ export function PlaceMark({ listing, className = '' }: { listing: Listing; class
   const { label, tone, art, spin } = shown;
   return (
     <span role="img" aria-label={label} className={`inline-grid w-4 shrink-0 place-items-center ${tone} ${className}`}>
-      <Mark className={`size-3.5 ${spin === true ? 'animate-spin motion-reduce:animate-none' : ''}`}>{art}</Mark>
+      {spin === true ? <Turning className="size-3.5"><Mark className="size-3.5">{art}</Mark></Turning> : <Mark className="size-3.5">{art}</Mark>}
     </span>
   );
 }

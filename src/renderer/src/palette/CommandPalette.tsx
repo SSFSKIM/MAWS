@@ -203,7 +203,7 @@ export function CommandPalette() {
     // The branch panel's sweep#4: a surface's toggle moves the keyboard too (into the tool it shows, or back to the composer
     // when it hides the column), and asks where the keyboard is as it runs. UX wave U3b, landing 2 (M7's review): a
     // transcript row acts on the focused session pane, which none is while the palette holds the keyboard.
-    const afterClose = id === 'sidebar.focus' || id === 'region.focusNext' || id === 'region.focusPrevious' || id === 'files.goToFile' || id.startsWith('surface.') || id.startsWith('transcript.');
+    const afterClose = id === 'sidebar.focus' || id === 'region.focusNext' || id === 'region.focusPrevious' || id === 'files.goToFile' || id.startsWith('surface.') || id.startsWith('page.') || id.startsWith('transcript.');
     if (afterClose) {
       closeThen(() => runAction(id));
       return;

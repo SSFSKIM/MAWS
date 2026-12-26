@@ -21,7 +21,7 @@ type Merged = Shown & { method: MergeMethod; queue: boolean };
 type Ending = Pick<PullOutcome, 'result'> & Partial<Pick<PullOutcome, 'reason' | 'detail' | 'commit' | 'effect'>>;
 type Standing = { id: string; repository: Node; pull: Node; partial: boolean };
 /** Told apart from a refusal by the question that runs several: these end the rest of it. */
-const ENDS_ALL: ReadonlySet<PullTrouble['kind']> = new Set(['gh_missing', 'signed_out', 'offline', 'allowance']);
+const ENDS_ALL: ReadonlySet<PullTrouble['kind']> = new Set(['shell_unread', 'gh_missing', 'signed_out', 'offline', 'allowance']);
 
 export interface PullActsDeps {
   gh: Pick<Gh, 'act'>;

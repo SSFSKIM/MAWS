@@ -181,7 +181,7 @@ describe('the last fix round', () => {
   });
 
   // (2) Decision 21: a foreground call left alone while its turn runs, held by a permission request that names no call of
-  // the turn, is not running: its line reads its run's words with no running ring, as its run's line did. A call in the
+  // the turn, is not running: its line reads what it is to do with no running ring, as its run's line did. A call in the
   // background (it has its result and still runs) is not held.
   it('a lone call held by a permission for no call of its turn reads as held, not running', async () => {
     const b = builder('2026-11-20T10:00:00.000Z');
@@ -198,7 +198,7 @@ describe('the last fix round', () => {
     act(() => useAttention.setState({ bySession: new Map([[session, [terminal]]]) }));
     try {
       const held = draw();
-      expect([held.hasAttribute('data-held'), held.querySelector('button')?.textContent]).toEqual([true, 'Ran a command']); // its run's words, as its run's line read them
+      expect([held.hasAttribute('data-held'), held.querySelector('button')?.textContent]).toEqual([true, 'Run make']); // what it is to do: neither running nor done
     } finally {
       act(() => useAttention.setState({ bySession: new Map() }));
     }

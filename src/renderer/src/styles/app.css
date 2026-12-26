@@ -16,6 +16,15 @@
   --text-*: initial;
   --radius-*: initial;
   --spacing: 4px;
+
+  /* What turns while something runs (`animate-spin`; ui/Turning.tsx has a drawing's): one turn a second, in thirty steps
+     of about a pixel on a mark this small, so the eye sees it glide and the window draws thirty times a second, not at
+     each of a display's 60 or 120. An animation of many turns: the end of each one wakes the page, whose root listens
+     for it. */
+  --animate-spin: turn 60s steps(1800) infinite;
+  @keyframes turn {
+    to { transform: rotate(21600deg); }
+  }
 }
 
 /* Every X7 token as the utility of the same name (bg-bg-raised, text-fg-muted, border-border-strong, font-mono,
@@ -42,6 +51,7 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
   --color-info: var(--info);
+  --color-compaction: var(--compaction);
   --color-diff-add-bg: var(--diff-add-bg);
   --color-diff-del-bg: var(--diff-del-bg);
   /* P3-B: the author colours (bg-author-3, text-author-3, ...) */

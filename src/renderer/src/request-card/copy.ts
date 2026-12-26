@@ -34,5 +34,11 @@ export const WAITING = {
   title: 'Waiting for you',
   countName: (n: number, tasks = 0) =>
     tasks === 0 ? counted(n, 'request', 'requests') : tasks === n ? counted(n, 'task', 'tasks') : `${counted(n - tasks, 'request', 'requests')} and ${counted(tasks, 'task', 'tasks')}`,
+  review: 'Review', // the right sidebar: to the request, where a card does not show the whole of it
+  allow: 'Allow',
+  deny: 'Deny',
+  allowTip: 'Allows this once. Press it with the pointer; a key opens the request in the chat',
+  denyTip: 'Denies this once. Press it with the pointer; a key opens the request in the chat',
+  undelivered: 'Couldn’t deliver the answer',
   from: (agent: string) => `from ${agent}`, // the question sheet's C3 M4: a subagent's sheet question (the composite's §8.1)
 } as const;

@@ -4,7 +4,7 @@
 // pushed, which for a fork is not where it was opened.
 import type { ProjectRecord } from '@shared/ipc/schema';
 import { REPOSITORY_NAME } from '@shared/graph/pull-request';
-import type { GitRead } from './git';
+import { GitLate, type GitRead } from './git';
 import type { ProjectRepositories } from './service';
 
 const HELD_MS = 5 * 60_000;
@@ -45,8 +45,10 @@ export function projectFolders(deps: { projects(): readonly ProjectRecord[]; git
   const read = async (directory: string): Promise<string[]> => {
     const kept = held.get(directory);
     if (kept !== undefined && now() - kept.at < HELD_MS) return kept.repositories;
-    // no repository, no remote or no folder: none; a remote it gets later is read within minutes
-    const config = await deps.git(directory, ['config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$']).catch(() => '');
+    // no repository, no remote or no folder: none; a remote it gets later is read within minutes. A git too slow to say is
+    // asked again at the next need, what it said before standing
+    const config = await deps.git(directory, ['config', '--get-regexp', '^remote\\..*\\.(url|gh-resolved)$']).catch((error: unknown) => (error instanceof GitLate ? null : ''));
+    if (config === null) return kept?.repositories ?? [];
     const repositories = repositoriesOfConfig(config);
     held.set(directory, { at: now(), repositories });
     return repositories;

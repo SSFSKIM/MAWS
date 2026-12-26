@@ -320,14 +320,14 @@ test('Question Default: a new chat under the plugin’s style launches with neit
 // UX wave U2b (M6; docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md, §M): where MAWS draws the view (the
 // launch carries 8; since board ticket 850 every launch does, a declaring installation's included), a record line
 // reads what the to-human mod's file of fold summaries holds for its stretch, a stretch still growing its newest call,
-// and `working record` where there is neither. The scratch configuration directory holds an invented file for the recorded session in the mod's form (a
+// and what its calls did where there is neither. The scratch configuration directory holds an invented file for the recorded session in the mod's form (a
 // temporary beside it, then a rename over it); the file is then replaced, by a rename, with one that holds one more run,
 // and the line changes with no reload, at the round's next read or at the window's return of focus. MAWS reads shape 2
 // alone: the same runs at shape 1, as releases before the mod's pull request write them, read as no summaries.
 for (const shape of [2, 1] as const) {
   const title = shape === 2
-    ? 'a record line reads its stored summary, a growing one its newest call, and working record where there is neither'
-    : 'a folds file of shape 1 holding the same runs reads as no summaries: every closed record line reads working record';
+    ? 'a record line reads its stored summary, a growing one its newest call, and what its calls did where there is neither'
+    : 'a folds file of shape 1 holding the same runs reads as no summaries: every closed record line reads what its calls did';
   test(title, async () => {
     test.setTimeout(180_000);
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-u2b-summary-')));
@@ -371,10 +371,10 @@ for (const shape of [2, 1] as const) {
       await expect(pane.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
       const line = (call: string) => pane.locator(`[data-row-id="record-fold:closed:${call}"]`).getByRole('button');
       const message = (text: string) => pane.locator('.owner-message-ink').filter({ hasText: text });
-      const NONE = '› working record';
+      const DID = { tree: /^› Checked the tree(?!;)/, list: /^› Listed the fixtures(?!;)/, suite: /^› Ran the unit suite/ }; // no summary is stored
 
       // Turn 1: two stretches close. The view's first read takes the file whole: the first stretch reads its summary,
-      // the second, which the file does not hold, `working record`.
+      // the second, which the file does not hold, what its call did.
       await composer.click();
       await page.keyboard.type(SUMMARY.first);
       await page.keyboard.press('Enter');
@@ -382,8 +382,8 @@ for (const shape of [2, 1] as const) {
       await expect.poll(turn, { timeout: 20_000 }).toBeNull();
       await expect(pane.locator('[data-view-switch]')).toHaveText('to-human view · full transcript ›'); // MAWS draws: the mirror and its switch
       expect(await stored(), 'what the owner service reads of the file').toEqual(shape === 2 ? [{ first: tree[0], last: tree[1], summary: tree[2] }] : null);
-      await expect(line(SUMMARY.calls.tree)).toHaveText(shape === 2 ? `› ${SUMMARY.stored.tree}` : NONE, { timeout: 20_000 });
-      await expect(line(SUMMARY.calls.list)).toHaveText(NONE);
+      await expect(line(SUMMARY.calls.tree)).toHaveText(shape === 2 ? `› ${SUMMARY.stored.tree}` : DID.tree, { timeout: 20_000 });
+      await expect(line(SUMMARY.calls.list)).toHaveText(DID.list);
 
       // Turn 2: the stretch grows while its call runs: its line is its newest call's, whatever the file holds
       await composer.click();
@@ -394,7 +394,7 @@ for (const shape of [2, 1] as const) {
       value(await invoke(page, 'session.getContextUsage', { appSessionId: id as never, detail: 'summary' })); // the replay goes on
       await expect(message(SUMMARY.messages.suite)).toBeVisible({ timeout: 20_000 });
       await expect.poll(turn, { timeout: 20_000 }).toBeNull();
-      await expect(line(SUMMARY.calls.suite), 'closed, with no run in the file').toHaveText(NONE);
+      await expect(line(SUMMARY.calls.suite), 'closed, with no run in the file').toHaveText(DID.suite);
 
       // The file replaced by a rename with one more run, then the window's focus returns: the line changes in place
       keep([tree, list]);
@@ -405,11 +405,10 @@ for (const shape of [2, 1] as const) {
         await expect(line(SUMMARY.calls.list)).toHaveText(`› ${SUMMARY.stored.list}`, { timeout: 50_000 });
         await expect(line(SUMMARY.calls.tree)).toHaveText(`› ${SUMMARY.stored.tree}`);
       } else {
-        await expect(line(SUMMARY.calls.list)).toHaveText(NONE);
-        await expect(line(SUMMARY.calls.tree)).toHaveText(NONE);
+        await expect(line(SUMMARY.calls.list)).toHaveText(DID.list);
+        await expect(line(SUMMARY.calls.tree)).toHaveText(DID.tree);
       }
-      await expect(line(SUMMARY.calls.suite)).toHaveText(NONE);
-      await expect(pane.getByRole('button', { name: NONE, exact: true })).toHaveCount(shape === 2 ? 1 : 3);
+      await expect(line(SUMMARY.calls.suite)).toHaveText(DID.suite);
       expect(metaEvents(sessionJournal(maws.userData, id))).not.toContain('replay_mismatch');
       expect(maws.consoleErrors()).toEqual([]);
     } finally {

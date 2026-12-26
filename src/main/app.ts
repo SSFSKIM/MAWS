@@ -6,7 +6,7 @@
 // which run in `mawsd` alone; of the library it takes only the command budgets its `machine` host applies (lint rule B)
 import { COMMAND_BUDGETS_MS } from '../services/command-budgets';
 import type { AppSessionId } from '@shared/graph/ids';
-import { workingFolder } from '@shared/sessions/working-folder'; // UX wave U5: an export's fallback folder
+import { runFolder } from '@shared/sessions/working-folder'; // UX wave U5: an export's fallback folder
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import type { OrgRows } from '@shared/ipc/schema/org';
 import { REGISTRY } from '@shared/ipc/registry'; // P5 O3-D M1: the bus's register reads each name's owner
@@ -32,7 +32,7 @@ import { captureMainLog } from './log-file'; // P5 O15 M2b §H: main's log file
 import { describeMainBuild, loadedBundlePath, mainBuildOf, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity'; // E11 §2.7; F2b 2.7b
 import { builtAtLabel } from '@shared/app/build-time'; // E11 §2.7
 import { registerPtyOpenLink } from './pty-links'; // C9
-import { applyLookGround, appUrl, createWindow, installContentSecurityPolicy, prepareHarness } from './window'; // C9: prepareHarness
+import { applyLookGround, appUrl, createWindow, installContentSecurityPolicy, isDeveloperApp, prepareHarness } from './window'; // C9: prepareHarness
 // C3 start (the attention service is the spine's: src/services/spine-root.ts)
 import { emit, emitFrom, emitTo } from './ipc/events'; // P5 O9 M9: emitFrom, remote lane A's events; P5 O17 M9b: emitTo, the remote view's
 import { registerMachineHandler, registerMainHandler } from './ipc/router'; // P5 O6 M1: registerMachineHandler
@@ -88,6 +88,7 @@ import { tellWindowFocus } from './attention/window-focus'; // ticket 979
 import { openRemoteQuestions } from './attention/remote-questions'; // the question sheet's C6.2 (Z8)
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
+import { ModDrawings } from './layout/mod-drawings';
 import { askToQuit, installQuitGuard, type BusyReport } from './lifecycle/quit-guard';
 import { registerMenuHandlers, startMenu } from './menu';
 import { openForMachine, registerOpenExternal } from './open-external'; // P5 O7 M5c: openForMachine
@@ -107,7 +108,7 @@ import { baseUrlFrom, ClaudeUsageControl } from './usage/claude-usage-control'; 
 import { shell } from 'electron';
 // C8c end
 // C10 start (emit comes with C3's imports, shell with C8c's)
-import { captureShellEnvironment, SHELL_START_TIMEOUT_MS } from '@shared/host/shell-env';
+import { captureShellEnvironment, shellEnvironment } from '@shared/host/shell-env';
 // C10 end
 // C11 start
 // (electron's `shell` comes with C8c's imports above, `onEmitted` with C7's)
@@ -368,10 +369,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       : null;
   // P5 O8 M4c: where a new delegation's provisioning code goes (main's own <profile>/provisioning-secret.json, never a
   // settings file: O7 M9), and its custody: gcloud, resolved at each step through the login shell's PATH (the engine's
-  // captured environment, below, read when a create runs) and then Homebrew's two places and ~/google-cloud-sdk/bin
+  // login-shell environment, read when a create runs) and then Homebrew's two places and ~/google-cloud-sdk/bin
   const provisioningSecret = openProvisioningSecret(join(profile, PROVISIONING_SECRET_FILE));
   const provisioningCustody = secretStore({
-    gcloud: () => resolveGcloud({ loginPath: async () => (await engineEnv).PATH ?? null, home: app.getPath('home') }),
+    gcloud: () => resolveGcloud({ loginPath: async () => (await captureShellEnvironment()).PATH ?? null, home: app.getPath('home') }),
     log: (line) => console.log(`[org] ${line}`),
   });
   // P5 O15 M2b (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md §D to §G): the wake source and the reach, made
@@ -717,10 +718,10 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     roster = refs;
     for (const listener of [...rosterListeners]) listener();
   });
-  // The engine's environment (the login-shell capture): main's gcloud lookup reads its PATH (mawsd captures its own for
-  // the spine's launches, the checkouts' scm and Send to's gws).
   const home = app.getPath('home');
-  const engineEnv = captureShellEnvironment({ timeoutMs: SHELL_START_TIMEOUT_MS });
+  // The login shell, asked now so that its environment is there when gcloud, ssh or a pull request's gh needs it, each of
+  // which reads it at its use (mawsd asks for its own).
+  void captureShellEnvironment();
   // P5 O3-C (docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, Interfaces §D); P5 O3-D M5b: the spine is
   // `mawsd`'s; main holds of it only its view through main's mirror, the one way the code that stays in the app reads the
   // spine (the notifier, the quit guard, the chat panels, the interest report, the browser, the export authors, the org
@@ -886,15 +887,17 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       log: (line) => console.log(line),
     }),
   });
-  const stopChatPanels = registerChatPanels(layout, view, local); // P5 O6 M2: local; P5 O3-C (reader R4): the view
+  const modDrawings = new ModDrawings(join(app.getPath('userData'), 'mod-drawings'));
+  const stopChatPanels = registerChatPanels(layout, view, local, modDrawings); // P5 O6 M2: local; P5 O3-C (reader R4): the view
   shutdown.add('chat panels', stopChatPanels);
   shutdown.add('layout', () => layout.flush());
+  shutdown.add('mod drawings', () => modDrawings.settled());
   // P5 O2 M2; P5 O3-C (D11): the sessions this app holds open (its tabs and the sessions on screen), one memoized set the
   // interest report sends and the inactive sweep keeps
   const interest = appInterest(layout, view, local); // P5 O6: the local machine's
 
   // The application menu from the action table, rebuilt on settings and on the page's registered handlers.
-  registerMenuHandlers(startMenu({ settings: () => settings.state().settings, emit }));
+  registerMenuHandlers(startMenu({ settings: () => settings.state().settings, emit, developer: isDeveloperApp() }));
   // Window bounds persist under `window.main`; a window opens where the last one was left, if that is still on screen.
   const placement = () =>
     restoreWindowState(layout.get('window.main'), screen.getAllDisplays().map((d) => d.workArea), screen.getPrimaryDisplay().workArea);
@@ -1198,7 +1201,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       // the engine host owns the queue a message waits in while a turn runs, as for a notification's reply
       send: async (appSessionId, text) => (await hosts.dispatch('engine-host', 'session.send', { appSessionId, content: text })).ok,
       file: join(app.getPath('userData'), 'pull-request-tells.json'),
-      captured: () => captureShellEnvironment(),
+      accounts: join(app.getPath('userData'), 'pull-request-accounts.json'),
+      hosts: (host, name, input) => hosts.dispatch(host, name, input) as never,
+      shell: () => shellEnvironment(),
       env: process.env,
     }).stop,
   );
@@ -1220,7 +1225,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     layout,
     sessionFolder: (appSessionId) => {
       const record = view.record(appSessionId);
-      return record ? workingFolder(record).path : null;
+      return record ? runFolder(record).path : null;
     },
   });
   // P3-E start (E2 M3; E's Decision Log 18): a dashboard source sheet's Download, the artifact's own asset saved through
@@ -1368,7 +1373,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       : createSshAddRun({
           port: sshPort,
           open: async (target, ask, signal) =>
-            openSshSession(target, sshScene === null ? { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await engineEnv) } : { program: sshScene.ssh, spawn, env: process.env }, ask, signal),
+            openSshSession(target, sshScene === null ? { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await captureShellEnvironment()) } : { program: sshScene.ssh, spawn, env: process.env }, ask, signal),
           packs: packSource({ base: sshScene?.packs ?? PACKS_BASE, fetch: globalThis.fetch, build: sshBuild, cacheDir: join(app.getPath('userData'), 'mawsd-packs') }),
           app: sshBuild === null ? null : { sha: sshBuild.sha, order: sshBuild.order },
           links: sshLinks,

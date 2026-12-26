@@ -433,6 +433,31 @@ export function compileAddressing(schema: z.ZodType): Addressing {
   return addressingOver(new Compiler('lift').plan([schema], ''), new Compiler('lower').plan([schema], ''));
 }
 
+/** A value's session ids renamed, each by `to`; bare or address, as the value has them. */
+export type Renaming = <T>(value: T, to: (session: string) => string) => T;
+
+// The registry's app session ids, renamed where the codec would lift or lower them: main's two names for one session (a
+// terminal's on another machine, src/main/lane-b/remote-terminal.ts). Each is compiled on first use and kept.
+export function renamingOf(registry: WireRegistry): { input(name: string): Renaming; output(name: string): Renaming; event(name: string): Renaming } {
+  const cache = new Map<string, Renaming>();
+  const of = (key: string, direction: Direction, schema: z.ZodType | undefined): Renaming => {
+    let renaming = cache.get(key);
+    if (renaming === undefined) {
+      if (schema === undefined) throw new Error(`no schema is registered for ${key}`);
+      const plan = new Compiler(direction).plan([schema], '');
+      renaming = <T>(value: T, to: (session: string) => string): T => run(plan, value, (id, at) => (at.kinds.includes('AppSessionId') ? to(id) : id)) as T;
+      cache.set(key, renaming);
+    }
+    return renaming;
+  };
+  const command = (name: string) => (Object.hasOwn(registry.commands, name) ? registry.commands[name] : undefined);
+  return {
+    input: (name) => of(`commands.${name}.input`, 'lower', command(name)?.input),
+    output: (name) => of(`commands.${name}.output`, 'lift', command(name)?.output),
+    event: (name) => of(`events.${name}`, 'lift', Object.hasOwn(registry.events, name) ? registry.events[name] : undefined),
+  };
+}
+
 // Every path at which one of the four kinds is rewritten in `direction`, each with its kinds, sorted: the coverage test's
 // snapshot (src/shared/machine/address-paths.json). A recursive branch is listed once, at its first depth.
 export function addressedPaths(schema: z.ZodType, direction: Direction): string[] {

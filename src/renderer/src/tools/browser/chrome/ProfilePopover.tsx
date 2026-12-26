@@ -12,6 +12,7 @@ import { DEFAULT_PARTITION } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useNow } from '../../../app/use-now';
 import { useLayout } from '../../../stores/layout';
+import { Turning } from '../../../ui/Turning';
 import { switchProfile } from '../actions';
 import { BROWSER_COPY } from '../copy';
 import { ImportIcon, SyncIcon } from '../icons';
@@ -114,7 +115,9 @@ function SyncRow({ profileDir, bookmarks }: { profileDir: string; bookmarks: Imp
   // aria-disabled rather than disabled while main reads: the button keeps the keyboard
   return (
     <button type="button" data-profile-sync="" aria-disabled={syncing} onClick={() => void sync()} className={`${ROW} min-h-8 py-1.5 aria-disabled:text-fg-muted`}>
-      <SyncIcon className={`size-4 self-start text-fg-muted ${line ? 'mt-px' : ''} ${syncing ? 'animate-spin motion-reduce:animate-none' : ''}`} />
+      <span className={`inline-grid self-start text-fg-muted ${line ? 'mt-px' : ''}`}>
+        {syncing ? <Turning className="size-4"><SyncIcon className="size-4" /></Turning> : <SyncIcon className="size-4" />}
+      </span>
       <span className="flex min-w-0 flex-col">
         <span>{syncing ? COPY.syncing : COPY.sync}</span>
         {line && (

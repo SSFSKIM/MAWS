@@ -19,6 +19,7 @@ import { fakeProfile, FakeProcesses, FakeSupervisor, type FakeProfile } from '..
 import { createServicesFront, type ServicesFront } from './front';
 import { DISCOVERY_WAKE_BOUND_MS } from './discovery-wake';
 import { createLazySpine, type LazySpine, type SpineEntry } from './spine-seam';
+import { knownShell } from '../../test/support/known-shell';
 
 const MACHINE = 'TestMachineRef00000000' as MachineRef;
 const BUILD = '0.0.0+spine-event-wake-test';
@@ -117,7 +118,7 @@ beforeEach(async () => {
       interest: () => new Set(),
       browserSocket: () => null,
       trash: async () => {},
-      engineEnv: Promise.resolve({ HOME: profile.root }),
+      shell: knownShell({ HOME: profile.root }),
       env: { SMINOS_HOME: sminos },
       packaged: false,
       appPath: profile.root,

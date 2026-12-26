@@ -53,8 +53,8 @@ describe('synthetic journals', () => {
     expect(stopped.map((c) => c.label)).toEqual(['Stopped: `./deploy.sh stage` · auto mode unavailable', 'Stopped: Deploy to production', 'Stopped: Verify the deploy']);
     // `automode-unavailable` stands alone with its diagnostic label; the interrupted and cancelled calls after it are one run
     expect(ofKind(third, 'cell').map((c) => c.classification.denial?.kind)).toEqual(['automode-unavailable']);
-    expect(ofKind(third, 'group').map((g) => [g.summary, g.cells.map((c) => c.classification.denial?.kind)])).toEqual([['Ran 2 commands (2 stopped)', ['interrupted', 'cancelled']]]);
-    expect(dividers.map((d) => d.caption)).toEqual(['', 'Ran a command (1 stopped)', 'Ran 2 commands (2 stopped)']);
+    expect(ofKind(third, 'group').map((g) => [g.summary, g.cells.map((c) => c.classification.denial?.kind)])).toEqual([['Stopped: Deploy to production, stopped: Verify the deploy', ['interrupted', 'cancelled']]]);
+    expect(dividers.map((d) => d.parts)).toEqual([[], ['ran a command (1 stopped)'], ['ran 2 commands (2 stopped)']]);
     expect(dividers[2].firstDeniedCell).toBeNull();
     expect(dividers[2].summary.denials.map((d) => d.disposition)).toEqual(['stopped', 'stopped', 'stopped']);
     for (const cell of [...interrupted, ...stopped]) expect(cell.label.toLowerCase().includes('auto')).toBe(cell.classification.denial?.kind === 'automode-unavailable');
@@ -475,11 +475,11 @@ describe('cross-session rows (E7)', () => {
     direction, text, sender: peer?.sender ?? null, recipient: peer?.recipient ?? null, replyTo: peer?.replyTo ?? null, result: peer?.result ?? null, resultText: peer?.resultText ?? null,
   }));
   const EXPECTED = [
-    { direction: 'between', text: '@repo-b-gen1il-79: E7 probe: hello from B', sender: { name: 'repo-b-gen1il-79', address: B, session: null, owners: null }, recipient: null, replyTo: B, result: null, resultText: null },
-    { direction: 'between', text: '@repo-b-gen1il-79: Hello from A — received your probe message.', sender: null, recipient: { name: null, address: 'repo-b-gen1il-79' }, replyTo: null, result: 'sent', resultText: null },
-    { direction: 'between', text: '@repo-b-gen1il-79: E7 probe: reply from A', sender: null, recipient: { name: 'repo-b-gen1il-79', address: B }, replyTo: null, result: 'sent', resultText: null },
-    { direction: 'between', text: '@repo-b-gen1il-79: E7 probe: second message while you work', sender: { name: 'repo-b-gen1il-79', address: B, session: null, owners: null }, recipient: null, replyTo: B, result: null, resultText: null },
-    { direction: 'between', text: '@nobody-e7: E7 probe: nobody', sender: null, recipient: { name: null, address: 'nobody-e7' }, replyTo: null, result: 'failed', resultText: "No agent named 'nobody-e7' is reachable.\nUse ListAgents to see everyone you can message." },
+    { direction: 'between', text: 'repo-b-gen1il-79: E7 probe: hello from B', sender: { name: 'repo-b-gen1il-79', address: B, session: null, owners: null }, recipient: null, replyTo: B, result: null, resultText: null },
+    { direction: 'between', text: 'repo-b-gen1il-79: Hello from A — received your probe message.', sender: null, recipient: { name: null, address: 'repo-b-gen1il-79' }, replyTo: null, result: 'sent', resultText: null },
+    { direction: 'between', text: 'repo-b-gen1il-79: E7 probe: reply from A', sender: null, recipient: { name: 'repo-b-gen1il-79', address: B }, replyTo: null, result: 'sent', resultText: null },
+    { direction: 'between', text: 'repo-b-gen1il-79: E7 probe: second message while you work', sender: { name: 'repo-b-gen1il-79', address: B, session: null, owners: null }, recipient: null, replyTo: B, result: null, resultText: null },
+    { direction: 'between', text: 'nobody-e7: E7 probe: nobody', sender: null, recipient: { name: null, address: 'nobody-e7' }, replyTo: null, result: 'failed', resultText: "No agent named 'nobody-e7' is reachable.\nUse ListAgents to see everyone you can message." },
   ];
   const LISTING = { self: 'repo-h6xooi-51 [804260]', sections: [{ title: 'Peer sessions', count: 1, rows: [{ name: 'repo-b-gen1il-79', ref: '61303a', extras: ['interactive', 'idle', 'started 2s ago'] }] }], notes: [], pending: false };
 
@@ -516,7 +516,7 @@ describe('cross-session rows (E7)', () => {
     follower.stop();
     const rows = rowsFor(events);
     expect(messages(rows)).toEqual([
-      { direction: 'between', text: '@scout: one.txt contains a single line: "ONE" (followed by a trailing newline).', sender: { name: 'scout', address: '', session: null, owners: null }, recipient: null, replyTo: null, result: null, resultText: null },
+      { direction: 'between', text: 'scout: one.txt contains a single line: "ONE" (followed by a trailing newline).', sender: { name: 'scout', address: '', session: null, owners: null }, recipient: null, replyTo: null, result: null, resultText: null },
     ]);
     expect(ofKind(rows, 'user').map((row) => row.text)).toEqual([expect.stringMatching(/^Spawn a general-purpose Agent named "scout"/)]);
     expect(ofKind(rows, 'divider').map((row) => row.origin)).toEqual(['human', 'peer']);

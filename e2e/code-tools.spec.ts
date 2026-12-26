@@ -265,27 +265,31 @@ test.describe('the #panel harness: Review’s layout by width', () => {
       await expect(menuOpen.locator('[data-review-view-item="unified"]')).toHaveAttribute('aria-checked', 'true');
       await h.page.keyboard.press('Escape');
       await expect(menuOpen).toHaveCount(0);
+      // a closed menu gives its button the focus on a timer: on a loaded Mac that lands after the next menu opened and closes it
+      const viewButton = review.locator('[data-review-view]');
+      await expect(viewButton).toBeFocused();
+      const toggleWrap = async (wrap: boolean) => {
+        await h.code('toggleWrap', 'panel');
+        await expect.poll(async () => (await h.review('panel'))?.wrap).toBe(wrap);
+        await expect(viewButton).toBeFocused();
+      };
 
       // Wrap in Unified at 280 px, measured on scratch.txt's long line: unwrapped it is one line high and its body scrolls
       // sideways; wrapped it takes several lines and nothing scrolls sideways
       await expectWrap(h, false, 'unified at 280 px without Wrap');
-      await h.code('toggleWrap', 'panel');
-      await expect.poll(async () => (await h.review('panel'))?.wrap).toBe(true);
+      await toggleWrap(true);
       await expectWrap(h, true, 'unified at 280 px with Wrap');
-      await h.code('toggleWrap', 'panel');
-      await expect.poll(async () => (await h.review('panel'))?.wrap).toBe(false);
+      await toggleWrap(false);
       await expectWrap(h, false, 'unified at 280 px with Wrap off again');
 
       // wide again, the stored choice is drawn; and Wrap in Split, the same measures
       await reviewAt(h, 640);
       await expect.poll(async () => (await h.review('panel'))?.mode, 'Split again at 640 px').toBe('split');
       await expectWrap(h, false, 'split at 640 px without Wrap');
-      await h.code('toggleWrap', 'panel');
-      await expect.poll(async () => (await h.review('panel'))?.wrap).toBe(true);
+      await toggleWrap(true);
       expect((await h.review('panel'))?.mode, 'Wrap keeps Split').toBe('split');
       await expectWrap(h, true, 'split at 640 px with Wrap');
-      await h.code('toggleWrap', 'panel');
-      await expect.poll(async () => (await h.review('panel'))?.wrap).toBe(false);
+      await toggleWrap(false);
       await expectWrap(h, false, 'split at 640 px with Wrap off again');
     });
     h.expectQuietConsole();

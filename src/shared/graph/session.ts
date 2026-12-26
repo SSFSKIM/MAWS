@@ -88,7 +88,8 @@ export const SessionRecordSchema = z.strictObject({
   // and read only through the selector (src/shared/sessions/working-folder.ts): the folder the session was launched in,
   // while the engine files it elsewhere in the same repository; and where the main loop is, while that is not the filed
   // folder or the directory (the root of the work tree it is in, or the launch folder inside the launch folder's own work
-  // tree; its realpath; the branch recorded for that checkout; whether the checkout is a linked worktree)
+  // tree; its realpath; the branch recorded for that checkout; whether the checkout is a linked worktree). 2026-12-23: an
+  // empty `cwd` says that the checkout is gone, `checkout` and `branch` then being the last known (`goneFolder` there)
   launchFolder: z.string().optional(),
   agentFolder: z.strictObject({ checkout: z.string(), cwd: z.string(), branch: z.string().nullable(), linked: z.boolean() }).optional(),
   // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §E; X1, additive): the set of MAWS's

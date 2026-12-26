@@ -91,11 +91,8 @@ export const MESSAGES = {
   count: (n: number) => `${n} unread`,
   readAll: 'Mark all read',
   older: 'Show older',
-  question: 'Question',
   waiting: 'Waiting for your answer', // open in the session itself: its sheet does not hold it
   toSheet: 'Answer it',
-  yourAnswer: 'You answered',
-  untitled: 'Untitled session',
   openIn: (title: string) => `Open ${title} in MAWS`,
   appClosed: 'MAWS is not open.',
   noRecord: 'MAWS has no record of this session.',

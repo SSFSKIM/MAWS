@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GitDiffFile, GitFileStatus, GitStatus } from '@shared/ipc/schema/git';
 import type { TurnActivity, TurnId } from '../../transcript';
-import { changeLine, githubUrl, sourcesOf } from './derive';
+import { changeLine, githubUrl, pathParts, sourcesOf } from './derive';
 
 const file = (path: string, over: Partial<GitFileStatus> = {}): GitFileStatus => ({ path, oldPath: null, index: '.', worktree: 'M', untracked: false, ...over });
 const status = (over: Partial<GitStatus> = {}): GitStatus => ({
@@ -56,6 +56,14 @@ describe('summary derivations', () => {
   });
 
   describe('sourcesOf', () => {
+    it('says a file by its name and its folder apart, the folder within the session’s where it lies there', () => {
+      expect(pathParts('/w/repo/docs/charter.md', '/w/repo')).toEqual({ name: 'charter.md', folder: 'docs' });
+      expect(pathParts('/w/other/jobs/a1/report.md', '/w/repo')).toEqual({ name: 'report.md', folder: '/w/other/jobs/a1' });
+      expect(pathParts('/w/repo/readme.md', '/w/repo')).toEqual({ name: 'readme.md', folder: null });
+      expect(pathParts('src/util/', '/w/repo')).toEqual({ name: 'util', folder: 'src' });
+      expect(pathParts('/hosts', '/w/repo')).toEqual({ name: 'hosts', folder: '/' });
+    });
+
     it('keeps the newest use of a path, a URL or an MCP tool, and stops at the limit', () => {
       const t1 = turn({
         files: [{ path: '/p/a.ts', use: 'read', at: '2026-09-29T10:00:01.000Z', edit: null }],

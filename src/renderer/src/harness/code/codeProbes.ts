@@ -25,7 +25,7 @@ async function until<T>(read: () => T | null | undefined, what: string, timeoutM
     const value = read();
     if (value !== null && value !== undefined) return value;
     if (performance.now() > deadline) throw new Error(`harness.code: no ${what} within ${timeoutMs} ms`);
-    await nextFrame();
+    await Promise.race([nextFrame(), new Promise((resolve) => setTimeout(resolve, 50))]); // a hosted Mac's window can go seconds without a frame while the page runs on
   }
 }
 

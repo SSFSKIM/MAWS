@@ -7,6 +7,7 @@ import * as z from 'zod';
 import { AgentIdSchema, AppSessionIdSchema, ProjectIdSchema } from '../../graph/ids';
 import { ACTION_IDS, type ActionId } from '../../keymap/actions';
 import type { CommandSpec } from './common';
+import { SAVED_TEXT_MAX } from '../../engine/saved-drawings';
 import { CaptureAnswerSchema, CaptureRectSchema } from '../../markup/image'; // P3-G
 // E4a start
 import { BrowserTabIdSchema } from '../../browser/tab';
@@ -625,7 +626,7 @@ export const storedPanelSurfacesSchema = (local: MachineRef) => {
 export const CARD_IDS = ['environment', 'context', 'connectors'] as const;
 export type CardId = (typeof CARD_IDS)[number];
 export const CardsOpenSchema = z.strictObject({ version: z.literal(1), open: z.array(z.enum(CARD_IDS)) });   // key `cards.open`
-export const CARDS_OPEN_DEFAULT: readonly CardId[] = ['environment'];
+export const CARDS_OPEN_DEFAULT: readonly CardId[] = []; // the quiet cards stand folded, each saying its one fact in its heading
 // Key `panelTools.widths`: the side column's two remembered widths, for a column showing Review, Files or the browser
 // (`wide`) and for any other (`narrow`); null: never dragged, the automatic width applies.
 export const PanelWidthsSchema = z.strictObject({ version: z.literal(1), wide: z.number().int().nullable(), narrow: z.number().int().nullable() });   // key `panelTools.widths`
@@ -671,6 +672,7 @@ export const LayoutKeySchema = z.union([
   z.literal('library.exportFolder'), // UX wave U5: ExportFolderSchema, main's own key
   z.literal('destination'), // UX wave U7b (O-40): StoredDestinationSchema
   z.literal('files.tree'), // UX wave U6b-1 (M3): FilesTreeSchema
+  z.literal('agents.tree'), // the right sidebar: AgentsTreeSchema; an older build never asks for it
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
   z.literal('mods.looks'), // mod client repair, U6: ModLooksSchema
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
@@ -802,6 +804,17 @@ export const FilesTreeSchema = z.strictObject({
   sessions: z.record(z.string(), z.strictObject({ width: z.number().int().nullable(), folded: z.boolean(), expanded: z.array(z.string()).max(FILES_TREE_EXPANDED_MAX) })),
 });   // key `files.tree`
 export type FilesTree = z.infer<typeof FilesTreeSchema>;
+// The right sidebar (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md): how the person left each session's tree of
+// agents, in its card and its panel: the branches open, oldest opened first; the card's own fold and its earlier agents,
+// null where they never chose. Written by `tools/agents/open-agents.ts`, the sessions changed last kept; absent or invalid:
+// every branch closed. A key of its own, which an older build never asks for and its main keeps whole.
+export const AGENTS_TREE_BRANCHES_MAX = 200;
+export const AGENTS_TREE_SESSIONS_MAX = 200;
+export const AgentsTreeSchema = z.strictObject({
+  version: z.literal(1),
+  sessions: z.array(z.strictObject({ session: z.string(), open: z.array(z.string()).max(AGENTS_TREE_BRANCHES_MAX), card: z.boolean().nullable(), earlier: z.boolean().nullable() })).max(AGENTS_TREE_SESSIONS_MAX), // oldest changed first
+});   // key `agents.tree`
+export type AgentsTree = z.infer<typeof AgentsTreeSchema>;
 // The owner, 2026-12-01: the side chat card's size, one for every side chat (`side/btw-size.ts`), in px as dragged; null in
 // either: not dragged, that side at the card's default. Absent or invalid: both at the default. A key of its own, which an
 // older build never asks for and its main keeps whole through its own writes.
@@ -984,6 +997,11 @@ const u6b5bCommands = {
   // Mod client repair, U6: the page colour of the look the window wears, behind the page while it draws; null: MAWS's own.
   // Kept by nobody: a window opens in MAWS's own and is told again.
   'layout.ground': { input: z.strictObject({ color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable() }), output: z.strictObject({}), owner: 'main' },
+  // What a session's mods last had on screen (`@shared/engine/saved-drawings`), kept across a restart of the app; null:
+  // none. `session` is the page's name for it, its address, a key here as in `LayoutKeySchema`: an id's schema would send
+  // another machine's session there.
+  'layout.readDrawings': { input: z.strictObject({ session: z.string().min(1).max(256) }), output: z.strictObject({ text: z.string().nullable() }), owner: 'main' },
+  'layout.keepDrawings': { input: z.strictObject({ session: z.string().min(1).max(256), text: z.string().max(SAVED_TEXT_MAX).nullable() }), output: z.void(), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // UX wave U6b-5b end
 

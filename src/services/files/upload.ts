@@ -19,7 +19,7 @@ import type { SpineView } from '@shared/spine/view';
 import { AlreadyThere, confirmOpens, excludeUploads, promoteStaged, readUpload, rootOf, saveFiles, stagePart, Unconfirmed, Unsafe, uploadId, uploadRecords, type UploadRecords } from '../fs/upload-roots';
 import type { GitRun } from '../git/runner';
 import { MEDIA_TYPES, typeOf } from '../lane-a/media';
-import { admittedFolder, allowlistOf, type AllowlistRecord } from './allowlist';
+import { admittedFolder, allowlistOf, goneCheckout, type AllowlistRecord } from './allowlist';
 
 // A run with no record of the upload roots (a run refused the spine) writes nothing
 export const UPLOADS_UNAVAILABLE: FilesUploadOutput = { status: 'refused', reason: 'uploads are not available this run' };
@@ -67,7 +67,10 @@ const refused = (reason: string): { status: 'refused'; reason: string } => ({ st
 // record's own folder resolves as lane A resolves its bridge's cwd (links above it are the session's own spelling). What
 // is not pinned: the directory at that pathname between the admission and the walk that writes (tech-debt tracker).
 type Base = { base: string } | { refusal: string };
-async function baseOf(directories: AllowlistRecord): Promise<Base> {
+// Of a working folder that is gone, the folder the session's next message runs in (2026-12-23; Decision Log 26 there).
+async function baseOf(record: AllowlistRecord): Promise<Base> {
+  const left = (await goneCheckout(record))?.runsIn ?? null;
+  const directories: AllowlistRecord = left === null ? record : { directory: left, additionalDirectories: [], worktree: null };
   const admitted = await admittedFolder(directories, 'path');
   if (admitted === null) return { refusal: 'the session’s working folder is not a worktree of its repository' };
   if (admitted.checked) return { base: admitted.folder };

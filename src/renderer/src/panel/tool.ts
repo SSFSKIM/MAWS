@@ -43,6 +43,8 @@ export interface PanelTool<S, P = void> {
   pinnable: boolean;
   multiInstance: boolean;
   menu?: boolean; // offered from "+"; default true; false for Log
+  offered?(): boolean; // asked as a menu opens: whether there is anything to open now; none: always
+  page?: true; // a page of the sidebar as a tab (`pages/PageTab.tsx`): listed apart, after the session's tools
   createState(init: PanelToolInit<P>): S;
   open?(state: S, params: P): void; // addTool on an existing single-instance tab re-targets it (a restored tab never shown gets its createState first)
   // UX wave U6b-1 (Decision 21): for a multiInstance tool, the existing tab an add re-targets as `open` does a

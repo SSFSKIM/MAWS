@@ -1,5 +1,5 @@
-// "+" at the end of either row of tabs (session tabs, 2026-12-22): a tool, one of the session's plugin panes (R2), or another
-// session's conversation, opened at the end of that row. A tool the space has already, of the kinds it has once, is not
+// "+" at the end of either row of tabs (session tabs, 2026-12-22): a tool, one of the session's plugin panes (R2), a page of
+// the sidebar, or another session's conversation, opened at the end of that row. A tool the space has already, of the kinds it has once, is not
 // offered. With no session shown there is nothing for a tool to read, so tools wait for one.
 import { DropdownMenu } from 'radix-ui';
 import type { SessionRecord } from '@shared/graph/session';
@@ -11,6 +11,7 @@ import { PANE_COPY } from '../engine-surface/copy'; // R2
 import { openPaneTab, usePanes } from '../engine-surface/panes'; // R2
 import { lastActivity } from '../overview/derive';
 import { COPY } from '../panel/copy';
+import { PAGES } from '../pages/copy';
 import { panelHost, usePanelHost, type PanelHostState } from '../panel/host';
 import type { SideGroupName } from '../panel/surface-model';
 import { SPACE_COPY } from '../shell/copy';
@@ -33,7 +34,7 @@ const MENU_ORDER: readonly string[] = ['subagents', 'peers', 'review', 'terminal
 export function menuTools(tools: PanelHostState['tools'], held: readonly { toolId: string }[]) {
   const rank = (id: string) => (MENU_ORDER.includes(id) ? MENU_ORDER.indexOf(id) : MENU_ORDER.length);
   return [...tools.values()]
-    .filter((t) => t.menu !== false && (t.multiInstance || !held.some((r) => r.toolId === t.id)))
+    .filter((t) => t.menu !== false && t.offered?.() !== false && (t.multiInstance || !held.some((r) => r.toolId === t.id)))
     .sort((a, b) => rank(a.id) - rank(b.id));
 }
 
@@ -84,19 +85,18 @@ function Entries({ at }: { at: Props }) {
       panelHost.addTool(toolId, { appSessionId: session, at: { place: 'main', pane: at.pane, index: Number.MAX_SAFE_INTEGER } });
     }
   };
+  const pages = offered.filter((tool) => tool.page);
+  const item = ({ id, title, icon: ToolIcon }: (typeof offered)[number]) => (
+    <DropdownMenu.Item key={id} onSelect={() => add(id)} className={ITEM}>
+      <ToolIcon className="size-3.5 shrink-0 text-fg-muted" />
+      {title}
+    </DropdownMenu.Item>
+  );
   return (
     <>
       {session === null && <DropdownMenu.Item disabled className={ITEM}>{COPY.addNoSession}</DropdownMenu.Item>}
       {session !== null && offered.length === 0 && <DropdownMenu.Item disabled className={ITEM}>{tools.size === 0 ? COPY.noTools : COPY.allOpen}</DropdownMenu.Item>}
-      {offered.map((tool) => {
-        const ToolIcon = tool.icon;
-        return (
-          <DropdownMenu.Item key={tool.id} onSelect={() => add(tool.id)} className={ITEM}>
-            <ToolIcon className="size-3.5 shrink-0 text-fg-muted" />
-            {tool.title}
-          </DropdownMenu.Item>
-        );
-      })}
+      {offered.filter((tool) => !tool.page).map(item)}
       {session !== null && panes.length > 0 && (
         <DropdownMenu.Group aria-label={PANE_COPY.menu}>
           <Separator />
@@ -107,6 +107,13 @@ function Entries({ at }: { at: Props }) {
               <span className="ml-auto shrink-0 text-ui-sm text-fg-faint">{pane.plugin}</span>
             </DropdownMenu.Item>
           ))}
+        </DropdownMenu.Group>
+      )}
+      {pages.length > 0 && (
+        <DropdownMenu.Group aria-label={PAGES.heading}>
+          <Separator />
+          <DropdownMenu.Label className={HEADING}>{PAGES.heading}</DropdownMenu.Label>
+          {pages.map(item)}
         </DropdownMenu.Group>
       )}
       <DropdownMenu.Group aria-label={SPACE_COPY.otherSession}>

@@ -70,7 +70,7 @@ function sourceOf(events: () => SessionEvent[]) {
   return { source, push: (batch: SessionEvent[]) => act(() => listener?.(batch)) };
 }
 
-const recordLines = () => screen.queryAllByRole('button', { name: '› working record' });
+const recordLines = () => screen.queryAllByRole('button', { name: /^› / });
 const foldingTurnLines = () => [...document.querySelectorAll('[data-kind="divider"] .transcript-divider > .transcript-disclosure')] as HTMLElement[];
 
 /** The scene's first half on any route: the first record opens at once onto the closed turn's work. */

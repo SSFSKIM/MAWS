@@ -148,13 +148,13 @@ describe('log tool', () => {
     expect(screen.getByText('2 MB')).toBeTruthy();
   });
 
-  it('a refusal renders Refused: with the path and reads once', async () => {
+  it('a refusal says the log could not be read, with the reason, the path and Try again, and reads once', async () => {
     const readSpill = vi.fn(async () => {
       throw new Error('path outside the engine store');
     });
     setAgentWorkClient({ ...fakeAgentWorkClient().client, readSpill });
     await mount({ path: '/etc/passwd', title: 'x' });
-    expect(screen.getByText('Refused: path outside the engine store')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('Could not read this logpath outside the engine storeTry again');
     expect(screen.getByText('/etc/passwd')).toBeTruthy();
     expect(readSpill).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();

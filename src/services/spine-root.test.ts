@@ -31,6 +31,7 @@ import { ScmService } from './scm/service';
 import { transcriptPathOf } from './sessions/context';
 import { currentTranscriptOf, openSpineData, startSpine, transcriptOfRecord, type SpineData, type SpineRoot } from './spine-root';
 import { takeSpineLock } from './settings/spine-lock';
+import { knownShell } from '../../test/support/known-shell';
 
 const JOURNAL = join(FIXTURE_DIR, 'permission-roundtrip.jsonl');
 const MACHINE = 'TestMachineRef00000000' as MachineRef;
@@ -60,9 +61,10 @@ const SPINE_REFUSED_COMMANDS = [
   'library.fileLinkedPaths', 'library.get', 'library.list', 'library.spaces',
   'machine.folders.list', // P5 O7 M9: the home's folders hold no spine file
   'machineSettings.get', 'machineSettings.set', // P5 O3-D M5b: read, and a set refused (the machine half is read-only)
+  'messages.list', 'messages.overview', 'messages.read', // the Inbox: each says why the index is not to be had
   'session.appEvents', 'session.digests', 'session.drafts.get', 'session.drafts.set', 'session.engineStatuses', 'session.get', 'session.launchMode', 'session.list', 'session.observedFacts',
   'session.projects.add', 'session.projects.addFolder', 'session.projects.link' /* the project registry */, 'session.projects.list', 'session.projects.relocate', 'session.projects.remove', 'session.projects.resolve', 'session.projects.update',
-  'session.reader.update' /* P5 O8 M6a */, 'session.recentTurns', 'session.search', 'session.setVisible', 'session.update', 'session.visible',
+  'session.reader.update' /* P5 O8 M6a */, 'session.recentTurns', 'session.search', 'session.setVisible', 'session.terminalRecord', 'session.update', 'session.visible',
   'settings.engineApplied', 'settings.userEngineDefaults',
 ].sort();
 // P5 O3-D M4 (D18): the rewind's last-act note and the conversation acts that clear it, in launch mode index; M5a (D47):
@@ -137,7 +139,7 @@ describe('the spine and the checkouts composed under plain Node', () => {
       interest: () => new Set(),
       browserSocket: () => null,
       trash: async () => {},
-      engineEnv,
+      shell: knownShell(engineEnv),
       env: { SMINOS_HOME: sminos, ...env },
       packaged: false,
       appPath: dir.path, // no checkout's fixtures beside it

@@ -83,8 +83,10 @@ export function checksSummary(items: readonly Pick<ScmCheck, 'bucket'>[]): PrChe
 }
 
 // `gh --version` and `gh auth status --active`: ready only when gh answered both; otherwise unauthenticated with the
-// reason the owner reads in the row (gh's own first line when it has one).
+// reason the owner reads in the row (gh's own first line when it has one). One that did not end in time said nothing of
+// a sign-in.
 export function readGhProbe(path: string, version: CollectedRun, auth: CollectedRun): ScmGhState {
+  if ([version, auth].some(({ failure }) => failure?.startsWith('timed out'))) return { state: 'missing', unsure: 'gh' };
   const versionLine = version.exitCode === 0 ? firstLine(version.stdout) : null;
   if (auth.exitCode !== 0) return { state: 'unauthenticated', path, version: versionLine, detail: reason(auth, 'gh auth status') };
   if (versionLine === null) return { state: 'unauthenticated', path, version: null, detail: `gh --version failed: ${reason(version, 'gh --version')}` };

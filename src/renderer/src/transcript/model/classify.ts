@@ -12,7 +12,7 @@ import { isMessageTool } from '@shared/owner/message-call'; // P4-R7
 import { WEB_FETCH_TOOLS } from '@shared/engine/web-fetch'; // UX wave U3b
 import type { ToolCategory, ToolClassification } from './rows';
 
-export type Presentation = 'cell' | 'subagent' | 'agent_message' | 'question' | 'plan' | /* E1 */ 'ask' | 'delivery' | /* E7 */ 'agent_list' | /* E2 */ 'artifact' | /* E4c */ 'browser_action' | /* P4-R7 */ 'message';
+export type Presentation = 'cell' | 'subagent' | 'agent_message' | 'question' | 'plan' | /* E1 */ 'ask' | 'delivery' | /* E7 */ 'agent_list' | /* E2 */ 'artifact' | /* E4c */ 'browser_action' | /* P4-R7 */ 'message' | /* tool rows */ 'sent';
 
 // E1 start: the names the engine gives the `maws` server's tools (X9), as tool uses carry them
 export const MAWS_TOOL_USE = Object.fromEntries(MAWS_TOOL_NAMES.map((name) => [name, `mcp__${MAWS_SERVER_NAME}__${name}`])) as Readonly<Record<MawsToolName, string>>;
@@ -51,6 +51,9 @@ export const isAskModTool = (toolName: string): boolean => (ASK_MOD_TOOLS as rea
 const ROW_KIND_TOOLS: Record<string, Presentation> = {
   Agent: 'subagent', Task: 'subagent', Workflow: 'subagent',
   SendMessage: 'agent_message',
+  // Tool rows (spec 2026-12-23): the sminos plugin's sending tools, a message each; one that was refused, or whose call
+  // cannot be read as a message, stays a cell
+  MessageAgent: 'sent', SpawnThread: 'sent',
   AskUserQuestion: 'question',
   // DC9: the ask mod's question, a question as the built-in's is, under either name
   ...Object.fromEntries(ASK_MOD_TOOLS.map((name) => [name, 'question' as const])),
@@ -98,6 +101,8 @@ const TABLE: Record<string, TableRow> = {
   EnterPlanMode: grouped('other'), EnterWorktree: grouped('other'), ExitWorktree: grouped('other'),
   TodoWrite: grouped('other'), TaskCreate: grouped('other'), TaskUpdate: grouped('other'), TaskList: grouped('other'),
   TaskGet: grouped('other'), TaskOutput: grouped('other'), TaskStop: grouped('other'),
+  // Tool rows (spec 2026-12-23, binding 6): a list is a row of its own, as ListAgents' is
+  AgentRegistry: standalone('other'), SearchThreads: standalone('other'), ListEnv: standalone('other'), StopThread: standalone('other'),
   // E1 start: a pane shown for the model is a cell of its own, never folded into a group of MCP calls
   [MAWS_TOOL_USE.show_pane]: standalone('other'),
   // E1 end

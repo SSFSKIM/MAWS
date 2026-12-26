@@ -3,8 +3,8 @@
 // side thread under its parent, a pinned session and one just started here first among the working, and a long list cut
 // with "Show more". Pure, and given sessions by id alone, so a session that streams changes none of it.
 import type { AppSessionId } from '@shared/graph/ids';
-import type { SessionRecord } from '@shared/graph/session';
 import type { SidebarSort } from '../overview/derive';
+import type { RowRecord } from '../stores/sessions';
 import { byProject, placements, workByProject, type Placement, type PlacementKey } from '../triage/groups';
 import type { GroupKey, Listing } from '../triage/places';
 import type { ProjectFold } from './view';
@@ -17,7 +17,7 @@ export interface RowAt {
 }
 export interface RowGroup { key: GroupKey; rows: RowAt[] }
 
-type Records = ReadonlyMap<AppSessionId, Pick<SessionRecord, 'pinned' | 'lineage' | 'createdAt'>>;
+type Records = ReadonlyMap<AppSessionId, RowRecord>;
 
 /** The rows as trees: a side thread or a fork follows its parent where both are in the list, the oldest first; no session is lost to a cycle. */
 export function nestRows(rows: readonly { id: AppSessionId }[], records: Records): RowAt[] {

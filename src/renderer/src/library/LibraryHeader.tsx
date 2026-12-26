@@ -22,7 +22,7 @@ import { KIND_PLURAL_LABELS, LIBRARY_PAGE as P } from './copy';
 import { openLibraryDialog } from './dialogs';
 import { KindIcon } from './icons';
 import { LibraryMachineMenu } from './MachineMenu';
-import { setLibraryView, useLibraryView, type LibraryViewName } from './view';
+import { useLibraryView, useSetLibraryView, type LibraryViewName } from './view';
 
 const VIEWS: readonly LibraryViewName[] = ['all', 'general', 'pinned', 'bySpace'];
 export const MENU = 'z-50 min-w-48 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
@@ -31,6 +31,7 @@ const ALL = 'all'; // the radio value of All types (no kind is it)
 
 function ViewSwitch() {
   const view = useLibraryView((s) => s.view);
+  const setLibraryView = useSetLibraryView();
   const item = 'h-6 rounded-sm px-2.5 text-ui text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 data-[state=on]:bg-bg data-[state=on]:text-fg data-[state=on]:ring-1 data-[state=on]:ring-border';
   return (
     <ToggleGroup.Root
@@ -66,6 +67,7 @@ const XIcon = () => (
 // press hands focus to the funnel, the control that chooses a kind.
 function KindChip({ funnel }: { funnel: RefObject<HTMLButtonElement | null> }) {
   const kind = useLibraryView((s) => s.kind);
+  const setLibraryView = useSetLibraryView();
   if (kind === null) return null;
   const name = KIND_PLURAL_LABELS[kind];
   return (
@@ -92,6 +94,7 @@ function KindChip({ funnel }: { funnel: RefObject<HTMLButtonElement | null> }) {
 
 function TypeFilter({ counts, funnel }: { counts: LibraryCounts | undefined; funnel: RefObject<HTMLButtonElement | null> }) {
   const kind = useLibraryView((s) => s.kind);
+  const setLibraryView = useSetLibraryView();
   const total = counts ? ARTIFACT_KINDS.reduce((sum, k) => sum + counts[k], 0) : undefined;
   const choice = (value: string, text: string, count: number | undefined, icon?: ArtifactKind) => (
     <DropdownMenu.RadioItem key={value} value={value} className={MENU_ITEM}>
@@ -127,6 +130,7 @@ function TypeFilter({ counts, funnel }: { counts: LibraryCounts | undefined; fun
 
 export function LibraryHeader({ counts }: { counts: LibraryCounts | undefined }) {
   const query = useLibraryView((s) => s.query);
+  const setLibraryView = useSetLibraryView();
   const remote = useLibraryView((s) => s.machine !== null);
   const funnel = useRef<HTMLButtonElement>(null);
   return (

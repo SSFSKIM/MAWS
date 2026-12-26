@@ -15,6 +15,7 @@ export const commands = [
   'layout.openInApps', 'layout.openIn', // UX wave U6b-4a: Open in
   'layout.zoom', // UX wave U6b-5b
   'layout.ground', // mod client repair, U6
+  'layout.readDrawings', 'layout.keepDrawings', // what a session's mods had on screen
 ] as const;
 
 export const events = [

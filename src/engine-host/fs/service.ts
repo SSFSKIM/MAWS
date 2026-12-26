@@ -794,6 +794,12 @@ export class FsService {
     return this.probedRead('historySeam', page, appSessionId, () => this.seamOf(appSessionId, journal, page, info), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'), info);
   }
 
+  /** Whether the session's history before `cursor`, which an answer of its history follow named, holds a message to the person (Follow.messageBefore). */
+  messageBefore(appSessionId: AppSessionId, cursor: EventId): boolean {
+    const held = this.follows.get(followKey(appSessionId, null)) ?? this.follows.get(historyKey(appSessionId));
+    return held?.follow.messageBefore(cursor) ?? false;
+  }
+
   private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older', info?: AnswerInfo): Promise<EventId | null> {
     const follow = await this.historyFollow(appSessionId, true);
     await backfilled(follow);

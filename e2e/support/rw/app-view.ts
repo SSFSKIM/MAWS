@@ -206,11 +206,15 @@ export async function views(n: Native, kind: string, s: Subject) {
       await painted(scroller(page).locator('[data-kind="assistant_text"]').filter({hasText:record(s.ordinal, 7).trim()}).first());
     } else if (kind === 'child') {
       await issue(n, s, 'rw child ' + n.ordinal);
-      const open = main(page).locator('[data-kind="subagent"]').getByRole('button', { name: /^Open Read and report one/ });
+      const open = main(page).locator('[data-kind="subagent"]').getByRole('button', { name: /^Read and report one/ });
       if (!await open.isVisible()) {
         const line = scroller(page).locator('.transcript-disclosure[aria-expanded="false"]').last();
         if (await line.isVisible()) await line.click();
       }
+      // agents started together that have all ended are a closed list: opened onto their names
+      const agents = main(page).locator('[data-kind="subagent"] .transcript-run-line[aria-expanded="false"]').last();
+      await open.or(agents).last().waitFor();
+      if (!await open.isVisible()) await agents.click();
       await open.waitFor();
       await start();
       await open.click();

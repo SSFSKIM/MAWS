@@ -7,14 +7,39 @@ import { projectLabels } from '../sidebar/project-labels';
 import { useMachines } from '../stores/machines';
 import { machineName, primaryCheckout, type RowKey } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
-import { groupName } from './groups';
-import { placesStore, selectFiling, type Filing, type GroupKey, type Listing } from './places';
+import { arrangedAlike, groupName } from './groups';
+import { placesStore, selectFiling, type Filing, type GroupKey, type Listing, type Places } from './places';
 import { useTriage } from './store';
 
 const sessionsStore = readable(useSessions);
 const triageStore = readable(useTriage);
 
-export const usePlaces = (): ReadonlyMap<AppSessionId, Listing> => useWhileShown(placesStore, (places) => places.of);
+/**
+ * Every session's, for lists that arrange and count them. The map stands while no session would move in a list or be
+ * counted otherwise, so what a running session writes draws no list again; its last activity in it is then as old as the
+ * map. `byActivity`, for lists that order what runs by that too: the map is as the sessions are now.
+ */
+export function usePlaces(byActivity: boolean): ReadonlyMap<AppSessionId, Listing> {
+  const [steady] = useState(steadyPlaces);
+  return useWhileShown(placesStore, (places) => (byActivity ? places.of : steady(places)));
+}
+function steadyPlaces(): (places: Places) => Places['of'] {
+  let last: { of: Places['of']; out: Places['of'] } | null = null;
+  return ({ of }) => {
+    if (last?.of === of) return last.out;
+    let same = last !== null && last.out.size === of.size;
+    if (same) {
+      for (const [id, listing] of of) {
+        const was = last!.out.get(id);
+        if (was !== undefined && arrangedAlike(was, listing)) continue;
+        same = false;
+        break;
+      }
+    }
+    last = { of, out: same ? last!.out : of };
+    return last.out;
+  };
+}
 /** One session's; undefined for an archived one, or one this window does not know. */
 export const useListing = (id: AppSessionId): Listing | undefined => useWhileShown(placesStore, (places) => places.of.get(id));
 
@@ -48,7 +73,7 @@ export function useGroupNames(): (key: GroupKey) => string {
  * A row acted on from the keyboard stays in its place, drawn in its new state, until the focus or the pointer leaves it
  * (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): a second `⌃X` then means the same
  * session, never the next one. `arranged` is what a list arranges its rows by: the places, with the row's old one.
- * Draw the row's own mark and age from `usePlaces` or `useListing`, not from `arranged`.
+ * Draw the row's own mark and age from `useListing`, not from `arranged`.
  */
 export function useStay(of: ReadonlyMap<AppSessionId, Listing>): { arranged: ReadonlyMap<AppSessionId, Listing>; staying: AppSessionId | null; stay(id: AppSessionId): void; release(): void } {
   const [kept, setKept] = useState<Listing | null>(null);

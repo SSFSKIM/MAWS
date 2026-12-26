@@ -24,6 +24,7 @@
 // that comes under a pointer at rest (one listed above it moves the tree down) gets the boundary events at
 // the pointer's unchanged position and no pointermove, and a card opened then stood over the main area unasked, taking
 // the next click there (the hosted Macs' requests.spec Show all, 2026-12).
+import { QueryClientProvider } from '@tanstack/react-query';
 import { HoverCard as Radix } from 'radix-ui';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -38,12 +39,14 @@ import { plainLine } from '@shared/owner/plain-line';
 import { removedWords, useMachineMark, type MachineMark, lastSeen } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { useNow } from '../app/use-now';
+import { queryClient } from '../ipc/query';
 import { BRIDGED_LINE, heldLine, waitingItem } from '../attention/derive';
 import { GlyphMark } from '../attention/GlyphMark';
 import { glyphFor, listedGlyph, wordAtRest, type Glyph } from '../attention/glyph';
 import { Tip } from '../ui/tip';
 import { ipc } from '../ipc/client';
 import { branchLabel } from '../sessions/branch-label';
+import { GONE, useGone, type Gone } from '../sessions/gone-folder';
 import { workingBranch, workingWorktree } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { selectSeenAt, useSessions } from '../stores/sessions';
@@ -55,6 +58,7 @@ import { displayTitle } from '../sessions/title';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { useCompactingSince } from '../stores/compacting'; // UX wave U3b (M4)
 import { COMPACTING_SESSION } from '../transcript/model/copy'; // UX wave U3b (M4)
+import { useDrivenContext } from '../sessions/observed';
 import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { SidebarInteractionContext } from './interaction';
 import { CARD } from './copy';
@@ -272,7 +276,7 @@ export function focusVisible(element: HTMLElement): boolean {
 
 export function SessionHoverCard({ record, children }: { record: SessionRecord; children: ReactNode }) {
   const reply = useQuickReply(record.appId);
-  return <SidebarHoverCard label={displayTitle(record)} content={<Body appSessionId={record.appId} reply={reply} />} closesOnActivate>{children}</SidebarHoverCard>;
+  return <SidebarHoverCard label={displayTitle(record)} content={<QueryClientProvider client={queryClient}><Body appSessionId={record.appId} reply={reply} /></QueryClientProvider>} closesOnActivate>{children}</SidebarHoverCard>;
 }
 
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
@@ -281,7 +285,8 @@ const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? pat
 // worktree's name standing in for a branch it does not know. W9 (H2): a branch the record does not name is left out,
 // never guessed as "detached" (only git can say a checkout is). UX wave U8c-2 (M4 decision 11): the linked worktree and
 // the branch of the agent's working folder, whichever way it got there.
-function placeOf(record: SessionRecord): { text: string; title: string | null } | null {
+function placeOf(record: SessionRecord, gone: Gone | null): { text: string; title: string | null } | null {
+  if (gone !== null) return { text: [gone.branch === null ? basename(gone.path) : `⎇ ${gone.branch}`, GONE.mark(gone)].join(' · '), title: gone.path };
   const worktree = workingWorktree(record);
   if (worktree !== null) {
     const branch = rowBranch(record);
@@ -306,19 +311,23 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   const machine = useMachineMark(appSessionId);
   const controlled = useSessionControls(appSessionId) !== null; // P5 O9 M4: a session held elsewhere takes no reply
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
+  const terminalContext = useDrivenContext(appSessionId);
   const compacting = useCompactingSince(appSessionId) !== null; // UX wave U3b (M4)
   const atRest = useContext(OpenedByKeyboard);
   const placed = useListing(appSessionId);
+  const gone = useGone(record);
   if (!record) return null;
   const glyph = glyphFor(record, digest, pending, listing);
   const resting = placed !== undefined && isResting(glyph) ? placed : null;
   const waiting = waitingItem(pending);
-  const place = placeOf(record);
+  const place = placeOf(record, gone);
   const working = digest?.phase === 'working' || digest?.phase === 'starting';
   const held = heldLine(record); // W75: who runs it, with no pid
   // P5 O9 M5 (the owner's Q1): a foreign session MAWS drives through its bridge says so (a terminal's line already does)
   const doing = compacting ? COMPACTING_SESSION : ((held !== null && bridged && record.holder.kind !== 'terminal' ? BRIDGED_LINE(held) : held) ?? (working ? digest?.activity : null) ?? null); // UX wave U3b (M4)
-  const context = digest?.context && digest.context.percent >= CONTEXT_SHOWN_FROM ? `ctx ${Math.round(digest.context.percent)}%` : null; // W69
+  // a session a terminal or a job holds: its engine's reading where this page has one, never an earlier MAWS run's sample
+  const filled = record.holder.kind === 'terminal' || record.holder.kind === 'background_job' ? terminalContext?.window?.percent : digest?.context?.percent;
+  const context = filled !== undefined && filled >= CONTEXT_SHOWN_FROM ? `ctx ${Math.round(filled)}%` : null; // W69
   // W69: the age; the state word the glyph's, at rest only on a card the keyboard opened, or a word the glyph doesn't tell (N155)
   const meta = [atRest && resting === null ? glyph.label : wordAtRest(glyph), sessionAge(record, digest, now, seenAt, listing), context].filter(Boolean).join(' · ');
 
@@ -361,7 +370,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
         </p>
       )}
       {doing && (
-        <p data-testid="hover-activity" className="m-0 truncate text-fg-muted">
+        <p data-testid="hover-activity" className={`m-0 truncate ${compacting ? 'text-compaction' : 'text-fg-muted'}`}>
           {doing}
         </p>
       )}

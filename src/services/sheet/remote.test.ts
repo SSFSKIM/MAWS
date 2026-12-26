@@ -18,6 +18,7 @@ import { FAKE_SMINOS, rewriteState, seedRecord, withdrawn } from '../../../test/
 import { recordIo, type RecordIo } from './reader';
 import { cardsBody, cardsPage, lookup, registerSheetRemote, viewPage, type SheetBindings } from './remote';
 import { createSheetService, registerSheet, type SheetService } from './service';
+import { knownShell } from '../../../test/support/known-shell';
 
 const scratch: string[] = [];
 const services: SheetService[] = [];
@@ -41,7 +42,7 @@ function start(io?: RecordIo, timing?: { pollMs: number; debounceMs: number }) {
   const ran = join(tempDir(), 'ran');
   const service = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_RAN: ran }),
+    shell: knownShell({ PATH: process.env.PATH ?? '', FAKE_SMINOS_RAN: ran }),
     env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,

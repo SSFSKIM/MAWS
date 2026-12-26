@@ -982,7 +982,7 @@ test('an agent deletes its own draft while a tab shows it: the row reads Deleted
     // the session's row: Deleted with Undo; Undo brings the draft back
     await showChat(page, parent); // the draft is a tab of this session's space, left in front
     const main = page.locator('[data-region="main"]');
-    await expect(main.getByText(REPLY)).toBeVisible({ timeout: 20_000 });
+    await expect(main.locator('[data-transcript-scroller]').getByText(REPLY)).toBeVisible({ timeout: 20_000 });
     const row = main.locator(`section.transcript-artifact[data-artifact="${draft.artifactId}"]`);
     await expect(row.locator('[data-artifact-heading]')).toHaveText('Deleted Draft plan');
     const undo = row.getByRole('button', { name: 'Undo', exact: true });

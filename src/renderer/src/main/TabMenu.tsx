@@ -36,7 +36,7 @@ export function TabMenu({ tab, place, pane = 0, regroup = null, children }: Prop
   const moved = useRef(false);
   const session = useLayout((s) => s.shown);
   const own = useLayout((s) => isOwnChat(shownKey(s), tab));
-  const canPin = usePanelHost((s) => tab.kind === 'tool' && (s.tools.get(tab.toolId)?.pinnable ?? tab.pinned));
+  const canPin = usePanelHost((s) => tab.kind === 'tool' && (tab.pinned || s.tools.get(tab.toolId)?.pinnable === true));
   const holdsFile = useLayout((s) => paramsHoldFile(s.panelParams[tab.id]));
   const other = place === 'main' ? 'side' : 'main';
   const refusal = useRefusal(tab.id, other);

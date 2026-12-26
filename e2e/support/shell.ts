@@ -18,7 +18,17 @@ export const mainTabById = (page: Page, id: string): Locator => mainTabs(page).l
 export const mountedTabs = (page: Page): Locator => mainTabs(page).locator('[role="tab"]');
 export const mountedTab = (page: Page, name: string | RegExp): Locator => mainTabs(page).getByRole('tab', { name, exact: typeof name === 'string', includeHidden: true });
 export const activeMainTab = (page: Page): Locator => page.locator('[data-chrome-tabs]:has([data-focused="true"]) [data-focused="true"] [role="tab"][aria-selected="true"], [data-chrome-tabs]:not(:has([data-focused="true"])) [role="tab"][aria-selected="true"]').first();
+// A session's cards (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Binding 1): a column of their own at the main
+// area's right, beside an open tab too while a chat of 540 px has room left; else one line over the tab in view, which
+// opens the same cards over it.
 export const sessionCards = (page: Page): Locator => page.getByRole('complementary', { name: 'Session cards', exact: true });
+export const cardsLine = (page: Page): Locator => page.locator('[data-cards-line]');
+export const cardsOver = (page: Page): Locator => page.locator('[data-cards-over]');
+/** The cards stand somewhere, in their column or behind the line over a tab, whichever this window has room for. */
+export const expectCardsStand = (page: Page, message = 'the session’s cards stand'): Promise<void> => expect(sessionCards(page).or(cardsLine(page)), message).toHaveCount(1);
+/** The cards by their titles, top to bottom, where `cards` draws them. */
+export const cardTitles = (cards: Locator): Promise<string[]> =>
+  cards.locator('[role="group"][aria-label="Session cards"] > section').evaluateAll((sections) => sections.map((section) => section.getAttribute('aria-label') ?? ''));
 export const sidebarFooter = (page: Page): Locator => page.locator('[data-region="sidebar"] footer');
 // UX wave U7b (O-47): usage is a ring at the title bar's own right end; a click opens the compact popover "Usage".
 export const usageRing = (page: Page): Locator => page.locator('[data-toolbar] [data-usage-ring]');
@@ -130,21 +140,44 @@ export async function hideSurfaces(page: Page): Promise<void> {
   await expect(sessionCards(page)).toBeHidden();
 }
 
+/** Whatever tools stand in the right sidebar hidden, their tabs kept; the cards have the place, where the window has it. */
+export async function hideSideColumn(page: Page): Promise<void> {
+  if (await sideColumn(page).count()) await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
+  await expect(sideColumn(page)).toHaveCount(0);
+}
+
+// The cards in their column. A tab that leaves them no room (their line stands over it) is hidden first; a narrow window
+// with no tab in view opens them over the main area by their icon.
 export async function showSessionCards(page: Page): Promise<Locator> {
+  if (!await sessionCards(page).isVisible()) await hideSideColumn(page);
   if (!await sessionCards(page).isVisible()) await chooseSurface(page, 'Session cards');
   await expect(sessionCards(page)).toBeVisible();
   return sessionCards(page);
 }
 
-// UX wave U8b (Interfaces §D): a card of the column by its title; Environment, Context and Connectors fold, the two cards
-// for running work (Agents, Background: the word cut's P66 and P72) are drawn only while something runs and do not fold.
-export const sessionCard = (page: Page, name: 'Environment' | 'Context' | 'Connectors' | 'Agents' | 'Background'): Locator => sessionCards(page).getByRole('region', { name, exact: true });
+/** The cards over the tab in view, opened from the line that stands for them. */
+export async function openCardsOver(page: Page): Promise<Locator> {
+  if (!await cardsOver(page).count()) await cardsLine(page).click();
+  await expect(cardsOver(page)).toBeVisible();
+  return cardsOver(page);
+}
 
-export async function unfoldSessionCard(page: Page, name: 'Environment' | 'Context' | 'Connectors'): Promise<Locator> {
-  const cards = await showSessionCards(page);
-  const button = cards.getByRole('button', { name: new RegExp(`^${name}(?:\\s|$)`) }).first();
-  if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
-  return button.locator('xpath=ancestor::section[1]');
+// A card of the column by its title. One with nothing in it is not drawn: Now and Environment always are. Environment and
+// Context fold and stand folded at first (`cards.open`, the device's); Agents and Background fold too, open by themselves
+// while something of theirs runs; the others do not fold.
+export type CardName = 'Now' | 'Waiting for you' | 'Blocked by auto mode' | 'Agents' | 'Made' | 'Pull requests' | 'Background' | 'Environment' | 'Context' | 'Connectors';
+export const sessionCard = (page: Page, name: CardName): Locator => sessionCards(page).getByRole('region', { name, exact: true });
+/** What a card's heading says at its right, folded too: "2 running · 1 done", "This Mac · main". */
+export const cardHeading = (card: Locator): Locator => card.locator(':scope > h3 [data-part="right"]');
+/** A folding card's own heading, the button whose `aria-expanded` is its fold. */
+export const cardFold = (card: Locator): Locator => card.locator(':scope > h3 > button[aria-expanded]');
+
+export async function unfoldSessionCard(page: Page, name: 'Environment' | 'Context' | 'Agents' | 'Background'): Promise<Locator> {
+  await showSessionCards(page);
+  const card = sessionCard(page, name);
+  if (await cardFold(card).getAttribute('aria-expanded') !== 'true') await cardFold(card).click();
+  await expect(cardFold(card)).toHaveAttribute('aria-expanded', 'true');
+  return card;
 }
 
 export async function pinSurfaceForSessions(page: Page, name: string, pinned = true): Promise<void> {

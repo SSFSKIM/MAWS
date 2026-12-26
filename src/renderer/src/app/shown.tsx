@@ -86,6 +86,9 @@ const documentShown = () => !document.hidden;
 /** False while the document is hidden. */
 export const useDocumentShown = (): boolean => useSyncExternalStore(DOCUMENT.subscribe, documentShown, () => true);
 
+/** Whether its hosts have it on screen, whatever the document's window does. */
+export const usePlaced = (): boolean => useContext(Placed);
+
 /** Whether what calls it is on screen: its hosts have not covered or collapsed it, and the document is not hidden. */
 export function useShown(): boolean {
   const placed = useContext(Placed);
@@ -114,6 +117,21 @@ export function useWhileShown<S, T>(store: ReadableStore<S>, select: (state: S) 
   const subscribe = useCallback((listener: () => void) => (shown ? store.subscribe(listener) : () => {}), [store, shown]);
   const snapshot = () => select(store.getState());
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/**
+ * `useWhileShown` for what a store replaces whole at every read, a list asked for again on return or at a machine's word:
+ * an answer that says the same as the one drawn draws nothing.
+ */
+export function useSameWhileShown<S, T>(store: ReadableStore<S>, select: (state: S) => T): T {
+  const [keep] = useState(() => {
+    let last: { value: T } | null = null;
+    return (value: T): T => {
+      if (last === null || (last.value !== value && JSON.stringify(last.value) !== JSON.stringify(value))) last = { value };
+      return last.value;
+    };
+  });
+  return useWhileShown(store, (state) => keep(select(state)));
 }
 
 /** What a hold gives back: with `keep`, what it read stays as it was (a surface that is hidden); without, it goes. */

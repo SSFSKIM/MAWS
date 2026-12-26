@@ -47,7 +47,7 @@ afterEach(() => {
 const KEY = at('App-jump' as AppSessionId);
 const BEFORE = 'Listed the notes first.';
 const AFTER = 'Checked the rest of them.';
-const records = () => screen.queryAllByRole('button', { name: '› working record' });
+const records = () => screen.queryAllByRole('button', { name: /^› / });
 
 it('a jump to work after a standalone browser activity opens the stretch the list draws it in, and only that one', async () => {
   const b = builder('2026-10-08T10:00:00.000Z');

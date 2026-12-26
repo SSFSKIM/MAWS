@@ -1,8 +1,8 @@
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, M4, §H): Settings › Sessions, the machine's default
 // set of MAWS's tools, read from and written to this machine's spine (`machineSettings.*`'s `mawsTools`). Artifacts off
-// turns Documents and Dashboards off and greys them, their word saying why; on turns both on. The question sheet's C7
-// (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): the question tool is no row, and a write carries the
-// spine's stored one as it stood. A spine that answers no set predates the choice, and the row is not drawn.
+// turns Documents and Dashboards off; on turns both on. The question sheet's C7
+// (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): a write carries the spine's stored question tool as it
+// stood.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -15,18 +15,18 @@ import { settingsBridge, type SettingsBridge } from '../test-support/settings-br
 import { SessionsSection } from './SessionsSection';
 
 let b: SettingsBridge;
-let held: MawsToolSet | undefined; // what this machine's spine holds; undefined: a spine that predates the choice
+let held: MawsToolSet; // what this machine's spine holds
 
 // `held` the spine's set; `gates`, a read answered with the set as it was when sent but released later, or a write
 // that lands on the spine when released; `notify()` is main's settings.changed after a change of the machine half,
 // which draws the section with a new settings object and so reads the set again
 const gates: { read: Promise<void> | null; write: Promise<void> | null } = { read: null, write: null };
 let written: unknown[] = []; // each machineSettings.set's input, in the order sent
-function renderSection(start: MawsToolSet | 'predates' = FULL_MAWS_TOOL_SET) {
-  held = start === 'predates' ? undefined : start;
+function renderSection(start: MawsToolSet = FULL_MAWS_TOOL_SET) {
+  held = start;
   written = [];
   b = settingsBridge();
-  b.answers['machineSettings.get'] = () => ({ settings: machineSettingsDefaults(), version: 1, ...(held !== undefined && { mawsTools: held }) });
+  b.answers['machineSettings.get'] = () => ({ settings: machineSettingsDefaults(), version: 1, mawsTools: held });
   b.answers['machineSettings.set'] = (input) => {
     held = (input as { mawsTools: MawsToolSet }).mawsTools;
     return { settings: machineSettingsDefaults(), mawsTools: held };
@@ -74,51 +74,23 @@ afterEach(() => {
 
 const tools = () => screen.getByRole('group', { name: 'MAWS tools' });
 const toggle = (word: string) => within(tools()).getByRole('switch', { name: word });
-const word = (text: string) => within(tools()).getByText(text, { exact: true });
 const writes = () => written;
-const descriptionOf = (element: HTMLElement) => (element.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
 
 describe('Settings › Sessions, the machine’s default set of MAWS’s tools (board ticket 421)', () => {
-  it('draws the machine’s set: four switches each beside its word, and no question tool', async () => {
-    renderSection({ artifacts: true, documents: false, dashboards: true, auxiliary: false, question: 'engine' });
-    await screen.findByRole('group', { name: 'MAWS tools' });
-    expect(['Artifacts', 'Documents', 'Dashboards', 'Auxiliary'].map((name) => toggle(name).getAttribute('aria-checked'))).toEqual(['true', 'false', 'true', 'false']);
-    expect(screen.queryByRole('group', { name: 'Question tool' })).toBeNull();
-    expect(screen.queryAllByRole('radio', { name: /^(Default|MAWS)$/ })).toEqual([]);
-  });
-
-  it('Artifacts off turns Documents and Dashboards off and greys them, their word saying they need Artifacts; on turns both on', async () => {
-    renderSection();
-    await screen.findByRole('group', { name: 'MAWS tools' });
-    fireEvent.click(toggle('Artifacts'));
-    await vi.waitFor(() => expect(toggle('Artifacts').getAttribute('aria-checked')).toBe('false'));
-    expect(writes()).toEqual([{ patch: {}, mawsTools: { ...FULL_MAWS_TOOL_SET, artifacts: false, documents: false, dashboards: false } }]);
-    for (const name of ['Documents', 'Dashboards']) {
-      expect(toggle(name).getAttribute('aria-checked'), name).toBe('false');
-      expect((toggle(name) as HTMLButtonElement).disabled, name).toBe(true);
-      expect(word(name).tabIndex, `${name}: its word takes the keyboard`).toBe(0);
-      expect(descriptionOf(word(name)), name).toBe('Needs Artifacts');
-    }
-    expect((toggle('Auxiliary') as HTMLButtonElement).disabled).toBe(false);
-    expect(descriptionOf(word('Auxiliary'))).toBe('Open panes for you');
-
-    fireEvent.click(toggle('Artifacts'));
-    await vi.waitFor(() => expect(toggle('Documents').getAttribute('aria-checked')).toBe('true'));
-    expect(toggle('Dashboards').getAttribute('aria-checked')).toBe('true');
-    expect(writes().at(-1)).toEqual({ patch: {}, mawsTools: FULL_MAWS_TOOL_SET });
-  });
-
   // the whole set goes out, its question tool (no row shows it) as the spine stored it
-  it.each(['maws', 'engine'] as const)('a switch writes its group alone, the stored question tool (%s) as it stood', async (question) => {
-    renderSection({ ...FULL_MAWS_TOOL_SET, question });
+  it('a switch writes its group alone, Artifacts Documents and Dashboards with it, the stored question tool as it stood', async () => {
+    renderSection({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
     await screen.findByRole('group', { name: 'MAWS tools' });
     fireEvent.click(toggle('Auxiliary'));
     await vi.waitFor(() => expect(toggle('Auxiliary').getAttribute('aria-checked')).toBe('false'));
     fireEvent.click(toggle('Artifacts'));
     await vi.waitFor(() => expect(toggle('Artifacts').getAttribute('aria-checked')).toBe('false'));
+    fireEvent.click(toggle('Artifacts'));
+    await vi.waitFor(() => expect(toggle('Documents').getAttribute('aria-checked')).toBe('true'));
     expect(writes()).toEqual([
-      { patch: {}, mawsTools: { ...FULL_MAWS_TOOL_SET, auxiliary: false, question } },
-      { patch: {}, mawsTools: { artifacts: false, documents: false, dashboards: false, auxiliary: false, question } },
+      { patch: {}, mawsTools: { ...FULL_MAWS_TOOL_SET, auxiliary: false, question: 'engine' } },
+      { patch: {}, mawsTools: { artifacts: false, documents: false, dashboards: false, auxiliary: false, question: 'engine' } },
+      { patch: {}, mawsTools: { ...FULL_MAWS_TOOL_SET, auxiliary: false, question: 'engine' } },
     ]);
   });
 
@@ -175,14 +147,5 @@ describe('Settings › Sessions, the machine’s default set of MAWS’s tools (
     await vi.waitFor(() => expect(useNotices.getState().notices.map((notice) => notice.text)).toEqual(['spine.lock is held by pid 4242']));
     expect(toggle('Artifacts').getAttribute('aria-checked')).toBe('true');
     expect(toggle('Documents').getAttribute('aria-checked')).toBe('true');
-  });
-
-  it('draws no row on a machine whose spine predates the choice', async () => {
-    renderSection('predates');
-    await act(async () => {});
-    await vi.waitFor(() => expect(b.calls.some((call) => call.name === 'machineSettings.get')).toBe(true));
-    await act(async () => {});
-    expect(screen.queryByRole('group', { name: 'MAWS tools' })).toBeNull();
-    expect(screen.getByRole('group', { name: 'Hooks in sessions' })).toBeTruthy(); // the section stands
   });
 });

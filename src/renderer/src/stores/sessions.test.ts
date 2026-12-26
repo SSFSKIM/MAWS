@@ -394,6 +394,21 @@ describe('the quiet shell: writes that change nothing shown, and the list projec
     expect(work.compared, 'one comparison a record').toBeLessThanOrEqual(many.length);
   });
 
+  it('an append compares the record written and no other, however many the list holds as they were', () => {
+    const store = createSessionsStore();
+    const many = Array.from({ length: 40 }, (_, i) => record(`s${i}`, { projectId: P, updatedAt: at(i) }));
+    store.getState().applyList({ sessions: many, revision: 1 }, M);
+    store.getState().applyDigests(many.map((r) => digest(r.appId, { turnStartedAt: at(0) })), M); // so the list holds each as it was
+    const list = selectListRecords(store.getState());
+    for (const { appId } of many) change(store, appId, { updatedAt: at(60) });
+    expect(selectListRecords(store.getState())).toBe(list);
+    [work.compared, work.ranked] = [0, 0];
+    change(store, 's3', { updatedAt: at(61) });
+    expect(selectListRecords(store.getState())).toBe(list);
+    expect(work.compared, 'its two comparisons').toBeLessThanOrEqual(2);
+    expect(work.ranked).toBe(0);
+  });
+
   it('appends to many sessions at once are checked in linear work', () => {
     const store = createSessionsStore();
     const many = Array.from({ length: 5_000 }, (_, i) => record(`s${i}`, { projectId: P, updatedAt: at(i % 50) }));

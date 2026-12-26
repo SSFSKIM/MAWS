@@ -9,9 +9,8 @@
 // "The look" ("Column width, bordered"): `END_FRAME`, the one place it is set. While a request stands there (not a
 // settling line alone) it carries `data-request-waiting`, as a row's waiting form does: the floating card's floor reads it.
 // Peers M3: `readOnly`, a peer's read-only mount (§7): no open card, and every waiting request a line of words, no control.
-import { useLayoutEffect, useRef } from 'react';
 import { headingOf } from '@shared/attention/headings';
-import type { AgentId, AppSessionId, AttentionId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { useAttention } from '../stores/attention';
 import { useTranscriptStore } from '../transcript';
@@ -35,21 +34,9 @@ export function EndRegion({ appSessionId, agentId, readOnly = false }: { appSess
   const open = readOnly ? null : (atEnd.find((item) => item.id === view.open) ?? null);
   const others = atEnd.filter((item) => item !== open);
 
-  const frame = useRef<HTMLDivElement>(null);
-  const ids = atEnd.map((item) => item.id).join('\n');
-  const { track } = view;
-  useLayoutEffect(() => {
-    const element = frame.current;
-    const held = ids === '' ? [] : (ids.split('\n') as AttentionId[]);
-    for (const id of held) track(id, element);
-    return () => {
-      for (const id of held) track(id, null);
-    };
-  }, [ids, track]);
-
   if (atEnd.length === 0 && settling.length === 0) return null;
   return (
-    <OwnPart ref={frame} data-request-end={agentId === null ? appSessionId : `${appSessionId}:${agentId}`} data-request-waiting={atEnd.length > 0 ? '' : undefined} className={END_FRAME}>
+    <OwnPart data-request-end={agentId === null ? appSessionId : `${appSessionId}:${agentId}`} data-request-waiting={atEnd.length > 0 ? '' : undefined} className={END_FRAME}>
       {open !== null && <RequestCard key={open.id} item={open} request={null} placement="inline" region="end" keys={agentId === null ? 'pane' : 'row'} askInPlace paneIndex={null} />}
       {others.length > 0 && (
         <div className={`flex flex-col gap-1 ${readOnly ? '' : 'border-t border-border pt-2'} ${open !== null ? 'mt-3' : ''}`} data-also-waiting="">

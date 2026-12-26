@@ -271,7 +271,7 @@ describe('background work', () => {
       toggleSection('done');
       expect(row('bsleep01')!.textContent).toBe('run bsleep01 · ended with the session'); // exited
       expect(within(row('bsleep01')!).queryByRole('button')).toBeNull();
-      expect(screen.queryByText('Shells and monitors are known only while the session runs here')).toBeNull();
+      expect(screen.queryByText('Commands and monitors are known only while this session runs')).toBeNull();
 
       const opened = bridge.invoked('laneA.watch').length;
       act(() => {
@@ -286,7 +286,7 @@ describe('background work', () => {
         holder({ kind: 'none' });
       });
       expect(row('bsleep01')).toBeNull();
-      expect(screen.getByText('Shells and monitors are known only while the session runs here')).toBeTruthy();
+      expect(screen.getByText('Commands and monitors are known only while this session runs')).toBeTruthy();
     });
 
     // A session once run in MAWS keeps its exited engine status after a terminal resumes it: who holds it now decides.
@@ -496,7 +496,7 @@ describe('background work', () => {
     seedSessions(live({ process: 'exited' }));
     render(<BackgroundSummary appSessionId={A} open={vi.fn()} />);
     const text = () => document.querySelector<HTMLElement>('[data-summary="background"]')!.textContent;
-    expect(text()).toContain('Shells and monitors are known only while the session runs here');
+    expect(text()).toContain('Commands and monitors are known only while this session runs');
     expect(text()).not.toContain('Nothing running');
   });
 
