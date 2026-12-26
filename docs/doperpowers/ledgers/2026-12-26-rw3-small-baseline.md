@@ -1,0 +1,53 @@
+# RW3: the small baseline
+
+> **Child:** RW3 of [One workstation across machines](../specs/2026-12-20-remote-workstation-design.md). **Status:** interim, 348 of 400 runs claimed (2026-12-25T07:14Z). The figures are replaced, not extended, when the last 52 are in. **Setting:** one Mac (the mini), a simulated network of +40 ms, a local hub. Not a two-Mac result and not a full X1 result.
+
+Collection `base1`, build and harness [`0b381a4de6`](../specs/2026-12-20-remote-workstation-interfaces.md#release-pair). Rerun the report from a checkout of that build: `node --experimental-strip-types test/support/rw/collect.ts small-report <evidence dir>`.
+
+## Answer
+
+1. **Nothing failed.** All 337 measured runs did what was asked. Large, rare failures are not ruled out at this size.
+2. **Recovering from a short drop is the longest wait**, 1.3–1.9 s in the median against a target of 1 s, and most of it is the app waiting on a timer while the route already works.
+3. **A cold open comes second**, 0.7–0.9 s against about 0.35 s.
+4. **Direct and relay are alike** for these small loads, as the study found. The relay's cost is in bulk, which this baseline does not carry.
+5. **An app session's draft comes back late on a switch**, and typing before it does can lose it.
+
+## Figures
+
+Milliseconds from the action, median / 19th of 20 (close to the worst run). A round trip measured 49 ms direct and 52 ms relayed.
+
+| Journey | Milestone (target) | Terminal, direct | Terminal, relay | App, direct | App, relay |
+|---|---|---|---|---|---|
+| Open cold | current view (about 350) | 912 / 930 | 909 / 931 | 671 / 694 | 682 / 774 |
+| Switch back | readable (100) | 104 / 138 | 124 / 162 | 78 / 96 | 83 / 104 |
+| | current | 195 / 215 | 193 / 224 | 251 / 278 | 248 / 282 |
+| Send | feedback (100) | 126 / 193 | 127 / 140 | 149 / 171 | 149 / 214 |
+| | receipt (about 150) | 159 / 226 | 160 / 178 | 184 / 196 | 190 / 247 |
+| Stop | feedback (100) | 145 / 176 | 146 / 175 | 248 / 273 | 248 / 254 |
+| | receipt (about 150) | 181 / 213 | 196 / 214 | 281 / 306 | 282 / 287 |
+| Short drop | controllable again (1,000) | 1,383 / 1,901 | 1,871 / 1,892 | 1,335 / 1,937 | 1,425 / 1,923 |
+
+14 to 18 runs per cell.
+
+**How to read them against a target.** Each mark follows several checks by the test driver, so it is later than the paint. On a hosted Mac that was 140–300 ms for a cold open; on the mini it was not measured. The figures compare a before with an after. A miss of under about 200 ms is not shown to be the app's.
+
+## What explains the waits
+
+**Short drop.** The cut lasts 2 s and the clock starts when the route is back. After a loss the app tries at once, then after about 1 s, then after about 2 s more (`BACKOFF_MS`, each ±20%). The attempt after the return is therefore due about 1 s later. The app-session times spread evenly from 0.95 to 1.94 s, as that timer predicts, while the host answers within 5 ms. This is read from the code and the spread, not from a trace. A wake already avoids it by probing the routes every 100 ms.
+
+Terminal times fall in two groups exactly 0.5 s apart because the driver's own check repeats every 0.5 s. They are rounded up by as much, so the two routes' medians, 1,383 and 1,871, are not a difference between routes.
+
+**Cold open.** For an app session the host takes 375 ms to answer, waiting for the transcript to be read; #1261 removes that wait. For a terminal session the host spends 200 ms on its first reading of a transcript, which in real use happened on about 5% of opens.
+
+**Drafts.** 23 of 31 switches back to an app session found the message box without its draft (`lost-draft`). The draft is kept on the host, and the box is rebuilt empty and filled one round trip later, so the text is late, not gone. But the app fills it only if nothing was typed meanwhile (`mount`, `src/renderer/src/composer/editor/controller.ts`), and the next save replaces the draft on the host. A person who types at once loses the older text, more easily on a slow link. The loss itself is read from the code and not yet reproduced.
+
+**Not explained.** Stop on an app session shows its feedback 100 ms later than on a terminal session.
+
+## Validity
+
+11 runs are void, all because the Mac was busy: 7 never started, and 4 started, succeeded and are in no figure. No void hides a failure. Every `send` run carries `text-loss`: the composer trims a final line break before sending, a known and deliberate trim. Runs were taken in calls over two days; round 10 has a pause of 33 minutes between two runs, agreed with another user of the Mac.
+
+## What it says about the drafts
+
+- [One remote runtime](../specs/2026-12-24-rw4-remote-runtime-design.md): its route race goes first. It addresses the longest wait, and the code exists for a wake.
+- [The current view](../specs/2026-12-24-rw5-current-view-design.md): still the answer for long sessions, but this baseline does not price it. Its sessions are short, and the study's journals and logs are the evidence there.

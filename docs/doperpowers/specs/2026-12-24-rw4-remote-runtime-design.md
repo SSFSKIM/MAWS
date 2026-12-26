@@ -10,7 +10,7 @@ A machine you already paired should be usable as soon as any route to it works, 
 
 ### Every connection uses the race
 
-Launch and any loss use the lanes the wake uses: the cached, verified addresses and the relay start together, the first authenticated channel wins, and the hub's fresh address record joins when it arrives. The serial path stays only as the fallback behind them. Fences, attempt limits and trust checks do not change.
+Launch and any loss use the lanes the wake uses: the cached, verified addresses and the relay start together, the first authenticated channel wins, and the hub's fresh address record joins when it arrives. This goes first: after a 2 s drop the [baseline](../ledgers/2026-12-26-rw3-small-baseline.md) shows 1.3–1.9 s to recover, mostly spent on a retry timer while the route already works. The serial path stays only as the fallback behind them. Fences, attempt limits and trust checks do not change.
 
 *Trap:* the direct lane starts only while the listener's limit leaves two handshakes. A launch followed by a quick wake can spend them, so the relay lane must never wait for the direct one.
 
@@ -46,6 +46,5 @@ Priority between bulk and urgent traffic is RW7's. This gives it one place to pl
 
 ## Open questions
 
-- Does `short-drop` in the baseline show reconnecting as a large wait? If so, the race goes first.
 - What do the long reconnects in real use consist of? The link's log should name the step it waits on before anyone tunes it.
 - Is keeping the old channel open worth it, against RW7's resumable transfers?
