@@ -9,7 +9,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { remoteRow } from '../../../../test/support/builders';
 import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { remoteOpenerFor } from '../sessions/remote-openers';
-import { useAttention } from '../stores/attention';
+import { selectQuestion, useAttention } from '../stores/attention';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
 import { useLayout } from '../stores/layout';
 import { activeTab } from '../stores/layout-model';
@@ -23,7 +23,7 @@ const raised = { request: 'toolu_1', session: 'eng-r', tool: 'Bash', input: { co
 let off: () => void = () => {};
 beforeEach(() => {
   resetLaneAStore();
-  useAttention.setState({ bySession: new Map(), requests: new Map(), drafts: new Map(), receipts: new Map() });
+  useAttention.setState({ bySession: new Map(), requests: new Map(), questions: new Map(), receipts: new Map() });
   off = connectRemoteLaneA();
 });
 afterEach(() => off());
@@ -64,10 +64,10 @@ describe('connectRemoteLaneA', () => {
     expect([here.id, third.id]).toEqual([addressOf(OTHER_MACHINE, 'lane-a:eng-r:toolu_1'), addressOf(THIRD, 'lane-a:eng-r:toolu_1')]);
     expect(useAttention.getState().requests.get(here.id)).toMatchObject({ kind: 'permission.requested', toolName: 'Bash' });
     expect(useAttention.getState().requests.get(third.id)).toMatchObject({ kind: 'question.requested' });
-    useAttention.getState().setDraft(third.id, { answers: { 'Which file?': 'a.ts' } } as never);
+    useAttention.getState().setDraft(third, { answers: { 'Which file?': 'a.ts' } } as never);
     applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending: [] }));
     expect(useAttention.getState().bySession.get(there)).toHaveLength(1);
-    expect(useAttention.getState().drafts.has(third.id)).toBe(true); // the other machine's settling leaves this one's draft
+    expect(selectQuestion(useAttention.getState(), third)?.draft).toBeDefined(); // the other machine's settling leaves this one's draft
     // UX wave U1b (Interfaces §G, decision 21): a question's receipt is the addressed session's with the call, so the
     // answer given on one machine's question is never the other's. The ruling of 2026-11-15 on M1's D-2: a receipt lasts
     // until the row carries its own answers or the session leaves, so the machine's snapshot that drops one session's
@@ -113,10 +113,10 @@ describe('connectRemoteLaneA', () => {
     applyLaneAState(REMOTE, laneAState(REMOTE, { engineSessionId: 'eng-r', link: LINK, acts: [], pending: [question] }));
     const [card] = useAttention.getState().bySession.get(REMOTE)!;
     const draft = { step: 0, reached: 0, selected: { 'Which file?': ['b.ts'] }, other: { 'Which file?': 'made-up other text' } };
-    useAttention.getState().setDraft(card.id, draft);
+    useAttention.getState().setDraft(card, draft);
     useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [], greyed: false });
     expect(useAttention.getState().bySession.get(REMOTE)).toEqual([card]);
-    expect(useAttention.getState().drafts.get(card.id)).toBe(draft);
+    expect(selectQuestion(useAttention.getState(), card)?.draft).toBe(draft);
   });
 
   it('leaves a local state’s requests to main’s own list', () => {

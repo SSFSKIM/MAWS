@@ -63,6 +63,8 @@ const wholeHere = new Map<AppSessionId, Draft>();
 const leftThere = new Map<AppSessionId, Withheld[]>();
 /** The attachments last said as kept here, per session, so the same ones are said once. */
 const said = new Map<AppSessionId, string>();
+/** The sessions whose draft was last said not to be readable, so it is said once until a read succeeds. */
+const unreadSaid = new Set<AppSessionId>();
 
 function say(client: MawsBridge, appSessionId: AppSessionId, names: readonly string[], words: (names: readonly string[], machine: string) => string): void {
   const key = `${words === REMOTE_DRAFT_WORDS.keptHere ? 'here' : 'there'}:${names.join('\n')}`;
@@ -78,6 +80,7 @@ export function resetRemoteDraftSaves(): void {
   leftThere.clear();
   wholeHere.clear();
   said.clear();
+  unreadSaid.clear();
   order.clear();
 }
 
@@ -100,6 +103,7 @@ async function readKept(client: MawsBridge, appSessionId: AppSessionId): Promise
   const result = await client.invoke('session.drafts.get', { appSessionId });
   heardReaderRows(appSessionId, result);
   if (result.ok) {
+    unreadSaid.delete(appSessionId);
     bases.set(appSessionId, result.value?.updatedAt ?? null);
     const { withheld } = result.value === null ? { withheld: [] } : takeWithheld(result.value);
     if (withheld.length > 0) leftThere.set(appSessionId, withheld);
@@ -120,7 +124,8 @@ export async function loadRemoteDraft(client: MawsBridge, appSessionId: AppSessi
     return draft;
   }
   if (isNotOffered(result)) return refused();
-  console.warn('[composer] the draft could not be read from its machine', result.error.message);
+  if (!unreadSaid.has(appSessionId)) console.warn('[composer] the draft could not be read from its machine', result.error.message);
+  unreadSaid.add(appSessionId); // the box reads again until it can
   return UNREAD; // UX wave U6b-5a: not read, which is not none
 }
 

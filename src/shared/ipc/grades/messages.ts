@@ -7,4 +7,5 @@ export const grades = {
   'messages.overview': { floor: 'view', byEffect: true },
   'messages.list': { floor: 'view', byEffect: true },
   'messages.read': { floor: 'approve', byEffect: true },
+  'messages.reply': { floor: 'converse', byEffect: true },
 } as const satisfies CommandGrades<'messages'>;

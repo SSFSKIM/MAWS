@@ -166,6 +166,8 @@ describe('the outcome, by M0’s table (token, never the whole sentence)', () =>
     expect(classifySend(ran(4, '', retired))).toEqual({ outcome: 'refused', words: retired.slice('sminos: '.length, -1), id: null });
     expect(classifySend(ran(4, '', 'sminos: seat work/helper is vacant — fill it with: sminos fill work/helper "<task>"\n'))).toMatchObject({ outcome: 'refused' });
     expect(classifySend(ran(4, '', `sminos: ${SESSION} is retired — fill it\n`))).toMatchObject({ outcome: 'refused' });
+    expect(classifySend(ran(4, '', `sminos: ${SESSION}: helper has ended (it stopped and was not reopened); nothing was recorded for it — it returns when its human reopens its session\n`))).toMatchObject({ outcome: 'refused' });
+    expect(classifySend(ran(4, '', 'sminos: my helper is not live (stopped) — a session sminos did not spawn is reached only while it runs; sminos say records for it\n'))).toMatchObject({ outcome: 'refused' });
     expect(classifySend(ran(4, 'id: ebd5fd84\n', retired))).toMatchObject({ outcome: 'unknown' }); // recorded first: it may arrive
     expect(classifySend(ran(4, 'id: ebd5fd84\n', NO_FILL))).toMatchObject({ outcome: 'unknown' });
     expect(classifySend(ran(4, '', 'sminos: warning: helper is retired; re-fill it to reach it\n'))).toMatchObject({ outcome: 'unknown' });

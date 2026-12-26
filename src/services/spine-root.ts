@@ -76,7 +76,7 @@ import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
 import { createPeersListingService, type PeersListingService } from './peers/service'; // the Peers spec's M1
 import { registerPeers } from './peers/register'; // the Peers spec's M1
-import { createPeersSender } from './peers/send'; // the Peers spec's M4
+import { createPeersSender, type PeersSender } from './peers/send'; // the Peers spec's M4
 import { createChannelsService, type ChannelsService } from './channels/service'; // Fleet View's FV2 M1
 import { createWordsService, type WordsService } from './words/service'; // the hosted store's H5 M4
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
@@ -549,6 +549,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // reader of `sminos list` for rows, from the board's inputs, in every run that holds the spine. Making it starts
   // nothing: it reads when main asks or holds it, and offers the same listing in process (`SpineRoot.peers`).
   let peers: PeersListingService | undefined;
+  let sender: PeersSender | undefined; // a reply to a message goes by it too
   if (spineRuns) {
     const inputs = {
       home: lastingEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
@@ -558,7 +559,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       log: (line: string) => console.warn(line),
     };
     const service = createPeersListingService(inputs);
-    const sender = createPeersSender(inputs); // M4: the wake's guarded send and its receipt, from the same inputs
+    sender = createPeersSender(inputs); // M4: the wake's guarded send and its receipt, from the same inputs
     const offChanged = registerPeers(service, sender, bus.register, () => void bus.emit('peers.listingChanged', {}));
     parts.push(['peers', () => {
       offChanged();
@@ -1107,7 +1108,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   parts.splice(parts.length - 1, 0, ['connectors', () => connectors.stop()], ['connector sign-in', () => signIn.stop()], ['delivery', () => delivery.stop()]);
   settling.push(connectors, signIn);
 
-  const messages = startMessages({ index, register: bus.register, emit: bus.emit });
+  const messages = startMessages({ index, register: bus.register, emit: bus.emit, sender });
   const root = allSettling(settling);
   return {
     view: spineView.view,

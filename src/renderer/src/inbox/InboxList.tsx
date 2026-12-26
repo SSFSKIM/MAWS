@@ -20,7 +20,7 @@ import { useOtherMacs } from '../task-board-app/other-macs';
 import { ageOf } from '../task-board/words';
 import { INBOX } from './copy';
 import { FileLink, Teller } from './FileLink';
-import { openMessages, unreadIn, useInboxMessages } from './messages-store';
+import { inboxReplies, openMessages, unreadIn, useInboxMessages } from './messages-store';
 import { countOf, kindOf, type InboxProject, type Kind, type WaitingItem } from './model';
 import { standingList } from './standing';
 import { WaitingCard } from './WaitingCard';
@@ -59,7 +59,7 @@ export function InboxList({ hidden, project, ids, kind, nameOf, placeOf }: Props
   const macsRead = useOtherMacs(othersRead);
   const known = asked && (kind === 'questions' || ((tasksRead || noTasks) && macsRead));
   const above = useMemo(() => {
-    const asking = items.flatMap(({ item }) => (item.kind === 'questions' || (item.kind === 'ask' && item.asks !== null) ? [item] : []));
+    const asking = items.flatMap(({ item, settled }) => (!settled && (item.kind === 'questions' || (item.kind === 'ask' && item.asks !== null)) ? [item] : []));
     // a question on a sheet by its session; any other by its words too, since the message names no request
     return (session: AppSessionId, { open, text }: FiledMessage): string | null =>
       asking.find((item) => item.session === session && (item.kind === 'questions' ? open === 'sheet' : open === 'session' && text.includes(item.asks!.questions[0]!.question)))?.id ?? null;
@@ -168,7 +168,8 @@ function Line({ message, whole, now, project, above, onAnswer }: { message: File
       <Message
         message={message}
         whole={whole}
-        time={ageOf(message.at, now)}
+        when={(at) => ageOf(at, now)}
+        replies={inboxReplies}
         openTitle={INBOX.openSession(title || INBOX.session)}
         onOpenSession={() => (id === null ? setUnknown(true) : openSessionTab(id))}
         beside={project !== null && <span className="min-w-0 shrink-[2] truncate text-ui-sm text-fg-faint">{project}</span>}

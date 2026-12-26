@@ -67,7 +67,7 @@ export function fillStores(bare: Scenario, opts: { loaded?: boolean } = {}): voi
     pendingReplacements: null,
     requests: new Map(),
     unreadable: new Map(),
-    drafts: new Map(),
+    questions: new Map(),
     elicitationDrafts: new Map(),
     textDrafts: new Map(), // UX wave U1b: no box's text kept from an earlier case
     deliveries: new Map(), // UX wave U1b: no card's answer held from an earlier case

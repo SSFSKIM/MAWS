@@ -88,8 +88,9 @@ const PENDING = /the endpoint decides its delivery|the daemon delivers it|^owed 
 // sminos's held lines open the status (`held_line`, `LANE_LINE`): its token and the machine it waits on, then its reason
 const HELD = /^recorded and held(?: \(held:[^)]*\))?(?: on [^:]+)?: (.+)$/;
 // sminos's refusals before it records anything, exit 4 with no `id:` line: its guard's (`no send:`), and a seat it finds
-// retired, vacant or gone under the seat's lock (a retire after the listing was read), or the session named so
-const REFUSED = /^sminos: ((?:no send: |(?:seat )?\S+ is (?:retired|vacant|gone)\b).+)$/;
+// retired, vacant or gone under the seat's lock (a retire after the listing was read), or the session named so; a thread
+// that has ended (`ended_refusal`); and a session that is no thread and does not run
+const REFUSED = /^sminos: ((?:no send: |(?:seat )?\S+ is (?:retired|vacant|gone)\b).+|.+; nothing was recorded for it\b.*|.+ is not live \(.+\) — a session sminos did not spawn\b.*)$/;
 
 const WORDS_MAX = 1_000; // the wire's bound on what crosses to main
 const clip = (outcome: SendOutcome): SendOutcome => (outcome.words.length <= WORDS_MAX ? outcome : { ...outcome, words: `${outcome.words.slice(0, WORDS_MAX - 1)}…` });

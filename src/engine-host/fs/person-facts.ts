@@ -19,6 +19,7 @@ import { sheetDeliveriesOf } from '@shared/engine/arrival-schema';
 import { isPullTell } from '@shared/engine/pull-tell';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid, SessionId } from '@shared/graph/ids';
+import { isReplyWords } from '@shared/messages/reply-words';
 import { marksOf } from '@shared/owner/marks';
 import { isMessageTool, messageCallText } from '@shared/owner/message-call';
 import { relayedOf } from '@shared/owner/relayed';
@@ -29,8 +30,9 @@ import { createBackfillContext, isNoResponseMarker, recordToEvents, type Backfil
 type FileHandle = Awaited<ReturnType<typeof open>>;
 type Moment = { uuid: MessageUuid; at: string };
 type Word = { id: string; at: string; told: boolean }; // `told`: a message, which addresses the person where a program prompted too
+interface Read { readTo: string | null; presentAt: string | null; words: readonly Word[] }
 interface Standing {
-  promptAt: string | null; promptUuid: string | null; addressed: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
+  promptAt: string | null; promptUuid: string | null; replied: boolean; readTo: string | null; prior: Read; addressed: Moment | null; told: Moment | null; words: readonly Word[]; error: Moment | null; failure: Moment | null;
   turn: 'person' | 'other' | 'unseen'; answer: Moment | null; stopped: boolean; unseenEnd: string | null; calls: ReadonlySet<string>;
 }
 
@@ -55,10 +57,16 @@ export class FactFold {
   private readonly ctx: BackfillContext;
   private promptAt: string | null = null;
   private promptUuid: string | null = null;
+  // Whether that prompt was a reply to one message, sent from a list of them, and when they last had the whole of what the
+  // session said in front of them: at their newest other prompt, or at its terminal before the replies. `prior`: as it
+  // stood before the newest prompt, which a turn's start tells before its words do.
+  private replied = false;
+  private readTo: string | null = null;
+  private prior: Read = { readTo: null, presentAt: null, words: [] };
   private presentAt: string | null = null;
   private addressed: Moment | null = null;
   private told: Moment | null = null; // of what addressed them, the newest message: all there is where a program prompted
-  private words: readonly Word[] = []; // each thing that addressed them since that prompt
+  private words: readonly Word[] = []; // each thing that addressed them since that prompt, or since the one before the replies
   private error: Moment | null = null; // of a turn that is over: a prompt of the person's ends it, and so does any later answer
   private failure: Moment | null = null; // of the open turn, which goes on if the engine answers after it
   // Whose the open turn is, and whether an answer of its own ended it: the next answer without a new opener is still its.
@@ -82,7 +90,7 @@ export class FactFold {
 
   /** Whether nothing further up the file could change the facts. */
   get settled(): boolean {
-    return this.whole || this.promptAt !== null;
+    return this.whole || this.readTo !== null;
   }
 
   /** The newest prompt's own row, which says whether the first one was the only one. */
@@ -122,7 +130,7 @@ export class FactFold {
 
   /** `stamp`: the file's own time, which bounds what lies before a reading that met no row with a time. */
   facts(script: boolean, stamp: string): PersonFacts {
-    const before = this.settled ? null : (this.from ?? stamp); // no row further up is later than this
+    const before = this.whole || this.promptAt !== null ? null : (this.from ?? stamp); // no row further up is later than this
     const answer = this.turn === 'person' && !script ? this.answer : null;
     const unseenEnd = this.turn === 'unseen' && this.answer !== null ? this.answer.at : this.unseenEnd;
     const words = [...(script ? this.words.filter(({ told }) => told) : this.words), ...(this.stopped && answer !== null ? [{ id: answer.uuid, at: answer.at }] : [])].slice(-WORDS_MAX);
@@ -130,6 +138,7 @@ export class FactFold {
       v: PERSON_FACTS_VERSION, promptAt: this.promptAt, presentAt: this.presentAt, error: this.failure ?? this.error,
       addressed: script ? this.told : this.stopped && answer !== null ? answer : this.addressed,
       unsure: this.promptAt !== null ? null : (unseenEnd ?? before), script,
+      ...(this.replied && { repliedAfter: this.readTo }),
       ...(words.length > 0 && { words: words.map(({ id, at }) => ({ id, at })) }),
       ...(answer !== null && !this.stopped && { answer }),
       ...(before !== null && { cut: true as const }),
@@ -139,11 +148,11 @@ export class FactFold {
   private event(event: SessionEvent, record: TranscriptRecord): void {
     switch (event.kind) {
       case 'turn.started':
-        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, addressed: this.addressed, told: this.told, words: this.words, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
+        this.before = { promptAt: this.promptAt, promptUuid: this.promptUuid, replied: this.replied, readTo: this.readTo, prior: this.prior, addressed: this.addressed, told: this.told, words: this.words, error: this.error, failure: this.failure, turn: this.turn, answer: this.answer, stopped: this.stopped, unseenEnd: this.unseenEnd, calls: this.calls };
         this.calls = new Set();
         this.answerStands();
         this.failureStands();
-        if (startedByPerson(event, record)) this.prompted(event.at, event.userMessageUuid);
+        if (startedByPerson(event, record)) this.prompted(event.at, event.userMessageUuid, null);
         else this.turn = this.oriented ? 'other' : 'unseen';
         return;
       case 'user.message':
@@ -151,9 +160,10 @@ export class FactFold {
           this.turn = 'other'; // whoever stopped it was there; what follows is no answer of the turn's, nor was the last its end
           this.wentOn();
           this.calls = new Set();
-        } else if ((event.origin === 'human' && !event.isSynthetic && !toldByMaws(record)) || event.arrival?.some((entry) => answersPerson(entry))) {
+        } else if ((event.origin === 'human' && !event.isSynthetic && !toldByMaws(record)) || event.arrival?.some((entry) => answersPerson(entry))
+          || (event.messageUuid !== null && event.messageUuid === this.promptUuid && isReplyWords(textOf(event.content)))) { // one a hook stopped names no origin
           // a prompt, or a steer, whose answer is the end of the turn it joined
-          this.prompted(event.at, event.messageUuid);
+          this.prompted(event.at, event.messageUuid, isReplyWords(textOf(event.content)));
         }
         return;
       case 'turn.ended':
@@ -205,16 +215,21 @@ export class FactFold {
   }
 
   // What was said to them before their prompt is settled by it, as a failure is, and it tells more than a command did.
-  private prompted(at: string, uuid: string | null): void {
+  // `reply`: whether it answers one message from a list; null where its words are not told yet.
+  private prompted(at: string, uuid: string | null, reply: boolean | null): void {
     if (!this.oriented) {
       this.turn = 'unseen';
       return;
     }
+    const again = uuid !== null && uuid === this.promptUuid;
+    if (!again) this.prior = { readTo: this.readTo, presentAt: this.presentAt, words: this.words };
+    this.replied = reply ?? (again && this.replied);
+    this.readTo = this.replied ? later(this.prior.readTo, this.prior.presentAt) : at;
     this.promptAt = at;
     this.promptUuid = uuid;
     this.presentAt = null;
     this.addressed = this.told = this.error = this.failure = null;
-    this.words = [];
+    this.words = this.replied ? this.prior.words : [];
     this.wentOn();
     this.turn = 'person';
   }
@@ -255,6 +270,10 @@ export class FactFold {
     this.words = [...this.words, { id, at: moment.at, told: true }].slice(-WORDS_MAX);
   }
 }
+
+const later = (a: string | null, b: string | null): string | null => (a === null || (b !== null && Date.parse(b) > Date.parse(a)) ? b : a);
+const textOf = (content: string | readonly { type: string }[]): string =>
+  typeof content === 'string' ? content : content.map((block) => (block.type === 'text' ? String((block as { text?: unknown }).text ?? '') : '')).join('\n');
 
 // The mapping gives a turn no origin where the row names none: the person's typed prompt, and a plugin's own row that no
 // reader claims. Words the bridge delivered while nothing ran open their turn under their own id, not the wake's.

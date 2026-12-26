@@ -5,7 +5,7 @@
 // links (docs/doperpowers/specs/2026-12-25-page-files-design.md) is answered as its name, kind, size and time, with the
 // address media.ts serves its bytes at; which files may be asked for is the service's to say.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { MessageFileAskedSchema, MessagesOpenSchema, MessagesReadSchema, type MessageFile } from '@shared/messages/model';
+import { MessageFileAskedSchema, MessageReplySchema, MessagesOpenSchema, MessagesReadSchema, type MessageFile } from '@shared/messages/model';
 import type { Route } from './checks';
 import { refusal, type Refusal } from './headers';
 import type { Media } from './media';
@@ -14,9 +14,10 @@ import type { BodyRead } from './sheet-routes';
 import { SheetsUnavailable } from './sheets';
 
 export const MESSAGES_BODY_MAX = 16 * 1024; // a mark of READ_MAX messages, with room
+export const REPLY_BODY_MAX = 128 * 1024; // REPLY_MAX characters, each as long as JSON writes one
 
-export type MessagesRoute = Extract<Route, { kind: 'messages' | 'messagesProject' | 'messagesRead' | 'messagesOpen' | 'messagesFile' }>;
-const MESSAGES_ROUTES: ReadonlySet<Route['kind']> = new Set<MessagesRoute['kind']>(['messages', 'messagesProject', 'messagesRead', 'messagesOpen', 'messagesFile']);
+export type MessagesRoute = Extract<Route, { kind: 'messages' | 'messagesProject' | 'messagesRead' | 'messagesReply' | 'messagesOpen' | 'messagesFile' }>;
+const MESSAGES_ROUTES: ReadonlySet<Route['kind']> = new Set<MessagesRoute['kind']>(['messages', 'messagesProject', 'messagesRead', 'messagesReply', 'messagesOpen', 'messagesFile']);
 export const isMessagesRoute = (route: Route): route is MessagesRoute => MESSAGES_ROUTES.has(route.kind);
 
 export interface MessagesRoutesDeps {
@@ -32,8 +33,8 @@ export function createMessagesRoutes(deps: MessagesRoutesDeps): (route: Messages
   const { json, refuse, messages } = deps;
 
   // A write's body as `schema` holds it, or null once the request was answered (or its client left)
-  async function bodyOf<T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, req: IncomingMessage, res: ServerResponse): Promise<T | null> {
-    const read = await deps.readBody(req, MESSAGES_BODY_MAX);
+  async function bodyOf<T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, req: IncomingMessage, res: ServerResponse, max = MESSAGES_BODY_MAX): Promise<T | null> {
+    const read = await deps.readBody(req, max);
     if (read === 'aborted') return null;
     if (read === 'too-large') return refuse(res, refusal(413)), null;
     let value: unknown;
@@ -59,6 +60,13 @@ export function createMessagesRoutes(deps: MessagesRoutesDeps): (route: Messages
         if (!paired()) return refuse(res, refusal(401)); // unpaired while its body came
         service.read(mark);
         return json(res, 200, service.overview());
+      }
+      case 'messagesReply': {
+        const asked = await bodyOf(MessageReplySchema, req, res, REPLY_BODY_MAX);
+        if (asked === null) return;
+        const service = await messages.service();
+        if (!paired()) return refuse(res, refusal(401));
+        return json(res, 200, await service.reply(asked));
       }
       case 'messagesOpen': {
         const asked = await bodyOf(MessagesOpenSchema, req, res);

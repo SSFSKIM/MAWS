@@ -149,7 +149,8 @@ function Told({ message, whole, closedApp, now, store, navigate }: { message: To
       <Message
         message={message}
         whole={whole}
-        time={whenOf(message.at, now)}
+        when={(at) => whenOf(at, now)}
+        replies={store.replies}
         openTitle={W.openIn(session.title || MESSAGE.untitled)}
         onOpenSession={() => store.openSession(message)}
         note={closedApp ? (session.app === null ? W.noRecord : W.appClosed) : undefined}

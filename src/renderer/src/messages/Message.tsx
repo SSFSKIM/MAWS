@@ -2,20 +2,26 @@
 // of the local page server, which bundles this file. It keeps no store: what it needs is handed to it, and what one place
 // has and the other has not (a link to the question's sheet, a note under the name) stands in `note` and `foot`.
 //
+// `replies`: where the person can answer it, each with the words they are writing; a question that still waits is answered
+// as a question and nowhere else.
+//
 // `whole`: drawn in full; else one line that opens where it stands. Its end is a mark of its own, by which `useSeen` knows
 // that the message was read to its end.
 import { useState, type ReactNode } from 'react';
-import type { ToldMessage } from '@shared/messages/model';
+import { takesReply, type ToldMessage } from '@shared/messages/model';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { fullOf } from '../task-board/words';
 import { PlainMessage, type FileLink } from '../transcript/view/markdown/PlainMessage';
+import { Reply, Replies } from './Reply';
+import { useDraft, type ReplyDesk } from './reply-desk';
 import { MESSAGE as W } from './words';
 
 export interface MessageProps {
   message: ToldMessage;
   whole: boolean;
-  time: string; // how it says when it was said
+  when(at: string): string; // how it says when something was said
+  replies: ReplyDesk;
   openTitle: string; // what a press of the session's name does
   onOpenSession(): void;
   beside?: ReactNode; // after the session's name: its project, where the list holds several
@@ -25,9 +31,11 @@ export interface MessageProps {
   asked?: boolean; // its question stands elsewhere on the same page to be answered: its choices are not drawn twice
 }
 
-export function Message({ message, whole, time, openTitle, onOpenSession, beside, note, foot, fileLink = null, asked = false }: MessageProps) {
+export function Message({ message, whole, when, replies, openTitle, onOpenSession, beside, note, foot, fileLink = null, asked = false }: MessageProps) {
   const [opened, setOpened] = useState(false);
   const { session, kind, unread } = message;
+  const draft = useDraft(replies, message.id);
+  const open = whole || opened || draft !== null;
   return (
     <li data-message={message.id} data-unread={unread ? '' : undefined} className="flex min-w-0 flex-col gap-1.5 border-b border-border py-4 last:border-b-0">
       <div className="flex min-w-0 items-baseline gap-2">
@@ -38,13 +46,14 @@ export function Message({ message, whole, time, openTitle, onOpenSession, beside
         </button>
         {kind === 'question' && <span className="transcript-badge flex-none">{W.question}</span>}
         {beside}
+        {!open && message.replies !== undefined && <span className="flex-none text-ui-sm text-fg-faint">{message.replies.some(({ state }) => state !== 'unsure') ? W.replied : W.replyUnsure}</span>}
         <time dateTime={message.at} title={fullOf(message.at)} className="ml-auto flex-none pl-2 text-ui-sm text-fg-muted tabular-nums">
-          {time}
+          {when(message.at)}
         </time>
       </div>
       {note !== undefined && <div className="pl-3.5 text-ui-sm text-fg-muted">{note}</div>}
       <div className="min-w-0 pl-3.5">
-        {whole || opened ? (
+        {open ? (
           <>
             <PlainMessage text={message.text} fileLink={fileLink} />
             {!asked && message.choices.length > 0 && (
@@ -69,6 +78,8 @@ export function Message({ message, whole, time, openTitle, onOpenSession, beside
           </button>
         )}
         {foot}
+        {open && message.replies !== undefined && <Replies replies={message.replies} when={when} />}
+        {open && takesReply(message) && <Reply message={message} draft={draft} desk={replies} />}
       </div>
       <span data-message-end={message.id} aria-hidden className="block h-px" />
     </li>

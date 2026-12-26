@@ -1542,6 +1542,7 @@ describe('a lane B session on another machine', () => {
     resetReaderRows(); // P5 O8 M6a
     resetRemoteUploads(); // P5 O7 M4
     resetRemoteSpawn(); // P5 O7 M4
+    resetStops();
     remote = fakeClient({ 'session.queue.list': { entries: [], paused: false, pauseReason: null }, 'session.history.list': { entries: [] }, 'session.history.append': undefined, 'session.interrupt': { stillQueued: [], cancelled: [] }, 'session.drafts.get': null, 'session.drafts.set': undefined });
     window.maws = preloadOf(remote);
   });
@@ -2376,6 +2377,24 @@ describe('a Stop that fails says so (S-01)', () => {
       await act(async () => primary().click());
       await act(() => stops.fail('session.interrupt', 'mini took the request but hasn’t confirmed it', 'timeout'));
       await waitFor(() => expect(notices()).toEqual(['mini took the request but hasn’t confirmed it']));
+    });
+
+    it('reads “Stopping…” at the press, past the machine’s answer, until the turn is seen to end', async () => {
+      focusOn(R);
+      mount([{ index: 0, id: R }], <ComposerAppKeys />);
+      await waitFor(() => expect(primary().textContent).toBe('Stop'));
+      await act(async () => primary().click());
+      expect(primary().textContent).toBe('Stopping…');
+      await act(() => stops.reply('session.interrupt', { stillQueued: [], cancelled: [] }));
+      expect(primary().textContent, 'answered, its turn still seen to run').toBe('Stopping…');
+      act(() => editorOf().focus());
+      await key(editorOf(), { key: '.', code: 'Period', metaKey: true });
+      expect(stops.invoked('session.interrupt'), 'nor does the shortcut ask again').toHaveLength(1);
+      const turn = (running: boolean) => act(() => useSessions.setState((s) => ({ engine: new Map(s.engine).set(R, addressing.output('engine.sessions').lift([status('app-r', running ? { engineState: 'running', turn: humanTurn } : {})], OTHER_MACHINE)[0]!) })));
+      turn(false);
+      expect(primary().textContent).toBe('Send');
+      turn(true);
+      expect(primary().textContent, 'the next turn’s own Stop').toBe('Stop');
     });
 
     it('sends no interrupt from Esc or ⌘. in the machine’s offline phase, as the button sends none', async () => {
