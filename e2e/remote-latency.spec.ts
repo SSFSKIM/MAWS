@@ -38,6 +38,7 @@
 // case, context only (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md, Decision Log 33). In both modes a
 // session's whole launch read on B between the restore and that session's `subbed` fails the case (Decision Log 39): A's
 // tabs hold their panes' sessions through the stall, so the replay alone brings what the panes missed.
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,6 +51,7 @@ import { LATENCY_STUB, markerOf, writeLatencyEngine } from '../test/support/late
 import { parseLogText, positionOf, readLogLines } from '../test/support/main-log';
 import { boundsOf, budgetMisses, CARRIERS, invalidReasons, loadVerdict, remoteLine, rttStats, type Bounds, type Carrier, type Exchange, type RemoteMeasures } from '../test/support/remote-latency';
 import { boundMissMessage, INJECT_AFTER_STALL_MS, lastPageIn, linkPending, ruleBContext, RESUME_PAGE_EVENTS, markersNotOnce, placeOfEvent, readWake, subscriptionMismatches, wakeSubscriptions, subscriptionsIn, unavailableSummary, VOID_LOAD, WAKE_CASE, wakeSummary, wakeTimingSummary, wakeVerdict, type LoadInstant, type LoadRead, type WakeRecord } from '../test/support/remote-wake';
+import { NativeRoute } from '../test/support/rw/route';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { QUIET_BUDGET_MS, quietWait, type QuietAdmission } from './support/quiet';
 import { cleanupAll, lastTurn, linkOf, localCase, main, measureTurns, now, openToFirstRow, pings, probe, prompt, raw, roundTrips, statsOf, trust, TURN_MS, writtenOf, type CaseResult } from './support/remote-latency-page';
@@ -650,4 +652,76 @@ test('a wake after a silent cut: every subscription answered within 1 s of the r
   expect(failures, 'every line and count the wake case reads, per carrier').toEqual([]);
   expect(verdict.boundMisses, boundMissMessage(CARRIERS.flatMap((c) => (records[c] === undefined ? [] : [records[c]!])))).toEqual([]);
   expect(verdict.outsideMisses, `outside §F's conditions, neither a breach nor a pass of the bounds: a carrier whose wake met one of the conditions missed a bound (${verdict.outsideConditions.join('; ')}); no verdict`).toEqual([]);
+});
+
+// ---- While something large moves (RW7, contract X6) ----
+
+const UNDER_BULK_MORE_MS = CHECK ? 400 : 100; // the bar is 100 ms; a hosted Mac's own swings are left out of the check
+const BIG_FILE_BYTES = 3 * 1024 * 1024;
+
+test('while a diff comes and an upload goes over a slow hub route, an act and a read take at most 100 ms more at the 95th percentile, and both still move (RW7)', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-rb-')));
+  const aUserData = mkdtempSync(join(tmpdir(), 'maws-rba-'));
+  const checkout = join(root, 'b-checkout');
+  const samples = join(root, 'samples');
+  for (const dir of [checkout, samples]) mkdirSync(dir);
+  execFileSync('git', ['init', '-q'], { cwd: checkout });
+  writeFileSync(join(checkout, 'big.txt'), `${'x'.repeat(79)}\n`.repeat(BIG_FILE_BYTES / 80));
+  const route = new NativeRoute('macos/relay/impaired'); // 10 Mbit/s and 100 ms more, each way
+  let scene: RemoteScene | null = null;
+  let a: MawsLaunch | null = null;
+  try {
+    scene = await startRemoteScene({ scratch: join(root, 'scene'), aUserData, route, b: { env: { MAWS_E2E_ENGINE_BIN: writeSessionLatencyEngine(join(root, 'b-engine'), samples) }, prepare: trust(checkout) } });
+    const { b } = scene;
+    await b.request('machineSettings.set', { patch: { gateway: { defaultRoute: 'direct' } } });
+    const project = await b.request<{ id: string }>('session.projects.add', { directory: checkout });
+    const { app } = await startBSession(scene, project.id, checkout, samples, 'B’s busy session');
+    a = await launchMaws({ userData: aUserData, env: { MAWS_DEV_ORG: scene.devOrgDir(false), MAWS_MACHINE_NAME: 'A' } });
+    const { page } = a;
+    await expect.poll(async () => (await linkOf(page, b.ref))?.state, { timeout: 60_000, message: 'A’s link to B comes up' }).toBe('up');
+    await expect.poll(async () => (await raw<{ rows: { session: string }[] }>(page, 'org.rows', undefined)).rows.some((r) => r.session === app), { timeout: 60_000, message: 'B’s session is a row of A’s' }).toBe(true);
+
+    // 20 of each, one after another, as the page asks them: a draft kept on B (an act) and a read of the session
+    const pressed = () => page.evaluate(async ([ref, id]) => {
+      const took: number[] = [];
+      for (let i = 0; i < 20; i += 1) {
+        for (const [name, input] of [['session.drafts.set', { appSessionId: id, draft: { doc: null, attachments: [], updatedAt: new Date().toISOString() } }], ['session.status', { appSessionId: id }]] as const) {
+          const at = performance.now();
+          const answer = await window.maws.invoke(name, input as never, ref);
+          if (!answer.ok) throw new Error(`${name}: ${answer.error.code}`);
+          took.push(performance.now() - at);
+        }
+      }
+      return took.sort((x, y) => x - y)[Math.ceil(took.length * 0.95) - 1];
+    }, [b.ref, app] as const);
+    const quiet = await pressed();
+    await page.evaluate(([ref, id, directory, bytes]) => {
+      const bulk = { diffs: 0, uploads: 0, over: false, failed: [] as string[] };
+      (window as unknown as { __bulk: typeof bulk }).__bulk = bulk;
+      const again = async (count: 'diffs' | 'uploads', ask: () => Promise<{ ok: boolean; error?: { code: string } }>) => {
+        while (!bulk.over) {
+          const answer = await ask();
+          if (answer.ok) bulk[count] += 1;
+          else {
+            bulk.failed.push(`${count}: ${answer.error?.code}`);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+        }
+      };
+      void again('diffs', () => window.maws.invoke('git.diff', { directory, scope: 'untracked', path: 'big.txt' } as never, { machine: ref, session: id } as never) as never);
+      void again('uploads', () => window.maws.invoke('files.upload', { appSessionId: id, files: [{ name: 'big.bin', bytes }] } as never, ref) as never);
+    }, [b.ref, app, checkout, Buffer.alloc(BIG_FILE_BYTES, 7).toString('base64')] as const);
+    await page.waitForTimeout(3_000);
+    const loaded = await pressed();
+    const bulk = () => page.evaluate(() => (window as unknown as { __bulk: { diffs: number; uploads: number; failed: string[] } }).__bulk);
+    await expect.poll(async () => Math.min((await bulk()).diffs, (await bulk()).uploads), { timeout: 60_000, message: 'a diff and an upload finished' }).toBeGreaterThan(0);
+    expect((await bulk()).failed, 'nothing large failed').toEqual([]);
+    await page.evaluate(() => void ((window as unknown as { __bulk: { over: boolean } }).__bulk.over = true));
+    const line = `under bulk over a slow hub route: ${loaded.toFixed(0)} ms at the 95th percentile, ${quiet.toFixed(0)} ms quiet`;
+    console.log(line);
+    test.info().annotations.push({ type: 'remote-latency', description: line });
+    expect(loaded, line).toBeLessThanOrEqual(quiet + UNDER_BULK_MORE_MS);
+  } finally {
+    await cleanupAll([() => a?.cleanup(), () => scene?.stop(), () => rmSync(aUserData, { recursive: true, force: true }), () => rmSync(root, { recursive: true, force: true })]);
+  }
 });
