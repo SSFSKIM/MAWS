@@ -82,13 +82,13 @@ import { CARRIER_CLOSED, dialDirect as dialDirectCarrier, isTailnetAddress, open
 import { dispatchOverLink } from './dispatch';
 import type { EndpointRecords } from './endpoint-records';
 import { StreamTable, type RemoteStream, type StreamRequest, type StreamSink } from './streams';
-import { SubTable, type Subscription, type SubscribeRequest, type SubscriptionSink } from './subs';
+import { SubTable, type SubscribeOptions, type Subscription, type SubscribeRequest, type SubscriptionSink } from './subs';
 import { timingOf, TokenBucket, type RemoteTiming } from './timing';
 import { NO_REACH, WINDOW_FLOOR_MS, type Reach, type WindowReason } from '../../net/reach';
 import { WAKE_DROP_MS } from '../../net/wake';
 
 export type { ActHandle, ActOutcome, ActProgress, ActRequest } from './acts';
-export type { Subscription, SubscribeRequest, SubscriptionSink } from './subs';
+export type { SubscribeOptions, Subscription, SubscribeRequest, SubscriptionSink } from './subs';
 export type { RemoteStream, StreamOpened, StreamRequest, StreamSink } from './streams';
 export type { RelaySocket } from './carriers';
 
@@ -152,7 +152,12 @@ export interface RemoteLink extends MachineLink {
   actMany(requests: readonly ActRequest[]): Promise<ActManyResult>;
   /** P5 O7 M4: the machine's ledger asked again about an op settled `unknown` (ActTable.requery): query only, never the act. */
   requery(op: { opId: string; opCreated: string; executor: Executor }): ActHandle;
-  subscribe(request: SubscribeRequest, sink: SubscriptionSink): Subscription;
+  subscribe(request: SubscribeRequest, sink: SubscriptionSink, options?: SubscribeOptions): Subscription;
+  /**
+   * RW4: when a read may go: at once for what is on screen (`first`), else once that was served on this channel (subs.ts).
+   * Optional, as `peerBuild` is.
+   */
+  turn?(first: boolean): Promise<void>;
   /**
    * P5 O7 M3 (§N): a byte stream under an act sent on this link, on the current channel (or the next, while none is);
    * closed('not-offered') at once when the peer lists no `rl2.streams`, and closed('carrier') with its channel. P5 O7
@@ -775,10 +780,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     // P5 O15 M2b §F, the sixth condition: what the acts write is ahead of every `sub` on the channel
     const wrote = acts.onCurrent();
     if (wrote.messages > 0) log(`wrote ${wrote.messages} act message(s), ${wrote.bytes} bytes, ahead of the subscriptions`);
-    subs.onCurrent();
-    streams.onCurrent();
-    flushCalls();
-    channelSaid('current'); // P5 O7 M5c
+    // RW4: what is on screen first; the streams, the calls and what each consumer asks again go before the rest
+    subs.onCurrent(() => {
+      streams.onCurrent();
+      flushCalls();
+      channelSaid('current'); // P5 O7 M5c
+    });
     if (result.carrier === 'direct') {
       closeRelay();
       recheckTimer = clear(recheckTimer);
@@ -814,6 +821,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       case 'snap':
       case 'paused':
       case 'resumed':
+      case 'ready':
       case 'ended':
         return subs.receive(message);
       case 'streamOpened':
@@ -923,6 +931,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     const was = current;
     current = null;
     dropOneChannelCalls();
+    subs.onLost();
     channelSaid('lost');
     settlePings();
     silenceTimer = clear(silenceTimer);
@@ -1142,6 +1151,7 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     settlePings(old.serial); // the old channel's close is not a loss: its pings are answered nowhere now
     dropProbes(old);
     acts.onLost();
+    subs.onLost();
     channelSaid('lost');
     streams.onLost(); // a stream is its channel's: the old channel's end at the endpoint ends them there too
     log('the direct carrier answers again: switching from the relay');
@@ -1961,7 +1971,8 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     act: (request) => acts.act(request, ended()),
     actMany: (requests) => acts.actMany(requests, ended),
     requery: (op) => acts.requery(op, ended()),
-    subscribe: (request, sink) => subs.subscribe(request, sink, ended()),
+    subscribe: (request, sink, options) => subs.subscribe(request, sink, ended(), options),
+    turn: (first) => (first ? Promise.resolve() : subs.turn()),
     openStream: (request, sink) => streams.open(request, sink, ended()),
     probe,
     wake: (sleptMs) => open('wake', sleptMs),
