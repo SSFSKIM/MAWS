@@ -61,8 +61,9 @@ export class ShapedRoute {
     let blocked = false;
     let ended = false;
     const frames = frameReader((bytes) => this.#frames.push({ at: clock(), way, bytes }));
-    // the queue in front of the link: 384 KB on a limited one (300 ms at 10 Mbit/s beyond the delay's own), else ample
-    const most = () => (this.shape.bytesPerMs === null ? 16 * 1024 * 1024 : 384 * 1024);
+    // held here at most: 512 KB on a limited link (the 125 KB its delay holds, and a queue of about 300 ms at 10 Mbit/s),
+    // else ample; read on again as soon as a little of it is gone, so the link never runs dry while there is more
+    const most = () => (this.shape.bytesPerMs === null ? 16 * 1024 * 1024 : 512 * 1024);
     const pump = () => {
       timer = undefined;
       if (blocked) return;
@@ -82,7 +83,7 @@ export class ShapedRoute {
           break;
         }
       }
-      if (pending < most() / 2) from.resume();
+      if (pending < most() - 32 * 1024) from.resume();
       if (ended && queue.length === 0) to.end();
     };
     from.on('data', (chunk: Buffer) => {

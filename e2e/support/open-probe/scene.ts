@@ -4,7 +4,7 @@
 // them never opened.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { addressOf } from '../../../src/shared/machine/address';
 import type { MachineRef } from '../../../src/shared/machine/ref';
@@ -19,18 +19,18 @@ import { ShapedRoute, SHAPES } from './shaped-pipe';
 const NEVER = 7 * 24 * 60 * 60_000;
 const PROJECT = 'e2e-open-probe';
 export type Path = 'local' | 'direct' | 'relay';
-export interface Kind { name: string; turns: number; asks: number; big: number }
-// The turns that make about 0.3, 3 and 30 MB of journal (the size written is measured and printed for each session)
+export interface Kind { name: string; bytes: number; asks: number; big: number }
+// Turns are played until the launch's journal is about `bytes` long; `asks` and `big` come on top of those turns
 export const KINDS = {
-  small: { name: '0.3MB', turns: 7, asks: 0, big: 0 },
-  mid: { name: '3MB', turns: 70, asks: 0, big: 0 },
-  large: { name: '30MB', turns: 700, asks: 0, big: 0 },
-  result: { name: '3MB+2MB-result', turns: 70, asks: 0, big: 2_000_000 },
-  asks: { name: '3MB+20k-asks', turns: 70, asks: 20_000, big: 0 },
+  small: { name: '0.3MB', bytes: 300_000, asks: 0, big: 0 },
+  mid: { name: '3MB', bytes: 3_000_000, asks: 0, big: 0 },
+  large: { name: '30MB', bytes: 30_000_000, asks: 0, big: 0 },
+  result: { name: '3MB+2MB-result', bytes: 3_000_000, asks: 0, big: 2_000_000 },
+  asks: { name: '3MB+20k-asks', bytes: 3_000_000, asks: 20_000, big: 0 },
 } as const satisfies Record<string, Kind>;
 
-export interface Session { kind: string; app: string; engine: string; address: string; marker: string; launch: string; journalBytes: number; events: number; seededMs: number }
-interface Status { process: string; turn: unknown; engineSessionId: string | null; launchId: string; lastEventSeq: number }
+export interface Session { kind: string; app: string; engine: string; address: string; marker: string; launch: string; journalBytes: number; turns: number; events: number; seededMs: number }
+interface Status { process: string; turn: unknown; engineSessionId: string | null; launchId: string; lastEventSeq: number; journalPath: string }
 
 const PARTS = ['the outbox', 'the retry queue', 'the session index', 'the attachment store', 'the sign-in page', 'the search box', 'the export'];
 export const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -48,6 +48,7 @@ export class Scene {
   readonly opened: MawsLaunch[] = [];
   #project = '';
   #n = 0;
+  readonly #turns = new Map<number, number>(); // how many turns made that many bytes
 
   constructor(readonly where: 'local' | 'remote') {}
 
@@ -96,8 +97,15 @@ export class Scene {
     const app = (await this.host.request<{ appSessionId: string }>('session.create', { projectId: this.#project, location: null })).appSessionId;
     await this.host.request('session.intent.patch', { appSessionId: app, patch: { gateway: 'direct' } });
     let engine = '';
-    for (let k = 1; k <= kind.turns; k += 1) {
-      const content = `Check ${PARTS[k % PARTS.length]} before the release, pass ${k}, and tell me what still holds it. (seed ${k}/${kind.turns} asks=${kind.asks} big=${kind.big} mark=${marker})`;
+    let journal = '';
+    const size = () => { const dir = dirname(journal); const id = basename(journal, '.jsonl'); return readdirSync(dir).filter((f) => f.startsWith(id)).reduce((sum, f) => sum + statSync(join(dir, f)).size, 0); };
+    // a kind with something on top takes the turns its plain one took, so the plain one is made first
+    if (kind.asks + kind.big > 0 && !this.#turns.has(kind.bytes)) throw new Error(`make the plain ${kind.bytes} first`);
+    let turns = this.#turns.get(kind.bytes) ?? Infinity;
+    for (let k = 1; ; k += 1) {
+      const last = k >= turns;
+      const content = `Check ${PARTS[k % PARTS.length]} before the release, pass ${k}, and tell me what still holds it. (seed ${k} asks=${Number.isFinite(turns) ? Math.ceil(kind.asks / turns) : 0} big=${last ? kind.big : 0} mark=${last ? marker : '-'})`;
+      const at = journal === '' ? 0 : size();
       if (k === 1) {
         const started = await this.host.request<{ status: string }>('session.start', { appSessionId: app, message: { content, display: content }, options: {} });
         if (started.status === 'needs_trust') throw new Error('the checkout is not trusted');
@@ -107,13 +115,19 @@ export class Scene {
         if (sent.disposition !== 'sent') throw new Error(`turn ${k} of ${app} was ${sent.disposition}`);
       }
       await this.idle(app, engine, k);
+      if (last) break;
+      if (k === 1) journal = (await this.status(app)).journalPath;
+      if (!Number.isFinite(turns) && k > 1) {
+        const now = size();
+        if (now + (now - at) >= kind.bytes) turns = k + 1; // the next one is the last
+      }
     }
+    if (!this.#turns.has(kind.bytes)) this.#turns.set(kind.bytes, turns);
     if (kind.asks > 0) await sleep(8_000); // each request no window took is refused after 5 s
     const status = await this.status(app);
-    const journal = join(this.host.userData, 'engine-host', 'journal', app);
-    const journalBytes = readdirSync(journal).filter((f) => f.startsWith(status.launchId)).reduce((sum, f) => sum + statSync(join(journal, f)).size, 0);
+    const journalBytes = size();
     if (this.remote) await this.remote.sminos.list({ engine, app, owners: [this.remote.member], project: PROJECT, title: `Probe ${kind.name} ${n}`, cwd: this.checkout });
-    return { kind: kind.name, app, engine, address: addressOf(this.ref, app), marker, launch: status.launchId, journalBytes, events: status.lastEventSeq, seededMs: Date.now() - from };
+    return { kind: kind.name, app, engine, address: addressOf(this.ref, app), marker, launch: status.launchId, journalBytes, turns, events: status.lastEventSeq, seededMs: Date.now() - from };
   }
 
   /** The app, launched afresh with no layout kept, so no session is open and none was opened in it. */
@@ -162,22 +176,27 @@ export class Scene {
 
   /** Every command the page asks main for, by name and time, from now on. */
   async countCommands(): Promise<void> {
-    await this.app!.app.evaluate(({ ipcMain }) => {
+    await this.app!.app.evaluate(({ ipcMain }, weigh) => {
       type Handler = (...args: unknown[]) => unknown;
       const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers;
-      const log: { name: string; at: number; took: number | null }[] = [];
+      const log: { name: string; at: number; took: number | null; bytes?: number }[] = [];
       (globalThis as unknown as { __openCommands: typeof log }).__openCommands = log;
       for (const [channel, handler] of [...handlers]) {
         if (!channel.startsWith('maws:cmd:')) continue;
         handlers.set(channel, (...args) => {
-          const entry = { name: channel.slice(9), at: performance.timeOrigin + performance.now(), took: null as number | null };
+          const entry = { name: channel.slice(9), at: performance.timeOrigin + performance.now(), took: null as number | null, bytes: undefined as number | undefined };
           log.push(entry);
           const answer = handler(...args);
-          void Promise.resolve(answer).then(() => { entry.took = Math.round(performance.timeOrigin + performance.now() - entry.at); }, () => undefined);
+          void Promise.resolve(answer).then((value) => { entry.took = Math.round(performance.timeOrigin + performance.now() - entry.at); if (weigh) entry.bytes = JSON.stringify(value).length; }, () => undefined);
           return answer;
         });
       }
-    });
+    }, this.weigh);
+  }
+  weigh = false; // each command's answer measured too: it costs time, so never under a sample
+  answers(from: number, to: number): Promise<{ name: string; at: number; took: number | null; bytes?: number }[]> {
+    return this.app!.app.evaluate((_electron, [from, to]) => (globalThis as unknown as { __openCommands: { name: string; at: number; took: number | null; bytes?: number }[] }).__openCommands
+      .filter(({ at }) => at >= from && at <= to).map((entry) => ({ ...entry, at: Math.round(entry.at - from) })), [from, to] as const);
   }
   commands(from: number, to: number): Promise<Record<string, number>> {
     return this.app!.app.evaluate((_electron, [from, to]) => {

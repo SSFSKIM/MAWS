@@ -1,7 +1,8 @@
 // THROWAWAY (rw5-open-probe, never landed). The engine of the open probe: a real child process the engine host launches,
 // speaking stream-json on stdio, its frames shaped on spikes/protocol-probe/fixtures as test/support/rw/app-engine.mjs's
 // are. What a prompt says is what it plays:
-//   (seed <k>/<n> asks=<a> big=<bytes> mark=<text>)  one finished turn of an agent's work; the last one ends in the marker
+//   (seed <k> asks=<a> big=<bytes> mark=<text>)  one finished turn of an agent's work with that many plugin requests in it;
+//                     `mark=-` on all but the last, which ends in the marker, its last result `big` bytes long
 //   (say <token>)     a one-line answer at once
 //   (hold <token>)    a text that streams until it is interrupted
 //   (stream <token> <seconds>)  a text of 90 characters each 20 ms, for that long
@@ -157,11 +158,11 @@ function tool(step, bytes) {
 
 let step = 0;
 let asked = 0;
-function seed(k, n, asks, big, mark) {
+function seed(k, asks, big, mark) {
   state = k * 7919;
-  const last = k === n;
+  const last = mark !== '-';
   const steps = 2 + ((k * 5) % 5); // 2 to 6 calls, 4 on average
-  const each = Math.floor(asks / n / steps);
+  const each = Math.ceil(asks / steps);
   for (let s = 0; s < steps; s += 1) {
     begin();
     text(0, prose(120 + draw(320)));
@@ -174,7 +175,7 @@ function seed(k, n, asks, big, mark) {
   const answer = `**${pick(PARTS).replace('the ', '').replace(/^./, (c) => c.toUpperCase())} is ready.**\n\n${prose(300)}\n\n- ${sentence()}\n- ${sentence()}\n- ${sentence()}\n\n${prose(200)}${last ? ` ${mark}` : ''}`;
   text(0, answer);
   end('end_turn');
-  finish(answer, `seed ${k}/${n}`);
+  finish(answer, `seed ${k}`);
 }
 function stream(token, everyMs, chars, untilMs) {
   begin();
@@ -204,8 +205,8 @@ function prompt(frame) {
   const content = frame.message.content;
   const words = typeof content === 'string' ? content : content.map((block) => block.text ?? '').join('');
   start(frame);
-  let m = /\(seed (\d+)\/(\d+) asks=(\d+) big=(\d+) mark=(\S+)\)/.exec(words);
-  if (m) return seed(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), m[5]);
+  let m = /\(seed (\d+) asks=(\d+) big=(\d+) mark=(\S+)\)/.exec(words);
+  if (m) return seed(Number(m[1]), Number(m[2]), Number(m[3]), m[4]);
   m = /\(say (\S+)\)/.exec(words);
   if (m) {
     begin();

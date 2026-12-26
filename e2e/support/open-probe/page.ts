@@ -29,7 +29,7 @@ export interface Seen {
 /**
  * The controls are right when, for the session at `address`: its composer is shown and no other's; its message box is
  * editable (contenteditable, its frame not aria-busy); the primary control says `send`; no link line stands (`data-link-phase`);
- * no transcript placeholder says it loads (`data-hydration="loading"`); the mode chip names a mode (not "Permission mode
+ * the mode chip names a mode (not "Permission mode
  * not reported") and the model chip a model (not "Model Model", not "…, setting…").
  */
 export async function arm(page: Page, want: Want): Promise<void> {
@@ -80,7 +80,6 @@ export async function arm(page: Page, want: Want): Promise<void> {
       const primary = [...main().querySelectorAll('[data-submit-state]')].find(shown);
       if (!primary || primary.getAttribute('data-submit-state') !== 'send' || primary.getAttribute('data-glyph') === 'spinner') return `primary ${primary?.getAttribute('data-submit-state') ?? 'none'}`;
       if ([...main().querySelectorAll('[data-link-phase]')].some(shown)) return 'link line';
-      if ([...main().querySelectorAll('[data-hydration="loading"]')].some(shown)) return 'loading';
       const names = [...composer.querySelectorAll('button[aria-label]')].filter(shown).map((b) => b.getAttribute('aria-label')!);
       const mode = names.find((n) => n.startsWith('Permission mode'));
       if (mode === undefined || mode === 'Permission mode not reported') return 'mode';

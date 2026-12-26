@@ -83,9 +83,15 @@ async function seedAll(scene: Scene, plan: readonly (readonly [Kind, number])[])
   for (const [kind, count] of plan) for (let i = 0; i < count; i += 1) {
     const s = await scene.seed(kind);
     sessions.push(s);
-    out({ row: 'seeded', kind: s.kind, journalBytes: s.journalBytes, rows: s.events, seededMs: s.seededMs, load: load() });
+    out({ row: 'seeded', kind: s.kind, journalBytes: s.journalBytes, turns: s.turns, rows: s.events, seededMs: s.seededMs, load: load() });
   }
   return sessions;
+}
+// A hosted Mac starts busy with its own first minutes: wait them out, five minutes at most, before the first sample.
+async function calm(): Promise<void> {
+  const from = Date.now();
+  while (load() > 5 && Date.now() - from < 5 * 60_000) await sleep(5_000);
+  out({ row: 'calm', waitedMs: Date.now() - from, load: load() });
 }
 async function withScene(where: 'local' | 'remote', body: (scene: Scene) => Promise<void>): Promise<void> {
   const scene = new Scene(where);
@@ -109,6 +115,7 @@ async function matrix(scene: Scene, cells: readonly { path: Path; shape: ShapeNa
   const desk = await scene.seed(KINDS.small);
   const sets: Session[][] = [];
   for (const { kind, count } of groups) sets.push(await seedAll(scene, [[kind, count]]));
+  await calm();
   for (let n = 0; n < launches; n += 1) {
     for (const [g, set] of sets.entries()) {
       if (n * set.length >= 20) continue; // twenty a cell
@@ -124,11 +131,31 @@ async function matrix(scene: Scene, cells: readonly { path: Path; shape: ShapeNa
 const FOUR = [{ kind: KINDS.small, count: 4 }, { kind: KINDS.mid, count: 4 }, { kind: KINDS.result, count: 4 }, { kind: KINDS.asks, count: 4 }];
 const REMOTE = (path: Path) => [{ path, shape: 'quick' as const }, { path, shape: 'impaired' as const }];
 
+// What one open asks for and how large each answer is (JSON characters), which no sample pays for
+async function anatomy(scene: Scene, path: Path, shape: ShapeName): Promise<void> {
+  const [desk, ...two] = await seedAll(scene, [[KINDS.small, 2], [KINDS.mid, 1]]) as [Session, ...Session[]];
+  scene.weigh = true;
+  await begin(scene, path, shape, desk);
+  for (const s of two) {
+    const offset = await clockOffset(scene.app!.page);
+    const { got } = await press(scene, s);
+    const answers = await scene.answers(got.press! - offset, got.marker! - offset + 300);
+    out({ row: 'anatomy', path, shape, kind: s.kind, frame: r1(got.marker! - got.press!), downBytes: scene.route.bytesBy('down', got.marker! - offset), answers: answers.map((a) => `${a.at}+${a.took ?? '?'} ${a.name} ${a.bytes ?? '?'}`) });
+    await press(scene, desk);
+    await sleep(1_000);
+  }
+}
 test('smoke', async () => {
   test.skip(ONLY !== 'smoke');
   await shapes();
-  await withScene('local', (scene) => matrix(scene, [{ path: 'local', shape: 'none' }], [{ kind: KINDS.small, count: 3 }], 1));
-  await withScene('remote', (scene) => matrix(scene, [{ path: 'direct', shape: 'quick' }], [{ kind: KINDS.small, count: 3 }], 1));
+  await withScene('local', async (scene) => {
+    await matrix(scene, [{ path: 'local', shape: 'none' }], [{ kind: KINDS.small, count: 3 }], 1);
+    await anatomy(scene, 'local', 'none');
+  });
+  await withScene('remote', async (scene) => {
+    await matrix(scene, [{ path: 'direct', shape: 'quick' }], [{ kind: KINDS.small, count: 3 }], 1);
+    await anatomy(scene, 'direct', 'quick');
+  });
 });
 test('open on this Mac', async () => {
   test.skip(ONLY !== 'open-local');
@@ -151,6 +178,7 @@ for (const path of ['direct', 'relay'] as const) {
 const token = () => Math.random().toString(36).slice(2, 9).toUpperCase();
 async function journeys(scene: Scene, path: Path, shape: ShapeName, count: number): Promise<void> {
   const [desk, x, y] = await seedAll(scene, [[KINDS.small, 1], [KINDS.mid, 2]]) as [Session, Session, Session];
+  await calm();
   const { page } = await begin(scene, path, shape, desk);
   await press(scene, x);
   await press(scene, y);
@@ -240,6 +268,7 @@ test('the everyday acts', async () => {
 
 async function frames(scene: Scene, path: Path, shape: ShapeName): Promise<void> {
   const [desk, ...four] = await seedAll(scene, [[KINDS.small, 1], [KINDS.mid, 4]]) as [Session, ...Session[]];
+  await calm();
   for (let n = 0; n < 3; n += 1) {
     const { page } = await begin(scene, path, shape, desk);
     for (const [i, s] of four.entries()) {
@@ -308,6 +337,7 @@ async function weigh(scene: Scene): Promise<Record<string, number>> {
 }
 async function memory(scene: Scene, path: Path, shape: ShapeName): Promise<void> {
   const [desk, ...ten] = await seedAll(scene, [[KINDS.small, 1], [KINDS.mid, 10]]) as [Session, ...Session[]];
+  await calm();
   for (let n = 0; n < 3; n += 1) {
     await begin(scene, path, shape, desk);
     await sleep(10_000);
