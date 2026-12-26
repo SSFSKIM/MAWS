@@ -57,11 +57,10 @@ export function Message({ message, whole, when, replies, openTitle, onOpenSessio
           <>
             <PlainMessage text={message.text} fileLink={fileLink} />
             {!asked && message.choices.length > 0 && (
-              <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0">
+              // read here, taken where the question is answered: a plain list, with nothing of a button about it
+              <ul className="m-0 mt-2 flex list-disc flex-col gap-1 pl-5 marker:text-fg-faint">
                 {message.choices.map((choice, i) => (
-                  <li key={i} className="rounded-sm border border-border px-2.5 py-1">
-                    {choice}
-                  </li>
+                  <li key={i}>{choice}</li>
                 ))}
               </ul>
             )}

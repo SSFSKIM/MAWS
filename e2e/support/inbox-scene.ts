@@ -11,6 +11,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, 
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
+import { sheetSrc } from '../../src/shared/ipc/schema/channel';
 import { FULL_CAPABILITIES, startFakeBridge, type FakeBridge } from '../../test/support/fake-bridge';
 import { FAKE_SMINOS, SHEET_FIXTURES, fixtureSession } from '../../test/support/sheet-records';
 import { installedStandIn } from '../../test/support/task-board-records';
@@ -135,7 +136,7 @@ export function inboxScene(): InboxScene {
       const put = db.prepare('INSERT INTO channel_entries (project, app_session_id, engine_session_id, lane, kind, text, choices, at, src, call) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)');
       TOLD.forEach(({ from, ago, text, question: choices }, i) => {
         const { project } = SESSIONS.find(({ title }) => title === from)!;
-        put.run(project === '' ? 'p-none' : `p-${project}`, engine(from), 'A', choices === undefined ? 'message' : 'question', text, choices === undefined ? null : JSON.stringify(choices), Date.now() - ago, choices === undefined ? `inbox/${i}` : `sheet:${engine(from)}:q1`, `toolu_told${i}`);
+        put.run(project === '' ? 'p-none' : `p-${project}`, engine(from), 'A', choices === undefined ? 'message' : 'question', text, choices === undefined ? null : JSON.stringify(choices), Date.now() - ago, choices === undefined ? `inbox/${i}` : sheetSrc(`p-${project}`, engine(from), 'q1', 'question'), `toolu_told${i}`);
       });
       db.close();
       await expect.poll(async () => value(await invoke(page, 'messages.overview', undefined)).projects.reduce((n, { unread }) => n + unread, 0), { timeout: 40_000 }).toBe(5);

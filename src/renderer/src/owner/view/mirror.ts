@@ -110,8 +110,9 @@ function classOf(row: Row, context: Context): ViewClass {
     // The question sheet's C3 M5 (§I): a call in the sheet's form, no mod site; a question's lines, never inside a record.
     case 'sheet': return 'stays';
     case 'request_slot': return 'stays';
-    // `promptRow`: a row with `from` is `record`; a sent message is a tool call (`recordRow`).
-    case 'agent_message': return isSpawnFailure(row) ? 'stays' : 'folds';
+    // `promptRow`: a row with `from` is `record`; a sent message is a tool call (`recordRow`). A thread the session
+    // started is in view (`isRead`, to-human 0.19.0), one that was refused is its work (`isUnsent`).
+    case 'agent_message': return isSpawnFailure(row) || isSpawn(row) ? 'stays' : 'folds';
     case 'notice': return noticeClass(row, context);
     // `isApiError` (616): an API error is `marked`; a retry line and a plugin's notice have no site, and a row the mod is
     // never asked about stays. Decided here (card 3): every error stays, at every severity.
@@ -169,6 +170,9 @@ function noticeClass(row: Extract<Row, { kind: 'notice' }>, context: Context): V
 // been.
 const isSpawnFailure = (row: Extract<Row, { kind: 'agent_message' }>) =>
   row.direction === 'between' && row.peer?.sender != null && row.peer.sender.name !== 'human' && SPAWN_FAILED.test(row.peer.body.trim());
+
+// A `SpawnThread` call that was not refused: running, started, still launching, or not known to have started.
+const isSpawn = (row: Extract<Row, { kind: 'agent_message' }>) => row.peer?.started !== undefined && row.peer.started.outcome !== 'failed';
 
 /**
  * Whether the rows hold a message to the person: a row that stays or is mixed and is an assistant text or a message
