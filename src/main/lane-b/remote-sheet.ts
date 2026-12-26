@@ -22,11 +22,11 @@
 //   names, then `summary: null` for each held one it no longer names; a change holds or drops one. `sheet.list` at the
 //   machine answers from what is held, with the neutral door, and is never sent over the link. The feed is opened as the
 //   attention feed is (./remote-attention.ts): while the link is up and a channel is current, again at once after
-//   `behind` and on a doubling backoff after `unavailable`, keeping what is held; an `omitted` body, or one that doesn't
-//   read, is let go and opened again on that backoff, so the next snapshot restates the machine; `not-offered` (the
-//   channel's endpoint does not serve the sheet) says every held session null and holds none; any other end keeps what
-//   is held; after either the feed is asked again only when the channel's listing changes. A machine that leaves the
-//   roster is said gone, session by session.
+//   `behind` and on a doubling backoff after `unavailable` (or at the next channel), keeping what is held; an
+//   `omitted` body, or one that doesn't read, is let go and opened again on that backoff, so the next snapshot
+//   restates the machine; `not-offered` (the channel's endpoint does not serve the sheet) says every held session null
+//   and holds none; any other end keeps what is held; after either the feed is asked again only when the channel's
+//   listing changes. A machine that leaves the roster is said gone, session by session.
 // - The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): beside the summaries, what
 //   each says of its record's questions is kept as the link's word (`words`), which outlives the summary: a session the
 //   feed no longer lists has nothing open there, and a word is what tells a settled question from one never heard of.
@@ -44,6 +44,7 @@ import { budgetedMs } from '../machines/budgets';
 import { sheetOffered } from '../machines/remote/capabilities';
 import { callOverLink, refusalError } from '../machines/remote/dispatch';
 import type { ActHandle, ActOutcome, ActRequest, RemoteLink, Subscription } from '../machines/remote/link';
+import { ownerOf, type Retry } from '../machines/remote/owner';
 import type { RemoteCheckoutTiming } from './remote-checkout';
 import { outcomeAsResult, pendingResult } from './remote-outcomes';
 
@@ -54,6 +55,8 @@ export interface RemoteSheets {
   dispatch(link: RemoteLink, name: CommandName, input: unknown): Promise<CommandResult<CommandName>>;
   /** H8: the machine's last word on each record's questions, by its storage session; none for one never heard of. */
   words(machine: MachineRef): ReadonlyMap<string, LinkWord>;
+  /** RW4: the sessions whose standing decides who may read a sheet: its keeper and its app session, by the machine's last word on it. */
+  names(machine: MachineRef, session: string): string[];
   /** H8: some word of the machine's moved. */
   onWords(listener: (machine: MachineRef) => void): () => void;
   stop(): void;
@@ -135,8 +138,8 @@ export function putActOf(input: CommandInput<'sheet.put'>, sendBy: number): ActR
 type Feed = {
   link: RemoteLink;
   sub: Subscription | null;
-  timer: ReturnType<typeof setTimeout> | null;
-  backoffMs: number;
+  /** Its next opening, after an end that is not final. */
+  again: Retry;
   /** The listing of the channel that ended the feed for good: not asked again while it is current. */
   refusedOn: readonly string[] | null;
   off(): void;
@@ -157,8 +160,26 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   const words = new Map<MachineRef, Map<string, LinkWord>>();
   const wordListeners = new Set<(machine: MachineRef) => void>();
   let stopped = false;
+  /** RW4: the sessions held for the machine that are closed to this person: nothing is said of them. */
+  const closed = new Map<MachineRef, Set<string>>();
+  const namesOf = (session: string, summary: SheetSummary | undefined): string[] => (summary === undefined ? [session] : [summary.keeper ?? session, ...(summary.appSessionId === null ? [] : [summary.appSessionId])]);
+  const barred = (machine: MachineRef, session: string, summary = held.get(machine)?.get(session)) => {
+    const feed = feeds.get(machine);
+    return feed !== undefined && namesOf(session, summary).some((name) => ownerOf(feed.link).barred(name));
+  };
 
-  const say = (machine: MachineRef, session: string, summary: SheetSummary | null) => deps.emit(machine, 'sheet.changed', { session, summary });
+  function say(machine: MachineRef, session: string, summary: SheetSummary | null): void {
+    const hidden = summary !== null && barred(machine, session, summary);
+    const of = closed.get(machine) ?? new Set<string>();
+    if (hidden && of.has(session)) return; // said once: a window that has let the summary go can't tell the next from a record that went
+    if (hidden) closed.set(machine, of.add(session));
+    else of.delete(session);
+    deps.emit(machine, 'sheet.changed', { session, summary: hidden ? null : summary });
+  }
+  /** RW4: what a session's access taken away, or given back, changes in what is said. */
+  function judge(machine: MachineRef): void {
+    for (const [session, summary] of held.get(machine) ?? []) if (barred(machine, session) !== (closed.get(machine)?.has(session) ?? false)) say(machine, session, summary);
+  }
   const worded = (machine: MachineRef) => {
     for (const listener of [...wordListeners]) listener(machine);
   };
@@ -216,22 +237,12 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     worded(machine);
   }
 
-  /** The feed opened again after `delay`, from where it stands now (the backoff, or at once). */
-  function reopen(machine: MachineRef, feed: Feed, delay: number): void {
-    feed.timer = setTimeout(() => {
-      feed.timer = null;
-      ensure(machine, feed);
-    }, delay);
-  }
-
   /** A body the feed can't read: let go on this channel and opened again on the backoff, so its next snapshot restates the machine. */
   function unreadable(machine: MachineRef, feed: Feed, sub: Subscription, what: string): void {
     deps.log(`lane B: the sheet feed of ${feed.link.name} sent ${what}; opened again`);
     feed.sub = null;
     sub.close();
-    const delay = feed.backoffMs;
-    feed.backoffMs = Math.min(feed.backoffMs * 2, retryMs[1]);
-    reopen(machine, feed, delay);
+    feed.again.later(() => ensure(machine, feed));
   }
 
   function subscribe(machine: MachineRef, feed: Feed): void {
@@ -245,7 +256,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
           if (!mine()) return;
           const summaries = omitted(value) ? null : readSheetSnapshot(value);
           if (summaries === null) return unreadable(machine, feed, sub, omitted(value) ? 'a snapshot too large to carry' : 'a snapshot that doesn’t read');
-          feed.backoffMs = retryMs[0];
+          feed.again.reset();
           snapshot(machine, feed, summaries, value);
         },
         event: (_at, body) => {
@@ -260,9 +271,8 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
           if (!mine()) return;
           feed.sub = null;
           if (REOPENS.has(reason)) {
-            const delay = reason === 'behind' ? 0 : feed.backoffMs;
-            if (reason === 'unavailable') feed.backoffMs = Math.min(feed.backoffMs * 2, retryMs[1]);
-            return reopen(machine, feed, delay);
+            const reopen = () => ensure(machine, feed);
+            return reason === 'behind' ? feed.again.after(0, reopen) : feed.again.later(reopen);
           }
           feed.refusedOn = link.peerCapabilities();
           if (reason === 'not-offered') return forget(machine); // this channel's endpoint does not serve the sheet
@@ -275,21 +285,21 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
 
   /** The feed opened if the link is up, a channel is current and this channel's listing hasn't ended it for good. */
   function ensure(machine: MachineRef, feed: Feed): void {
-    if (stopped || feeds.get(machine) !== feed || feed.sub !== null || feed.timer !== null) return;
+    if (stopped || feeds.get(machine) !== feed || feed.sub !== null || feed.again.waiting) return;
     const peers = feed.link.peerCapabilities();
     if (feed.link.state() !== 'up' || peers === null || peers === feed.refusedOn) return;
     subscribe(machine, feed);
   }
 
   function moved(machine: MachineRef, feed: Feed): void {
+    if (feed.link.ended() === 'removed') return forget(machine); // RW4: this Mac's access there was taken away
     if (feed.link.peerCapabilities() === null) feed.refusedOn = null;
     ensure(machine, feed);
   }
 
   function close(feed: Feed): void {
     feed.off();
-    if (feed.timer !== null) clearTimeout(feed.timer);
-    feed.timer = null;
+    feed.again.stop();
     const sub = feed.sub;
     feed.sub = null;
     sub?.close();
@@ -307,9 +317,9 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     for (const machine of machines) {
       const link = deps.remote(machine);
       if (link === null || feeds.has(machine)) continue;
-      const feed: Feed = { link, sub: null, timer: null, backoffMs: retryMs[0], refusedOn: null, off: () => {} };
+      const feed: Feed = { link, sub: null, again: ownerOf(link).retry({ backoffMs: retryMs, first: () => true }), refusedOn: null, off: () => {} };
       feeds.set(machine, feed);
-      const offs = [link.onState(() => moved(machine, feed)), link.onCaps(() => moved(machine, feed))];
+      const offs = [link.onState(() => moved(machine, feed)), link.onCaps(() => moved(machine, feed)), ownerOf(link).onBarred(() => queueMicrotask(() => void (feeds.get(machine) === feed && judge(machine))))]; // after the session's own word, on which a window keeps what the person wrote
       feed.off = () => offs.forEach((off) => off());
       moved(machine, feed);
     }
@@ -345,6 +355,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   }
 
   return {
+    names: (machine, session) => namesOf(session, held.get(machine)?.get(session)),
     words: (machine) => words.get(machine) ?? NO_WORDS,
     onWords(listener) {
       wordListeners.add(listener);
@@ -353,7 +364,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     async dispatch(link, name, input) {
       switch (name) {
         case 'sheet.list': {
-          const sessions = sheetOffered(link.peerCapabilities()) ? [...(held.get(link.machine)?.values() ?? [])] : [];
+          const sessions = sheetOffered(link.peerCapabilities()) ? [...(held.get(link.machine)?.values() ?? [])].filter(({ session }) => !barred(link.machine, session)) : [];
           return { ok: true, value: { sessions, door: NEUTRAL_DOOR } } as CommandResult<CommandName>;
         }
         case 'sheet.put':

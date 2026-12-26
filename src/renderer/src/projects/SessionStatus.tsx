@@ -7,7 +7,7 @@ import { isBoardItem } from '@shared/attention/board-item';
 import { machineOf } from '@shared/machine/address';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
-import { phaseWords, useMachineMark } from '../app/machine-mark';
+import { useMachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { TaskLine } from '../attention/other-board';
 import { ipc } from '../ipc/client';
@@ -50,7 +50,7 @@ export function SessionStatus({ listing, onClose }: { listing: Listing; onClose(
     return record === undefined ? null : placeWords(record);
   });
   const machine = useMachineMark(id);
-  const link = phaseWords(machine.phase, machine.name);
+  const link = machine.words;
   const away = placed.place === 'snoozed' || placed.place === 'completed';
   return (
     <aside

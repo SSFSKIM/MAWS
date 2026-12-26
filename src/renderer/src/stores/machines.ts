@@ -9,6 +9,8 @@
 // - The roster is the list itself: not yet read, answered (a `machines.list` answer or any `machines.changed`), or
 //   failed. Only an answered roster says a machine is no longer configured; the layout keeps every other machine's tabs
 //   until one has (`stores/layout.ts`'s hydration).
+// - RW4: a machine an answered roster named and a later one no longer does has left; its name is kept for the tabs that
+//   still stand on it (../lane-b/access.ts).
 import { create } from 'zustand';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { MachineRef } from '@shared/machine/ref';
@@ -20,6 +22,7 @@ export interface MachinesStore {
   roster: Roster;
   machines: Map<MachineRef, MachineState>;
   loaded: ReadonlySet<MachineRef>; // the machines whose first snapshot of this run is in
+  left: ReadonlyMap<MachineRef, string>; // RW4: those the roster named in this run and no longer does, by their last name
   applyRoster(machines: MachineState[]): void;
   rosterFailed(): void; // a failed `machines.list`; an answer already had stands
   setLoaded(machine: MachineRef): void;
@@ -30,8 +33,11 @@ export function createMachinesStore() {
     roster: 'unread',
     machines: new Map(),
     loaded: new Set(),
+    left: new Map(),
     applyRoster(machines) {
-      set({ roster: 'answered', machines: new Map(machines.map((m) => [m.ref, m])) });
+      const next = new Map(machines.map((m) => [m.ref, m]));
+      const known: [MachineRef, string][] = [...get().left, ...[...get().machines.values()].map((m): [MachineRef, string] => [m.ref, m.name])];
+      set({ roster: 'answered', machines: next, left: new Map(known.filter(([ref]) => !next.has(ref))) });
     },
     rosterFailed() {
       if (get().roster === 'unread') set({ roster: 'failed' });

@@ -516,6 +516,25 @@ describe('verdicts', () => {
     expect(h.logs.filter((l) => l.includes('unknown-machine'))).toHaveLength(1);
   });
 
+  // RW4: the words of a machine that answers in another major version of the protocol
+  it('says the machine’s latest answer was in a protocol it doesn’t speak while no channel stands, and nothing of it after another verdict or a channel', async () => {
+    const h = await harness();
+    h.net.relay = false;
+    h.verdicts.direct.push('protocol', 'revoked', 'protocol');
+    const said: boolean[] = [];
+    h.link.onState(() => void said.push(h.link.incompatible!()));
+    await settle();
+    expect([h.link.state(), h.link.incompatible!()]).toEqual(['down', true]);
+    await advance(1000);
+    expect(h.link.incompatible!()).toBe(false);
+    await advance(2000);
+    expect(h.link.incompatible!()).toBe(true);
+    h.net.relay = true;
+    await advance(5000);
+    expect([h.link.state(), h.link.incompatible!()]).toEqual(['up', false]);
+    expect(said).toEqual(expect.arrayContaining([true, false]));
+  });
+
   it('refuses on a sealed `close {reason: removed}`, ends everything, and retries only when the session changes or a person probes', async () => {
     const h = await harness();
     await settle();
@@ -1013,6 +1032,23 @@ describe('calls', () => {
     lost.end('carrier');
     await advance(10_000);
     expect(await call).toMatchObject({ ok: false, error: { code: 'offline' } });
+  });
+
+  // RW4: what isn't on screen is subscribed again after what is, and the machine knows no subscription before its `sub`
+  it('sends a call that names a subscription after that one’s `sub` on the next channel, and a read of a view off the screen after those on it', async () => {
+    const h = await harness();
+    await settle();
+    h.link.subscribe({ session: { lane: 'A', id: 'shown' } }, sink().s, { first: () => true });
+    const behind = h.link.subscribe({ session: { lane: 'A', id: 'behind' } }, sink().s);
+    void h.link.call('sminos.read', { session: 'behind', sub: behind.id });
+    void h.link.call('session.get', { of: 'hidden' }, { first: () => false });
+    void h.link.call('session.status', {}, { first: () => true });
+    h.last().end('carrier');
+    await settle();
+    const order = () => h.last().sent.flatMap((m) => (m.t === 'sub' ? [(m.session as { id: string }).id] : m.t === 'call' ? [m.name] : []));
+    expect(order()).toEqual(['shown', 'session.status']);
+    await advance(1_000);
+    expect(order()).toEqual(['shown', 'session.status', 'behind', 'sminos.read', 'session.get']);
   });
 
   it('sends a void input as null, so the call is well formed', async () => {

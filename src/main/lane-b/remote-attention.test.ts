@@ -10,6 +10,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACT_PENDING_MS } from '@shared/machine/remote-pending';
 import { FakeLink, MINI, type FakeSub } from '../../../test/lane-b/fake-link';
 import { item } from '../../../test/support/builders';
+import { ownerOf } from '../machines/remote/owner';
 import { createRemoteAttention, rowOfItem, type RemoteAttentionChange } from './remote-attention';
 
 beforeEach(() => vi.useFakeTimers());
@@ -104,6 +105,34 @@ describe('the attention feed', () => {
     ]);
   });
 
+  // RW4: the machine's feed may go on naming a session closed to this person
+  it('says nothing of a session closed to this person, whatever the feed says of it, until it is open again', async () => {
+    for (const shape of ['today’s', 'listed'] as const) {
+      const l = lab();
+      l.rosterIs(MINI);
+      const [a, b, later] = [permission('app-1'), question('app-2'), question('app-1')];
+      const [snapshot, change] = shape === 'listed' ? [l.listed, l.listedChange] : [l.snapshot, l.change];
+      snapshot([a, b]);
+      const view = ownerOf(l.mini).view({ session: 'app-1', first: () => true, changed: () => {} });
+      const sub = view.subscribe({ session: { lane: 'B', id: 'app-1' }, view: 'full', cursor: null }, { subbed() {}, snapshot() {}, event() {}, paused() {}, resumed() {}, ended() {} });
+      l.mini.open().at(-1)!.sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
+      l.mini.open().at(-1)!.sink.snapshot({ epoch: 'L1', seq: 0 }, {});
+      l.mini.open().at(-1)!.sink.ended('grade');
+      await Promise.resolve();
+      expect(l.said('attention.changed'), shape).toEqual([{ appSessionId: 'app-1', items: [] }]);
+      change('app-1', [later]);
+      l.attention.replay(MINI, 'app-1');
+      snapshot([later, b]);
+      expect(l.said('attention.changed').slice(1).flatMap((said) => said.items as unknown[])).toEqual([]);
+      expect(l.said('remote.attention').at(-1)).toMatchObject({ items: [b] });
+      expect([...l.attention.machine(MINI)!.sessions.keys()]).toEqual(['app-2']);
+      ownerOf(l.mini).unbar('app-1');
+      await Promise.resolve();
+      expect(l.said('attention.changed').at(-1)).toEqual({ appSessionId: 'app-1', items: [later] });
+      sub.close();
+    }
+  });
+
   it('opens the feed when a link that was not up at the roster comes up, and asks none of a peer without `rl2.feeds`', () => {
     const l = lab();
     const studio = l.add(STUDIO, ['rl2.executor.machine']);
@@ -159,6 +188,16 @@ describe('the attention feed', () => {
     expect(l.feeds()).toHaveLength(3);
     vi.advanceTimersByTime(1);
     expect(l.feeds()).toHaveLength(4);
+  });
+
+  it('opens a feed that waits out its backoff at once on the next channel, also one within the grace that the link’s state never said', () => {
+    const l = lab();
+    l.rosterIs(MINI);
+    l.feed().sink.ended('unavailable');
+    l.mini.lose();
+    l.mini.relink();
+    expect(l.feeds()).toHaveLength(2);
+    expect(l.attention.follows(MINI)).toBe(true);
   });
 
   // The UX wave, U9 (the architect's ruling of 2026-11-13): a link made again greys nothing by itself; its machine's items

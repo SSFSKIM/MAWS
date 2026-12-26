@@ -9,12 +9,15 @@ import { ipc } from '../ipc/client';
 
 export type HubAccess = Extract<OrgStatus, { hubAccess: unknown }>['hubAccess'];
 
-export const useHubAccess = create<{ access: HubAccess | null; member: string | null }>()(() => ({ access: null, member: null }));
+/** RW4: whether this Mac is signed in to its org, signed out, or was removed from it; null in none, or not yet read. */
+export type OrgStanding = Extract<OrgStatus, { state: 'registered' }>['session'];
+
+export const useHubAccess = create<{ access: HubAccess | null; member: string | null; standing: OrgStanding | null }>()(() => ({ access: null, member: null, standing: null }));
 
 const accessOf = (status: OrgStatus): HubAccess | null => ('hubAccess' in status ? status.hubAccess : null);
 const memberOf = (status: OrgStatus): string | null =>
   status.state === 'registered' ? (status.session === 'signed-in' ? status.member.id : null) : status.state === 'development' ? status.member : null;
-const stateOf = (status: OrgStatus) => ({ access: accessOf(status), member: memberOf(status) });
+const stateOf = (status: OrgStatus) => ({ access: accessOf(status), member: memberOf(status), standing: status.state === 'registered' ? status.session : null });
 
 // The status read once, each change followed; a change heard before the read answers is newer than it.
 export function connectHubAccess(client: MawsBridge = ipc): () => void {

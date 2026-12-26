@@ -43,6 +43,10 @@ export const DEVICE_CAPABILITIES = [
   // where the current channel's endpoint listed it (`sheetOffered`). The name entered RL2 with C6.1, at minor 19, so
   // `RL2_PROTOCOL.minor` does not move for it here (Z18).
   'rl2.sheet',
+  // RW4: a session's stream says where it stands current (`ready`), why it ended (`ended.why`) and that its service
+  // stopped answering (`paused {reason: 'service'}`), read by the machine's owner (owner.ts), which takes a view of a
+  // machine that didn't list it as unverified.
+  'rl2.ready-mark',
 ] as const;
 export type Capability = (typeof DEVICE_CAPABILITIES)[number];
 

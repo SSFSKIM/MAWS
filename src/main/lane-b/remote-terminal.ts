@@ -5,8 +5,8 @@
 //
 // - asks the machine which record is `E`'s (`session.terminalRecord`), only of one whose handshake lists
 //   `rl2.terminal-records`, and tells the window what came of it (`remote.terminal`): the record, or which of the reasons
-//   there is none. An answer that may change by itself (not known there yet, a failure) is asked again, slower each time;
-//   one that changes with the link or the machine's build is asked again on the next channel.
+//   there is none. An answer that may change by itself (not known there yet, a failure) is asked again, slower each time,
+//   and at the next channel; one that changes with the link or the machine's build is asked again there alone.
 // - opens the session's `checkout` feed under `P` (./remote-checkout.ts), which carries the record's changes; a record
 //   that names another engine session is not `E`'s any more, and the machine is asked again.
 // - keeps the two ids apart: what a window asks about `E` goes to the machine about `P` (`inward`), and what the machine
@@ -28,6 +28,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { MainContext } from '../ipc/router';
 import { dispatchOverLink } from '../machines/remote/dispatch';
 import type { RemoteLink } from '../machines/remote/link';
+import { ownerOf, type Retry } from '../machines/remote/owner';
 import type { RemoteCheckout } from './remote-checkout';
 import { createRemoteInterest } from './remote-interest';
 import type { LayoutFileStore } from '../layout/store';
@@ -82,13 +83,13 @@ type Entry = {
   /** The app session its feed is open under. */
   fed: string | null;
   asks: number;
-  waitMs: number;
-  timer: ReturnType<typeof setTimeout> | null;
+  /** The next ask, after an answer that may change by itself. */
+  again: Retry;
   off(): void;
 };
 
 export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminals {
-  const [firstMs, mostMs] = deps.retryMs ?? [2_000, 60_000];
+  const retryMs = deps.retryMs ?? [2_000, 60_000];
   const entries = new Map<string, Entry>();
   /** Per machine, `P` by `E` and `E` by `P`. */
   const pairs = new Map<MachineRef, { app: Map<string, string>; session: Map<string, string> }>();
@@ -140,21 +141,12 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
     unpair(entry.machine, entry.session);
     stand(entry, standing, null);
   }
-  function later(entry: Entry): void {
-    if (entry.timer !== null) return;
-    entry.timer = setTimeout(() => {
-      entry.timer = null;
-      if (live(entry)) void ask(entry);
-    }, entry.waitMs);
-    entry.timer.unref?.();
-    entry.waitMs = Math.min(entry.waitMs * 2, mostMs);
-  }
+  const later = (entry: Entry) => entry.again.later(() => void ask(entry));
 
   async function ask(entry: Entry): Promise<void> {
     const { machine, session, link } = entry;
     const mine = ++entry.asks;
-    if (entry.timer !== null) clearTimeout(entry.timer);
-    entry.timer = null;
+    entry.again.stop();
     const peers = link.peerCapabilities();
     if (peers === null) return void (link.state() !== 'up' && stand(entry, 'away', entry.record)); // the next channel asks
     if (!peers.includes(TERMINAL_RECORDS_CAPABILITY)) return without(entry, 'too-old');
@@ -164,7 +156,7 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
       const refusal = (result.error.issues as { refusal?: unknown } | undefined)?.refusal;
       if (refusal === 'grade') return without(entry, 'no-access');
       if (refusal === 'not-offered') return without(entry, 'too-old'); // the channel changed to an older one meanwhile
-      deps.log(`remote terminal ${link.name}/${session}: its record could not be read (asked again in ${entry.waitMs} ms): ${result.error.message}`);
+      deps.log(`remote terminal ${link.name}/${session}: its record could not be read (asked again): ${result.error.message}`);
       if (entry.record === null) stand(entry, link.state() === 'up' ? 'failed' : 'away', null);
       return later(entry);
     }
@@ -173,39 +165,45 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
       without(entry, 'not-known'); // its machine has not discovered it yet, or its record went on to another engine session
       return later(entry);
     }
-    entry.waitMs = firstMs;
+    entry.again.reset();
     if (entry.fed !== null && entry.fed !== record.appId) unfeed(entry);
     pair(machine, session, record.appId);
+    ownerOf(link).alias(record.appId, session); // RW4
     stand(entry, 'held', record);
     entry.fed = record.appId;
     deps.checkout.open(link, record.appId);
   }
 
-  /** What `machine` was last told to hold, by a link that ended: a link made again shows it until it answers. */
-  const last = new Map<string, SessionRecord>();
-
   function open(machine: MachineRef, session: string): void {
     const key = keyOf(machine, session);
     const link = deps.remote(machine);
     if (link === null || entries.has(key)) return;
-    const kept = last.get(key) ?? null;
-    last.delete(key);
-    const entry: Entry = { machine, session, link, standing: kept === null ? 'reading' : 'away', record: kept, fed: null, asks: 0, waitMs: firstMs, timer: null, off: () => {} };
+    const entry: Entry = { machine, session, link, standing: 'reading', record: null, fed: null, asks: 0, again: ownerOf(link).retry({ backoffMs: retryMs }), off: () => {} };
     entries.set(key, entry);
     const offState = link.onState((state) => {
-      if (live(entry) && state !== 'up') stand(entry, 'away', entry.record);
+      if (!live(entry) || state === 'up') return;
+      if (link.ended() === 'removed') without(entry, 'no-access'); // RW4: this Mac's access there was taken away
+      else stand(entry, 'away', entry.record);
     });
     // A channel's peer may be another build than the last one's. While the record is held the feed, opened again on
     // the channel, reads it afresh.
     const offChannel = link.onChannel((event) => {
       if (event !== 'current' || !live(entry)) return;
       if (entry.standing === 'held' && link.peerCapabilities()?.includes(TERMINAL_RECORDS_CAPABILITY) === true) return;
-      entry.waitMs = firstMs;
+      entry.again.reset();
       void ask(entry);
+    });
+    // RW4: the person's access to the session was taken away, as its conversation's own stream said (lane A's), or given back
+    const offBarred = ownerOf(link).onBarred((of, barred) => {
+      if (of !== session || !live(entry)) return;
+      entry.asks += 1; // what was asked is not taken
+      if (barred) without(entry, 'no-access');
+      else void ask(entry);
     });
     entry.off = () => {
       offState();
       offChannel();
+      offBarred();
     };
     tell(entry);
     void ask(entry);
@@ -217,11 +215,12 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
     if (entry === undefined) return;
     entries.delete(key);
     entry.off();
-    if (entry.timer !== null) clearTimeout(entry.timer);
+    entry.again.stop();
     unfeed(entry);
     if (deps.remote(machine) === entry.link) return;
-    // the link went, not the tab: what is on screen stays, as last known
-    if (entry.record !== null) last.set(key, entry.record);
+    // RW4: its machine left the roster (signed out, or this Mac's access there ended): nothing of it is kept
+    unpair(machine, session);
+    entry.record = null;
     entry.standing = 'away';
     tell(entry);
   }
@@ -300,11 +299,10 @@ export function createRemoteTerminals(deps: RemoteTerminalsDeps): RemoteTerminal
       interest.stop();
       for (const entry of entries.values()) {
         entry.off();
-        if (entry.timer !== null) clearTimeout(entry.timer);
+        entry.again.stop();
       }
       entries.clear();
       pairs.clear();
-      last.clear();
     },
   };
 }

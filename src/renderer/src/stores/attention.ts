@@ -95,6 +95,8 @@ export interface AttentionState {
   applyMirrored(change: EventPayload<'attention.changed'>, machine: MachineRef): void;
   // P5 O7 M6: another machine's feed snapshot (`remote.attention`), its partition replaced whole and greyed or not.
   applyRemote(snapshot: EventPayload<'remote.attention'>): void;
+  /** RW4: access to these sessions was taken away: what waits there goes; what the person wrote for it stays. */
+  forgetSessions(of: (appSessionId: AppSessionId) => boolean): void;
   applyNotified(notified: EventPayload<'attention.notified'>): void;
   loadRequest(client: MawsBridge, item: AttentionItem): Promise<void>; // once per item; a failed read is retried once
   retryRequest(client: MawsBridge, item: AttentionItem): Promise<void>; // an unreadable item's read, asked again (the card's Retry)
@@ -267,9 +269,9 @@ function forgetSettled(state: Pick<AttentionState, 'requests' | 'unreadable'>, b
 }
 
 // Text and elicitation drafts leave with the item. A question’s stays with its answer.
-function forgetClosedDrafts(state: Pick<AttentionState, 'textDrafts' | 'elicitationDrafts'>, bySession: Map<AppSessionId, AttentionItem[]>): Partial<AttentionState> {
+function forgetClosedDrafts(state: Pick<AttentionState, 'textDrafts' | 'elicitationDrafts'>, bySession: Map<AppSessionId, AttentionItem[]>, closed: ReadonlyMap<AttentionId, unknown>): Partial<AttentionState> {
   if (state.textDrafts.size === 0 && state.elicitationDrafts.size === 0) return {};
-  const open = new Set([...bySession.values()].flatMap((items) => items.filter(waits).map((item) => item.id)));
+  const open = new Set<string>([...closed.keys(), ...[...bySession.values()].flatMap((items) => items.filter(waits).map((item) => item.id))]);
   const textDrafts = new Map([...state.textDrafts].filter(([id]) => open.has(id)));
   const elicitationDrafts = new Map([...state.elicitationDrafts].filter(([id]) => open.has(id)));
   return {
@@ -320,6 +322,9 @@ export function createAttentionStore() {
   const departures = new Map<AppSessionId, number>();
   const departuresOf = (id: AppSessionId) => departures.get(id) ?? 0;
   const partitions = new Map<MachineRef, Partition>();
+  // RW4: the requests of sessions closed to this person (`forgetSessions`): what the person wrote for one stays until its
+  // session's list says again what waits, and is given to that incarnation alone
+  const closed = new Map<AttentionId, { session: AppSessionId; incarnation: string }>();
   const partition = (machine: MachineRef): Partition => {
     let p = partitions.get(machine);
     if (!p) partitions.set(machine, (p = { sessions: new Set(), mirrored: new Map(), feed: new Map(), buffer: null, greyed: false, answerable: NONE_ANSWERABLE, fed: false }));
@@ -392,6 +397,11 @@ export function createAttentionStore() {
           unreadable.delete(id);
         }
       }
+      for (const [id, { session, incarnation }] of closed) {
+        if ((bySession.get(session)?.length ?? 0) === 0) continue;
+        closed.delete(id);
+        if (now.has(id) && now.get(id) !== incarnation) replaced.add(id);
+      }
       const kept = <M extends ReadonlyMap<AttentionId, unknown>>(map: M): M => ([...replaced].some((id) => map.has(id)) ? (new Map([...map].filter(([id]) => !replaced.has(id))) as unknown as M) : map);
       const textDrafts = kept(state.textDrafts);
       const elicitationDrafts = kept(state.elicitationDrafts);
@@ -419,7 +429,7 @@ export function createAttentionStore() {
       const base = { requests, unreadable, questions, textDrafts, elicitationDrafts };
       const settled = forgetSettled(base, bySession);
       for (const id of reads.keys()) if (!(settled.requests ?? requests).has(id)) reads.delete(id);
-      return { ...base, deliveries, ...settled, ...forgetClosedDrafts(base, bySession), ...forgetClosedDeliveries(deliveries, bySession) };
+      return { ...base, deliveries, ...settled, ...forgetClosedDrafts(base, bySession, closed), ...forgetClosedDeliveries(deliveries, bySession) };
     };
     // The machine's snapshot over its own sessions: `items` null keeps what it holds; its buffer replays over it.
     const settle = (machine: MachineRef, items: AttentionItem[] | null) => {
@@ -505,6 +515,17 @@ export function createAttentionStore() {
           ...(get().offline.has(machine) === grey ? {} : { offline: new Set([...get().offline].filter((ref) => ref !== machine).concat(grey ? [machine] : [])) }),
           ...forgetting(bySession),
         });
+      },
+      forgetSessions(of) {
+        const bySession = new Map(get().bySession);
+        for (const [id, items] of bySession) {
+          if (!of(id)) continue;
+          for (const item of items) closed.set(item.id, { session: id, incarnation: incarnationOf(item) });
+          bySession.delete(id);
+        }
+        for (const p of partitions.values()) for (const held of [p.sessions, p.feed, p.mirrored, p.buffer]) for (const id of [...(held?.keys() ?? [])]) if (of(id)) held!.delete(id);
+        const stored = new Map([...get().stored].filter(([, record]) => !of(record.row)));
+        set({ bySession, ...(stored.size !== get().stored.size && { stored }), pendingReplacements: buffered(), version: get().version + 1, ...forgetting(bySession) });
       },
       applyNotified({ delivery }) {
         if (delivery !== 'in-app') set({ notificationDelivery: delivery });
