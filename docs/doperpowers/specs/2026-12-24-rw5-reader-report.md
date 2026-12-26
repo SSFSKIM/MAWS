@@ -89,6 +89,7 @@ Export, fork, `/btw`, the unread preview, rename, the side card's delivery check
 - `opensLight` in `transcript/source/ipc.ts` is where to check the capability in place of the test switch.
 - The opening's answer has no `cronHistory`, as a live answer today, and `olderMessage` only when something precedes the launch.
 - The opening covers live events up to its `lastSeq`. Those that streamed while it was made must not be applied again (`untold` and `asRead` in `launch.ts`): text pieces would be drawn twice.
+- What the reader keeps of a launch belongs to the session's source, which goes when the transcript store drops the key. So a session closed to this person (`lane-b/access-forget.ts`) takes it along, and a read under way finds nobody to give its content to. What main will hold needs its own rule.
 - Never send content as `session.eventBatch`: sounds, toasts and panes would play it as new.
 - The agents panel's reducer takes light events (checked with the transcript's), so one subscription can feed both.
 

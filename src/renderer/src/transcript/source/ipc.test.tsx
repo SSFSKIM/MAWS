@@ -3242,8 +3242,8 @@ describe('a launch that opens light', () => {
     const answer = { ok: true, value: { opening: { ...opening, events: opening.events.map((event) => ({ ...event, id: `${APP}:one:${event.seq}:0` })) } } } as never;
 
     let appEvents!: () => void;
-    const invoke = fake.client.invoke;
-    fake.client.invoke = ((name: CommandName, input: unknown) => (name === 'session.appEvents' ? new Promise<unknown>((resolve) => (appEvents = () => resolve({ ok: true, value: { events: [] } }))) : invoke(name as never, input as never))) as never;
+    const invoke = fake.client.invoke as unknown as (name: CommandName, input: unknown) => unknown;
+    fake.client.invoke = ((name: CommandName, input: unknown) => (name === 'session.appEvents' ? new Promise<unknown>((resolve) => (appEvents = () => resolve({ ok: true, value: { events: [] } }))) : invoke(name, input))) as never;
     const hydrated = store.attach(APP, source);
     const exit = builder('2026-09-28T09:59:00.000Z').emit('process.exited', { code: 0, signal: null, reason: 'quit', lostAttentionCount: 0, budget: null }); // of the launch before
     fake.emit('session.eventBatch', batch([{ ...(exit as SessionEvent), id: `${APP}:zero:9:0` as EventId, seq: 9 }]));
