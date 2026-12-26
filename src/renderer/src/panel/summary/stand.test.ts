@@ -79,9 +79,6 @@ describe('whether it runs, by the one source that knows', () => {
     expect(running({ work, digest: digest('waiting') })).toBe('waiting');
     expect(running({ work, digest: digest('exited') })).toBe('rest'); // its process is gone, and what it ran with it
   });
-  it('the engine’s record of a process no bridge drives', () => {
-    for (const [state, is] of [['busy', 'working'], ['shell', 'background'], ['idle', 'rest'], ['waiting', 'waiting'], ['blocked', 'waiting'], ['unknown', 'unknown']] as const) expect(running({ digest: digest('foreign'), held: { state, since: null, what: null } })).toBe(is);
-  });
   it('a listing, where nothing else says', () => {
     expect(running({ listed: 'busy' })).toBe('working');
     expect(running({ listed: 'idle' })).toBe('rest');

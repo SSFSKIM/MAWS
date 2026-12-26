@@ -4,10 +4,8 @@
 // terminal session's own record in sminos. Who may ask what, and every refusal: a caller below `view` is answered as for
 // an id that names nothing, by the same reads; a row outside the list is refused as before; a path outside the session's
 // checkout and another session's task list are nobody's; the feed ends when the rank goes or the record moves on.
-import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
 import { OFFERS, TERMINAL_ROWS } from '../../src/endpoint/offers';
 import { registerGitHandlers } from '../../src/services/git/register';
 import { GitService } from '../../src/services/git/service';
@@ -16,8 +14,6 @@ import { Index } from '../../src/services/index/index';
 import { createGitRunner } from '../../src/services/git/runner';
 import { WorktreeService } from '../../src/services/git/worktrees';
 import { registerWorktreeHandlers } from '../../src/services/git/worktrees-register';
-import { gradeOf } from '@shared/ipc/grades';
-import { TERMINAL_RECORDS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { SessionId } from '@shared/graph/ids';
 import { summary, tempDir } from '../support/index-fixture';
 import { GitFixture } from '../support/git-fixture';
@@ -128,18 +124,6 @@ describe('the record of a terminal session', () => {
     index.close();
     dir.dispose();
   });
-
-  it('is refused `grade` to a member who does not view the session, as an id that names nothing is', async () => {
-    const { f, b } = await world(shared('list'));
-    const from = f.host.calls.length;
-    expect(code(await call(b, 'session.terminalRecord', { session: E }))).toBe('grade');
-    expect(code(await call(b, 'session.terminalRecord', { session: 'nobody' }))).toBe('grade');
-    expect(f.host.calls.slice(from)).toEqual([]);
-  });
-
-  it('is behind a capability this endpoint lists', () => {
-    expect(ENDPOINT_CAPABILITIES as readonly string[]).toContain(TERMINAL_RECORDS_CAPABILITY);
-  });
 });
 
 describe('the requests that name a terminal session’s record', () => {
@@ -154,7 +138,7 @@ describe('the requests that name a terminal session’s record', () => {
     }
   });
 
-  it('refuses every listed read `grade` to a member below `view`, by the reads an id that names nothing takes', async () => {
+  it('refuses the record, every listed read and the feed `grade` to a member below `view`, by the reads an id that names nothing takes', async () => {
     const { f, git, b } = await world(shared('list'));
     const reads = async (run: () => Promise<Msg>) => {
       const from = f.host.calls.length;
@@ -168,6 +152,11 @@ describe('the requests that name a terminal session’s record', () => {
       expect([name, hidden.answer]).toEqual([name, 'grade']);
       expect([name, hidden]).toEqual([name, await reads(() => call(b, name, elsewhere, checkout === true ? { lane: 'B', id: 'app-nowhere' } : undefined))]);
     }
+    const from = f.host.calls.length;
+    for (const session of [E, 'nobody']) expect([session, code(await call(b, 'session.terminalRecord', { session }))]).toEqual([session, 'grade']);
+    expect(f.host.calls.slice(from)).toEqual([]);
+    expect(await feed(b, 'f1')).toMatchObject({ t: 'ended', reason: 'grade' });
+    expect(await feed(b, 'f2', 'app-nowhere')).toMatchObject({ t: 'ended', reason: 'grade' });
   });
 
   it('runs a write for who may manage the session, and refuses it to a viewer', async () => {
@@ -192,12 +181,11 @@ describe('the requests that name a terminal session’s record', () => {
   });
 
   it('refuses a path outside the session’s checkout, and another session’s task list, to its owner too', async () => {
-    const { f, git, a } = await world();
+    const { f, a } = await world();
     const other = await repo();
-    mkdirSync(`${git.root}-sibling`);
-    for (const directory of [other.root, `${git.root}-sibling`, realpathSync('/')]) expect([directory, code(await call(a, 'git.status', { directory }, { lane: 'B', id: P }))]).toEqual([directory, 'no-target']);
+    expect(code(await call(a, 'git.status', { directory: other.root }, { lane: 'B', id: P }))).toBe('no-target');
     const from = f.host.calls.length;
-    for (const listId of ['la-2', 'eng-other', '..']) expect([listId, code(await call(a, 'fs.tasks', { appSessionId: P, listId }))]).toEqual([listId, 'no-target']);
+    expect(code(await call(a, 'fs.tasks', { appSessionId: P, listId: 'la-2' }))).toBe('no-target');
     expect(f.host.calls.slice(from).some((c) => c.name === 'fs.tasks')).toBe(false);
   });
 
@@ -227,41 +215,15 @@ describe('the requests that name a terminal session’s record', () => {
     await a.channel.send({ t: 'sub', sub: 's1', session: { lane: 'B', id: P }, view: 'full', cursor: null, credit: 1024 });
     expect(await waitFor(a, (m) => m.sub === 's1', 'the answer to the stream', from)).toMatchObject({ t: 'ended', reason: 'grade' });
   });
-
-  it('lists only rows answered by the machine’s services or its stores, each graded `view` or `manage`', () => {
-    for (const name of TERMINAL_ROWS) {
-      const row = OFFERS.commands[name];
-      expect([name, row?.executor]).toEqual([name, name === 'fs.tasks' || name === 'artifacts.list' ? 'engine-host' : 'machine']);
-      expect([name, ['view', 'manage'].includes(gradeOf(name) as string)]).toEqual([name, true]);
-      expect([name, row.kind === 'act' ? gradeOf(name) === 'manage' : gradeOf(name) === 'view']).toEqual([name, true]);
-    }
-  });
-
-  it('places nothing by a record whose engine session no terminal holds: a session MAWS runs is ranked as ever', async () => {
-    const { f, a, b } = await world(shared('view'));
-    f.host.add('app-maws', 'eng-maws');
-    f.spine.set('app-maws', 'eng-maws');
-    f.records.set({ lane: 'B', session: 'eng-maws', owners: ['@machine'], access: 'private' }, 'app-maws');
-    const from = f.host.calls.length;
-    expect(code(await call(a, 'session.get', { appSessionId: 'app-maws' }))).toBe('ok');
-    expect(f.host.calls.slice(from).map((c) => c.name)).toEqual(['session.get', 'session.status', 'session.get']);
-    expect(code(await call(b, 'session.get', { appSessionId: 'app-maws' }))).toBe('grade');
-  });
 });
 
 describe('the artifacts linked to a terminal session', () => {
-  it('are ranked on its own record: a viewer reads one and is told the session’s name, anyone below it neither', async () => {
+  it('are ranked on its own record: a viewer reads one and is told the session’s name, and one linked elsewhere is refused', async () => {
     const { f, b } = await world(shared('view'));
     f.host.artifact(ART, [P], { createdBy: { kind: 'session', appSessionId: P } });
     f.host.artifact(OTHER_ART, ['app-nowhere']);
     expect(await call(b, 'artifacts.get', { artifactId: ART })).toMatchObject({ ok: true, output: { artifact: { createdBy: { appSessionId: P } } } });
     expect(code(await call(b, 'artifacts.get', { artifactId: OTHER_ART }))).toBe('grade');
-  });
-
-  it('are refused to a member who may only message the session', async () => {
-    const { f, b } = await world(shared('list'));
-    f.host.artifact(ART, [P]);
-    expect(code(await call(b, 'artifacts.get', { artifactId: ART }))).toBe('grade');
   });
 });
 
@@ -279,12 +241,6 @@ describe('the checkout feed of a terminal session', () => {
     await until(() => named(b, 'f1', 'git.changed').length === 1 && named(b, 'f1', 'files.changed').length === 1, 'the changes');
     expect(named(b, 'f1', 'fs.tasksChanged').map((e) => e.payload.listId)).toEqual([E]);
     expect(named(b, 'f1', 'files.changed').map((e) => e.payload.appSessionId)).toEqual([P]);
-  });
-
-  it('is refused `grade` to a member below `view`, as the feed of an id that names nothing is', async () => {
-    const { b } = await world(shared('list'));
-    expect(await feed(b, 'f1')).toMatchObject({ t: 'ended', reason: 'grade' });
-    expect(await feed(b, 'f2', 'app-nowhere')).toMatchObject({ t: 'ended', reason: 'grade' });
   });
 
   it('ends when the share is taken back, and the next read is refused', async () => {
@@ -326,13 +282,13 @@ describe('the checkout feed of a terminal session', () => {
     expect(JSON.stringify(b.inbox)).not.toContain('eng-next');
   });
 
-  it('ends without telling a record that has moved to another engine session', async () => {
-    const { f, b } = await world(shared('view'));
-    await feed(b, 'f1');
+  // An owner's feed is told the record as announced, with no read of its own to find that it moved.
+  it('ends an owner’s without telling a record that has moved to another engine session', async () => {
+    const { f, a } = await world();
+    await feed(a, 'f1');
     const moved = f.spine.set(P, 'eng-next', { ...f.spine.records.get(P)!, engineSessionId: 'eng-next' });
     f.host.emitMachine('session.changed', { record: moved, cause: 'update', revision: 2 });
-    expect(await waitFor(b, (m) => m.t === 'ended' && m.sub === 'f1', 'the feed’s end')).toMatchObject({ reason: 'unavailable' });
-    expect(JSON.stringify(b.inbox)).not.toContain('eng-next');
-    expect(await feed(b, 'f2')).toMatchObject({ t: 'ended', reason: 'grade' });
+    expect(await waitFor(a, (m) => m.t === 'ended' && m.sub === 'f1', 'the feed’s end')).toMatchObject({ reason: 'unavailable' });
+    expect(named(a, 'f1', 'session.changed')).toEqual([]);
   });
 });

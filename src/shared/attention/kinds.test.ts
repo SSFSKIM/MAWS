@@ -1,19 +1,19 @@
-// UC-1 (the UX wave's U1a, Interfaces §A): what waits, by its call and by its agent. An item waits while `pending` alone; an
+// UC-1 (the UX wave's U1a, Interfaces §A): what waits, by its call. An item waits while `pending` alone; an
 // answer written (`delivered`) waits nowhere, though the engine has not yet shown that it acted.
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem } from '../graph/attention';
-import type { AgentId, AppSessionId, AttentionId, RequestId, TaskId, ToolUseId } from '../graph/ids';
-import { waitingAgents, waitingByCall } from './kinds';
+import type { AppSessionId, AttentionId, RequestId, ToolUseId } from '../graph/ids';
+import { waitingByCall } from './kinds';
 
 const at = (minute: number) => `2026-11-12T10:${String(minute).padStart(2, '0')}:00.000Z`;
-function entry(id: string, over: Partial<AttentionItem> & { call?: string | null; agent?: string | null; task?: string | null; request?: AttentionItem['request'] } = {}): AttentionItem {
-  const { call = null, agent = null, task = null, ...rest } = over;
+function entry(id: string, over: Partial<AttentionItem> & { call?: string | null; request?: AttentionItem['request'] } = {}): AttentionItem {
+  const { call = null, ...rest } = over;
   return {
     id: id as AttentionId,
     appSessionId: 'app-1' as AppSessionId,
     sessionId: null,
     kind: 'permission',
-    request: { requestId: `req-${id}` as RequestId, toolUseId: call as ToolUseId | null, taskId: task as TaskId | null, agentId: agent as AgentId | null },
+    request: { requestId: `req-${id}` as RequestId, toolUseId: call as ToolUseId | null, taskId: null, agentId: null },
     summary: 'Bash: echo made-up',
     createdAt: at(0),
     state: 'pending',
@@ -46,17 +46,5 @@ describe('waitingByCall', () => {
       entry('asked', { call: 'toolu_async', kind: 'async_input' }),
     ]);
     expect([...map.keys()]).toEqual(['toolu_async']);
-  });
-});
-
-describe('waitingAgents', () => {
-  it('names every agent and every agent task with a request of its own waiting, and none whose request was answered', () => {
-    const agents = waitingAgents([
-      entry('pending', { agent: 'agent-a', task: 'task-a' }),
-      entry('delivered', { agent: 'agent-b', task: 'task-b', state: 'delivered' }),
-      entry('confirmed', { agent: 'agent-c', state: 'confirmed' }),
-      entry('main'),
-    ]);
-    expect([...agents].sort()).toEqual(['agent-a', 'task-a']);
   });
 });

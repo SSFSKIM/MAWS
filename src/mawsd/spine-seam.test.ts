@@ -717,7 +717,7 @@ describe('the yield', () => {
     await expect(spine.ensure('command')).resolves.toBeDefined();
   });
 
-  // The cross-build check's `(update, daemon)` scene (run 41156614454) and the architect's ruling (B): a fresh mawsd's
+  // An app updated over a running daemon (seen in run 41156614454) and the architect's ruling (B): a fresh mawsd's
   // connect burst from a kept engine host arrives before the launching app's hello; its batch wakes a load and D21's
   // second signal names that app (no hello yet, no spine.lock), so the seam yields provisionally and holds; the hello
   // lists machine.spine and lifts it, which resumes the load: the coalesced parts (a permission raised while no app ran is

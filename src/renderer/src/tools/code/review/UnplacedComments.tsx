@@ -19,7 +19,7 @@ import { reviewLayout } from './measure';
 import { Tip } from '../../../ui/tip';
 
 /** How many rows the list shows before it scrolls inside the row under the toolbar. */
-export const UNPLACED_ROWS_SHOWN = 3;
+const UNPLACED_ROWS_SHOWN = 3;
 
 export interface UnplacedCommentsProps {
   appSessionId: AppSessionId; // UX wave U5b-2: the session a commit's hash opens Review for

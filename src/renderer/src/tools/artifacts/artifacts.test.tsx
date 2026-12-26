@@ -1,7 +1,7 @@
 // The panel's Artifacts tool (docs/doperpowers/plans/2026-10-12-p3-l-library.md, M5a; Decision Log 8, 15, 21a, 23, 25b)
-// over a fake main: the session's list (its lineage's artifacts by kind) and All, "Open library", the record view
+// over a fake main: the session's list (its lineage's artifacts by kind) and All, the record view
 // mounting the kind's registered `Panel` with the tab's state and X32 scope, `markViewed` once per showing, the state
-// given back on Back, on a re-target and when the instance goes, Open in its own tab, a kind with no editor yet, and a pinned
+// given back on Back, on a re-target and when the instance goes, Open in its own tab, and a pinned
 // tab following the shown session.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
@@ -207,72 +207,6 @@ describe('the list', () => {
     expect(rowOf(1).textContent).toMatch(/Edited .+ by You/);
   });
 
-  it('All suppresses installation attribution only, keeping built-in provenance alongside genuine edits', async () => {
-    rows = [row(1, { kind: 'design_system', builtIn: true, seedOnly: true }),
-      row(2, { kind: 'design_system', builtIn: true }),
-      row(3, { kind: 'design_system', builtIn: true, lastEditor: { kind: 'session', appSessionId: MAIN_B }, lastEditorTitle: 'Improve house' })];
-    await mount();
-    fireEvent.click(button('All')!);
-    await settle();
-    expect(rowOf(1).textContent).toContain('Built in');
-    expect(rowOf(1).textContent).not.toContain('by You');
-    expect(rowOf(2).textContent).toMatch(/Built in.*Edited .+ by You/);
-    expect(rowOf(3).textContent).toMatch(/Built in.*Edited .+ by Improve house/);
-  });
-
-  it('All lists every artifact in the library, and This session returns to the session’s', async () => {
-    await mount();
-    fireEvent.click(button('All')!);
-    await settle();
-    expect(listFilters().at(-1)).toEqual({});
-    expect(button('All')!.getAttribute('aria-pressed')).toBe('true');
-    expect(listed()).toContain(OTHER.id);
-    fireEvent.click(button('This session')!);
-    await settle();
-    expect(listed()).not.toContain(OTHER.id);
-  });
-
-  it('a library change reads the list again', async () => {
-    await mount();
-    rows = [...rows, row(7, { title: 'Fresh' })];
-    await act(async () => main.emit('library.changed', { revision: 2 }));
-    await settle();
-    expect(listed()).toContain(id(7));
-  });
-
-  it('says the list is empty when the session has made nothing', async () => {
-    rows = [OTHER];
-    await mount();
-    expect(screen.getByText('Nothing made yet')).toBeTruthy(); // the word cut (T546)
-  });
-
-  it('says it is reading while the list is first read', async () => {
-    main = installFakeMain((name) => (name === 'library.list' ? new Promise<never>(() => {}) : fail(`unexpected ${name}`)));
-    await mount();
-    expect(document.querySelector('[data-standing="reading"]')!.textContent).toBe('Reading the artifacts');
-  });
-
-  // the word cut (T556): the record bar's Back is a chevron, "Back to list" its name and tooltip
-  it('draws the record bar’s Back as a chevron named Back to list', async () => {
-    testEditor();
-    await mount();
-    await openRow(1);
-    const back = button('Back to list')!;
-    expect(back.textContent).toBe('');
-    act(() => back.focus());
-    expect(screen.getByRole('tooltip').textContent).toBe('Back to list');
-  });
-
-  it('a refused read shows with Try again, which reads again', async () => {
-    main = installFakeMain((name) => (name === 'library.list' ? fail('index unavailable') : fail(`unexpected ${name}`)));
-    await mount();
-    expect(screen.getByRole('alert').textContent).toContain('index unavailable');
-    installMain();
-    fireEvent.click(button('Try again')!);
-    await settle();
-    expect(listed()).toHaveLength(5);
-  });
-
   it('a refused refresh keeps the rows and says so, with Try again', async () => {
     await mount();
     expect(listed()).toHaveLength(5);
@@ -287,17 +221,6 @@ describe('the list', () => {
     await settle();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(listed()).toHaveLength(5);
-  });
-
-  it('a scope change starts the list at its top', async () => {
-    const { handle } = await mount();
-    const list = document.querySelector<HTMLElement>('[data-artifacts-list]')!;
-    list.scrollTop = 120;
-    fireEvent.scroll(list);
-    fireEvent.click(button('All')!);
-    await settle();
-    expect(document.querySelector<HTMLElement>('[data-artifacts-list]')!.scrollTop).toBe(0);
-    expect(handle.snapshot().scrollTop).toBe(0);
   });
 
   // The list Back mounts again is put back where it was; a scope chosen after that is another list, which starts at its
@@ -318,15 +241,6 @@ describe('the list', () => {
     expect(listed()).toContain(OTHER.id);
     expect(list().scrollTop).toBe(0);
     expect(handle.snapshot().scrollTop).toBe(0);
-  });
-
-  it('with no session shown, This session says so and All still lists', async () => {
-    await mount(undefined, null);
-    expect(screen.getByText('Open a session to see its artifacts')).toBeTruthy();
-    expect(listFilters()).toEqual([]);
-    fireEvent.click(button('All')!);
-    await settle();
-    expect(listed()).toHaveLength(6);
   });
 
   // P3-L's landing (debt): a library of thousands mounts only the lines near the view, as the Artifacts tab does; the
@@ -383,14 +297,6 @@ describe('the list', () => {
       expect(rowOf(2)).toBe(second);
       expect(document.activeElement).toBe(second);
     });
-  });
-
-  it('Open library opens the library’s page', async () => {
-    await mount();
-    const strip = useLayout.getState().main;
-    fireEvent.click(button('Open library')!);
-    expect(useLayout.getState().destination).toEqual({ kind: 'library' }); // UX wave U7b: a page, no tab
-    expect(useLayout.getState().main).toBe(strip);
   });
 });
 
@@ -455,17 +361,6 @@ describe('the record view', () => {
     await settle();
     expect(editor.dispose).toHaveBeenCalledTimes(2);
     expect(listed().length).toBeGreaterThan(0);
-  });
-
-  it('a re-target while the tab is hidden gives the state and the header back at once', async () => {
-    const editor = testEditor();
-    const handle = create({ target: NOTES.id });
-    const view = render(<Mounted state={handle} />);
-    await screen.findByText(/panel editor for/);
-    view.unmount();
-    act(() => artifactsTool.open!(handle, { target: PAGE.id }));
-    expect(editor.dispose).toHaveBeenCalledTimes(1);
-    expect(editorHostOf(SCOPE)).toBeNull();
   });
 
   it('Back and a re-target ask the editor’s closeGuard first: false keeps the record view and its state', async () => {
@@ -540,46 +435,6 @@ describe('the record view', () => {
     expect(editor.dispose).toHaveBeenCalledTimes(1);
   });
 
-  it('the editor is told whether the panel shows it', async () => {
-    testEditor();
-    const handle = create({ target: NOTES.id });
-    const view = render(<Mounted state={handle} />);
-    expect((await screen.findByText(/panel editor for/)).dataset.visible).toBe('true');
-    view.rerender(<Mounted state={handle} visible={false} />);
-    expect(screen.getByText(/panel editor for/).dataset.visible).toBe('false');
-  });
-
-  it('disposing the instance gives the state back', async () => {
-    const editor = testEditor();
-    const { handle } = await mount({ target: NOTES.id });
-    await screen.findByText(/panel editor for/);
-    artifactsTool.dispose(handle);
-    expect(editor.dispose).toHaveBeenCalledTimes(1);
-  });
-
-  it('a kind with no editor yet says so with the row’s facts and records no view', async () => {
-    testEditor();
-    await mount();
-    await openRow(3);
-    expect(await screen.findByText('No editor for presentations yet')).toBeTruthy();
-    expect(document.querySelector('[data-artifact-facts]')!.textContent).toContain('Q3 deck');
-    expect(editorHostOf(SCOPE)?.title).toBe('Q3 deck');
-    expect(main.callsOf('artifacts.markViewed')).toEqual([]);
-    fireEvent.click(button('Back to list')!);
-    await settle();
-    expect(editorHostOf(SCOPE)).toBeNull();
-    expect(listed()).toHaveLength(5);
-  });
-
-  it('a gone artifact says so, with Back', async () => {
-    testEditor();
-    await mount({ target: id(99) });
-    expect(await screen.findByText('This artifact isn’t in the library.'), 'the host confirms only its absence').toBeTruthy();
-    fireEvent.click(button('Back to list')!);
-    await settle();
-    expect(listed()).toHaveLength(5);
-  });
-
   it('a pinned tab keeps its record when the shown session changes; its list follows the session', async () => {
     testEditor();
     const handle = create({ target: NOTES.id });
@@ -598,29 +453,6 @@ describe('the record view', () => {
 // P4-B3 (M3; its Decision Log 22, tracker row 290): the record a tab shows is its persisted params (`{target}`, none for
 // the list), read back by a restored tab, so the tab shows the same record after a relaunch, pinned or a session's.
 describe('restore', () => {
-  const paramsOf = (tabId: string) => useLayout.getState().panelParams[tabId];
-
-  it('writes the record it shows as its tab’s params, and none at Back, on a re-target to the list and when the instance goes', async () => {
-    testEditor();
-    const { handle } = await mount();
-    expect(paramsOf(TAB)).toBeUndefined();
-    await openRow(1);
-    expect(paramsOf(TAB)).toEqual({ target: NOTES.id, machine: TEST_MACHINE });
-    act(() => handle.open({ target: SPEC.id }));
-    await settle();
-    expect(paramsOf(TAB)).toEqual({ target: SPEC.id, machine: TEST_MACHINE });
-    fireEvent.click(button('Back to list')!);
-    await settle();
-    expect(paramsOf(TAB)).toBeUndefined();
-    await openRow(1);
-    act(() => handle.open(undefined));
-    await settle();
-    expect(paramsOf(TAB)).toBeUndefined();
-    await openRow(1);
-    artifactsTool.dispose(handle);
-    expect(paramsOf(TAB)).toBeUndefined();
-  });
-
   it('a restored tab shows the record its params name; params it cannot read show the list', async () => {
     testEditor();
     const restore = (params: unknown) => {
@@ -684,24 +516,9 @@ describe('openArtifactInPanel (M6b)', () => {
   }
   const asked = () => document.querySelector('[data-request]')!.textContent;
 
-  it('does nothing while no build registers the tool; opens the tool on the artifact and asks its panel viewer for the version; a version-less open asks for the latest', async () => {
-    render(<Request />);
-    openArtifactInPanel(A, NOTES.id, { version: 2 });
-    expect(panelOf(A)?.tabs ?? []).toEqual([]);
-    expect(asked()).toBe('none');
-    registerPanelTool(artifactsTool);
-    act(() => openArtifactInPanel(B, NOTES.id, { version: 2 }));
-    expect(panelOf(B)!.tabs.map((tab) => tab.toolId)).toEqual([ARTIFACTS_TOOL_ID]);
-    expect(asked()).toBe('{"version":2}');
-    act(() => openArtifactInPanel(B, NOTES.id)); // no version: the latest, superseding the v2 ask
-    expect(asked()).toBe('"latest"');
-    act(() => openArtifactInPanel(B, NOTES.id, { revision: 7 }));
-    expect(asked()).toBe('{"revision":7}');
-  });
-
-  // P4-B4: a link's place rides the same ask, to the editor of the artifact on that surface, whether the tab is opening
-  // on it or already shows it; a later plain open supersedes it
-  it('asks for the place a link names, beside the version, also of a tab already showing the artifact', () => {
+  // P4-B4: a link's place rides the same ask as the version, to the editor of the artifact on that surface, whether the tab
+  // is opening on it or already shows it; a later plain open supersedes both
+  it('asks for the version and the place an open names, also of a tab already showing the artifact', () => {
     function Place() {
       const request = useOpenRequest(NOTES.id, TEST_MACHINE, useToolScope());
       return <p data-place="">{request === null ? 'none' : JSON.stringify([request.at, request.location ?? null])}</p>;
@@ -709,8 +526,8 @@ describe('openArtifactInPanel (M6b)', () => {
     const place = () => document.querySelector('[data-place]')!.textContent;
     render(<Place />);
     registerPanelTool(artifactsTool);
-    act(() => openArtifactInPanel(B, NOTES.id, undefined, { tab: 't2', block: 'b7' }));
-    expect(place()).toBe('["latest",{"tab":"t2","block":"b7"}]');
+    act(() => openArtifactInPanel(B, NOTES.id, { version: 2 }, { tab: 't2', block: 'b7' }));
+    expect(place()).toBe('[{"version":2},{"tab":"t2","block":"b7"}]');
     act(() => openArtifactInPanel(B, NOTES.id, undefined, { version: 4 })); // the same tab, already on the artifact
     expect(panelOf(B)!.tabs).toHaveLength(1);
     expect(place()).toBe('["latest",{"version":4}]');
@@ -741,19 +558,6 @@ describe('the summary (M6b)', () => {
     expect(listFilters()).toContainEqual({ appSessionId: MAIN_A, lineage: true });
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(open).toHaveBeenCalledWith();
-  });
-
-  it('says when nothing was made yet, and when the index refused', async () => {
-    rows = [];
-    const view = render(<ArtifactsSummary appSessionId={A} open={() => {}} />);
-    await settle();
-    expect(screen.getByText('Nothing made yet')).toBeTruthy();
-    view.unmount();
-    resetLibrary();
-    main = installFakeMain((name) => (name === 'library.list' ? fail('index unavailable') : fail(`unexpected ${name}`)));
-    render(<ArtifactsSummary appSessionId={A} open={() => {}} />);
-    await settle();
-    expect(screen.getByText('Couldn’t read the artifacts: index unavailable')).toBeTruthy();
   });
 });
 

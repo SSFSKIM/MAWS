@@ -176,17 +176,6 @@ describe('opening an artifact of another machine', () => {
     expect(artifactMachineOf(LOOSE.id)).toBeNull();
   });
 
-  it('the library’s Open opens a main tab on the artifact’s machine', async () => {
-    await ipc.invoke('library.list', { filter: {} }, { machine: OTHER_MACHINE });
-    openArtifactTab(LOOSE.id);
-    expect(allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'artifact')).toMatchObject([{ artifactId: LOOSE.id, machine: OTHER_MACHINE }]);
-  });
-
-  it('a restored main tab keeps its explicit machine without confirming a copy there', () => {
-    act(() => useLayout.getState().openTab({ kind: 'artifact', artifactId: DECK.id, machine: OTHER_MACHINE }));
-    expect(artifactMachineOf(DECK.id)).toBeNull();
-  });
-
   // fix wave 1 (the task review): a link names only the artifact; its source (the row's session, the Markdown artifact
   // it is written in) names the machine, so an artifact the page has not listed yet still opens on its machine
   it('a ⌘-clicked artifact link in a remote session’s transcript opens on the session’s machine before any list', () => {

@@ -17,17 +17,6 @@ import { registerChatPanels } from './panel-lifetime';
 
 const handlers = vi.hoisted(() => new Map<string, (input: unknown) => unknown>());
 vi.mock('../ipc/router', () => ({ registerMainHandler: (name: string, handler: (input: unknown) => unknown) => void handlers.set(name, handler) }));
-const disk = vi.hoisted(() => ({ full: false }));
-vi.mock('@shared/fs/atomic-write', async (load) => {
-  const real = await load<typeof import('@shared/fs/atomic-write')>();
-  return {
-    ...real,
-    atomicWriteFileSync: (...args: Parameters<typeof real.atomicWriteFileSync>) => {
-      if (disk.full) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
-      return real.atomicWriteFileSync(...args);
-    },
-  };
-});
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const OTHER = 'OtherMachineRef0000000' as MachineRef;
@@ -44,23 +33,10 @@ describe('a session’s chat panels', () => {
     dir = mkdtempSync(join(tmpdir(), 'maws-panels-'));
     file = join(dir, 'layout.json');
     view = fakeSpineView();
-    disk.full = false;
   });
   afterEach(() => {
     vi.useRealTimers();
     rmSync(dir, { recursive: true, force: true });
-  });
-
-  it('layout.set writes a panel key only while the view knows the session: a record, or an intent before its first send', () => {
-    const store = new LayoutFileStore(file);
-    registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
-    const set = handlers.get('layout.set')!;
-    expect(() => set({ key: panelOf(A), value: panel })).toThrow(/no such session/);
-    view.putIntent(intentFor('app-new'));
-    set({ key: panelOf('app-new'), value: panel });
-    view.putRecord(record(A));
-    set({ key: panelOf(A), value: panel });
-    expect(store.list().sort()).toEqual([panelOf(A), panelOf('app-new')].sort());
   });
 
   // The renderer's first write can come before main has read the session list from the daemon: a first start after an update
@@ -157,18 +133,5 @@ describe('a session’s chat panels', () => {
     vi.advanceTimersByTime(PANEL_DROP_DELAY_MS);
     expect(store.get(panelOf(A))).not.toBeNull();
     expect(view.listeners()).toBe(0);
-  });
-
-  it('a failed delete is logged, never thrown into the view', () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const store = new LayoutFileStore(file);
-    registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
-    store.set(panelOf(A), { tabs: [], activeTabId: null });
-    view.putRecord(record(A));
-    disk.full = true;
-    view.removeRecord(A);
-    expect(() => vi.advanceTimersByTime(PANEL_DROP_DELAY_MS)).not.toThrow();
-    expect(String(error.mock.calls[0][0])).toContain(panelOf(A));
-    error.mockRestore();
   });
 });

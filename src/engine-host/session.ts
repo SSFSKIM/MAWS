@@ -91,7 +91,6 @@ import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-r
 import { lineEntry, probing, timed } from '@shared/perf/load-probe'; // perf-under-load M0
 import { countInboundFrame, countStatusOut, sizeBucketMiB } from './load-counts'; // perf-under-load M0
 
-export { HostHookRegistry } from './host-hooks';
 export type { Catalog } from './session-status';
 export { LADDER_MS, type ExitReason, type ExitSummary, type StopResult } from './session-ladder';
 // How long stdout's end waits for a write still in flight before failing it and ending the process (M3 re-review 3).
@@ -126,7 +125,6 @@ export interface EngineSessionOptions {
   spawn: (plan: LaunchPlan) => EngineTransport; // spawnEngine, or a replay transport under test and MAWS_ENGINE_REPLAY
   journal: SessionJournal;
   store?: SessionStateStore; // the queue, the grant snapshot and the last launch spec (FileSessionStateStore in production; in memory by default)
-  hooks?: HostHookRegistry;
   grants?: GrantSnapshot; // the snapshot to re-apply on a resume; loaded from the store when absent
   onGrants?: (snapshot: GrantSnapshot) => void; // every change, after it was handed to the store
   reconnect?: boolean; // journal session.reconnect rows; default: a non-fork resume
@@ -250,6 +248,7 @@ interface SessionListeners {
   catalog: (catalog: Catalog) => void; // C7: the whole catalogue, whenever its revision moved
   models: (models: unknown[]) => void; // C10: the initialize response's model list, for the catalogue cache
   delivery: () => void; // P5 O16 M3c fix wave 2 (D63): the calls in flight through delivery, or the first one's tool, changed
+  folded: (events: SessionEvent[]) => void; // RW5: an adopted launch's events up to its adoption, as the fold reads them: for the light form alone, told to no reader
   checkpoint: (checkpoint: Checkpoint) => void; // P5 O15 M2b (§L): the live normaliser's state at a boundary row, and where that row ends
   surface: (push: SurfacePush) => void; // the mod client repair's U2: the engine's pushes to its surface no X1 event carries
 }
@@ -270,7 +269,7 @@ export class EngineSession {
   private readonly toolSet: MawsToolSet;
   private readonly journal: SessionJournal;
   private readonly store: SessionStateStore;
-  private readonly hooks: HostHookRegistry;
+  private readonly hooks = new HostHookRegistry();
   private readonly normalizer: Normalizer;
   private readonly broker: PermissionBroker;
   private readonly tracker: SessionStatusTracker;
@@ -290,7 +289,7 @@ export class EngineSession {
   private loadedPlugins: ReadonlySet<string> | null = null;
   private readonly reconnect: boolean;
   private readonly log: (message: string) => void;
-  private readonly listeners: { [K in keyof Listeners]: Set<Listeners[K]> } = { events: new Set(), status: new Set(), brokerItems: new Set(), queue: new Set(), exited: new Set(), catalog: new Set() /* C7 */, models: new Set() /* C10 */, delivery: new Set() /* P5 O16 M3c fix wave 2 */, checkpoint: new Set() /* P5 O15 M2b */, surface: new Set() /* the mod client repair's U2 */, paneShow: new Set() /* E1 */, artifactCapture: new Set() /* E2 */, artifactExport: new Set() /* P3-A M7 */ };
+  private readonly listeners: { [K in keyof Listeners]: Set<Listeners[K]> } = { events: new Set(), status: new Set(), brokerItems: new Set(), queue: new Set(), exited: new Set(), catalog: new Set() /* C7 */, models: new Set() /* C10 */, delivery: new Set() /* P5 O16 M3c fix wave 2 */, folded: new Set() /* RW5 */, checkpoint: new Set() /* P5 O15 M2b */, surface: new Set() /* the mod client repair's U2 */, paneShow: new Set() /* E1 */, artifactCapture: new Set() /* E2 */, artifactExport: new Set() /* P3-A M7 */ };
   private readonly pendingWarnings: NormalizerWarning[] = [];
   private liveCheckpoints = true; // P5 O15 M2b (Decision Log 30): false from the first engine line whose numbers the journal writes otherwise
   private readonly stderrTail: string[] = [];
@@ -417,7 +416,6 @@ export class EngineSession {
     this.toolSet = opts.spec.mawsTools ?? FULL_MAWS_TOOL_SET;
     this.journal = opts.journal;
     this.store = opts.store ?? new MemorySessionStateStore();
-    this.hooks = opts.hooks ?? new HostHookRegistry();
     this.grants = opts.grants ?? EMPTY_GRANTS;
     this.requestedModel = opts.spec.model;
     this.requestedEffort = opts.spec.effort;
@@ -1902,6 +1900,7 @@ export class EngineSession {
         this.pendingWarnings.length = 0; // journaled, once, by the old manager
         this.durableCrons.note(this.normalizer.state.sessionId);
         if (events.length > 0) this.lastEventSeq = row.seq;
+        if (events.length > 0) this.emit('folded', events); // RW5
         const frame = (row.frame ?? {}) as Frame;
         if (row.direction === 'in') {
           this.tracker.observe(frame, typeof frame.timestamp === 'string' ? frame.timestamp : row.at);

@@ -8,13 +8,12 @@
 // engine host through a private `mawsd` on the profile, whose lock and sockets are under `<profile>/mawsd/`; the engine
 // host keeps the supervisor's files. `ready` waits for main to know the daemon too, and every `mawsd` the case saw is
 // killed with the supervisors. P5 O15 M1 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): the daemon shape
-// is the default whatever the runner's env says, the embedded shape no suite's to launch; a launch's `env` may still
-// name another mode, as e2e/cross-build.spec.ts does for a peer build that predates the daemon shape.
+// is the default whatever the runner's env says, the embedded shape no suite's to launch.
 // P5 O16 M2b (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md; D28, D31): a case that calls `useStub` runs its
 // sessions on the stub engine, a real process each under a real session host, instead of the in-process replay:
 // every launch of the app names the stub (MAWS_E2E_ENGINE_BIN), and `launchSession` (and so `startTurn`) launches live
 // sessions that play their fixture on it. Every other case keeps the replay.
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,7 +52,7 @@ export const PROMPT = firstPrompt(PERMISSION);
 // test/fixtures/transcript/denials.jsonl records it) inserted right before its request, so the span the app is closed
 // for holds an event whose derived effect only main's `session.eventBatch` listeners produce: the attention service's
 // "Auto mode unavailable" item (nothing else derives it, the resync folds only the digest, and the first app never saw
-// the event). Every build of a cross-build pair derives it, build F (`f1852de3a`) included. UX wave U3a (decision 16):
+// the event). Every build of a cross-build pair derives it. UX wave U3a (decision 16):
 // until O-34 the item was a failed background task's, which this build no longer raises.
 // The session runs in auto mode up to the denial, as an engine that refuses a call this way does: the recording's
 // initialize answer and its first turn's system/init say `auto` (they recorded `default`). A spine that restores the item
@@ -62,7 +61,7 @@ export const PROMPT = firstPrompt(PERMISSION);
 // successor's re-initialize is answered by the stub's handshake prelude, which says `auto`, so a recording left in
 // `default` kept the item only when the successor's status came first (the handover crossing's flake of 2026-11-29).
 export const TAIL_TOOL_USE = 'toolu_e10tail01';
-export const TAIL_ITEM = 'Auto mode unavailable: switch out of auto mode to continue'; // the item's summary, the same at build F
+export const TAIL_ITEM = 'Auto mode unavailable: switch out of auto mode to continue'; // the item's summary, the same in every build of a pair
 export function tailFixture(dir: string): string {
   const rows = readFileSync(join(REPO_ROOT, PERMISSION), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as JournalRow);
   const at = rows.findIndex(isRequestRow);
@@ -244,32 +243,6 @@ export class Scratch {
     writeFileSync(join(dir, `agent-${agentId}.jsonl`), `${JSON.stringify(row)}\n`);
   }
 
-  // P5 O16 M3c: `mawsd <args> --profile <profile>`, the built CLI under this checkout's Electron as Node, as an owner
-  // runs it against the profile's daemon (src/mawsd/cli.ts)
-  mawsd(args: string[], timeoutMs = 150_000): Promise<{ status: number | null; stdout: string; stderr: string }> {
-    const electron = join(REPO_ROOT, 'node_modules', 'electron', 'dist', readFileSync(join(REPO_ROOT, 'node_modules', 'electron', 'path.txt'), 'utf8').trim());
-    const script = join(REPO_ROOT, 'out', 'main', 'mawsd.js');
-    return new Promise((done, failed) => {
-      const run = spawn(electron, ['--disable-sigusr1', script, ...args, '--profile', this.userData], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAWS_E2E: '1' }, stdio: ['ignore', 'pipe', 'pipe'], argv0: 'mawsd' });
-      let [stdout, stderr] = ['', ''];
-      run.stdout!.on('data', (chunk: Buffer) => void (stdout += chunk.toString()));
-      run.stderr!.on('data', (chunk: Buffer) => void (stderr += chunk.toString()));
-      const timer = setTimeout(() => {
-        run.kill('SIGKILL');
-        failed(new Error(`mawsd ${args.join(' ')} did not end within ${timeoutMs} ms: ${stdout}${stderr}`));
-      }, timeoutMs);
-      run.once('exit', (status) => {
-        clearTimeout(timer);
-        done({ status, stdout, stderr });
-      });
-    });
-  }
-
-  // P5 O16 M3c: the session's journaled stderr lines, oldest first (the stub's directives print theirs there)
-  stderrOf(id: string): string[] {
-    return this.journal(id).filter((r) => r.direction === 'stderr').map((r) => String(r.frame.text ?? ''));
-  }
-
   // A session of `fixture` launched and ready: live on the stub engine under `useStub`, else the in-process replay.
   async launchSession(page: Page, id: string, fixture: string, over: Partial<LaunchSpec> = {}): Promise<void> {
     if (this.stub !== null) await stubLaunchReady(page, this.stub, id, fixture, over);
@@ -292,8 +265,7 @@ export class Scratch {
     return run;
   }
 
-  // The connected supervisor as main reports it, once main is ready with one (and, on the daemon shape, knows the daemon:
-  // an app on another mode is a peer build's, e2e/cross-build.spec.ts).
+  // The connected supervisor as main reports it, once main is ready with one (and, on the daemon shape, knows the daemon).
   async ready(page: Page, match: (s: HostStatus) => boolean = () => true, timeout = 30_000): Promise<HostStatus> {
     let status: HostStatus | null = null;
     await expect

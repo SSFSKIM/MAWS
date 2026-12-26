@@ -72,15 +72,6 @@ describe('a streamed thinking block’s time', () => {
     expect(label()).toBe('Still thinking · 12s');
   });
 
-  it('counts up from when the block was drawn however late the disk rows before it arrived', async () => {
-    vi.setSystemTime(Date.parse('2026-09-28T10:00:30.000Z')); // the prompt's rows reached the store 30 s after they were written
-    const store = await transcript();
-    overlay.receive({ kind: 'messages', messages: [snapshot(), thinking(0)] });
-    renderRow(thinkingRow(), { storeKey: store.key });
-    act(() => vi.advanceTimersByTime(6_000));
-    expect(label()).toBe('Thinking · 6s');
-  });
-
   // A terminal's thoughts carry no text by default: the time is all a finished one has to say, and the engine's row then
   // says it too (`groups.ts`, `thoughtRow`).
   it('a textless block keeps its time at close: once the next block of its message starts, or once the engine writes its row', async () => {

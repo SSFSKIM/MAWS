@@ -379,7 +379,7 @@ export class Endpoint implements EndpointModule {
   /** The changes of the enrollment begun, one after another (`EnrollContext.lifecycle`). */
   #lifecycle: Promise<unknown> = Promise.resolve();
   /**
-   * 2026-11-06: e2e:remote's endpoint of an earlier build (MAWS_E2E=1 alone): the capabilities MAWS_E2E_ENDPOINT_WITHOUT
+   * 2026-11-06: the paired rig's endpoint of an earlier build (MAWS_E2E=1 alone): the capabilities MAWS_E2E_ENDPOINT_WITHOUT
    * names, a comma list, withheld from its `h2`, so a scene meets a device's old-peer path against this build.
    */
   readonly #withheld: ReadonlySet<string>;

@@ -444,9 +444,6 @@ const LIVENESS_BOUNDS = {
   'e2e/c12-quit.spec.ts': {
     "expect(exitAt - started, 'no stop-all: the quit is the report and the exit').toBeLessThan(PROBE_BOUND_MS + 8_000);": 'the daemon shape\'s quit (P5 O3-D): the quit probe\'s own 2 s bound (C12 acceptance 8) and the quit path, with nothing to stop and 8 s of margin',
   },
-  'e2e/cross-build.spec.ts': {
-    "expect(refusalToReleaseMs, '§L ordering: the yielded spine released within the yield’s own bound of the refusal').toBeLessThanOrEqual(REFUSAL_TO_RELEASE_MS);": 'the yield of an idle spine (P5 O3-D M6): the hello\'s synchronous check and the stores\' close, measured at 10 ms (run 41036338153), against 5 s; a release that waits on work in flight (the product\'s 60 s settle) is itself the finding',
-  },
   'e2e/connectors-direct.spec.ts': {
     'expect(goneMs).toBeLessThan(5_000);': 'the lifeline\'s end when its host is killed: a signal, against 5 s',
     "expect(elapsedMs, 'from the connector client’s kill until every member is gone').toBeLessThan(5_000);": 'the detached host\'s client-gone cleanup after its connector client\'s kill (main on the embedded shape, the profile\'s mawsd on the daemon shape, P5 O4 D10): signals, against 5 s',
@@ -457,12 +454,6 @@ const LIVENESS_BOUNDS = {
   },
   'e2e/presentations-provisional.spec.ts': {
     "expect(Date.now() - downAt, 'the commit reached the tab inside the hold’s cap').toBeLessThan(4_500);": 'the gesture hold\'s own 5 s cap (P4-B2 D17), a timer of the product\'s',
-  },
-  'e2e/sessions.spec.ts': {
-    'expect(failedAfterMs).toBeLessThan(110_000);': 'two of the product\'s first-output bounds (58 s or more), read before the long class\'s 120 s',
-  },
-  'e2e/supervisor.spec.ts': {
-    "expect(Date.now() - started, 'within the host’s launch and the boot').toBeLessThan(DISCOVERY_WAKE_BOUND_MS);": 'a parked engine host woken by a command that waits on the session service\'s boot (P5, case (n)): the host\'s launch and the boot, against the 8 s a discovery read keeps for the same callers (the tightest caller deadline, 10 s, less the answer\'s way back)',
   },
   'e2e/smoke.spec.ts': {
     "expect(Date.now() - launchedAt, 'the window shows its regions within ten seconds').toBeLessThan(10_000);": 'a launch\'s liveness: the regions visible within 10 s',

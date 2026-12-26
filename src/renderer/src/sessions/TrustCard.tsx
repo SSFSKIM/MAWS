@@ -16,7 +16,7 @@ export const TRUST_CARD_TITLE = 'Trust this folder?';
 
 // Corrected at M1: under `~` the project and local settings files are the config home's own, which load with or
 // without the attestation, so the card promises nothing about rules.
-export const HOME_TRUST_COPY =
+const HOME_TRUST_COPY =
   'Claude Code never saves trust for your home folder. Plugins, .mcp.json servers and agent hooks under ~ cannot be enabled here, and you will be asked each launch.';
 
 export function TrustCard({

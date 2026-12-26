@@ -46,7 +46,7 @@ const TIMING_NODE_TESTS = [
   'src/engine-host/documents/sigkill.test.ts', // P3-A: bundles and forks a writer, kills it mid-stream, reopens the store
   'test/services/boundary.test.ts', // P5 O3-C M3: the portability test's pattern, for the services library's boundary (rules A and B)
   'test/sheet/boundary.test.ts', // Question sheet C3: the same pattern, for the sheet's components
-  'src/services/spine-root.test.ts', // P5 O3-C M4: a replay played at its fastest and a real spine.lock wait (5 s)
+  'src/services/spine-root.test.ts', // P5 O3-C M4: a replay played at its fastest and waits on real timers
   'test/endpoint/enroll.test.ts', // P5 O10 M2: enrolls against desk-hub's local runner, a wrangler dev child process
   'test/endpoint/provision.test.ts', // P5 O14 M1: provisions, retires and unenrolls against the same local runner
   'test/endpoint/hub-link.test.ts', // P5 O10 M3: reconnects on the hub link's backoff, timed against a stand-in hub

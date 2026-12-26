@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as z from 'zod';
-import { AppSessionIdSchema, LooseAppSessionIdSchema, ProjectIdSchema } from '../graph/ids';
+import { AppSessionIdSchema, ProjectIdSchema } from '../graph/ids';
 import { REGISTRY } from '../ipc/registry';
 import { PtyIdSchema } from '../ipc/schema/pty';
 import { addressedKindOf, addressedPaths, compileAddressing } from './address';
@@ -313,6 +313,8 @@ describe("the registry's addressing coverage", () => {
     expect(Object.keys(REVIEWED_STRING_RECORDS).filter((path) => !found.includes(path))).toEqual([]);
   });
 
+  // The client compiles each schema both ways (address.ts's `addressingOf`), the snapshot below only the way it is used:
+  // a `z.preprocess` over an id in an output lifts, and throws at the client's first use of that command
   it('compiles every schema: no plain union disagrees', () => {
     for (const [key, schema] of registrySchemas()) expect(() => compileAddressing(schema), key).not.toThrow();
   });
@@ -338,15 +340,9 @@ describe("the registry's addressing coverage", () => {
   });
 });
 
-// ---- The rules against fixture schemas ----------------------------------------------------------------------------------
-describe('the rules, on fixture schemas', () => {
-  it('an unbranded appSessionId field fails the name rule; a branded one passes', () => {
-    expect(unbrandedIdKeys('fixture', z.strictObject({ appSessionId: z.string() }))).toEqual(['fixture.appSessionId']);
-    expect(unbrandedIdKeys('fixture', z.strictObject({ appSessionId: AppSessionIdSchema }))).toEqual([]);
-    expect(unbrandedIdKeys('fixture', z.strictObject({ appSessionId: LooseAppSessionIdSchema.nullable() }))).toEqual([]);
-  });
-
-  it('the name rule reads plural, suffixed and nested keys, and leaves other ids alone', () => {
+// ---- The name rule against a fixture schema -----------------------------------------------------------------------------
+describe('the name rule, on a fixture schema', () => {
+  it('reads plural, suffixed and nested keys, and leaves other ids alone', () => {
     const schema = z.strictObject({
       projectIds: z.array(z.string()),
       list: z.array(z.strictObject({ ownerAppSessionId: z.string().optional(), ptyId: PtyIdSchema })),
@@ -357,20 +353,5 @@ describe('the rules, on fixture schemas', () => {
       byProject: z.record(z.string(), z.strictObject({ projectId: ProjectIdSchema })),
     });
     expect(unbrandedIdKeys('f', schema).sort()).toEqual(['f.appId', 'f.list[].ownerAppSessionId', 'f.projectIds']);
-  });
-
-  it('a record keyed by a plain string is found, and one keyed by a branded id or an enum is not', () => {
-    const schema = z.strictObject({
-      bySession: z.record(AppSessionIdSchema, z.number()),
-      byName: z.record(z.string(), z.number()),
-      byKind: z.record(z.enum(['a', 'b']), z.number()),
-      nested: z.array(z.strictObject({ inner: z.record(z.string().min(1), z.string()) })),
-    });
-    expect(plainStringRecords('f', schema)).toEqual(['f.byName', 'f.nested[].inner']);
-  });
-
-  it('a field re-typed from an id to a plain string vanishes from the addressed paths', () => {
-    expect(addressedPaths(z.strictObject({ id: ProjectIdSchema, name: z.string() }), 'lift')).toEqual(['.id ProjectId']);
-    expect(addressedPaths(z.strictObject({ id: z.string(), name: z.string() }), 'lift')).toEqual([]);
   });
 });

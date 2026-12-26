@@ -112,11 +112,6 @@ export const editPromptRow = (row: UserRow): void => editRowOf(focusedSession(),
 
 // C3's late window: a `rewind_conversation` response that arrives within it still yields `boundary.rewind`.
 export const REWIND_WINDOW_MS = 60_000;
-let windowMs = REWIND_WINDOW_MS;
-// The harness shortens the window so an end-to-end run need not wait a minute; null restores it.
-export function setRewindWindow(ms: number | null): void {
-  windowMs = ms ?? REWIND_WINDOW_MS;
-}
 
 export type RewindOutcome = 'rewound' | 'refused' | 'uncertain' | 'stale';
 
@@ -472,7 +467,7 @@ async function issueRewind(client: MawsBridge, appSessionId: AppSessionId): Prom
   setResubmit(appSessionId, 'rewind_uncertain');
   const timer = setTimeout(() => {
     if (current() && record(appSessionId).state === 'rewind_uncertain') setResubmit(appSessionId, 'rewind_unresolved');
-  }, windowMs);
+  }, REWIND_WINDOW_MS);
   flight.offs.push(() => clearTimeout(timer));
   return 'uncertain';
 }

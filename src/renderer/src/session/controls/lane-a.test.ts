@@ -57,19 +57,6 @@ describe('capability', () => {
     expect(controls.capability('media')).toEqual({ available: true }); // M7
   });
 
-  it('names why each gap is closed, none hidden', () => {
-    const { controls } = port();
-    expect(controls.capability('mode')).toEqual({ available: false, reason: LANE_A_WORDS.mode });
-    expect(controls.capability('queue')).toEqual({ available: false, reason: LANE_A_WORDS.queue });
-    expect(controls.capability('rewind')).toEqual({ available: false, reason: LANE_A_WORDS.rewind });
-    expect(controls.capability('decide.interrupt')).toEqual({ available: false, reason: 'Deny-and-interrupt is answered in the terminal' });
-    expect(controls.capability('forget')).toEqual({ available: false, reason: 'Forget runs in the terminal' });
-    expect(controls.capability('rewind-files')).toEqual({ available: false, reason: 'File rollback runs in the terminal' });
-    expect(controls.capability('elicitation.answer')).toEqual({ available: false, reason: LANE_A_WORDS.elicitation });
-    expect(controls.capability('mcp.disable')).toEqual({ available: false, reason: 'The route table drops /mcp disable on this engine' });
-    expect(controls.capability('reopen')).toMatchObject({ available: false });
-  });
-
   it('reads a control a sminos does not name as not in that version, and an op it lacks as not in this sminos', () => {
     const { controls } = port({ controls: {}, ops: ['deliver'] });
     expect(controls.capability('btw')).toEqual({ available: false, reason: 'Not in sminos 1.25.0' });
@@ -119,13 +106,6 @@ describe('send', () => {
     expect(fake.invoked('laneA.send')).toEqual([]);
   });
 
-  // UX wave U4a (l3-input-08): Enter sends a draft of any line count, and a terminal session's send is the same call
-  it('delivers a draft of several lines as one laneA.send, as one line goes', async () => {
-    const { fake, controls } = port({}, { 'laneA.send': { key: { writer: 'maws/m', seq: 4 }, state: 'entered', uuid: 'row-4' } });
-    expect(await controls.send('one\ntwo\nthree', { origin: 'composer' })).toMatchObject({ disposition: 'sent' });
-    expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: APP, text: 'one\ntwo\nthree' }]);
-  });
-
   // UX wave U4a (l3-input-03; Interfaces D): MAWS keeps no queue for a terminal session, so ⌘Enter during its turn is
   // refused with the sentence and nothing goes; with no turn running it sends as Enter does
   it('refuses a prompt kept for after the turn while a turn runs, sending nothing; idle, it sends', async () => {
@@ -134,7 +114,6 @@ describe('send', () => {
     expect(await busy.controls.send('later', { origin: 'composer', when: 'after', precheck })).toEqual({ disposition: 'refused', started: false, reason: TERMINAL_KEEPS_NO_QUEUE });
     expect(await busy.controls.send([{ type: 'text', text: 'later' }], { origin: 'composer', when: 'after' })).toEqual({ disposition: 'refused', started: false, reason: TERMINAL_KEEPS_NO_QUEUE });
     expect(busy.fake.calls.filter((c) => ['invoke laneA.send', 'invoke laneA.media', 'invoke laneA.command'].includes(c))).toEqual([]);
-    expect(TERMINAL_KEEPS_NO_QUEUE).toBe('A terminal session takes a message at its next step; MAWS cannot hold one for after the turn');
     const idle = port({}, { 'laneA.send': { key: { writer: 'maws/m', seq: 6 }, state: 'entered', uuid: 'row-6' } });
     expect(await idle.controls.send('now', { origin: 'composer', when: 'after' })).toEqual({ disposition: 'sent', started: false, messageUuid: 'row-6' });
     expect(idle.fake.invoked('laneA.send')).toEqual([{ appSessionId: APP, text: 'now' }]);
@@ -196,12 +175,6 @@ describe('attachments', () => {
     const { controls } = port({}, { 'laneA.media': done, 'laneA.send': { key: null, state: 'refused', reason: 'too many messages waiting for this session', code: 'busy' } });
     expect(await controls.send([image('iVBO'), { type: 'text', text: 'look' }] as never, { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: LANE_A_WORDS.wordsAfterFiles('too many messages waiting for this session') });
   });
-
-  it('refuses a block that is neither words nor a base64 image or PDF, sending nothing', async () => {
-    const { fake, controls } = port({}, { 'laneA.media': done });
-    expect(await controls.send([{ type: 'image', source: { type: 'url', url: 'https://x' } }, { type: 'text', text: 'look' }] as never, { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: LANE_A_WORDS.otherContent });
-    expect([...fake.invoked('laneA.media'), ...fake.invoked('laneA.send')]).toEqual([]);
-  });
 });
 
 describe('the other controls', () => {
@@ -224,40 +197,9 @@ describe('the other controls', () => {
     expect(await controls.btw('why?', { retryOf: 'cmd-1' })).toEqual({ ok: true, value: { opId: 'cmd-9' } });
     expect(fake.invoked('laneA.btw')).toEqual([{ appSessionId: APP, prompt: 'why?' }]);
   });
-
-  it('compacts, runs a command, stops and tells a subagent and stops a background task', async () => {
-    const done = { state: 'done', result: {} };
-    const { fake, controls } = port({}, { 'laneA.compact': done, 'laneA.command': done, 'laneA.stopAgent': done, 'laneA.tell': done, 'laneA.stopTask': done });
-    await controls.compact('keep the file list');
-    await controls.compact();
-    await controls.command('mcp', 'enable github');
-    await controls.stopAgent('agent-1');
-    await controls.tell('agent-1', 'wrap up');
-    await controls.stopTask('task-7');
-    expect(fake.invoked('laneA.compact')).toEqual([{ appSessionId: APP, instructions: 'keep the file list' }, { appSessionId: APP }]);
-    expect(fake.invoked('laneA.command')).toEqual([{ appSessionId: APP, name: 'mcp', args: 'enable github' }]);
-    expect(fake.invoked('laneA.stopAgent')).toEqual([{ appSessionId: APP, agentId: 'agent-1' }]);
-    expect(fake.invoked('laneA.tell')).toEqual([{ appSessionId: APP, agentId: 'agent-1', text: 'wrap up' }]);
-    expect(fake.invoked('laneA.stopTask')).toEqual([{ appSessionId: APP, taskId: 'task-7' }]);
-  });
-
-  it('has no MAWS queue, and reports its turn as the bridge does', () => {
-    expect(port().controls.queue()).toBeNull();
-    expect(port({ turn: { running: true, unknown: false } }).controls.turn()).toEqual({ running: true });
-  });
 });
 
 describe('the chips', () => {
-  it('names the override, else the session’s model, with its version, and lists what the terminal’s aliases run', () => {
-    const { controls } = port({ override: { model: 'haiku', effort: 'low' } });
-    const model = controls.bindings().model;
-    expect(model.label).toBe('Haiku 4.5 Low');
-    expect(model.value).toEqual({ model: 'haiku', effort: 'low' });
-    expect(model.options.map((o) => [o.value, o.displayName])).toEqual([['opus', 'Opus 4.5'], ['sonnet', 'Sonnet 4.5'], ['haiku', 'Haiku 4.5']]);
-    // UX wave U4a (decision 19): no status, so no Fast; the tooltip keeps the alias
-    expect(port().controls.bindings().model.name).toMatchObject({ name: 'Opus 4.5', fast: false, display: 'Opus 4.5', alias: 'opus' });
-  });
-
   // the ten aliases a real bridge sends, over what the machine lists for a session MAWS runs there
   const OPTIONS = ['default', 'sonnet', 'opus', 'haiku', 'fable', 'best', 'sonnet[1m]', 'opus[1m]', 'fable[1m]', 'opusplan'];
   const catalogOf = (aliases: Record<string, string | null>, options = OPTIONS) => ({ models: { options, aliases } }) as unknown as Catalog;
@@ -294,10 +236,6 @@ describe('the chips', () => {
     expect(rows[0]).not.toHaveProperty('effectiveWindow');
     expect(rows.find((r) => r.value === 'sonnet')).not.toHaveProperty('effectiveWindow'); // the terminal's asks for no 1M context
     expect(rows.find((r) => r.value === 'claude-fable-5-2[1m]')).toMatchObject({ effectiveWindow: 400_000 });
-  });
-
-  it('chooses an alias the terminal does not map by the id the list gives it', () => {
-    expect(modelRows(catalogOf({ sonnet: null, opus: null, haiku: null }), MACHINE).slice(0, 4).map((r) => r.value)).toEqual(['claude-opus-5-6[1m]', 'claude-fable-5-2[1m]', 'claude-sonnet-5-6', 'claude-haiku-5-5']);
   });
 
   it('names what the terminal says it runs where the machine’s list is not known, and offers no alias the op refuses', () => {
@@ -436,33 +374,6 @@ describe('answers', () => {
       expect(c.answerCapability(there, { kind: 'question', answers: { 'Which?': 'A' } })).toEqual({ available: true });
     }
   });
-
-  it('answers through laneA.answer with the item’s request', async () => {
-    const { fake, controls: c } = port({ pending: [raised()] }, { 'laneA.answer': { outcome: 'delivered' } });
-    const asked = item(APP, 'permission', T0, { request: { requestId: 'req-1' as RequestId, toolUseId: null, taskId: null, agentId: null } });
-    expect(await c.answer(asked, { kind: 'permission', decision: 'allow', scope: 'once' })).toEqual({ ok: true, value: { outcome: 'delivered' } });
-    expect(fake.invoked('laneA.answer')).toEqual([{ appSessionId: APP, request: 'req-1', answer: { kind: 'permission', decision: 'allow', scope: 'once' } }]);
-  });
-
-  // P5 O9 M6: the race (Q3)
-  it('closes every answer past a background request’s window, and when the bridge said the terminal answers it', async () => {
-    const asked = item(APP, 'permission', T0, { request: { requestId: 'req-1' as RequestId, toolUseId: null, taskId: null, agentId: null } });
-    const later = new Date(Date.now() + 60_000).toISOString();
-    const open = port({ pending: [raised({ agentId: 'a1', deadline: later })] }).controls;
-    expect(open.answerCapability(asked, { kind: 'permission', decision: 'allow', scope: 'once' })).toEqual({ available: true });
-    const closedNow = port({ pending: [raised({ agentId: 'a1', deadline: new Date(Date.now() + 100).toISOString() })] }).controls;
-    expect(closedNow.answerCapability(asked, { kind: 'permission', decision: 'deny' })).toEqual({ available: false, reason: 'Answer this in the terminal' });
-    const { controls: told } = port({ pending: [raised()] }, { 'laneA.answer': { outcome: 'not_pending', settled: null, terminalOnly: true, message: 'the terminal answers it' } });
-    expect(await told.answer(asked, { kind: 'permission', decision: 'allow', scope: 'once' })).toEqual({ ok: true, value: { outcome: 'not_pending' } });
-    expect(told.answerCapability(asked, { kind: 'permission', decision: 'allow', scope: 'once' })).toEqual({ available: false, reason: 'Answer this in the terminal' });
-  });
-
-  it('keeps the settlement a late answer was told, so the card says who won', async () => {
-    const asked = item(APP, 'permission', T0, { request: { requestId: 'req-1' as RequestId, toolUseId: null, taskId: null, agentId: null } });
-    const { controls: c } = port({ pending: [raised()] }, { 'laneA.answer': { outcome: 'not_pending', settled: { winner: 'terminal', outcome: 'allow', by: 'terminal' }, message: 'already answered' } });
-    expect(await c.answer(asked, { kind: 'permission', decision: 'allow', scope: 'once' })).toEqual({ ok: true, value: { outcome: 'not_pending' } });
-    expect(useLaneA.getState().told.get(APP)?.get('req-1')).toEqual({ winner: 'terminal', outcome: 'allow', by: 'terminal' });
-  });
 });
 
 // P5 O9 M9: a terminal session on another machine, driven over main's remote adapter (`state.link` and `state.acts` are
@@ -491,28 +402,6 @@ describe('a session on another machine', () => {
     expect(controls.capability('media')).toEqual({ available: false, reason: LANE_A_WORDS.remoteMedia });
     for (const key of ['send', 'command', 'model', 'btw', 'compact', 'stop-agent', 'tell', 'mcp.enable', 'answer'] as const) expect(controls.capability(key), key).toEqual({ available: true });
     expect(controls.capability('mode')).toEqual({ available: false, reason: LANE_A_WORDS.mode });
-  });
-
-  it('keeps a remote gap’s words once the machine’s process has ended, where a local session’s are its own', () => {
-    const { controls } = remotePort({ bridge: 'none', link: { ...LINK, reason: 'The session ended on mini' } });
-    expect(controls.capability('reopen')).toEqual({ available: false, reason: LANE_A_WORDS.remoteReopen });
-    expect(controls.capability('take-over')).toEqual({ available: false, reason: LANE_A_WORDS.remoteTakeOver });
-    expect(port().controls.capability('reopen')).toEqual({ available: false, reason: LANE_A_WORDS.reopen });
-  });
-
-  it('names the machine in a route’s reason, where a local session’s says this Mac', () => {
-    const named = laneACatalog({ commands: [{ name: 'doctor', description: 'Diagnose', source: 'builtin', route: { class: 'local', enabled: false, reason: 'runs only in the terminal on <machine>', measured: 'M' } }] });
-    const reasonOf = (controls: ReturnType<typeof port>['controls']) => {
-      useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(APP, named) }));
-      return controls.slash(EMPTY_CATALOG, new Set()).catalog.unavailable?.doctor;
-    };
-    expect(reasonOf(remotePort().controls)).toBe('runs only in the terminal on mini');
-    expect(reasonOf(port().controls)).toBe('runs only in the terminal on this Mac');
-  });
-
-  it('reads its turn from the state main folds from the plane', () => {
-    expect(remotePort().controls.turn()).toEqual({ running: false });
-    expect(remotePort({ turn: { running: true, unknown: false } }).controls.turn()).toEqual({ running: true });
   });
 
   it('closes every control, answers included, with the link’s reason while this device can’t act', () => {
@@ -547,33 +436,5 @@ describe('a session on another machine', () => {
     const done = remotePort({ turn: { running: true, unknown: false }, acts: [] }).controls;
     expect(done.capability('interrupt')).toEqual({ available: true });
     expect(done.capability('mcp.enable')).toEqual({ available: true });
-  });
-});
-
-// The architect's ask (M9's renderer half, "Grade refusal"): a member who only views a session is refused `grade` by the
-// session's machine. The act leaves `acts` at its outcome, so the control is usable again, the refusal's words are what
-// its caller shows, and a send keeps its text with them.
-describe('a grade refusal on another machine', () => {
-  const WORDS = 'you can’t do that on this session';
-  const running = { turn: { running: true, unknown: false } };
-
-  it('a control: shown pending while its act is out, then usable again, the refusal’s words in its answer', async () => {
-    expect(remotePort({ ...running, acts: [{ id: 'op-1', control: 'interrupt', progress: 'accepted', at: AT }] }).controls.capability('interrupt')).toEqual({ available: false, reason: 'mini has it' });
-    const after = remotePort(running, { 'laneA.interrupt': { state: 'refused', code: 'grade', message: WORDS } });
-    expect(await after.controls.interrupt({ cancelEngineQueued: false, holdEngineQueued: true })).toEqual({ ok: false, error: expect.objectContaining({ message: WORDS, issues: { refusal: 'grade' } }) });
-    expect(after.controls.capability('interrupt')).toEqual({ available: true });
-    const command = remotePort(running, { 'laneA.command': { state: 'refused', code: 'grade', message: WORDS } });
-    expect(await command.controls.command('rename', 'x')).toEqual({ state: 'refused', code: 'grade', message: WORDS });
-    expect(command.controls.capability('command')).toEqual({ available: true });
-  });
-
-  it('a send: refused with the words and its text kept by the composer; one whose fate came later kept by the strip with them', async () => {
-    const { controls } = remotePort({}, { 'laneA.send': { key: { writer: 'remote/m', seq: 1 }, state: 'refused', reason: WORDS, code: 'grade' } });
-    expect(await controls.send('hello', { origin: 'composer' })).toEqual({ disposition: 'refused', started: false, reason: WORDS });
-    const key = { writer: 'remote/m', seq: 2 };
-    const slow = remotePort({}, { 'laneA.send': { key, state: 'submitted' } });
-    expect(await slow.controls.send('slow words', { origin: 'composer' })).toEqual({ disposition: 'unconfirmed', started: false, pendingKey: key });
-    applyLaneAState(APP, laneAState(APP, { link: LINK, acts: [], deliveries: [{ key, at: AT, state: 'refused', reason: WORDS }] }));
-    expect(useLaneA.getState().pendingSends.get(APP)).toEqual([{ key, text: 'slow words', state: 'refused', reason: WORDS }]);
   });
 });

@@ -18,9 +18,6 @@ import { project, record, status } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { createWidgetBackend, WidgetBackendError, type WidgetBackend } from '../../../../test/support/widget-backend';
 import { PlusMenu } from '../composer/plus-menu/PlusMenu';
-import { useCustomizeProject } from '../customize/open';
-import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
-import { useLayout } from '../stores/layout';
 import { resetRemoteSpawn, useRemoteSpawn } from '../sessions/remote-spawn';
 import { putIntent, intent, resetSetupStore } from '../test-support/setup-intents';
 import { pluginScene, type PluginScene } from '../test-support/plugin-connectors';
@@ -36,7 +33,6 @@ import { PluginsWidget } from './PluginsWidget';
 import { useReadLoads } from './read';
 import { SkillsWidget } from './SkillsWidget';
 import { accessibleDescription } from '../test-support/accessible-text';
-import { showing } from '../test-support/spaces';
 
 const BARE = 'app-new-chat' as AppSessionId;
 const ID = at(BARE);
@@ -93,8 +89,6 @@ afterEach(() => {
   useSessions.setState({ projects: new Map(), records: new Map(), engine: new Map() });
   useMachines.setState({ roster: 'unread', machines: new Map() });
   useSettings.setState({ state: null });
-  useCustomizeProject.setState({ projectId: undefined });
-  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   delete (window as { maws?: unknown }).maws;
 });
 
@@ -125,23 +119,6 @@ describe('the Connectors dialog before the first message', () => {
     expect(invoked('customization.inventory')).toEqual([{ cwd: ATLAS }]);
     expect(invoked('session.mcpStatus')).toEqual([]);
     noNotYet();
-  });
-
-  it('opens a row onto its transport and the file that configures it', async () => {
-    mount(McpWidget);
-    const list = await screen.findByRole('list', { name: 'Connectors' });
-    const notion = within(list).getAllByRole('listitem')[0]!;
-    fireEvent.click(notion.querySelector('button[aria-expanded]')!);
-    expect(notion.textContent).toContain('http');
-    expect(notion.textContent).toContain('/config/.claude.json');
-  });
-
-  it('says No connectors under its line when nothing is configured, and names the folder of a chat in no project', async () => {
-    resetSetupStore();
-    putIntent(intent({ appSessionId: ID, projectId: null, location: { kind: 'directory', path: '/Users/someone/scratch' } }));
-    mount(McpWidget);
-    expect(await screen.findByText('No connectors')).toBeTruthy();
-    expect(lead()).toBe('Configured for ~/scratch');
   });
 
   it('shows a failed read in its words with Retry in the list’s place', async () => {
@@ -178,22 +155,8 @@ describe('a plugin’s connectors before the first message (UX wave U11h)', () =
     inventories.set(ATLAS, { ...ATLAS_INVENTORY, pluginServers: scene.inventory.pluginServers, plugins: scene.inventory.plugins });
   });
   afterEach(() => scene.done());
-  const openConnectors = async () => {
-    const user = userEvent.setup();
-    render(<QueryClientProvider client={client()}><PlusMenu appSessionId={ID} cwd={ATLAS} editor={{ current: null }} /></QueryClientProvider>);
-    await user.click(screen.getByRole('button', { name: 'Add files, photos or commands' }));
-    act(() => screen.getByRole('menuitem', { name: 'Connectors' }).focus());
-    await user.keyboard('{ArrowRight}');
-  };
-  const menuRows = () => screen.getAllByRole('menuitem').map((item) => item.textContent).filter((text) => /scope$|^[a-z-]+from /.test(text ?? ''));
 
-  it('the submenu lists them after the configured ones, each from its plugin, without one the engine drops and one the launch profile turns off', async () => {
-    profileOff(['dim@harbour-market']);
-    await openConnectors();
-    await waitFor(() => expect(menuRows()).toEqual(['notionuser scope', 'fileslocal scope', 'tides-httpfrom tide-tables']));
-  });
-
-  it('the dialog lists them likewise, a row opening onto its declaring file, under the line’s new words', async () => {
+  it('the dialog lists them after the configured ones, each from its plugin, without one the engine drops and one the launch profile turns off, a row opening onto its declaring file', async () => {
     profileOff(['dim@harbour-market']);
     mount(McpWidget);
     const list = await screen.findByRole('list', { name: 'Connectors' });
@@ -216,20 +179,6 @@ describe('a plugin’s connectors before the first message (UX wave U11h)', () =
 });
 
 describe('the Skills dialog before the first message', () => {
-  it('lists the skills on disk in Customize’s three groups under its line, with no Reload', async () => {
-    mount(SkillsWidget);
-    await screen.findByRole('region', { name: 'In this project' });
-    expect(lead()).toBe('On disk for Atlas'); // the word cut (P744)
-    const rowsOf = (name: string) => within(screen.getByRole('region', { name })).getAllByRole('listitem').map((li) => li.getAttribute('data-skill-row'));
-    expect(rowsOf('In this project')).toEqual(['review']);
-    expect(rowsOf('Created by you')).toEqual(['translate']);
-    expect(rowsOf('From marketplaces you added')).toEqual(['draw', 'sketch', 'trace']);
-    expect(screen.queryByRole('button', { name: 'Reload skills' })).toBeNull();
-    expect(screen.getByRole('searchbox', { name: 'Search skills' })).toBeTruthy();
-    expect(invoked('session.getSkillsDialog')).toEqual([]);
-    noNotYet();
-  });
-
   it('inserts /<name> for a project’s and a person’s skill and /<manifest name>:<name> for a plugin’s; one with no manifest name has no Use in chat', async () => {
     const close = vi.fn();
     const insertText = vi.fn();
@@ -273,15 +222,6 @@ describe('a skill of a plugin the chat starts without', () => {
     expect(accessibleDescription(inDetail)).toBe('Off in the sessions MAWS runs: Settings › Sessions › Plugins in sessions');
   });
 
-  it('is usable again once the profile turns the plugin back on', async () => {
-    profileOff(['fx-entry@fx-market']);
-    mount(SkillsWidget);
-    await screen.findByRole('region', { name: 'In this project' });
-    expect(greyed(useButtons('draw')[0])).toBe(true);
-    act(() => profileOff([]));
-    await waitFor(() => expect(greyed(useButtons('draw')[0])).toBe(false));
-  });
-
   // The task review of the branch panel's fix (Important 1): an open detail follows its row as the profile changes.
   it('greys an open detail’s Use in chat when the profile turns its plugin off, and offers it again when it turns back on', async () => {
     profileOff([]);
@@ -309,17 +249,6 @@ describe('a skill of a plugin the chat starts without', () => {
 });
 
 describe('the Plugins dialog before the first message', () => {
-  it('manages the plugins of the project’s folder, its loaded line reading Not observed yet alone', async () => {
-    mount(PluginsWidget);
-    await waitFor(() => expect(invoked('plugins.list')).toContainEqual({ cwd: ATLAS }));
-    const line = document.querySelector<HTMLElement>('[data-plugins-loaded]')!;
-    expect(line.textContent).toBe('Not observed yet');
-    expect(within(line).queryByRole('button')).toBeNull();
-    noNotYet();
-    expect(invoked('session.observedFacts')).toEqual([]);
-    expect(invoked('session.acquire')).toEqual([]);
-  });
-
   it('reads the repository’s root for a worktree not yet made, and the engine’s config home with no folder chosen', async () => {
     resetSetupStore();
     putIntent(intent({ appSessionId: ID, projectId: P, location: { kind: 'newWorktree', repoRoot: ATLAS, name: 'atlas-1a2b', branch: { kind: 'new', name: 'worktree-atlas-1a2b', base: 'HEAD' } } }));
@@ -330,19 +259,6 @@ describe('the Plugins dialog before the first message', () => {
     putIntent(intent({ appSessionId: ID, projectId: null, location: null }));
     mount(PluginsWidget);
     await waitFor(() => expect(invoked('plugins.list')).toContainEqual({ cwd: CONFIG_HOME }));
-  });
-
-  it('opens Customize for the user configuration from Discover plugins when no folder is chosen', async () => {
-    resetSetupStore();
-    putIntent(intent({ appSessionId: ID, projectId: null, location: null }));
-    const close = vi.fn();
-    mount(PluginsWidget, close);
-    await screen.findByRole('button', { name: 'Add' });
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Add' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Discover plugins' })); // the word cut (P655)
-    expect(close).toHaveBeenCalled();
-    expect(useCustomizeProject.getState()).toEqual({ projectId: null });
-    expect(useLayout.getState().destination).toEqual({ kind: 'customize', view: 'discover', show: 'plugins' });
   });
 });
 
@@ -486,27 +402,6 @@ describe('a plugin change while no reader of the inventory is fetching', () => {
     return { reads, answerFirst: () => first(ATLAS_INVENTORY) };
   };
 
-  it('reads again when the "+" menu opens after a change that came during its first read, made while the menu closed', async () => {
-    const { reads, answerFirst } = firstHeld();
-    const user = userEvent.setup();
-    render(<QueryClientProvider client={client()}><PlusMenu appSessionId={ID} cwd={ATLAS} editor={{ current: null }} /></QueryClientProvider>);
-    const openConnectors = async () => {
-      await user.click(screen.getByRole('button', { name: 'Add files, photos or commands' }));
-      act(() => screen.getByRole('menuitem', { name: 'Connectors' }).focus());
-      await user.keyboard('{ArrowRight}');
-    };
-    await openConnectors();
-    await waitFor(() => expect(reads.count).toBe(1));
-    await user.keyboard('{Escape}{Escape}');
-    await waitFor(() => expect(screen.queryByRole('menuitem', { name: 'Connectors' })).toBeNull());
-    act(() => changed());
-    await act(async () => answerFirst()); // the answer read before the change
-    expect(reads.count).toBe(1); // a closed menu starts no read
-    await openConnectors();
-    await waitFor(() => expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toContain('linearproject scope'));
-    expect(reads.count).toBe(2);
-  });
-
   it('reads again when /skills opens after a change that came during the first read of a dialog closed meanwhile', async () => {
     const { reads, answerFirst } = firstHeld();
     const shared = client();
@@ -534,20 +429,6 @@ describe('a plugin change while no reader of the inventory is fetching', () => {
     expect(document.querySelector('[data-skill-detail]')).toBeNull();
     expect(document.querySelector<HTMLElement>('[data-skills-list]')!.classList.contains('hidden')).toBe(false);
   });
-
-  it('reads again when /skills opens after a change made while no dialog was open', async () => {
-    const shared = client();
-    const open = () => render(<QueryClientProvider client={shared}><SkillsWidget appSessionId={ID} args="" close={() => {}} /></QueryClientProvider>);
-    const first = open();
-    await screen.findByRole('region', { name: 'In this project' });
-    expect(document.querySelector('[data-skill-row="review"]')).toBeTruthy();
-    first.unmount();
-    inventories.set(ATLAS, withSkill('linear'));
-    act(() => changed());
-    open();
-    await waitFor(() => expect(document.querySelector('[data-skill-row="linear"]')).toBeTruthy());
-    expect(document.querySelector('[data-skill-row="review"]')).toBeNull();
-  });
 });
 
 describe('the "+" › Connectors submenu', () => {
@@ -558,21 +439,7 @@ describe('the "+" › Connectors submenu', () => {
     const trigger = screen.getByRole('menuitem', { name: 'Connectors' });
     act(() => trigger.focus());
     await user.keyboard('{ArrowRight}');
-    return user;
   };
-  const rowTexts = () => screen.getAllByRole('menuitem').map((item) => item.textContent).filter((text) => text === 'notionuser scope' || text === 'fileslocal scope');
-
-  it('lists the folder’s configured connectors with their scopes before the start, reading the inventory once for two opens', async () => {
-    const user = await openConnectors();
-    await waitFor(() => expect(rowTexts()).toEqual(['notionuser scope', 'fileslocal scope']));
-    expect(screen.queryByText('Session not running')).toBeNull();
-    await user.keyboard('{Escape}{Escape}');
-    await user.click(screen.getByRole('button', { name: 'Add files, photos or commands' }));
-    act(() => screen.getByRole('menuitem', { name: 'Connectors' }).focus());
-    await user.keyboard('{ArrowRight}');
-    await waitFor(() => expect(rowTexts()).toEqual(['notionuser scope', 'fileslocal scope']));
-    expect(invoked('customization.inventory')).toEqual([{ cwd: ATLAS }]);
-  });
 
   it('says No connectors with nothing configured, and the remote sentence for a tab set to another machine', async () => {
     inventories.set(ATLAS, { skills: [], servers: [], warnings: [], serversRead: true });

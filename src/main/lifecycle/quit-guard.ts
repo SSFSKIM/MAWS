@@ -34,7 +34,7 @@ import type { SpineView } from '@shared/spine/view';
 export type QuitAnswer = 'quit' | 'cancel' | 'save_all' /* E5 */;
 // terminalsUnknown: a live pty host did not list its terminals in time, so they count as one busy terminal, said so
 // E5: unsavedFiles, the absolute paths of every window's dirty file tabs, sorted
-export interface BusyReport { midTurn: number; backgroundWork: number; busyTerminals: number; terminalsUnknown: boolean; unsavedFiles: string[] }
+interface BusyReport { midTurn: number; backgroundWork: number; busyTerminals: number; terminalsUnknown: boolean; unsavedFiles: string[] }
 
 export const PROBE_TIMEOUT_MS = 2_000; // per terminal, and for the list
 
@@ -176,7 +176,6 @@ export interface QuitGuardDeps {
 // The banner's surface (`layout.quitWait`, `layout.quitWaitAnswer`). P5 O15 M2: no quit waits any more, so there is
 // never a waiting report and nothing to cancel; Quit now still quits.
 export interface QuitGuard {
-  report(): Promise<BusyReport>; // the report a quit would read now (the e2e reads it through app.ts's seam)
   waiting(): null;
   quitNow(): void; // the banner's Quit now
   cancelWait(): void; // the banner's Cancel
@@ -235,7 +234,6 @@ export function installQuitGuard(model: Pick<SpineView, 'midTurnCount' | 'engine
   });
 
   return {
-    report,
     waiting: () => null,
     quitNow: quit,
     cancelWait: () => {},
