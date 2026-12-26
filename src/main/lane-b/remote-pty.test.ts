@@ -147,4 +147,18 @@ describe('remote terminal streams (P5 O7 M3)', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(l.link.streams).toHaveLength(2); // no more opens
   });
+
+  it('comes back after the machine’s service restarted: one fresh attach, and the stream opened under that attach’s act', async () => {
+    const l = lab();
+    await l.cmd('pty.spawn', { appSessionId: 'app-1', cols: 80, rows: 24 });
+    l.last().sink.opened({ pty: { info: INFO, ringStart: 0, nextOffset: 0 }, credit: 1 << 20 });
+    l.last().sink.closed('carrier');
+    l.last().sink.closed('unknown'); // the restarted service knows no act from before
+    await vi.advanceTimersByTimeAsync(0);
+    expect(l.link.acts.map((act) => act.request.action)).toEqual(['pty.spawn', 'pty.attach']);
+    expect(l.last().request.op).toBe(l.link.acts[1].opId);
+    l.last().sink.opened({ pty: { info: INFO, ringStart: 0, nextOffset: 0 }, credit: 1 << 20 });
+    l.last().sink.data(0, new TextEncoder().encode('back'));
+    expect(l.emitted.map((e) => e.name)).toEqual(['pty.data']);
+  });
 });
