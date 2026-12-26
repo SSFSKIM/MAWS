@@ -97,6 +97,6 @@ describe('the launch\'s rows', () => {
   it('reads a journal longer than one read of it: every row once, in order', () => {
     const writer = new JournalWriter(dir, 'launch01', { maxBytes: 64 * 1024 * 1024 });
     for (let i = 0; i < 13; i += 1) writer.row('in', { type: 'system', subtype: 'status', n: i, pad: 'x'.repeat(100_000) });
-    expect([...launchRows(dir, 'launch01')].map((r) => r.frame.n)).toEqual(Array.from({ length: 13 }, (_, i) => i));
+    expect([...launchRows(dir, 'launch01')].map((r) => (r.frame as { n: number }).n)).toEqual(Array.from({ length: 13 }, (_, i) => i));
   });
 });

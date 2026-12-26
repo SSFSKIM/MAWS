@@ -196,7 +196,7 @@ describe('the relay socket', () => {
     abandoned.send(new Uint8Array([10]));
     kept.send(new Uint8Array([20]));
     kept.send(new Uint8Array([21])); // queued: goes out once the hub answers, after whatever the abandoned one sent
-    abandoned.close();
+    abandoned.close('gave up waiting');
     await until(() => frames.length === 2);
     const [tagAbandoned, tagKept] = frames.splice(0).map((f) => f.channel);
     socket.send(encodeChannelFrame('open', 700, tagBytes(tagAbandoned)), { binary: true });
