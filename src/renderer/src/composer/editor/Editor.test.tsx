@@ -20,9 +20,11 @@ import { useSettings } from '../../stores/settings';
 import { useNotices } from '../../stores/notices'; // E3
 import { useTranscriptStore } from '../../stores/transcript';
 import { registerSlashWidget } from '../mentions/widgets'; // C11
-import { attachmentsOf, docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode } from './doc';
+import { attachmentsOf, docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode, type ComposerDoc } from './doc';
+import { DRAFT_DELAY_MS } from './drafts';
 import { Editor, type DraftPort, type EditorHandle } from './Editor';
 import type { Serialized } from './serialize';
+import { UNREAD } from './unread';
 
 const APP = at('app-1' as AppSessionId); // P5 O6 M2: the page's id; `client` is the page's client
 
@@ -545,6 +547,86 @@ describe('insertText takes text, never HTML (ticket 733a)', () => {
     const sent = handle.current!.serialize();
     expect(sent.text).toBe(text.trimEnd());
     expect(quotesGrant(sent.text)).toBe(false);
+  });
+});
+
+// A draft kept on another machine arrives a round trip after its box, and the person may be typing by then. What the box
+// has not taken in, nothing it saves may replace.
+describe('a stored draft that arrives after the person began', () => {
+  const kept = (text: string): Draft => ({ doc: docOf([paragraph(textNode(text))]), attachments: [], updatedAt: '2026-10-02T00:00:00.000Z' });
+  /** A store whose reads answer when told, over what is kept there then. */
+  function slowStore(text: string) {
+    let stored: Draft | null = kept(text);
+    const saves: string[] = [];
+    const reads: ((unread: boolean) => void)[] = [];
+    const port: DraftPort = {
+      load: () => new Promise((resolve) => reads.push((unread) => resolve(unread ? UNREAD : stored))),
+      save: async (draft) => (saves.push(textIn(draft)), (stored = draft), true),
+    };
+    const answer = (options: { unread?: boolean } = {}) => act(async () => reads.splice(0).forEach((read) => read(options.unread ?? false)));
+    return { port, saves, answer, stored: () => textIn(stored) };
+  }
+  const textIn = (draft: Draft | null): string => (draft === null ? '' : ((draft.doc as ComposerDoc).content ?? []).map((p) => (p.content ?? []).map((n) => n.text ?? '').join('')).join('\n'));
+  const mount = (port: DraftPort, onSubmit: (s: Serialized) => Promise<boolean> = async () => true) => {
+    const handle = createRef<EditorHandle>();
+    const { unmount } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} handle={handle} onSubmit={onSubmit} />);
+    return { unmount, type: (text: string) => act(() => handle.current!.insertText(text)), submit: () => act(async () => handle.current!.submit()), text: () => handle.current!.serialize().display };
+  };
+  const pause = () => act(async () => void (await vi.advanceTimersByTimeAsync(DRAFT_DELAY_MS)));
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it('goes before what was typed, and the two are saved together', async () => {
+    const store = slowStore('kept thought');
+    const box = mount(store.port);
+    box.type('typed');
+    await pause(); // a link slower than the writer
+    expect(store.saves).toEqual([]);
+    await store.answer();
+    expect(box.text()).toBe('kept thought\ntyped');
+    box.type(' on'); // the caret stayed where the person was typing
+    await pause();
+    expect(store.stored()).toBe('kept thought\ntyped on');
+  });
+
+  it.each(['left', 'opened again'])('is saved with what was typed in a box closed before it arrived (%s)', async (then) => {
+    const store = slowStore('kept thought');
+    const first = mount(store.port);
+    first.type('typed');
+    first.unmount();
+    const again = then === 'opened again' ? mount(store.port) : null;
+    if (again) expect(again.text()).toBe('typed');
+    await store.answer();
+    if (again) expect(again.text()).toBe('kept thought\ntyped');
+    again?.unmount();
+    expect(store.stored()).toBe('kept thought\ntyped');
+  });
+
+  it.each([[true, 'kept thought'], [false, 'kept thought\ntyped']])('outlives a message sent without it (accepted=%s)', async (accepted, left) => {
+    const store = slowStore('kept thought');
+    let settle!: (accepted: boolean) => void;
+    const onSubmit = vi.fn((_: Serialized) => new Promise<boolean>((resolve) => { settle = resolve; }));
+    const box = mount(store.port, onSubmit);
+    box.type('typed');
+    await box.submit();
+    await store.answer();
+    await act(async () => settle(accepted));
+    expect(onSubmit.mock.calls[0]![0].display).toBe('typed');
+    expect(box.text()).toBe(left);
+    await pause();
+    expect(store.stored()).toBe(left);
+  });
+
+  it('is read again before a save over a store that could not be read', async () => {
+    const store = slowStore('kept thought');
+    const box = mount(store.port);
+    await store.answer({ unread: true });
+    box.type('typed');
+    await pause();
+    await store.answer();
+    expect(box.text()).toBe('kept thought\ntyped');
+    await pause();
+    expect(store.stored()).toBe('kept thought\ntyped');
   });
 });
 
